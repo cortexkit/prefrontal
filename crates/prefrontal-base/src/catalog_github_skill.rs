@@ -26,11 +26,13 @@ use std::time::{Duration, Instant};
 
 const MARKER: &str = ".prefrontal-github-skill.json";
 const CONFLICT: &str = "skill_placement_conflict";
+/// The shared skills folder itself can't take a skill.
+const FOLDER_UNUSABLE: &str = "skill_folder_unusable";
 /// A skill package has the folder a GitHub skill would take.
 pub(crate) const REPLACED: &str = "skill_placement_replaced";
 const CARD_BYTES: usize = 6 * 1024;
-/// How long a failed source check waits before it fetches again, doubling per
-/// failure up to [`FAILED_CHECK_RETRY_MAX`]. The longest wait is short because a
+/// How long the placement pass waits before it fetches a failed source again,
+/// doubling per failure up to [`FAILED_CHECK_RETRY_MAX`]. The longest wait is short because a
 /// person who has just fixed the cause expects the skill to arrive by itself.
 const FAILED_CHECK_RETRY: Duration = Duration::from_secs(60);
 const FAILED_CHECK_RETRY_MAX: Duration = Duration::from_secs(5 * 60);
@@ -165,16 +167,33 @@ impl Unavailable {
         }
     }
 
-    pub(crate) fn refusal(self, entry: &Entry) -> CatalogRefusal {
+    /// For a check or a prefetch. Nothing repeats those, so the text doesn't say
+    /// that Prefrontal tries again.
+    fn message_on_request(self) -> &'static str {
+        match self {
+            Self::NotFound => "GitHub has no public repository with this skill at that commit, so nothing was placed.",
+            Self::Unreachable => "This computer couldn't reach GitHub to fetch this skill. Check its internet connection, then try again.",
+            Self::Busy => "GitHub didn't deliver this skill right now. Try again in a few minutes.",
+            Self::Local => "This computer couldn't save this skill. Check the free disk space, then try again.",
+        }
+    }
+
+    fn refusal(self, entry: &Entry) -> CatalogRefusal {
         let mut refusal = refusal(entry, "skill_source_unavailable");
         refusal.message = self.message().into();
         refusal.detail["reason"] = json!(self.reason());
         refusal
     }
+
+    pub(crate) fn refusal_on_request(self, entry: &Entry) -> CatalogRefusal {
+        let mut refusal = self.refusal(entry);
+        refusal.message = self.message_on_request().into();
+        refusal
+    }
 }
 
 /// The strings are for the log. The person reads the refusal's message instead.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 enum SourceError {
     Unavailable(Unavailable, String),
     Unsupported(&'static str),
@@ -285,11 +304,15 @@ pub(crate) struct Sources {
     home: Option<PathBuf>,
     failed: Arc<FailedChecks>,
     archives: archive::Archives,
+    /// `None` when each skill downloads its archive for itself.
+    last_download: Option<archive::LastDownload>,
 }
 
 /// Source checks that failed, shared by every [`Sources`] made from one blob
 /// cache. The install target is read every few seconds to minutes, so an
 /// unreachable or unusable repository must not be fetched again on each read.
+/// A check or a prefetch doesn't wait: a person who tries again has usually
+/// fixed the cause.
 #[derive(Default)]
 pub(crate) struct FailedChecks {
     entries: Mutex<BTreeMap<Entry, FailedCheck>>,
@@ -351,6 +374,7 @@ impl Sources {
             home: placement_home(),
             failed,
             archives: archive::Archives::default(),
+            last_download: None,
         }
     }
 
@@ -361,6 +385,7 @@ impl Sources {
             home: Some(home),
             failed: Arc::default(),
             archives: archive::Archives::at(server),
+            last_download: None,
         }
     }
 
@@ -379,12 +404,29 @@ impl Sources {
         if let Some(bundle) = self.cached(entry) {
             return Ok(bundle);
         }
-        if let Some(refusal) = self.failed.waiting(entry) {
-            return Err(refusal);
-        }
         let checked = self.fetched(entry);
         self.failed.record(entry, checked.as_ref().err());
         checked
+    }
+
+    /// For the placement pass, which repeats by itself: a source that failed
+    /// isn't fetched again before its wait is over.
+    fn checked_in_pass(&self, entry: &Entry) -> Result<Bundle, CatalogRefusal> {
+        match self.failed.waiting(entry) {
+            Some(refusal) => self.cached(entry).ok_or(refusal),
+            None => self.checked(entry),
+        }
+    }
+
+    /// For a check or a prefetch, which a person started.
+    fn checked_on_request(&self, entry: &Entry) -> Result<Bundle, CatalogRefusal> {
+        use Unavailable::{Busy, Local, NotFound, Unreachable};
+        self.checked(entry).map_err(|refusal| {
+            [NotFound, Unreachable, Busy, Local]
+                .into_iter()
+                .find(|cause| refusal.detail["reason"] == cause.reason())
+                .map_or(refusal, |cause| cause.refusal_on_request(entry))
+        })
     }
 
     /// Downloads the skill, so this blocks for up to a minute. Async callers run
@@ -423,7 +465,7 @@ impl Sources {
     }
 
     pub(crate) fn verify(&self, entry: &Entry) -> Result<(), CatalogRefusal> {
-        self.checked(entry).map(|_| ())
+        self.checked_on_request(entry).map(|_| ())
     }
 
     pub(crate) fn card(
@@ -431,7 +473,7 @@ impl Sources {
         entry: &Entry,
         previous: Option<&Entry>,
     ) -> Result<String, CatalogRefusal> {
-        let bundle = self.checked(entry)?;
+        let bundle = self.checked_on_request(entry)?;
         let folder = if bundle.folder.is_empty() {
             "/".to_owned()
         } else {
@@ -444,7 +486,7 @@ impl Sources {
             entry.commit()
         );
         if let Some(previous) = previous.filter(|old| old.commit() != entry.commit()) {
-            let old = self.checked(previous)?;
+            let old = self.checked_on_request(previous)?;
             let old_files: BTreeMap<_, _> = old
                 .files
                 .iter()
@@ -473,7 +515,7 @@ impl Sources {
     }
 
     pub(crate) fn hash_report(&self, entry: &Entry) -> Option<HashReport> {
-        let content_sha256 = match self.checked(entry) {
+        let content_sha256 = match self.checked_on_request(entry) {
             Ok(_) => entry.content_sha256().into(),
             Err(error) => {
                 notice(&error);
@@ -546,6 +588,16 @@ fn refusal_message(code: &str) -> &'static str {
         REPLACED => "A skill package from the Catalog has this skill's folder in ~/.agents/skills, so the copy from GitHub isn't placed while that package is installed.",
         _ => "Prefrontal couldn't prepare this GitHub skill.",
     }
+}
+
+/// `reason` completes a sentence about the shared skills folder.
+fn folder_unusable(mut refusal: CatalogRefusal, reason: &str) -> CatalogRefusal {
+    refusal.message = format!(
+        "Skills can't be placed in ~/.agents/skills: {reason}. Check that it is a folder this account can write to."
+    );
+    // The log line of a refusal holds its detail, not its message.
+    refusal.detail["error"] = json!(reason);
+    refusal
 }
 
 pub(crate) fn notice(error: &CatalogRefusal) {

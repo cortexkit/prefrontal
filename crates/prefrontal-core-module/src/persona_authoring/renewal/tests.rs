@@ -463,6 +463,73 @@ async fn an_update_that_needs_the_person_saves_nothing_and_says_why() {
 }
 
 #[tokio::test]
+async fn saving_the_unchanged_persona_takes_the_update_that_waits() {
+    let computer = Computer::new().await;
+    let first = computer.create("coach", json!({}));
+    let agent = computer.use_for_new_head(&first);
+    computer
+        .install(&Installed {
+            coach: "2.0.0",
+            ..Default::default()
+        })
+        .await;
+    computer.start().await;
+    assert_eq!(computer.row(&first)["update"]["reason"], "major_version");
+
+    // Until it is saved, the unchanged persona is shown as it is stored.
+    let read = computer.read(&first);
+    let stored = format!("{GROUND} 1.0.0\n{COACH} 1.0.0\nSpeak gently.");
+    assert_eq!(computer.instructions(&first), stored);
+    let saved = computer
+        .save(&read, read["prompt"].as_str().unwrap())
+        .unwrap();
+    assert_eq!(saved["version"], 2);
+    let latest = computer.latest();
+    assert_eq!(latest["digest"], saved["digest"]);
+    assert!(latest.get("update").is_none(), "{latest}");
+    assert!(
+        latest.get("renewed").is_none(),
+        "a person saved it: {latest}"
+    );
+    assert_eq!(json!(computer.used_by(&agent)), saved["digest"]);
+    assert_eq!(
+        computer.instructions(&digest(&saved)),
+        format!("{GROUND} 1.0.0\n{COACH} 2.0.0\nSpeak gently.")
+    );
+
+    // With nothing left to take, the same save changes nothing again.
+    let read = computer.read(&digest(&saved));
+    let again = computer
+        .save(&read, read["prompt"].as_str().unwrap())
+        .unwrap();
+    assert_eq!(again, saved);
+    assert_eq!(computer.rows().len(), 2);
+}
+
+#[tokio::test]
+async fn saving_the_unchanged_persona_is_refused_for_the_reason_its_row_names() {
+    let computer = Computer::new().await;
+    let own_default = json!({"options":[{"id":"tone", "title":"Tone", "default":"firm",
+        "values":tone(&["warm", "firm"])["values"]}]});
+    let first = computer.create("coach", own_default);
+    computer
+        .install(&Installed {
+            coach: "1.1.0",
+            options: json!([tone(&["warm", "calm"])]),
+            ..Default::default()
+        })
+        .await;
+    computer.start().await;
+    let read = computer.read(&first);
+    let error = computer
+        .save(&read, read["prompt"].as_str().unwrap())
+        .unwrap_err();
+    assert_eq!(error.code, "persona_option_changed");
+    assert_eq!(computer.row(&first)["update"]["reason"], json!(error.code));
+    assert_eq!(computer.rows().len(), 1);
+}
+
+#[tokio::test]
 async fn a_prompt_that_reads_a_dropped_option_waits_for_the_person() {
     let computer = Computer::new().await;
     computer.create("coach", json!({"prompt":"Be {{ options.tone }}.\n"}));
@@ -930,6 +997,11 @@ async fn a_composed_persona_is_renewed_or_logged_once_but_never_asks_for_a_usele
     assert_eq!(computer.rows().len(), 3);
     assert_eq!(computer.row(&renewed)["update"]["reason"], "major_version");
     assert!(computer.row(&stuck).get("update").is_none());
+    let read = computer.read(&stuck);
+    let kept = computer
+        .save(&read, read["prompt"].as_str().unwrap())
+        .unwrap();
+    assert_eq!(kept["digest"], json!(stuck));
 
     // An edit does help a composed persona that compiles with the new major
     // version, so that one asks for it.

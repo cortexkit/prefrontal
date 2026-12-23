@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 
 use super::records::{import_lineage, next_version, private_persona, snapshot};
 use super::requests::{self, RequestReceipt};
-use super::users::{persona_uses, UseScope, User};
+use super::users::{drop_final_pins, persona_uses, UseScope, User};
 use super::{invalid, LocalPersonaBytes, LocalPersonaOrigin, LocalPersonaRow, MessageToolSnapshot};
 use crate::{AlfonsoCoreStore, CoreStoreError, CoreStoreErrorKind, StoreRefusal};
 
@@ -193,6 +193,7 @@ impl AlfonsoCoreStore {
                     slots: uses.slots,
                 }));
             }
+            drop_final_pins(conn, digest)?;
             // The predecessor foreign key clears references to the deleted version.
             conn.execute("DELETE FROM private_persona WHERE digest=?1", [digest])?;
             Ok(Ok(json!({"digest":digest})))

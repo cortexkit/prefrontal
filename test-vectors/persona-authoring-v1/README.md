@@ -75,6 +75,13 @@ and the installed one. `reason` is `major_version`, or the code of the refusal
 that a save of the unchanged content gives now. The field is absent when there
 is nothing to do.
 
+A save of the unchanged content is enough for `major_version`: it compiles the
+content with the installed versions and answers with the new version. For any
+other `reason` it answers with that refusal and writes nothing. Without a waiting
+update, a save of the unchanged content writes nothing and answers with the
+version it was sent for. Until such a save, `persona.preview` of the unchanged
+content shows the stored version, without the update.
+
 `publish.json` records `persona.publish_prepare` for the desktop and paired
 phone routes. The recorder replaces the scratch data directory in `path` with
 `/data`; the preview is the manifest written to `ck.json`. It also checks the

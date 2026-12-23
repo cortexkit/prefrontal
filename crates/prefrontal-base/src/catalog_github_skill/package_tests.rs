@@ -695,3 +695,113 @@ fn a_package_without_a_verified_publisher_is_not_placed() {
     assert_eq!(failures[PACKAGE].code, "catalog_publisher_unstated");
     assert!(!computer.folder().exists());
 }
+
+#[cfg(unix)]
+#[test]
+fn a_linked_skills_folder_takes_skills_of_both_kinds() {
+    use std::os::unix::fs::symlink;
+    for linked in [".agents", ".agents/skills"] {
+        let computer = Computer::new("skill-folder-linked");
+        let own = computer.scratch.join("dotfiles");
+        fs::create_dir(&own).unwrap();
+        let link = computer.scratch.join("home").join(linked);
+        fs::create_dir_all(link.parent().unwrap()).unwrap();
+        symlink(&own, &link).unwrap();
+
+        let other = "@example/skill-other-check";
+        let wanted = [
+            Wanted::Github(computer.github(REFERENCE, "from GitHub")),
+            computer.wanted(&computer.package(
+                other,
+                "1.0.0",
+                &[("SKILL.md", 0o644, SKILL.as_bytes())],
+            )),
+        ];
+        assert!(computer.pass(&wanted).is_empty(), "{linked}");
+        assert_eq!(computer.text(), "from GitHub");
+        assert!(link.is_symlink() && own.read_dir().unwrap().next().is_some());
+        assert_eq!(computer.others(), ["other-check"]);
+
+        let newer = Wanted::Github(computer.github(REFERENCE, "newer"));
+        assert!(computer.pass(&[newer]).is_empty(), "{linked}");
+        assert_eq!(computer.text(), "newer");
+        assert!(computer.others().is_empty(), "the package's skill is gone");
+        assert!(computer.pass(&[]).is_empty());
+        assert!(!computer.folder().exists(), "{linked}");
+        assert!(link.is_symlink());
+    }
+}
+
+/// What `{reason}` was in the refusal of each wanted skill.
+fn unusable(failures: &BTreeMap<String, CatalogRefusal>) -> String {
+    let mut reasons: Vec<_> = failures
+        .values()
+        .map(|failure| {
+            assert_eq!(failure.code, "skill_folder_unusable");
+            let reason = failure
+                .message
+                .strip_prefix("Skills can't be placed in ~/.agents/skills: ")
+                .and_then(|rest| {
+                    rest.strip_suffix(". Check that it is a folder this account can write to.")
+                })
+                .unwrap_or_else(|| panic!("{}", failure.message));
+            assert_eq!(failure.detail["error"], reason);
+            reason.to_owned()
+        })
+        .collect();
+    reasons.dedup();
+    assert_eq!(reasons.len(), 1, "{reasons:?}");
+    reasons.remove(0)
+}
+
+#[test]
+fn a_skills_folder_that_cannot_be_used_is_named_with_its_cause() {
+    let computer = Computer::new("skill-folder-file");
+    let wanted = [
+        computer.wanted(&computer.simple("1.0.0")),
+        Wanted::Github(computer.github("github:example/demo#other-check", "text")),
+    ];
+    let agents = computer.scratch.join("home/.agents");
+    fs::create_dir(&agents).unwrap();
+    fs::write(computer.skills(), b"a file").unwrap();
+    let failures = computer.pass(&wanted);
+    assert_eq!(failures.len(), 2);
+    assert_eq!(unusable(&failures), "it is a file, not a folder");
+
+    // A file one level up is not what the message is about, so the system's own
+    // error is passed on.
+    fs::remove_dir_all(&agents).unwrap();
+    fs::write(&agents, b"a file").unwrap();
+    let system = fs::create_dir(computer.skills()).unwrap_err().to_string();
+    assert_eq!(unusable(&computer.pass(&wanted)), system);
+
+    fs::remove_file(&agents).unwrap();
+    assert!(computer.pass(&wanted).is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_skills_folder_without_write_permission_is_named_with_the_systems_error() {
+    use std::os::unix::fs::PermissionsExt;
+    let computer = Computer::new("skill-folder-read-only");
+    let package = computer.wanted(&computer.simple("1.0.0"));
+    let github = Wanted::Github(computer.github(REFERENCE, "from GitHub"));
+    fs::create_dir_all(computer.skills()).unwrap();
+    let mode = |mode| {
+        fs::set_permissions(computer.skills(), fs::Permissions::from_mode(mode)).unwrap();
+    };
+    mode(0o555);
+    let Err(system) = fs::create_dir(computer.skills().join("probe")) else {
+        // Permissions don't bind the root user that some build servers run as.
+        return;
+    };
+    let mut failures = computer.pass(&[github, package.clone()]);
+    // Prefrontal serves the package without its folder, so it keeps its claim.
+    assert_eq!(
+        failures.remove(REFERENCE).unwrap().code,
+        "skill_placement_replaced"
+    );
+    assert_eq!(unusable(&failures), system.to_string());
+    mode(0o755);
+    assert!(computer.pass(&[package]).is_empty());
+}

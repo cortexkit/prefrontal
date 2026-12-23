@@ -292,3 +292,126 @@ fn listing_users_for_many_personas_runs_one_uses_statement() {
     );
     assert!(elapsed.as_secs() < 5, "listing took {elapsed:?}");
 }
+
+/// Marks an agent as Entorhinal does when it was retired or merged away.
+fn end_agent(store: &AlfonsoCoreStore, agent: &str, reason: &str, into: Option<&str>) {
+    let table = if store.is_agent_identity_cut() {
+        "agent_identity_replica_agent"
+    } else {
+        "agent"
+    };
+    let changed = store
+        .with_board_write_for_test(|conn| {
+            conn.execute(
+                &format!(
+                    "UPDATE {table} SET terminal_reason=?2,terminal_at_ms=2,merged_into_agent_id=?3
+                     WHERE agent_id=?1"
+                ),
+                params![agent, reason, into],
+            )
+        })
+        .unwrap();
+    assert_eq!(changed, 1);
+}
+
+fn pinned(store: &AlfonsoCoreStore) -> Vec<String> {
+    store
+        .with_read(|conn| {
+            conn.prepare("SELECT agent_id FROM private_persona_pin ORDER BY agent_id")?
+                .query_map([], |row| row.get(0))?
+                .collect()
+        })
+        .unwrap()
+}
+
+#[test]
+fn a_retired_or_merged_fonso_no_longer_holds_its_private_persona() {
+    let (_scratch, store) = store("private-persona-users-retired");
+    let persona = package("trial", "Trial.\n");
+    let other = package("other", "Other.\n");
+    seed(
+        &store,
+        &[&persona, &other],
+        &[
+            ("agent-live", "Ann", &persona),
+            ("agent-merged", "Cy", &persona),
+            ("agent-retired", "Zed", &persona),
+            ("agent-retired-too", "Bo", &other),
+        ],
+    );
+    end_agent(&store, "agent-retired", "deleted", None);
+    end_agent(&store, "agent-retired-too", "deleted", None);
+    end_agent(&store, "agent-merged", "merged", Some("agent-live"));
+
+    let delete = |key: &str| {
+        store
+            .delete_private_persona::<()>(key, "params", Ok(&persona.digest))
+            .unwrap()
+    };
+    assert_eq!(
+        users(&store, &persona).agents,
+        [agent("agent-live", "Ann", 1)]
+    );
+    let Err(AuthoringRefusal::InUse { agents, slots }) = delete("live") else {
+        panic!("a live Fonso still uses the persona");
+    };
+    assert_eq!((agents, slots), (vec!["agent-live".to_owned()], vec![]));
+    assert_eq!(pinned(&store).len(), 4, "a refused delete changes nothing");
+
+    end_agent(&store, "agent-live", "deleted", None);
+    assert!(delete("ended").is_ok());
+    assert!(store.private_persona(&persona.digest).unwrap().is_none());
+    assert_eq!(pinned(&store), ["agent-retired-too"]);
+}
+
+#[test]
+fn a_fonso_that_can_come_back_holds_its_private_persona() {
+    let (_scratch, store) = store("private-persona-users-return");
+    let persona = package("kept", "Kept.\n");
+    let agents = ["agent-archived", "agent-elsewhere", "agent-moving"];
+    seed(
+        &store,
+        &[&persona],
+        &agents.map(|agent| (agent, agent, &persona)),
+    );
+    store
+        .with_conn_mut(|conn| {
+            let tx = conn.transaction()?;
+            // As after a hire that is still being set up, or a registry that lost
+            // the row for now: there is a pin, and no agent.
+            import_pin(&tx, "agent-missing", &persona, 1)?;
+            for (agent, status) in [
+                ("agent-archived", "archived"),
+                ("agent-elsewhere", "held_elsewhere"),
+            ] {
+                tx.execute(
+                    "INSERT INTO entorhinal_residence(agent_id,status,epoch,observed_at_ms)
+                     VALUES (?1,?2,1,1)",
+                    [agent, status],
+                )?;
+            }
+            tx.commit()
+        })
+        .unwrap();
+    #[cfg(feature = "fault-seams")]
+    store
+        .hold_private_persona_edit_for_test("agent-moving", true)
+        .unwrap();
+
+    let refused = store
+        .delete_private_persona::<()>("delete", "params", Ok(&persona.digest))
+        .unwrap();
+    let Err(AuthoringRefusal::InUse { agents: held, .. }) = refused else {
+        panic!("a Fonso that can come back needs its persona");
+    };
+    assert_eq!(
+        held,
+        [
+            "agent-archived",
+            "agent-elsewhere",
+            "agent-missing",
+            "agent-moving"
+        ]
+    );
+    assert_eq!(pinned(&store).len(), 4);
+}

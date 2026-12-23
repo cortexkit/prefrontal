@@ -529,10 +529,11 @@ impl CatalogConsumer {
             Vec::new()
         };
         let mut hash_reports = Vec::new();
+        let sources = self.cache.github_skills().for_one_run();
         for pin in &pins {
             let present = is_present(pin);
             if let Some(entry) = &pin.github {
-                let source = self.cache.github_skills();
+                let source = sources.clone();
                 let entry = entry.clone();
                 if op == CHECK_OP {
                     let old = previous_install.as_ref().and_then(|target| {
@@ -554,7 +555,7 @@ impl CatalogConsumer {
                     .await
                     .unwrap_or_else(|_| {
                         Err(github::Unavailable::Local
-                            .refusal(pin.github.as_ref().expect("GitHub pin")))
+                            .refusal_on_request(pin.github.as_ref().expect("GitHub pin")))
                     });
                     match result {
                         Ok(Some(section)) => {
@@ -573,7 +574,7 @@ impl CatalogConsumer {
                         Ok(report) => hash_reports.extend(report),
                         Err(_) => github::notice(
                             &github::Unavailable::Local
-                                .refusal(pin.github.as_ref().expect("GitHub pin")),
+                                .refusal_on_request(pin.github.as_ref().expect("GitHub pin")),
                         ),
                     }
                 }
@@ -615,6 +616,7 @@ impl CatalogConsumer {
                 Err(refusal) => return Err(refusal),
             }
         }
+        drop(sources);
         let install_personas = if request.agent_id.is_none() {
             match catalog_package_persona::install::stage(
                 &pins,

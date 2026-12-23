@@ -10,9 +10,11 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tar::EntryType;
 
+const ARCHIVE: &str = "archive.tar.gz";
 const MIB: u64 = 1024 * 1024;
 /// Git writes only the commit into the global header, so a longer one isn't its.
 const GLOBAL_HEADER_BYTES: u64 = 4 * 1024;
@@ -109,22 +111,72 @@ impl Archives {
     }
 }
 
+/// The archive of one repository at one commit, in a folder that is deleted
+/// with this value, or why it couldn't be downloaded.
+pub(super) struct Download {
+    repository: String,
+    commit: String,
+    scratch: Result<tempfile::TempDir, SourceError>,
+}
+
+impl Download {
+    fn holds(&self, entry: &Entry) -> bool {
+        self.repository == entry.repository() && self.commit == entry.commit()
+    }
+}
+
+/// The last download of one check, prefetch or placement pass.
+pub(super) type LastDownload = Arc<Mutex<Option<Download>>>;
+
 impl Sources {
+    /// Sources for one check, prefetch or placement pass. Its skills from one
+    /// repository and commit share a single download, also a failed one. An
+    /// archive can be large, so only the last one is kept, and it is deleted
+    /// together with the returned value and its clones.
+    pub(crate) fn for_one_run(&self) -> Self {
+        Self {
+            last_download: Some(LastDownload::default()),
+            ..self.clone()
+        }
+    }
+
     pub(super) fn bundle(&self, entry: &Entry) -> Result<Bundle, SourceError> {
         let deadline = Instant::now() + self.archives.timeout;
-        let scratch = self
-            .scratch()
-            .map_err(|error| SourceError::because(Unavailable::Local, &error))?;
+        let single_use = LastDownload::default();
+        let mut last = self
+            .last_download
+            .as_ref()
+            .unwrap_or(&single_use)
+            .lock()
+            .unwrap();
+        if !last.as_ref().is_some_and(|last| last.holds(entry)) {
+            // Delete the previous archive before the next one takes up space.
+            *last = None;
+        }
+        let download = last.get_or_insert_with(|| Download {
+            repository: entry.repository().into(),
+            commit: entry.commit().into(),
+            scratch: self.download(entry, deadline),
+        });
+        let scratch = download.scratch.as_ref().map_err(Clone::clone)?;
         let saved = Saved {
-            path: &scratch.path().join("archive.tar.gz"),
+            path: &scratch.path().join(ARCHIVE),
             commit: entry.commit(),
             limits: &self.archives,
             deadline,
         };
-        self.archives.download(entry, saved.path, deadline)?;
         let folder = saved.find_folder(entry.skill())?;
         let files = saved.read_files(&folder)?;
         Ok(Bundle { folder, files })
+    }
+
+    fn download(&self, entry: &Entry, deadline: Instant) -> Result<tempfile::TempDir, SourceError> {
+        let scratch = self
+            .scratch()
+            .map_err(|error| SourceError::because(Unavailable::Local, &error))?;
+        self.archives
+            .download(entry, &scratch.path().join(ARCHIVE), deadline)?;
+        Ok(scratch)
     }
 }
 

@@ -1,7 +1,7 @@
 use super::server::{gzip, refusing_address, Archive, Reply, Server};
 use super::*;
 use std::io::Read;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use tar::EntryType;
 
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
@@ -280,6 +280,16 @@ fn each_github_failure_names_its_cause() {
     const BUSY: &str =
         "GitHub didn't deliver this skill right now. Prefrontal tries again within a few minutes.";
     const LOCAL: &str = "This computer couldn't save this skill. Check the free disk space. Prefrontal tries again within a few minutes.";
+    // Nothing repeats a check, so it doesn't say that Prefrontal tries again.
+    let in_a_check = |message: &str| {
+        match message {
+        NOT_FOUND => "GitHub has no public repository with this skill at that commit, so nothing was placed.",
+        UNREACHABLE => "This computer couldn't reach GitHub to fetch this skill. Check its internet connection, then try again.",
+        BUSY => "GitHub didn't deliver this skill right now. Try again in a few minutes.",
+        LOCAL => "This computer couldn't save this skill. Check the free disk space, then try again.",
+        other => panic!("{other}"),
+    }
+    };
 
     let archive = || named_folder(Archive::of(COMMIT)).gzip();
     let reply = |reply: Reply| Server::start(move |_| reply.clone()).url;
@@ -318,6 +328,9 @@ fn each_github_failure_names_its_cause() {
         assert_eq!(refusal.code, "skill_source_unavailable", "{name}");
         assert_eq!(refusal.detail["reason"], reason, "{name}");
         assert_eq!(refusal.message, message, "{name}");
+        let checked = fixture.source.card(&entry(NAMED_HASH), None).unwrap_err();
+        assert_eq!(checked.message, in_a_check(message), "{name}");
+        assert_eq!(checked.detail, refusal.detail, "{name}");
     }
 
     // A file where the scratch folder or the cache belongs stops all writing there.
@@ -331,6 +344,8 @@ fn each_github_failure_names_its_cause() {
         assert_eq!(refusal.code, "skill_source_unavailable", "{blocked}");
         assert_eq!(refusal.detail["reason"], "local", "{blocked}");
         assert_eq!(refusal.message, LOCAL, "{blocked}");
+        let checked = fixture.source.verify(&entry(NAMED_HASH)).unwrap_err();
+        assert_eq!(checked.message, in_a_check(LOCAL), "{blocked}");
         assert!(!fixture.placed().exists());
     }
 }
@@ -386,6 +401,213 @@ fn a_failed_github_fetch_is_tried_again_within_five_minutes_and_can_succeed() {
     pass(Duration::from_secs(5 * 60));
     assert!(fixture.source.reconcile(&[&entry]).is_empty());
     assert!(fixture.placed().join("SKILL.md").is_file());
+}
+
+#[test]
+fn a_check_after_a_failed_download_downloads_again_and_ends_the_wait_for_placement() {
+    let fixed = Arc::new(AtomicBool::new(false));
+    let body = named_folder(Archive::of(COMMIT)).gzip();
+    let server = Server::start({
+        let fixed = Arc::clone(&fixed);
+        move |_| {
+            if fixed.load(Ordering::SeqCst) {
+                Reply::archive(body.clone())
+            } else {
+                Reply {
+                    missing: 10,
+                    ..Reply::archive(Vec::new())
+                }
+            }
+        }
+    });
+    let fixture = Fixture::new(&server.url);
+    let entry = entry(NAMED_HASH);
+    let failed = fixture.source.card(&entry, None).unwrap_err();
+    assert_eq!(failed.code, "skill_source_unavailable");
+    assert_eq!(failed.detail["reason"], "unreachable");
+    assert_eq!(failed.message, "This computer couldn't reach GitHub to fetch this skill. Check its internet connection, then try again.");
+    // The placement pass still waits, and says that it tries again by itself.
+    let waiting = fixture.refused(&entry);
+    assert!(
+        waiting.message.ends_with(
+            "Check its internet connection. Prefrontal tries again within a few minutes."
+        ),
+        "{waiting:?}"
+    );
+    assert_eq!(fixture.source.fetches(), 1);
+
+    // A prefetch has no person who reads its refusal, but it follows a check.
+    assert!(fixture.source.hash_report(&entry).is_none());
+    assert_eq!(fixture.source.fetches(), 2);
+
+    fixed.store(true, Ordering::SeqCst);
+    fixture.source.card(&entry, None).unwrap();
+    assert_eq!(fixture.source.fetches(), 3);
+    assert!(fixture.source.reconcile(&[&entry]).is_empty());
+    assert!(fixture.placed().join("SKILL.md").is_file());
+    assert_eq!(fixture.source.fetches(), 3);
+}
+
+const NAMES: [&str; 5] = ["one", "two", "three", "four", "five"];
+
+/// Five skills of one commit, and the archive with all of them.
+fn five_skills() -> (Vec<Entry>, Vec<u8>) {
+    let mut archive = Archive::of(COMMIT).folder("skills");
+    let mut entries = Vec::new();
+    for name in NAMES {
+        let text = format!("---\nname: {name}\ndescription: Skill {name}.\n---\nText\n");
+        archive = archive
+            .folder(&format!("skills/{name}"))
+            .file(&format!("skills/{name}/SKILL.md"), text.as_bytes());
+        let file = File {
+            path: "SKILL.md".into(),
+            mode: "100644".into(),
+            bytes: text.into_bytes(),
+        };
+        let name = format!("github:example-org/demo#{name}");
+        entries.push(entry_from_parts(&name, COMMIT, &content_hash(&[file]).unwrap()).unwrap());
+    }
+    (entries, archive.gzip())
+}
+
+/// A server with this archive that counts its requests and fails while told to.
+fn counting_server(body: Vec<u8>, fails: &Arc<AtomicBool>) -> (Server, Arc<AtomicUsize>) {
+    let requests = Arc::new(AtomicUsize::new(0));
+    let server = Server::start({
+        let (requests, fails) = (Arc::clone(&requests), Arc::clone(fails));
+        move |_| {
+            requests.fetch_add(1, Ordering::SeqCst);
+            if fails.load(Ordering::SeqCst) {
+                Reply::status(503)
+            } else {
+                Reply::archive(body.clone())
+            }
+        }
+    });
+    (server, requests)
+}
+
+#[tokio::test]
+async fn one_check_prefetch_or_placement_pass_downloads_the_archive_of_a_commit_once() {
+    use crate::catalog_consumer::{CatalogConsumer, CHECK_OP, PREFETCH_OP};
+    let entries = |entries: &[Entry]| entries.iter().map(pin).collect::<Vec<_>>();
+    let entorhinal = subc_protocol::Principal::Reserved {
+        module_id: "entorhinal".into(),
+    };
+    for run in [CHECK_OP, PREFETCH_OP, "placement"] {
+        let (wanted, body) = five_skills();
+        let fails = Arc::new(AtomicBool::new(true));
+        let (server, requests) = counting_server(body, &fails);
+        let fixture = Fixture::new(&server.url);
+        let archives_left = || {
+            fs::read_dir(fixture.scratch.path().join("data/scratch"))
+                .unwrap()
+                .count()
+        };
+        let cache = crate::catalog_blob::BlobCache::new(fixture.scratch.path().join("blobs"))
+            .with_github_skills(fixture.source.clone());
+        let target = json!({"generation":1,"locked":[],"ready":[],"active":null});
+        let consumer = CatalogConsumer::new(Arc::new(InstallWire(Mutex::new(target))), cache);
+        let params =
+            json!({"plan_id":"plan", "generation_id":"generation", "packages":entries(&wanted)});
+        // Whether the run got every skill.
+        let go = || async {
+            if run == "placement" {
+                let (source, wanted) = (fixture.source.clone(), wanted.clone());
+                return tokio::task::spawn_blocking(move || {
+                    source
+                        .reconcile(&wanted.iter().collect::<Vec<_>>())
+                        .is_empty()
+                })
+                .await
+                .unwrap();
+            }
+            let reply = consumer
+                .internal(Some(&entorhinal), run, params.clone())
+                .await
+                .unwrap();
+            match run {
+                CHECK_OP => reply["ok"] == true,
+                _ => reply["github_skills"].as_array().unwrap().len() == NAMES.len(),
+            }
+        };
+        assert!(!go().await, "{run}");
+        assert_eq!(requests.load(Ordering::SeqCst), 1, "{run}: a failed try");
+        assert_eq!(archives_left(), 0, "{run}");
+
+        // The next run downloads again, so nothing outlives the run before it.
+        fails.store(false, Ordering::SeqCst);
+        *fixture.source.failed.ahead.lock().unwrap() += Duration::from_secs(5 * 60);
+        assert!(go().await, "{run}");
+        assert_eq!(requests.load(Ordering::SeqCst), 2, "{run}");
+        assert_eq!(archives_left(), 0, "{run}");
+        for entry in &wanted {
+            assert!(fixture.source.cached(entry).is_some(), "{run}");
+        }
+    }
+}
+
+#[test]
+fn skills_of_different_commits_never_share_an_archive() {
+    let next = "9".repeat(40);
+    let old_text = NEXT_TEXT;
+    let new_text = b"---\nname: folder-check\ndescription: Check folders.\n---\nThird text\n";
+    let archive = |commit: &str, text: &[u8]| {
+        Archive::of(commit)
+            .folder("folder-check")
+            .file("folder-check/SKILL.md", text)
+    };
+    let server = Server::archives([archive(COMMIT, old_text), archive(&next, new_text)]);
+    let fixture = Fixture::new(&server.url);
+    let source = fixture.source.for_one_run();
+    let entry_of = |commit: &str, text: &[u8]| {
+        let file = File {
+            path: "SKILL.md".into(),
+            mode: "100644".into(),
+            bytes: text.to_vec(),
+        };
+        entry_from_parts(
+            "github:example-org/demo#folder-check",
+            commit,
+            &content_hash(&[file]).unwrap(),
+        )
+        .unwrap()
+    };
+    let (old, new) = (entry_of(COMMIT, old_text), entry_of(&next, new_text));
+    let card = source.card(&new, Some(&old)).unwrap();
+    assert!(card.contains("-New text\n+Third text\n"), "{card}");
+}
+
+#[test]
+fn a_damaged_cached_skill_is_replaced_by_the_next_download() {
+    let server = Server::archives([named_folder(Archive::of(COMMIT))]);
+    let fixture = Fixture::new(&server.url);
+    let entry = entry(NAMED_HASH);
+    fixture.source.checked(&entry).unwrap();
+    let cached = fixture.source.cache_path(&entry);
+    let damages: [&dyn Fn(); 2] = [
+        &|| fs::write(cached.join("SKILL.md"), b"").unwrap(),
+        &|| fs::remove_file(cached.join("SKILL.md")).unwrap(),
+    ];
+    for (index, damage) in damages.into_iter().enumerate() {
+        damage();
+        assert!(fixture.source.cached(&entry).is_none());
+        for _ in 0..3 {
+            let bundle = fixture.source.checked(&entry).unwrap();
+            assert_eq!(bundle.skill_text(), NEXT_TEXT);
+        }
+        assert_eq!(fixture.source.fetches(), index + 2);
+        assert_eq!(fs::read(cached.join("SKILL.md")).unwrap(), NEXT_TEXT);
+        let copies = fs::read_dir(cached.parent().unwrap()).unwrap().count();
+        assert_eq!(copies, 1, "the damaged copy is deleted");
+    }
+
+    // An intact copy stays, for example when two checks fetched it together.
+    let note = cached.join("untouched");
+    fs::write(&note, b"").unwrap();
+    let bundle = fixture.source.checked(&entry).unwrap();
+    fixture.source.save(&entry, &bundle).unwrap();
+    assert!(note.exists());
 }
 
 /// Runs one test of this module again in its own process. The environment is

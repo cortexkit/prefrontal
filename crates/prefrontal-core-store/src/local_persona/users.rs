@@ -67,6 +67,11 @@ pub(super) struct PersonaUse {
 /// digest, or a quick-session slot whose value is `name@digest` for it.
 /// Agent names come from the `agent` compatibility view, which reads the
 /// identity replica once this store has cut over to it.
+///
+/// An agent with a terminal reason was retired or merged into another. That is
+/// final, and its configuration is already deleted, so its pin is no use. Every
+/// Fonso that can come back has none: an archived one, one that is moving or was
+/// released, and one whose row is missing from the replica for now.
 /// Reads every user in the scope with a single statement, in no particular order.
 /// A slot value ends in its 64-character digest, so the slot branch looks the
 /// version up by primary key and then compares the whole `name@digest` value.
@@ -83,7 +88,7 @@ pub(super) fn persona_uses(
         "SELECT p.lineage,p.version,pin.agent_id,a.name,NULL
          FROM private_persona_pin pin JOIN private_persona p ON p.digest=pin.digest
          LEFT JOIN agent a ON a.agent_id=pin.agent_id
-         WHERE {filter}
+         WHERE {filter} AND a.terminal_reason IS NULL
          UNION ALL
          SELECT p.lineage,p.version,NULL,NULL,s.slot
          FROM (SELECT 0 AS slot,persona_0 AS persona FROM quick_session_personas WHERE singleton=1
@@ -108,6 +113,18 @@ pub(super) fn persona_uses(
         })
     })?;
     rows.collect()
+}
+
+/// Removes the pins on one version that `persona_uses` leaves out, so that the
+/// version can be deleted.
+pub(super) fn drop_final_pins(conn: &Connection, digest: &str) -> rusqlite::Result<()> {
+    conn.execute(
+        "DELETE FROM private_persona_pin WHERE digest=?1
+         AND EXISTS(SELECT 1 FROM agent a WHERE a.agent_id=private_persona_pin.agent_id
+                    AND a.terminal_reason IS NOT NULL)",
+        [digest],
+    )?;
+    Ok(())
 }
 
 /// Groups uses by lineage. Versions without a lineage are retired and are not

@@ -196,6 +196,9 @@ impl Input {
         installed: &InstalledPackages,
         cache: &BlobCache,
     ) -> Result<Option<SavedLayer>, ErrorBody> {
+        // An edit that keeps a composed persona as it was, although its base has
+        // an update.
+        let mut keeps_composed = false;
         let (layer, forked_from, message_tool_snapshot) = match self {
             Self::Create { layer, .. } => {
                 check_message_tools(&layer.body, &MessageToolSnapshot::new())?;
@@ -206,7 +209,12 @@ impl Input {
                 let package = checked_package(source)?;
                 check_message_tools(&layer.body, &source.message_tool_snapshot)?;
                 if same_layer(layer, &package) {
-                    return Ok(None);
+                    // Without a change of the text, a save still takes the update
+                    // of a base that waits for the person.
+                    if private::base_updates(&package, installed)?.is_empty() {
+                        return Ok(None);
+                    }
+                    keeps_composed = private::resolved_dependencies(&package)?.is_none();
                 }
                 let mut layer = layer.clone();
                 layer.slug = own_slug(&package)?;
@@ -214,7 +222,13 @@ impl Input {
             }
             Self::Fork { .. } => self.forked(source, installed, cache)?,
         };
-        let saved = compile(&layer, installed, cache)?;
+        let saved = match compile(&layer, installed, cache) {
+            // The editor can't save every persona that was composed in a hire. The
+            // persona list asks for no edit of such a persona, so saving it as it
+            // is stays without effect instead of failing.
+            Err(_) if keeps_composed => return Ok(None),
+            saved => saved?,
+        };
         // An app can send the versions of an older read. Compiling replaces them
         // with the installed ones, and only then is it clear that nothing changed.
         if matches!(self, Self::Edit { .. })

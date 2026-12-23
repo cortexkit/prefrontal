@@ -1,6 +1,7 @@
 use super::package::{Marker, Wanted, PACKAGE_MARKER};
 use super::{
-    content_hash, digest, notice, Bundle, Entry, File, Sources, CONFLICT, MARKER, REPLACED,
+    content_hash, digest, notice, Bundle, Entry, File, Sources, CONFLICT, FOLDER_UNUSABLE, MARKER,
+    REPLACED,
 };
 use crate::catalog_generation::CatalogRefusal;
 use serde::{Deserialize, Serialize};
@@ -16,6 +17,19 @@ pub(super) const CACHE_BYTES: u64 = 64 * 1024 * 1024;
 pub(super) struct Receipt {
     folder: String,
     pub(super) paths: Vec<(String, String)>,
+}
+
+impl Receipt {
+    fn of(bundle: &Bundle) -> Self {
+        Self {
+            folder: bundle.folder.clone(),
+            paths: bundle
+                .files
+                .iter()
+                .map(|file| (file.path.clone(), file.mode.clone()))
+                .collect(),
+        }
+    }
 }
 
 fn invalid() -> io::Error {
@@ -186,16 +200,27 @@ fn write_files(root: &Path, bundle: &Bundle) -> io::Result<()> {
     Ok(())
 }
 
-fn directory(path: &Path) -> io::Result<()> {
-    match fs::create_dir(path) {
-        Ok(()) => Ok(()),
-        Err(error)
-            if error.kind() == io::ErrorKind::AlreadyExists
-                && fs::symlink_metadata(path)?.is_dir() =>
-        {
-            Ok(())
+/// The shared skills folder in `home`, created if it's missing, or why it can't
+/// be used. A link to a folder counts, because people keep this folder in a
+/// repository of their own.
+fn skills_folder(home: &Path) -> Result<PathBuf, String> {
+    let parent = home.join(".agents");
+    let skills = parent.join("skills");
+    let exists = |error: &io::Error| error.kind() == io::ErrorKind::AlreadyExists;
+    // If the parent exists and isn't a folder, creating the folder in it says so.
+    if let Err(error) = fs::create_dir(parent) {
+        if !exists(&error) {
+            return Err(error.to_string());
         }
-        Err(error) => Err(error),
+    }
+    match fs::create_dir(&skills) {
+        Err(error) if exists(&error) => match fs::metadata(&skills) {
+            Ok(metadata) if metadata.is_dir() => Ok(skills),
+            Ok(_) => Err("it is a file, not a folder".into()),
+            Err(error) => Err(error.to_string()),
+        },
+        Err(error) => Err(error.to_string()),
+        Ok(()) => Ok(skills),
     }
 }
 
@@ -238,22 +263,22 @@ impl Sources {
         let staged = tempfile::tempdir_in(content)?;
         write_files(staged.path(), bundle)?;
         match rename_exclusive(staged.path(), &path) {
-            Ok(()) => {}
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(error) => return Err(error),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                let intact = read_cached(&path, Receipt::of(bundle))
+                    .ok()
+                    .and_then(|kept| content_hash(&kept.files).ok())
+                    .is_some_and(|hash| hash == entry.content_sha256());
+                if !intact {
+                    replace_damaged(content, staged.path(), &path)?;
+                }
+            }
+            result => result?,
         }
         self.save_receipt(&Marker::Github(entry.clone()), bundle)
     }
 
     fn save_receipt(&self, marker: &Marker, bundle: &Bundle) -> io::Result<()> {
-        let receipt = Receipt {
-            folder: bundle.folder.clone(),
-            paths: bundle
-                .files
-                .iter()
-                .map(|file| (file.path.clone(), file.mode.clone()))
-                .collect(),
-        };
+        let receipt = Receipt::of(bundle);
         let path = self.receipt_path(marker);
         let parent = path.parent().expect("receipt has a parent");
         fs::create_dir_all(parent)?;
@@ -288,25 +313,21 @@ impl Sources {
         if wanted.is_empty() && !placed.is_dir() {
             return failures;
         }
-        let skills = self
-            .home
-            .as_ref()
-            .map(|home| home.join(".agents").join("skills"));
-        let result = skills.as_ref().ok_or_else(invalid).and_then(|skills| {
-            directory(skills.parent().expect("skills has .agents parent"))?;
-            directory(skills)?;
-            fs::create_dir_all(&placed)
-        });
-        if result.is_err() {
-            for entry in wanted {
-                failures.insert(entry.name().into(), entry.refusal(CONFLICT));
+        let skills = match self.home.as_deref().map(skills_folder) {
+            Some(Ok(skills)) if fs::create_dir_all(&placed).is_ok() => skills,
+            unusable => {
+                for entry in wanted {
+                    let failure = match &unusable {
+                        Some(Err(reason)) => entry.folder_unusable(reason),
+                        // There is no home, or Prefrontal's own records can't be kept.
+                        _ => entry.refusal(CONFLICT),
+                    };
+                    notice(&failure);
+                    failures.insert(entry.name().into(), failure);
+                }
+                return failures;
             }
-            for failure in failures.values() {
-                notice(failure);
-            }
-            return failures;
-        }
-        let skills = skills.expect("validated home");
+        };
         remove_abandoned(&skills);
         // Folders this computer placed whose skill is gone. A wanted skill of
         // the same name takes such a folder over in one swap; the rest is removed.
@@ -327,6 +348,7 @@ impl Sources {
         let (packages, github): (Vec<_>, Vec<_>) = wanted
             .iter()
             .partition(|entry| matches!(entry, Wanted::Package(_)));
+        let sources = self.for_one_run();
         let mut owners = BTreeMap::<&str, &str>::new();
         for entry in packages.into_iter().chain(github) {
             if let (Wanted::Github(_), Some(&package)) = (entry, owners.get(entry.folder())) {
@@ -335,7 +357,7 @@ impl Sources {
                 failures.insert(entry.name().into(), replaced);
                 continue;
             }
-            let placed = self.place(&skills, &placed, entry, locked, &released);
+            let placed = sources.place(&skills, &placed, entry, locked, &released);
             if matches!(entry, Wanted::Package(_)) {
                 match &placed {
                     Ok(()) => {
@@ -344,7 +366,7 @@ impl Sources {
                     // The package keeps its claim on a folder it can't have:
                     // Prefrontal serves its text from the cached archive. It has
                     // no claim if its own files can't be placed.
-                    Err(error) if error.code == CONFLICT => {
+                    Err(error) if [CONFLICT, FOLDER_UNUSABLE].contains(&error.code.as_str()) => {
                         owners.entry(entry.folder()).or_insert(entry.name());
                     }
                     Err(_) => {}
@@ -420,7 +442,10 @@ impl Sources {
             return Ok(());
         }
         let (marker, bundle) = match entry {
-            Wanted::Github(github) => (Marker::Github(github.clone()), self.checked(github)?),
+            Wanted::Github(github) => (
+                Marker::Github(github.clone()),
+                self.checked_in_pass(github)?,
+            ),
             Wanted::Package(package) => {
                 let (marker, bundle) = package.bundle()?;
                 // Hosts without executable bits read the modes from here.
@@ -429,8 +454,15 @@ impl Sources {
                 (marker, bundle)
             }
         };
+        let staged = staging(skills).map_err(|error| {
+            // This error adds the path of the new folder to the system's words.
+            let error = error.to_string();
+            let reason = error.split(" at path ").next().unwrap_or(&error);
+            entry.folder_unusable(reason)
+        })?;
         install_bundle(
             skills,
+            &staged,
             &target,
             &marker,
             existing.as_ref(),
@@ -483,13 +515,13 @@ fn remove_abandoned(skills: &Path) {
 
 fn install_bundle(
     skills: &Path,
+    staged: &tempfile::TempDir,
     target: &Path,
     marker: &Marker,
     existing: Option<&Marker>,
     bundle: &Bundle,
     record: &Path,
 ) -> io::Result<()> {
-    let staged = staging(skills)?;
     write_files(staged.path(), bundle)?;
     let bytes = serde_json::to_vec(marker)?;
     fs::write(staged.path().join(marker.file_name()), &bytes)?;
@@ -553,6 +585,22 @@ fn swap_owned(staged: &Path, target: &Path, old: &Marker) -> io::Result<bool> {
     // Someone replaced the folder in the meantime. Give theirs back.
     exchange(staged, target)?;
     Err(invalid())
+}
+
+/// Puts the staged copy of a cached skill in the place of a damaged one, in a
+/// single step where the system can exchange two folders. Elsewhere a reader can
+/// find no copy for a moment, and then fetches the skill, but never a part of one.
+fn replace_damaged(content: &Path, staged: &Path, path: &Path) -> io::Result<()> {
+    if exchange(staged, path).is_ok() {
+        return Ok(());
+    }
+    let aside = tempfile::tempdir_in(content)?;
+    fs::rename(path, aside.path().join("damaged"))?;
+    match rename_exclusive(staged, path) {
+        // Another process put its copy there first.
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+        result => result,
+    }
 }
 
 fn move_owned(
