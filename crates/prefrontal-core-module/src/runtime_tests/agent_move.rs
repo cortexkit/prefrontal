@@ -288,9 +288,8 @@ impl MoveDoor for Door {
             "session.read" => Ok(
                 json!({"bytes": &bytes[offset*2..offset*2+2*params["limit"].as_u64().unwrap() as usize]}),
             ),
-            "session.cover" => {
-                Ok(json!({"durableOffset":bytes.len()/2,"cloudOffset":bytes.len()/2}))
-            }
+            // `session.cover` too: it reports a cloud copy, which a computer without
+            // a cloud backup never gets, so a move must not ask for one.
             _ => panic!("unexpected session-door method {method}"),
         }
     }
@@ -768,10 +767,6 @@ impl MoveDoor for CountingDoor {
                 let offset = self.0.fetch_add(size, Relaxed);
                 assert_eq!(params["fromOffset"], offset);
                 Ok(json!({"durableOffset":offset+size}))
-            }
-            "session.cover" => {
-                let size = self.0.load(Relaxed);
-                Ok(json!({"durableOffset":size,"cloudOffset":size}))
             }
             _ => panic!("unexpected door request: {method}"),
         }

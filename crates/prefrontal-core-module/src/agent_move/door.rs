@@ -131,18 +131,10 @@ fn hex(data: &[u8]) -> String {
         .collect()
 }
 
-pub(super) async fn cover(door: &dyn MoveDoor, session: &str, end: u64) -> Result<(), ErrorBody> {
-    let cover = door
-        .call("session.cover", json!({"sessionRef":session}))
-        .await?;
-    if cover["durableOffset"].as_u64() != Some(end)
-        || cover["cloudOffset"].as_u64().unwrap_or(0) < end
-    {
-        return Err(unavailable("the move stream is not covered yet"));
-    }
-    Ok(())
-}
-
+/// Hands the move stream over. Every `session.admit` answers only after its bytes
+/// are saved on this computer, and sealing the cut checks them again, so nothing
+/// waits for a cloud copy here: without a cloud backup there never is one, and
+/// the other computer reads the stream through the hub.
 pub(super) async fn upload(
     door: &dyn MoveDoor,
     session: &str,
@@ -195,7 +187,7 @@ pub(super) async fn upload(
         }
         offset = next;
     }
-    cover(door, session, len).await
+    Ok(())
 }
 
 pub(super) struct SealedStream {

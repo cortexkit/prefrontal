@@ -118,16 +118,16 @@ async fn concurrent_duplicate_prepare_replays_without_uploading_again() {
     #[derive(Default)]
     struct PausedDoor {
         door: Door,
-        cover_calls: AtomicUsize,
-        covering: Notify,
+        admit_calls: AtomicUsize,
+        admitting: Notify,
         resume: Notify,
     }
 
     #[async_trait::async_trait]
     impl MoveDoor for PausedDoor {
         async fn call(&self, method: &str, params: Value) -> Result<Value, ErrorBody> {
-            if method == "session.cover" && self.cover_calls.fetch_add(1, Ordering::SeqCst) == 0 {
-                self.covering.notify_one();
+            if method == "session.admit" && self.admit_calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                self.admitting.notify_one();
                 self.resume.notified().await;
             }
             self.door.call(method, params).await
@@ -140,7 +140,7 @@ async fn concurrent_duplicate_prepare_replays_without_uploading_again() {
     let prepare = || a.call(&door, "agent_data.prepare", &params);
     let (first, duplicate) = tokio::time::timeout(std::time::Duration::from_secs(15), async {
         tokio::join!(prepare(), async {
-            door.covering.notified().await;
+            door.admitting.notified().await;
             let duplicate = prepare();
             tokio::pin!(duplicate);
             assert!(futures_util::poll!(&mut duplicate).is_pending());
@@ -149,23 +149,23 @@ async fn concurrent_duplicate_prepare_replays_without_uploading_again() {
         })
     })
     .await
-    .expect("the first prepare did not reach coverage");
+    .expect("the first prepare did not reach the upload");
     assert_eq!(first.unwrap(), duplicate.unwrap());
-    assert_eq!(door.cover_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(door.admit_calls.load(Ordering::SeqCst), 1);
 }
 
 #[tokio::test]
 async fn abort_removes_a_checkpointed_prepare_spool() {
     #[derive(Default)]
-    struct UncoveredDoor(Door);
+    struct RefusingDoor(Door);
 
     #[async_trait::async_trait]
-    impl MoveDoor for UncoveredDoor {
+    impl MoveDoor for RefusingDoor {
         async fn call(&self, method: &str, params: Value) -> Result<Value, ErrorBody> {
-            if method == "session.cover" {
+            if matches!(method, "session.admit" | "session.read") {
                 return Err(ErrorBody::new(
                     RefusalCode::Unavailable,
-                    "fixture did not cover",
+                    "fixture takes no bytes",
                 ));
             }
             self.0.call(method, params).await
@@ -173,7 +173,7 @@ async fn abort_removes_a_checkpointed_prepare_spool() {
     }
 
     let a = Rig::new();
-    let door = UncoveredDoor::default();
+    let door = RefusingDoor::default();
     let params = request(CUT);
     assert_eq!(
         a.call(&door, "agent_data.prepare", &params)

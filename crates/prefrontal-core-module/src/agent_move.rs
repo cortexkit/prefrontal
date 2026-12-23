@@ -441,7 +441,6 @@ async fn change(
                 ));
             }
             let session = session_ref(&state.agent_id, cut);
-            door::cover(door, &session, len).await?;
             let reply = value(ExportReply::new(vec![ExportedItem::new(session, len)]));
             if !store
                 .finish_move_export(
