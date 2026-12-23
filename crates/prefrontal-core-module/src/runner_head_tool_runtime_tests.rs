@@ -1850,6 +1850,8 @@ async fn ask_update_same_path_keeps_identical_bytes_unchanged_past_reshare_windo
         reply_text(&unchanged).contains("unchanged (revision 1)"),
         "{unchanged}"
     );
+    // The size tells an agent that raced its own edit which bytes were read.
+    assert!(reply_text(&unchanged).contains("(10 bytes)"), "{unchanged}");
     assert_eq!(f.state.store.ask_artifact_pointers(&ask).unwrap(), original);
     module.shutdown().await;
 }

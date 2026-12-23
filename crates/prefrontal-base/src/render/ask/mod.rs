@@ -517,8 +517,9 @@ fn render_update(input: &Value, now_ms: i64) -> Result<String, RenderError> {
             policy()
         ),
         "unchanged" => format!(
-            "{request_id} · unchanged (revision {revision}): the update matched what is already recorded · {}{attachments}",
-            policy()
+            "{request_id} · unchanged (revision {revision}): the update matched what is already recorded · {}{attachments}{}",
+            policy(),
+            kept_file_copies(request).unwrap_or_default()
         ),
         "already_answered" => format!(
             "Error: {request_id} was already answered; the recorded answer wins and the ask cannot be updated. Ask a new question if the decision is still open."
@@ -531,12 +532,33 @@ fn render_update(input: &Value, now_ms: i64) -> Result<String, RenderError> {
     })
 }
 
+/// Name the stored copies with their sizes when an update found nothing new. An
+/// agent that edits a file and updates the ask in one batch of calls can have the
+/// old bytes read; the size shows it, and "unchanged" alone doesn't.
+fn kept_file_copies(request: Option<&Map<String, Value>>) -> Option<String> {
+    let copies = request?
+        .get("attachments")?
+        .as_array()?
+        .iter()
+        .filter_map(|attachment| {
+            let title = attachment.get("title")?.as_str()?;
+            let bytes = attachment.get("byteCount")?.as_i64()?;
+            Some(format!("{title} ({bytes} bytes)"))
+        })
+        .collect::<Vec<_>>();
+    (!copies.is_empty()).then(|| {
+        format!(
+            " · attached files as stored: {}. If one has changed since, update again in a step after the edit.",
+            copies.join(", ")
+        )
+    })
+}
+
 /// Name what an attachment replacement removed: sending `attachments` on an
 /// update replaces the whole list, so an agent that meant to refresh one file
 /// needs to learn it dropped the rest. The sentence carries the counts before
 /// and after plus the removed titles, and stays out of the reply entirely when
-/// the list did not change. The sentence is placeholder copy, prefixed so it
-/// reads as unfinished until its final wording is written.
+/// the list did not change.
 fn attachment_change_note(input: &Value) -> Option<String> {
     let change = input.get("attachmentChange")?;
     let before = change.get("before").and_then(Value::as_u64)?;
