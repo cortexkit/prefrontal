@@ -239,8 +239,12 @@ pub(super) fn verify_delivery_containment(
     {
         let (later, rejected) = ancestral_delivery_edits(repo_path, tip, merged, facts)?;
         if !rejected.is_empty() || !remaining.is_subset(&later) {
-            // A path not proven to have integrated still needs an explicit list.
-            return Ok(DeliveryContainment::NotContained(remaining));
+            // A path not proven to have integrated still needs an explicit list. The
+            // partial check asks for the rejected ones too, also when the comparison
+            // finds their content, so the refusal must offer them all.
+            return Ok(DeliveryContainment::NotContained(
+                remaining.into_iter().chain(rejected).collect(),
+            ));
         }
         if later.is_empty() {
             return Ok(DeliveryContainment::Contained(Vec::new()));

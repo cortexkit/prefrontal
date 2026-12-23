@@ -734,6 +734,68 @@ fn settle_conflict_resolution_records_the_path_changed_at_landing() {
     );
 }
 
+/// The branch already had the delivery's change to one file, with more beside it, so
+/// the merge kept the branch's version there. Another file was resolved by hand and
+/// dropped. The offered retry has to name both, or settle refuses its own advice.
+#[test]
+fn settle_accepts_the_retry_it_offers_when_the_branch_already_had_a_file() {
+    let repo = tempfile::tempdir_in(prefrontal_test_support::scratch_root()).unwrap();
+    let repo = repo.path();
+    init_repo(repo);
+    let lines = |first: &str, last: &str| format!("{first}\n2\n3\n4\n5\n6\n7\n8\n{last}\n");
+    fixture_commit(repo, "shared.txt", &lines("one", "nine"));
+    let base = fixture_commit(repo, "page.md", "base line\n");
+    fixture_git(repo, &["checkout", "-qb", "delivery"]);
+    fixture_commit(repo, "shared.txt", &lines("delivered", "nine"));
+    let tip = fixture_commit(repo, "page.md", "worker line\n");
+    fixture_git(repo, &["checkout", "-q", "main"]);
+    fixture_commit(repo, "shared.txt", &lines("delivered", "sibling"));
+    fixture_commit(repo, "page.md", "main line\n");
+    let repo_path = repo.to_string_lossy();
+    let merge = git_raw(
+        &repo_path,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t.t",
+            "merge",
+            "--no-commit",
+            &tip,
+        ],
+    )
+    .unwrap();
+    assert_eq!(merge.status.code(), Some(1), "{merge:?}");
+    let merged = fixture_commit(repo, "page.md", "main line\n");
+
+    let refusal = prepare_settlement_git_effect(
+        verify_landed_delivery(&repo_path, &base, &tip, &merged),
+        None,
+        Some(true),
+    )
+    .unwrap_err();
+    assert_eq!(refusal.code, "not_integrated", "{refusal}");
+    let retry = partial_retry_from_message(&refusal);
+    assert_eq!(
+        retry["merged_with_changes"],
+        serde_json::json!(["page.md", "shared.txt"]),
+        "{refusal}"
+    );
+
+    let offered: Vec<String> =
+        serde_json::from_value(retry["merged_with_changes"].clone()).unwrap();
+    prepare_settlement_git_effect(
+        VerifyAndApplyGitEffectInput {
+            git_effect_policy: GitEffectPolicy::Partial,
+            merged_with_changes: &offered,
+            ..verify_landed_delivery(&repo_path, &base, &tip, &merged)
+        },
+        None,
+        Some(true),
+    )
+    .unwrap();
+}
+
 #[test]
 fn settle_by_name_reads_linked_worktree_tip_despite_ambient_git_directory() {
     const BRANCH: &str = "batch-landing";
