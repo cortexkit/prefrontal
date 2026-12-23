@@ -8,7 +8,7 @@ use prefrontal_core_store::runner_head_typed::PreparedFirstSend;
 use super::*;
 use crate::fetch_plan::{admission::compaction_undecided, plan::FetchPlan};
 use crate::harness_move_clients::model_runner::start_failure;
-use crate::routing_cooldown::{RouteCooldownRecorder, RouteModelFact};
+use crate::routing_cooldown::RouteCooldownRecorder;
 
 const MODEL_LIST_WAITS: [Duration; 4] = [
     Duration::from_secs(1),
@@ -195,6 +195,10 @@ fn first_send_params(pinned: &RunnerHeadBinding, request: &FirstSend) -> CallRes
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::routing_cooldown::{
+        RouteCooldownUpdate, RouteModelFact, RouteSelectInput, RouteSelectResult,
+    };
+    use futures_util::future::BoxFuture;
 
     #[test]
     fn the_input_limit_leaves_room_for_the_longest_answer() {
@@ -226,9 +230,20 @@ mod tests {
             &'a self,
             _: &'a str,
             _: &'a str,
-        ) -> futures_util::future::BoxFuture<'a, Result<RouteModelFact, String>> {
+        ) -> BoxFuture<'a, Result<RouteModelFact, String>> {
             self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             Box::pin(async { Err("starting".into()) })
+        }
+
+        fn record_cooldown(&self, _: RouteCooldownUpdate) -> BoxFuture<'_, Result<(), String>> {
+            unreachable!("a model's size records no cooldown")
+        }
+
+        fn select_route(
+            &self,
+            _: RouteSelectInput,
+        ) -> BoxFuture<'_, Result<RouteSelectResult, String>> {
+            unreachable!("a model's size selects no route")
         }
     }
 
