@@ -496,8 +496,8 @@ impl WorkService {
     }
 
     /// A capped project's ready workers enter in durable arrival order. A
-    /// routing hold that is not due cannot use the project's running budget,
-    /// and neither can a refused message, which needs no place of its own.
+    /// launch that waits for a model account doesn't count until its next try,
+    /// and a refused message never does, because it needs no place of its own.
     pub fn try_task_slot(
         &self,
         task_id: &str,

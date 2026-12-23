@@ -30,3 +30,6 @@ windows-sys = { version = "0.61.2", features = [
 [dev-dependencies]
 prefrontal-test-support = { path = "../prefrontal-test-support" }
 tokio = { workspace = true, features = ["process", "rt-multi-thread", "macros", "time"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Security_Authorization"] }

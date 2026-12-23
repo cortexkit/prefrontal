@@ -23,11 +23,12 @@ use windows_sys::{
         NtQueryInformationProcess, ProcessBasicInformation, ProcessWow64Information,
     },
     Win32::{
-        Foundation::{ERROR_NO_MORE_FILES, INVALID_HANDLE_VALUE, STILL_ACTIVE},
+        Foundation::{
+            ERROR_ACCESS_DENIED, ERROR_NO_MORE_FILES, INVALID_HANDLE_VALUE, STILL_ACTIVE,
+        },
         Security::{
-            EqualSid, GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation,
-            TokenIntegrityLevel, TokenUser, TOKEN_INFORMATION_CLASS, TOKEN_MANDATORY_LABEL,
-            TOKEN_QUERY, TOKEN_USER,
+            EqualSid, GetTokenInformation, TokenUser, TOKEN_INFORMATION_CLASS, TOKEN_QUERY,
+            TOKEN_USER,
         },
         System::{
             Diagnostics::{
@@ -57,9 +58,9 @@ pub struct WorkingFolder {
 
 /// The working folder of every program this person is running.
 ///
-/// Programs of other people, and those with more rights than this process that it can't look
-/// into, are left out. A program of the same person and with the same rights that can't be
-/// read makes the whole listing fail, because it may work in any folder.
+/// Programs of other people, and those that refuse to be read by this process, are left out.
+/// If reading fails for any other reason the whole listing fails, because the program may
+/// work in any folder.
 pub fn windows_working_folders(deadline: Instant) -> io::Result<Vec<WorkingFolder>> {
     let own_pid = std::process::id();
     let this = open_process(own_pid, PROCESS_QUERY_LIMITED_INFORMATION)?;
@@ -106,7 +107,7 @@ pub fn windows_working_folders(deadline: Instant) -> io::Result<Vec<WorkingFolde
 }
 
 /// `None` for a process that has ended, has no working folder, belongs to somebody else, or
-/// has more rights than `person` and can't be read.
+/// refuses to be read.
 fn folder_of(pid: u32, person: &Owner) -> io::Result<Option<PathBuf>> {
     // The processes of the system and of other people refuse one of these two.
     let Ok(process) = open_process(pid, PROCESS_QUERY_LIMITED_INFORMATION) else {
@@ -119,7 +120,7 @@ fn folder_of(pid: u32, person: &Owner) -> io::Result<Option<PathBuf>> {
         return Ok(None);
     }
     match working_folder(pid, process.as_handle()) {
-        Err(_) if owner.integrity > person.integrity || has_ended(process.as_handle()) => Ok(None),
+        Err(_) if has_ended(process.as_handle()) => Ok(None),
         folder => folder,
     }
 }
@@ -166,7 +167,13 @@ fn working_folder(pid: u32, process: BorrowedHandle<'_>) -> io::Result<Option<Pa
         // Processes of the Windows Subsystem for Linux run without this structure.
         return Ok(None);
     }
-    let memory = open_process(pid, PROCESS_VM_READ)?;
+    let memory = match open_process(pid, PROCESS_VM_READ) {
+        // Password managers and some games lock themselves against the other programs of the
+        // same person, and a program started as administrator is locked against those that
+        // weren't. They run all day, and none is a compiler or server from a checkout.
+        Err(error) if error.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32) => return Ok(None),
+        memory => memory?,
+    };
     let pointer = |address: usize| {
         let mut value = [0; 8];
         read(memory.as_handle(), address, &mut value[..layout.pointer])?;
@@ -236,14 +243,9 @@ trait PointerSized: Default {}
 impl PointerSized for usize {}
 impl PointerSized for [usize; 6] {}
 
-/// Who runs a process, and with which rights.
-struct Owner {
-    /// The person's account, as Windows returns it: a TOKEN_USER structure, followed by the
-    /// account's identifier (SID), which the structure points to.
-    user: Vec<u64>,
-    /// Higher for a process that was started as administrator.
-    integrity: u32,
-}
+/// The account that runs a process, as Windows returns it: a TOKEN_USER structure, followed
+/// by the account's identifier (SID), which the structure points to.
+struct Owner(Vec<u64>);
 
 impl Owner {
     fn of(process: BorrowedHandle<'_>) -> io::Result<Self> {
@@ -254,18 +256,7 @@ impl Owner {
         }
         // SAFETY: the successful call returned a newly owned handle.
         let token = unsafe { OwnedHandle::from_raw_handle(token) };
-        let label = token_information(token.as_handle(), TokenIntegrityLevel)?;
-        // SAFETY: the buffer is aligned and holds a TOKEN_MANDATORY_LABEL, whose identifier
-        // lies in the same buffer. An integrity level has at least one part.
-        let integrity = unsafe {
-            let level = (*label.as_ptr().cast::<TOKEN_MANDATORY_LABEL>()).Label.Sid;
-            let parts = *GetSidSubAuthorityCount(level);
-            *GetSidSubAuthority(level, u32::from(parts) - 1)
-        };
-        Ok(Self {
-            user: token_information(token.as_handle(), TokenUser)?,
-            integrity,
-        })
+        token_information(token.as_handle(), TokenUser).map(Self)
     }
 
     fn is_same_person(&self, other: &Self) -> bool {
@@ -273,7 +264,7 @@ impl Owner {
         // the same buffer.
         unsafe {
             let [left, right] =
-                [self, other].map(|owner| (*owner.user.as_ptr().cast::<TOKEN_USER>()).User.Sid);
+                [self, other].map(|owner| (*owner.0.as_ptr().cast::<TOKEN_USER>()).User.Sid);
             EqualSid(left, right) != 0
         }
     }
@@ -343,9 +334,82 @@ mod tests {
     use super::*;
     use std::{
         path::Path,
-        process::{Command, Stdio},
+        process::{Child, Command, Stdio},
         time::Duration,
     };
+    use windows_sys::Win32::{
+        Foundation::LocalFree,
+        Security::{
+            Authorization::{
+                ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+            },
+            SetKernelObjectSecurity, DACL_SECURITY_INFORMATION,
+        },
+    };
+
+    /// Lock a program the way KeePassXC locks itself: everybody may ask what it is and stop
+    /// it (rights 0x1001), and nobody may read it, not even the person who runs it.
+    fn lock(program: &Child) {
+        let rights: Vec<u16> = "D:P(A;;0x1001;;;WD)\0".encode_utf16().collect();
+        let mut descriptor = null_mut();
+        // SAFETY: the text ends with a null, `descriptor` is writable, and the memory that
+        // the first call reserves is released once, after its last use.
+        unsafe {
+            let read = ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                rights.as_ptr(),
+                SDDL_REVISION_1,
+                &mut descriptor,
+                null_mut(),
+            );
+            assert_ne!(read, 0, "{}", io::Error::last_os_error());
+            let set = SetKernelObjectSecurity(
+                program.as_raw_handle(),
+                DACL_SECURITY_INFORMATION,
+                descriptor,
+            );
+            assert_ne!(set, 0, "{}", io::Error::last_os_error());
+            LocalFree(descriptor);
+        }
+    }
+
+    #[test]
+    fn a_program_that_locks_itself_does_not_stop_the_listing() {
+        let scratch = prefrontal_test_support::ScratchDir::new("locked-program");
+        let start = |name: &str| {
+            let folder = scratch.path().join(name);
+            std::fs::create_dir(&folder).unwrap();
+            Command::new("ping")
+                .args(["-n", "60", "127.0.0.1"])
+                .current_dir(crate::strip_windows_verbatim_prefix(&folder))
+                .stdout(Stdio::null())
+                .spawn()
+                .unwrap()
+        };
+        let mut locked = start("outside");
+        let mut ordinary = start("checkout");
+        lock(&locked);
+        let known = open_process(locked.id(), PROCESS_QUERY_LIMITED_INFORMATION);
+        let read = open_process(locked.id(), PROCESS_VM_READ);
+        let listed = windows_working_folders(Instant::now() + Duration::from_secs(10));
+        for program in [&mut locked, &mut ordinary] {
+            program.kill().unwrap();
+            program.wait().unwrap();
+        }
+
+        known.expect("the locked program still says what it is");
+        assert_eq!(
+            read.unwrap_err().raw_os_error(),
+            Some(ERROR_ACCESS_DENIED as i32)
+        );
+        let listed = listed.unwrap();
+        assert!(!listed.iter().any(|found| found.pid == locked.id()));
+        let found = listed
+            .iter()
+            .find(|found| found.pid == ordinary.id())
+            .expect("the program in the checkout is listed");
+        let checkout = scratch.path().join("checkout").canonicalize().unwrap();
+        assert!(paths_equal(&found.folder, &checkout), "{found:?}");
+    }
 
     fn programs_in(folder: &Path) -> Vec<(u32, String)> {
         let folder = folder.canonicalize().unwrap();

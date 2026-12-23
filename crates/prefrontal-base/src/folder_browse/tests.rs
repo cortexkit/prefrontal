@@ -19,6 +19,88 @@ fn folder_browse_places_use_the_platform_home_and_local_drive_labels() {
     assert_ne!(label, "/", "the startup volume needs a display label");
 }
 
+/// Windows sets no `HOME`. A person still finds their profile folder there, opens it, and can
+/// choose a folder in it as a project, but not the profile or anything above it.
+#[test]
+fn folder_browse_leads_to_a_project_without_home() {
+    use crate::project_root_guard::check_project_root;
+    use prefrontal_test_support::{
+        current_test_exe, fenced_command, fenced_subc_env_dir, ScratchDir, NATIVE_USER_HOME_ENV,
+    };
+    const TEST: &str = "folder_browse::tests::folder_browse_leads_to_a_project_without_home";
+    const ROOT: &str = "PREFRONTAL_BROWSE_WITHOUT_HOME";
+    let profile = |root: &Path| fenced_subc_env_dir(root, NATIVE_USER_HOME_ENV);
+
+    if let Some(root) = std::env::var_os(ROOT).map(PathBuf::from) {
+        let profile = profile(&root);
+        let choose = |path: &Path| check_project_root(path, "browse-test");
+        if cfg!(unix) {
+            // Nothing else names the person's folder there.
+            assert_eq!(dispatch(json!({})).unwrap_err().code, "path_denied");
+            assert!(choose(&profile.join("Garden")).is_err());
+            return;
+        }
+        if let Some(named) = std::env::var_os("HOME").map(PathBuf::from) {
+            assert!(choose(&named).is_err());
+            choose(&named.join("Garden")).unwrap();
+        }
+
+        let path = |value: &Value| PathBuf::from(value["path"].as_str().unwrap());
+        let places = dispatch(json!({})).unwrap();
+        let places = places["places"].as_array().unwrap();
+        assert_eq!(places[0]["kind"], "home");
+        assert_eq!(
+            path(&places[0]).canonicalize().unwrap(),
+            profile.canonicalize().unwrap()
+        );
+        let home = dispatch(json!({"path": places[0]["path"]})).unwrap();
+        let garden = home["folders"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|folder| folder["name"] == "Garden")
+            .unwrap();
+        let project = dispatch(json!({"path": garden["path"]})).unwrap();
+        choose(&path(&project)).unwrap();
+
+        let parents = project["parents"].as_array().unwrap();
+        assert_eq!(parents.last().unwrap()["path"], places[0]["path"]);
+        for parent in parents {
+            assert!(choose(&path(parent)).is_err(), "{parent}");
+        }
+        let drive = &parents[0]["path"];
+        assert!(places
+            .iter()
+            .any(|place| place["kind"] == "drive" && place["path"] == *drive));
+        let drive = dispatch(json!({"path": drive, "limit": 1})).unwrap();
+        assert_eq!(drive["parents"], json!([]));
+        return;
+    }
+
+    // On Windows a person can also have set `HOME` to a folder beside the profile.
+    for beside in [false, true] {
+        if beside && cfg!(unix) {
+            continue;
+        }
+        let scratch = ScratchDir::new("browse-without-home");
+        let mut child = fenced_command(current_test_exe().unwrap(), scratch.path());
+        fs::create_dir_all(profile(scratch.path()).join("Garden")).unwrap();
+        child.args(["--exact", TEST]).env(ROOT, scratch.path());
+        if beside {
+            child.env("HOME", scratch.path().join("shell-home"));
+        } else {
+            child.env_remove("HOME");
+        }
+        let output = child.output().unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "beside={beside}: {stdout}\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
 #[cfg(unix)]
 mod unix {
     use super::*;

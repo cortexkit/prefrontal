@@ -471,6 +471,15 @@ mod user_home_tests {
                 None
             };
             assert_eq!(super::user_home(), expected);
+            if case == "home-missing" {
+                // The key of stored role history. It must not change on a computer without
+                // `HOME`, or the history kept there would no longer be found.
+                use crate::persona::role::{derive_resolution_scope, RoleRootInputs};
+                assert_eq!(
+                    derive_resolution_scope(&RoleRootInputs::from_environment(None)),
+                    "(base, global, none, none)"
+                );
+            }
             return;
         }
 

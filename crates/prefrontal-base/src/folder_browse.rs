@@ -129,11 +129,7 @@ fn visible_spelling(path: &Path) -> bool {
 
 pub fn dispatch(params: Value) -> Result<Value, ManagerOpError> {
     let request = Request::parse(&params)?;
-    #[cfg(windows)]
-    let home = std::env::home_dir();
-    #[cfg(not(windows))]
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    let home = home
+    let home = crate::user_home()
         .filter(|home| home.is_absolute())
         .ok_or_else(|| refusal("path_denied"))?;
     Browse {

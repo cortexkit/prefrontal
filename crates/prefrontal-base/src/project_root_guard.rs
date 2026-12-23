@@ -52,13 +52,17 @@ fn resolved(path: &Path) -> std::io::Result<PathBuf> {
 /// Refuse roots broad enough to index the machine or the user's entire home.
 /// Empty and relative roots are not resolved against the daemon's working directory.
 pub fn check_project_root(root: &Path, caller: &str) -> Result<(), ProjectRootRefusal> {
-    let home = std::env::var_os("HOME");
-    // A shell can export HOME in its own path syntax. Use the native profile
-    // when HOME does not name a fully qualified Windows directory.
+    check_with_home(root, crate::user_home().as_deref(), caller)?;
+    // `HOME` can name another folder than the Windows profile, and neither may be a project.
+    // A Unix shell can also set it in its own path syntax, which names no folder here.
     #[cfg(windows)]
-    let home = home.filter(|home| Path::new(home).is_absolute());
-    let home = home.or_else(|| std::env::var_os("USERPROFILE"));
-    check_with_home(root, home.as_deref().map(Path::new), caller)
+    if let Some(home) = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .filter(|home| home.is_absolute())
+    {
+        check_with_home(root, Some(&home), caller)?;
+    }
+    Ok(())
 }
 
 /// Compares stored root strings without changing the exact-match contract on Unix.
