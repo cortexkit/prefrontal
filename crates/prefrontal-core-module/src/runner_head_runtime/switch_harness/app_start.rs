@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use prefrontal_base::harness_move::ports::{
     Answer, CallFailure, CallResult, Commit, ComposedPlan, FirstSend, Refused, Start,
 };
@@ -6,6 +8,14 @@ use prefrontal_core_store::runner_head_typed::PreparedFirstSend;
 use super::*;
 use crate::fetch_plan::{admission::compaction_undecided, plan::FetchPlan};
 use crate::harness_move_clients::model_runner::start_failure;
+use crate::routing_cooldown::{RouteCooldownRecorder, RouteModelFact};
+
+const MODEL_LIST_WAITS: [Duration; 4] = [
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+    Duration::from_secs(8),
+];
 
 fn not_sent(error: impl std::fmt::Debug) -> CallFailure {
     CallFailure::transport("not_sent", format!("{error:?}"), true)
@@ -16,13 +26,8 @@ impl Start for ManagerRuntime {
     /// From the model facts that also size the evidence package of a review. A
     /// model's window holds its input and its longest answer.
     async fn input_limit(&self, _: &str, model: &Value) -> Option<u64> {
-        let key = format!(
-            "{}/{}",
-            model["provider"].as_str()?,
-            model["model"].as_str()?
-        );
-        let fact = self.routing_recorder().cached_budget_fact(&key)?;
-        input_tokens(fact.context_window?, fact.max_output_tokens)
+        let (provider, model) = (model["provider"].as_str()?, model["model"].as_str()?);
+        model_input_limit(self.routing_recorder().as_ref(), provider, model).await
     }
 
     async fn plans_compaction(&self, staged: &RunnerHeadBinding) -> CallResult<bool> {
@@ -132,6 +137,28 @@ impl ManagerRuntime {
     }
 }
 
+/// Without a limit the chat is summarized before it moves, which takes minutes. So wait
+/// for the model list if it isn't loaded yet, as after a start or an update.
+async fn model_input_limit(
+    routing: &dyn RouteCooldownRecorder,
+    provider: &str,
+    model: &str,
+) -> Option<u64> {
+    let key = format!("{provider}/{model}");
+    let mut waits = MODEL_LIST_WAITS.into_iter();
+    loop {
+        if let Some(fact) = routing.cached_budget_fact(&key).filter(|fact| fact.known) {
+            return input_tokens(fact.context_window?, fact.max_output_tokens);
+        }
+        // Reading a fact loads the list. Its own answer lacks the longest answer.
+        let _ = routing.model_fact(provider, model).await;
+        if let Some(fact) = routing.cached_budget_fact(&key).filter(|fact| fact.known) {
+            return input_tokens(fact.context_window?, fact.max_output_tokens);
+        }
+        tokio::time::sleep(waits.next()?).await;
+    }
+}
+
 fn input_tokens(window: u64, longest_answer: Option<u64>) -> Option<u64> {
     window
         .checked_sub(longest_answer.unwrap_or(0))
@@ -175,6 +202,41 @@ mod tests {
         assert_eq!(input_tokens(200_000, None), Some(200_000));
         assert_eq!(input_tokens(8_000, Some(8_000)), None);
         assert_eq!(input_tokens(8_000, Some(9_000)), None);
+    }
+
+    /// The list appears in the memory only after it was read a second time.
+    #[derive(Default)]
+    struct ColdRouting(std::sync::atomic::AtomicUsize);
+
+    impl RouteCooldownRecorder for ColdRouting {
+        fn cached_budget_fact(&self, route: &str) -> Option<RouteModelFact> {
+            assert_eq!(route, "anthropic/claude-haiku-5-5");
+            let known = self.0.load(std::sync::atomic::Ordering::SeqCst) > 1;
+            Some(RouteModelFact {
+                known,
+                supports_vision: None,
+                family: None,
+                family_source: None,
+                max_output_tokens: known.then_some(128_000),
+                context_window: known.then_some(1_000_000),
+            })
+        }
+
+        fn model_fact<'a>(
+            &'a self,
+            _: &'a str,
+            _: &'a str,
+        ) -> futures_util::future::BoxFuture<'a, Result<RouteModelFact, String>> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Box::pin(async { Err("starting".into()) })
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_model_list_that_is_still_loading_does_not_cost_a_summary() {
+        let limit =
+            model_input_limit(&ColdRouting::default(), "anthropic", "claude-haiku-5-5").await;
+        assert_eq!(limit, Some(872_000));
     }
 
     #[derive(Default)]
