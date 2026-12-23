@@ -132,16 +132,20 @@ async fn persona_preview_samples_match_real_handlers() {
     collect_preview_catalog(&mut capture, &state.manager, &state.store, &root).await;
     assert!(state.store.quick_session_personas().unwrap().is_none());
 
-    // Live agent previews report the host OS; the published example depicts Linux.
+    // Live agent previews report the host's OS and time zone; the published example
+    // depicts Linux in GMT.
     let host_os = match std::env::consts::OS {
         "macos" => "darwin",
         os => os,
     };
     for case in ["named-agent", "named-agent-model-changed"] {
-        let os =
-            &mut capture.samples.get_mut(case).unwrap()["reply"]["result"]["context"]["env"]["os"];
-        assert_eq!(*os, host_os, "{case}");
-        *os = json!("linux");
+        let env = &mut capture.samples.get_mut(case).unwrap()["reply"]["result"]["context"]["env"];
+        assert_eq!(env["os"], host_os, "{case}");
+        env["os"] = json!("linux");
+        assert!(env["timezone"]
+            .as_str()
+            .is_some_and(|zone| !zone.is_empty()));
+        env["timezone"] = json!("GMT");
     }
 
     let mut vocabularies = BTreeMap::new();
