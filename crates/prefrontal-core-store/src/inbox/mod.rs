@@ -37,6 +37,7 @@ pub mod read_cache;
 pub mod read_metrics;
 pub(crate) mod receipt_retention;
 mod release;
+pub mod restart_cut;
 pub(crate) mod retention;
 mod room_backfill;
 pub mod runner_delivery;

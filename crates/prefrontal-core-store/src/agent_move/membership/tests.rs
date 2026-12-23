@@ -116,16 +116,21 @@ fn head_ask_guard_seeks_both_task_keys_and_the_built_sidekick_index() {
     check_plans(true);
 }
 
-/// The continuation finishes a turn of the session that stays behind, so the
-/// new computer must not receive it.
+/// These messages go on with a turn of the session that stays behind, so the
+/// new computer must not receive them.
 #[test]
-fn a_catalog_continuation_does_not_move_with_its_head() {
+fn a_message_that_continues_the_last_turn_does_not_move_with_its_head() {
     let scratch = ScratchDir::new("head-catalog-move");
     let store = open_store(&scratch);
     store
         .register_inbox_test_head("head", "broca", "session")
         .unwrap();
-    let [notice, _] = ["fixture_notice", HEAD_CATALOG_CONTINUATION].map(|family| {
+    let [notice, _, _] = [
+        "fixture_notice",
+        HEAD_CATALOG_CONTINUATION,
+        crate::inbox::restart_cut::FAMILY,
+    ]
+    .map(|family| {
         store
             .inbox_insert(
                 &InboxContext::core(family, Attention::Wake),

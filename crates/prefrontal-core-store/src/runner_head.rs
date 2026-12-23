@@ -460,6 +460,10 @@ pub struct RunnerHeadObservation {
     pub last_account_wait_run: Option<String>,
     /// Reserve the clock before posting, so a restart reuses the same inbox notice.
     pub account_wait_continuation: Option<RunnerHeadAccountWait>,
+    /// Turns a restart cut off, saved before their prompt is posted so that core's
+    /// own restart cannot post a second one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub restart_cuts: Option<RunnerHeadRestartCuts>,
 }
 
 impl RunnerHeadObservation {
@@ -481,6 +485,7 @@ impl RunnerHeadObservation {
             account_wait_ends,
             last_account_wait_run,
             account_wait_continuation,
+            restart_cuts,
         } = self;
         *busy == other.busy
             && *current_run == other.current_run
@@ -495,6 +500,7 @@ impl RunnerHeadObservation {
             && *account_wait_ends == other.account_wait_ends
             && *last_account_wait_run == other.last_account_wait_run
             && *account_wait_continuation == other.account_wait_continuation
+            && *restart_cuts == other.restart_cuts
     }
 
     /// Each run the reading names, once, in attribution order: the current
@@ -562,6 +568,25 @@ pub struct RunnerHeadTurnPosition {
     pub incarnation: String,
     pub wal_seq: u64,
     pub sub_index: u64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct RunnerHeadRestartCuts {
+    /// The latest cut turn core decided about, whether or not it got a prompt.
+    pub last_run: Option<String>,
+    /// The cut turns that got a prompt since a turn last completed, oldest first.
+    pub prompted: Vec<RunnerHeadRestartCut>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RunnerHeadRestartCut {
+    pub run_id: String,
+    pub reason: String,
+    /// The session's last activity as the runner reported it with the cut. No
+    /// runner reports when a turn ended, only that it was not before this.
+    pub active_at_ms: i64,
+    pub due_at_ms: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]

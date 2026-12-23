@@ -110,6 +110,7 @@ impl AlfonsoCoreStore {
                 crate::released_here::record_current_residence_release(&tx, agent, "moved", now)?;
             }
             crate::inbox::head_catalog::retire_head(&tx, agent, now)?;
+            crate::inbox::restart_cut::retire_head(&tx, agent, now)?;
             let removed = remove::remove_carried_content_for_release(&tx, &header, now, archive.is_some())?;
             crate::catalog_use::release_agent(&tx, agent)?;
             tx.execute("DELETE FROM catalog_plan_applied WHERE agent_id=?1", [agent])?;

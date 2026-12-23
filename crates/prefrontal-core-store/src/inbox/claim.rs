@@ -190,6 +190,9 @@ pub(super) fn current(c: &Connection, item: &InboxItem) -> rusqlite::Result<bool
     if item.family == delivery::AWAITED_WORK_RESULT {
         return delivery::current(c, item);
     }
+    if item.family == super::restart_cut::FAMILY {
+        return super::restart_cut::current(c, item);
+    }
     if super::worker_notice::source_finished(c, item)?
         || !super::owned_stall::current(c, item)?
         || !super::adopt_f::current(c, item)?
@@ -928,6 +931,7 @@ fn select_claim(
     };
     let queue_has_owner = queue_slot != OrdinaryQueueSlot::Free;
     let mut continuation = None;
+    let mut restart_prompt_waits = None;
     let mut items = Vec::new();
     let mut seen = std::collections::HashSet::new();
     let mut seen_folds = std::collections::HashSet::new();
@@ -993,6 +997,29 @@ fn select_claim(
                 != Some(id.as_str())
             {
                 continue;
+            }
+        }
+        if item.family == super::restart_cut::FAMILY {
+            use super::restart_cut::Admission;
+            let user_input = request.trigger == ClaimTrigger::UserInput;
+            match super::restart_cut::admission(
+                c,
+                &item,
+                user_input,
+                &request.ride_only_ids,
+                request.now_ms,
+            )? {
+                Admission::Send => {}
+                Admission::Wait(until) => {
+                    restart_prompt_waits = until;
+                    continue;
+                }
+                Admission::TooOld => {
+                    if let Some(tx) = cleanup {
+                        attempt::retire(tx, &item, "expired", request.now_ms)?;
+                    }
+                    continue;
+                }
             }
         }
         if !catalog.permits(&item) || worker_hold.blocks() {
@@ -1114,6 +1141,17 @@ fn select_claim(
         }) {
             return Ok(Err(ClaimReply::NothingClaimable));
         }
+    }
+    // The item a restart prompt waits for can get stuck without another change
+    // to the store, so arm the time to decide again. That item may also own the
+    // queue slot checked next, whose refusal names no time.
+    if let Some(until) = restart_prompt_waits.filter(|_| {
+        adapter == RUNNER_HEAD_ADAPTER
+            && !items
+                .iter()
+                .any(|item| attempt::anchor(item, ClaimTrigger::Wake, dnd, &request.ride_only_ids))
+    }) {
+        return Ok(Err(ClaimReply::CoalescingUntil(until)));
     }
     let needs_ordinary_slot = queue_has_owner
         && (required_account_continuation.is_some()

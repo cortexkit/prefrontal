@@ -909,6 +909,18 @@ fn claim_tx(
             attempt::retire(tx, &item, "obsolete", now)?;
             continue;
         }
+        if item.family == super::restart_cut::FAMILY {
+            use super::restart_cut::Admission;
+            match super::restart_cut::admission(tx, &item, false, &[], now)? {
+                Admission::Send => {}
+                // Another member starts the turn, or an earlier send does.
+                Admission::Wait(_) => continue,
+                Admission::TooOld => {
+                    attempt::retire(tx, &item, "expired", now)?;
+                    continue;
+                }
+            }
+        }
         if let Some(reason) = fold::settled_reason(tx, &item)? {
             attempt::retire(tx, &item, reason, now)?;
             continue;

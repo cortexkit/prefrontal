@@ -333,6 +333,27 @@ impl RunnerHeadSubscription {
             .map_err(|error| error.to_string())
     }
 
+    /// Count a turn a restart cut off as a failed one. Only for a head that keeps
+    /// being cut off: a single cut turn goes on and says nothing about the agent.
+    pub(super) fn count_cut_turn(
+        &self,
+        run: &str,
+        reason: &str,
+        message: &str,
+        at: i64,
+    ) -> Result<(), String> {
+        self.store
+            .observe_runner_head_turn_end(
+                &self.binding,
+                run,
+                Some((reason, message)),
+                at,
+                &failure_notice(),
+                "{name} answers again.",
+            )
+            .map_err(|error| error.to_string())
+    }
+
     /// Take `run` back out of the failure streak: its error was a
     /// wait, which the streak leaves out, but a head read without the code
     /// may have counted it already.

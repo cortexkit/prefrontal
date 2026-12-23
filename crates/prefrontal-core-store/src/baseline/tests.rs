@@ -457,6 +457,30 @@ fn private_personas_from_before_the_mark_are_not_renewed() {
 }
 
 /// Most stores hold no finished switch; their consults must not be touched.
+/// The migration's recorded time is the moment core began to prompt heads after a
+/// restart, so a later open must not move it.
+#[test]
+fn the_restart_prompt_mark_is_set_once_when_the_store_is_first_opened() {
+    let scratch = ScratchDir::new("restart-prompt-mark");
+    let path = scratch.path().join("store.db");
+    reconcile_only(&path);
+    let before = Connection::open(&path)
+        .unwrap()
+        .query_row("SELECT unixepoch()*1000", [], |r| r.get::<_, i64>(0))
+        .unwrap();
+    let store = AlfonsoCoreStore::open_cut_release(&descriptor(&path)).unwrap();
+    assert!(store.restart_prompts_since_ms().unwrap() >= before);
+    drop(store);
+    execute(
+        &path,
+        "UPDATE cortexkit_schema_version SET applied_at_unix=7
+         WHERE namespace='runner_head_restart_prompt'",
+        [],
+    );
+    let store = AlfonsoCoreStore::open_cut_release(&descriptor(&path)).unwrap();
+    assert_eq!(store.restart_prompts_since_ms().unwrap(), 7_000);
+}
+
 #[test]
 fn a_store_without_finished_switches_keeps_every_consult_row() {
     let scratch = ScratchDir::new("unswitched-consults");
@@ -732,6 +756,7 @@ fn a_store_at_890_runs_only_the_later_migrations_and_matches_a_fresh_open() {
             ("plugin_access_notice", 1),
             ("private_persona", 1),
             ("runner_head", 28),
+            ("runner_head_restart_prompt", 1),
             ("runner_session_release", 6),
             ("stored_work_ownership", 4),
             ("unshipped_work_told", 1),

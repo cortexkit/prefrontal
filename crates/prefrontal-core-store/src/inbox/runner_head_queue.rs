@@ -9,7 +9,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
 // A busy room otherwise turns every post into a turn. Only idle starts wait;
 // next-step deliveries and messages on a running head's tool results do not wait.
 const ORDINARY_IDLE_COALESCE_MS: i64 = 60_000;
-const ORDINARY_QUEUE_GRACE_MS: i64 = 15 * 60_000;
+pub(super) const ORDINARY_QUEUE_GRACE_MS: i64 = 15 * 60_000;
 const PEER_READ_RETRACT_INTERVAL_MS: i64 = 60_000;
 
 macro_rules! runner_orphan_filter {

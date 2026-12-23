@@ -410,13 +410,14 @@ fn select_members(
             SELECT json_array(a.request_id) FROM ask_requests a WHERE a.request_id=json_extract(i.source_json,'$.key')
         ) END
         FROM inbox_item i WHERE i.target_kind='head' AND i.target_id=?1 AND i.state='pending' AND i.insert_seq<=?2
-         AND NOT (i.principal='core' AND i.family=?3)
+         AND NOT (i.principal='core' AND i.family IN (?3,?4))
          AND NOT {not_room} ORDER BY i.insert_seq"))?;
     for item in stmt.query_map(
         params![
             agent,
             header.inbox_cutoff,
-            crate::inbox::head_catalog::HEAD_CATALOG_CONTINUATION
+            crate::inbox::head_catalog::HEAD_CATALOG_CONTINUATION,
+            crate::inbox::restart_cut::FAMILY
         ],
         |r| {
             Ok((

@@ -3563,6 +3563,7 @@ pub(crate) use port_cache::{RunnerHeadConnection, RunnerHeadPortCache, RunnerHea
 use prefrontal_base::runner_head_runtime::port_cache;
 mod observation_port;
 mod residence_flip;
+mod restart_prompt;
 mod turn_failures;
 use crate::subscription_hub::read_access::RunnerHeadReadAccess;
 #[cfg(test)]
@@ -4013,6 +4014,7 @@ impl RunnerHeadSubscription {
                 self.observe_catalog_start(&mut reading, &started.run_id, now)
                     .await?;
                 self.retire_account_wait(&mut reading, &started.run_id)?;
+                self.retire_restart_prompt(&mut reading, &started.run_id)?;
                 reading.latest_started_run = Some(started.run_id.clone());
                 reading.busy = Some(true);
                 reading.current_run = Some(started.run_id);
@@ -4075,6 +4077,8 @@ impl RunnerHeadSubscription {
                                 now,
                             )
                             .await?;
+                            self.stream_turn_end_after_restart(&mut reading, &result.result, now)
+                                .await?;
                         }
                     }
                     if let Some(previous) = reading.last_finished_run.replace(ended.run_id) {

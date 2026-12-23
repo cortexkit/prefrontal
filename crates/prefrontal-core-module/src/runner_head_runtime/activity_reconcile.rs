@@ -1,5 +1,5 @@
-use super::{observation_port::HeadReading, RunnerHeadSubscription};
-use cortexkit_role_llm_runner::read::HeadMeta;
+use super::{observation_port::HeadReading, restart_prompt, RunnerHeadSubscription};
+use cortexkit_role_llm_runner::{read::HeadMeta, run::states};
 use prefrontal_base::llm_runner_consumer::{run_state_has_ended, LlmRunnerLineageRunState};
 use prefrontal_base::subscription_hub::SubscriptionRetries;
 use prefrontal_core_store::runner_head::RunnerHeadObservation;
@@ -81,6 +81,7 @@ impl RunnerHeadSubscription {
             self.observe_catalog_start(&mut reading, run, crate::clock::now_ms())
                 .await?;
             self.retire_account_wait(&mut reading, run)?;
+            self.retire_restart_prompt(&mut reading, run)?;
             reading.latest_started_run = Some(run.clone());
         } else if let Some(run) = terminal {
             let error = head
@@ -93,6 +94,7 @@ impl RunnerHeadSubscription {
             self.observe_catalog_start(&mut reading, &run.run_id, now)
                 .await?;
             self.retire_account_wait(&mut reading, &run.run_id)?;
+            self.retire_restart_prompt(&mut reading, &run.run_id)?;
             reading.latest_started_run = Some(run.run_id.clone());
             self.observe_head_turn_end(
                 &mut reading,
@@ -103,6 +105,12 @@ impl RunnerHeadSubscription {
                 now,
             )
             .await?;
+            if run.state == states::COMPLETED {
+                self.restart_cut_streak_ended(&mut reading, &run.run_id);
+            }
+            if let Some(cut) = restart_prompt::cut_in_head(&head, &run.run_id) {
+                self.restart_cut_ended(&mut reading, cut, now)?;
+            }
         }
         if reading.current_run != current_run
             || reading.busy != busy
