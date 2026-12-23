@@ -1,9 +1,10 @@
 # Module notices v1
 
 These samples come from the real management handler, notice app read/mute handlers,
-push plaintext builder, and notice watch route. Two modules are
-admitted: `reserved:callosum`, shown as Connected Devices, and `reserved:cerebellum`, shown as
-CortexKit because it reports the operating system's permission windows for the whole installation.
+push plaintext builder, and notice watch route. Three modules are
+admitted: `reserved:callosum`, shown as Connected Devices, `reserved:insula`, shown as Usage Limits,
+and `reserved:cerebellum`, shown as CortexKit because it reports the operating system's permission
+windows for the whole installation.
 Module post accepts snake_case `client_id`; resolve takes `key` and optional
 `resolution`. The send reply is exactly notify's `id`, `outcome`, `rateLimited`,
 and `deliveredSeverity` reply.

@@ -9,10 +9,11 @@ description = "The Prefrontal module: coordinates Alfonso agents and the work, q
 
 # Oldest core release this module supports. The release packager copies it into
 # `release-manifest.json` as `requires_core`, so setup refuses an older core.
-# 0.25.12 will be the first public core that accepts settings marked with a safety
-# level; older ones refuse the settings this module declares.
+# From 0.25.19 on, a new computer's core recognises CortexKit's own modules and
+# gives them what their manifest asks for, such as the operations a paired phone
+# may call.
 [package.metadata.release]
-requires_core = "0.25.12"
+requires_core = "0.25.19"
 
 [lib]
 name = "prefrontal_core_module"
