@@ -149,7 +149,7 @@ const OPERATION_TITLES: &[(&str, &str)] = &[
     ("work.delegations", "List an agent's delegated work"), // phone, phone-secrets
     ("work.graph", "Show an agent's work"),              // phone, phone-secrets, app; app read
     ("work.graph_watch", "Watch an agent's work"),       // app
-    ("work.row", "Show one piece of work"),              // app read
+    ("work.row", "Show one piece of work"),              // phone, app
     ("work.score_report", "Show scores given to workers"), // app read
     ("worker.roles", "Worker roles"),
     ("session.open", "Start a quick session"),

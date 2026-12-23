@@ -96,6 +96,7 @@ impl RunnerHarnessCache {
 struct Request {
     agent_id: String,
     kinds: Option<Vec<String>>,
+    omit: Option<Vec<String>>,
     work_cursor: Option<String>,
     asks_cursor: Option<String>,
     timeline_cursor: Option<String>,
@@ -764,6 +765,25 @@ pub fn build(
             return Err(ManagerOpError::invalid("kinds must be distinct"));
         }
     }
+    if let Some(omit) = request.omit.as_deref() {
+        if omit.is_empty() {
+            return Err(ManagerOpError::invalid("omit must be non-empty"));
+        }
+        let mut seen = BTreeSet::new();
+        for value in omit {
+            if value != "prompt" {
+                return Err(ManagerOpError::invalid(format!(
+                    "unknown omit value: {value}"
+                )));
+            }
+            if !seen.insert(value.as_str()) {
+                return Err(ManagerOpError::invalid(format!(
+                    "omit values must be distinct: {value}"
+                )));
+            }
+        }
+    }
+    let omit_prompt = request.omit.is_some();
     let kinds = request.kinds.as_deref();
     let limit = request.limit.unwrap_or(20);
     if !(1..=50).contains(&limit) {
@@ -850,6 +870,12 @@ pub fn build(
         None
     };
     let (mut work, parents) = work_entries(store, &request.agent_id, work, now)?;
+    if omit_prompt {
+        // Drop prompts after titles and execution labels have been derived from them.
+        for row in work.iter_mut() {
+            row.prompt = None;
+        }
+    }
     let paused = work.split_off(work_len + running_len);
     let running = work.split_off(work_len);
     let mut asks = store
@@ -2790,6 +2816,128 @@ mod tests {
             .unwrap_err();
             assert_eq!(error.code, "invalid_request");
             assert_eq!(error.message, message);
+        }
+    }
+
+    #[test]
+    fn agent_details_omit_prompt_strips_only_prompt_from_list_rows() {
+        let (_dir, store) = fixture();
+        assert!(store
+            .record_task_pause("bg_broca", "head-a", "Review before continuing", None, 700)
+            .unwrap());
+        let plain = build(&store, json!({"agentId":"agent_aaaaaaaa","limit":2}), 1_000).unwrap();
+        let omitted = build(
+            &store,
+            json!({"agentId":"agent_aaaaaaaa","limit":2,"omit":["prompt"]}),
+            1_000,
+        )
+        .unwrap();
+
+        for section in ["work", "running", "paused"] {
+            let plain_rows = plain[section].as_array().unwrap();
+            assert!(
+                plain_rows.iter().any(|row| row.get("prompt").is_some()),
+                "{section} fixture must carry prompts"
+            );
+            assert!(
+                omitted[section]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|row| row.get("prompt").is_none()),
+                "{section} must omit prompt"
+            );
+        }
+        let mut expected = plain.clone();
+        for section in ["work", "running", "paused"] {
+            for row in expected[section].as_array_mut().unwrap() {
+                row.as_object_mut().unwrap().remove("prompt");
+            }
+        }
+        assert_eq!(omitted, expected);
+        let sidekick = omitted["work"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == "sk_research")
+            .unwrap();
+        assert_eq!(
+            sidekick["title"],
+            "Find the design constraints for the agent page."
+        );
+        assert!(sidekick.get("prompt").is_none());
+    }
+
+    #[test]
+    fn agent_details_work_cursor_is_not_bound_to_omit() {
+        let (_dir, store) = fixture();
+        let plain_first =
+            build(&store, json!({"agentId":"agent_aaaaaaaa","limit":1}), 1_000).unwrap();
+        let plain_cursor = plain_first["workCursor"].clone();
+        assert!(plain_cursor.is_string());
+
+        // A cursor issued without omit is accepted with omit.
+        let omitted_next = build(
+            &store,
+            json!({"agentId":"agent_aaaaaaaa","limit":1,"workCursor":plain_cursor,"omit":["prompt"]}),
+            1_000,
+        )
+        .unwrap();
+        assert!(omitted_next["work"][0].get("prompt").is_none());
+
+        // And a cursor issued with omit is accepted without it.
+        let omitted_first = build(
+            &store,
+            json!({"agentId":"agent_aaaaaaaa","limit":1,"omit":["prompt"]}),
+            1_000,
+        )
+        .unwrap();
+        let plain_next = build(
+            &store,
+            json!({"agentId":"agent_aaaaaaaa","limit":1,"workCursor":omitted_first["workCursor"]}),
+            1_000,
+        )
+        .unwrap();
+        assert!(plain_next["work"][0].get("prompt").is_some());
+        assert_eq!(omitted_next["work"][0]["id"], plain_next["work"][0]["id"]);
+        assert_eq!(omitted_next["workCursor"], plain_next["workCursor"]);
+
+        let mut expected_next = plain_next.clone();
+        for row in expected_next["work"].as_array_mut().unwrap() {
+            row.as_object_mut().unwrap().remove("prompt");
+        }
+        assert_eq!(omitted_next, expected_next);
+    }
+
+    #[test]
+    fn agent_details_refuses_empty_duplicate_or_unknown_omit() {
+        let (_dir, store) = fixture();
+        for (omit, message) in [
+            (json!([]), "omit must be non-empty"),
+            (
+                json!(["prompt", "prompt"]),
+                "omit values must be distinct: prompt",
+            ),
+            (json!(["title"]), "unknown omit value: title"),
+            (json!(["title", "title"]), "unknown omit value: title"),
+        ] {
+            let error = build(
+                &store,
+                json!({"agentId":"agent_aaaaaaaa","omit":omit}),
+                1_000,
+            )
+            .unwrap_err();
+            assert_eq!(error.code, "invalid_request");
+            assert_eq!(error.message, message);
+        }
+        for omit in [json!("prompt"), json!(["prompt", 1])] {
+            let error = build(
+                &store,
+                json!({"agentId":"agent_aaaaaaaa","omit":omit}),
+                1_000,
+            )
+            .unwrap_err();
+            assert_eq!(error.code, "invalid_request");
         }
     }
 

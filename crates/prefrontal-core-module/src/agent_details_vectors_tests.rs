@@ -600,6 +600,27 @@ async fn agent_details_vectors_match_real_serving_builder() {
             "route":{"principal":"reserved:callosum","harness":"fed-phone:details"},"reply":reply,
         }),
     );
+    let params = json!({"agentId":"agent_aaaaaaaa","omit":["prompt"]});
+    let reply = request(&mut module, phone, params.clone()).await;
+    let mut expected = vectors["paused-work.json"]["reply"].clone();
+    for section in ["work", "running", "paused"] {
+        let rows = expected["result"][section].as_array_mut().unwrap();
+        assert!(
+            rows.iter().any(|row| row.get("prompt").is_some()),
+            "{section} fixture must carry prompts"
+        );
+        for row in rows {
+            row.as_object_mut().unwrap().remove("prompt");
+        }
+    }
+    assert_eq!(reply, expected);
+    vectors.insert(
+        "omit-prompt.json".into(),
+        json!({
+            "request":{"method":"agent.details","params":params},
+            "route":{"principal":"reserved:callosum","harness":"fed-phone:details"},"reply":reply,
+        }),
+    );
     for id in ["ct_athena", "ct_spec"] {
         assert!(handler
             .state()
@@ -1806,6 +1827,97 @@ async fn work_row_vectors_match_real_handler() {
         vectors,
         std::env::var_os("UPDATE_WORK_ROW_VECTORS").is_some(),
     );
+}
+
+#[tokio::test]
+async fn work_row_serves_paired_phones_and_refuses_unattested_phone_claims() {
+    use prefrontal_core_module::agent_details::{OP, WORK_ROW_OP};
+
+    let (handler, _) = super::bind_identity_tests::session_state_fixture("opencode", true).await;
+    let state = handler.state().unwrap();
+    prefrontal_core_store::agent_details_fixtures::seed(&state.store).unwrap();
+    let mut module = ModuleHarness::start(|_| handler.clone(), std::iter::empty()).await;
+    let callosum = || subc_protocol::Principal::Reserved {
+        module_id: "callosum".into(),
+    };
+    let phone = bind(&mut module, 960, "fed-phone:details", callosum()).await;
+    let paired_desktop = bind(&mut module, 961, "fed-app:details", callosum()).await;
+    let local_desktop = module
+        .bind_route(operator_app_authority::desktop_bind_request(
+            962,
+            "ckdesk",
+            "ckios-details",
+        ))
+        .await;
+
+    let phone_details = request(&mut module, phone, json!({"agentId":"agent_aaaaaaaa"})).await;
+    let omitted_details = request(
+        &mut module,
+        phone,
+        json!({"agentId":"agent_aaaaaaaa","omit":["prompt"]}),
+    )
+    .await;
+    assert!(omitted_details["result"]["work"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|row| row.get("prompt").is_none()));
+    for id in ["wi_bg_native", "sk_research"] {
+        let params = json!({"id":id});
+        let phone_reply = request_op(&mut module, phone, WORK_ROW_OP, params.clone()).await;
+        let paired_desktop_reply =
+            request_op(&mut module, paired_desktop, WORK_ROW_OP, params.clone()).await;
+        let local_desktop_reply =
+            request_op(&mut module, local_desktop, WORK_ROW_OP, params.clone()).await;
+        assert_eq!(phone_reply, paired_desktop_reply, "{id}");
+        assert_eq!(phone_reply, local_desktop_reply, "{id}");
+        assert!(
+            phone_reply["result"]["prompt"].is_string(),
+            "{id}: {phone_reply}"
+        );
+
+        // The phone already receives this prompt from agent.details without omit.
+        let listed = phone_details["result"]["work"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == id)
+            .unwrap();
+        assert_eq!(phone_reply["result"]["prompt"], listed["prompt"], "{id}");
+    }
+
+    for (serial, harness, principal) in [
+        (963, "fed-phone:spoof", subc_protocol::Principal::Direct),
+        (964, "fed-phone:", callosum()),
+        (
+            965,
+            "fed-phone:other",
+            subc_protocol::Principal::Reserved {
+                module_id: "plexus".into(),
+            },
+        ),
+        (
+            966,
+            "fed-phone:unverified",
+            subc_protocol::Principal::Unverified,
+        ),
+        (967, "fed-sim:phone", callosum()),
+    ] {
+        let route = bind(&mut module, serial, harness, principal).await;
+        for method in [WORK_ROW_OP, OP] {
+            let params = if method == WORK_ROW_OP {
+                json!({"id":"wi_bg_native"})
+            } else {
+                json!({"agentId":"agent_aaaaaaaa"})
+            };
+            let reply = request_op(&mut module, route, method, params).await;
+            assert_eq!(
+                reply["code"], "operator_carrier_required",
+                "{method} {harness}: {reply}"
+            );
+        }
+    }
+    module.shutdown().await;
 }
 
 fn seed_spend_limit_status(

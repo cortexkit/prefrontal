@@ -29,7 +29,7 @@ check: the daemon-attested `reserved:callosum` carrier and a nonempty `fed-phone
 harness. A harness name or request-body operator flag is not an attestation.
 Non-operator calls receive `operator_carrier_required`.
 
-Params: `{agentId, kinds?, workCursor?, asksCursor?, timelineCursor?, limit?}`.
+Params: `{agentId, kinds?, omit?, workCursor?, asksCursor?, timelineCursor?, limit?}`.
 `limit` defaults to 20 and
 must be 1–50. An unknown agent receives `agent_not_found`; malformed requests or
 cursors receive `invalid_request`. `kinds`, when supplied, must be a nonempty list
@@ -40,6 +40,15 @@ not already be sorted. Empty or duplicate lists and unknown kinds receive
 includes only those kinds; omitting `kinds` includes all kinds.
 `kinds` filters only `work`: it does not filter the timeline or bind
 `timelineCursor`.
+`omit`, when supplied, must be a nonempty list of distinct values from `prompt`.
+An empty list, a repeated `prompt` or an unknown value receives
+`invalid_request`; an unknown or duplicate value is named in the message. With
+`omit:["prompt"]`, rows in `work` and, on the first work page, in `running` and
+`paused` omit `prompt`. Titles (including titles derived from the prompt),
+execution labels, counts, cursors, `parents` and every other field are
+byte-for-byte what they are without `omit`. The work cursor does not bind `omit`,
+so a caller may change it between pages. Omit `omit` (or pass `null`) to include
+prompts.
 
 Replies have `work`, `closedAsks`, and `statusHistory` arrays, plus `timeline`
 (described below). Optional
@@ -152,7 +161,8 @@ request text core stored for the work: a Mason run's brief, a background task's
 prompt, a sidekick request, or a consult's prompt. It is absent when core never
 stored one: V2 spec campaigns (their request is a pre-draft document) and
 sidekick requests recorded before core kept the request text. Show `prompt` on
-the entry's card and `title` in lists.
+the entry's card and `title` in lists. A list caller can pass `omit:["prompt"]`
+and read one prompt with `work.row` when a card opens.
 
 Core derives `title` when the entry is read, with one deterministic rule shared
 by every kind and no model call:
@@ -357,6 +367,10 @@ work without exposing a made-up `startedAtMs`.
   in `work` and listed separately under `paused` with its session, `status:
   "paused"`, pause time and reason. The sibling `running` list and
   `runningCounts` exclude it; `pausedCounts` is `{"mason": 1}`.
+- `omit-prompt.json`: the `paused-work.json` read repeated with
+  `omit:["prompt"]`. Every row in `work`, `running` and `paused` omits `prompt`,
+  and the whole reply equals `paused-work.json` with only those `prompt` fields
+  removed, so prompt-derived titles and execution labels stay unchanged.
 - `closed-asks-first.json`: a two-entry page with equal closure timestamps,
   label/text answers, and independent next-page cursors.
 - `closed-asks-next.json`: follows the asks cursor to dismissed/expired asks.

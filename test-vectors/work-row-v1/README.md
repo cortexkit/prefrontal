@@ -45,8 +45,11 @@ present in the `agent.details` work list.
 | `not-found.json` | `not_found` when the id does not resolve to a delegated work row. |
 | `refused-non-operator.json` | `operator_carrier_required` on an unverified route, even for an existing item. |
 
-Admission is shared with `agent.details`; scoped agent sessions cannot use this
-read. A missing, empty, or non-string `id` is `invalid_request`.
+Admission is shared with `agent.details`: paired phones and paired desktop
+apps on Callosum's attested carrier, and the attested local desktop app.
+Scoped agent sessions cannot use this read, and a `fed-phone:` harness on a
+local or other un-attested carrier receives `operator_carrier_required`.
+A missing, empty, or non-string `id` is `invalid_request`.
 
 The captures exercise the real management handler. From the repository root,
 record them and the [updated agent-details sample](../agent-details-v2/README.md)

@@ -124,7 +124,7 @@ const OPERATIONS: &[(&str, &[&str])] = &[
     ("work.delegations", APP_AND_PHONE),
     ("work.graph", APP_AND_PHONE),
     ("work.graph_watch", APP),
-    ("work.row", APP),
+    ("work.row", APP_AND_PHONE),
     ("worker.roles", APP_AND_PHONE),
 ];
 
@@ -169,7 +169,7 @@ mod tests {
         // the operation table used to build it.
         assert_eq!(
             canonical_digest(&fragment).unwrap(),
-            "5bfe027aee452e4c961a0973f96ee2c1105201c2c7decd4d0d0a1decc6b38929",
+            "8e83ea1ca52c9ceeb5bc5d9d635c4619f83a2e14f2788ac9c4265c8754a847df",
             "Callosum declaration fragment differs from the published JSON"
         );
     }
@@ -233,7 +233,7 @@ mod tests {
             ("session.personas", "phone, app"),
             ("session.set_personas", "phone, app"),
             ("session.watch", "phone, app"),
-            ("work.row", "app"),
+            ("work.row", "phone, app"),
         ]);
 
         let delivery = &hello["manifest"]["operation_delivery"];
