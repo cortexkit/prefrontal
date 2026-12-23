@@ -86,6 +86,9 @@ async fn the_recorded_answers_post_one_notice_each() {
     const DECLINED_EVENT: &[u8] = include_bytes!(
         "../../../../../test-vectors/plugin-more-access-v1/event-access-declined.json"
     );
+    const HIDDEN_TOOL_EVENT: &[u8] = include_bytes!(
+        "../../../../../test-vectors/plugin-more-access-v1/event-hidden-tool-added.json"
+    );
     for (name, bytes, wanted, expected) in [
         (
             "event-access-added.json",
@@ -98,6 +101,13 @@ async fn the_recorded_answers_post_one_notice_each() {
             DECLINED_EVENT,
             Attention::Ride,
             "The person decided not to add this access to Cloudflare: `workers:write`. Go on without it, and say so if your task can't be done without it.",
+        ),
+        // The words of the service's own page, where it doesn't name a permission.
+        (
+            "event-hidden-tool-added.json",
+            HIDDEN_TOOL_EVENT,
+            Attention::Wake,
+            "Sentry now has the access you asked for: `Triage Issues`. Repeat the refused call if you still need it.",
         ),
     ] {
         let sum = format!("{:x}  {name}", Sha256::digest(bytes));
