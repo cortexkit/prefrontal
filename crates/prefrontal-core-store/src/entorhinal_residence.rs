@@ -217,11 +217,15 @@ pub(crate) fn not_held_here(connection: &Connection, agent_id: &str) -> rusqlite
 
 // A residence claim can match the current address or any of the retained
 // session identities used by a runner. Keep single and batch reads in sync.
+// A head that moved away stays away while it comes back: Entorhinal already
+// names this computer then, but waits until its old session here is gone.
 macro_rules! select_session_away {
     ($requested:literal, $order:literal) => {
         concat!(
             "WITH requested(harness,session,ordinal) AS (", $requested, ")
-             SELECT EXISTS(SELECT 1 FROM entorhinal_residence e WHERE e.status IN ('held_elsewhere','archived') AND (
+             SELECT EXISTS(SELECT 1 FROM (
+                SELECT agent_id FROM entorhinal_residence WHERE status IN ('held_elsewhere','archived')
+                UNION SELECT agent_id FROM agent_move_tombstone) e WHERE (
                 EXISTS(SELECT 1 FROM agent a WHERE a.agent_id=e.agent_id AND a.residence_harness=q.harness AND json_extract(a.residence_address_json,'$.session')=q.session)
                 OR EXISTS(SELECT 1 FROM runner_head_binding b WHERE b.agent_id=e.agent_id AND b.harness=q.harness AND b.native_session=q.session)
                 OR EXISTS(SELECT 1 FROM entorhinal_head_registration r WHERE r.agent_id=e.agent_id AND r.harness=q.harness AND r.native_session=q.session)

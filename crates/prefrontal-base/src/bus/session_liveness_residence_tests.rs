@@ -71,6 +71,66 @@ async fn entorhinal_remote_hold_removes_liveness_and_blocks_republication_until_
     assert!(kv.0.lock().unwrap().contains_key(&session_key));
 }
 
+/// Entorhinal names this computer again when the way back starts, and then waits
+/// for the old session here to be gone before it takes the head in.
+#[tokio::test]
+async fn a_head_on_its_way_back_is_not_reported_until_it_has_arrived() {
+    let root = tempfile::tempdir_in(prefrontal_test_support::scratch_root()).unwrap();
+    let path = root.path().join("store.db");
+    let store = Arc::new(
+        prefrontal_core_store::open_migrated_for_tests(&prefrontal_core_store::dev_descriptor(
+            "residence-liveness-return",
+            path.to_string_lossy(),
+        ))
+        .unwrap(),
+    );
+    store
+        .register_inbox_test_head("agent_head", "broca", "session")
+        .unwrap();
+    let kv = Arc::new(MemoryKv::default());
+    let mut worker = Worker::new(store.clone());
+    worker.kv = Some(kv.clone());
+    let entry = SessionLivenessEntry {
+        session_id: "session".into(),
+        harness: "broca".into(),
+        project_id_hint: None,
+        canonical_root: "/project".into(),
+        state: SessionLivenessState::Idle,
+        last_activity_ms: 10,
+    };
+    let session_key = key(&entry).unwrap();
+    worker.observe(entry).await.unwrap();
+    let connection = rusqlite::Connection::open(&path).unwrap();
+    connection
+        .execute_batch(
+            "PRAGMA foreign_keys=OFF;
+             INSERT INTO agent_move_tombstone(agent_id,cut_id,destination_machine_id)
+             VALUES('agent_head','cut-away','other-machine');",
+        )
+        .unwrap();
+    let mut claim = EntorhinalResidence {
+        agent_id: "agent_head".into(),
+        status: "held_elsewhere".into(),
+        holder: Some("other".into()),
+        holder_box: None,
+        holder_name: None,
+        epoch: 1,
+        observed_at_ms: 11,
+    };
+    for (status, epoch) in [("held_elsewhere", 1), ("held_here", 2)] {
+        claim.status = status.into();
+        claim.epoch = epoch;
+        store.record_entorhinal_residence(&claim).unwrap();
+        worker.refresh_projects(false).await.unwrap();
+        assert!(!kv.0.lock().unwrap().contains_key(&session_key), "{status}");
+    }
+    connection
+        .execute("DELETE FROM agent_move_tombstone", [])
+        .unwrap();
+    worker.refresh_projects(false).await.unwrap();
+    assert!(kv.0.lock().unwrap().contains_key(&session_key));
+}
+
 // A placement wake rewrites only sessions whose project or claim changed, so a
 // claim moving away or back must count as a change on its own.
 #[tokio::test]
