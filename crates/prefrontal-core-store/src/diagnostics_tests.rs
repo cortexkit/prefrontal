@@ -945,6 +945,40 @@ fn a_worker_item_is_judged_by_its_task_state() {
     }
 }
 
+/// A worker's finished build reaches it at its next step, and one long tool call can keep it
+/// from taking one. The runner's word that it holds the send belongs to the item, too.
+#[test]
+fn a_stranded_item_names_when_the_runner_last_confirmed_an_open_send_to_its_worker() {
+    let store = fresh_store("diagnostics-inbox-worker-confirmed");
+    let now = 20_000_000;
+    seed_pending_launch(&store, "bg_working", now - 3_000_000, "{}");
+    seed_inbox_item(&store, "ii_build", "worker", "bg_working", now - 1_800_000);
+    store
+        .with_conn(|conn| {
+            conn.execute(
+                "UPDATE manager_task SET task_state='running',status_snapshot='running'
+                 WHERE background_task_id='bg_working'",
+                [],
+            )?;
+            conn.execute(
+                "INSERT INTO inbox_attempt(attempt_id,send_id,target_kind,target_id,trigger,
+                     adapter,address_json,residence_epoch,delivery_mode,phase,created_at_ms,
+                     sending_at_ms,last_report_ms)
+                 VALUES('inbox-build','inbox-build','worker','bg_working','wake','broca','{}',1,
+                     'steer_idle_start','sending',1,1,?1)",
+                [now - 20_000],
+            )
+        })
+        .unwrap();
+    let confirmed: Vec<_> = store
+        .diagnostics_stranded_inbox(now - 600_000, now)
+        .unwrap()
+        .into_iter()
+        .map(|row| (row.item_id, row.runner_confirmed_ms))
+        .collect();
+    assert_eq!(confirmed, [("ii_build".to_owned(), Some(now - 20_000))]);
+}
+
 /// A paused worker's items wait for its resume by design, so they are not
 /// stranded; once the owner resumes the worker, a still-undelivered item is.
 #[test]

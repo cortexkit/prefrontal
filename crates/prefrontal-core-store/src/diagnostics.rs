@@ -157,8 +157,9 @@ pub struct StrandedInboxRow {
     /// by the task's own state. Such an item is not waiting on a live target: it
     /// is one that retirement should have closed and did not.
     pub target_ended: bool,
-    /// When a head's runner last said that it still holds an open send to it.
-    /// Later items wait behind that send until the head's turn ends.
+    /// When the target's runner last said that it still holds an open send to it.
+    /// Later items wait behind that send. The send itself waits for the target's next step
+    /// or for the end of its turn, which a long tool call can put off for an hour.
     pub runner_confirmed_ms: Option<i64>,
 }
 
@@ -387,8 +388,8 @@ pub const STRANDED_INBOX_SQL: &str = concat!(
     crate::inbox::worker_item_ended_sql!(),
     " AS target_ended,
         a.name, json_extract(a.residence_address_json, '$.session'), i.source_json,
-        CASE WHEN i.target_kind='head' THEN (SELECT MAX(s.last_report_ms) FROM inbox_attempt s
-            WHERE s.target_kind='head' AND s.target_id=i.target_id AND s.phase='sending') END
+        (SELECT MAX(s.last_report_ms) FROM inbox_attempt s
+            WHERE s.target_kind=i.target_kind AND s.target_id=i.target_id AND s.phase='sending')
    FROM inbox_item i
    LEFT JOIN inbox_claim_block b ON b.item_id = i.item_id
    LEFT JOIN agent a ON i.target_kind='head' AND a.agent_id=i.target_id

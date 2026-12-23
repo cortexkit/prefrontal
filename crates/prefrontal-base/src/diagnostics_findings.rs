@@ -552,7 +552,7 @@ fn quiet_busy_wait(row: &StrandedInboxRow, now: i64, activity: &SessionActivityT
         })
 }
 
-/// The head works in a turn, and its runner keeps saying that it holds a send for it.
+/// The target works in a turn, and its runner keeps saying that it holds a send for it.
 fn behind_confirmed_send(row: &StrandedInboxRow, now: i64) -> bool {
     matches!(row.claim_block_kind.as_deref(), None | Some("busy"))
         && confirmed_wait(row.runner_confirmed_ms, row.created_at_ms, now)
