@@ -1251,9 +1251,11 @@ fn settle_cutoff_lists_only_paths_needed_for_partial_settlement() {
     let (corrections, lists) = refusal.message.split_once("\nComplete lists for").unwrap();
     assert!(!corrections.contains("work-a.txt"), "{refusal}");
     assert!(
-        lists.lines().next().unwrap().ends_with(
-            r#"{"git_effect_policy":"partial","merged_with_changes":["work-a.txt","work-b.txt"]}"#
-        ),
+        lists
+            .lines()
+            .next()
+            .unwrap()
+            .ends_with(r#"{"merged_with_changes":["work-a.txt","work-b.txt"]}"#),
         "{lists}"
     );
     let verified = settle(GitEffectPolicy::Partial, &delivered).unwrap();

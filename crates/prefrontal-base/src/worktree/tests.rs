@@ -8744,7 +8744,7 @@ fn settle_partial_refusal_reports_every_listing_problem_at_once() {
     assert!(!message.contains("contained.txt"), "{message}");
     assert!(
         lists.lines().next().unwrap().ends_with(
-            r#"{"git_effect_policy":"partial","left_out":["dropped.txt"],"merged_with_changes":["hand-merged.txt","unlisted.txt"]}"#
+            r#"{"left_out":["dropped.txt"],"merged_with_changes":["hand-merged.txt","unlisted.txt"]}"#
         ),
         "{lists}"
     );

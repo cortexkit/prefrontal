@@ -591,9 +591,10 @@ impl PartialPathClassification {
 
     /// Name both complete lists as JSON the caller can paste into the retry, so
     /// one refusal is enough to correct every path at once.
+    /// Only fields that the agent's settle tool has belong here: an agent pastes them as
+    /// they are, and either list already selects a partial settle.
     fn settle_retry_hint(&self) -> String {
-        let mut fields = self.path_fields(false);
-        fields.insert("git_effect_policy".into(), "partial".into());
+        let fields = self.path_fields(false);
         format!(
             "\nComplete lists for all {} delivered files that differ at merged_ref ({} in left_out: missing there or still at the delivery's base version; {} in merged_with_changes: changed there). To keep these as they are, settle again with notes and these fields: {}",
             self.left_out.len() + self.merged_with_changes.len(),

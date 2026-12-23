@@ -19091,7 +19091,8 @@ async fn review_parent_answer_never_aborts_the_replacement_session() {
         let merged = settle_git(&worktree.repo_root, &["rev-parse", "HEAD"]);
         let request = json!({"id":item,"idempotency_key":"complete-lists","merged_ref":merged,
             "work_quality":80,"notes":"fixtures were re-recorded by a later delivery"});
-        let expected = json!({"git_effect_policy":"partial","left_out":left_out,"merged_with_changes":hand_merged});
+        // Exactly these fields: an agent's settle tool has no others for a partial settle.
+        let expected = json!({"left_out":left_out,"merged_with_changes":hand_merged});
 
         let refusal = rt.work_settle_op(request.clone()).await.unwrap_err();
         assert_eq!(refusal.code, "partial_left_out_mismatch", "{refusal:?}");
@@ -19110,6 +19111,8 @@ async fn review_parent_answer_never_aborts_the_replacement_session() {
         for (field, value) in expected.as_object().unwrap() {
             retry[field] = value.clone();
         }
+        // The settle tool adds this itself as soon as one of the two lists is there.
+        retry["git_effect_policy"] = json!("partial");
         let settled = rt.work_settle_op(retry).await.unwrap();
         assert_eq!(settled["outcome"], "settled", "{settled}");
         let record = rt.store.latest_settlement(&item).unwrap().unwrap();
@@ -20031,7 +20034,7 @@ async fn review_parent_answer_never_aborts_the_replacement_session() {
         assert!(!message.contains(changelog), "{message}");
         assert_eq!(
             partial_retry_lists(&refusal.message),
-            json!({"git_effect_policy": "partial", "merged_with_changes": [changelog]}),
+            json!({"merged_with_changes": [changelog]}),
             "{lists}"
         );
         assert!(
