@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 use subc_protocol::ErrorBody;
 
 use super::{refuse, ManagerRuntime};
-use crate::agent_configuration::{refusal, write_refusal};
+use crate::agent_configuration::{refusal, refuse_held_elsewhere, write_refusal};
 use crate::runner_head_refresh::{head_lock, Policy, RefreshAction, RefreshOutcome};
 
 fn default_apply() -> Value {
@@ -72,6 +72,7 @@ impl ManagerRuntime {
         };
         let agent_id = &request.agent_id;
         let _guard = head_lock(agent_id).await;
+        refuse_held_elsewhere(&self.store, agent_id)?;
         if self
             .store
             .agent_hire_in_progress(agent_id)

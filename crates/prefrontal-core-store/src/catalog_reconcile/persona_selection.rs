@@ -1,6 +1,6 @@
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 
-use super::{hire_in_progress, reconcile_here};
+use super::{follows_catalog, hire_in_progress};
 use crate::agent_configuration::{AgentConfigurationError, ConfigurationActor};
 use crate::agent_registry::{load_agent, AgentRole};
 use crate::catalog_flow::rewrite_legacy_flows;
@@ -126,7 +126,7 @@ impl AlfonsoCoreStore {
                     rows.collect::<Result<Vec<_>, _>>()?
                 };
                 for agent in agents {
-                    if reconcile_here(&tx, &agent)?
+                    if follows_catalog(&tx, &agent)?
                         && !hire_in_progress(&tx, &agent)?
                     {
                         if crate::catalog_flow::rewrite_listed_flows(&tx, &agent, &flows)? {

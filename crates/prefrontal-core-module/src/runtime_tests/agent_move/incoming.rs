@@ -14,6 +14,7 @@ use std::{
 };
 
 mod configuration;
+mod known_here;
 mod leftover;
 pub(super) mod local_persona;
 mod migrating_residence;
@@ -970,8 +971,7 @@ async fn incoming_identity_checkout_and_composition_refusals_are_classified() {
 async fn incoming_collision_checks_leave_rows_intact_and_ignore_tombstone_and_runtime() {
     let (a, b) = two_stores();
     let receiver = Receiver::new(&b);
-    a.post_for(AGENT, "origin-edition", json!({})).unwrap();
-    for (index, conflict) in ["ask", "edition", "residence", "binding", "kept"]
+    for (index, conflict) in ["ask", "residence", "binding", "kept"]
         .into_iter()
         .enumerate()
     {
@@ -979,14 +979,11 @@ async fn incoming_collision_checks_leave_rows_intact_and_ignore_tombstone_and_ru
         let (_, door) = export(&a, &cut).await;
         match conflict {
             "ask" => b.sql("INSERT INTO ask_requests(request_id,recipient_kind,asker_session_id,asker_agent_id,question,asked_at) VALUES('head-ask','user','other-session','other','local',1)"),
-            "edition" => {
-                b.sql("INSERT INTO agent_move_cut(cut_id,agent_id,refs_json,step,last_request_at_ms) VALUES('past','head','[]','exported',1);
-                     INSERT INTO agent_move_tombstone(agent_id,cut_id,destination_machine_id) VALUES('head','past','old-machine');");
-                b.post_for(AGENT,"receiver-edition",json!({})).unwrap();
-            }
             "residence" => b.sql("UPDATE agent_residence SET residence_machine_id='local-machine',residence_harness='pi',residence_address_json='{\"session\":\"local\"}',residence_epoch=22,residence_state='live' WHERE agent_id='head'"),
             "binding" => b.sql("INSERT INTO runner_head_binding(agent_id,runner_module,harness,native_session,project_root,model_json,plan_json,plan_identity,created_at_ms,updated_at_ms) VALUES('head','runner','pi','local','/local','{}','{}','local',1,1)"),
-            "kept" => b.sql("INSERT INTO agent_move_kept VALUES('past','ask_requests','[\"kept-ask\"]');
+            "kept" => b.sql("INSERT INTO agent_move_cut(cut_id,agent_id,refs_json,step,last_request_at_ms) VALUES('past','head','[]','exported',1);
+                INSERT INTO agent_move_tombstone(agent_id,cut_id,destination_machine_id) VALUES('head','past','old-machine');
+                INSERT INTO agent_move_kept VALUES('past','ask_requests','[\"kept-ask\"]');
                 INSERT INTO ask_requests(request_id,recipient_kind,asker_session_id,asker_agent_id,question,asked_at) VALUES('kept-ask','user','other-session','head','changed',1)"),
             _ => unreachable!(),
         }
@@ -1007,7 +1004,6 @@ async fn incoming_collision_checks_leave_rows_intact_and_ignore_tombstone_and_ru
             .unwrap();
         match conflict {
             "ask" => b.sql("DELETE FROM ask_requests WHERE request_id='head-ask'"),
-            "edition" => b.sql("DELETE FROM inbox_receipt WHERE target_id='head'; DELETE FROM inbox_item WHERE target_id='head'"),
             "residence" => b.sql("UPDATE agent_residence SET residence_machine_id=NULL,residence_harness=NULL,residence_address_json=NULL,residence_epoch=NULL,residence_state=NULL WHERE agent_id='head'"),
             "binding" => b.sql("DELETE FROM runner_head_binding WHERE agent_id='head'"),
             "kept" => b.sql("DELETE FROM ask_requests WHERE request_id='kept-ask'"),

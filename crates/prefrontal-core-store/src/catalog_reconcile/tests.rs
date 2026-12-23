@@ -52,6 +52,74 @@ fn catalog_hire_cutover_adopts_applied_choices_once_and_drops_legacy_generation_
     );
 }
 
+/// The computer a Fonso lives on follows the catalog for it. A row changed or
+/// added here would refuse the Fonso's move to this computer.
+#[test]
+fn passes_over_all_fonsos_leave_those_that_live_elsewhere_alone() {
+    let scratch = crate::ScratchDir::new("catalog-pass-elsewhere");
+    let store = persona_store(&scratch);
+    let [here, elsewhere] = seed_heads(&store);
+    store
+        .with_conn(|c| {
+            for agent in [&here, &elsewhere] {
+                c.execute(
+                    "INSERT INTO agent_configuration(agent_id,persona_id,revision,updated_at_ms,updated_by,persona_incarnation)
+                     VALUES(?1,'@example/persona',1,1,'system','A')",
+                    [agent],
+                )?;
+            }
+            c.execute(
+                "INSERT INTO entorhinal_residence(agent_id,status,epoch,observed_at_ms)
+                 VALUES(?1,'held_elsewhere',1,1)",
+                [&elsewhere],
+            )
+        })
+        .unwrap();
+    let before = store.agent_configuration(&elsewhere).unwrap().unwrap();
+    let flows = |agent: &str| -> i64 {
+        store
+            .with_read(|c| {
+                c.query_row(
+                    "SELECT count(*) FROM agent_catalog_flow_desired WHERE agent_id=?1",
+                    [agent],
+                    |r| r.get(0),
+                )
+            })
+            .unwrap()
+    };
+    let listed = vec![crate::catalog_flow::ListedFlow {
+        package: "@example/watch".into(),
+        need: crate::catalog_flow::Need::Mandatory,
+    }];
+    store
+        .reconcile_served_catalog_flows([("@example/persona", listed)], 2)
+        .unwrap();
+    assert_eq!((flows(&here), flows(&elsewhere)), (1, 0));
+
+    // The persona is gone from the catalog, so the choice falls back.
+    store
+        .reconcile_catalog_selections(Selections::default(), 3)
+        .unwrap();
+    let persona = |agent: &str| {
+        store
+            .agent_configuration(agent)
+            .unwrap()
+            .unwrap()
+            .persona_id
+    };
+    assert_eq!(persona(&here), SWE_HEAD_CATALOG_PERSONA);
+
+    store
+        .adopt_catalog_cutover(|_, _| "different-fallback", 4)
+        .unwrap();
+    assert_eq!(persona(&here), "different-fallback");
+    assert_eq!(
+        store.agent_configuration(&elsewhere).unwrap().unwrap(),
+        before
+    );
+    assert_eq!(flows(&elsewhere), 0);
+}
+
 #[test]
 fn catalog_hire_releases_at_top_level_generation_even_while_unready() {
     let scratch = crate::ScratchDir::new("catalog-hire-generation");

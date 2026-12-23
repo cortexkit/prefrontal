@@ -14,6 +14,7 @@ use super::{
 use crate::agent_configuration::{replay::StoredConfigurationReceipt, valid_tool_names};
 use crate::local_persona::{self, LocalPersonaBytes};
 
+mod known_here;
 #[cfg(test)]
 mod tests;
 
@@ -544,10 +545,12 @@ impl MoveContent {
         if let Some(collision) = self.check_import_collisions(tx, archive.is_some(), &[])? {
             return Ok(Err(collision));
         }
+        let agent = text(self.runner_binding(), "agent_id")?;
         tx.execute(
             "DELETE FROM agent_legacy_flow_rewrite WHERE agent_id=?1",
-            [text(self.runner_binding(), "agent_id")?],
+            [agent],
         )?;
+        let known = known_here::make_room(tx, agent, &self.rows, now)?;
         // Artifacts precede their referencing rows. Preserve relative order of
         // all other records, in particular inbox items and review events with fresh sequences.
         for row in self.rows.iter().filter(|r| r.table.name == "artifact") {
@@ -563,6 +566,9 @@ impl MoveContent {
             .rows
             .iter()
             .find(|r| r.table.name == "inbox_dnd_interval");
+        let episode_started = known
+            .dnd_started_at_ms
+            .or_else(|| episode?.values["started_at_ms"].as_i64());
         // Local claims end at the move. A carried person claim will resume the
         // earlier part of the pause at its own deadline or on clear.
         let resumed_after = match person {
@@ -598,6 +604,12 @@ impl MoveContent {
                     ("updated_at_ms".into(), Value::from(now)),
                 ]);
                 row.insert(tx, &values)?;
+            } else if matches!(row.table.name, "inbox_item" | "inbox_receipt")
+                && known.read.contains(text(&row.values, "item_id")?)
+            {
+                continue;
+            } else if row.table.name == "inbox_dnd_interval" && known.dnd_started_at_ms.is_some() {
+                continue;
             } else if row.table.name == "inbox_item" {
                 let mut values = row.values.clone();
                 let source =
@@ -615,13 +627,18 @@ impl MoveContent {
                     let resume_until = if matches(&values, "family", "peer_message")
                         && values["dnd_exempt"].as_i64() == Some(0)
                     {
-                        episode
-                            .and_then(|row| row.values["started_at_ms"].as_i64())
-                            .map_or(now, |started| now.min(started))
+                        episode_started.map_or(now, |started| now.min(started))
                     } else {
                         now
                     };
                     resume_carried_item(&mut values, start, resumed_after, resume_until)?;
+                }
+                if known.outdated.contains(text(&values, "item_id")?) {
+                    values.extend([
+                        ("state".into(), Value::from("retired")),
+                        ("retired_reason".into(), Value::from("replaced")),
+                        ("terminal_at_ms".into(), Value::from(now)),
+                    ]);
                 }
                 row.insert(tx, &values)?;
             } else {
@@ -749,6 +766,25 @@ impl CarriedRow {
             // Fonso lived elsewhere. That mark holds nothing of the Fonso's own, and
             // `apply_import` replaces it with what was carried.
             "agent_runtime" | "review_event" | "agent_legacy_flow_rewrite" => return Ok(false),
+            // `known_here` makes room for these.
+            "inbox_receipt"
+            | "inbox_dnd_interval"
+            | "inbox_dnd_layer"
+            | "inbox_move_hold_claim" => return Ok(false),
+            "agent_configuration" => {
+                let agent = text(&self.values, "agent_id")?;
+                return Ok(membership::project(c, table, &self.key)
+                    .optional()?
+                    .is_some()
+                    && !known_here::unused_configuration(c, agent)?);
+            }
+            // The same id with another request is another message.
+            "agent_delivery" => {
+                const REQUEST: &str = "canonical_request_hash";
+                return Ok(membership::project(c, table, &self.key)
+                    .optional()?
+                    .is_some_and(|local| local.get(REQUEST) != self.values.get(REQUEST)));
+            }
             "persona_source_revision" => {
                 // The row is content-addressed: other agents on this computer
                 // may already hold the same revision. Only its content decides
@@ -777,10 +813,6 @@ impl CarriedRow {
                 }));
             }
             "artifact" => return Ok(self.reusable_artifact(c)? == Some(false)),
-            "inbox_dnd_interval" => (
-                "agent_id=json_extract(?1,'$[0]') AND ended_at_ms IS NULL".into(),
-                &self.key,
-            ),
             _ => (table.key_predicate(), &self.key),
         };
         let exists = |predicate: &str, key: &str| {
@@ -811,15 +843,7 @@ impl CarriedRow {
             }
         }
         let alternate = match table.name {
-            "inbox_item" if !null(&self.values, "replace_key") => Some((
-                "principal,delegated_source,target_kind,target_id,replace_key",
-                " AND state='pending'",
-            )),
-            "wake_policy" => Some(("scope_kind,scope_key,source_kind,source_key", "")),
             "ask_artifact" => Some(("request_id,artifact_id", "")),
-            "agent_delivery" if !null(&self.values, "committed_order") => {
-                Some(("agent_id,committed_order", ""))
-            }
             "review" if !null(&self.values, "ask_request_id") => Some(("ask_request_id", "")),
             _ => board::alternate_key(table.name, &self.values),
         };

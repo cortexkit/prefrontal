@@ -6,7 +6,7 @@ const BINDING_FRAME: &[u8] = br#"{"table":"runner_head_binding","row":{
     "agent_id":"head","runner_module":"runner","native_session":"session","harness":"broca"
 }}"#;
 
-fn header() -> MoveHeader {
+pub(super) fn header() -> MoveHeader {
     MoveHeader {
         format: FORMAT_V3.into(),
         agent_id: "head".into(),

@@ -253,7 +253,11 @@ fn kept_child(c: &Connection, table: &str, row: &Row) -> rusqlite::Result<bool> 
     )
 }
 
-fn clear_local_dependents(tx: &Transaction<'_>, table: &str, row: &Row) -> rusqlite::Result<()> {
+pub(super) fn clear_local_dependents(
+    tx: &Transaction<'_>,
+    table: &str,
+    row: &Row,
+) -> rusqlite::Result<()> {
     match table {
         "agent_delivery" => {
             // The body moved; its source-side announcement no longer has a row to publish.

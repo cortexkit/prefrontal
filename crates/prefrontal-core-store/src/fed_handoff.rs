@@ -736,32 +736,108 @@ fn accept_after_return(
     // still waiting; an already claimed item must not be retracted.
     let returned = tx
         .query_row(
-            "SELECT item_id,attempt,agent_id,family='peer' FROM fed_handoff
+            "SELECT delivery_id,item_id,attempt,agent_id,family='peer' FROM fed_handoff
              WHERE delivery_id=?1 AND state='returned' AND dest_box=?2 AND (?3 IS NULL OR gen=?3)
              ORDER BY attempt DESC LIMIT 1",
             params![answer.delivery_id, origin, answer.gen],
-            |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, i64>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, bool>(3)?,
-                ))
-            },
+            read_returned,
         )
         .optional()?;
-    if let Some((item_id, attempt, agent_id, peer)) = returned {
-        if land_remotely(tx, &item_id, "pending", now)? {
-            tx.execute(
-                "UPDATE fed_handoff SET state='accepted' WHERE delivery_id=?1 AND attempt=?2 AND state='returned'",
-                params![answer.delivery_id, attempt],
-            )?;
-            if peer {
-                record_peer_acceptance(tx, &agent_id, &item_id, now)?;
-            }
-        }
+    returned.map_or(Ok(()), |returned| accept_returned(tx, &returned, now))
+}
+
+/// A hand-off whose item waits on this computer again.
+struct Returned {
+    delivery_id: String,
+    item_id: String,
+    attempt: i64,
+    agent_id: String,
+    peer: bool,
+}
+
+fn read_returned(row: &rusqlite::Row<'_>) -> rusqlite::Result<Returned> {
+    Ok(Returned {
+        delivery_id: row.get(0)?,
+        item_id: row.get(1)?,
+        attempt: row.get(2)?,
+        agent_id: row.get(3)?,
+        peer: row.get(4)?,
+    })
+}
+
+fn accept_returned(tx: &Connection, returned: &Returned, now: i64) -> rusqlite::Result<()> {
+    if !land_remotely(tx, &returned.item_id, "pending", now)? {
+        return Ok(());
+    }
+    tx.execute(
+        "UPDATE fed_handoff SET state='accepted' WHERE delivery_id=?1 AND attempt=?2 AND state='returned'",
+        params![returned.delivery_id, returned.attempt],
+    )?;
+    if returned.peer {
+        record_peer_acceptance(tx, &returned.agent_id, &returned.item_id, now)?;
     }
     Ok(())
+}
+
+fn accept_sent(tx: &Connection, sent: &Sent, now: i64) -> rusqlite::Result<()> {
+    close(tx, sent, "accepted")?;
+    land_remotely(tx, &sent.item_id, "handed_off", now)?;
+    if sent.frame.family == Family::Peer {
+        record_peer_acceptance(tx, &sent.frame.agent_id, &sent.item_id, now)?;
+    }
+    Ok(())
+}
+
+/// An agent that moves to this computer brings an inbox item with
+/// `idempotency_key`. If it is the copy that another computer made of an item
+/// handed over from here, that hand-off was accepted, even if the answer hasn't
+/// arrived yet. The item would otherwise wait here again, beside its copy.
+pub(crate) fn settle_carried_copy(
+    tx: &Connection,
+    idempotency_key: &str,
+    now: i64,
+) -> rusqlite::Result<()> {
+    // The key names the hand-off; `insert_peer_unit` puts its family before it.
+    let delivery = idempotency_key
+        .strip_prefix("peer_message:")
+        .unwrap_or(idempotency_key);
+    settle_carried(tx, "delivery_id", delivery, now)
+}
+
+/// The same for an agent that brings the very post that `item_id` holds here.
+pub(crate) fn settle_carried_item(
+    tx: &Connection,
+    item_id: &str,
+    now: i64,
+) -> rusqlite::Result<()> {
+    settle_carried(tx, "item_id", item_id, now)
+}
+
+fn settle_carried(tx: &Connection, column: &str, id: &str, now: i64) -> rusqlite::Result<()> {
+    let sent = tx
+        .query_row(
+            &format!(
+                "SELECT item_id,dest_box,attempt,frame_json,remaining_ms,retry_count
+                 FROM fed_handoff WHERE {column}=?1 AND state='sent' AND supervisor_kind IS NULL"
+            ),
+            [id],
+            read_sent,
+        )
+        .optional()?;
+    if let Some(sent) = sent {
+        return accept_sent(tx, &sent, now);
+    }
+    let returned = tx
+        .query_row(
+            &format!(
+                "SELECT delivery_id,item_id,attempt,agent_id,family='peer' FROM fed_handoff
+                 WHERE {column}=?1 AND state='returned' ORDER BY attempt DESC LIMIT 1"
+            ),
+            [id],
+            read_returned,
+        )
+        .optional()?;
+    returned.map_or(Ok(()), |returned| accept_returned(tx, &returned, now))
 }
 
 fn project_peer_messages(
@@ -1345,11 +1421,7 @@ impl AlfonsoCoreStore {
             if let Some(sent) = sent.filter(|sent| origin == sent.dest_box) {
                 match answer.outcome {
                     CustodyOutcome::Accepted if answer.gen.is_none_or(|gen| gen == sent.frame.gen) => {
-                        close(&tx, &sent, "accepted")?;
-                        land_remotely(&tx, &sent.item_id, "handed_off", now)?;
-                        if sent.frame.family == Family::Peer {
-                            record_peer_acceptance(&tx, &sent.frame.agent_id, &sent.item_id, now)?;
-                        }
+                        accept_sent(&tx, &sent, now)?;
                     }
                     CustodyOutcome::Accepted => {}
                     CustodyOutcome::AgentHeldElsewhere => {

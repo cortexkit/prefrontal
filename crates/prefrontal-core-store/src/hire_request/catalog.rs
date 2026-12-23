@@ -209,7 +209,9 @@ impl AlfonsoCoreStore {
                     LEFT JOIN persona_source_revision r USING (source_revision_hash)
                     WHERE a.terminal_reason IS NULL AND a.role IN ('head','workspace_head','hiree')
                     AND NOT EXISTS (SELECT 1 FROM private_persona_pin l WHERE l.agent_id=a.agent_id)
-                    AND NOT EXISTS (SELECT 1 FROM catalog_hire_unfinished h WHERE h.agent_id=a.agent_id)")?;
+                    AND NOT EXISTS (SELECT 1 FROM catalog_hire_unfinished h WHERE h.agent_id=a.agent_id)
+                    AND NOT EXISTS (SELECT 1 FROM entorhinal_residence e
+                        WHERE e.agent_id=a.agent_id AND e.status='held_elsewhere')")?;
                 let rows = s.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?,
                     r.get::<_, Option<String>>(2)?, r.get::<_, Option<String>>(3)?, r.get::<_, Option<String>>(4)?)))?;
                 rows.collect::<Result<Vec<_>, _>>()?

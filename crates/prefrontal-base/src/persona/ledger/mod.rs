@@ -401,6 +401,16 @@ fn flush_impl(
     let mut failed = Vec::new();
     for target in &targets {
         if let Some(agent_id) = &target.agent_id {
+            // The computer an agent lives on holds its persona. A pointer written
+            // here would refuse the agent's move to this computer, and the ledger
+            // rolls the whole flush back for an agent that moved away.
+            if !store
+                .agent_held_here(agent_id)
+                .map_err(|error| ledger_error(PersonaLedgerError::Store(error.to_string())))?
+            {
+                skipped.push(json!({"target": target.target, "code": "agent_held_elsewhere"}));
+                continue;
+            }
             let _commit = crate::catalog_package_persona::activation::commit_lock();
             if catalog_owns_pointer(store, agent_id)? {
                 skipped.push(json!({"target": target.target, "code": "catalog_persona_owned"}));
@@ -1421,6 +1431,58 @@ pub mod tests {
             let row = f.row("dark-wake", agent);
             assert_eq!(row.confirmed_version, Some(1));
             assert!(row.marker.is_none());
+        }
+    }
+
+    /// Neither a Fonso known only from the shared registry nor one that moved
+    /// away keeps the others from getting their persona.
+    #[tokio::test]
+    async fn flush_skips_agents_that_live_on_another_computer() {
+        let f = FlowFixture::new(&[]);
+        let [here, elsewhere, left] = ["alpha", "beta", "gamma"].map(|name| f.agent(name));
+        f.store
+            .record_entorhinal_residence(
+                &prefrontal_core_store::entorhinal_residence::EntorhinalResidence {
+                    agent_id: elsewhere.clone(),
+                    status: "held_elsewhere".into(),
+                    holder: None,
+                    holder_box: Some("b".repeat(32)),
+                    holder_name: None,
+                    epoch: 1,
+                    observed_at_ms: 1,
+                },
+            )
+            .unwrap();
+        let conn = rusqlite::Connection::open(f.scratch.join("store.db")).unwrap();
+        for sql in [
+            "INSERT INTO agent_move_cut(cut_id,agent_id,refs_json,step,last_request_at_ms)
+             VALUES('cut',?1,'[]','exported',1)",
+            "INSERT INTO agent_move_tombstone(agent_id,cut_id,destination_machine_id)
+             VALUES(?1,'cut','other-computer')",
+        ] {
+            conn.execute(sql, [&left]).unwrap();
+        }
+        let reply = f.flush();
+        f.idle().await;
+        assert_eq!(reply["resolved"], json!([format!("agent:{here}")]));
+        let mut skipped = [&elsewhere, &left].map(
+            |agent| json!({"target": format!("agent:{agent}"), "code": "agent_held_elsewhere"}),
+        );
+        skipped.sort_by_key(|skip| skip["target"].as_str().map(str::to_owned));
+        // The fixture's operator is skipped too: its project has no directory.
+        let elsewhere_skips: Vec<_> = reply["skipped"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|skip| skip["code"] == "agent_held_elsewhere")
+            .collect();
+        assert_eq!(json!(elsewhere_skips), json!(skipped));
+        for (agent, active) in [(&here, true), (&elsewhere, false), (&left, false)] {
+            let pointer = f
+                .store
+                .active_persona_revision(&format!("agent:{agent}"))
+                .unwrap();
+            assert_eq!(pointer.is_some(), active, "{agent}");
         }
     }
 

@@ -62,7 +62,7 @@ impl AlfonsoCoreStore {
                 rows.collect::<Result<Vec<_>, _>>()?
             };
             for agent in agents {
-                if reconcile_here(&tx, &agent)?
+                if follows_catalog(&tx, &agent)?
                     && !release_hire_fence(&tx, &selections, &agent, now)?
                 {
                     reconcile(&tx, &selections, &agent, now)?;
@@ -148,6 +148,15 @@ pub(crate) fn reconcile_here(c: &Connection, agent: &str) -> rusqlite::Result<bo
         && !catalog_use::freezing(c, agent)?
         && agent_move::destination(c, agent)?.is_none()
         && (!agent_move::reserved(c, agent)? || incoming_installed(c, agent)?))
+}
+
+/// Whether a pass over the catalog may change the agent's choices here. The
+/// computer it lives on does that. An arriving agent counts once its rows are
+/// installed, even while Entorhinal still names the computer it left.
+fn follows_catalog(c: &Connection, agent: &str) -> rusqlite::Result<bool> {
+    Ok(reconcile_here(c, agent)?
+        && (agent_move::reserved(c, agent)?
+            || !crate::entorhinal_residence::held_elsewhere(c, agent)?))
 }
 
 pub(crate) fn hire_persona(c: &Connection, agent: &str) -> rusqlite::Result<Option<String>> {

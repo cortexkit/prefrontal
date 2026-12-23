@@ -790,8 +790,10 @@ async fn artifact_made_by_a_module_moves_to_a_receiver_without_the_maker_column(
 async fn alternate_collisions_write_nothing_and_matching_artifact_ids_do_not_recount() {
     let a = Rig::new();
     let b = destination();
-    a.post_for(AGENT, "from-a", json!({})).unwrap();
-    let local = b.post_for(AGENT, "from-b", json!({})).unwrap();
+    for (rig, review, agent) in [(&a, "carried", AGENT), (&b, "local", "other")] {
+        rig.sql(&format!("INSERT INTO review(review_id,agent_id,opened_by_kind,subject_kind,subject_json,ask_request_id,created_at_ms,updated_at_ms)
+            VALUES('{review}','{agent}','user','file','{{}}','head-ask',1,1)"));
+    }
     let digest = file(&a, FILE, AGENT, FILE_BYTES);
     file(&a, OTHER_FILE, "other", FILE_BYTES);
     file(&b, FILE, AGENT, FILE_BYTES);
@@ -807,7 +809,7 @@ async fn alternate_collisions_write_nothing_and_matching_artifact_ids_do_not_rec
     let c = writer(&b);
     let tx = c.unchecked_transaction().unwrap();
     let collision = content.check_collisions(&tx).unwrap().unwrap();
-    assert_eq!(collision.table, "inbox_item");
+    assert_eq!(collision.table, "review");
     assert_eq!(content.apply(&tx, &plan, 33).unwrap(), Err(collision));
     let bindings: i64 = tx
         .query_row(
@@ -817,11 +819,8 @@ async fn alternate_collisions_write_nothing_and_matching_artifact_ids_do_not_rec
         )
         .unwrap();
     assert_eq!(bindings, 0);
-    tx.execute(
-        "UPDATE inbox_item SET state='retired',retired_reason='obsolete' WHERE item_id=?1",
-        [&local],
-    )
-    .unwrap();
+    tx.execute("DELETE FROM review WHERE review_id='local'", [])
+        .unwrap();
     assert_eq!(content.apply(&tx, &plan, 33).unwrap(), Ok(()));
     tx.commit().unwrap();
     b.refcounts();

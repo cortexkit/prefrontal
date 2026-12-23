@@ -1409,6 +1409,50 @@ mod fresh_start {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn agent_set_persona_refuses_a_fonso_that_lives_on_another_computer() {
+        let (runtime, backend, params, dir) = fixture(ResidenceHarness::OpenCode2);
+        let agent = params["agent_id"].as_str().unwrap();
+        crate::persona_selection_test_support::publish_picker_catalog(&runtime, dir.path()).await;
+        let mut residence = prefrontal_core_store::entorhinal_residence::EntorhinalResidence {
+            agent_id: agent.into(),
+            status: "held_elsewhere".into(),
+            holder: Some("other-computer".into()),
+            holder_box: None,
+            holder_name: None,
+            epoch: 4,
+            observed_at_ms: 1,
+        };
+        let set = json!({"agent_id":agent,"persona":"@example/persona"});
+        let configuration = || backend.store.agent_configuration(agent).unwrap();
+        backend
+            .store
+            .record_entorhinal_residence(&residence)
+            .unwrap();
+        let refused = runtime
+            .agent_set_persona(set.clone(), Some("operator:test"))
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code, "agent_held_elsewhere");
+        assert_eq!(
+            refused.detail,
+            Some(json!({"epoch":4,"holder":"other-computer"}))
+        );
+        assert!(configuration().is_none());
+
+        residence.status = "held_here".into();
+        residence.epoch = 5;
+        backend
+            .store
+            .record_entorhinal_residence(&residence)
+            .unwrap();
+        runtime
+            .agent_set_persona(set, Some("operator:test"))
+            .await
+            .unwrap();
+        assert_eq!(configuration().unwrap().persona_id, "@example/persona");
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn agent_set_persona_defaults_to_next_refresh_and_explicit_now_flushes() {
         use crate::runner_head_refresh::{Policy, RefreshAction, RefreshOutcome};
         let (runtime, backend, params, dir) = fixture(ResidenceHarness::OpenCode2);

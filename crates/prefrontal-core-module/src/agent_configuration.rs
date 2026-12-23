@@ -342,6 +342,13 @@ pub fn target(
     ) {
         return Err(refusal("agent_not_head"));
     }
+    refuse_held_elsewhere(store, id)?;
+    Ok(agent)
+}
+
+/// The computer a Fonso lives on holds its configuration. A row written on
+/// another one changes nothing for the Fonso, and refuses its move there.
+pub(crate) fn refuse_held_elsewhere(store: &AlfonsoCoreStore, id: &str) -> Result<(), ErrorBody> {
     if let Some(claim) = store
         .entorhinal_residence(id)
         .map_err(store_refusal)?
@@ -355,7 +362,7 @@ pub fn target(
         error.detail = Some(detail);
         return Err(error);
     }
-    Ok(agent)
+    Ok(())
 }
 
 /// Changes after any agent's plugins or local skills changed. An open
