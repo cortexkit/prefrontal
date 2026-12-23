@@ -1,8 +1,9 @@
 name: CI
 
 on:
+  # A `next/` branch collects changes and runs every test before main gets them.
   push:
-    branches: [main]
+    branches: [main, 'next/**']
   pull_request:
 
 permissions:

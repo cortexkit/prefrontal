@@ -309,7 +309,7 @@ class CIWorkflows(unittest.TestCase):
     def test_triggers_match_local_merge_policy(self):
         triggers = block(CI.read_text(), "on")
         self.assertRegex(triggers, r"(?m)^  pull_request:$")
-        self.assertRegex(triggers, r"(?m)^  push:\n    branches: \[main\]$")
+        self.assertRegex(triggers, r"(?m)^  push:\n    branches: \[main, 'next/\*\*'\]$")
         self.assertNotIn("merge_group:", triggers)
 
     def test_public_tree_scan_is_required_before_rust_build(self):
