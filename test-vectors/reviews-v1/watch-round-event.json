@@ -1,0 +1,257 @@
+{
+  "round": {
+    "reply": {
+      "clientNoteIds": {
+        "cw1": "n5"
+      },
+      "replayed": false,
+      "review": {
+        "agentId": "<head-agent-id>",
+        "askId": null,
+        "createdAtMs": "<served-at>",
+        "id": "<review-1>",
+        "notes": [
+          {
+            "anchor": null,
+            "attachments": [],
+            "author": {
+              "kind": "user"
+            },
+            "clientNoteId": "c1",
+            "createdAtMs": "<served-at>",
+            "id": "n1",
+            "kind": "comment",
+            "reason": null,
+            "replacement": null,
+            "replies": [],
+            "round": 1,
+            "severity": null,
+            "state": "done",
+            "stateAtMs": "<served-at>",
+            "stateBy": {
+              "kind": "user"
+            },
+            "text": "Good overview."
+          },
+          {
+            "anchor": {
+              "end": 22,
+              "endLine": 5,
+              "exact": "three phases",
+              "prefix": "in ",
+              "start": 10,
+              "startLine": 3,
+              "suffix": "."
+            },
+            "attachments": [],
+            "author": {
+              "kind": "user"
+            },
+            "clientNoteId": "c2",
+            "createdAtMs": "<served-at>",
+            "id": "n2",
+            "kind": "question",
+            "reason": null,
+            "replacement": null,
+            "replies": [
+              {
+                "author": {
+                  "id": "<head-agent-id>",
+                  "kind": "agent"
+                },
+                "createdAtMs": "<served-at>",
+                "id": "r1",
+                "text": "Three is the minimum we need."
+              }
+            ],
+            "round": 1,
+            "severity": null,
+            "state": "open",
+            "stateAtMs": null,
+            "stateBy": null,
+            "text": "Why three?"
+          },
+          {
+            "anchor": {
+              "end": 33,
+              "endLine": 7,
+              "exact": "teh",
+              "prefix": "",
+              "start": 30,
+              "startLine": 7,
+              "suffix": ""
+            },
+            "attachments": [],
+            "author": {
+              "kind": "user"
+            },
+            "clientNoteId": "c3",
+            "createdAtMs": "<served-at>",
+            "id": "n3",
+            "kind": "change",
+            "reason": null,
+            "replacement": "the",
+            "replies": [],
+            "round": 1,
+            "severity": null,
+            "state": "open",
+            "stateAtMs": "<served-at>",
+            "stateBy": {
+              "kind": "user"
+            },
+            "text": ""
+          },
+          {
+            "anchor": null,
+            "attachments": [],
+            "author": {
+              "kind": "user"
+            },
+            "clientNoteId": "c4",
+            "createdAtMs": "<served-at>",
+            "id": "n4",
+            "kind": "comment",
+            "reason": null,
+            "replacement": null,
+            "replies": [],
+            "round": 2,
+            "severity": null,
+            "state": "open",
+            "stateAtMs": null,
+            "stateBy": null,
+            "text": "Clearer now."
+          },
+          {
+            "anchor": null,
+            "attachments": [],
+            "author": {
+              "kind": "user"
+            },
+            "clientNoteId": "cw1",
+            "createdAtMs": "<served-at>",
+            "id": "n5",
+            "kind": "comment",
+            "reason": null,
+            "replacement": null,
+            "replies": [],
+            "round": 3,
+            "severity": null,
+            "state": "open",
+            "stateAtMs": null,
+            "stateBy": null,
+            "text": "Add a closing note to the checklist."
+          }
+        ],
+        "openedBy": {
+          "kind": "user"
+        },
+        "rounds": [
+          {
+            "createdAtMs": "<served-at>",
+            "delivery": {
+              "state": "pending"
+            },
+            "hasSnapshot": false,
+            "number": 1,
+            "sendId": "send-open-1",
+            "sender": {
+              "kind": "user"
+            },
+            "snapshot": {
+              "reason": "file_unreadable",
+              "state": "unavailable"
+            },
+            "version": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          {
+            "createdAtMs": "<served-at>",
+            "delivery": {
+              "state": "pending"
+            },
+            "hasSnapshot": false,
+            "number": 2,
+            "sendId": "send-round-2",
+            "sender": {
+              "kind": "user"
+            },
+            "snapshot": {
+              "reason": "file_unreadable",
+              "state": "unavailable"
+            },
+            "version": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          },
+          {
+            "createdAtMs": "<served-at>",
+            "delivery": {
+              "state": "pending"
+            },
+            "hasSnapshot": false,
+            "number": 3,
+            "sendId": "send-watch-round",
+            "sender": {
+              "kind": "user"
+            },
+            "snapshot": {
+              "reason": "file_unreadable",
+              "state": "unavailable"
+            },
+            "version": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        ],
+        "subject": {
+          "computer": "<computer>",
+          "kind": "file",
+          "path": "<project-root>/plan.md",
+          "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        },
+        "updatedAtMs": "<served-at>"
+      },
+      "round": 3
+    },
+    "request": {
+      "method": "review.round",
+      "params": {
+        "notes": [
+          {
+            "clientNoteId": "cw1",
+            "kind": "comment",
+            "text": "Add a closing note to the checklist."
+          }
+        ],
+        "review": "<review-1>",
+        "sendId": "send-watch-round",
+        "version": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
+    }
+  },
+  "watch": {
+    "reply": {
+      "cursor": "<review-1>:16",
+      "events": [
+        {
+          "atMs": "<served-at>",
+          "body": {
+            "notes": [
+              "n5"
+            ],
+            "round": 3,
+            "sender": {
+              "kind": "user"
+            },
+            "version": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          },
+          "kind": "round"
+        }
+      ],
+      "more": false,
+      "review": "<review-1>"
+    },
+    "request": {
+      "method": "review.watch",
+      "params": {
+        "cursor": "<review-1>:15",
+        "review": "<review-1>"
+      }
+    }
+  }
+}

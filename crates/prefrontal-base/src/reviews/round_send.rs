@@ -10,6 +10,15 @@ pub(super) fn part_error(part: &str, index: usize, mut error: ReviewError) -> Re
     error
 }
 
+/// Add `part` and `index` to `detail` without `part_error`'s message prefix, so
+/// a note's `too_large` keeps its exact message.
+pub(super) fn part_detail(part: &str, index: usize, mut error: ReviewError) -> ReviewError {
+    let detail = error.detail.get_or_insert_with(|| json!({}));
+    detail["part"] = json!(part);
+    detail["index"] = json!(index);
+    error
+}
+
 fn parse_part<T>(
     params: &Value,
     part: &str,

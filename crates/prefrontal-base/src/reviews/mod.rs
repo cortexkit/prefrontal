@@ -9,9 +9,10 @@
 //! round is created and stored as an artifact, which `review.diff` pages.
 //!
 //! Request fields are capped in UTF-8 bytes; an over-cap field is refused
-//! `too_large` with detail `{field, limit}`. File copies have a separate byte
-//! cap: an oversized file keeps its round with a `too_large` snapshot outcome.
-//! Neither fields nor file copies are ever cut to fit.
+//! `too_large` with detail `{field, limit}` (a note in `notes` also gets `part`
+//! and `index`). File copies have a separate byte cap: an oversized file keeps
+//! its round with a `too_large` snapshot outcome. Neither fields nor file
+//! copies are ever cut to fit.
 
 mod round_send;
 mod snapshots;
@@ -369,6 +370,8 @@ fn parse_round_notes(
             result.map_err(|error| {
                 if indexed_errors {
                     round_send::part_error("notes", index, error)
+                } else if error.code == "too_large" {
+                    round_send::part_detail("notes", index, error)
                 } else {
                     error
                 }

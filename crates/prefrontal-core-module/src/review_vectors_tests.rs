@@ -1262,6 +1262,157 @@ async fn artifact_review_accepts_notes_on_earlier_ask_revision() {
     notes_on_replaced_attachment(&mut Vectors::new().await).await;
 }
 
+/// Freeze the agent on its old computer for a move cut, returning the header
+/// and the prepare request a release must match.
+fn freeze_for_move(
+    v: &Vectors,
+    cut: &str,
+) -> (prefrontal_core_store::agent_move::MoveHeader, Value) {
+    use prefrontal_core_store::agent_move::PrepareSource;
+
+    let agent = v.head();
+    let conn =
+        rusqlite::Connection::open(v.head_route.route_origin_path.join("store.sqlite")).unwrap();
+    let (harness, session): (String, String) = conn
+        .query_row(
+            "SELECT residence_harness, json_extract(residence_address_json, '$.session') FROM agent_residence WHERE agent_id=?1",
+            rusqlite::params![agent],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    conn.execute(
+        "INSERT INTO runner_head_binding(agent_id,runner_module,harness,native_session,project_root,model_json,plan_json,plan_identity,adopted_at_ms,created_at_ms,updated_at_ms)
+         VALUES(?1,'runner',?2,?3,?4,'{}','{}','plan',1,1,1)",
+        rusqlite::params![
+            agent,
+            harness,
+            session,
+            v.head_route.route_origin_path.to_string_lossy()
+        ],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO entorhinal_residence(agent_id,status,epoch,observed_at_ms) VALUES(?1,'held_here',1,1)",
+        rusqlite::params![agent],
+    )
+    .unwrap();
+    drop(conn);
+
+    let refs = json!([{"ref_kind": "agent", "ref": agent}]);
+    let request = json!({"cutId": cut, "refs": refs});
+    let now = crate::now_ms() as i64;
+    let PrepareSource::Frozen(header) = v
+        .state
+        .store
+        .begin_agent_move(&agent, cut, &refs, &request, now)
+        .unwrap()
+    else {
+        panic!("expected the Fonso to freeze for its move");
+    };
+    (*header, request)
+}
+
+/// Move a frozen cut through prepare and export so a release can commit.
+fn export_frozen_for_move(
+    v: &Vectors,
+    header: &prefrontal_core_store::agent_move::MoveHeader,
+    request: &Value,
+) {
+    use prefrontal_core_store::agent_move::MovePrepareCheckpoint;
+
+    let members: Vec<_> = v
+        .state
+        .store
+        .agent_move_snapshot(header)
+        .unwrap()
+        .unwrap()
+        .records
+        .into_iter()
+        .map(|record| {
+            (
+                record.table,
+                record.key,
+                format!("{:x}", Sha256::digest(&record.json)),
+            )
+        })
+        .collect();
+    let reply = json!({});
+    assert!(v
+        .state
+        .store
+        .save_move_prepare_checkpoint(
+            header,
+            &MovePrepareCheckpoint {
+                spool_name: None,
+                len: 0,
+                digest: None,
+                reply: reply.clone(),
+            },
+            &members,
+        )
+        .unwrap());
+    assert!(v
+        .state
+        .store
+        .finish_move_prepare(header, request)
+        .unwrap()
+        .is_some());
+    assert!(v
+        .state
+        .store
+        .finish_move_export(
+            &header.cut_id,
+            request,
+            &reply,
+            "prefrontal",
+            crate::now_ms() as i64,
+        )
+        .unwrap());
+}
+
+/// Release an exported move cut to another computer (by its box id).
+fn release_moved_from(
+    v: &Vectors,
+    header: &prefrontal_core_store::agent_move::MoveHeader,
+    holder_box: &str,
+) {
+    use prefrontal_core_store::agent_move::{MoveRelease, MoveReleaseTarget};
+
+    let release = json!({
+        "cutId": header.cut_id,
+        "refs": [{"ref_kind": "agent", "ref": header.agent_id}],
+        "holder": "other-computer",
+        "holderBox": holder_box,
+    });
+    let reply = json!({"enforced": true});
+    // Confirm scope removal as `agent_data.release` does after the daemon's
+    // scope owner acknowledges it, so the store's release can commit.
+    if let Some(stamp) = v
+        .state
+        .store
+        .unconfirmed_move_scope_removal(&header.cut_id)
+        .unwrap()
+    {
+        v.state
+            .store
+            .confirm_move_scope_removal(&header.cut_id, &stamp)
+            .unwrap();
+    }
+    assert!(matches!(
+        v.state
+            .store
+            .release_agent_move(
+                &header.cut_id,
+                MoveReleaseTarget::Holder(Some(holder_box)),
+                &release,
+                &reply,
+                crate::now_ms() as i64,
+            )
+            .unwrap(),
+        MoveRelease::Committed(_)
+    ));
+}
+
 #[tokio::test]
 async fn review_vectors_match_real_replies() {
     let (handler, head_route) = session_state_fixture("opencode", true).await;
@@ -1726,6 +1877,247 @@ async fn review_vectors_match_real_replies() {
         "artifact-earlier-ask-revision.json",
         notes_on_replaced_attachment(&mut v).await,
     ));
+
+    // `review.watch` resuming from the cursor just before a state change and
+    // just before a new round, showing each event kind to the apps.
+    let state_seq = state.store.review_last_event_seq(&review).unwrap();
+    let state_set = v
+        .op(
+            "review.set_state",
+            json!({"review": review, "note": "n1", "state": "done",
+                   "sendId": "send-state-watch"}),
+        )
+        .await;
+    let state_watch = v
+        .op(
+            "review.watch",
+            json!({"review": review, "cursor": format!("{review}:{state_seq}")}),
+        )
+        .await;
+    assert!(state_set["error"].is_null(), "{state_set}");
+    assert_eq!(
+        state_watch["reply"]["events"].as_array().unwrap().len(),
+        1,
+        "{state_watch}"
+    );
+    assert_eq!(
+        state_watch["reply"]["events"][0]["kind"], "state",
+        "{state_watch}"
+    );
+    files.push((
+        "watch-state-event.json",
+        json!({"set": state_set, "watch": state_watch}),
+    ));
+
+    let round_seq = state.store.review_last_event_seq(&review).unwrap();
+    let round_add = v
+        .op(
+            "review.round",
+            json!({"review": review, "version": SHA_2, "sendId": "send-watch-round",
+                   "notes": [{"clientNoteId": "cw1", "kind": "comment",
+                              "text": "Add a closing note to the checklist."}]}),
+        )
+        .await;
+    let round_watch = v
+        .op(
+            "review.watch",
+            json!({"review": review, "cursor": format!("{review}:{round_seq}")}),
+        )
+        .await;
+    assert!(round_add["error"].is_null(), "{round_add}");
+    assert_eq!(
+        round_watch["reply"]["events"].as_array().unwrap().len(),
+        1,
+        "{round_watch}"
+    );
+    assert_eq!(
+        round_watch["reply"]["events"][0]["kind"], "round",
+        "{round_watch}"
+    );
+    files.push((
+        "watch-round-event.json",
+        json!({"round": round_add, "watch": round_watch}),
+    ));
+
+    // A notes-only `review.round` where the second note is over the text cap.
+    let too_large_round = v
+        .op(
+            "review.round",
+            json!({"review": review, "version": SHA_2, "sendId": "send-note-too-large",
+            "notes": [
+                {"clientNoteId": "big1", "kind": "comment", "text": "Keep the checklist short."},
+                {"clientNoteId": "big2", "kind": "comment", "text": "x".repeat(8193)}
+            ]}),
+        )
+        .await;
+    assert_eq!(too_large_round["error"]["code"], "too_large");
+    assert_eq!(
+        too_large_round["error"]["detail"],
+        json!({"field": "text", "limit": 8192, "part": "notes", "index": 1})
+    );
+    assert_eq!(
+        too_large_round["error"]["message"],
+        "text is 8193 bytes; the limit is 8192 bytes. Nothing was saved."
+    );
+    let mut too_large_round = too_large_round;
+    too_large_round["request"]["params"]["notes"][1]["text"] = json!("<8193 bytes>");
+    files.push(("note-too-large-refusal.json", too_large_round));
+
+    // `review.round` on the old computer while its agent moves away and after
+    // the move has released it. Each fixture is fresh so earlier samples do
+    // not affect what release carries away.
+    let mv = Vectors::new().await;
+    let mhead = mv.head();
+    let mroot = mv.head_route.route_origin_path.clone();
+    let mopened = mv
+        .op(
+            "review.create",
+            json!({"agent": mhead, "sendId": "move-open",
+                   "subject": {"kind": "file", "path": mroot.join("plan.md"), "sha256": SHA_1},
+                   "notes": [{"clientNoteId": "mc1", "kind": "comment", "text": "Keep this paragraph short."}]}),
+        )
+        .await;
+    let mreview = mopened["reply"]["review"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    v.name(&mreview, "<review-1>");
+    assert_eq!(
+        mv.state
+            .store
+            .review_get(&mreview)
+            .unwrap()
+            .unwrap()
+            .rounds
+            .len(),
+        1
+    );
+
+    let (mheader, mprepare) = freeze_for_move(&mv, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+    let moving_refusal = mv
+        .op(
+            "review.round",
+            json!({"review": mreview, "version": SHA_1, "sendId": "round-while-moving",
+                   "notes": [{"clientNoteId": "mm1", "kind": "comment",
+                              "text": "A note sent while the Fonso is moving."}]}),
+        )
+        .await;
+    assert_eq!(
+        moving_refusal["error"]["code"], "agent_move_frozen",
+        "{moving_refusal}"
+    );
+    assert_eq!(
+        mv.state
+            .store
+            .review_get(&mreview)
+            .unwrap()
+            .unwrap()
+            .rounds
+            .len(),
+        1,
+        "the frozen round was not saved"
+    );
+    files.push(("moving-refusal.json", moving_refusal));
+
+    export_frozen_for_move(&mv, &mheader, &mprepare);
+    release_moved_from(&mv, &mheader, "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
+    assert!(
+        mv.state.store.review_get(&mreview).unwrap().is_none(),
+        "a clean move removes the review from the old computer"
+    );
+    let moved_refusal = mv
+        .op(
+            "review.round",
+            json!({"review": mreview, "version": SHA_1, "sendId": "round-after-move",
+                   "notes": [{"clientNoteId": "mm2", "kind": "comment",
+                              "text": "A note sent after the Fonso moved."}]}),
+        )
+        .await;
+    assert_eq!(
+        moved_refusal["error"]["code"], "review_not_found",
+        "{moved_refusal}"
+    );
+    files.push(("moved-refusal.json", moved_refusal));
+
+    // A second move where a review reply changed after export, so release
+    // keeps the review's rows on the old computer.
+    let mv_kept = Vectors::new().await;
+    let mhead_kept = mv_kept.head();
+    let mroot_kept = mv_kept.head_route.route_origin_path.clone();
+    let mopened_kept = mv_kept
+        .op(
+            "review.create",
+            json!({"agent": mhead_kept, "sendId": "move-kept-open",
+                   "subject": {"kind": "file", "path": mroot_kept.join("plan.md"), "sha256": SHA_1},
+                   "notes": [{"clientNoteId": "mk1", "kind": "comment", "text": "Keep this note on the old computer."}]}),
+        )
+        .await;
+    let mreview_kept = mopened_kept["reply"]["review"]["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_ne!(mreview_kept, mreview);
+    v.name(&mreview_kept, "<review-1>");
+    let replied = mv_kept
+        .tool(
+            json!({"action": "reply", "review": mreview_kept, "note": "n1",
+                   "text": "The agent answered before the move."}),
+        )
+        .await;
+    assert!(replied["error"].is_null(), "{replied}");
+    let (kept_header, kept_prepare) = freeze_for_move(&mv_kept, "cccccccccccccccccccccccccccccccc");
+    export_frozen_for_move(&mv_kept, &kept_header, &kept_prepare);
+    rusqlite::Connection::open(mroot_kept.join("store.sqlite"))
+        .unwrap()
+        .execute(
+            "UPDATE review_reply SET text='Changed on the old computer after export' WHERE review_id=?1 AND reply_id='r1'",
+            rusqlite::params![mreview_kept],
+        )
+        .unwrap();
+    release_moved_from(&mv_kept, &kept_header, "dddddddddddddddddddddddddddddddd");
+    assert!(
+        mv_kept
+            .state
+            .store
+            .review_get(&mreview_kept)
+            .unwrap()
+            .is_some(),
+        "the changed rows kept a copy of the review on the old computer"
+    );
+    let kept_rounds_before = mv_kept
+        .state
+        .store
+        .review_get(&mreview_kept)
+        .unwrap()
+        .unwrap()
+        .rounds
+        .len();
+    let kept_refusal = mv_kept
+        .op(
+            "review.round",
+            json!({"review": mreview_kept, "version": SHA_1, "sendId": "round-after-kept",
+                   "notes": [{"clientNoteId": "mk2", "kind": "comment",
+                              "text": "A note sent to the copy left on the old computer."}]}),
+        )
+        .await;
+    assert_eq!(
+        kept_refusal["error"]["code"], "agent_move_released",
+        "{kept_refusal}"
+    );
+    assert_eq!(
+        mv_kept
+            .state
+            .store
+            .review_get(&mreview_kept)
+            .unwrap()
+            .unwrap()
+            .rounds
+            .len(),
+        kept_rounds_before,
+        "the released copy was not changed"
+    );
+    files.push(("moved-kept-refusal.json", kept_refusal));
+
     check_vectors(&v, &vector_root(), &files);
 }
 

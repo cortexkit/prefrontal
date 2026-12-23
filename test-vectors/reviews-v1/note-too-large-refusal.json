@@ -1,0 +1,32 @@
+{
+  "error": {
+    "code": "too_large",
+    "detail": {
+      "field": "text",
+      "index": 1,
+      "limit": 8192,
+      "part": "notes"
+    },
+    "message": "text is 8193 bytes; the limit is 8192 bytes. Nothing was saved."
+  },
+  "request": {
+    "method": "review.round",
+    "params": {
+      "notes": [
+        {
+          "clientNoteId": "big1",
+          "kind": "comment",
+          "text": "Keep the checklist short."
+        },
+        {
+          "clientNoteId": "big2",
+          "kind": "comment",
+          "text": "<8193 bytes>"
+        }
+      ],
+      "review": "<review-1>",
+      "sendId": "send-note-too-large",
+      "version": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    }
+  }
+}

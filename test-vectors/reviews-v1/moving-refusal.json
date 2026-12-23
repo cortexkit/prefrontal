@@ -1,0 +1,21 @@
+{
+  "error": {
+    "code": "agent_move_frozen",
+    "message": "This agent is moving to another computer, so its data is briefly read-only. Try again in a few seconds."
+  },
+  "request": {
+    "method": "review.round",
+    "params": {
+      "notes": [
+        {
+          "clientNoteId": "mm1",
+          "kind": "comment",
+          "text": "A note sent while the Fonso is moving."
+        }
+      ],
+      "review": "<review-1>",
+      "sendId": "round-while-moving",
+      "version": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  }
+}

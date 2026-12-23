@@ -478,7 +478,7 @@ fn an_over_cap_field_is_refused_whole_and_never_cut() {
     assert_eq!(refused.code, "too_large");
     assert_eq!(
         refused.detail,
-        Some(json!({"field": "text", "limit": 8192}))
+        Some(json!({"field": "text", "limit": 8192, "part": "notes", "index": 0}))
     );
     assert_eq!(
         refused.message,
@@ -506,14 +506,14 @@ fn an_over_cap_field_is_refused_whole_and_never_cut() {
         let refused = rig.op(OP_CREATE, params, T0).unwrap_err();
         assert_eq!(
             refused.detail,
-            Some(json!({"field": field, "limit": limit}))
+            Some(json!({"field": field, "limit": limit, "part": "notes", "index": 1}))
         );
     }
     let mut params = rig.create_params("s4");
     params["notes"][2]["replacement"] = json!("r".repeat(caps::REPLACEMENT + 1));
     assert_eq!(
         rig.op(OP_CREATE, params, T0).unwrap_err().detail,
-        Some(json!({"field": "replacement", "limit": 16384}))
+        Some(json!({"field": "replacement", "limit": 16384, "part": "notes", "index": 2}))
     );
     let mut params = rig.create_params("s5");
     params["notes"] = json!(vec![json!({"kind": "comment", "text": "x"}); 101]);

@@ -1,0 +1,21 @@
+{
+  "error": {
+    "code": "agent_move_released",
+    "message": "This agent moved to another computer (machine dddddddddddddddddddddddddddddddd). Its data on this computer no longer accepts changes, so this change was not saved."
+  },
+  "request": {
+    "method": "review.round",
+    "params": {
+      "notes": [
+        {
+          "clientNoteId": "mk2",
+          "kind": "comment",
+          "text": "A note sent to the copy left on the old computer."
+        }
+      ],
+      "review": "<review-1>",
+      "sendId": "round-after-kept",
+      "version": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  }
+}

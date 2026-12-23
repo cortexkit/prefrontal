@@ -1,0 +1,67 @@
+{
+  "set": {
+    "reply": {
+      "note": {
+        "anchor": null,
+        "attachments": [],
+        "author": {
+          "kind": "user"
+        },
+        "clientNoteId": "c1",
+        "createdAtMs": "<served-at>",
+        "id": "n1",
+        "kind": "comment",
+        "reason": null,
+        "replacement": null,
+        "replies": [],
+        "round": 1,
+        "severity": null,
+        "state": "done",
+        "stateAtMs": "<served-at>",
+        "stateBy": {
+          "kind": "user"
+        },
+        "text": "Good overview."
+      },
+      "replayed": false,
+      "review": "<review-1>"
+    },
+    "request": {
+      "method": "review.set_state",
+      "params": {
+        "note": "n1",
+        "review": "<review-1>",
+        "sendId": "send-state-watch",
+        "state": "done"
+      }
+    }
+  },
+  "watch": {
+    "reply": {
+      "cursor": "<review-1>:15",
+      "events": [
+        {
+          "atMs": "<served-at>",
+          "body": {
+            "by": {
+              "kind": "user"
+            },
+            "note": "n1",
+            "reason": null,
+            "state": "done"
+          },
+          "kind": "state"
+        }
+      ],
+      "more": false,
+      "review": "<review-1>"
+    },
+    "request": {
+      "method": "review.watch",
+      "params": {
+        "cursor": "<review-1>:5",
+        "review": "<review-1>"
+      }
+    }
+  }
+}

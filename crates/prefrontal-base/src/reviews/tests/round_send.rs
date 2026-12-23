@@ -142,3 +142,63 @@ fn a_round_send_refuses_a_state_for_a_note_in_another_review() {
     );
     assert_eq!(rig.review_items("head-a").len(), 2);
 }
+
+#[test]
+fn a_too_large_note_names_its_index_without_changing_message_or_other_refusals() {
+    let rig = Rig::new("reviews-send-too-large");
+    let before = rig.op(OP_CREATE, rig.create_params("create"), T0).unwrap();
+    let cursor = rig.store.review_last_event_seq("rv_t1").unwrap();
+
+    let round = json!({
+        "review": "rv_t1",
+        "version": SHA_2,
+        "sendId": "too-large-note",
+        "notes": [
+            {"clientNoteId": "c4", "kind": "comment", "text": "First note is fine."},
+            {"clientNoteId": "c5", "kind": "comment", "text": "x".repeat(caps::NOTE_TEXT + 1)},
+            {"clientNoteId": "c6", "kind": "comment", "text": "Third note is fine too."},
+        ],
+    });
+    let error = rig.op(OP_ROUND, round.clone(), T0 + 1).unwrap_err();
+    assert_eq!(error.code, "too_large");
+    assert_eq!(
+        error.detail,
+        Some(json!({"field": "text", "limit": caps::NOTE_TEXT, "part": "notes", "index": 1}))
+    );
+    assert_eq!(
+        error.message,
+        format!(
+            "text is {} bytes; the limit is {} bytes. Nothing was saved.",
+            caps::NOTE_TEXT + 1,
+            caps::NOTE_TEXT
+        )
+    );
+    assert_eq!(
+        rig.op(OP_GET, json!({"review": "rv_t1"}), T0 + 1).unwrap(),
+        before["review"]
+    );
+    assert_eq!(rig.store.review_last_event_seq("rv_t1").unwrap(), cursor);
+    assert_eq!(rig.review_items("head-a").len(), 1);
+
+    // A send that also carries thread edits already prefixed the message.
+    let mut mixed = round.clone();
+    mixed["sendId"] = json!("mixed-too-large");
+    mixed["states"] = json!([{"note": "n1", "state": "done"}]);
+    let mixed_error = rig.op(OP_ROUND, mixed, T0 + 2).unwrap_err();
+    assert_eq!(mixed_error.detail, error.detail);
+    assert_eq!(mixed_error.message, format!("notes[1]: {}", error.message));
+
+    // A reply to one note is not one note of several and keeps `{field, limit}`.
+    let respond = rig
+        .op(
+            OP_RESPOND,
+            json!({"review": "rv_t1", "note": "n1", "text": "y".repeat(caps::REPLY + 1),
+                   "sendId": "too-large-reply"}),
+            T0 + 3,
+        )
+        .unwrap_err();
+    assert_eq!(
+        respond.detail,
+        Some(json!({"field": "text", "limit": caps::REPLY}))
+    );
+}
