@@ -1,0 +1,262 @@
+{
+  "messages": [
+    {
+      "written_at": 1700000000001,
+      "ordinal": 1,
+      "mid": "source-1",
+      "message": {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "A made-up question."
+          }
+        ]
+      },
+      "part_keys": [
+        "m0#0"
+      ],
+      "role": "user"
+    },
+    {
+      "written_at": 1700000000002,
+      "ordinal": 2,
+      "mid": "source-2",
+      "message": {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "text",
+            "text": "A made-up answer."
+          }
+        ],
+        "origin": {
+          "provider_module_id": "anthropic",
+          "model_id": "claude-sonnet-5"
+        }
+      },
+      "part_keys": [
+        "m1#0"
+      ],
+      "role": "assistant"
+    },
+    {
+      "written_at": 1700000000003,
+      "ordinal": 3,
+      "mid": "source-3",
+      "message": {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "Another one."
+          }
+        ]
+      },
+      "part_keys": [
+        "m2#0"
+      ],
+      "role": "user"
+    },
+    {
+      "written_at": 1700000000004,
+      "ordinal": 4,
+      "mid": "source-4",
+      "message": {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "text",
+            "text": "An answer from long ago."
+          }
+        ]
+      },
+      "part_keys": [
+        "m3#0"
+      ],
+      "role": "assistant"
+    },
+    {
+      "sender": "prefrontal-core",
+      "written_at": 1798054541177,
+      "ordinal": 5,
+      "mid": "gde0396ea725a786b.16",
+      "message": {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "Question one."
+          }
+        ]
+      },
+      "run": {
+        "run_id": "one",
+        "episode": "one",
+        "final": false
+      },
+      "part_keys": [
+        "m4#0"
+      ],
+      "created_at": 1798054541177,
+      "role": "user"
+    },
+    {
+      "written_at": 1,
+      "ordinal": 6,
+      "mid": "gde0396ea725a786b.17",
+      "message": {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "text",
+            "text": "Claude's answer."
+          }
+        ],
+        "origin": {
+          "provider_module_id": "anthropic",
+          "model_id": "claude-opus-5"
+        }
+      },
+      "run": {
+        "run_id": "one",
+        "episode": "one",
+        "final": true
+      },
+      "part_keys": [
+        "m5#0"
+      ],
+      "completed_at": 1,
+      "role": "assistant"
+    },
+    {
+      "sender": "prefrontal-core",
+      "written_at": 1798054541207,
+      "ordinal": 7,
+      "mid": "gde0396ea725a786b.25",
+      "message": {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "Question two."
+          }
+        ]
+      },
+      "run": {
+        "run_id": "two",
+        "episode": "two",
+        "final": false
+      },
+      "part_keys": [
+        "m6#0"
+      ],
+      "created_at": 1798054541207,
+      "role": "user"
+    },
+    {
+      "written_at": 1,
+      "ordinal": 8,
+      "mid": "gde0396ea725a786b.26",
+      "message": {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "text",
+            "text": "An answer after the change."
+          }
+        ],
+        "origin": {
+          "provider_module_id": "openai",
+          "model_id": "gpt-5.6"
+        }
+      },
+      "run": {
+        "run_id": "two",
+        "episode": "two",
+        "final": true
+      },
+      "part_keys": [
+        "m7#0"
+      ],
+      "completed_at": 1,
+      "role": "assistant"
+    },
+    {
+      "sender": "prefrontal-core",
+      "written_at": 1798054541216,
+      "ordinal": 9,
+      "mid": "gde0396ea725a786b.34",
+      "message": {
+        "role": "user",
+        "content": [
+          {
+            "type": "text",
+            "text": "Question three."
+          }
+        ]
+      },
+      "run": {
+        "run_id": "three",
+        "episode": "three",
+        "final": false
+      },
+      "part_keys": [
+        "m8#0"
+      ],
+      "created_at": 1798054541216,
+      "role": "user"
+    },
+    {
+      "written_at": 1,
+      "ordinal": 10,
+      "mid": "gde0396ea725a786b.35",
+      "message": {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "text",
+            "text": "The fallback's answer."
+          }
+        ],
+        "origin": {
+          "provider_module_id": "anthropic",
+          "model_id": "claude-opus-4-8"
+        }
+      },
+      "run": {
+        "run_id": "three",
+        "episode": "three",
+        "final": true
+      },
+      "part_keys": [
+        "m9#0"
+      ],
+      "model_fallback": {
+        "requested": "anthropic/claude-fable-5-1",
+        "answered": "anthropic/claude-opus-4-8",
+        "by": "client",
+        "cause": "refused_here"
+      },
+      "completed_at": 1,
+      "role": "assistant"
+    }
+  ],
+  "head": {
+    "wal_seq": 40,
+    "sub_index": 0,
+    "incarnation": "44b5c3918da1a3dd7f616da21e0da273",
+    "digest": "bd28f983c4bf7e40"
+  },
+  "history_version": 4503599627370497,
+  "incarnation": "44b5c3918da1a3dd7f616da21e0da273",
+  "lineage_state": {
+    "last_run_id": "three",
+    "state": "completed",
+    "reason": "completed",
+    "usage": {
+      "input_tokens": 200,
+      "output_tokens": 40
+    }
+  }
+}

@@ -328,3 +328,27 @@ fn broca_run_references_model_attempts_link_replies_and_cost_readers() {
         );
     }
 }
+
+/// `reply_model` names the model that wrote a reply. Nothing here reads it, so a
+/// page with it must give the same messages as the page without it.
+#[test]
+fn a_reply_that_names_its_model_reads_like_one_that_does_not() {
+    let read = |name: &str| -> (Value, String) {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test-vectors/broca-reply-model-v1")
+            .join(name);
+        let wire: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let page = decode_read_page(wire.clone()).unwrap();
+        let snapshot = read_snapshot_from_wire_value(wire.clone()).unwrap();
+        assert_eq!(page.messages.len(), 10);
+        (wire, format!("{page:?}\n{snapshot:?}"))
+    };
+    let (with, read_with) = read("read-with-reply-model.json");
+    let (_, read_without) = read("read-without-reply-model.json");
+    let named = with["messages"].as_array().unwrap().iter();
+    assert_eq!(
+        named.filter(|row| row.get("reply_model").is_some()).count(),
+        4
+    );
+    assert_eq!(read_with, read_without);
+}
