@@ -71,6 +71,7 @@ const OPERATIONS: &[(&str, &[&str])] = &[
     ("notice.unmute", APP_AND_PHONE),
     ("notice.watch", APP_AND_PHONE),
     ("operator.file_read", APP_AND_PHONE),
+    ("operator.file_read_range", APP_AND_PHONE),
     ("operator.file_status", APP_AND_PHONE),
     ("page.bundle", APP_AND_PHONE),
     ("peer.thread", APP_AND_PHONE),
@@ -169,7 +170,7 @@ mod tests {
         // the operation table used to build it.
         assert_eq!(
             canonical_digest(&fragment).unwrap(),
-            "8e83ea1ca52c9ceeb5bc5d9d635c4619f83a2e14f2788ac9c4265c8754a847df",
+            "6f46467af9b6c74675a59222120732badf7f132d1b564c096f361ecd6aae440e",
             "Callosum declaration fragment differs from the published JSON"
         );
     }
@@ -203,6 +204,9 @@ mod tests {
         // The checked Dismiss came after the profiles were captured; it reaches
         // the same devices as the unchecked one.
         profiles.insert("ask.resolve_user_ask_checked", "phone, phone-secrets");
+        // Raw ranges of computer files came after the profiles were captured and
+        // go to the same devices as operator.file_read.
+        profiles.insert("operator.file_read_range", "phone, phone-secrets");
 
         profiles.remove("artifact.list"); // Retired; replaced by artifact.list_for_user.
         profiles.extend([

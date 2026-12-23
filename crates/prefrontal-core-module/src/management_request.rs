@@ -649,6 +649,7 @@ impl CoreHandler {
 
         if operator_disk_ops::handles(&envelope.method) {
             return operator_disk_ops::dispatch(
+                &ctx,
                 envelope.method,
                 envelope.params,
                 route_context.as_ref(),

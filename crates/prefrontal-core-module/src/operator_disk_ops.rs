@@ -1,8 +1,13 @@
 //! Operator route admission for on-demand filesystem operations.
 
 use super::{error_outcome, operator_app_authority, result_outcome, HandlerOutcome, RouteContext};
-use prefrontal_base::{folder_browse, op_error::ManagerOpError, operator_file};
+use prefrontal_base::{
+    folder_browse,
+    op_error::ManagerOpError,
+    operator_file::{self, FileRangeError},
+};
 use serde_json::Value;
+use subc_client_rs::RequestCtx;
 use subc_protocol::manifest::ManagementOperation;
 
 pub(super) fn handles(method: &str) -> bool {
@@ -16,14 +21,51 @@ pub(super) fn operations() -> impl Iterator<Item = ManagementOperation> {
 }
 
 pub(super) async fn dispatch(
+    ctx: &RequestCtx,
     method: String,
     params: Value,
     route: Option<&RouteContext>,
 ) -> HandlerOutcome {
+    if method == operator_file::OP_READ_RANGE {
+        return match dispatch_operator_file_range(params, route).await {
+            Ok(bytes) => {
+                ctx.mark_binary_reply();
+                HandlerOutcome::Response(bytes)
+            }
+            Err(error) => range_error_outcome(error),
+        };
+    }
     match dispatch_operator_file(&method, params, route).await {
         Ok(reply) => result_outcome(reply),
         Err(error) => error_outcome(error.code, error.message),
     }
+}
+
+fn range_error_outcome(error: FileRangeError) -> HandlerOutcome {
+    match error.detail {
+        Some(detail) => HandlerOutcome::ErrorWithDetail {
+            code: error.code.to_owned(),
+            message: error.message,
+            detail,
+        },
+        None => error_outcome(error.code, error.message),
+    }
+}
+
+pub(super) async fn dispatch_operator_file_range(
+    params: Value,
+    route: Option<&RouteContext>,
+) -> Result<Vec<u8>, FileRangeError> {
+    let operator = operator_app_authority::operator_app(route);
+    // Hashing a file on a digest-cache miss and reading a MiB range can block the
+    // async worker.
+    tokio::task::spawn_blocking(move || operator_file::dispatch_read_range(params, operator))
+        .await
+        .map_err(|error| FileRangeError {
+            code: "executor_error",
+            message: format!("operator file worker failed: {error}"),
+            detail: None,
+        })?
 }
 
 pub(super) async fn dispatch_operator_file(

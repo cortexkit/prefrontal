@@ -84,6 +84,10 @@ const OPERATION_TITLES: &[(&str, &str)] = &[
     ("notice.watch", "Watch for new notices"),                    // phone, phone-secrets
     ("operator.dir_list", "List a folder on this computer"),      // operator app
     ("operator.file_read", "Read a file on this computer"),       // phone, phone-secrets
+    (
+        "operator.file_read_range",
+        "Read part of a file on this computer",
+    ), // phone, phone-secrets, app
     ("operator.file_status", "Check a file on this computer"),    // phone, phone-secrets
     ("page.bundle", "Open a page an agent made"),                 // phone, phone-secrets; app read
     ("peer.thread", "Read messages between agents"),              // phone, phone-secrets; app read
@@ -305,6 +309,7 @@ const OPERATION_GROUPS: &[(&str, &str, &str, &[&str])] = &[
             "artifact.stat",
             "page.bundle",
             "operator.file_read",
+            "operator.file_read_range",
             "operator.file_status",
             "operator.dir_list",
         ],

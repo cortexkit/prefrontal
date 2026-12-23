@@ -22,15 +22,18 @@ use subc_protocol::manifest::{ManagementOperation, ManagementOperationKind};
 
 pub const OP_STATUS: &str = "operator.file_status";
 pub const OP_READ: &str = "operator.file_read";
+pub const OP_READ_RANGE: &str = "operator.file_read_range";
 pub const OP_DIR_LIST: &str = "operator.dir_list";
-pub const OPERATIONS: [(&str, ManagementOperationKind); 3] = [
+pub const OPERATIONS: [(&str, ManagementOperationKind); 4] = [
     (OP_STATUS, ManagementOperationKind::Query),
     (OP_READ, ManagementOperationKind::Query),
+    (OP_READ_RANGE, ManagementOperationKind::Query),
     (OP_DIR_LIST, ManagementOperationKind::Query),
 ];
 const MAX_DIR_ENTRIES: u64 = 500;
 const PAGE_BYTES: u64 = 32 * 1024;
 const FILE_BYTES: u64 = 64 * 1024 * 1024;
+pub const RANGE_MAX_BYTES: u64 = 1024 * 1024;
 const DIGEST_CACHE_ENTRIES: usize = 64;
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
@@ -166,7 +169,7 @@ const APP_DATA_RULES: &[(Protects, &str)] = &[
 const KEY_EXTENSIONS: &[&str] = &["p8", "pem", "key"];
 
 pub fn handles(method: &str) -> bool {
-    matches!(method, OP_STATUS | OP_READ | OP_DIR_LIST)
+    matches!(method, OP_STATUS | OP_READ | OP_READ_RANGE | OP_DIR_LIST)
 }
 
 pub fn operations() -> Vec<ManagementOperation> {
@@ -186,6 +189,39 @@ fn error(code: &'static str, message: impl Into<String>) -> ManagerOpError {
         message: message.into(),
     }
 }
+
+/// A raw range read failure, optionally carrying machine-readable detail on the
+/// wire (`range_too_large` and `file_changed`). `ManagerOpError` has no detail
+/// field, so the range entry point uses its own error type.
+#[derive(Clone, Debug)]
+pub struct FileRangeError {
+    pub code: &'static str,
+    pub message: String,
+    pub detail: Option<Value>,
+}
+
+impl FileRangeError {
+    fn new(code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+            detail: None,
+        }
+    }
+}
+
+impl From<ManagerOpError> for FileRangeError {
+    fn from(e: ManagerOpError) -> Self {
+        Self {
+            code: e.code,
+            message: e.message,
+            detail: None,
+        }
+    }
+}
+
+const FILE_CHANGED_MESSAGE: &str =
+    "The file has changed since you started reading it. Start again with operator.file_read.";
 
 fn io_error(e: io::Error) -> ManagerOpError {
     match e.kind() {
@@ -220,10 +256,82 @@ pub fn dispatch(method: &str, params: Value, phone: bool) -> Result<Value, Manag
             "Only a paired phone or desktop app may read files on this computer.",
         ));
     }
-    let home = crate::user_home()
+    dispatch_at_home(method, params, &operator_home()?)
+}
+
+fn operator_home() -> Result<PathBuf, ManagerOpError> {
+    crate::user_home()
         .filter(|p| p.is_absolute())
-        .ok_or_else(|| error("path_denied", "operator home is unavailable"))?;
-    dispatch_at_home(method, params, &home)
+        .ok_or_else(|| error("path_denied", "operator home is unavailable"))
+}
+
+/// Serve `operator.file_read_range`: raw bytes of `[offset, offset + length)` cut
+/// at EOF, verified against the whole-file `sha256` from `operator.file_read`.
+pub fn dispatch_read_range(params: Value, phone: bool) -> Result<Vec<u8>, FileRangeError> {
+    if !phone {
+        return Err(FileRangeError::new(
+            "caller_not_phone",
+            "Only a paired phone or desktop app may read files on this computer.",
+        ));
+    }
+    read_range_at_home(&params, &operator_home()?)
+}
+
+fn read_range_at_home(params: &Value, home: &Path) -> Result<Vec<u8>, FileRangeError> {
+    fields(params, &["path", "offset", "length", "sha256"])?;
+    let path = params
+        .get("path")
+        .and_then(Value::as_str)
+        .ok_or_else(|| FileRangeError::new("path_denied", "path must be a UTF-8 string"))?;
+    let offset = params
+        .get("offset")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| {
+            FileRangeError::new("range_invalid", "offset must be a nonnegative integer")
+        })?;
+    let length = params
+        .get("length")
+        .and_then(Value::as_u64)
+        .filter(|length| *length > 0)
+        .ok_or_else(|| {
+            FileRangeError::new(
+                "range_invalid",
+                "length must be an integer from 1 to 1048576",
+            )
+        })?;
+    if length > RANGE_MAX_BYTES {
+        return Err(FileRangeError {
+            code: "range_too_large",
+            message: "length exceeds the maximum raw-byte range".into(),
+            detail: Some(json!({"maxLength": RANGE_MAX_BYTES})),
+        });
+    }
+    let expected_sha256 = params
+        .get("sha256")
+        .and_then(Value::as_str)
+        .ok_or_else(|| FileRangeError::new("invalid_params", "sha256 must be a string"))?;
+    let page = read_page(
+        Path::new(path),
+        &Denylist::snapshot(home)?,
+        offset,
+        length,
+        None,
+        ConcurrentChange::FileChanged,
+    )?;
+    if page.sha256 != expected_sha256 {
+        return Err(FileRangeError {
+            code: "file_changed",
+            message: FILE_CHANGED_MESSAGE.into(),
+            detail: Some(json!({"size": page.size, "sha256": page.sha256})),
+        });
+    }
+    if offset > page.size {
+        return Err(FileRangeError::new(
+            "range_invalid",
+            "offset exceeds file size",
+        ));
+    }
+    Ok(page.bytes)
 }
 
 fn dispatch_at_home(method: &str, params: Value, home: &Path) -> Result<Value, ManagerOpError> {
@@ -745,6 +853,32 @@ fn list_directory(path: &Path, denylist: &Denylist, limit: usize) -> Result<Valu
     )
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ConcurrentChange {
+    Retry,
+    FileChanged,
+}
+
+struct FilePage {
+    bytes: Vec<u8>,
+    size: u64,
+    sha256: String,
+}
+
+#[cfg(test)]
+thread_local! {
+    static MID_READ_HOOK: std::cell::RefCell<Option<Box<dyn FnMut()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn run_mid_read_hook() {
+    let hook = MID_READ_HOOK.with(|hook| hook.borrow_mut().take());
+    if let Some(mut hook) = hook {
+        hook();
+    }
+}
+
 fn read(
     path: &Path,
     denylist: &Denylist,
@@ -752,10 +886,47 @@ fn read(
     max_bytes: u64,
     unchanged: Option<&str>,
 ) -> Result<Value, ManagerOpError> {
+    let page = read_page(
+        path,
+        denylist,
+        offset,
+        max_bytes,
+        unchanged,
+        ConcurrentChange::Retry,
+    )
+    .map_err(|e| ManagerOpError {
+        code: e.code,
+        message: e.message,
+    })?;
+    if offset > page.size {
+        return Err(error("range_invalid", "offset exceeds file size"));
+    }
+    if unchanged == Some(page.sha256.as_str()) {
+        return Ok(json!({"unchanged": true, "size": page.size, "sha256": page.sha256}));
+    }
+    let next_offset = offset + page.bytes.len() as u64;
+    Ok(json!({
+        "bytesB64": base64::engine::general_purpose::STANDARD.encode(page.bytes),
+        "size": page.size, "sha256": page.sha256, "offset": offset,
+        "nextOffset": next_offset, "eof": next_offset == page.size,
+    }))
+}
+
+/// Shared guarded open, size check, digest-cache lookup, whole-file hash on a
+/// cache miss, and page extraction for `operator.file_read` and
+/// `operator.file_read_range`.
+fn read_page(
+    path: &Path,
+    denylist: &Denylist,
+    offset: u64,
+    max_bytes: u64,
+    unchanged: Option<&str>,
+    on_change: ConcurrentChange,
+) -> Result<FilePage, FileRangeError> {
     let resolved = checked_path(path, denylist)?;
     let metadata = fs::metadata(&resolved).map_err(io_error)?;
     if !metadata.is_file() {
-        return Err(error("not_a_regular_file", "path is not a regular file"));
+        return Err(error("not_a_regular_file", "path is not a regular file").into());
     }
     let mut options = OpenOptions::new();
     options.read(true);
@@ -769,30 +940,29 @@ fn read(
     let mut file: File = options.open(&resolved).map_err(io_error)?;
     let metadata = file.metadata().map_err(io_error)?;
     if !metadata.is_file() {
-        return Err(error("not_a_regular_file", "path is not a regular file"));
+        return Err(error("not_a_regular_file", "path is not a regular file").into());
     }
     let size = metadata.len();
     if size > FILE_BYTES {
-        return Err(error("file_too_large", "file exceeds 64 MiB"));
-    }
-    if offset > size {
-        return Err(error("range_invalid", "offset exceeds file size"));
+        return Err(error("file_too_large", "file exceeds 64 MiB").into());
     }
     let key = DigestKey::new(&resolved, &metadata);
     let cached = key
         .as_ref()
         .and_then(|key| digest_cache().lock().ok()?.get(key));
     let cache_miss = cached.is_none();
-    let mut bytes = Vec::with_capacity(max_bytes as usize);
+    let mut bytes = Vec::with_capacity(max_bytes.min(size) as usize);
+    let mut changed_mid_read = false;
     let sha256 = if let Some(digest) = cached {
-        if unchanged != Some(digest.as_str()) {
+        if unchanged != Some(digest.as_str()) && offset < size {
             file.seek(SeekFrom::Start(offset)).map_err(io_error)?;
             (&mut file)
                 .take(max_bytes)
                 .read_to_end(&mut bytes)
                 .map_err(io_error)?;
-            if bytes.len() as u64 != max_bytes.min(size - offset) {
-                return Err(error("path_denied", "file changed while reading; retry"));
+            let expected = max_bytes.min(size - offset);
+            if bytes.len() as u64 != expected {
+                changed_mid_read = true;
             }
         }
         digest
@@ -803,6 +973,10 @@ fn read(
         let mut buffer = [0u8; PAGE_BYTES as usize];
         let mut position = 0u64;
         loop {
+            #[cfg(test)]
+            if position == PAGE_BYTES {
+                run_mid_read_hook();
+            }
             // The one-byte probe also bounds work when a file grows during the read.
             let limit = (FILE_BYTES + 1 - position).min(PAGE_BYTES) as usize;
             let count = file.read(&mut buffer[..limit]).map_err(io_error)?;
@@ -811,11 +985,11 @@ fn read(
             }
             let end = position + count as u64;
             if end > FILE_BYTES {
-                return Err(error("file_too_large", "file exceeds 64 MiB"));
+                return Err(error("file_too_large", "file exceeds 64 MiB").into());
             }
             hash.update(&buffer[..count]);
             let page_start = offset.max(position);
-            let page_end = (offset + max_bytes).min(end);
+            let page_end = offset.saturating_add(max_bytes).min(end);
             if page_start < page_end {
                 bytes.extend_from_slice(
                     &buffer[(page_start - position) as usize..(page_end - position) as usize],
@@ -824,7 +998,7 @@ fn read(
             position = end;
         }
         if position != size {
-            return Err(error("path_denied", "file changed while reading; retry"));
+            changed_mid_read = true;
         }
         format!("{:x}", hash.finalize())
     };
@@ -833,7 +1007,20 @@ fn read(
         || after.modified().map_err(io_error)? != metadata.modified().map_err(io_error)?
         || DigestKey::new(&resolved, &after) != key
     {
-        return Err(error("path_denied", "file changed while reading; retry"));
+        changed_mid_read = true;
+    }
+    if changed_mid_read {
+        return Err(match on_change {
+            ConcurrentChange::Retry => {
+                error("path_denied", "file changed while reading; retry").into()
+            }
+            ConcurrentChange::FileChanged => FileRangeError {
+                code: "file_changed",
+                message: FILE_CHANGED_MESSAGE.into(),
+                // The file changed under the read, so its digest isn't known.
+                detail: Some(json!({"size": after.len()})),
+            },
+        });
     }
     if cache_miss {
         if let Some(key) = key {
@@ -842,15 +1029,11 @@ fn read(
             }
         }
     }
-    if unchanged == Some(sha256.as_str()) {
-        return Ok(json!({"unchanged": true, "size": size, "sha256": sha256}));
-    }
-    let next_offset = offset + bytes.len() as u64;
-    Ok(json!({
-        "bytesB64": base64::engine::general_purpose::STANDARD.encode(bytes),
-        "size": size, "sha256": sha256, "offset": offset,
-        "nextOffset": next_offset, "eof": next_offset == size,
-    }))
+    Ok(FilePage {
+        bytes,
+        size,
+        sha256,
+    })
 }
 
 #[cfg(test)]

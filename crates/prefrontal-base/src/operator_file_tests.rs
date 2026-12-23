@@ -6,6 +6,8 @@ use prefrontal_test_support::ScratchDir;
 mod dir_list;
 #[path = "operator_file_moved_folders_tests.rs"]
 mod moved_folders;
+#[path = "operator_file_range_tests.rs"]
+mod read_range;
 
 // Each check resolves the protected paths again, because the tests create them
 // between two checks of the same home.

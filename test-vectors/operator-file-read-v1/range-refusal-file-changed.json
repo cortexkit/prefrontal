@@ -1,0 +1,30 @@
+{
+  "frame": {
+    "binary": false,
+    "flags": 2,
+    "type": "error"
+  },
+  "reply": {
+    "code": "file_changed",
+    "detail": {
+      "sha256": "3fe475798905e03b2669f173041446d7fdec06e99afed4735d6c928ab0d9d302",
+      "size": 32781
+    },
+    "message": "The file has changed since you started reading it. Start again with operator.file_read."
+  },
+  "request": {
+    "method": "operator.file_read_range",
+    "params": {
+      "length": 16,
+      "offset": 0,
+      "path": "$FIXTURE_ROOT/paged.bin",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    "route": {
+      "harness": "fed-phone:operator-file-fixture",
+      "operator": true,
+      "principal": "reserved:callosum",
+      "session": "ckios-operator-file-fixture"
+    }
+  }
+}

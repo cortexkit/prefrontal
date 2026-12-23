@@ -1,0 +1,27 @@
+{
+  "body": {
+    "file": "range-first-piece.bin",
+    "sha256": "4348e3b98e8a327b34ced39c1da9e67cdb4cd5e48e4d7960607a3ae403d35f0c",
+    "size": 16384
+  },
+  "frame": {
+    "binary": true,
+    "flags": 3,
+    "type": "response"
+  },
+  "request": {
+    "method": "operator.file_read_range",
+    "params": {
+      "length": 16384,
+      "offset": 0,
+      "path": "$FIXTURE_ROOT/paged.bin",
+      "sha256": "3fe475798905e03b2669f173041446d7fdec06e99afed4735d6c928ab0d9d302"
+    },
+    "route": {
+      "harness": "fed-phone:operator-file-fixture",
+      "operator": true,
+      "principal": "reserved:callosum",
+      "session": "ckios-operator-file-fixture"
+    }
+  }
+}

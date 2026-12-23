@@ -13,6 +13,8 @@ use std::{
 
 #[path = "operator_dir_list_vectors_tests.rs"]
 mod dir_list;
+#[path = "operator_file_range_tests.rs"]
+mod operator_file_range_tests;
 
 fn phone_route() -> RouteContext {
     RouteContext {
@@ -311,7 +313,6 @@ fn operator_file_vectors_match_phone_route_dispatch() {
         Some(&sim),
     );
     assert_eq!(refused["error"]["code"], "caller_not_phone");
-    let mut sums = String::new();
     for (name, bytes) in vectors {
         let path = root.join(format!("{name}.json"));
         if update {
@@ -322,17 +323,34 @@ fn operator_file_vectors_match_phone_route_dispatch() {
             bytes,
             "operator file vector {name} drifted"
         );
-        sums.push_str(&format!("{:x}  {name}.json\n", Sha256::digest(&bytes)));
     }
-    let path = root.join("SHA256SUMS");
-    if update {
-        fs::write(&path, &sums).unwrap();
+    // SHA256SUMS is shared with the operator.file_read_range samples. In update
+    // mode the range-vector recorder writes it once every new file exists; the
+    // existing JSON files above are unchanged either way.
+    if !update {
+        assert_eq!(
+            fs::read_to_string(root.join("SHA256SUMS")).unwrap(),
+            operator_file_set_sums(&root),
+            "operator file SHA256SUMS drifted"
+        );
     }
-    assert_eq!(
-        fs::read_to_string(path).unwrap(),
-        sums,
-        "operator file SHA256SUMS drifted"
-    );
+}
+
+/// `SHA256SUMS` over every JSON and binary sample in `operator-file-read-v1`,
+/// sorted by file name.
+pub(crate) fn operator_file_set_sums(root: &Path) -> String {
+    let mut names: Vec<String> = fs::read_dir(root)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name.ends_with(".json") || name.ends_with(".bin"))
+        .collect();
+    names.sort();
+    let mut sums = String::new();
+    for name in names {
+        let bytes = fs::read(root.join(&name)).unwrap();
+        sums.push_str(&format!("{:x}  {name}\n", Sha256::digest(&bytes)));
+    }
+    sums
 }
 
 #[test]

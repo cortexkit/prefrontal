@@ -99,4 +99,48 @@ env -u GIT_CONFIG_COUNT -u GIT_CONFIG_KEY_0 -u GIT_CONFIG_VALUE_0 cargo nextest 
 
 The normal test regenerates in memory and compares every JSON byte and SHA256SUMS
 without writing files. Update mode writes the same served bytes. SHA256SUMS pins
-all 15 JSON vectors; it does not hash itself or this README.
+every JSON and binary sample in this directory; it does not hash itself or this
+README.
+
+## Raw ranges (operator.file_read_range)
+
+`operator.file_read_range` is a management **Query** titled "Read part of a file
+on this computer" for the same callers as `operator.file_read` (`app` and `phone`).
+Its request takes four required fields, `{ "path", "offset", "length", "sha256" }`,
+accepts the extra keys `harness`, `session`, `sessionId` and `callerDirectory`
+without using them, and refuses any other field with `invalid_params`. `offset`
+is a nonnegative integer and `length` is an integer from 1 to 1,048,576. `sha256`
+is the whole-file digest returned by `operator.file_read` for the file version
+the app started reading.
+
+A successful reply is a binary response frame (`FLAG_BINARY`, `binary: true` in the
+capture) whose body is **only the raw bytes** of `[offset, offset + length)` cut at
+end of file — no JSON or base64. An `offset` equal to the file size returns a
+zero-byte binary body. In each capture the JSON file records `request`, `frame`
+(`type`, `flags`, `binary`) and either `reply` (the error object) or `body`
+(`file`, `size`, `sha256` of the separate `.bin` file holding the raw bytes).
+
+Refusals are ordinary non-binary error frames with the same codes (and messages)
+as `operator.file_read` for the caller, path, missing file, folder and over-64 MiB
+files, plus `range_too_large` with `detail.maxLength = 1048576`, `range_invalid`
+for a missing, negative or zero `length` or an `offset` beyond the end, and
+`file_changed` (message "The file has changed since you started reading it. Start
+again with operator.file_read." and `detail` carrying the current `size` and
+`sha256`) when the file's digest differs from `sha256`. If the file changes while a
+piece is read, `detail` has only the `size`, because nobody knows the digest yet. Every call runs the same denylist and guarded open as `operator.file_read`
+and shares its digest cache, so an unchanged file is hashed once across pieces.
+
+The `range-*.json` and `range-*.bin` captures are recorded by their own test from
+core's real handler frames through `ModuleHarness`. They use the same `paged.bin`
+fixture (32,781 bytes): `range-first-piece` and `range-second-piece` (16,384 bytes
+each), `range-last-short-piece` (the final 13 bytes, cut at EOF), and
+`range-end-of-file` (zero bytes at `offset` 32,781) reassemble `paged.bin` exactly.
+The remaining `range-refusal-*` captures cover each refusal code. The `sha256` in
+these requests is the fixed digest of `paged.bin` and `file_changed` detail hashes
+only `paged.bin`, so no scratch path appears in any reply.
+
+```sh
+env -u GIT_CONFIG_COUNT -u GIT_CONFIG_KEY_0 -u GIT_CONFIG_VALUE_0 UPDATE_OPERATOR_FILE_READ_VECTORS=1 cargo nextest run --locked -p prefrontal-core-module --bins -E 'test(/operator_file_read_range_vectors_match_phone_route_dispatch/)'
+env -u GIT_CONFIG_COUNT -u GIT_CONFIG_KEY_0 -u GIT_CONFIG_VALUE_0 cargo nextest run --locked -p prefrontal-core-module --lib --bins -E 'test(/operator_file/)'
+(cd test-vectors/operator-file-read-v1 && sha256sum -c SHA256SUMS)
+```

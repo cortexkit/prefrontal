@@ -1,0 +1,29 @@
+{
+  "frame": {
+    "binary": false,
+    "flags": 2,
+    "type": "error"
+  },
+  "reply": {
+    "code": "range_too_large",
+    "detail": {
+      "maxLength": 1048576
+    },
+    "message": "length exceeds the maximum raw-byte range"
+  },
+  "request": {
+    "method": "operator.file_read_range",
+    "params": {
+      "length": 1048577,
+      "offset": 0,
+      "path": "$FIXTURE_ROOT/paged.bin",
+      "sha256": "3fe475798905e03b2669f173041446d7fdec06e99afed4735d6c928ab0d9d302"
+    },
+    "route": {
+      "harness": "fed-phone:operator-file-fixture",
+      "operator": true,
+      "principal": "reserved:callosum",
+      "session": "ckios-operator-file-fixture"
+    }
+  }
+}
