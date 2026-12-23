@@ -868,3 +868,44 @@ fn catalog_reconcile_skips_frozen_and_fenced_choices_then_clears_an_off_skill() 
         [("@example/persona", "old"), ("@example/skill", "old")]
     );
 }
+
+#[test]
+fn a_fonso_that_lives_on_another_computer_is_left_alone() {
+    let scratch = crate::ScratchDir::new("catalog-reconcile-elsewhere");
+    let store = persona_store(&scratch);
+    let [here, elsewhere] = seed_heads(&store);
+    store
+        .with_conn(|c| {
+            c.execute(
+                "INSERT INTO entorhinal_residence(agent_id,status,epoch,observed_at_ms)
+                 VALUES(?1,'held_here',1,1),(?2,'held_elsewhere',1,1)",
+                [&here, &elsewhere],
+            )
+        })
+        .unwrap();
+    let marked = || {
+        store
+            .with_read(|c| {
+                c.prepare("SELECT agent_id FROM agent_legacy_flow_rewrite")?
+                    .query_map([], |r| r.get::<_, String>(0))?
+                    .collect::<rusqlite::Result<Vec<_>>>()
+            })
+            .unwrap()
+    };
+    store
+        .reconcile_catalog_selections(Selections::default(), 20)
+        .unwrap();
+    assert_eq!(marked(), [here.clone()]);
+
+    store
+        .with_conn(|c| c.execute("UPDATE entorhinal_residence SET status='held_here'", []))
+        .unwrap();
+    store
+        .reconcile_catalog_selections(Selections::default(), 21)
+        .unwrap();
+    let mut both = vec![here, elsewhere];
+    both.sort();
+    let mut found = marked();
+    found.sort();
+    assert_eq!(found, both);
+}

@@ -544,6 +544,10 @@ impl MoveContent {
         if let Some(collision) = self.check_import_collisions(tx, archive.is_some(), &[])? {
             return Ok(Err(collision));
         }
+        tx.execute(
+            "DELETE FROM agent_legacy_flow_rewrite WHERE agent_id=?1",
+            [text(self.runner_binding(), "agent_id")?],
+        )?;
         // Artifacts precede their referencing rows. Preserve relative order of
         // all other records, in particular inbox items and review events with fresh sequences.
         for row in self.rows.iter().filter(|r| r.table.name == "artifact") {
@@ -741,7 +745,10 @@ impl CarriedRow {
     fn collides(&self, c: &Connection) -> rusqlite::Result<bool> {
         let table = self.table;
         let (predicate, primary_key) = match table.name {
-            "agent_runtime" | "review_event" => return Ok(false),
+            // A computer could mark a Fonso's old flow choices as handled while the
+            // Fonso lived elsewhere. That mark holds nothing of the Fonso's own, and
+            // `apply_import` replaces it with what was carried.
+            "agent_runtime" | "review_event" | "agent_legacy_flow_rewrite" => return Ok(false),
             "persona_source_revision" => {
                 // The row is content-addressed: other agents on this computer
                 // may already hold the same revision. Only its content decides

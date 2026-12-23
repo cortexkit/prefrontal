@@ -187,6 +187,10 @@ fn v3_carries_flow_intent_outcomes_and_done_mark_without_a_configuration_row() {
 /// The carried binding and persona of `head`, whose revision `fixture-persona`
 /// was first stored at the origin at time 3.
 fn carried_persona(dir: &ScratchDir) -> MoveContent {
+    carried_persona_with_mark(dir, false)
+}
+
+fn carried_persona_with_mark(dir: &ScratchDir, mark: bool) -> MoveContent {
     let origin = open_cut_migrated_for_tests(&dev_descriptor(
         "persona-origin",
         dir.join("origin.sqlite").to_string_lossy(),
@@ -195,6 +199,9 @@ fn carried_persona(dir: &ScratchDir) -> MoveContent {
     let mut header = header();
     header.counts.insert("persona_source_revision".into(), 1);
     header.counts.insert("persona_active_revision".into(), 1);
+    if mark {
+        header.counts.insert("agent_legacy_flow_rewrite".into(), 1);
+    }
     let frames = origin
         .with_conn(|conn| {
             conn.execute_batch(
@@ -209,12 +216,17 @@ fn carried_persona(dir: &ScratchDir) -> MoveContent {
                  INSERT INTO persona_active_revision(target,role,source_revision_hash,activation_id,updated_at)
                  VALUES('agent:head','head','fixture-persona','fixture-activation',4);",
             )?;
+            conn.execute(
+                "INSERT INTO agent_legacy_flow_rewrite SELECT 'head' WHERE ?1",
+                [mark],
+            )?;
             [
                 ("runner_head_binding", r#"["head"]"#),
                 ("persona_source_revision", r#"["fixture-persona"]"#),
                 ("persona_active_revision", r#"["agent:head"]"#),
             ]
             .into_iter()
+            .chain(mark.then_some(("agent_legacy_flow_rewrite", r#"["head"]"#)))
             .map(|(name, key)| {
                 membership::encode_row(name, membership::project(conn, membership::table(name)?, key)?)
             })
@@ -300,4 +312,42 @@ fn shared_persona_revision_hash_with_another_payload_collides() {
             key: r#"["fixture-persona"]"#.into(),
         })
     );
+}
+
+/// The second computer knows every Fonso of the shared registry and could mark its old
+/// flow choices as handled before the Fonso ever lived there.
+#[test]
+fn a_mark_the_destination_set_for_itself_gives_way_to_the_carried_state() {
+    for carried in [true, false] {
+        let dir = ScratchDir::new("flow-rewrite-mark");
+        let content = carried_persona_with_mark(&dir, carried);
+        let destination = destination_with_revision(&dir, "{}");
+        destination
+            .with_conn(|conn| {
+                conn.execute_batch(
+                    "INSERT INTO agent_legacy_flow_rewrite VALUES ('head'),('other');",
+                )?;
+                assert_eq!(content.check_collisions(conn)?, None);
+                let tx = conn.unchecked_transaction()?;
+                let plan = MoveBindingPlan {
+                    project_root: "/destination",
+                    plan_json: "{}",
+                    plan_identity: "plan",
+                };
+                content.apply(&tx, &plan, 5)?.unwrap();
+                tx.commit()?;
+                let marked = conn
+                    .prepare("SELECT agent_id FROM agent_legacy_flow_rewrite ORDER BY agent_id")?
+                    .query_map([], |r| r.get::<_, String>(0))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                let expected: &[&str] = if carried {
+                    &["head", "other"]
+                } else {
+                    &["other"]
+                };
+                assert_eq!(marked, expected, "carried: {carried}");
+                Ok(())
+            })
+            .unwrap();
+    }
 }

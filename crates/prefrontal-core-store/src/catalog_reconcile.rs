@@ -54,7 +54,9 @@ impl AlfonsoCoreStore {
                     "SELECT agent_id FROM agent_configuration
                      UNION SELECT agent_id FROM agent WHERE terminal_reason IS NULL
                      AND role IN ('head','workspace_head','hiree')
-                     AND agent_id NOT IN (SELECT agent_id FROM agent_legacy_flow_rewrite)",
+                     AND agent_id NOT IN (SELECT agent_id FROM agent_legacy_flow_rewrite)
+                     AND agent_id NOT IN (SELECT agent_id FROM entorhinal_residence
+                                          WHERE status='held_elsewhere')",
                 )?;
                 let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
                 rows.collect::<Result<Vec<_>, _>>()?
