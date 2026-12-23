@@ -32,7 +32,7 @@ pub struct PluginAccessRequest {
 
 const MAX_REQUEST_ID_BYTES: usize = 200;
 const MAX_PERMISSIONS: usize = 20;
-const MAX_PERMISSION_BYTES: usize = 128;
+const MAX_PERMISSION_BYTES: usize = 160;
 
 #[derive(Debug, Deserialize)]
 struct Body {

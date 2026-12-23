@@ -723,7 +723,7 @@ fn unusable_permission_names_are_left_out_and_the_answer_stays() {
             .unwrap()
             .permissions
     };
-    let longest = "x".repeat(128);
+    let longest = "x".repeat(160);
     assert_eq!(
         names(json!([
             "workers:write",
@@ -738,7 +738,7 @@ fn unusable_permission_names_are_left_out_and_the_answer_stays() {
             "back\\slash",
             "caf\u{e9}",
             "del\u{7f}",
-            "x".repeat(129),
+            "x".repeat(161),
             7,
             null,
             longest,
