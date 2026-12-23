@@ -138,16 +138,36 @@ impl Driver<'_> {
                 limit
             }
         };
-        Ok(Some(self.freeze_request_with(row, limit)))
+        Ok(Some(self.freeze_request_with(
+            row,
+            SwitchCall::Freeze,
+            limit,
+        )))
     }
 
-    fn freeze_request_with(&self, row: &HarnessSwitch, limit: InputLimit) -> SealedFreezeRequest {
+    fn freeze_request_with(
+        &self,
+        row: &HarnessSwitch,
+        call: SwitchCall,
+        limit: InputLimit,
+    ) -> SealedFreezeRequest {
         SealedFreezeRequest {
             move_id: self.id.into(),
-            request_key: self.request_key(SwitchCall::Freeze),
+            request_key: self.request_key(call),
             to: Self::target(row),
             input_limit: limit.tokens,
         }
+    }
+
+    /// The request of a freeze that was sent before, or that follows the first.
+    fn repeated_freeze_request(
+        &self,
+        row: &HarnessSwitch,
+        call: SwitchCall,
+    ) -> Result<SealedFreezeRequest, CoreStoreError> {
+        let limit = reply(row, SwitchCall::InputLimit)?
+            .ok_or_else(|| inconsistent("input limit of the freeze"))?;
+        Ok(self.freeze_request_with(row, call, limit))
     }
 
     /// Whether the chat is frozen and idle now. `false` leaves the switch to the
@@ -165,6 +185,7 @@ impl Driver<'_> {
         };
         let sealing = progress(row).step == SwitchStep::Seal;
         let mut backoff = Backoff::default();
+        let (mut pace, mut seen) = (hold::busy_pace(), None);
         while self.prepare(Path::Forward, call)? {
             let result = self
                 .await_rpc(self.source_runner(row).freeze_sealed(&row.source, &request))
@@ -184,19 +205,36 @@ impl Driver<'_> {
             }
             let delay = match self.owner_answer(Path::Forward, call, accepted(result))? {
                 Owner::Answer(answer) => {
-                    self.record_freeze(&answer)?;
-                    match answer {
+                    if seen.as_ref() != Some(&answer) {
+                        self.record_freeze(call, &answer)?;
+                    }
+                    let delay = match &answer {
                         SealedFreeze::Frozen(_) => return Ok(true),
+                        SealedFreeze::Paused(reason) => {
+                            self.give_up_hold(AppSwitchStall::TurnPaused, Some(reason))?;
+                            return Ok(false);
+                        }
                         SealedFreeze::Busy(_) if sealing => return Ok(false),
-                        SealedFreeze::Busy(_) => self.hold_waiting()?,
+                        SealedFreeze::Busy(blocker) => {
+                            if seen.is_none() {
+                                self.hold_waiting()?;
+                            }
+                            let reason = blocker.as_ref().map(|blocker| blocker.code.as_str());
+                            match self.time_left_for_the_turn(reason)? {
+                                Some(left) => pace.next().min(left),
+                                None => return Ok(false),
+                            }
+                        }
                         SealedFreeze::Sealing { .. } => {
                             if self.seal_stalled()? {
                                 return Ok(false);
                             }
+                            POLL
                         }
-                    }
+                    };
                     backoff = Backoff::default();
-                    POLL
+                    seen = Some(answer);
+                    delay
                 }
                 Owner::Retry => backoff.next(),
                 Owner::Stop => break,
@@ -208,17 +246,22 @@ impl Driver<'_> {
         Ok(false)
     }
 
-    fn record_freeze(&self, answer: &SealedFreeze) -> Result<(), CoreStoreError> {
+    fn record_freeze(&self, call: SwitchCall, answer: &SealedFreeze) -> Result<(), CoreStoreError> {
         let reply = match answer {
             SealedFreeze::Sealing { done, total } => SealedFreezeReply::Sealing {
                 done: *done,
                 total: *total,
             },
             SealedFreeze::Busy(blocker) => SealedFreezeReply::Busy(blocker.as_ref()),
+            SealedFreeze::Paused(_) => SealedFreezeReply::Busy(None),
             SealedFreeze::Frozen(sealed) => SealedFreezeReply::Frozen(sealed.as_ref()),
         };
-        self.store()
-            .record_sealed_freeze_reply(self.id, reply, self.now())?;
+        let (store, now) = (self.store(), self.now());
+        if call == SwitchCall::FreezeAgain {
+            store.record_sealed_freeze_again_reply(self.id, reply, now)?;
+        } else {
+            store.record_sealed_freeze_reply(self.id, reply, now)?;
+        }
         Ok(())
     }
 
@@ -235,7 +278,7 @@ impl Driver<'_> {
             return Ok(false);
         }
         self.stop_sealed(
-            SwitchStep::Seal,
+            progress(&row).step,
             SwitchStopCode::SealStalled,
             SEAL_STALLED,
             json!({"reason": "no_progress"}),
@@ -320,7 +363,111 @@ impl Driver<'_> {
         Ok(())
     }
 
+    /// Whether the source has to be asked for the border once more. Only a
+    /// summary moves it. After an export was sent, the answer would come too
+    /// late: its package may already name the first border.
+    fn border_may_move(row: &HarnessSwitch) -> bool {
+        let app = progress(row);
+        let call = SwitchCall::FreezeAgain;
+        app.steps.contains_key(&SwitchStep::WrapUp)
+            && !app.attempted_calls.contains(&SwitchCall::Export)
+            && app.call_replies.get(&call).is_none_or(Value::is_null)
+    }
+
+    /// The summary closed more messages, but the source seals them only when it
+    /// is asked again, and the first key would return the first answer. The chat
+    /// stays frozen all the while. A source that doesn't move the border keeps
+    /// the first one: the switch then only carries more open messages.
+    async fn freeze_again(&self, row: &HarnessSwitch) -> Result<(), CoreStoreError> {
+        let call = SwitchCall::FreezeAgain;
+        let request = self.repeated_freeze_request(row, call)?;
+        let mut backoff = Backoff::default();
+        let (mut pace, mut seen) = (hold::busy_pace(), None);
+        while self.prepare(Path::Forward, call)? {
+            let result = self
+                .await_rpc(self.source_runner(row).freeze_sealed(&row.source, &request))
+                .await;
+            let answer = match result {
+                Ok(Answer::Accepted(answer)) => Ok(Some(answer)),
+                Ok(Answer::Refused(Refused { code, message }))
+                | Err(CallFailure::OwnerRefused { code, message }) => {
+                    tracing::warn!(
+                        switch_id = self.id,
+                        module = row.source.runner_module,
+                        refusal_code = code,
+                        refusal_message = message,
+                        "the old runner refused to seal up to the new summary; moving with the first border"
+                    );
+                    Ok(None)
+                }
+                Err(failure) => Err(failure),
+            };
+            let delay = match self.owner_answer(Path::Forward, call, answer)? {
+                Owner::Answer(None) => return self.save(call, &false),
+                Owner::Answer(Some(answer)) => {
+                    if let SealedFreeze::Frozen(Some(sealed)) = &answer {
+                        let saved = self
+                            .store()
+                            .runner_head_sealed_parts(&row.source.agent_id)?;
+                        if let Err(reason) = check_list(saved.as_deref(), &sealed.parts) {
+                            // Stop first: a switch that is being undone saves
+                            // the receipt, but never the list.
+                            self.mismatch(SwitchStep::Export, reason)?;
+                        }
+                    }
+                    if seen.as_ref() != Some(&answer) {
+                        self.record_freeze(call, &answer)?;
+                    }
+                    let delay = match &answer {
+                        SealedFreeze::Frozen(Some(_)) => return Ok(()),
+                        SealedFreeze::Frozen(None) => {
+                            tracing::warn!(
+                                switch_id = self.id,
+                                module = row.source.runner_module,
+                                "the old runner didn't seal up to the new summary; moving with the first border"
+                            );
+                            return Ok(());
+                        }
+                        SealedFreeze::Paused(reason) => {
+                            return self.give_up_hold(AppSwitchStall::TurnPaused, Some(reason));
+                        }
+                        SealedFreeze::Busy(blocker) => {
+                            self.store().ensure_app_runner_head_switch_hold_deadline(
+                                self.id,
+                                SwitchStep::Export,
+                                self.now(),
+                            )?;
+                            let reason = blocker.as_ref().map(|blocker| blocker.code.as_str());
+                            match self.time_left_for_the_turn(reason)? {
+                                Some(left) => pace.next().min(left),
+                                None => return Ok(()),
+                            }
+                        }
+                        SealedFreeze::Sealing { .. } => {
+                            if self.seal_stalled()? {
+                                return Ok(());
+                            }
+                            POLL
+                        }
+                    };
+                    backoff = Backoff::default();
+                    seen = Some(answer);
+                    delay
+                }
+                Owner::Retry => backoff.next(),
+                Owner::Stop => return Ok(()),
+            };
+            if !self.owner_pause(call, delay).await? {
+                return Ok(());
+            }
+        }
+        Ok(())
+    }
+
     pub(super) async fn export(&self, row: &HarnessSwitch) -> Result<(), CoreStoreError> {
+        if Self::border_may_move(row) {
+            return self.freeze_again(row).await;
+        }
         let call = SwitchCall::Export;
         if reply::<MovePackage>(row, call)?.is_none() {
             let request = self.export_request(row)?;
@@ -531,15 +678,16 @@ impl Driver<'_> {
     pub(super) async fn abort_sealed(&self, row: &HarnessSwitch) -> Result<(), CoreStoreError> {
         // A lost reply can hide an applied call. Repeat each one until it is
         // answered, so that nothing is undone before it was done.
-        if unsettled(row, SwitchCall::Freeze) {
-            let limit = reply(row, SwitchCall::InputLimit)?
-                .ok_or_else(|| inconsistent("input limit of the freeze"))?;
-            let request = self.freeze_request_with(row, limit);
+        for call in [SwitchCall::Freeze, SwitchCall::FreezeAgain] {
+            if !unsettled(row, call) {
+                continue;
+            }
+            let request = self.repeated_freeze_request(row, call)?;
             if !self
                 .settle(
-                    SwitchCall::Freeze,
+                    call,
                     || self.source_runner(row).freeze_sealed(&row.source, &request),
-                    |answer| self.record_freeze(&answer),
+                    |answer| self.record_freeze(call, &answer),
                 )
                 .await?
             {

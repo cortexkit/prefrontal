@@ -122,7 +122,27 @@ impl Driver<'_> {
             return Ok(Owner::Stop);
         };
         let module = owner_module(&row, call);
-        let (stop_code, detail) = match error {
+        let deadline = progress(&row).retry_deadline_ms;
+        let error = match error {
+            // Until a reset after the deadline every try would be refused as well.
+            CallFailure::RefusedForNow {
+                code,
+                message,
+                resets_at_ms,
+            } if resets_at_ms
+                .zip(deadline)
+                .is_none_or(|(resets_at, deadline)| resets_at <= deadline) =>
+            {
+                CallFailure::Transport {
+                    code: "refused_for_now",
+                    owner_code: Some(code),
+                    message,
+                    before_dispatch: true,
+                }
+            }
+            error => error,
+        };
+        let (stop_code, stop_message, detail) = match error {
             CallFailure::Transport {
                 code,
                 owner_code,
@@ -168,10 +188,21 @@ impl Driver<'_> {
             }
             CallFailure::OwnerRefused { code, message } => (
                 SwitchStopCode::OwnerRefused,
+                OWNER_STOP_MESSAGE.into(),
                 json!({ "module": module, "call": call, "code": code, "message": message }),
+            ),
+            CallFailure::RefusedForNow {
+                code,
+                message,
+                resets_at_ms,
+            } => (
+                SwitchStopCode::OwnerRefused,
+                message.clone(),
+                json!({ "module": module, "call": call, "code": code, "message": message, "resets_at_ms": resets_at_ms }),
             ),
             CallFailure::UnreadableReply => (
                 SwitchStopCode::OwnerReplyUnreadable,
+                OWNER_STOP_MESSAGE.to_owned(),
                 json!({ "module": module, "call": call, "code": "owner_reply_unreadable" }),
             ),
         };
@@ -181,7 +212,7 @@ impl Driver<'_> {
                 self.id,
                 progress(&row).step,
                 stop_code,
-                OWNER_STOP_MESSAGE,
+                &stop_message,
                 &detail,
                 Some(call),
                 false,
@@ -191,7 +222,7 @@ impl Driver<'_> {
                 let changed = self.store().mark_app_runner_head_switch_stuck_with_detail(
                     self.id,
                     stop_code,
-                    OWNER_STOP_MESSAGE,
+                    &stop_message,
                     Some(&detail),
                     self.now(),
                 )?;
@@ -303,14 +334,15 @@ fn owner_module(row: &HarnessSwitch, call: SwitchCall) -> &str {
     use SwitchCall::*;
     match call {
         SettleSends => &row.source.runner_module,
-        Freeze | Export | AbortSource | Leave if is_sealed(row) => &row.source.runner_module,
+        Freeze | FreezeAgain | Export | AbortSource | Leave if is_sealed(row) => {
+            &row.source.runner_module
+        }
         Import | AbortDestination | InstallView if is_sealed(row) => {
             runner_module(&row.target_harness)
         }
         InputLimit | PlanCompaction => "prefrontal",
-        Freeze | Translate | AbortSource | ReleaseSource | CommitThalamus | Export | Leave => {
-            "thalamus-harness"
-        }
+        Freeze | FreezeAgain | Translate | AbortSource | ReleaseSource | CommitThalamus
+        | Export | Leave => "thalamus-harness",
         WrapUpStart | SummarizerRead | SummarizerWatch | Check | MoveRun => "magic-context",
         Import | ReleaseDestination | AbortDestination | FirstSend | Compose => "broca",
         CopySession => AFT_MODULE,

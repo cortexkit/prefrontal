@@ -531,6 +531,31 @@ impl AlfonsoCoreStore {
         })
     }
 
+    /// Drop the pinned plan after the runner refused it as stale, so that a new
+    /// one can be composed. A restored archive keeps its plan, because its
+    /// session may already run with it.
+    pub fn unpin_move_runner_plan(
+        &self,
+        cut: &str,
+        identity: &str,
+    ) -> Result<bool, CoreStoreError> {
+        self.with_conn(|c| {
+            let tx = Transaction::new_unchecked(c, TransactionBehavior::Immediate)?;
+            let changed = tx.execute(
+                "UPDATE runner_head_binding SET plan_json='null',plan_identity=''
+                 WHERE agent_id=(SELECT agent_id FROM agent_move_incoming
+                     WHERE cut_id=?1 AND phase='adopting' AND resume_head=0 AND plan_identity=?2)
+                   AND plan_identity=?2 AND host_started_at_ms IS NULL AND adopted_at_ms IS NULL",
+                params![cut, identity],
+            )? == 1;
+            if changed {
+                tx.execute("UPDATE agent_move_incoming SET plan_json='null',plan_identity='' WHERE cut_id=?1", [cut])?;
+            }
+            tx.commit()?;
+            Ok(changed)
+        })
+    }
+
     pub fn pin_rechecked_move_runner_plan(
         &self,
         cut: &str,
@@ -557,9 +582,10 @@ impl AlfonsoCoreStore {
                 tx.execute("UPDATE agent_move_incoming SET plan_json=?2,plan_identity=?3 WHERE cut_id=?1", params![cut,plan.to_string(),identity])?;
                 let agent: String = tx.query_row("SELECT agent_id FROM agent_move_incoming WHERE cut_id=?1", [cut], |r| r.get(0))?;
                 // Startup can queue an empty staged binding for conversion from the old
-                // refresh history. This session has no old plan; its journal starts here.
+                // refresh history. This session has no old plan; its journal starts here,
+                // in place of the one a plan refused as stale left behind.
                 tx.execute("DELETE FROM runner_head_conversion_state WHERE agent_id=?1", [&agent])?;
-                crate::runner_head_typed::initialize_admission_conn(&tx, &agent, None, &prepared)?;
+                crate::runner_head_typed::initialize_admission_conn(&tx, &agent, Some(false), &prepared)?;
                 if let Some((agent, guard)) = checked {
                     crate::catalog_plan::apply(&tx, &agent, guard, now)?;
                 }

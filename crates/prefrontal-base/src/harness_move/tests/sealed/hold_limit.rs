@@ -1,0 +1,208 @@
+//! How long a frozen chat's last turn may keep a sealed switch waiting.
+
+use std::time::Duration;
+
+use prefrontal_core_store::{
+    inbox::{account_continuation, InboxContext, InboxTarget},
+    runner_head::switch_harness::app::{FreezeBlocker, SwitchState, SwitchStopCode},
+};
+use serde_json::json;
+
+use super::world::{model, Rig, FIRST, HEAD};
+use crate::harness_move::ports::SealedFreeze;
+
+const ID: &str = "switch";
+const MINUTE: Duration = Duration::from_secs(60);
+
+fn busy(reason: &str) -> SealedFreeze {
+    SealedFreeze::Busy(Some(FreezeBlocker {
+        code: reason.into(),
+        text: "paused".into(),
+        run_id: None,
+        tool: None,
+        call_id: None,
+        since_ms: None,
+    }))
+}
+
+impl Rig {
+    fn begin_hold(&self, polls: impl FnMut(u64) -> Option<SealedFreeze> + Send + 'static) {
+        self.world.state().polls = Box::new(polls);
+        self.store
+            .start_sealed_runner_head_switch(
+                ID,
+                HEAD,
+                Some(&self.binding()),
+                "claude-code",
+                &model(),
+                self.registry.now(),
+            )
+            .unwrap();
+    }
+
+    fn freezes(&self) -> usize {
+        let state = self.world.state();
+        state.calls.iter().filter(|call| *call == "freeze").count()
+    }
+
+    fn fonso(&self) -> String {
+        self.store.get_agent_row(HEAD).unwrap().unwrap().name
+    }
+
+    fn assert_given_up(&self, detail: serde_json::Value, person: &str, alfonso: &str) {
+        let row = self.store.runner_head_switch(ID).unwrap().unwrap();
+        assert_eq!(row.state, SwitchState::Aborted);
+        // The old chat runs on, thawed, and its inbox is open again.
+        self.assert_running_only(FIRST);
+        let stopped = row.app.unwrap().stopped.unwrap();
+        assert_eq!(stopped.code, SwitchStopCode::FreezeRefused);
+        assert_eq!(stopped.message, person);
+        let reason = detail["reason"].as_str().unwrap();
+        let state = self.world.state();
+        assert_eq!(state.notices[&format!("{ID}:{reason}:person")], person);
+        assert_eq!(state.notices[&format!("{ID}:{reason}:alfonso")], alfonso);
+        assert_eq!(stopped.detail.unwrap(), detail);
+    }
+}
+
+/// The contract says that nothing resumes such a turn while its chat is frozen,
+/// so the source would give this answer for as long as it is asked.
+#[tokio::test(start_paused = true)]
+async fn a_turn_that_waits_for_the_person_gives_the_switch_up_at_once() {
+    let sign_in = (
+        "waits until you sign in to its model account again",
+        "Sign in or stop the turn, then switch again.",
+        "waits until the person signs in to your model account again",
+    );
+    for (reason, (person, action, alfonso)) in [
+        (
+            "account_limit",
+            (
+                "waits until its model account has quota again",
+                "Stop that turn, then switch again.",
+                "waits until your model account has quota again",
+            ),
+        ),
+        (
+            "spend_limit",
+            (
+                "waits for your answer about a spend limit",
+                "Answer it or stop the turn, then switch again.",
+                "waits for the person's answer about a spend limit",
+            ),
+        ),
+        ("auth_required", sign_in),
+        ("account_changed", sign_in),
+        (
+            "tool_held",
+            (
+                "is paused (tool held)",
+                "Stop that turn, then switch again.",
+                "is paused (tool held)",
+            ),
+        ),
+    ] {
+        let rig = Rig::new();
+        rig.begin_hold(move |_| Some(SealedFreeze::Paused(reason.into())));
+        let started = rig.registry.now();
+        rig.drive(ID, |_| {}).await;
+        assert!(rig.registry.now() - started < 5_000, "{reason}");
+        rig.assert_given_up(
+            json!({"reason": "turn_paused", "runner_reason": reason}),
+            &format!("{} stays on OpenCode 2. Its turn {person}, and a switch can only start when that turn has ended. {action}", rig.fonso()),
+            &format!("The switch to Claude Code was given up, because your turn {alfonso}. You're still on OpenCode 2, and nothing else has changed."),
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_turn_that_goes_on_by_itself_only_delays_the_switch() {
+    for reason in ["concurrency_full", "restart"] {
+        let rig = Rig::new();
+        rig.begin_hold(move |poll| (poll < 60).then(|| busy(reason)));
+        rig.drive(ID, |_| {}).await;
+        let row = rig.store.runner_head_switch(ID).unwrap().unwrap();
+        assert_eq!(row.state, SwitchState::Done, "{reason}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_turn_that_never_ends_gives_the_switch_up_after_fifteen_minutes() {
+    let rig = Rig::new();
+    rig.begin_hold(|_| Some(SealedFreeze::Busy(None)));
+    let started = rig.registry.now();
+    // A driver that starts again in between doesn't start the time again.
+    let task = rig.registry.spawn_or_signal(ID).unwrap();
+    tokio::time::sleep(10 * MINUTE).await;
+    assert!(rig.held());
+    task.abort();
+    assert!(task.await.unwrap_err().is_cancelled());
+    rig.drive(ID, |_| {}).await;
+    let took = rig.registry.now() - started;
+    assert!((900_000..905_000).contains(&took), "{took}");
+    let name = rig.fonso();
+    rig.assert_given_up(
+        json!({"reason": "turn_too_long"}),
+        &format!("{name} stays on OpenCode 2. Its turn was still running after 15 minutes, so the switch was given up, and {name} works on as before. Switch again when the turn has ended."),
+        "The switch to Claude Code was given up, because your turn was still running after 15 minutes. You're still on OpenCode 2, and nothing else has changed.",
+    );
+}
+
+/// Each write of the switch's row also writes the old chat's whole plan again.
+#[tokio::test(start_paused = true)]
+async fn an_answer_that_says_nothing_new_writes_nothing() {
+    for answer in [
+        busy("restart"),
+        SealedFreeze::Busy(None),
+        SealedFreeze::Sealing { done: 1, total: 9 },
+    ] {
+        let rig = Rig::new();
+        let polled = answer.clone();
+        rig.begin_hold(move |_| Some(polled.clone()));
+        let task = rig.registry.spawn_or_signal(ID).unwrap();
+        tokio::time::sleep(MINUTE).await;
+        let conn = rig.connection();
+        let (written, asked) = (rig.data_version(&conn), rig.freezes());
+        tokio::time::sleep(2 * MINUTE).await;
+        assert!(rig.freezes() >= asked + 10, "{answer:?}");
+        assert_eq!(rig.data_version(&conn), written, "{answer:?}");
+        task.abort();
+    }
+}
+
+/// The key of the message names the session that was left, so nobody could take
+/// it from the inbox any more.
+#[tokio::test(start_paused = true)]
+async fn a_finished_switch_withdraws_what_would_continue_the_old_sessions_turn() {
+    use cortexkit_role_agent_inbox::{
+        post::{Attention, Content, Notice},
+        read::ItemState,
+    };
+    let rig = Rig::new();
+    let post = |family: &'static str, key: &str| {
+        let mut notice = Notice::new(key, Content::text("text"), Attention::Wake);
+        notice.deliver_after_ms = Some(u64::MAX >> 12);
+        rig.store
+            .inbox_insert(
+                &InboxContext::core(family, Attention::Wake),
+                &InboxTarget::Head(HEAD.into()),
+                &notice,
+                &[],
+                1,
+            )
+            .unwrap()
+            .unwrap()
+            .item_id
+            .unwrap()
+    };
+    let old = post(
+        account_continuation::FAMILY,
+        &account_continuation::key(FIRST, "run"),
+    );
+    let other = post("ordinary", "message");
+    rig.begin_hold(|_| None);
+    rig.drive(ID, |_| {}).await;
+    let state = |id: &str| rig.store.inbox_get(id).unwrap().unwrap().state;
+    assert_eq!(state(&old), ItemState::Retired);
+    assert_eq!(state(&other), ItemState::Pending);
+}

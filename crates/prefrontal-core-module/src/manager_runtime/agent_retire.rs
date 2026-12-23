@@ -277,6 +277,10 @@ impl ManagerRuntime {
                     json!({"status":"refused", "code":code})
                 }
                 Err(CallFailure::UnreadableReply) => json!({"status":"unreadable"}),
+                Err(CallFailure::RefusedForNow { .. }) => {
+                    pending = true;
+                    continue;
+                }
                 Err(CallFailure::Transport { code, .. }) => {
                     tracing::warn!(%agent, %switch_id, code, event = "retired_switch_release_transport", "could not reach the destination's runner to release the retired Alfonso's unused session; retrying");
                     pending = true;

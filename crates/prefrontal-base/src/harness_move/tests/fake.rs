@@ -308,6 +308,11 @@ impl Notices for Fake {
             .await
     }
 
+    async fn person_waiting(&self, switch_id: &str, _text: &str) -> CallResult<()> {
+        self.call(|reply| Call::PersonNotice(format!("{switch_id}:waiting"), reply))
+            .await
+    }
+
     async fn alfonso_done(&self, agent: &str, key: &str, text: &str) -> CallResult<()> {
         assert_eq!((agent, text), (HEAD, "The person moved you to another harness. Your conversation came with you, so carry on where you left off."));
         self.call(|reply| Call::AlfonsoNotice(key.into(), reply))

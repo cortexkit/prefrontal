@@ -1,4 +1,5 @@
 use rand_core::{OsRng, RngCore};
+use serde_json::json;
 
 use super::{
     super::ports::{CallFailure, Freeze},
@@ -7,6 +8,11 @@ use super::{
 
 /// The blocker a runner names while only a waiting send keeps it busy.
 const SEND_QUEUED: &str = "send_queued";
+
+/// How often a frozen chat is asked whether its last turn ended.
+pub(super) fn busy_pace() -> Backoff {
+    Backoff::between(Duration::from_secs(2), Duration::from_secs(10))
+}
 
 impl Driver<'_> {
     pub(super) async fn hold(&self, row: &HarnessSwitch) -> Result<(), CoreStoreError> {
@@ -20,6 +26,13 @@ impl Driver<'_> {
             let name = format!("ses_{:016x}{:016x}", OsRng.next_u64(), OsRng.next_u64());
             self.store()
                 .pin_app_runner_head_switch_destination_name(self.id, &name, self.now())?;
+        }
+        if progress(row).retry_deadline_ms.is_none() {
+            self.store().ensure_app_runner_head_switch_hold_deadline(
+                self.id,
+                SwitchStep::Hold,
+                self.now(),
+            )?;
         }
         // Poll freeze first, but don't wait for its RPC or busy loop to finish
         // before draining deliveries. Both branches settle before abort runs.
@@ -82,6 +95,7 @@ impl Driver<'_> {
             return Ok(true);
         }
         let mut backoff = Backoff::default();
+        let (mut pace, mut seen) = (busy_pace(), None);
         let call = SwitchCall::Freeze;
         while self.prepare(Path::Forward, call)? {
             let result = self
@@ -93,21 +107,30 @@ impl Driver<'_> {
                         Freeze::Busy(blocker) => blocker.as_ref(),
                         Freeze::Frozen => None,
                     };
-                    self.store().record_app_runner_head_switch_freeze_reply(
-                        self.id,
-                        answer.receipt(),
-                        blocker,
-                        self.now(),
-                    )?;
+                    if seen.as_ref() != Some(&answer) {
+                        self.store().record_app_runner_head_switch_freeze_reply(
+                            self.id,
+                            answer.receipt(),
+                            blocker,
+                            self.now(),
+                        )?;
+                    }
                     if answer == Freeze::Frozen {
                         return Ok(true);
                     }
-                    self.hold_waiting()?;
-                    if blocker.is_some_and(|blocker| blocker.code == SEND_QUEUED) {
+                    if seen.is_none() {
+                        self.hold_waiting()?;
+                    }
+                    let reason = blocker.map(|blocker| blocker.code.as_str());
+                    let Some(left) = self.time_left_for_the_turn(reason)? else {
+                        return Ok(false);
+                    };
+                    if reason == Some(SEND_QUEUED) {
                         self.take_back_blocking_sends(row).await?;
                     }
                     backoff = Backoff::default();
-                    Duration::from_secs(2)
+                    seen = Some(answer);
+                    pace.next().min(left)
                 }
                 Owner::Retry => backoff.next(),
                 Owner::Stop => break,
@@ -133,6 +156,7 @@ impl Driver<'_> {
         if row.held_at_ms.is_some() {
             return Ok(true);
         }
+        let mut waiting = false;
         while self.active(Path::Forward)? {
             if self
                 .store()
@@ -140,7 +164,10 @@ impl Driver<'_> {
             {
                 return Ok(true);
             }
-            self.hold_waiting()?;
+            if !waiting {
+                self.hold_waiting()?;
+                waiting = true;
+            }
             if !self
                 .pause(Path::Forward, Duration::from_millis(250))
                 .await?
@@ -149,6 +176,52 @@ impl Driver<'_> {
             }
         }
         Ok(false)
+    }
+
+    /// How long the old chat's turn may still run, or `None` once the switch was
+    /// given up for it. Judged only after an answer, so that a driver that comes
+    /// back late can still find the chat idle.
+    pub(super) fn time_left_for_the_turn(
+        &self,
+        runner_reason: Option<&str>,
+    ) -> Result<Option<Duration>, CoreStoreError> {
+        let Some(row) = self.row()? else {
+            return Ok(None);
+        };
+        let left = progress(&row)
+            .retry_deadline_ms
+            .map(|deadline| remaining(deadline, self.now()))
+            .ok_or_else(|| inconsistent("hold deadline"))?;
+        if left.is_zero() {
+            self.give_up_hold(AppSwitchStall::TurnTooLong, runner_reason)?;
+            return Ok(None);
+        }
+        Ok(Some(left))
+    }
+
+    /// Give up the switch, not the turn: once the cleanup thaws the old chat, the
+    /// turn goes on there.
+    pub(super) fn give_up_hold(
+        &self,
+        stall: AppSwitchStall,
+        runner_reason: Option<&str>,
+    ) -> Result<(), CoreStoreError> {
+        let Some(row) = self.row()? else {
+            return Ok(());
+        };
+        let mut detail = json!({"reason": stall.as_str()});
+        if let Some(reason) = runner_reason {
+            detail["runner_reason"] = json!(reason);
+        }
+        let (person, _) = self.stall_texts(&row, stall, runner_reason)?;
+        self.store().begin_app_runner_head_switch_hold_abort(
+            self.id,
+            progress(&row).step,
+            &person,
+            &detail,
+            self.now(),
+        )?;
+        Ok(())
     }
 
     pub(super) fn hold_waiting(&self) -> Result<(), CoreStoreError> {

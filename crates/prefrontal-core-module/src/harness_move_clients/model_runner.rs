@@ -1,6 +1,9 @@
 use async_trait::async_trait;
 
+use cortexkit_role_llm_runner::errors;
+
 use super::*;
+use crate::llm_runner_consumer::refusal_rule;
 
 #[async_trait]
 impl ModelRunner for Clients {
@@ -159,7 +162,7 @@ pub(crate) fn decode_start_send(
         Err(error)
             if matches!(
                 error.code.as_str(),
-                "session_moving" | "move_model_mismatch"
+                "session_moving" | "move_model_mismatch" | errors::PLAN_STALE
             ) =>
         {
             return Ok(Answer::Refused(Refused {
@@ -181,6 +184,22 @@ pub(crate) fn decode_start_send(
     }
 }
 
+/// Whether a start refused with `error` may pass when the same request is sent
+/// again. None of these refusals wrote anything. The runners also ask for a
+/// repeat after `host_unavailable`, although the contract doesn't repeat it by
+/// itself.
+fn refused_for_now(error: &subc_protocol::ErrorBody) -> bool {
+    let detail = error.detail.as_ref();
+    errors::is_retryable_with_detail(&error.code, detail)
+        || refusal_rule::retryable_refusal_code(&error.code)
+        || error.code == errors::HOST_UNAVAILABLE
+        || detail.is_some_and(|detail| {
+            detail["retry_after_ms"].is_number()
+                || detail["class"] == errors::TRANSIENT
+                || detail["retryable"] == true
+        })
+}
+
 pub(crate) fn start_failure(error: subc_protocol::ErrorBody) -> CallFailure {
     match error.code.as_str() {
         "runner_head_reply_invalid" | "runner_head_broca_describe_invalid" | "invalid_reply" => {
@@ -198,9 +217,20 @@ pub(crate) fn start_failure(error: subc_protocol::ErrorBody) -> CallFailure {
             message: error.message,
             before_dispatch: false,
         },
-        _ if crate::llm_runner_consumer::refusal_rule::daemon_route_refusal("", &error.code) => {
+        _ if refusal_rule::daemon_route_refusal("", &error.code) => {
             CallFailure::route_refused(error.code, error.message)
         }
+        _ if refused_for_now(&error) => CallFailure::RefusedForNow {
+            resets_at_ms: crate::routing_wait::refusal_account_wait(
+                &error.code,
+                error.detail.as_ref(),
+                crate::clock::now_ms(),
+                0,
+            )
+            .and_then(|wait| wait.provider_resets_at_ms),
+            code: error.code,
+            message: error.message,
+        },
         _ => CallFailure::OwnerRefused {
             code: error.code,
             message: error.message,

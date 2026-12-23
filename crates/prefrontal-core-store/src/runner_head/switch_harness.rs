@@ -348,6 +348,20 @@ impl AlfonsoCoreStore {
         id: &str,
         now: i64,
     ) -> Result<bool, CoreStoreError> {
+        // The caller asks again and again until the last send returned. Don't
+        // take the writer while that send is still under way.
+        let sending = self.with_read(|c| {
+            c.query_row(
+                "SELECT EXISTS(SELECT 1 FROM runner_head_harness_switch s JOIN inbox_attempt a
+                   ON a.target_kind='head' AND a.target_id=s.agent_id AND a.phase='sending' AND a.send_returned_at_ms IS NULL
+                 WHERE s.switch_id=?1 AND s.phase='open' AND s.held_at_ms IS NULL)",
+                [id],
+                |r| r.get(0),
+            )
+        })?;
+        if sending {
+            return Ok(false);
+        }
         self.with_conn(|c| {
             let tx = crate::board_generations::transaction(c)?;
             if tx.execute("UPDATE runner_head_harness_switch AS s SET held_at_ms=?2,
@@ -460,6 +474,32 @@ impl AlfonsoCoreStore {
             }
             tx.commit_at(crate::now_ms())?;
             Ok(PlanPin::Pinned)
+        })
+    }
+
+    /// Drop the pinned plan after the runner refused to start with it, so that a
+    /// new one can be composed. Never after an accepted start: a repeat has to
+    /// carry the plan the session runs with.
+    pub fn unpin_runner_head_switch_plan(
+        &self,
+        id: &str,
+        now: i64,
+    ) -> Result<bool, CoreStoreError> {
+        self.with_conn(|c| {
+            let tx = crate::board_generations::transaction(c)?;
+            let changed = tx.execute(
+                "UPDATE runner_head_harness_switch SET destination_route_projection_json=NULL,
+                   destination_binding_json=json_set(destination_binding_json,'$.plan',json('null'),'$.plan_identity','')
+                 WHERE switch_id=?1 AND phase='open' AND scope_staged=1
+                   AND (origin='operator' OR state='running')
+                   AND host_start_reply_json IS NULL AND first_send_reply_json IS NULL
+                   AND json_extract(destination_binding_json,'$.adopted_at_ms') IS NULL",
+                [id],
+            )? == 1;
+            if changed {
+                tx.commit_at(now)?;
+            }
+            Ok(changed)
         })
     }
 
@@ -654,6 +694,10 @@ impl AlfonsoCoreStore {
             crate::consult::head_session::follow_head_session(
                 &tx, agent, &switch.source.native_session, &binding.harness, &binding.native_session,
             )?;
+            // The new session starts its own turns, so nothing continues the old one's.
+            crate::inbox::account_continuation::withdraw_for_left_session(
+                &tx, agent, &switch.source.native_session, now,
+            )?;
             initialize_admission_conn(&tx, agent, None, &plan)?;
             candidates.collect_unreferenced(&tx)?;
             ensure_observation_row(&tx, agent)?;
@@ -714,9 +758,21 @@ pub fn switched_address(mut current: Value, binding: &RunnerHeadBinding) -> Valu
     current
 }
 
+/// Close what the person was told about a stopped or waiting switch.
 fn resolve_stuck_notices(
     c: &Connection,
     id: &str,
+    resolution: &str,
+    now: i64,
+) -> rusqlite::Result<()> {
+    resolve_notices(c, id, "stuck", resolution, now)?;
+    resolve_notices(c, id, "waiting", resolution, now)
+}
+
+fn resolve_notices(
+    c: &Connection,
+    id: &str,
+    kind: &str,
     resolution: &str,
     now: i64,
 ) -> rusqlite::Result<()> {
@@ -728,8 +784,8 @@ fn resolve_stuck_notices(
          WHERE sender_kind='system' AND sender_id='system' AND resolved_at IS NULL
            AND key>?1 AND key<?2 AND substr(key,length(?1)+1) NOT GLOB '*[^0-9]*'",
         params![
-            format!("{id}:stuck:"),
-            format!("{id}:stuck;"),
+            format!("{id}:{kind}:"),
+            format!("{id}:{kind};"),
             now,
             resolution
         ],

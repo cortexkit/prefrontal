@@ -4,7 +4,7 @@
 //! owner acted or after it, so that its reply is lost.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, VecDeque},
     sync::{Arc, Mutex, MutexGuard},
 };
 
@@ -20,6 +20,7 @@ use prefrontal_core_store::{
     AlfonsoCoreStore,
 };
 use prefrontal_test_support::ScratchDir;
+use rusqlite::OptionalExtension;
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::{json, Value};
 use tokio::sync::Notify;
@@ -33,8 +34,15 @@ use crate::{
 
 pub const HEAD: &str = "sealed-head";
 pub const FIRST: &str = "ses_first";
-/// Messages the model still sees; the ones before them are closed.
+/// Messages the model still sees after a summary; the ones before them are closed.
 const IN_USE: u64 = 3;
+
+pub fn refused(code: &str) -> Refused {
+    Refused {
+        code: code.into(),
+        message: "refused".into(),
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Stop {
@@ -67,17 +75,25 @@ impl ChatState {
 }
 
 type Polls = Box<dyn FnMut(u64) -> Option<SealedFreeze> + Send>;
+type PollsAgain = Box<dyn FnMut(u64) -> Option<CallResult<Answer<SealedFreeze, Refused>>> + Send>;
 
 pub struct State {
     pub calls: Vec<String>,
     /// Whether the inbox was held when each call was made.
     pub held: Vec<bool>,
     pub effects: Vec<String>,
+    /// What the person and the Fonso were told, by key.
+    pub notices: BTreeMap<String, String>,
     answers: BTreeMap<String, (Value, Option<Value>)>,
     pub chats: BTreeMap<String, ChatState>,
     /// The freeze answers before the source is frozen and idle.
     pub polls: Polls,
     polled: u64,
+    /// The answers to the freeze after the summary before the source acts on it.
+    pub polls_again: PollsAgain,
+    polled_again: u64,
+    /// Messages the model still sees. The summary lowers it to `IN_USE`.
+    pub in_use: u64,
     pub stop: Option<(usize, Stop)>,
     pub seals: bool,
     pub compaction: bool,
@@ -95,9 +111,14 @@ pub struct State {
     pub plan_unread: usize,
     /// The call after which `plans_compaction` turns true.
     pub compaction_comes_with: Option<&'static str>,
-    pub may_get_stuck: bool,
     /// How the source fails to drop a package.
     pub release_failure: Option<CallFailure>,
+    /// How the start of the new chat fails before it succeeds.
+    pub start_failures: VecDeque<CallFailure>,
+    /// How many first sends find that a module changed its part of the plan.
+    pub stale_plans: usize,
+    /// Whether a switch may stop after the point of no return.
+    pub may_get_stuck: bool,
 }
 
 impl State {
@@ -154,8 +175,9 @@ impl State {
     /// starts a new one after a part of another runner.
     fn seal(&mut self, session: &str) -> SealedHistory {
         let (size, limit, edit) = (self.size, self.limit, self.edit_list);
+        let in_use = self.in_use;
         let chat = self.chat(session);
-        let border = chat.last - IN_USE;
+        let border = chat.last - in_use;
         if border >= chat.first {
             let grows = chat
                 .parts
@@ -240,35 +262,47 @@ impl SealedRunner for World {
         source: &RunnerHeadBinding,
         request: &SealedFreezeRequest,
     ) -> CallResult<Answer<SealedFreeze, Refused>> {
-        Ok(self
-            .call("freeze", |state| {
-                state.same_request(&request.request_key, request);
-                if let Some(code) = state.freeze_refusal {
-                    state.chat(&source.native_session).frozen_by = Some(request.move_id.clone());
-                    return Answer::Refused(Refused {
-                        code: code.into(),
-                        message: "refused".into(),
-                    });
+        let first = format!("{}:freeze", request.move_id);
+        let again = request.request_key != first;
+        let name = if again { "freeze_again" } else { "freeze" };
+        self.call(name, |state| {
+            state.same_request(&request.request_key, request);
+            if again {
+                // Only the key may differ, and the chat stays frozen in between.
+                let mut repeated = json!(request);
+                repeated["request_key"] = json!(first);
+                assert_eq!(state.answers[&first].0, repeated);
+                let chat = state.chat(&source.native_session);
+                assert_eq!(chat.frozen_by.as_ref(), Some(&request.move_id));
+                let polled = state.polled_again;
+                state.polled_again += 1;
+                if let Some(answer) = (state.polls_again)(polled) {
+                    return answer;
                 }
-                let answered = state.answers[&request.request_key].1.is_some();
-                if !answered {
-                    let polled = state.polled;
-                    state.polled += 1;
-                    if let Some(answer) = (state.polls)(polled) {
-                        if !matches!(answer, SealedFreeze::Sealing { .. }) {
-                            state.chat(&source.native_session).frozen_by =
-                                Some(request.move_id.clone());
-                        }
-                        return Answer::Accepted(answer);
+            }
+            if let Some(code) = state.freeze_refusal {
+                state.chat(&source.native_session).frozen_by = Some(request.move_id.clone());
+                return Ok(Answer::Refused(refused(code)));
+            }
+            let answered = state.answers[&request.request_key].1.is_some();
+            if !answered && !again {
+                let polled = state.polled;
+                state.polled += 1;
+                if let Some(answer) = (state.polls)(polled) {
+                    if !matches!(answer, SealedFreeze::Sealing { .. }) {
+                        state.chat(&source.native_session).frozen_by =
+                            Some(request.move_id.clone());
                     }
+                    return Ok(Answer::Accepted(answer));
                 }
-                let sealed = state.once(&request.request_key, request, |state| {
-                    state.chat(&source.native_session).frozen_by = Some(request.move_id.clone());
-                    (state.size > 0).then(|| state.seal(&source.native_session))
-                });
-                Answer::Accepted(SealedFreeze::Frozen(sealed))
-            })
-            .await)
+            }
+            let sealed = state.once(&request.request_key, request, |state| {
+                state.chat(&source.native_session).frozen_by = Some(request.move_id.clone());
+                (state.size > 0).then(|| state.seal(&source.native_session))
+            });
+            Ok(Answer::Accepted(SealedFreeze::Frozen(sealed)))
+        })
+        .await
     }
 
     async fn export_sealed(
@@ -533,6 +567,7 @@ impl MagicContext for World {
     ) -> CallResult<Answer<WrapUpStart, WrapUpRefusal>> {
         Ok(self
             .call("wrap_up", |state| {
+                state.in_use = IN_USE;
                 let chat = state.chat(&chat.session);
                 assert!(chat.frozen_by.is_some());
                 Answer::Accepted(WrapUpStart::NothingToDo {
@@ -617,6 +652,9 @@ impl Start for World {
     async fn commit_thalamus(&self, switch_id: &str) -> CallResult<Commit> {
         let store = &self.store;
         self.call("commit", |state| {
+            if let Some(failure) = state.start_failures.pop_front() {
+                return Err(failure);
+            }
             let now = crate::clock::now_ms();
             let row = store.runner_head_switch(switch_id).unwrap().unwrap();
             let mut binding = row.destination.unwrap();
@@ -671,12 +709,24 @@ impl Start for World {
         request: &FirstSend,
     ) -> CallResult<Answer<Value, Refused>> {
         self.call("first_send", |state| {
+            if state.stale_plans > 0 {
+                // A refused first send writes nothing, its id included.
+                state.stale_plans -= 1;
+                return Ok(Answer::Refused(Refused {
+                    code: "plan_stale".into(),
+                    message: "a module changed its tools".into(),
+                }));
+            }
+            state.same_request(&request.send_id, &(pinned, request));
+            if let Some(failure) = state.start_failures.pop_front() {
+                return Err(failure);
+            }
             state.once(&request.send_id, &(pinned, request), |state| {
                 state.start(pinned);
             });
+            Ok(Answer::Accepted(json!({"state": "active"})))
         })
-        .await;
-        Ok(Answer::Accepted(json!({"state": "active"})))
+        .await
     }
 
     async fn register(&self, switch_id: &str, destination: &RunnerHeadBinding) -> CallResult<()> {
@@ -707,10 +757,18 @@ impl Start for World {
 #[async_trait]
 impl Notices for World {
     async fn person_stuck(&self, id: &str, episode: i64, text: &str) -> CallResult<()> {
-        if !self.state().may_get_stuck {
-            panic!("{id} got stuck, episode {episode}")
-        }
+        assert!(
+            self.state().may_get_stuck,
+            "{id} got stuck, episode {episode}"
+        );
         self.notice(&format!("{id}:stuck:{episode}"), text).await
+    }
+
+    async fn person_waiting(&self, id: &str, text: &str) -> CallResult<()> {
+        self.store
+            .send_app_runner_head_switch_waiting_notice(id, text, crate::clock::now_ms)
+            .unwrap();
+        self.notice(&format!("{id}:waiting"), text).await
     }
 
     async fn alfonso_done(&self, _: &str, key: &str, text: &str) -> CallResult<()> {
@@ -737,6 +795,7 @@ impl World {
     async fn notice(&self, key: &str, text: &str) -> CallResult<()> {
         self.call("notice", |state| {
             state.once(key, &text, |_| ());
+            state.notices.insert(key.into(), text.into());
         })
         .await;
         Ok(())
@@ -801,6 +860,7 @@ impl Rig {
                 calls: vec![],
                 held: vec![],
                 effects: vec![],
+                notices: BTreeMap::new(),
                 answers: BTreeMap::new(),
                 chats: BTreeMap::from([(
                     FIRST.into(),
@@ -823,6 +883,9 @@ impl Rig {
                     _ => None,
                 }),
                 polled: 0,
+                polls_again: Box::new(|_| None),
+                polled_again: 0,
+                in_use: IN_USE,
                 stop: None,
                 seals: true,
                 compaction: true,
@@ -837,6 +900,8 @@ impl Rig {
                 compaction_comes_with: None,
                 may_get_stuck: false,
                 release_failure: None,
+                start_failures: VecDeque::new(),
+                stale_plans: 0,
             }),
             stopped: Arc::default(),
         });
@@ -870,10 +935,29 @@ impl Rig {
 
     /// Receipts that reached the inbox for a send already settled another way.
     pub fn alarms(&self) -> i64 {
-        rusqlite::Connection::open(self._scratch.join("store.db"))
-            .unwrap()
+        self.connection()
             .query_row("SELECT count(*) FROM inbox_alarm", [], |r| r.get(0))
             .unwrap()
+    }
+
+    /// The state of a notice to the person, if it was ever sent.
+    pub fn person_notice(&self, key: &str) -> Option<String> {
+        self.connection()
+            .query_row("SELECT state FROM user_notice WHERE key=?1", [key], |r| {
+                r.get(0)
+            })
+            .optional()
+            .unwrap()
+    }
+
+    /// Changes whenever anybody committed something to the store.
+    pub fn data_version(&self, conn: &rusqlite::Connection) -> i64 {
+        conn.query_row("PRAGMA data_version", [], |r| r.get(0))
+            .unwrap()
+    }
+
+    pub fn connection(&self) -> rusqlite::Connection {
+        rusqlite::Connection::open(self._scratch.join("store.db")).unwrap()
     }
 
     pub fn held(&self) -> bool {

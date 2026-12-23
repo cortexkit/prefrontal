@@ -312,6 +312,102 @@ fn each_kind_of_switch_keeps_to_its_own_steps() {
     assert!(go(&store, SwitchStep::WrapUp, SwitchStep::Export));
 }
 
+/// A sealed switch whose summary is done, so that its source is asked again.
+fn start_export(store: &AlfonsoCoreStore, source: &RunnerHeadBinding) -> SealedHistory {
+    start_sealed(store, source, "claude-code");
+    let first = SealedHistory {
+        fits: false,
+        ..history(5)
+    };
+    answer(store, SealedFreezeReply::Frozen(Some(&first)), 12);
+    for (from, to) in [
+        (SwitchStep::Hold, SwitchStep::WrapUp),
+        (SwitchStep::WrapUp, SwitchStep::Export),
+    ] {
+        assert!(store
+            .set_app_runner_head_switch_step("app", from, to, SwitchStepState::Running, None, 13)
+            .unwrap());
+    }
+    first
+}
+
+fn sealed(store: &AlfonsoCoreStore) -> Option<SealedHistory> {
+    let row = store.app_runner_head_switch("app").unwrap().unwrap();
+    row.sealed
+}
+
+/// The package and the list sent with its import have to name the same border.
+#[test]
+fn a_later_border_replaces_the_first_only_going_forward_and_before_an_export() {
+    let later = history(9);
+    let again = |store: &AlfonsoCoreStore| {
+        store
+            .record_sealed_freeze_again_reply("app", SealedFreezeReply::Frozen(Some(&later)), 20)
+            .unwrap()
+    };
+    for case in ["not asked", "forward", "cancelled", "exported"] {
+        let (_dir, store, source) = fixture();
+        let first = start_export(&store, &source);
+        if case != "not asked" {
+            attempt(&store, SwitchCall::FreezeAgain, 14);
+        }
+        if case == "exported" {
+            attempt(&store, SwitchCall::Export, 15);
+        }
+        if case == "cancelled" {
+            store
+                .cancel_app_runner_head_switch("app", "cancel", 15)
+                .unwrap();
+        }
+        assert_eq!(again(&store), matches!(case, "forward" | "cancelled"));
+        let kept = if case == "forward" { &later } else { &first };
+        assert_eq!(sealed(&store).as_ref(), Some(kept), "{case}");
+        // A cleanup needs the receipt also when the list came too late.
+        assert_eq!(
+            app(&store).call_replies.get(&SwitchCall::FreezeAgain),
+            matches!(case, "forward" | "cancelled").then_some(&json!("Frozen")),
+            "{case}"
+        );
+    }
+}
+
+#[test]
+fn sealing_again_shows_the_apps_nothing_and_ends_with_the_export_step() {
+    let (_dir, store, source) = fixture();
+    let first = start_export(&store, &source);
+    attempt(&store, SwitchCall::FreezeAgain, 14);
+    let before = app(&store).steps;
+    for (now, done) in [(100, 6), (200, 6), (300, 5)] {
+        let reply = SealedFreezeReply::Sealing { done, total: 9 };
+        assert!(store
+            .record_sealed_freeze_again_reply("app", reply, now)
+            .unwrap());
+        let app = app(&store);
+        assert_eq!(app.seal_stall_deadline_ms, Some(100 + HOUR));
+        assert_eq!((app.progress, app.steps), (None, before.clone()));
+        assert_eq!(app.call_replies[&SwitchCall::FreezeAgain], Value::Null);
+    }
+    assert!(store
+        .record_sealed_freeze_again_reply("app", SealedFreezeReply::Frozen(None), 400)
+        .unwrap());
+    assert_eq!(sealed(&store), Some(first));
+    assert_eq!(
+        app(&store).call_replies[&SwitchCall::FreezeAgain],
+        json!("Unsealed")
+    );
+    assert!(store
+        .set_app_runner_head_switch_step(
+            "app",
+            SwitchStep::Export,
+            SwitchStep::Import,
+            SwitchStepState::Running,
+            None,
+            500
+        )
+        .unwrap());
+    assert_eq!(app(&store).seal_stall_deadline_ms, None);
+}
+
 #[test]
 fn a_copy_switch_is_stored_as_before_sealed_history() {
     let (_dir, store, source) = fixture();

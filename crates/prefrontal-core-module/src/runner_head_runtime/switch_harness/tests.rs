@@ -11,10 +11,11 @@ use prefrontal_core_store::runner_head::switch_harness::app::{
 };
 use prefrontal_test_support::ScratchDir;
 use rusqlite::{params, Connection};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
 mod reverse_samples;
+mod sealed_commit;
 mod stall_notices;
 
 const AGENT: &str = "switch-head";
@@ -164,6 +165,8 @@ struct Fake<'a> {
     land_during_compose: Option<String>,
     /// A runner refusal the next host start answers with, as decoded from the wire.
     start_failure: Mutex<Option<StartFailure>>,
+    /// How many host starts find that a module changed its part of the plan.
+    stale_starts: AtomicUsize,
 }
 
 impl<'a> Fake<'a> {
@@ -179,6 +182,7 @@ impl<'a> Fake<'a> {
             abort_error: None,
             land_during_compose: None,
             start_failure: Mutex::default(),
+            stale_starts: AtomicUsize::new(0),
         }
     }
 
@@ -411,6 +415,7 @@ impl SwitchRunner for Fake<'_> {
                 .bound_session,
             Some(format!("{}:{NEW}", binding.harness))
         );
+        // Antigravity resumes a moved chat only with the head compaction preset.
         binding.plan = json!({"harness":binding.harness});
         if self.plan_compacts.load(Ordering::SeqCst) {
             binding.plan["compaction_item"] = json!({"provider":"magic-context","preset":"head"});
@@ -429,6 +434,14 @@ impl SwitchRunner for Fake<'_> {
         self.record("host_start", binding);
         if let Some(failure) = self.start_failure.lock().unwrap().take() {
             return Err(failure);
+        }
+        let stale = self.stale_starts.load(Ordering::SeqCst);
+        if stale > 0 {
+            self.stale_starts.store(stale - 1, Ordering::SeqCst);
+            return Err(StartFailure {
+                error: refuse("plan_stale", "a module changed its tools"),
+                host_start_refused: true,
+            });
         }
         if self.refuse_start_once.swap(false, Ordering::SeqCst) {
             if self.start_not_sent {

@@ -171,14 +171,24 @@ fn every_freeze_answer_says_where_the_chat_stands() {
         );
     }
 
-    let mut paused = json_of("freeze-draining.json");
-    paused["paused"] = json!("account_limit");
-    let Ok(Answer::Accepted(SealedFreeze::Busy(Some(blocker)))) =
-        decode_freeze(WireReply::Result(paused))
-    else {
-        panic!("a paused run keeps the chat busy and says why")
+    let paused = |reason: &str| {
+        let mut answer = json_of("freeze-draining.json");
+        answer["paused"] = json!(reason);
+        decode_freeze(WireReply::Result(answer))
     };
-    assert_eq!(blocker.code, "account_limit");
+    // Nothing resumes these while the chat is frozen.
+    for reason in ["account_limit", "spend_limit", "auth_required", "tool_held"] {
+        assert_eq!(
+            paused(reason),
+            Ok(Answer::Accepted(SealedFreeze::Paused(reason.into())))
+        );
+    }
+    for reason in ["concurrency_full", "restart"] {
+        let Ok(Answer::Accepted(SealedFreeze::Busy(Some(blocker)))) = paused(reason) else {
+            panic!("a turn paused for {reason} goes on by itself")
+        };
+        assert_eq!(blocker.code, reason);
+    }
 
     // Neither answer says for sure whether the chat is frozen, or up to where.
     let mut both = json_of("freeze-sealing.json");

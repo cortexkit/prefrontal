@@ -20,6 +20,7 @@ use crate::inbox::runner_head::RunnerHeadAdapter;
 mod check_stall;
 mod fake;
 mod held_sends;
+mod hold_limit;
 mod owner_failures;
 mod postpoint;
 mod sealed;
@@ -383,7 +384,8 @@ async fn hold_keeps_the_freeze_blocker_until_the_owner_confirms_frozen() {
     f.freeze(Ok(Freeze::Busy(Some(blocker.clone())))).await;
     let app = f.app();
     assert_eq!(app.freeze_blocker.as_ref(), Some(&blocker));
-    assert_eq!(app.call_replies[&SwitchCall::Freeze], json!("Busy"));
+    // Only a frozen and idle chat is an answer that a cleanup may rely on.
+    assert!(app.call_replies[&SwitchCall::Freeze].is_null());
 
     let Call::Freeze(poll) = f.call().await else {
         panic!("expected a busy poll");

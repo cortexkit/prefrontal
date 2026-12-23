@@ -26,6 +26,8 @@ pub(super) struct Receiver {
     refusal: Mutex<Option<(&'static str, RefusalCode)>>,
     unavailable: AtomicBool,
     lose_adopt: AtomicBool,
+    /// How many adoptions find that a module changed its part of the plan.
+    stale_plans: AtomicUsize,
     compose_calls: AtomicUsize,
     sent: Mutex<Vec<String>>,
     hosts: Mutex<BTreeSet<String>>,
@@ -48,6 +50,7 @@ impl Receiver {
             refusal: Mutex::default(),
             unavailable: AtomicBool::new(false),
             lose_adopt: AtomicBool::new(false),
+            stale_plans: AtomicUsize::new(0),
             compose_calls: AtomicUsize::new(0),
             sent: Mutex::default(),
             hosts: Mutex::default(),
@@ -142,6 +145,11 @@ impl MoveReceiver for Receiver {
             .lock()
             .unwrap()
             .push(binding.plan_identity.clone());
+        let stale = self.stale_plans.load(SeqCst);
+        if stale > 0 {
+            self.stale_plans.store(stale - 1, SeqCst);
+            return Ok(MoveAdoption::PlanStale("a module changed its tools".into()));
+        }
         self.hosts
             .lock()
             .unwrap()
@@ -284,6 +292,39 @@ async fn incoming_shared_publication_survives_one_of_two_staged_cuts_aborting() 
         .await
         .unwrap();
     assert_eq!(std::fs::read(path).unwrap(), b"overlapping publication");
+    refcounts(&a, &b);
+}
+
+/// The runner refuses a stale plan every time, so each activation composes a new
+/// one instead of offering the refused one again.
+#[tokio::test]
+async fn a_move_whose_plan_went_stale_is_activated_with_a_new_plan() {
+    let (a, b) = two_stores();
+    let (_, door) = export(&a, CUT).await;
+    let receiver = Receiver::new(&b);
+    receive(&b, &door, &receiver, "agent_data.import", CUT)
+        .await
+        .unwrap();
+    receiver.stale_plans.store(3, SeqCst);
+    let error = receive(&b, &door, &receiver, "agent_data.activate", CUT)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, RefusalCode::Busy);
+    assert!(error.message.contains("a module changed its tools"));
+    assert_eq!(*receiver.sent.lock().unwrap(), ["plan-1", "plan-2"]);
+
+    receive(&b, &door, &receiver, "agent_data.activate", CUT)
+        .await
+        .unwrap();
+    assert_eq!(
+        *receiver.sent.lock().unwrap(),
+        ["plan-1", "plan-2", "plan-3", "plan-4"]
+    );
+    let binding = b.store.runner_head_binding(AGENT).unwrap().unwrap();
+    assert_eq!(binding.plan_identity, "plan-4");
+    assert_eq!(binding.plan, json!({"plan": 4}));
+    assert!(binding.adopted_at_ms.is_some());
+    assert!(!b.store.agent_move_reserved(AGENT).unwrap());
     refcounts(&a, &b);
 }
 

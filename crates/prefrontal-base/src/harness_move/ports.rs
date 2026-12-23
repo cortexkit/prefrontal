@@ -29,6 +29,14 @@ pub enum CallFailure {
         code: String,
         message: String,
     },
+    /// The owner did nothing, for a reason that passes by itself: the same
+    /// request may be accepted later. `resets_at_ms` is the time a used-up
+    /// account named for that.
+    RefusedForNow {
+        code: String,
+        message: String,
+        resets_at_ms: Option<i64>,
+    },
     UnreadableReply,
 }
 
@@ -480,8 +488,9 @@ pub struct FirstSend {
     pub prompt: &'static str,
 }
 
-/// Runtime-owned compose and cutover operations. For start operations with
-/// only success and retry outcomes, a refusal is retried like a lost reply.
+/// Runtime-owned compose and cutover operations. A refusal that passes by
+/// itself is `RefusedForNow`, and the driver sends the same request again. Any
+/// other refusal stops the switch.
 #[async_trait]
 pub trait Start: Send + Sync {
     /// The input tokens `model` accepts, or `None` when that isn't known.
@@ -522,6 +531,9 @@ pub trait Start: Send + Sync {
 #[async_trait]
 pub trait Notices: Send + Sync {
     async fn person_stuck(&self, switch_id: &str, episode: i64, text: &str) -> CallResult<()>;
+
+    /// The switch goes on by itself, but its last step waits for the new harness.
+    async fn person_waiting(&self, switch_id: &str, text: &str) -> CallResult<()>;
 
     async fn alfonso_done(&self, agent_id: &str, key: &str, text: &str) -> CallResult<()>;
 

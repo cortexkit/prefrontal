@@ -263,7 +263,10 @@ pub(super) fn decode_freeze(reply: WireReply) -> CallResult<Answer<SealedFreeze,
                 done: sealing.done,
                 total: sealing.total,
             }),
-            (false, None, _) => Ok(SealedFreeze::Busy(freeze.paused.map(paused_blocker))),
+            (false, None, _) => Ok(match freeze.paused {
+                Some(reason) if !passes_while_frozen(&reason) => SealedFreeze::Paused(reason),
+                reason => SealedFreeze::Busy(reason.map(paused_blocker)),
+            }),
             (true, None, None) => Ok(SealedFreeze::Frozen(None)),
             (true, None, Some(sealed)) => {
                 let through = freeze.through.ok_or(CallFailure::UnreadableReply)?;
@@ -282,17 +285,16 @@ pub(super) fn decode_freeze(reply: WireReply) -> CallResult<Answer<SealedFreeze,
     })
 }
 
-/// A paused run never ends by itself while its chat is frozen, so the person
-/// has to see what it waits for.
+/// Runners still name two pauses that end by themselves, also while the chat is
+/// frozen. Every other pause waits for the person.
+fn passes_while_frozen(reason: &str) -> bool {
+    matches!(reason, "concurrency_full" | "restart")
+}
+
+/// What the person sees while a paused turn keeps the switch waiting.
 fn paused_blocker(reason: String) -> FreezeBlocker {
-    let text = match reason.as_str() {
-        "account_limit" => "The Fonso's turn waits until its model account has quota again. The move goes on after that.".into(),
-        "spend_limit" => "The Fonso's turn waits for your answer about a spend limit. The move goes on after that.".into(),
-        "auth_required" | "account_changed" => "The Fonso's turn waits until you sign in to its model account again. The move goes on after that.".into(),
-        _ => format!("The Fonso's turn is paused ({reason}). The move goes on when the turn does."),
-    };
     FreezeBlocker {
-        text,
+        text: format!("The Fonso's turn is paused ({reason})."),
         code: reason,
         run_id: None,
         tool: None,

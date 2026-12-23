@@ -346,9 +346,15 @@ async fn all_three_postpoint_steps_back_off_and_expire_at_the_stored_deadline() 
                 .send(Ok(Answer::Accepted(())))
                 .is_ok());
         }
-        for delay in [
-            5_000, 10_000, 20_000, 40_000, 80_000, 160_000, 300_000, 300_000,
-        ] {
+        // The start asks a harness that is still coming up more often.
+        let delays: [u64; 8] = if step == SwitchStep::Start {
+            [2_000, 4_000, 8_000, 16_000, 32_000, 60_000, 60_000, 60_000]
+        } else {
+            [
+                5_000, 10_000, 20_000, 40_000, 80_000, 160_000, 300_000, 300_000,
+            ]
+        };
+        for delay in delays {
             fail_step(&mut f, step, &request).await;
             tokio::task::yield_now().await;
             assert_eq!(f.app().steps[&step], SwitchStepState::Running);

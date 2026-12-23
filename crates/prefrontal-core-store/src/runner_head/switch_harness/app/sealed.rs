@@ -56,12 +56,34 @@ pub struct SealedHistory {
 }
 
 pub enum SealedFreezeReply<'a> {
-    /// Not frozen yet: `done` of `total` closed messages are sealed.
+    /// `done` of `total` closed messages are sealed. The first freeze of a
+    /// switch hasn't frozen the chat yet then.
     Sealing { done: u64, total: u64 },
     /// Frozen, but accepted input is still running.
     Busy(Option<&'a FreezeBlocker>),
     /// Frozen and idle. `None` when the source can't seal this chat.
     Frozen(Option<&'a SealedHistory>),
+}
+
+impl SealedFreezeReply<'_> {
+    fn receipt(&self) -> FreezeReceipt {
+        match self {
+            Self::Sealing { .. } => FreezeReceipt::Sealing,
+            Self::Busy(_) => FreezeReceipt::Busy,
+            Self::Frozen(Some(_)) => FreezeReceipt::Frozen,
+            Self::Frozen(None) => FreezeReceipt::Unsealed,
+        }
+    }
+}
+
+/// Until the chat is frozen and idle the reply stays null, so that the driver
+/// and a cleanup ask the source once more. In a cleanup every answer counts.
+fn saved_receipt(receipt: FreezeReceipt, aborting: bool) -> Value {
+    if aborting || matches!(receipt, FreezeReceipt::Frozen | FreezeReceipt::Unsealed) {
+        json!(receipt)
+    } else {
+        Value::Null
+    }
 }
 
 const BEST_DONE: &str = "_seal_best_done";
@@ -145,14 +167,20 @@ fn can_become_copy(c: &Connection, switch: &HarnessSwitch) -> rusqlite::Result<b
 
 /// Keep the driver's own numbers out of the progress shown to the person.
 pub(super) fn take_private_progress(progress: &mut Option<Value>) -> Option<i64> {
-    let progress = progress.as_mut()?.as_object_mut()?;
-    progress.remove(BEST_DONE);
-    progress.remove(STALL_DEADLINE)?.as_i64()
+    let shown = progress.as_mut()?.as_object_mut()?;
+    shown.remove(BEST_DONE);
+    let deadline = shown.remove(STALL_DEADLINE)?;
+    // Sealing that isn't shown leaves nothing else here.
+    if shown.is_empty() {
+        *progress = None;
+    }
+    deadline.as_i64()
 }
 
 fn record_sealing(
     c: &Connection,
     id: &str,
+    step: SwitchStep,
     done: u64,
     total: u64,
     now: i64,
@@ -175,11 +203,15 @@ fn record_sealing(
         progress[BEST_DONE] = json!(done);
         progress[STALL_DEADLINE] = json!(now.saturating_add(STALL_WINDOW_MS));
     }
-    progress["done"] = json!(done);
-    progress["total"] = json!(total);
+    // Only the seal step shows the count to the person.
+    if step == SwitchStep::Seal {
+        progress["done"] = json!(done);
+        progress["total"] = json!(total);
+    }
     c.execute(
         "UPDATE runner_head_harness_switch SET progress_json=?2,
-           step_states_json=json_set(step_states_json,'$.seal','running')
+           step_states_json=CASE step WHEN 'seal' THEN json_set(step_states_json,'$.seal','running')
+             ELSE step_states_json END
          WHERE switch_id=?1",
         params![id, progress.to_string()],
     )?;
@@ -223,11 +255,9 @@ impl AlfonsoCoreStore {
                 }
                 reply => reply,
             };
-            let (receipt, blocker) = match &reply {
-                SealedFreezeReply::Sealing { .. } => (FreezeReceipt::Sealing, None),
-                SealedFreezeReply::Busy(blocker) => (FreezeReceipt::Busy, *blocker),
-                SealedFreezeReply::Frozen(Some(_)) => (FreezeReceipt::Frozen, None),
-                SealedFreezeReply::Frozen(None) => (FreezeReceipt::Unsealed, None),
+            let blocker = match &reply {
+                SealedFreezeReply::Busy(blocker) => *blocker,
+                _ => None,
             };
             let blocker = blocker
                 .map(serde_json::to_string)
@@ -236,7 +266,7 @@ impl AlfonsoCoreStore {
             if app.abort.is_none() {
                 match &reply {
                     SealedFreezeReply::Sealing { done, total } => {
-                        record_sealing(&tx, id, *done, *total, now)?;
+                        record_sealing(&tx, id, app.step, *done, *total, now)?;
                     }
                     _ if app.step == SwitchStep::Seal => {
                         tx.execute(
@@ -266,8 +296,54 @@ impl AlfonsoCoreStore {
                     )?;
                 }
             }
-            write_call_reply(&tx, id, SwitchCall::Freeze, &json!(receipt), blocker)?;
+            let saved = saved_receipt(reply.receipt(), app.abort.is_some());
+            write_call_reply(&tx, id, SwitchCall::Freeze, &saved, blocker)?;
             tx.commit_at(now)?;
+            Ok(true)
+        })
+    }
+
+    /// Save what the source answered when it was asked again after the summary.
+    /// The later border and its longer list of parts replace the first ones in
+    /// the same write as the receipt, and only before anything was exported: the
+    /// exported package and the list sent with its import have to name the same
+    /// border. Any other answer leaves the first border in place.
+    pub fn record_sealed_freeze_again_reply(
+        &self,
+        id: &str,
+        reply: SealedFreezeReply<'_>,
+        now: i64,
+    ) -> Result<bool, CoreStoreError> {
+        self.write_app_switch(now, |tx| {
+            let Some(switch) = load_app(tx, id)? else {
+                return Ok(false);
+            };
+            let app = switch.app.as_ref().ok_or(rusqlite::Error::InvalidQuery)?;
+            let aborting = app.abort.is_some();
+            if switch.history != SwitchHistory::Sealed
+                || switch.state != SwitchState::Running
+                || app.point_of_no_return_at_ms.is_some()
+                || !app.attempted_calls.contains(&SwitchCall::FreezeAgain)
+                || app.step != SwitchStep::Export
+                || (!aborting && app.attempted_calls.contains(&SwitchCall::Export))
+            {
+                return Ok(false);
+            }
+            match &reply {
+                _ if aborting => {}
+                SealedFreezeReply::Sealing { done, total } => {
+                    record_sealing(tx, id, app.step, *done, *total, now)?;
+                }
+                SealedFreezeReply::Frozen(Some(sealed)) => {
+                    tx.execute(
+                        "UPDATE runner_head_harness_switch SET sealed_json=?2 WHERE switch_id=?1",
+                        params![id, serde_json::to_string(sealed).map_err(json_error)?],
+                    )?;
+                }
+                SealedFreezeReply::Busy(_) | SealedFreezeReply::Frozen(None) => {}
+            }
+            let saved = saved_receipt(reply.receipt(), aborting);
+            write_call_reply(tx, id, SwitchCall::FreezeAgain, &saved, None)?;
             Ok(true)
         })
     }
@@ -278,7 +354,7 @@ impl AlfonsoCoreStore {
     pub fn skip_sealed_switch_summary(&self, id: &str, now: i64) -> Result<bool, CoreStoreError> {
         self.write_app_switch(now, |tx| {
             Ok(tx.execute(
-                "UPDATE runner_head_harness_switch SET step='export', until_ms=NULL,
+                "UPDATE runner_head_harness_switch SET step='export', until_ms=NULL, retry_deadline_ms=NULL,
                    step_states_json=json_remove(
                      json_set(step_states_json,'$.hold','done','$.export','running'),'$.wrap_up'),
                    progress_json=nullif(json_remove(progress_json,'$.owner_transport'),'{}')

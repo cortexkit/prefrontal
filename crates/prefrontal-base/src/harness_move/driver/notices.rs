@@ -1,5 +1,5 @@
 use super::*;
-use crate::harness_move::ports::CallResult;
+use crate::harness_move::{ports::CallResult, start::harness_title};
 
 pub(super) const DONE_TEXT: &str = "The person moved you to another harness. Your conversation came with you, so carry on where you left off.";
 const STUCK_TEXT: &str = "Moving this Fonso to another harness stopped before it finished. Open its details page to see why and try again.";
@@ -33,6 +33,48 @@ pub(super) fn next_notice(row: &HarnessSwitch) -> Option<Notice> {
             .map(Notice::Stalled)
     } else {
         None
+    }
+}
+
+/// How a paused turn that ended a switch is explained.
+struct PauseTexts {
+    /// What the turn does, for the person and for the Fonso itself.
+    person: String,
+    alfonso: String,
+    /// What the person can do about it. A paused turn can always be stopped.
+    action: &'static str,
+}
+
+fn pause_texts(code: &str) -> PauseTexts {
+    let (person, alfonso, action) = match code {
+        "account_limit" => (
+            "waits until its model account has quota again",
+            "waits until your model account has quota again",
+            "Stop that turn, then switch again.",
+        ),
+        "spend_limit" => (
+            "waits for your answer about a spend limit",
+            "waits for the person's answer about a spend limit",
+            "Answer it or stop the turn, then switch again.",
+        ),
+        "auth_required" | "account_changed" => (
+            "waits until you sign in to its model account again",
+            "waits until the person signs in to your model account again",
+            "Sign in or stop the turn, then switch again.",
+        ),
+        _ => {
+            let paused = format!("is paused ({})", code.replace('_', " "));
+            return PauseTexts {
+                person: paused.clone(),
+                alfonso: paused,
+                action: "Stop that turn, then switch again.",
+            };
+        }
+    };
+    PauseTexts {
+        person: person.into(),
+        alfonso: alfonso.into(),
+        action,
     }
 }
 
@@ -106,25 +148,78 @@ impl Driver<'_> {
                     .mark_app_runner_head_switch_done_notice_sent(self.id, self.now())?;
             }
             Notice::Stalled(stall) => {
-                let (person, alfonso) = match stall {
-                    AppSwitchStall::WrapUp => {
-                        (PERSON_WRAP_UP_STALLED_TEXT, ALFONSO_WRAP_UP_STALLED_TEXT)
-                    }
-                    AppSwitchStall::Seal => (PERSON_SEAL_STALLED_TEXT, ALFONSO_SEAL_STALLED_TEXT),
-                    AppSwitchStall::Check => {
-                        (PERSON_CHECK_STALLED_TEXT, ALFONSO_CHECK_STALLED_TEXT)
-                    }
-                };
-                self.await_notice(port.person_stalled(self.id, stall, person))
+                let runner_reason = progress(row)
+                    .stopped
+                    .as_ref()
+                    .and_then(|stopped| stopped.detail.as_ref()?["runner_reason"].as_str());
+                let (person, alfonso) = self.stall_texts(row, stall, runner_reason)?;
+                self.await_notice(port.person_stalled(self.id, stall, &person))
                     .await?;
                 let key = format!("{}:{}:alfonso", self.id, stall.as_str());
-                self.await_notice(port.alfonso_stalled(agent, stall, &key, alfonso))
+                self.await_notice(port.alfonso_stalled(agent, stall, &key, &alfonso))
                     .await?;
                 self.store()
                     .mark_app_runner_head_switch_stalled_notices_sent(self.id, self.now())?;
             }
         }
         Ok(())
+    }
+
+    /// The last step waits for the new harness and is tried again by itself.
+    /// Repeating this between two stops of the switch adds no second notice.
+    pub(super) async fn tell_person_it_waits(&self) -> Result<(), CoreStoreError> {
+        let Some(row) = self.row()? else {
+            return Ok(());
+        };
+        let new = harness_title(&row.target_harness);
+        let name = self.fonso_name(&row)?;
+        let text = format!("{new} isn't ready for {name} yet. The chat is saved, and the switch goes on by itself as soon as {new} answers. You don't have to do anything.");
+        self.await_notice(self.shared.notices.person_waiting(self.id, &text))
+            .await
+    }
+
+    /// What the person and the Fonso read about a switch that was given up.
+    pub(super) fn stall_texts(
+        &self,
+        row: &HarnessSwitch,
+        stall: AppSwitchStall,
+        runner_reason: Option<&str>,
+    ) -> Result<(String, String), CoreStoreError> {
+        let old = harness_title(&row.source.harness);
+        let new = harness_title(&row.target_harness);
+        let (person, alfonso) = match stall {
+            AppSwitchStall::WrapUp => (PERSON_WRAP_UP_STALLED_TEXT, ALFONSO_WRAP_UP_STALLED_TEXT),
+            AppSwitchStall::Seal => (PERSON_SEAL_STALLED_TEXT, ALFONSO_SEAL_STALLED_TEXT),
+            AppSwitchStall::Check => (PERSON_CHECK_STALLED_TEXT, ALFONSO_CHECK_STALLED_TEXT),
+            AppSwitchStall::TurnPaused => {
+                let name = self.fonso_name(row)?;
+                let PauseTexts {
+                    person,
+                    alfonso,
+                    action,
+                } = pause_texts(runner_reason.unwrap_or_default());
+                return Ok((
+                    format!("{name} stays on {old}. Its turn {person}, and a switch can only start when that turn has ended. {action}"),
+                    format!("The switch to {new} was given up, because your turn {alfonso}. You're still on {old}, and nothing else has changed."),
+                ));
+            }
+            AppSwitchStall::TurnTooLong => {
+                let name = self.fonso_name(row)?;
+                return Ok((
+                    format!("{name} stays on {old}. Its turn was still running after 15 minutes, so the switch was given up, and {name} works on as before. Switch again when the turn has ended."),
+                    format!("The switch to {new} was given up, because your turn was still running after 15 minutes. You're still on {old}, and nothing else has changed."),
+                ));
+            }
+        };
+        Ok((person.into(), alfonso.into()))
+    }
+
+    fn fonso_name(&self, row: &HarnessSwitch) -> Result<String, CoreStoreError> {
+        let agent = self
+            .store()
+            .get_agent_row(&row.source.agent_id)
+            .map_err(|error| CoreStoreError::new(error.to_string()))?;
+        Ok(agent.map_or_else(|| "This Fonso".into(), |agent| agent.name))
     }
 
     async fn await_notice(

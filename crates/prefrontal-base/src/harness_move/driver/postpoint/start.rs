@@ -1,9 +1,32 @@
+use cortexkit_role_llm_runner::errors::PLAN_STALE;
+
 use super::*;
 use crate::harness_move::{
     driver::notices::DONE_TEXT,
     ports::{Commit, FirstSend, Release},
 };
 use prefrontal_core_store::runner_head::switch_harness::PlanPin;
+
+/// When the person is told that the new harness keeps the switch waiting.
+const TELL_PERSON_AFTER: Duration = Duration::from_secs(5 * 60);
+
+/// How the last step waits. A harness that is still starting is asked again
+/// soon, and never less often than once a minute.
+struct StartWait {
+    backoff: Backoff,
+    since: Option<Instant>,
+    told: bool,
+}
+
+impl Default for StartWait {
+    fn default() -> Self {
+        Self {
+            backoff: Backoff::between(Duration::from_secs(2), Duration::from_secs(60)),
+            since: None,
+            told: false,
+        }
+    }
+}
 
 enum Cutover {
     Progress,
@@ -16,7 +39,7 @@ impl Driver<'_> {
         &self,
         row: &HarnessSwitch,
     ) -> Result<(), CoreStoreError> {
-        let mut backoff = Backoff::default();
+        let mut wait = StartWait::default();
         if row.target_harness != "broca" {
             loop {
                 let call = SwitchCall::CommitThalamus;
@@ -34,23 +57,39 @@ impl Driver<'_> {
                     }
                     Owner::Answer(Commit::Committed) | Owner::Retry => {}
                 }
-                if !self.post_pause(backoff.next()).await? {
+                if !self.wait_to_start(&mut wait).await? {
                     return Ok(());
                 }
             }
         }
 
+        let mut composed_again = false;
         while let Some(row) = self.row()? {
             if self.post_deadline()?.is_none() {
                 break;
             }
-            match self.broca_cutover(&row).await? {
-                Cutover::Progress => backoff = Backoff::default(),
-                Cutover::Retry if self.post_pause(backoff.next()).await? => {}
+            match self.broca_cutover(&row, &mut composed_again).await? {
+                Cutover::Progress => wait = StartWait::default(),
+                Cutover::Retry if self.wait_to_start(&mut wait).await? => {}
                 Cutover::Retry | Cutover::Stop => break,
             }
         }
         Ok(())
+    }
+
+    /// Pause before the start is tried again. `false` leaves the switch to the
+    /// next look at its row.
+    async fn wait_to_start(&self, wait: &mut StartWait) -> Result<bool, CoreStoreError> {
+        let since = *wait.since.get_or_insert_with(Instant::now);
+        if !wait.told && since.elapsed() >= TELL_PERSON_AFTER && !self.destination_adopted()? {
+            match self.tell_person_it_waits().await {
+                Ok(()) => wait.told = true,
+                Err(error) => {
+                    tracing::warn!(switch_id = self.id, %error, "harness switch notice failed")
+                }
+            }
+        }
+        self.post_pause(wait.backoff.next()).await
     }
 
     fn destination_adopted(&self) -> Result<bool, CoreStoreError> {
@@ -60,7 +99,12 @@ impl Driver<'_> {
         }))
     }
 
-    async fn broca_cutover(&self, row: &HarnessSwitch) -> Result<Cutover, CoreStoreError> {
+    /// `composed_again` says whether this driver already replaced a stale plan.
+    async fn broca_cutover(
+        &self,
+        row: &HarnessSwitch,
+        composed_again: &mut bool,
+    ) -> Result<Cutover, CoreStoreError> {
         let mut binding = row
             .destination
             .clone()
@@ -106,6 +150,22 @@ impl Driver<'_> {
                 .await?
             {
                 Owner::Answer(Answer::Accepted(reply)) => reply,
+                Owner::Answer(Answer::Refused(refusal)) if refusal.code == PLAN_STALE => {
+                    // The runner wrote nothing, and it would refuse this plan
+                    // every time. Let the next try start with a new one.
+                    self.store()
+                        .unpin_runner_head_switch_plan(self.id, self.now())?;
+                    if std::mem::replace(composed_again, true) {
+                        self.stop_on_refusal(
+                            row,
+                            SwitchCall::FirstSend,
+                            SwitchStopCode::OwnerRefused,
+                            &refusal,
+                        )?;
+                        return Ok(Cutover::Stop);
+                    }
+                    return Ok(Cutover::Progress);
+                }
                 Owner::Answer(Answer::Refused(refusal)) => {
                     self.record_retry_refusal(row, SwitchCall::FirstSend, &refusal)?;
                     return Ok(Cutover::Retry);

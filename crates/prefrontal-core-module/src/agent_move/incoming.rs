@@ -66,6 +66,16 @@ pub enum MoveAdoption {
     /// answers this: a host-started session takes its ref from the route that
     /// starts it here.
     ScopeFrozenElsewhere(FrozenHeadScope),
+    /// The runner took nothing, because a module of the plan changed its tools
+    /// or texts since the plan was composed. It would refuse the same plan every
+    /// time. Holds the runner's message.
+    PlanStale(String),
+}
+
+/// What became of the pinned plan that was handed to the runner.
+enum PlanTaken {
+    At(i64),
+    Stale(String),
 }
 
 /// The frozen scope a runner's `scope_owner_mismatch` refusal names, when that
@@ -433,29 +443,45 @@ impl ReceiverOp<'_> {
             resumed = false;
         }
         if binding.adopted_at_ms.is_none() {
-            if binding.plan_identity.is_empty() {
-                let plan = self.receiver.compose(&binding).await?;
-                if plan.identity.is_empty()
-                    || !self
-                        .store
-                        .pin_rechecked_move_runner_plan(
-                            self.cut,
-                            &plan.plan,
-                            &plan.identity,
-                            plan.catalog_guard.as_ref(),
-                            self.now,
-                            plan.route_projection,
-                        )
-                        .map_err(unavailable)?
-                {
-                    return Err(unavailable(
-                        "the newly composed move plan could not be pinned",
-                    ));
+            // A stale plan is composed again once for each activation.
+            let mut composed_again = false;
+            let runner_generation = loop {
+                if binding.plan_identity.is_empty() {
+                    let plan = self.receiver.compose(&binding).await?;
+                    if plan.identity.is_empty()
+                        || !self
+                            .store
+                            .pin_rechecked_move_runner_plan(
+                                self.cut,
+                                &plan.plan,
+                                &plan.identity,
+                                plan.catalog_guard.as_ref(),
+                                self.now,
+                                plan.route_projection,
+                            )
+                            .map_err(unavailable)?
+                    {
+                        return Err(unavailable(
+                            "the newly composed move plan could not be pinned",
+                        ));
+                    }
+                    binding.plan_identity = plan.identity;
+                    binding.plan = plan.plan;
                 }
-                binding.plan_identity = plan.identity;
-                binding.plan = plan.plan;
-            }
-            let runner_generation = self.take_plan(&binding).await?;
+                match self.take_plan(&binding).await? {
+                    PlanTaken::At(generation) => break generation,
+                    PlanTaken::Stale(reason) => {
+                        let unpinned = self
+                            .store
+                            .unpin_move_runner_plan(self.cut, &binding.plan_identity)
+                            .map_err(unavailable)?;
+                        if !unpinned || std::mem::replace(&mut composed_again, true) {
+                            return Err(unavailable(reason));
+                        }
+                        binding = self.binding()?;
+                    }
+                }
+            };
             if !self
                 .store
                 .confirm_move_adopt(
@@ -481,10 +507,13 @@ impl ReceiverOp<'_> {
     ///
     /// Returns the generation the runner holds the plan at, or 0 when it
     /// adopted the head without one.
-    async fn take_plan(&self, binding: &RunnerHeadBinding) -> Result<i64, ErrorBody> {
+    async fn take_plan(&self, binding: &RunnerHeadBinding) -> Result<PlanTaken, ErrorBody> {
         let frozen = match self.receiver.adopt(binding).await? {
-            MoveAdoption::Taken => return Ok(0),
-            MoveAdoption::Pending { generation } => return runner_generation(generation),
+            MoveAdoption::Taken => return Ok(PlanTaken::At(0)),
+            MoveAdoption::Pending { generation } => {
+                return runner_generation(generation).map(PlanTaken::At)
+            }
+            MoveAdoption::PlanStale(reason) => return Ok(PlanTaken::Stale(reason)),
             MoveAdoption::ScopeFrozenElsewhere(frozen) => frozen,
         };
         if !self
@@ -499,8 +528,11 @@ impl ReceiverOp<'_> {
         }
         self.receiver.scope_changed();
         match self.receiver.adopt(binding).await? {
-            MoveAdoption::Taken => Ok(0),
-            MoveAdoption::Pending { generation } => runner_generation(generation),
+            MoveAdoption::Taken => Ok(PlanTaken::At(0)),
+            MoveAdoption::Pending { generation } => {
+                runner_generation(generation).map(PlanTaken::At)
+            }
+            MoveAdoption::PlanStale(reason) => Ok(PlanTaken::Stale(reason)),
             MoveAdoption::ScopeFrozenElsewhere(again) => Err(unavailable(format!(
                 "the runner still refused the moved Fonso's session scope after it took over {} (epoch {})",
                 again.scope_ref, again.scope_epoch

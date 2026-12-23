@@ -19,6 +19,12 @@ impl Notices for ManagerRuntime {
             .map_err(|error| CallFailure::transport("notice_store", format!("{error:?}"), true))
     }
 
+    async fn person_waiting(&self, switch_id: &str, text: &str) -> CallResult<()> {
+        self.store
+            .send_app_runner_head_switch_waiting_notice(switch_id, text, crate::clock::now_ms)
+            .map_err(|error| CallFailure::transport("notice_store", format!("{error:?}"), true))
+    }
+
     async fn alfonso_done(&self, agent_id: &str, key: &str, text: &str) -> CallResult<()> {
         self.alfonso_move_notice(agent_id, "harness_move_done", key, text)
     }
@@ -50,6 +56,8 @@ impl Notices for ManagerRuntime {
             AppSwitchStall::WrapUp => "harness_move_wrap_up_stalled",
             AppSwitchStall::Check => "harness_move_check_stalled",
             AppSwitchStall::Seal => "harness_move_seal_stalled",
+            AppSwitchStall::TurnPaused => "harness_move_turn_paused",
+            AppSwitchStall::TurnTooLong => "harness_move_turn_too_long",
         };
         self.alfonso_move_notice(agent_id, family, key, text)
     }

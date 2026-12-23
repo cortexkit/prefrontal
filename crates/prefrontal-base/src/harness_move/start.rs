@@ -49,6 +49,18 @@ pub fn runner_module(harness: &str) -> &'static str {
     }
 }
 
+/// The name people see for a harness.
+pub fn harness_title(harness: &str) -> &str {
+    match harness {
+        "opencode2" => "OpenCode 2",
+        "claude-code" => "Claude Code",
+        "antigravity" => "Antigravity",
+        "pi" => "Pi",
+        "broca" => "Model Runner",
+        other => other,
+    }
+}
+
 /// Open the row of a switch whose kind was chosen. The caller signals the
 /// driver once this answers with a row.
 pub fn open_switch(

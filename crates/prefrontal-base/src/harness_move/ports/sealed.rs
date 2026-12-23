@@ -55,6 +55,9 @@ pub enum SealedFreeze {
     Sealing { done: u64, total: u64 },
     /// Frozen, but input it accepted earlier is still running.
     Busy(Option<FreezeBlocker>),
+    /// Frozen, but the running turn waits for the person, for the reason the
+    /// runner names. Nothing resumes that turn while the chat is frozen.
+    Paused(String),
     /// Frozen and idle. `None` when the source can't seal this chat.
     Frozen(Option<SealedHistory>),
 }

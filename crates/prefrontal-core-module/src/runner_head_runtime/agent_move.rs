@@ -179,6 +179,9 @@ pub(crate) async fn send_moved_plan(
 ) -> Result<MoveAdoption, MoveError> {
     let refused = |error: ErrorBody| match incoming::frozen_core_scope(&error) {
         Some(frozen) => Ok(MoveAdoption::ScopeFrozenElsewhere(frozen)),
+        None if crate::runner_head::plan_stale(&error) => {
+            Ok(MoveAdoption::PlanStale(error.message))
+        }
         None => Err(unavailable(error.message)),
     };
     let baseline = match port.call("session.baseline", json!({})).await {
@@ -352,16 +355,24 @@ impl MoveReceiver for ManagerRuntime {
         }) {
             return send_moved_plan(&port, binding).await;
         }
-        crate::runner_head::start_and_adopt(
+        match crate::runner_head::start_and_adopt_classified(
             &port,
             &describe,
             &binding.plan,
             &binding.plan_identity,
             &model,
+            false,
         )
         .await
-        .map_err(|err| unavailable(err.message))?;
-        Ok(MoveAdoption::Taken)
+        {
+            Ok(_) => Ok(MoveAdoption::Taken),
+            Err(failure)
+                if failure.host_start_refused && crate::runner_head::plan_stale(&failure.error) =>
+            {
+                Ok(MoveAdoption::PlanStale(failure.error.message))
+            }
+            Err(failure) => Err(unavailable(failure.error.message)),
+        }
     }
 
     fn scope_changed(&self) {

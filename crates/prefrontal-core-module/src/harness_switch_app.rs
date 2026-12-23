@@ -178,13 +178,7 @@ impl Harness {
 
     /// The name the apps show for this harness.
     fn title(self) -> &'static str {
-        match self {
-            Self::Opencode2 => "OpenCode 2",
-            Self::ClaudeCode => "Claude Code",
-            Self::Antigravity => "Antigravity",
-            Self::Pi => "Pi",
-            Self::Broca => "Model Runner",
-        }
+        prefrontal_base::harness_move::start::harness_title(self.name())
     }
 }
 

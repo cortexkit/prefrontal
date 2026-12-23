@@ -25,6 +25,8 @@ pub(super) struct ModelRunner {
     calls: Mutex<Vec<String>>,
     pending: Mutex<Option<Value>>,
     accepted: Mutex<u64>,
+    /// How many plans the runner refuses because a module changed its part.
+    stale_plans: AtomicUsize,
 }
 
 impl ModelRunner {
@@ -35,6 +37,7 @@ impl ModelRunner {
             calls: Mutex::default(),
             pending: Mutex::default(),
             accepted: Mutex::new(ACCEPTED_GENERATION),
+            stale_plans: AtomicUsize::new(0),
         })
     }
 }
@@ -68,6 +71,14 @@ impl RunnerHeadPort for ModelRunner {
                         "presented_principal":core_owner(),
                         "presented_scope":{"owner":core_owner(),"ref":stamped.scope_ref,"scope_epoch":stamped.scope_epoch},
                     })));
+                }
+                let stale = self.stale_plans.load(SeqCst);
+                if stale > 0 {
+                    self.stale_plans.store(stale - 1, SeqCst);
+                    return Err(subc_protocol::ErrorBody::new(
+                        "plan_stale",
+                        "a module changed its tools",
+                    ));
                 }
                 let generation = params["generation"].as_u64().unwrap();
                 // Model Runner refuses a change at or below the generation it
@@ -152,6 +163,24 @@ async fn model_runner_move_takes_the_frozen_scope_and_sends_the_plan_as_pending(
     assert!(receiver.sent.lock().unwrap().is_empty());
     assert_eq!(residence_state(&b), "live");
     assert!(!b.store.agent_move_reserved(AGENT).unwrap());
+}
+
+#[tokio::test]
+async fn model_runner_gets_a_new_plan_after_it_refused_a_stale_one() {
+    let (a, b) = two_stores();
+    let (_, door) = export(&a, CUT).await;
+    let receiver = Receiver::new(&b);
+    let runner = ModelRunner::new(&b, core_owner());
+    runner.stale_plans.store(1, SeqCst);
+    *receiver.model_runner.lock().unwrap() = Some(runner.clone());
+    for op in ["agent_data.import", "agent_data.activate"] {
+        receive(&b, &door, &receiver, op, CUT).await.unwrap();
+    }
+    let binding = b.store.runner_head_binding(AGENT).unwrap().unwrap();
+    assert_eq!(binding.plan_identity, "plan-2");
+    let pending = runner.pending.lock().unwrap().clone().unwrap();
+    assert_eq!(pending["plan"], binding.plan);
+    assert_eq!(pending["generation"], ACCEPTED_GENERATION + 1);
 }
 
 /// The moved session's generations come from the source computer. The first

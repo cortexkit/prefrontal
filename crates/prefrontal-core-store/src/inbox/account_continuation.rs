@@ -259,6 +259,23 @@ pub fn withdraw_superseded(tx: &Transaction<'_>, agent: &str, now: i64) -> rusql
     evidence.withdraw_proven(tx, now)
 }
 
+/// Withdraw what would have continued a turn of a session the head left for good.
+/// Its key names that session, so no claim in the new one can ever take it.
+pub(crate) fn withdraw_for_left_session(
+    c: &Connection,
+    agent: &str,
+    native_session: &str,
+    now: i64,
+) -> rusqlite::Result<()> {
+    c.execute(
+        "UPDATE inbox_item SET state='retired', retired_reason='withdrawn', terminal_at_ms=?4
+         WHERE target_kind='head' AND target_id=?1 AND state='pending' AND family=?2
+           AND substr(idempotency_key,1,length(?3))=?3",
+        params![agent, FAMILY, key(native_session, ""), now],
+    )?;
+    Ok(())
+}
+
 impl AccountContinuations {
     pub(super) fn withdraw_proven(
         &self,

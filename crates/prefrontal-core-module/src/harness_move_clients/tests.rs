@@ -67,6 +67,83 @@ fn broca_immediate_turn_harness_move_and_prompt_delivery() {
 }
 
 #[test]
+fn a_start_refusal_that_passes_by_itself_is_not_final() {
+    use subc_protocol::ErrorBody;
+    let start = |code: &str, detail: Value| {
+        broca::decode_start_send(Err(ErrorBody::new(code, "refused").with_detail(detail)))
+    };
+    let for_now = |code: &str, resets_at_ms| {
+        Err(CallFailure::RefusedForNow {
+            code: code.into(),
+            message: "refused".into(),
+            resets_at_ms,
+        })
+    };
+    for code in [
+        "transient",
+        "host_unavailable",
+        "fetch_unavailable",
+        "scope_not_synced",
+        "session_released",
+        "catalog_withdrawn",
+        "credential_vault_unavailable",
+        "routing_unavailable",
+        "account_selection_refused",
+        "account_limit_exhausted",
+        "concurrency_full",
+    ] {
+        assert_eq!(start(code, json!({})), for_now(code, None), "{code}");
+    }
+    assert_eq!(
+        start("transient", json!({"reason": "recovering"})),
+        for_now("transient", None)
+    );
+    // A code this build doesn't know passes when the refusal itself says so.
+    for detail in [
+        json!({"retry_after_ms": 500}),
+        json!({"class": "transient"}),
+        json!({"retryable": true}),
+    ] {
+        assert_eq!(start("a_new_code", detail), for_now("a_new_code", None));
+    }
+    // The driver composes a new plan for this one.
+    assert_eq!(
+        start("plan_stale", json!({})),
+        Ok(Answer::Refused(Refused {
+            code: "plan_stale".into(),
+            message: "refused".into(),
+        }))
+    );
+    let resets_at = 4_102_444_800_000_i64;
+    for code in ["account_limit_exhausted", "concurrency_full"] {
+        assert_eq!(
+            start(code, json!({"resets_at_ms": resets_at})),
+            for_now(code, Some(resets_at)),
+            "{code}"
+        );
+    }
+
+    for code in [
+        "plan_drift",
+        "invalid_params",
+        "send_id_reuse",
+        "tool_name_collision",
+        "scope_owner_mismatch",
+        "account_selection_final",
+        "a_new_code",
+    ] {
+        assert_eq!(
+            start(code, json!({"class": "terminal"})),
+            Err(CallFailure::OwnerRefused {
+                code: code.into(),
+                message: "refused".into(),
+            }),
+            "{code}"
+        );
+    }
+}
+
+#[test]
 fn aft_copy_session_decodes_real_handler_samples() {
     let vectors = "aft-copy-session-v1";
     for (name, refusal) in [

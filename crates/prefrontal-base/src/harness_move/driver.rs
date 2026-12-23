@@ -202,9 +202,14 @@ impl<'a> Driver<'a> {
             return Ok(false);
         }
         if matches!((path, call), (Path::Forward, SwitchCall::Freeze)) {
-            // A busy freeze may be polled again. Distinguish a lost reply to
-            // that poll from the previous confirmed busy reply on restart.
-            self.save(call, &Value::Null)?;
+            // An earlier build saved a busy answer. Without one, a cleanup asks
+            // the source again, also when the reply to this poll gets lost.
+            let answered = self.row()?.is_some_and(|row| {
+                progress(&row).attempted_calls.contains(&call) && !unsettled(&row, call)
+            });
+            if answered {
+                self.save(call, &Value::Null)?;
+            }
         }
         self.active(path)
     }
@@ -330,11 +335,14 @@ fn inconsistent(field: &str) -> CoreStoreError {
     CoreStoreError::new(format!("harness switch missing {field}"))
 }
 
-struct Backoff(Duration);
+struct Backoff {
+    next: Duration,
+    max: Duration,
+}
 
 impl Default for Backoff {
     fn default() -> Self {
-        Self(Self::MIN)
+        Self::between(Self::MIN, Self::MAX)
     }
 }
 
@@ -342,9 +350,13 @@ impl Backoff {
     const MIN: Duration = Duration::from_secs(5);
     const MAX: Duration = Duration::from_secs(300);
 
+    fn between(first: Duration, max: Duration) -> Self {
+        Self { next: first, max }
+    }
+
     fn next(&mut self) -> Duration {
-        let duration = self.0;
-        self.0 = (duration * 2).min(Self::MAX);
+        let duration = self.next;
+        self.next = (duration * 2).min(self.max);
         duration
     }
 }

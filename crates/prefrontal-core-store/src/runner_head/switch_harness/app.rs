@@ -20,6 +20,7 @@
 //! mark_app_runner_head_switch_stuck(id, code, message, now) -> bool
 //! mark_app_runner_head_switch_done_notice_sent(id, now) -> bool
 //! mark_app_runner_head_switch_stuck_notice_sent(id, episode, now) -> bool
+//! send_app_runner_head_switch_waiting_notice(id, text, now)
 //! ```
 //!
 //! `sealed` holds the entry points only a switch with sealed history uses.
@@ -49,8 +50,11 @@ pub use sealed::{
 };
 
 const STALL_WINDOW_MS: i64 = 60 * 60 * 1000;
+/// How long a frozen chat's last turn may keep the switch and the inbox waiting.
+const HOLD_LIMIT_MS: i64 = 15 * 60 * 1000;
 const STALLED_STOP_SQL: &str = "(stopped_code IN ('wrap_up_stalled','seal_stalled') OR
-    (stopped_code='check_failed' AND json_extract(abort_detail_json,'$.reason')='no_progress'))";
+    (stopped_code='check_failed' AND json_extract(abort_detail_json,'$.reason')='no_progress') OR
+    (stopped_code='freeze_refused' AND json_extract(abort_detail_json,'$.reason') IN ('turn_paused','turn_too_long')))";
 
 macro_rules! switch_enum {
     ($name:ident { $($variant:ident => $text:literal),+ $(,)? }) => {
@@ -97,6 +101,7 @@ switch_enum!(SwitchStopCode {
 });
 switch_enum!(AppSwitchStall {
     WrapUp => "wrap_up_stalled", Check => "check_stalled", Seal => "seal_stalled",
+    TurnPaused => "turn_paused", TurnTooLong => "turn_too_long",
 });
 switch_enum!(SwitchCall {
     Freeze => "freeze", WrapUpStart => "wrap_up_start", SummarizerRead => "summarizer_read",
@@ -107,7 +112,8 @@ switch_enum!(SwitchCall {
     ReleaseDestination => "release_destination", AbortSource => "abort_source",
     CommitThalamus => "commit_thalamus",
     InputLimit => "input_limit", Export => "export", AbortDestination => "abort_destination",
-    Leave => "leave", SettleSends => "settle_sends", PlanCompaction => "plan_compaction",
+    Leave => "leave", SettleSends => "settle_sends", FreezeAgain => "freeze_again",
+    PlanCompaction => "plan_compaction",
 });
 
 pub fn app_switch_steps(harness: &str) -> impl Iterator<Item = SwitchStep> + '_ {
@@ -193,18 +199,21 @@ pub struct SwitchStopped {
 }
 
 impl SwitchStopped {
+    /// The stop that the person and the Fonso are both told about.
     pub fn stall(&self) -> Option<AppSwitchStall> {
-        match self.code {
-            SwitchStopCode::WrapUpStalled => Some(AppSwitchStall::WrapUp),
-            SwitchStopCode::SealStalled => Some(AppSwitchStall::Seal),
-            SwitchStopCode::CheckFailed
-                if self
-                    .detail
-                    .as_ref()
-                    .and_then(|detail| detail["reason"].as_str())
-                    == Some("no_progress") =>
-            {
-                Some(AppSwitchStall::Check)
+        let reason = self
+            .detail
+            .as_ref()
+            .and_then(|detail| detail["reason"].as_str());
+        match (self.code, reason) {
+            (SwitchStopCode::WrapUpStalled, _) => Some(AppSwitchStall::WrapUp),
+            (SwitchStopCode::SealStalled, _) => Some(AppSwitchStall::Seal),
+            (SwitchStopCode::CheckFailed, Some("no_progress")) => Some(AppSwitchStall::Check),
+            (SwitchStopCode::FreezeRefused, Some("turn_paused")) => {
+                Some(AppSwitchStall::TurnPaused)
+            }
+            (SwitchStopCode::FreezeRefused, Some("turn_too_long")) => {
+                Some(AppSwitchStall::TurnTooLong)
             }
             _ => None,
         }
@@ -474,8 +483,8 @@ fn write_call_reply(
     reply: &Value,
     blocker: Option<String>,
 ) -> rusqlite::Result<bool> {
-    // A null freeze reply marks a poll in flight. Keep displaying the last
-    // confirmed blocker until the owner answers or the hold is abandoned.
+    // A null freeze reply means the source isn't frozen and idle yet. Keep
+    // displaying the last confirmed blocker until it is or the hold is abandoned.
     Ok(c.execute(
         "UPDATE runner_head_harness_switch SET call_replies_json=json_set(call_replies_json,?2,json(?3)),
            progress_json=CASE WHEN ?4='freeze' AND step='hold' AND abort_code IS NULL
@@ -625,6 +634,28 @@ impl AlfonsoCoreStore {
         }
         self.write_app_switch(now, |tx| {
             start_abort(tx, id, SwitchStep::WrapUp, code, message, Some(detail), now)
+        })
+    }
+
+    /// Give up a switch whose old chat doesn't become idle.
+    pub fn begin_app_runner_head_switch_hold_abort(
+        &self,
+        id: &str,
+        step: SwitchStep,
+        message: &str,
+        detail: &Value,
+        now: i64,
+    ) -> Result<bool, CoreStoreError> {
+        self.write_app_switch(now, |tx| {
+            start_abort(
+                tx,
+                id,
+                step,
+                SwitchStopCode::FreezeRefused,
+                message,
+                Some(detail),
+                now,
+            )
         })
     }
 
@@ -794,9 +825,10 @@ impl AlfonsoCoreStore {
         let installed_view = (expected, step) == (SwitchStep::FirstView, SwitchStep::Start);
         self.write_app_switch(now, |tx| Ok(tx.execute(
              "UPDATE runner_head_harness_switch SET step=?3, until_ms=?7,
-              progress_json=CASE WHEN step<>?3 THEN nullif(json_remove(progress_json,'$.owner_transport','$._wrap_up_stall_deadline_ms'),'{}') ELSE progress_json END,
+              progress_json=CASE WHEN step<>?3 THEN nullif(json_remove(progress_json,'$.owner_transport','$._wrap_up_stall_deadline_ms',
+                  '$._seal_best_done','$._seal_stall_deadline_ms'),'{}') ELSE progress_json END,
               retry_deadline_ms=CASE WHEN step<>?3 AND ?3='check' THEN ?9
-                  WHEN step='wrap_up' AND ?3<>'wrap_up' THEN NULL ELSE retry_deadline_ms END,
+                  WHEN step IN ('hold','wrap_up','export') AND step<>?3 THEN NULL ELSE retry_deadline_ms END,
               stopped_code=CASE WHEN ?8 AND stopped_code='view_rejected' THEN NULL ELSE stopped_code END,
               stopped_message=CASE WHEN ?8 AND stopped_code='view_rejected' THEN NULL ELSE stopped_message END,
               abort_detail_json=CASE WHEN ?8 AND stopped_code='view_rejected' THEN NULL ELSE abort_detail_json END,
@@ -816,14 +848,40 @@ impl AlfonsoCoreStore {
         id: &str,
         now: i64,
     ) -> Result<Option<i64>, CoreStoreError> {
+        self.ensure_switch_deadline(
+            id,
+            SwitchStep::Check,
+            now.saturating_add(STALL_WINDOW_MS),
+            now,
+        )
+    }
+
+    /// Start the time the old chat's last turn has to end. A restart of the
+    /// driver doesn't start it again.
+    pub fn ensure_app_runner_head_switch_hold_deadline(
+        &self,
+        id: &str,
+        step: SwitchStep,
+        now: i64,
+    ) -> Result<Option<i64>, CoreStoreError> {
+        self.ensure_switch_deadline(id, step, now.saturating_add(HOLD_LIMIT_MS), now)
+    }
+
+    fn ensure_switch_deadline(
+        &self,
+        id: &str,
+        step: SwitchStep,
+        deadline: i64,
+        now: i64,
+    ) -> Result<Option<i64>, CoreStoreError> {
         self.with_conn(|c| {
             let tx = board_generations::transaction_with_behavior(c, TransactionBehavior::Immediate)?;
             let deadline = tx.query_row(
                 "UPDATE runner_head_harness_switch SET retry_deadline_ms=coalesce(retry_deadline_ms,?2)
                  WHERE switch_id=?1 AND origin='app' AND phase='open' AND state='running'
-                   AND step='check' AND abort_code IS NULL AND point_of_no_return_at_ms IS NULL
+                   AND step=?3 AND abort_code IS NULL AND point_of_no_return_at_ms IS NULL
                  RETURNING retry_deadline_ms",
-                params![id, now.saturating_add(STALL_WINDOW_MS)],
+                params![id, deadline, step.as_str()],
                 |row| row.get(0),
             )
             .optional()?;
@@ -931,6 +989,12 @@ impl AlfonsoCoreStore {
         call: SwitchCall,
         now: i64,
     ) -> Result<bool, CoreStoreError> {
+        // A repeated call is marked already. Don't take the writer for it.
+        let marked = "SELECT EXISTS(SELECT 1 FROM runner_head_harness_switch, json_each(attempted_calls_json)
+                      WHERE switch_id=?1 AND origin='app' AND state='running' AND value=?2)";
+        if self.with_read(|c| c.query_row(marked, params![id, call.as_str()], |r| r.get(0)))? {
+            return Ok(true);
+        }
         self.with_conn(|c| {
             let tx = board_generations::transaction_with_behavior(c, TransactionBehavior::Immediate)?;
             if tx.execute(
@@ -942,9 +1006,7 @@ impl AlfonsoCoreStore {
                 tx.commit_at(now)?;
                 return Ok(true);
             }
-            tx.query_row("SELECT EXISTS(SELECT 1 FROM runner_head_harness_switch, json_each(attempted_calls_json)
-                         WHERE switch_id=?1 AND origin='app' AND state='running' AND value=?2)",
-                         params![id, call.as_str()], |r| r.get(0))
+            tx.query_row(marked, params![id, call.as_str()], |r| r.get(0))
         })
     }
 
@@ -960,6 +1022,9 @@ impl AlfonsoCoreStore {
         self.record_switch_call_reply(id, call, reply, None, now)
     }
 
+    /// Save what the source answered to a freeze. While the chat isn't idle the
+    /// reply stays null, as for a poll whose answer was lost: a cleanup then asks
+    /// the source once more, and a poll that finds nothing new writes nothing.
     pub fn record_app_runner_head_switch_freeze_reply(
         &self,
         id: &str,
@@ -974,13 +1039,12 @@ impl AlfonsoCoreStore {
                 .map_err(|error| CoreStoreError::new(error.to_string()))?,
             FreezeReceipt::Frozen | FreezeReceipt::Sealing | FreezeReceipt::Unsealed => None,
         };
-        self.record_switch_call_reply(
-            id,
-            SwitchCall::Freeze,
-            &serde_json::json!(receipt),
-            blocker,
-            now,
-        )
+        let reply = if receipt == FreezeReceipt::Busy {
+            Value::Null
+        } else {
+            serde_json::json!(receipt)
+        };
+        self.record_switch_call_reply(id, SwitchCall::Freeze, &reply, blocker, now)
     }
 
     fn record_switch_call_reply(
@@ -1067,7 +1131,8 @@ impl AlfonsoCoreStore {
         ) {
             return Ok(false);
         }
-        self.write_app_switch(now, |tx| Ok(tx.execute(
+        self.write_app_switch(now, |tx| {
+            let stopped = tx.execute(
              "UPDATE runner_head_harness_switch SET state='stuck', stopped_code=?2, stopped_message=?3,
                abort_detail_json=CASE WHEN abort_code IS NULL THEN ?4 ELSE abort_detail_json END,
                progress_json=CASE WHEN abort_code IS NOT NULL AND ?4 IS NOT NULL THEN
@@ -1081,7 +1146,12 @@ impl AlfonsoCoreStore {
                AND ((?2 IN ('abort_unconfirmed','owner_refused','owner_reply_unreadable') AND abort_code IS NOT NULL)
                  OR (?2<>'abort_unconfirmed' AND point_of_no_return_at_ms IS NOT NULL))",
              params![id, code.as_str(), message, detail.map(Value::to_string)],
-        )? == 1))
+            )? == 1;
+            if stopped {
+                super::resolve_notices(tx, id, "waiting", "The move stopped.", now)?;
+            }
+            Ok(stopped)
+        })
     }
 
     pub fn mark_app_runner_head_switch_done_notice_sent(
@@ -1138,6 +1208,9 @@ impl AlfonsoCoreStore {
                             AppSwitchStall::WrapUp => SwitchStopCode::WrapUpStalled.as_str(),
                             AppSwitchStall::Seal => SwitchStopCode::SealStalled.as_str(),
                             AppSwitchStall::Check => SwitchStopCode::CheckFailed.as_str(),
+                            AppSwitchStall::TurnPaused | AppSwitchStall::TurnTooLong => {
+                                SwitchStopCode::FreezeRefused.as_str()
+                            }
                         }
                     ],
                     |row| row.get::<_, String>(0),
@@ -1182,6 +1255,39 @@ impl AlfonsoCoreStore {
                     &tx,
                     &agent,
                     &format!("{id}:stuck:{episode}"),
+                    text,
+                    now,
+                )?;
+                tx.commit()?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Tell the person once between two stops of the switch that its last step
+    /// waits. The notice closes when the switch ends, stops or is resumed.
+    pub fn send_app_runner_head_switch_waiting_notice(
+        &self,
+        id: &str,
+        text: &str,
+        now: impl FnOnce() -> i64,
+    ) -> Result<(), CoreStoreError> {
+        self.with_conn(|c| {
+            let tx = rusqlite::Transaction::new_unchecked(c, TransactionBehavior::Immediate)?;
+            let waiting = tx
+                .query_row(
+                    "SELECT agent_id,stuck_episode FROM runner_head_harness_switch
+                     WHERE switch_id=?1 AND origin='app' AND state='running'
+                       AND point_of_no_return_at_ms IS NOT NULL",
+                    [id],
+                    |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
+                )
+                .optional()?;
+            if let Some((agent, episode)) = waiting {
+                crate::user_notice::send_system_attention_notice_conn(
+                    &tx,
+                    &agent,
+                    &format!("{id}:waiting:{episode}"),
                     text,
                     now,
                 )?;

@@ -145,6 +145,8 @@ fn expected_calls(from: &str, to: &str) -> Vec<(&'static str, &'static str)> {
     let mut expected = vec![
         (source, "harness_move.freeze"),
         (CONTEXT, "wrapup.start"),
+        // The source seals up to the new summary only when it is asked again.
+        (source, "harness_move.freeze"),
         (source, "harness_move.export"),
         (destination, "harness_move.import"),
     ];
@@ -210,6 +212,18 @@ fn assert_requests(rig: &Rig, from: &str, to: &str, calls: &[Call]) {
         ),
     ] {
         assert_eq!(find(method).params, params, "{from} -> {to}: {method}");
+    }
+    // The freeze after the summary differs from the first one only in its key.
+    let freezes: Vec<_> = calls
+        .iter()
+        .filter(|call| call.method == ops::HARNESS_MOVE_FREEZE)
+        .collect();
+    assert_eq!(freezes.len(), 2, "{from} -> {to}");
+    let mut repeated = freezes[0].params.clone();
+    repeated["request_key"] = json!(format!("{ID}:freeze_again"));
+    assert_eq!(freezes[1].params, repeated, "{from} -> {to}");
+    for member in ["target", "identity", "scope"] {
+        assert_eq!(freezes[1].route[member], freezes[0].route[member]);
     }
     let mut list = recorded("import-answer.json")["list"].clone();
     list["served_by"] = json!("destination");
@@ -312,6 +326,8 @@ async fn a_round_without_a_list_sends_nothing_to_magic_context_and_installs_no_v
         );
         let mut expected = expected_calls(from, to);
         expected.retain(|(owner, method)| *owner != CONTEXT && *method != "session.install_view");
+        // The messages in use fit, so no summary runs and nothing is frozen again.
+        assert_eq!(expected.remove(1), (runner(from), "harness_move.freeze"));
         assert_eq!(names(&switch_calls(&calls)), expected, "{from} -> {to}");
         let plan = rig.row(ID).destination.unwrap().plan;
         assert!(plan.is_object() && plan["compaction_item"].is_null());
@@ -408,10 +424,11 @@ async fn restart_at_every_call(from: &str, to: &str) {
                 // It has no key. A run that has to leave again drops it again.
                 && call.method != ops::HARNESS_MOVE_RELEASE_PACKAGE
         }) {
-            *keyed.entry(call.method.as_str()).or_insert(0) += 1;
+            let key = call.params["request_key"].as_str().unwrap();
+            *keyed.entry(key).or_insert(0) += 1;
         }
         assert!(
-            keyed.len() == 4 && keyed.values().all(|sent| *sent == 1),
+            keyed.len() == 5 && keyed.values().all(|sent| *sent == 1),
             "{what}: {keyed:?}"
         );
         run.stop().await;

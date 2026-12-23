@@ -1,7 +1,7 @@
 use super::*;
 use crate::runner_head::{self, ModelRef, StartFailure};
 use prefrontal_core_store::runner_head::switch_harness::{
-    HarnessSwitch, PlanPin, StartSwitch, SwitchHistory, SwitchOrigin, SwitchPhase,
+    switched_address, HarnessSwitch, PlanPin, StartSwitch, SwitchHistory, SwitchOrigin, SwitchPhase,
 };
 use prefrontal_core_store::runner_head::RunnerHeadBinding;
 use prefrontal_core_store::AlfonsoCoreStore;
@@ -242,9 +242,10 @@ async fn commit(
     let harness =
         prefrontal_core_store::agent_registry::ResidenceHarness::parse(&destination.harness)
             .ok_or_else(invalid_request)?;
+    // Check the address in the form the adoption writes. Pi's has more members.
     prefrontal_core_store::agent_registry::validate_residence_address(
         harness,
-        &json!({"session": session}).to_string(),
+        &switched_address(json!({}), &destination).to_string(),
     )
     .map_err(|_| {
         refuse(
@@ -260,9 +261,12 @@ async fn commit(
             return Err(source_received());
         }
         changed(store.stage_runner_head_switch(id, &destination, now()))?;
-        let host_start = if let Some(reply) = switch.host_start_reply {
-            reply
-        } else {
+        // A stale plan is composed again once for each commit.
+        let mut composed_again = false;
+        let host_start = loop {
+            if let Some(reply) = switch.host_start_reply.take() {
+                break reply;
+            }
             if destination.plan_identity.is_empty() {
                 let routes = match runner.compose(&mut destination).await {
                     Ok(routes)
@@ -320,9 +324,20 @@ async fn commit(
             match runner.host_start(&destination).await {
                 Ok(reply) => {
                     changed(store.record_runner_head_switch_host_start(id, &reply, now()))?;
-                    reply
+                    break reply;
                 }
                 Err(failure) => {
+                    if failure.host_start_refused && runner_head::plan_stale(&failure.error) {
+                        // The runner wrote nothing, and it would refuse this
+                        // plan every time. Let the next try start with a new one.
+                        changed(store.unpin_runner_head_switch_plan(id, now()))?;
+                        destination.plan = Value::Null;
+                        destination.plan_identity.clear();
+                        if !composed_again {
+                            composed_again = true;
+                            continue;
+                        }
+                    }
                     if app {
                         return Err(failure.error);
                     }
