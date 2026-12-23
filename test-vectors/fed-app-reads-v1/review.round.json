@@ -1,0 +1,129 @@
+{
+  "frame": "response",
+  "reply": {
+    "result": {
+      "clientNoteIds": {
+        "follow-up-note": "n2"
+      },
+      "replayed": false,
+      "review": {
+        "agentId": "<agent-id>",
+        "askId": null,
+        "createdAtMs": 1800000000000,
+        "id": "<review-id>",
+        "notes": [
+          {
+            "anchor": null,
+            "attachments": [],
+            "author": {
+              "kind": "user"
+            },
+            "clientNoteId": "opening-note",
+            "createdAtMs": 1800000000000,
+            "id": "n1",
+            "kind": "comment",
+            "reason": null,
+            "replacement": null,
+            "replies": [],
+            "round": 1,
+            "severity": null,
+            "state": "open",
+            "stateAtMs": null,
+            "stateBy": null,
+            "text": "Check this change before shipping."
+          },
+          {
+            "anchor": null,
+            "attachments": [],
+            "author": {
+              "kind": "user"
+            },
+            "clientNoteId": "follow-up-note",
+            "createdAtMs": 1800000000000,
+            "id": "n2",
+            "kind": "comment",
+            "reason": null,
+            "replacement": null,
+            "replies": [],
+            "round": 2,
+            "severity": null,
+            "state": "open",
+            "stateAtMs": null,
+            "stateBy": null,
+            "text": "Ready for the release."
+          }
+        ],
+        "openedBy": {
+          "kind": "user"
+        },
+        "rounds": [
+          {
+            "createdAtMs": 1800000000000,
+            "delivery": {
+              "state": "pending"
+            },
+            "hasSnapshot": true,
+            "number": 1,
+            "sendId": "create-review",
+            "sender": {
+              "kind": "user"
+            },
+            "snapshot": {
+              "artifactId": "<diff-artifact>",
+              "sha256": "<diff-sha256>",
+              "sizeBytes": 4096,
+              "state": "stored"
+            },
+            "version": "1a202a39a90c0ca38ecef5fce54355bd42ca2159"
+          },
+          {
+            "createdAtMs": 1800000000000,
+            "delivery": {
+              "state": "pending"
+            },
+            "hasSnapshot": true,
+            "number": 2,
+            "sendId": "follow-up-round",
+            "sender": {
+              "kind": "user"
+            },
+            "snapshot": {
+              "artifactId": "<diff-artifact>",
+              "sha256": "<diff-sha256>",
+              "sizeBytes": 4096,
+              "state": "stored"
+            },
+            "version": "1a202a39a90c0ca38ecef5fce54355bd42ca2159"
+          }
+        ],
+        "subject": {
+          "base": "ed8aa699c029a0891bc531ef7a2018bf554fc268",
+          "head": "1a202a39a90c0ca38ecef5fce54355bd42ca2159",
+          "kind": "diff",
+          "repository": "<scratch>/repo"
+        },
+        "updatedAtMs": 1800000000000
+      },
+      "round": 2
+    }
+  },
+  "request": {
+    "method": "review.round",
+    "params": {
+      "notes": [
+        {
+          "clientNoteId": "follow-up-note",
+          "kind": "comment",
+          "text": "Ready for the release."
+        }
+      ],
+      "review": "<review-id>",
+      "sendId": "follow-up-round",
+      "version": "1a202a39a90c0ca38ecef5fce54355bd42ca2159"
+    }
+  },
+  "route": {
+    "harness": "fed-app:1010101010101010",
+    "principal": "reserved:callosum"
+  }
+}

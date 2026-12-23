@@ -1,0 +1,15 @@
+{
+  "reply": "{\"error\":{\"code\":\"caller_not_phone\",\"message\":\"Only a paired phone or desktop app may read files on this computer.\"}}",
+  "request": {
+    "method": "operator.file_read",
+    "params": {
+      "path": "$FIXTURE_ROOT/small.txt"
+    },
+    "route": {
+      "harness": "fed-sim:operator-file-fixture",
+      "operator": true,
+      "principal": "reserved:callosum",
+      "session": "ckios-operator-file-fixture"
+    }
+  }
+}

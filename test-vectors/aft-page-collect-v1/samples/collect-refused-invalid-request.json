@@ -1,0 +1,18 @@
+{
+  "request": {
+    "op": "page.collect",
+    "params": {
+      "harness": "test-harness",
+      "session": "page-session"
+    }
+  },
+  "reply": {
+    "op": "page.collect",
+    "status": "error",
+    "data": {
+      "code": "invalid_request",
+      "message": "page.collect params: missing field `entry`",
+      "detail": {}
+    }
+  }
+}

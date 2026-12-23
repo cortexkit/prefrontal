@@ -1,0 +1,2 @@
+name=AFT	agent_id=agent_aft	tag=Engineer	residence_harness=opencode	residence_state=dormant
+name=Outside	session_id=ses_external	external

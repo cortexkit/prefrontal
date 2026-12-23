@@ -1,0 +1,360 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  # Each push to main has its own group. In a shared one GitHub keeps a single
+  # waiting run, so quick merges would leave a commit without the run that a
+  # release tag needs.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  rust-build:
+    runs-on: ubuntu-latest
+    # After a lockfile change the dependency cache misses and building the test
+    # archive alone takes about 48 minutes. Restoring the cache,
+    # listing the archive's tests and saving the cache add about 9 more, so a
+    # 60-minute cap cut the save and the next run missed the cache again. 75
+    # lets that one slow run save the cache.
+    timeout-minutes: 75
+    # No debug info at all: with line tables the workspace's test binaries
+    # fill the runner's disk. Panic messages still name file and line, because those
+    # come from locations compiled into the binary, not from debug info; only
+    # backtrace symbols are lost, and CI doesn't print backtraces.
+    # Strip symbols from the test binaries too: the archive is written next to
+    # them, and both don't fit on the runner's disk otherwise. Panic locations
+    # survive stripping; only backtrace symbol
+    # names go.
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_DEV_STRIP: symbols
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check public tree privacy
+        run: python3 scripts/check-public-tree.py
+      # The runner image ships SDKs and tools this job never uses. Building
+      # every test binary in the workspace nearly fills the disk and can crash
+      # the linker, so remove them before anything is built.
+      # Building every workspace test binary peaks at 7.8 GB of memory, so add an
+      # 8 GB swap file on the freed disk as a reserve.
+      # A partly matching dependency cache unpacks old build output next to the
+      # new build, which needs still more disk. So also remove the preinstalled
+      # language toolchains: this job
+      # uses only rustup's Rust and the system python3.
+      - name: Free runner disk and add swap
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache \
+            /usr/local/.ghcup /usr/local/share/boost /usr/share/swift /usr/local/share/powershell \
+            /usr/local/share/chromium /opt/microsoft /opt/google /usr/local/lib/node_modules \
+            /usr/lib/jvm /usr/share/miniconda /usr/local/julia* /opt/az /usr/local/share/vcpkg
+          sudo docker image prune --all --force >/dev/null
+          sudo fallocate -l 8G /ci-swapfile
+          sudo chmod 600 /ci-swapfile
+          sudo mkswap /ci-swapfile >/dev/null
+          sudo swapon /ci-swapfile
+          df -h /
+          free -m
+      - name: Read shared tool versions
+        id: inputs
+        run: bash scripts/ci/read-tool-versions.sh
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: ${{ steps.inputs.outputs.rust-toolchain }}
+          # The components rust-toolchain.toml lists; anything missing there
+          # would be downloaded again by rustup at the first cargo call.
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        with:
+          prefix-key: public-rust-v1
+          shared-key: public-rust
+          cache-workspace-crates: true
+          # A pull request's cache is of no use to others and pushes main's out.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo fetch --locked
+      # The prebuilt release installs in seconds; building it with cargo install
+      # took about seven minutes of the job's time limit.
+      - run: bash scripts/ci/install-nextest.sh
+      # Compile once, independently of test execution's one-hour budget. The
+      # archive uses the same workspace, default profile and features as the
+      # former nextest run; ignored tests remain ignored when it is consumed.
+      - name: Build and measure the workspace test archive
+        run: |
+          ( while :; do
+              echo "resources $(date -u +%T) $(free -m | awk 'NR==2{m="mem used " $3 "/" $2 " MB"} NR==3{s="swap used " $3 "/" $2 " MB"} END{print m, s}') $(df -h / | awk 'NR==2{print "disk free " $4}')" >&2
+              sleep 60
+            done ) &
+          monitor_pid=$!
+          trap 'kill "$monitor_pid" 2>/dev/null || true' EXIT
+          started=$SECONDS
+          cargo nextest archive --locked --workspace --archive-file "$RUNNER_TEMP/ci-rust-tests.tar.zst"
+          bytes=$(stat -c %s "$RUNNER_TEMP/ci-rust-tests.tar.zst")
+          echo "nextest archive: $bytes bytes; build and archive: $((SECONDS - started))s" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Inventory eligible and public tests in the archive
+        env:
+          NEXTEST_PROFILE: default
+        run: |
+          set -o pipefail
+          archive=(--archive-file "$RUNNER_TEMP/ci-rust-tests.tar.zst" --workspace-remap "$GITHUB_WORKSPACE" --extract-to "$GITHUB_WORKSPACE" --extract-overwrite)
+          public_filter=$(python3 scripts/ci/public-tests.py filter)
+          cargo nextest list "${archive[@]}" --message-format json > "$RUNNER_TEMP/eligible.json"
+          cargo nextest list "${archive[@]}" --message-format json -E "$public_filter" > "$RUNNER_TEMP/public.json"
+          python3 scripts/ci/public-tests.py select "$RUNNER_TEMP/eligible.json" "$RUNNER_TEMP/public.json" "$RUNNER_TEMP/public-selection.json" | tee -a "$GITHUB_STEP_SUMMARY"
+      # Artifact names are scoped to the workflow run, not its attempt. A
+      # partial re-run reuses the archive, selection and reports from jobs that
+      # already passed; rerun jobs replace their own artifacts. After the
+      # one-day retention period expires, re-run all jobs.
+      - name: Upload workspace test archive
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: rust-tests
+          path: ${{ runner.temp }}/ci-rust-tests.tar.zst
+          overwrite: true
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+      - name: Upload public test selection
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: public-selection
+          path: ${{ runner.temp }}/public-selection.json
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 1
+
+  rust-test:
+    name: rust tests (${{ matrix.partition }}/8)
+    needs: rust-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      # A quarter of the suite runs in about 13 minutes on a 4-core build
+      # server but took over 56 on a hosted runner, past the job's hour.
+      # Eight partitions keep each one well inside that hour; the archive is
+      # built once, so the extra jobs add only their setup minutes.
+      matrix:
+        partition: [1, 2, 3, 4, 5, 6, 7, 8]
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      # The archive, extracted binaries and sparse scratch image share the
+      # runner's disk. Reclaim the same unused SDKs as the build job before
+      # installing fixtures or downloading the archive.
+      - name: Free runner disk
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - name: Read shared tool versions
+        id: inputs
+        run: bash scripts/ci/read-tool-versions.sh
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: ${{ steps.inputs.outputs.rust-toolchain }}
+          components: rustfmt, clippy
+      # The replay and comment-parity fixtures execute Bun.
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: ${{ steps.inputs.outputs.bun-version }}
+      - run: bun install --frozen-lockfile
+      # Copy-on-write fixtures (FICLONE) need reflink support on their
+      # scratch filesystem, which the runner's /tmp lacks, so mount an XFS
+      # image with reflink and point TMPDIR at it. The image is sparse: it is
+      # sized for the bus rig's parallel NATS servers, whose JetStream storage
+      # reservations are checked against the filesystem's free space, but only
+      # written blocks use disk. A runner that cannot mount it fails here,
+      # naming the step, rather than in forty unrelated tests.
+      - run: |
+          command -v mkfs.xfs >/dev/null || (sudo apt-get update -q && sudo apt-get install -y -q xfsprogs)
+          truncate -s 64G "$RUNNER_TEMP/reflink.img"
+          mkfs.xfs -q -m reflink=1 "$RUNNER_TEMP/reflink.img"
+          sudo mkdir -p /mnt/reflink
+          sudo mount -o loop "$RUNNER_TEMP/reflink.img" /mnt/reflink
+          sudo chown "$(id -u):$(id -g)" /mnt/reflink
+          echo "TMPDIR=/mnt/reflink" >> "$GITHUB_ENV"
+      # The bus rig spawns isolated JetStream servers via CK_NATS_SERVER_BIN;
+      # the runner image does not supply nats-server. Pin the same release used
+      # for the live grants fixture and verify its published archive digest.
+      - name: Install pinned NATS server for the bus rig
+        run: bash scripts/ci/install-nats-server.sh
+      # The prebuilt release installs in seconds; building it with cargo install
+      # took about seven minutes of the job's time limit.
+      - run: bash scripts/ci/install-nextest.sh
+      # The default downloader only sees artifacts from the current attempt.
+      # Read this workflow run via the Actions API so a shard retried on its
+      # own can still fetch the successful build from an earlier attempt.
+      - name: Download workspace test archive
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: rust-tests
+          path: ${{ runner.temp }}
+          github-token: ${{ github.token }}
+          run-id: ${{ github.run_id }}
+      # Keep process-per-test isolation and all nextest.toml rules. Hash
+      # partitions divide the selected public tests among identical runners.
+      # Extract to the original target layout as well: fixtures may refer to
+      # binaries by paths embedded at compile time, not just nextest's remap.
+      - name: Run workspace test partition
+        env:
+          NEXTEST_EXPERIMENTAL_LIBTEST_JSON: 1
+        run: |
+          # Report the backing disk as well as the sparse scratch filesystem,
+          # including when nextest fails; free space inside XFS alone can hide
+          # an exhausted backing disk.
+          trap 'df -h / "$RUNNER_TEMP" "$GITHUB_WORKSPACE" "$TMPDIR"' EXIT
+          df -h / "$RUNNER_TEMP" "$GITHUB_WORKSPACE" "$TMPDIR"
+          public_filter=$(python3 scripts/ci/public-tests.py filter)
+          /usr/bin/time -p cargo nextest run --profile default --archive-file "$RUNNER_TEMP/ci-rust-tests.tar.zst" --workspace-remap "$GITHUB_WORKSPACE" --extract-to "$GITHUB_WORKSPACE" --extract-overwrite --no-fail-fast --partition hash:${{ matrix.partition }}/8 --message-format libtest-json-plus -E "$public_filter" > "$RUNNER_TEMP/partition-${{ matrix.partition }}.jsonl"
+      - name: Upload partition completions
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: public-partition-${{ matrix.partition }}
+          path: ${{ runner.temp }}/partition-${{ matrix.partition }}.jsonl
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 1
+
+  rust-checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    # No debug info: doctests and the native startup build need none, and with
+    # line tables this job fills the runner's disk.
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      # Doctests and native startup checks compile separately from the archive;
+      # keep their budget independent and retain memory headroom for linking.
+      # Free the same preinstalled toolchains as the build job: this job uses
+      # rustup's Rust, setup-bun's bun and the system python3 only.
+      - name: Free runner disk and add swap
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache \
+            /usr/local/.ghcup /usr/local/share/boost /usr/share/swift /usr/local/share/powershell \
+            /usr/local/share/chromium /opt/microsoft /opt/google /usr/local/lib/node_modules \
+            /usr/lib/jvm /usr/share/miniconda /usr/local/julia* /opt/az /usr/local/share/vcpkg
+          sudo docker image prune --all --force >/dev/null
+          sudo fallocate -l 8G /ci-swapfile
+          sudo chmod 600 /ci-swapfile
+          sudo mkswap /ci-swapfile >/dev/null
+          sudo swapon /ci-swapfile
+          df -h /
+          free -m
+      - name: Read shared tool versions
+        id: inputs
+        run: bash scripts/ci/read-tool-versions.sh
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: ${{ steps.inputs.outputs.rust-toolchain }}
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        with:
+          prefix-key: public-rust-v1
+          shared-key: public-rust
+          cache-workspace-crates: true
+          # Restore what rust-build saved under the shared key, but don't save:
+          # packing this job's doctest and binary build into the cache fills
+          # the runner's disk after every check has passed.
+          save-if: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: ${{ steps.inputs.outputs.bun-version }}
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck
+      - run: cargo fmt --all -- --check
+      - run: python3 -m unittest scripts/tests/test_unreachable_modules.py && python3 scripts/unreachable-modules.py
+      - run: cargo test --locked --workspace --doc
+      - name: Validate native config-check startup modes
+        run: |
+          cargo build --locked -p prefrontal-core-module --bins
+          target_dir="$(cargo metadata --locked --no-deps --format-version 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')"
+          DEPLOY_CONFIG_CORE_BIN="$target_dir/debug/ck-prefrontal" python3 -m unittest scripts/tests/test_deploy_config.py
+      - name: Repository invariants
+        run: |
+          python3 -m unittest scripts/tests/test_ci_workflows.py scripts/tests/test_quick_gate.py scripts/tests/test_deploy_config.py
+          python3 -m unittest scripts/tests/release_assets.py scripts/tests/test_release_paths.py
+          RUST_TEST_GATE_TEST_MODE=cortexkit-layout bash scripts/rust-test-gate.sh
+          python3 scripts/orientation-docs.py
+          python3 scripts/test-scratch.py
+          python3 scripts/test-binary-fold.py
+          python3 scripts/subc-daemon-env.py
+          python3 -m unittest scripts/tests/test_rust_include_boundary.py
+          python3 scripts/rust-include-boundary.py
+          python3 -m unittest scripts/tests/test_census_drift.py
+          python3 scripts/census-drift.py
+          python3 scripts/shell-exit-guard.py
+          bash scripts/shell-exit-guard.test.sh
+      - name: Test self-exec boundary
+        run: |
+          python3 -m unittest scripts/tests/test_test_self_exec.py
+          python3 scripts/test-self-exec.py
+      - run: python3 scripts/harness-boundary.py --lane rust
+      - run: bun test
+
+  rust:
+    # Preserve the required check name even though compilation and execution
+    # now have independent budgets. A skipped or cancelled matrix is not green.
+    name: rust
+    if: ${{ always() }}
+    needs: [rust-build, rust-test, rust-checks]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Require the archive, every partition and the remaining checks
+        env:
+          BUILD_RESULT: ${{ needs.rust-build.result }}
+          TEST_RESULT: ${{ needs.rust-test.result }}
+          CHECKS_RESULT: ${{ needs.rust-checks.result }}
+        run: |
+          if [[ "$BUILD_RESULT" == success && "$TEST_RESULT" == success && "$CHECKS_RESULT" == success ]]; then
+            echo "rust: archive, every partition, doctests and native checks passed"
+          else
+            echo "::error::rust: build=$BUILD_RESULT tests=$TEST_RESULT checks=$CHECKS_RESULT" >&2
+            exit 1
+          fi
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      # The same run-scoped API read includes reports from shards that were
+      # already green and therefore did not run again.
+      - name: Download public test selection
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: public-selection
+          path: ${{ runner.temp }}/test-accounting
+          github-token: ${{ github.token }}
+          run-id: ${{ github.run_id }}
+      - name: Download every partition completion report
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: public-partition-*
+          path: ${{ runner.temp }}/test-accounting
+          github-token: ${{ github.token }}
+          run-id: ${{ github.run_id }}
+      - name: Verify the completed public test set
+        run: |
+          set -o pipefail
+          python3 scripts/ci/public-tests.py verify "$RUNNER_TEMP/test-accounting/public-selection.json" "$RUNNER_TEMP/test-accounting" --partitions 8 | tee -a "$GITHUB_STEP_SUMMARY"

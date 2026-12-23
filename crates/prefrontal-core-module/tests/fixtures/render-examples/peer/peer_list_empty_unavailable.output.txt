@@ -1,0 +1,2 @@
+No peers registered.
+workspace roster unavailable: workspace_membership_unavailable: TargetUnavailable

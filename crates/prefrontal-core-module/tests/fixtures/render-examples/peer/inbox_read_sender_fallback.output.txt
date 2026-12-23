@@ -1,0 +1,6 @@
+pmid=pm_read from=External · external session_id=ses_external urgency=high sent=2m ago state=read
+
+full body
+with second line
+
+Reply with peer_send(reply_to_pmid="pm_read", message="…").

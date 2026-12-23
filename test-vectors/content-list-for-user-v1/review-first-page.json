@@ -1,0 +1,66 @@
+{
+  "caller": "operator",
+  "request": {
+    "method": "review.list_for_user",
+    "params": {
+      "limit": 2
+    }
+  },
+  "reply": {
+    "result": {
+      "reviews": [
+        {
+          "agentId": "agent_aaaaaaaa",
+          "agentName": "Ada",
+          "projectId": "project-a",
+          "projectRoot": "/projects/a",
+          "id": "rev_03",
+          "subject": {
+            "kind": "diff",
+            "repository": "/projects/a",
+            "base": "1234567890",
+            "head": "abcdef1234"
+          },
+          "askId": null,
+          "createdAtMs": 200,
+          "updatedAtMs": 200,
+          "rounds": 0,
+          "notes": 0,
+          "openNotes": 0,
+          "title": "a 1234567..abcdef1",
+          "agentReplies": 0,
+          "lastAgentReplyAtMs": null,
+          "projectRoots": [
+            "/projects/a",
+            "/projects/a-extra"
+          ]
+        },
+        {
+          "agentId": "agent_bbbbbbbb",
+          "agentName": "Bea",
+          "projectId": "project-b",
+          "projectRoot": "/projects/b",
+          "id": "rev_02",
+          "subject": {
+            "kind": "file",
+            "computer": "local",
+            "path": "/documents/review-2.md"
+          },
+          "askId": null,
+          "createdAtMs": 200,
+          "updatedAtMs": 200,
+          "rounds": 0,
+          "notes": 0,
+          "openNotes": 0,
+          "title": "review-2.md",
+          "agentReplies": 0,
+          "lastAgentReplyAtMs": null,
+          "projectRoots": [
+            "/projects/b"
+          ]
+        }
+      ],
+      "nextCursor": "eyJ2ZXJzaW9uIjoxLCJtZXRob2QiOiJyZXZpZXcubGlzdF9mb3JfdXNlciIsImZpbHRlciI6eyJ3b3Jrc3BhY2VJZCI6bnVsbCwicHJvamVjdElkIjpudWxsLCJhZ2VudElkIjpudWxsfSwiYmVmb3JlIjp7ImNyZWF0ZWRfYXQiOjIwMCwiaWQiOiJyZXZfMDIifX0"
+    }
+  }
+}

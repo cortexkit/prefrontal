@@ -1,0 +1,11 @@
+{
+  "operation": "create",
+  "now_ms": 1800000000000,
+  "request": {
+    "requestID": "ask_block",
+    "question": "Ship the irreversible change?",
+    "silencePolicy": {
+      "mode": "block"
+    }
+  }
+}

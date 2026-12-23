@@ -1,0 +1,12 @@
+{
+  "method": "agent.register_session",
+  "params": {
+    "agent_id": "agent-example",
+    "harness": "broca",
+    "project_root": "/projects/example",
+    "ref": "1c1dd5f81900e40c01a83b35d081ca45",
+    "ref_kind": "broca-session",
+    "runner": "broca",
+    "session_id": "ses_00000000000000000000000000000042"
+  }
+}

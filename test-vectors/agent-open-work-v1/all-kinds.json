@@ -1,0 +1,61 @@
+{
+  "reply": {
+    "result": {
+      "open_work": [
+        {
+          "id": "refresh",
+          "kind": "module_work",
+          "state": "open",
+          "title": "Refresh the index"
+        },
+        {
+          "id": "ct_campaign",
+          "kind": "campaign",
+          "state": "classify",
+          "title": "Plan the rollout"
+        },
+        {
+          "id": "ct_review",
+          "kind": "consult",
+          "state": "classify",
+          "title": "Review the change"
+        },
+        {
+          "id": "sk_research",
+          "kind": "sidekick",
+          "state": "running",
+          "title": "Find the format examples"
+        },
+        {
+          "id": "wi_delivered",
+          "kind": "delivery_review",
+          "state": "delivered_unsettled",
+          "title": "Write the regression test"
+        },
+        {
+          "id": "ask_worker",
+          "kind": "worker_question",
+          "state": "open",
+          "title": "Which format should I use?"
+        },
+        {
+          "id": "bg_running",
+          "kind": "worker",
+          "state": "running",
+          "title": "Update the parser"
+        }
+      ],
+      "total": 7
+    }
+  },
+  "request": {
+    "method": "agent.open_work",
+    "params": {
+      "agentId": "agent_aaaaaaaa"
+    }
+  },
+  "route": {
+    "harness": "ckdesk",
+    "principal": "direct"
+  }
+}

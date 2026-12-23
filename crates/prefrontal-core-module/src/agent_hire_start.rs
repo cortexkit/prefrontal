@@ -1,0 +1,722 @@
+use std::collections::HashMap;
+use std::future::Future;
+use std::path::Path;
+
+use prefrontal_base::agent_hire::{
+    failed, try_lock_hire_request, HireCheckFailure, HireChecks, HireHarness,
+};
+use prefrontal_core_store::agent_registry::ResidenceState;
+use prefrontal_core_store::hire_request::{
+    DeferredCatalogHire, HireLaunch, HirePlacement, HireReply, HireRequest, HireStep,
+    ROOTLESS_WORKSPACE_UNAVAILABLE,
+};
+use prefrontal_core_store::inbox::{CoreNotice, CoreNoticeOutcome, InboxTarget};
+use prefrontal_core_store::runner_head::RunnerHeadBinding;
+use serde_json::{json, Value};
+use subc_protocol::ErrorBody;
+
+use crate::clock::now_ms;
+use crate::inbox::runner_head::{verdict, Verdict};
+use crate::manager_runtime::ManagerRuntime;
+use crate::runner_head_runtime::RunnerHeadStartBackend;
+
+pub(crate) const SUPERVISOR_NOTICE_FAMILY: &str = "hire_supervisor";
+
+mod default_pack;
+mod workspace;
+
+#[cfg(feature = "test-support")]
+pub mod sample_runner;
+
+pub struct CatalogHireRetryDeadline {
+    pub at: i64,
+    failures: u32,
+}
+
+impl CatalogHireRetryDeadline {
+    pub fn due(at: i64) -> Self {
+        Self { at, failures: 0 }
+    }
+
+    pub fn after_first_failure(now: i64) -> Self {
+        Self::due(now).after_failure(now)
+    }
+
+    pub fn after_failure(&self, now: i64) -> Self {
+        const MAX_DELAY_MS: i64 = 10 * 60 * 1_000;
+        let delay = (1_000_i64 << self.failures).min(MAX_DELAY_MS);
+        Self {
+            at: now.saturating_add(delay),
+            failures: (self.failures + 1).min(10),
+        }
+    }
+}
+
+impl ManagerRuntime {
+    /// Finish an admitted hire while its caller holds the request-key lock.
+    /// A proposer is supplied only by the runner for an approved proposal.
+    pub async fn finish_hire(
+        &self,
+        request: HireRequest,
+        checks: &dyn HireChecks,
+        proposer: Option<&str>,
+    ) -> HireReply {
+        self.finish_hire_using(
+            request,
+            checks,
+            proposer,
+            self,
+            |binding, note| async move { self.runner_head_send_for_hire(&binding, note).await },
+        )
+        .await
+    }
+
+    pub(crate) async fn finish_hire_using<F, Fut>(
+        &self,
+        mut request: HireRequest,
+        checks: &dyn HireChecks,
+        proposer: Option<&str>,
+        backend: &dyn RunnerHeadStartBackend,
+        send: F,
+    ) -> HireReply
+    where
+        F: FnOnce(RunnerHeadBinding, Value) -> Fut,
+        Fut: Future<Output = Result<Value, ErrorBody>>,
+    {
+        if let Some(reply) = request.terminal_reply() {
+            return reply.clone();
+        }
+        let Some(agent) = request.agent_id.clone() else {
+            return HireReply::refused("store_error");
+        };
+        let Some(launch) = request.launch.clone() else {
+            return HireReply::refused("store_error");
+        };
+        if request.last_completed_step == Some(HireStep::C)
+            && request
+                .params
+                .pointer("/persona/package")
+                .and_then(Value::as_str)
+                .is_some_and(|package| !package.starts_with("local:"))
+        {
+            let unready = self
+                .check_configured_head_ready(&agent)
+                .is_err_and(|error| {
+                    matches!(
+                        error.code.as_str(),
+                        "hire_in_progress" | "persona_not_ready"
+                    )
+                });
+            let pending = if unready {
+                self.store
+                    .agent_configuration(&agent)
+                    .ok()
+                    .flatten()
+                    .filter(|row| !row.autonomy_only)
+                    .map(|row| row.persona_id)
+                    .filter(|id| id.starts_with('@'))
+            } else {
+                None
+            };
+            // Freeze the deferred notice choice before sending it. After a restart,
+            // material may already be ready, but the inbox must see the same notice.
+            match self.store.prepare_deferred_catalog_hire_start(
+                &request.request_key,
+                &agent,
+                pending.as_deref(),
+                proposer,
+            ) {
+                Ok(true) => {
+                    if let Err(code) =
+                        self.notice_hire_supervisor_with_state(&request, &agent, proposer, true)
+                    {
+                        return failed(&self.store, &request, HireStep::D, code, Some(agent));
+                    }
+                    let result = self
+                        .store
+                        .defer_catalog_hire_start(&request.request_key, &agent, now_ms())
+                        .unwrap_or_else(|_| HireReply::refused("store_error"));
+                    checks.request_hire_install_read();
+                    return result;
+                }
+                Ok(false) => (),
+                Err(_) => return HireReply::refused("store_error"),
+            }
+        }
+        let mut send = Some(send);
+        loop {
+            let (step, fallback) = match request.last_completed_step {
+                Some(HireStep::C) => (HireStep::D, "start_failed"),
+                Some(HireStep::D) => (HireStep::E, "note_failed"),
+                Some(HireStep::E) => (HireStep::F, "notice_failed"),
+                Some(HireStep::F) => {
+                    match self
+                        .store
+                        .abandon_retired_hire_request(&request.request_key, now_ms())
+                    {
+                        Ok(Some(reply)) => return reply,
+                        Ok(None) => (),
+                        Err(error) => {
+                            tracing::warn!(%error, "could not confirm the hire is still live");
+                            return HireReply::refused("store_error");
+                        }
+                    }
+                    self.seed_hire_default_pack(&request).await;
+                    let reply = HireReply::Started { agent_id: agent };
+                    return match self.store.record_hire_reply(
+                        &request.request_key,
+                        &reply,
+                        now_ms(),
+                    ) {
+                        Ok(()) => reply,
+                        Err(error) => {
+                            tracing::warn!(%error, "could not record the hire's started reply");
+                            HireReply::refused("store_error")
+                        }
+                    };
+                }
+                _ => return HireReply::refused("store_error"),
+            };
+            let fail = |code| failed(&self.store, &request, step, code, Some(agent.clone()));
+            match self
+                .store
+                .abandon_retired_hire_request(&request.request_key, now_ms())
+            {
+                Ok(Some(reply)) => return reply,
+                Ok(None) => (),
+                Err(error) => {
+                    tracing::warn!(%error, "could not check whether the hire's agent retired");
+                    return fail(fallback);
+                }
+            }
+            let effect = match step {
+                HireStep::D => {
+                    self.start_hire(&request, &agent, &launch, checks, backend)
+                        .await
+                }
+                HireStep::E => {
+                    self.send_hire_note(
+                        &request,
+                        &agent,
+                        &launch,
+                        checks,
+                        proposer,
+                        send.take().expect("only step E sends the hire note"),
+                    )
+                    .await
+                }
+                HireStep::F => self.notice_hire_supervisor(&request, &agent, proposer),
+                _ => unreachable!("only steps D through F have effects here"),
+            };
+            if let Err(code) = effect {
+                return fail(code);
+            }
+            match self
+                .store
+                .checkpoint_hire_step(&request.request_key, step, &agent, now_ms())
+            {
+                Ok(checkpoint) => request = checkpoint,
+                Err(error) => {
+                    tracing::warn!(%error, ?step, "could not checkpoint the hire step");
+                    return fail(fallback);
+                }
+            }
+        }
+    }
+
+    /// Returns the next deferred hire retry deadline, if any.
+    pub async fn resume_deferred_catalog_hires(
+        &self,
+        checks: &dyn HireChecks,
+        retries: &mut HashMap<String, CatalogHireRetryDeadline>,
+    ) -> Option<i64> {
+        self.resume_deferred_catalog_hires_using(
+            checks,
+            self,
+            |binding, note| async move { self.runner_head_send_for_hire(&binding, note).await },
+            retries,
+            now_ms,
+        )
+        .await
+    }
+
+    async fn resume_deferred_catalog_hires_using<F, Fut>(
+        &self,
+        checks: &dyn HireChecks,
+        backend: &dyn RunnerHeadStartBackend,
+        send: F,
+        retries: &mut HashMap<String, CatalogHireRetryDeadline>,
+        now: impl Fn() -> i64,
+    ) -> Option<i64>
+    where
+        F: Fn(RunnerHeadBinding, Value) -> Fut,
+        Fut: Future<Output = Result<Value, ErrorBody>>,
+    {
+        let Ok(requests) = self.store.deferred_catalog_hire_starts() else {
+            return Some(CatalogHireRetryDeadline::after_first_failure(now()).at);
+        };
+        retries.retain(|key, _| requests.iter().any(|hire| &hire.request.request_key == key));
+        for DeferredCatalogHire {
+            request,
+            package,
+            proposer,
+            failed_attempts,
+        } in requests
+        {
+            let key = &request.request_key;
+            let deadline = retries.entry(key.clone()).or_insert_with(|| {
+                if failed_attempts > 0 {
+                    // A previous process already tried this hire.
+                    CatalogHireRetryDeadline::after_first_failure(now())
+                } else {
+                    CatalogHireRetryDeadline::due(now())
+                }
+            });
+            if deadline.at > now() {
+                continue;
+            }
+            if self
+                .try_deferred_catalog_hire(
+                    &request,
+                    &package,
+                    proposer.as_deref(),
+                    checks,
+                    backend,
+                    &send,
+                )
+                .await
+            {
+                *deadline = deadline.after_failure(now());
+            } else {
+                retries.remove(key);
+            }
+        }
+        retries.values().map(|deadline| deadline.at).min()
+    }
+
+    /// Returns whether this hire needs a timed retry.
+    async fn try_deferred_catalog_hire<F, Fut>(
+        &self,
+        request: &HireRequest,
+        package: &str,
+        proposer: Option<&str>,
+        checks: &dyn HireChecks,
+        backend: &dyn RunnerHeadStartBackend,
+        send: F,
+    ) -> bool
+    where
+        F: FnOnce(RunnerHeadBinding, Value) -> Fut,
+        Fut: Future<Output = Result<Value, ErrorBody>>,
+    {
+        let key = &request.request_key;
+        let Some(_lock) = try_lock_hire_request(key) else {
+            return true;
+        };
+        let (Some(agent), Some(launch)) = (&request.agent_id, &request.launch) else {
+            return false;
+        };
+        let Ok(configuration) = self.store.agent_configuration(agent) else {
+            return true;
+        };
+        if configuration.is_none_or(|row| row.persona_id != package)
+            || self
+                .store
+                .get_agent_row(agent)
+                .is_ok_and(|row| row.is_none_or(|row| row.terminal.is_some()))
+        {
+            return self.store.finish_deferred_catalog_hire(key, true).is_err();
+        }
+        let result = match self.check_configured_head_ready(agent) {
+            // Catalog changes wake deferred hires when the fence clears or the persona is published.
+            Err(error) => {
+                return !matches!(
+                    error.code.as_str(),
+                    "hire_in_progress" | "persona_not_ready"
+                )
+            }
+            Ok(()) => match self
+                .start_hire(request, agent, launch, checks, backend)
+                .await
+            {
+                Err(code) => Err((HireStep::D, code)),
+                Ok(()) => self
+                    .send_hire_note(request, agent, launch, checks, proposer, send)
+                    .await
+                    .map_err(|code| (HireStep::E, code)),
+            },
+        };
+        let Err((step, code)) = result else {
+            self.seed_hire_default_pack(request).await;
+            return self.store.finish_deferred_catalog_hire(key, false).is_err();
+        };
+        let terminal = !HireReply::failed(step, code, None).is_retryable();
+        match self.store.record_deferred_catalog_hire_failure(
+            key,
+            agent,
+            step,
+            code,
+            terminal,
+            now_ms(),
+        ) {
+            Ok(proposer) => {
+                if let Some(proposer) = proposer {
+                    self.kick_hire_outcome(&proposer);
+                }
+                !terminal
+            }
+            Err(error) => {
+                tracing::warn!(%error, %agent, "could not record deferred hire failure");
+                true
+            }
+        }
+    }
+
+    async fn start_hire(
+        &self,
+        request: &HireRequest,
+        agent: &str,
+        launch: &HireLaunch,
+        checks: &dyn HireChecks,
+        backend: &dyn RunnerHeadStartBackend,
+    ) -> Result<(), &'static str> {
+        let launch = self.effective_hire_launch(request, agent, launch, "start_failed")?;
+        let launch = launch.as_ref();
+        let done = self.hire_binding_done(agent, launch)?;
+        if let Some(binding) = done {
+            if binding.adopted_at_ms.is_none() {
+                backend.register(&binding).await;
+            }
+            return Ok(());
+        }
+
+        let harness = HireHarness::parse(&launch.harness).ok_or("harness_not_supported")?;
+        if harness.runner_module() != launch.runner_module {
+            return Err("harness_not_supported");
+        }
+        let model = serde_json::from_value(launch.model.clone()).map_err(|_| "start_failed")?;
+        if !checks
+            .model_offered(harness, &model)
+            .await
+            .map_err(|error| {
+                tracing::warn!(%error, "could not recheck the hire's model offer");
+                "start_failed"
+            })?
+        {
+            return Err("model_not_offered");
+        }
+        self.recheck_hire_folder(request, launch, "start_failed", checks)
+            .await?;
+        let result = self
+            .runner_head_start_inner(
+                json!({
+                    "agent_id": agent,
+                    "runner_module": launch.runner_module,
+                    "project_root": launch.bound_folder,
+                    "harness": launch.harness,
+                    "model": launch.model,
+                }),
+                backend,
+                Some(&request.request_key),
+            )
+            .await;
+        match result {
+            Ok(_) => Ok(()),
+            Err(error) if error.code == "runner_head_already_bound" => {
+                let binding = self
+                    .hire_binding_done(agent, launch)?
+                    .ok_or("start_failed")?;
+                if binding.adopted_at_ms.is_none() {
+                    backend.register(&binding).await;
+                }
+                Ok(())
+            }
+            Err(error) => {
+                tracing::warn!(code = %error.code, "could not start the hired agent's chat");
+                Err(match error.code.as_str() {
+                    "runner_head_host_start_unadvertised" | "runner_head_adopt_unadvertised" => {
+                        "runner_unsupported"
+                    }
+                    "runner_head_unsupported_harness" => "harness_not_supported",
+                    "persona_not_ready" => "persona_not_ready",
+                    "runner_head_residence_busy" | "runner_busy" | "busy" => "runner_busy",
+                    "runner_head_not_sent" | "module_unavailable" | "transport_failure" => {
+                        "runner_unavailable"
+                    }
+                    "placement_root_changed" => "placement_root_changed",
+                    ROOTLESS_WORKSPACE_UNAVAILABLE => ROOTLESS_WORKSPACE_UNAVAILABLE,
+                    "root_not_approved" => "folder_not_approved",
+                    "invalid_params" if !Path::new(&launch.bound_folder).is_dir() => {
+                        "folder_missing"
+                    }
+                    "workspace_root_unset" => "workspace_root_unset",
+                    "workspace_root_not_approved" => "workspace_root_not_approved",
+                    "workspace_root_not_on_this_computer" => "workspace_root_not_on_this_computer",
+                    _ => "start_failed",
+                })
+            }
+        }
+    }
+
+    fn hire_binding_done(
+        &self,
+        agent: &str,
+        launch: &HireLaunch,
+    ) -> Result<Option<RunnerHeadBinding>, &'static str> {
+        fn store_error(error: impl std::fmt::Display) -> &'static str {
+            tracing::warn!(%error, "could not inspect the hire's chat binding");
+            "start_failed"
+        }
+        let Some(binding) = self
+            .store
+            .runner_head_binding(agent)
+            .map_err(store_error)?
+            .filter(|binding| launch_matches_binding(launch, binding))
+        else {
+            return Ok(None);
+        };
+        let residence_matches = self
+            .store
+            .get_agent_row(agent)
+            .map_err(store_error)?
+            .filter(|agent| agent.terminal.is_none())
+            .and_then(|agent| agent.residence)
+            .is_some_and(|residence| {
+                residence.state == ResidenceState::Live
+                    && residence.harness.as_str() == binding.harness
+                    && serde_json::from_str::<Value>(&residence.address_json)
+                        .ok()
+                        .is_some_and(|address| {
+                            address["session"].as_str() == Some(&binding.native_session)
+                        })
+            });
+        if residence_matches
+            && (binding.adopted_at_ms.is_some()
+                || self
+                    .store
+                    .typed_runner_head_first_send(&binding)
+                    .map_err(store_error)?
+                    .is_some_and(|first| first.is_awaiting(&binding)))
+        {
+            return Ok(Some(binding));
+        }
+        Ok(None)
+    }
+
+    async fn recheck_hire_folder(
+        &self,
+        request: &HireRequest,
+        launch: &HireLaunch,
+        fallback: &'static str,
+        checks: &dyn HireChecks,
+    ) -> Result<(), &'static str> {
+        let bound = &launch.bound_folder;
+        match &request.placement {
+            HirePlacement::Head(project) if workspace::froze_rootless(request) => {
+                if !self.store.project_is_rootless(project).map_err(|error| {
+                    tracing::warn!(%error, "could not read the hire's current placement");
+                    fallback
+                })? {
+                    return Err("placement_root_changed");
+                }
+                Path::new(bound)
+                    .is_dir()
+                    .then_some(())
+                    .ok_or("folder_missing")
+            }
+            HirePlacement::WorkspaceHead(workspace) => self
+                .approved_workspace_start_root(workspace, Some(bound))
+                .await
+                .map(|_| ())
+                .map_err(|error| match error.code.as_str() {
+                    "placement_root_changed" => "placement_root_changed",
+                    "workspace_root_unset" => "workspace_root_unset",
+                    "workspace_root_not_approved" => "workspace_root_not_approved",
+                    "workspace_root_not_on_this_computer" => "workspace_root_not_on_this_computer",
+                    _ => fallback,
+                }),
+            HirePlacement::Head(project) | HirePlacement::Hiree(project) => {
+                let placement = self.store.agent_placement_snapshot().map_err(|error| {
+                    tracing::warn!(%error, "could not read the hire's current placement");
+                    fallback
+                })?;
+                if !placement.is_some_and(|snapshot| {
+                    snapshot.projects.iter().any(|entry| {
+                        &entry.project_id == project
+                            && prefrontal_base::agent_hire::folder::matching_project_root(
+                                entry, bound,
+                            )
+                            .is_some()
+                    })
+                }) {
+                    return Err("placement_root_changed");
+                }
+                let path = Path::new(bound);
+                if !path.is_absolute() || !path.is_dir() {
+                    return Err("folder_missing");
+                }
+                checks
+                    .require_project_folder_approval(project, bound)
+                    .await
+                    .map_err(|error| match error {
+                        HireCheckFailure::Refused(code) => code,
+                        HireCheckFailure::Unavailable => fallback,
+                    })
+            }
+        }
+    }
+
+    async fn send_hire_note<F, Fut>(
+        &self,
+        request: &HireRequest,
+        agent: &str,
+        launch: &HireLaunch,
+        checks: &dyn HireChecks,
+        proposer: Option<&str>,
+        send: F,
+    ) -> Result<(), &'static str>
+    where
+        F: FnOnce(RunnerHeadBinding, Value) -> Fut,
+        Fut: Future<Output = Result<Value, ErrorBody>>,
+    {
+        let send_id = format!("hire-note:{}", request.request_key);
+        let launch = self.effective_hire_launch(request, agent, launch, "note_failed")?;
+        let launch = launch.as_ref();
+        let binding = self
+            .store
+            .runner_head_binding(agent)
+            .map_err(|error| {
+                tracing::warn!(%error, "could not read the binding for the hire note");
+                "note_failed"
+            })?
+            .filter(|binding| launch_matches_binding(launch, binding))
+            .ok_or("note_failed")?;
+        let recorded = self
+            .store
+            .typed_runner_head_first_send(&binding)
+            .map_err(|error| {
+                tracing::warn!(%error, "could not read the recorded hire note");
+                "note_failed"
+            })?
+            .is_some_and(|first| first.send_id.as_deref() == Some(send_id.as_str()));
+        if !recorded && binding.adopted_at_ms.is_none() {
+            // A Broca start only reserves its chat. The note can still create
+            // the session, so recheck the folder before recording that send.
+            self.recheck_hire_folder(request, launch, "note_failed", checks)
+                .await?;
+        }
+        let mut prompt = match proposer {
+            Some(proposer) => {
+                format!("The operator approved your hire, proposed by Fonso {proposer}.")
+            }
+            None => "Your operator hired you as a Fonso.".to_owned(),
+        };
+        if let Some(supervisor) = &request.supervisor_agent_id {
+            prompt.push_str(&format!(" You report to Fonso {supervisor}."));
+        }
+        let reply = send(
+            binding,
+            json!({"send_id": send_id, "prompt": prompt, "model": launch.model}),
+        )
+        .await;
+        match verdict(&reply) {
+            Verdict::Landed => Ok(()),
+            Verdict::Refused(error) | Verdict::Unknown(error) => {
+                tracing::warn!(%error, "could not confirm admission of the hire note");
+                Err("note_failed")
+            }
+        }
+    }
+
+    pub(crate) fn notice_hire_supervisor(
+        &self,
+        request: &HireRequest,
+        agent: &str,
+        proposer: Option<&str>,
+    ) -> Result<(), &'static str> {
+        self.notice_hire_supervisor_with_state(request, agent, proposer, false)
+    }
+
+    fn notice_hire_supervisor_with_state(
+        &self,
+        request: &HireRequest,
+        agent: &str,
+        proposer: Option<&str>,
+        waiting: bool,
+    ) -> Result<(), &'static str> {
+        if !matches!(request.placement, HirePlacement::Hiree(_)) {
+            return Ok(());
+        }
+        let supervisor = request
+            .supervisor_agent_id
+            .as_deref()
+            .ok_or("notice_failed")?;
+        let edited_proposer = if request.params["proposal"].is_string() {
+            self.store
+                .edited_hire_proposer(&request.request_key)
+                .map_err(|error| {
+                    tracing::warn!(%error, "could not read the edited hire's proposer");
+                    "notice_failed"
+                })?
+        } else {
+            None
+        };
+        if Some(supervisor) == proposer.or(edited_proposer.as_deref()) {
+            // A supervising proposer receives the approval's outcome notice instead.
+            return Ok(());
+        }
+        let name = request.params["name"].as_str().ok_or("notice_failed")?;
+        let dropped = self
+            .store
+            .dropped_hire_configuration(&request.request_key)
+            .map_err(|_| "notice_failed")?
+            .unwrap_or_default();
+        let notice = CoreNotice {
+            family: SUPERVISOR_NOTICE_FAMILY,
+            idempotency_key: format!("hire-notice:{}", request.request_key),
+            text: if self
+                .store
+                .catalog_hire_selection_lost(&request.request_key)
+                .map_err(|_| "notice_failed")?
+            {
+                format!("{name} ({agent}) has started on the default persona, because the persona you chose was not available. It reports to you.")
+            } else if waiting {
+                format!("{name} ({agent}) is hired and waits for its persona to arrive from the catalog. It starts then and reports to you.")
+            } else if !dropped.is_empty() {
+                format!(
+                    "{name} ({agent}) has started and reports to you. These configuration changes were not available and were left out: {}.",
+                    dropped.join(", ")
+                )
+            } else {
+                format!("{name} ({agent}) has started and reports to you.")
+            },
+            read_more: "agent.details".into(),
+            source: json!({"agent_id": agent}),
+            template: None,
+            slots: Default::default(),
+            replace_key: None,
+            attention: cortexkit_role_agent_inbox::post::Attention::Wake,
+        };
+        // The inbox checks the notice's idempotency key before inserting it.
+        match self.store.inbox_insert_core_notice(
+            &InboxTarget::Head(supervisor.into()),
+            &notice,
+            now_ms(),
+        ) {
+            Ok(CoreNoticeOutcome::Inserted { .. }) => {
+                self.inbox.kick_runner_head_inbox(supervisor);
+                Ok(())
+            }
+            other => {
+                tracing::warn!(?other, "could not insert the hire's supervisor notice");
+                Err("notice_failed")
+            }
+        }
+    }
+}
+
+fn launch_matches_binding(launch: &HireLaunch, binding: &RunnerHeadBinding) -> bool {
+    launch.runner_module == binding.runner_module
+        && launch.harness == binding.harness
+        && launch.bound_folder == binding.project_root
+        && launch.model == binding.model
+}

@@ -1,0 +1,32 @@
+Finish with exactly one submit_result call whose input is one JSON object with schema spec-member-reply-v1; if no submit_result tool is offered, reply with exactly that JSON object and nothing else:
+
+```json
+{
+  "schema": "spec-member-reply-v1",
+  "findings": [
+    {
+      "id": null,
+      "category": "<one category below>",
+      "section": "<canonical section id>",
+      "blocking": <bool>,
+      "detail": "<testable detail>",
+      "question": null,
+      "where": null
+    }
+  ],
+  "proposed_sections": [],
+  "summary": "<one paragraph>"
+}
+```
+
+Every finding carries all seven keys shown, even when the value is null; the submit tool refuses a finding that leaves one out. id is your own short label for the finding (for example F1), or null.
+A needs_evidence finding sets question (the repository fact to check) and where (paths or symbols to read first). It is never blocking. Every other finding sets question and where to null.
+Out of scope: verdicts, verdict_status, patches, unified diffs, and prose outside the JSON. proposed_sections is a list of {"section": <section name>, "body": <complete replacement Markdown body>} entries, not patches; [] when you propose none.
+substance_theater: persona, NFR, or vision theater: an assertion with no testable content.
+doneness: adjectives stand in for the testable consequences that define done.
+scope_honesty: missing omissions, constraints, or assumptions leave scope implicit.
+coherence: sections contradict each other or the draft's stated intent.
+downstream_usability: vocabulary drifts or IDs and references are discontinuous for downstream users.
+needs_evidence: judging the spec needs a repository fact the evidence package does not contain; put the fact to check in question and the paths or symbols to read in where, instead of filing a blocking finding about an unchecked fact; never blocking.
+
+Review one point at a time. When you have checked a finding against the draft and the code, call record_finding for it and end that response; start the next point in a new response. Don't hold checked findings back to file them together: a call is saved only when the response that holds it finishes, so a long response cut off at the output limit loses every finding still in it. To change a finding, record its id again; to drop it, record its id with withdrawn: true and a reason. Recorded findings join your review without being repeated, so submit_result needs only what you haven't recorded and any finding you want to restate; a finding there replaces a recorded one with the same id. Make your last record_finding call in an earlier response than submit_result: submit_result ends your turn, so a recording sent beside it may not be saved.

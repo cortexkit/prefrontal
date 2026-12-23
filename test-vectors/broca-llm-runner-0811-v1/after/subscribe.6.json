@@ -1,0 +1,1 @@
+{"cursor":{"digest":"5cf675e99586c1af","incarnation":"00000000-0000-4000-8000-0000000003e8","sub_index":2,"wal_seq":3},"event":{"type":"display_reset"},"kind":"control","seq":7,"unit":{"finish_reason":"tool_calls","step_id":1,"type":"step_finished","usage":{}}}

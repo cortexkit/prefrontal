@@ -1,0 +1,64 @@
+{
+  "consumers": [
+    "desktop"
+  ],
+  "replies": [
+    {
+      "agent_id": "agent_00000011",
+      "applied_generation": 1,
+      "applies": "rebuild",
+      "apply_mode": "free_points",
+      "generation": 2,
+      "model_after": {
+        "model": "claude-sonnet-4-6",
+        "provider": "anthropic",
+        "service_tier": "standard"
+      },
+      "model_before": {
+        "model": "claude-sonnet-4-6",
+        "provider": "anthropic",
+        "service_tier": "standard"
+      },
+      "next_view_at_ms": 21600003,
+      "next_view_supported": false,
+      "notice_templates_changed": false,
+      "other_plan_details_changed": false,
+      "pending": true,
+      "pending_generation": 2,
+      "since_ms": 3,
+      "system_text": [],
+      "tool_modules": {},
+      "tools_added": [],
+      "tools_changed": [
+        {
+          "after_schema": {
+            "properties": {
+              "limit": {
+                "maximum": 10,
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          },
+          "before_schema": {
+            "properties": {
+              "limit": {
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          },
+          "module": "example-tools",
+          "name": "example"
+        }
+      ],
+      "tools_removed": []
+    }
+  ],
+  "request": {
+    "method": "runner_head.pending_changes",
+    "params": {
+      "agent_id": "agent_00000011"
+    }
+  }
+}

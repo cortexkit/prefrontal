@@ -1,0 +1,8 @@
+[
+  {
+    "path": "test-vectors/entorhinal-reader-checks/catalog-hire-v1-role-shape-pretag/refusals.json",
+    "category": "execution-id",
+    "sha256": "7729136bcfd425b4b01c47b27d0b082b7756556d1859a8305f33fc2ad7a41cd7",
+    "reason": "Pinned Entorhinal catalog-hire-v1 role-shape refusal fixture. The execution IDs belong to synthetic refusal cases, not live runs."
+  }
+]

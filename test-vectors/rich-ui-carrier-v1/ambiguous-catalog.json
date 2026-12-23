@@ -1,0 +1,131 @@
+{
+  "capability": "rich-ui-carrier/v1",
+  "catalog_list": {
+    "modules": [
+      {
+        "capabilities": {
+          "provides": [
+            "rich-ui-carrier/v1"
+          ]
+        },
+        "module_id": "viewer-b",
+        "nonce_verified": true
+      },
+      {
+        "capabilities": {
+          "provides": [
+            "rich-ui-carrier/v1"
+          ]
+        },
+        "module_id": "occipital",
+        "nonce_verified": true
+      }
+    ]
+  },
+  "log": [
+    "rich-UI carrier: modules occipital, viewer-b each declare rich-ui-carrier/v1 with a verified nonce; no scope lists a rich-UI carrier until exactly one does"
+  ],
+  "scopes": [
+    {
+      "carriers": [
+        {
+          "principal": {
+            "kind": "reserved",
+            "module_id": "broca"
+          }
+        },
+        {
+          "principal": {
+            "kind": "reserved",
+            "module_id": "aft"
+          },
+          "targets": [
+            "plexus",
+            "prefrontal",
+            "cingulate",
+            "claustrum",
+            "broca"
+          ]
+        },
+        {
+          "principal": {
+            "kind": "reserved",
+            "module_id": "plexus"
+          },
+          "targets": [
+            "prefrontal",
+            "cingulate",
+            "striatum"
+          ]
+        },
+        {
+          "principal": {
+            "kind": "reserved",
+            "module_id": "cerebellum"
+          },
+          "targets": [
+            "cingulate"
+          ]
+        },
+        {
+          "principal": {
+            "kind": "reserved",
+            "module_id": "colliculus"
+          },
+          "targets": [
+            "striatum",
+            "prefrontal",
+            "cingulate"
+          ]
+        },
+        {
+          "principal": {
+            "kind": "reserved",
+            "module_id": "entorhinal"
+          },
+          "targets": [
+            "cingulate"
+          ]
+        },
+        {
+          "principal": {
+            "kind": "reserved",
+            "module_id": "thalamus-harness"
+          },
+          "targets": [
+            "magic-context"
+          ]
+        },
+        {
+          "principal": {
+            "kind": "reserved",
+            "module_id": "basal"
+          },
+          "targets": [
+            "aft"
+          ]
+        }
+      ],
+      "hosting_runner": "broca",
+      "rich_ui_carrier": null,
+      "scope": "<scope 1>",
+      "session": {
+        "bound_session": "broca:ses_head",
+        "harness": "broca",
+        "kind": "head"
+      },
+      "tools": {
+        "head_catalog": [
+          {
+            "capabilities": [
+              "chart/v1",
+              "tool.view/v1"
+            ],
+            "module_id": "charts",
+            "name": "plot"
+          }
+        ]
+      }
+    }
+  ]
+}

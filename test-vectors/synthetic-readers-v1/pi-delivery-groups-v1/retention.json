@@ -1,0 +1,79 @@
+{
+  "expired": {
+    "run.result": {
+      "code": "expired",
+      "detail": {
+        "expired_at_ms": 1700000001000
+      },
+      "message": "Example expired."
+    },
+    "run.status": {
+      "code": "expired",
+      "detail": {
+        "expired_at_ms": 1700000001000
+      },
+      "message": "Example expired."
+    },
+    "session.head": {
+      "code": "expired",
+      "detail": {
+        "expired_at_ms": 1700000001000
+      },
+      "message": "Example expired."
+    },
+    "session.read": {
+      "code": "expired",
+      "detail": {
+        "expired_at_ms": 1700000001000
+      },
+      "message": "Example expired."
+    },
+    "session.retract": {
+      "code": "expired",
+      "detail": {
+        "expired_at_ms": 1700000001000
+      },
+      "message": "Example expired."
+    }
+  },
+  "head_retention_refusal": {
+    "code": "invalid_params",
+    "detail": {
+      "field": "retention"
+    },
+    "message": "Invalid duration."
+  },
+  "worker_send_reply": {
+    "baseline": {
+      "accepted_generation": 0,
+      "applied_generation": 0,
+      "composition_digest": "71123be82fc28590862052ad9ed242490ce6557f52853a897cba329835b6ff16",
+      "items": [
+        {
+          "item": "tools",
+          "item_digest": "cb58a3c48f087e4f007b89b06da183e001e0c576f84add120d577d4ce104ef40",
+          "provider": "aft"
+        }
+      ],
+      "rungs": {
+        "system_text": [
+          "on_prefix_rebuild",
+          "on_system_rebuild",
+          "on_history_rebuild",
+          "immediately"
+        ],
+        "tools": [
+          "on_prefix_rebuild",
+          "on_system_rebuild",
+          "on_history_rebuild",
+          "immediately"
+        ]
+      },
+      "tool_names": [
+        "read"
+      ]
+    },
+    "state": "pending",
+    "submission_id": "[\"prefrontal-core\",\"short-retention\"]"
+  }
+}

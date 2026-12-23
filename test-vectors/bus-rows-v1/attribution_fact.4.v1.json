@@ -1,0 +1,9 @@
+{
+  "body": "{\"alfonso\":null,\"effective_from_ms\":1790812800000,\"fact_id\":\"attr:0123456789abcdef0123456789abcdef:4\",\"parent\":null,\"project_id\":null,\"recorded_at_ms\":1790812800100,\"seq\":4,\"subject\":{\"harness\":\"broca\",\"kind\":\"session\",\"runner\":\"broca\",\"session\":\"alfonso:legacy-sample\"},\"supersedes\":null,\"workload\":\"oneshot\"}",
+  "headers": {
+    "Ck-Content-Digest": "031774819c2916deb546e8ffa66ef436e078ee1d36d4108cbe8d0e9b5a62fbb9",
+    "Ck-Kind": "attribution_fact.v1",
+    "Nats-Msg-Id": "attr:0123456789abcdef0123456789abcdef:4"
+  },
+  "subject": "ck.box_test.event.prefrontal.attribution_fact.v1"
+}

@@ -1,0 +1,126 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/persona-base",
+  "version": "1.3.0",
+  "kind": "persona",
+  "summary": "The shared Alfonso persona: identity, replies, working habits, and coordination with the user and other agents.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/prefrontal",
+  "requires": {
+    "capabilities": [],
+    "packages": {
+      "@cortexkit/flow-remind-at": "=6.0.0",
+      "@cortexkit/flow-board-tidy": "=5.0.0"
+    }
+  },
+  "files": [
+    {
+      "path": "PROMPT.md",
+      "sha256": "7e68217b49ad890d3a7ca0d6e3ec1927f00f0e02888343b9271fb14b6a4cd867",
+      "bytes": 19646
+    }
+  ],
+  "body": {
+    "prompt": "PROMPT.md",
+    "capabilities": [
+      {
+        "capability": "magic-context:archive.search/v1",
+        "need": "mandatory"
+      },
+      {
+        "capability": "magic-context:context.reduce/v1",
+        "need": "mandatory"
+      },
+      {
+        "capability": "magic-context:history.expand/v1",
+        "need": "mandatory"
+      },
+      {
+        "capability": "magic-context:memory.write/v1",
+        "need": "mandatory"
+      },
+      {
+        "capability": "magic-context:notes/v1",
+        "need": "mandatory"
+      },
+      {
+        "capability": "basal:codemode/v1",
+        "need": "recommended",
+        "delivery": "direct"
+      },
+      {
+        "capability": "basal:flow.manage/v1",
+        "need": "recommended",
+        "delivery": "direct"
+      },
+      {
+        "capability": "browser.use/v1",
+        "need": "recommended",
+        "delivery": "pinned"
+      },
+      {
+        "capability": "computer.use/v1",
+        "need": "recommended",
+        "delivery": "pinned"
+      },
+      {
+        "capability": "web.search/v1",
+        "need": "recommended",
+        "delivery": "direct"
+      },
+      {
+        "capability": "colliculus:media/v1",
+        "need": "recommended",
+        "delivery": "search"
+      }
+    ],
+    "flows": [
+      {
+        "flow": "@cortexkit/flow-board-tidy",
+        "need": "mandatory"
+      },
+      {
+        "flow": "@cortexkit/flow-remind-at",
+        "need": "mandatory"
+      }
+    ],
+    "skills": [],
+    "implements": [
+      "prefrontal/persona@1"
+    ],
+    "routing": {
+      "iq": 100,
+      "eq": 90
+    },
+    "activation": [
+      {
+        "target": "agent",
+        "contexts": [
+          {
+            "model_family": "any",
+            "harness": "any"
+          }
+        ]
+      }
+    ],
+    "options": [
+      {
+        "id": "reply_style",
+        "title": "Replies",
+        "values": [
+          {
+            "id": "while_working",
+            "title": "Answers while working",
+            "message_tool": "say"
+          },
+          {
+            "id": "end_of_turn",
+            "title": "Answers at the end of the turn",
+            "message_tool": "notify"
+          }
+        ],
+        "default": "while_working"
+      }
+    ]
+  }
+}

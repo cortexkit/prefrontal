@@ -1,0 +1,1 @@
+{"code":"move_model_mismatch","message":"the first send's model or preset differs from the sealed move list","detail":{"sealed":{"model":{"model":"m","provider":"stub","variant":"synthetic"},"preset":"head"},"sent":{"model":{"model":"m","provider":"stub","variant":"synthetic"},"preset":"other"}}}

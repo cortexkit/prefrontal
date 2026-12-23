@@ -1,0 +1,1 @@
+{"state":"completed","final_step_finish_reason":"stop","undelivered_steers":[],"usage":{"steps":1,"unreported_steps":0,"input_tokens":100,"output_tokens":20,"by_model":[{"provider":"bedrock","model":"claude-opus-5-5","steps":1,"unreported_steps":0,"input_tokens":100,"output_tokens":20}]},"retries_used":0}

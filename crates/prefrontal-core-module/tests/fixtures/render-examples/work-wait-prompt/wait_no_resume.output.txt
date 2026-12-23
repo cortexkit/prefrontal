@@ -1,0 +1,7 @@
+1 waited · 0 terminal · timeout
+
+bg_live  explore  RUNNING
+  Inspect fixture behavior
+  steerable: work(action="prompt")
+
+remaining: bg_live

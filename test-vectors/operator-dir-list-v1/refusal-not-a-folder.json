@@ -1,0 +1,15 @@
+{
+  "reply": "{\"error\":{\"code\":\"not_a_folder\",\"message\":\"path is not a folder\"}}",
+  "request": {
+    "method": "operator.dir_list",
+    "params": {
+      "path": "$FIXTURE_ROOT/field-notes/alpha.txt"
+    },
+    "route": {
+      "harness": "fed-phone:operator-file-fixture",
+      "operator": true,
+      "principal": "reserved:callosum",
+      "session": "ckios-operator-file-fixture"
+    }
+  }
+}

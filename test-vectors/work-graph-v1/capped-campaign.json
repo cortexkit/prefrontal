@@ -1,0 +1,133 @@
+{
+  "reply": {
+    "result": {
+      "id": "ct_wg_capped_campaign",
+      "kind": "campaign",
+      "nodes": [
+        {
+          "endedAtMs": 1800000070190,
+          "id": "attempt:ct_wg_capped_campaign:gather:-1::1:0",
+          "kind": "gather",
+          "label": "Gather",
+          "model": "anthropic/claude-opus-5-5",
+          "parents": [],
+          "session": null,
+          "startedAtMs": 1800000070105,
+          "state": "done"
+        },
+        {
+          "endedAtMs": 1800000071090,
+          "group": "round:ct_wg_capped_campaign:0",
+          "id": "attempt:ct_wg_capped_campaign:fanout:0:slot0-openai-gpt-6-astra:1:0",
+          "kind": "seat",
+          "label": "Seat 1",
+          "model": "openai/gpt-6-astra",
+          "parents": [
+            "round:ct_wg_capped_campaign:0"
+          ],
+          "session": null,
+          "startedAtMs": 1800000071005,
+          "state": "done"
+        },
+        {
+          "detail": "2 of 2 seats",
+          "endedAtMs": 1800000071290,
+          "id": "round:ct_wg_capped_campaign:0",
+          "kind": "round",
+          "label": "Round 1",
+          "parents": [
+            "attempt:ct_wg_capped_campaign:gather:-1::1:0"
+          ],
+          "session": null,
+          "startedAtMs": 1800000071005,
+          "state": "done"
+        },
+        {
+          "endedAtMs": 1800000071100,
+          "group": "round:ct_wg_capped_campaign:0",
+          "id": "attempt:ct_wg_capped_campaign:fanout:0:slot1-anthropic-claude-opus-5-5:1:0",
+          "kind": "seat",
+          "label": "Seat 2",
+          "model": "anthropic/claude-opus-5-5",
+          "parents": [
+            "round:ct_wg_capped_campaign:0"
+          ],
+          "session": null,
+          "startedAtMs": 1800000071015,
+          "state": "done"
+        },
+        {
+          "endedAtMs": 1800000071290,
+          "group": "round:ct_wg_capped_campaign:0",
+          "id": "attempt:ct_wg_capped_campaign:merge:0:spec-aggregator:1:0",
+          "kind": "aggregate",
+          "label": "Aggregate",
+          "model": "openai/gpt-6-luna",
+          "parents": [
+            "attempt:ct_wg_capped_campaign:fanout:0:slot0-openai-gpt-6-astra:1:0",
+            "attempt:ct_wg_capped_campaign:fanout:0:slot1-anthropic-claude-opus-5-5:1:0"
+          ],
+          "session": {
+            "harness": "broca",
+            "runner": "broca",
+            "session": "alfonso:consult-ct_wg_capped_campaign-merge-0-spec-aggregator-1-0"
+          },
+          "startedAtMs": 1800000071205,
+          "state": "done"
+        },
+        {
+          "detail": "answered",
+          "endedAtMs": 1800000071500,
+          "id": "ask:ask_wg_capped_convergence",
+          "kind": "decision",
+          "label": "Convergence decision",
+          "parents": [
+            "attempt:ct_wg_capped_campaign:merge:0:spec-aggregator:1:0"
+          ],
+          "session": null,
+          "startedAtMs": 1800000071400,
+          "state": "done"
+        },
+        {
+          "endedAtMs": 1800000071690,
+          "id": "attempt:ct_wg_capped_campaign:synthesize:-1:spec-aggregator-slice-plan:1:0",
+          "kind": "mint",
+          "label": "Slice plan",
+          "model": "openai/gpt-6-luna",
+          "parents": [
+            "attempt:ct_wg_capped_campaign:merge:0:spec-aggregator:1:0"
+          ],
+          "session": null,
+          "startedAtMs": 1800000071605,
+          "state": "done"
+        },
+        {
+          "detail": "answered",
+          "endedAtMs": 1800000071850,
+          "id": "ask:ask_wg_capped_dispatch",
+          "kind": "decision",
+          "label": "Campaign slice dispatch",
+          "parents": [
+            "attempt:ct_wg_capped_campaign:merge:0:spec-aggregator:1:0"
+          ],
+          "session": null,
+          "startedAtMs": 1800000071800,
+          "state": "done"
+        }
+      ],
+      "state": "running",
+      "title": "Plan phase 1 of the renderer in one capped round",
+      "version": "269c4dc901512985c5c5f904"
+    }
+  },
+  "request": {
+    "method": "work.graph",
+    "params": {
+      "id": "ct_wg_capped_campaign"
+    }
+  },
+  "route": {
+    "harness": "fed-phone:graph",
+    "principal": "reserved:callosum"
+  }
+}

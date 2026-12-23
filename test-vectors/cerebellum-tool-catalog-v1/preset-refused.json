@@ -1,0 +1,23 @@
+{
+  "case": "preset-refused",
+  "contract": "tool-catalog-v1",
+  "principal": "reserved:thalamus-harness",
+  "reply": {
+    "body_length": 104,
+    "body_utf8": "{\"code\":\"invalid_request\",\"message\":\"no variants or system text are served\",\"detail\":{\"field\":\"preset\"}}",
+    "channel": 9,
+    "corr": 1,
+    "epoch": 3,
+    "type": "Error",
+    "wire_hex": "6800000002050009000300000001000000000000007b22636f6465223a22696e76616c69645f72657175657374222c226d657373616765223a226e6f2076617269616e7473206f722073797374656d20746578742061726520736572766564222c2264657461696c223a7b226669656c64223a22707265736574227d7d"
+  },
+  "request": {
+    "body_length": 56,
+    "body_utf8": "{\"arguments\":{\"preset\":\"example\"},\"name\":\"tool.catalog\"}",
+    "channel": 9,
+    "corr": 1,
+    "epoch": 3,
+    "type": "Request",
+    "wire_hex": "3800000002000209000300000001000000000000007b22617267756d656e7473223a7b22707265736574223a226578616d706c65227d2c226e616d65223a22746f6f6c2e636174616c6f67227d"
+  }
+}

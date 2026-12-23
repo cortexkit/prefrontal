@@ -1,0 +1,21 @@
+{
+  "reply": {
+    "result": {
+      "agent_id": "agent_aaaaaaaa",
+      "persona": "@example/persona",
+      "plan_sent": false
+    }
+  },
+  "request": {
+    "method": "agent.set_persona",
+    "params": {
+      "agent_id": "agent_aaaaaaaa",
+      "apply": "now",
+      "persona": "@example/persona"
+    }
+  },
+  "route": {
+    "harness": "alfonso-desktop",
+    "principal": "direct"
+  }
+}

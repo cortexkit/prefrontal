@@ -1,0 +1,35 @@
+{
+  "frame": "response",
+  "reply": {
+    "result": {
+      "folders": [
+        {
+          "name": "Zulu",
+          "path": "C:\\Projects\\Zulu"
+        }
+      ],
+      "name": "Projects",
+      "parents": [
+        {
+          "name": "Example Local Disk",
+          "path": "C:\\"
+        }
+      ],
+      "path": "C:\\Projects",
+      "total": 2
+    }
+  },
+  "request": {
+    "method": "folder.browse",
+    "params": {
+      "cursor": "QWxwaGE",
+      "limit": 2,
+      "path": "C:\\Projects"
+    }
+  },
+  "route": {
+    "harness": "fed-app:example",
+    "principal": "reserved:callosum",
+    "surface": "management"
+  }
+}

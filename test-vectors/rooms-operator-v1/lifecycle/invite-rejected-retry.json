@@ -1,0 +1,18 @@
+{
+  "reply": {
+    "eventId": "ev:19:<forged-room-id>:32:0123456789abcdef0123456789abcdef:1:l:1:8",
+    "reason": "terminal",
+    "roomId": "<forged-room-id>",
+    "state": "rejected"
+  },
+  "request": {
+    "method": "rooms.invite",
+    "params": {
+      "invitee": {
+        "agent_id": "<scout-agent-id>"
+      },
+      "roomId": "<forged-room-id>",
+      "sendId": "invite-refused"
+    }
+  }
+}

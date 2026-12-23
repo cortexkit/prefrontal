@@ -1,0 +1,13 @@
+{
+  "error": {
+    "code": "title_too_long",
+    "message": "A room title can have at most 120 characters."
+  },
+  "request": {
+    "method": "rooms.create",
+    "params": {
+      "sendId": "create-long",
+      "title": "界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界界"
+    }
+  }
+}

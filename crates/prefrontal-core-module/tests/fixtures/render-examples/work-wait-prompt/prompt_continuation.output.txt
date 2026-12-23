@@ -1,0 +1,7 @@
+<background-task-continuation>
+The primary Fonso session explicitly chose to resume or continue this background task and did not provide extra instructions.
+
+Continue from the existing session context and complete the requested follow-up. If this is an mason worktree task and you make changes, commit them on the task branch and include the new commit_sha in the final result.
+
+Task: Continue fixture work
+</background-task-continuation>

@@ -1,0 +1,20 @@
+{
+  "changedHint": {
+    "digest": "01132e62904fce14b653c2f50c8447e95df833bcc9530b36bf51bffe3afef3da",
+    "frame": "hint"
+  },
+  "changedReadBytes": 197035,
+  "hint": {
+    "digest": "c4812878cbb2b63430eaa8f761ad22200b2d37486d07aa6d23ea45b41151b987",
+    "frame": "hint"
+  },
+  "readBytes": 197035,
+  "request": {
+    "method": "review.list_for_user_watch",
+    "params": {
+      "agentId": "agent_aaaaaaaa",
+      "projectId": "watch-project",
+      "workspaceId": "watch-workspace"
+    }
+  }
+}

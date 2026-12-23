@@ -1,0 +1,5 @@
+{
+  "request": {"method":"fleet.waits_on","params":{"agent_id":"agent_workspace_peer"}},
+  "frame": "response",
+  "reply": {"result":{"waits":[]}}
+}

@@ -1,0 +1,35 @@
+{
+  "frame": "error",
+  "reply": {
+    "code": "session_delivery_unsupported",
+    "detail": {
+      "capability": "code.read/v1"
+    },
+    "message": "Quick sessions give every tool directly, but this persona sets a tool to Pinned or Search. Pick another persona."
+  },
+  "request": {
+    "method": "session.open",
+    "params": {
+      "host": {
+        "harness": "broca",
+        "runner": "broca"
+      },
+      "message": {
+        "client_message_id": "message-example",
+        "text": "Hello"
+      },
+      "model": {
+        "model": "example-model",
+        "provider": "example"
+      },
+      "persona": "@example/session-search",
+      "project_id": "proj_example",
+      "request_key": "open-fixture"
+    }
+  },
+  "route": {
+    "harness": "fed-app:example",
+    "principal": "reserved:callosum",
+    "surface": "management"
+  }
+}

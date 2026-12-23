@@ -1,0 +1,69 @@
+{
+  "laneBlocks": [
+    {
+      "id": "ln_44444444",
+      "items": [
+        {
+          "changed_at_ms": 1700000000000,
+          "eta_ms": 1700021600000,
+          "eta_source": "wait",
+          "id": "6c0736b1",
+          "state": "blocked",
+          "text": "Ship auth",
+          "wait": {
+            "agent_id": "agent_chain_peer",
+            "display_name": "Gardener",
+            "on": "Gardener",
+            "ref": "peer:agent_chain_peer",
+            "ref_state": "pending",
+            "since_ms": 1700000000000,
+            "via": {
+              "item_id": "4d270ff0",
+              "text": "Finish auth integration"
+            }
+          }
+        },
+        {
+          "changed_at_ms": 1700000000000,
+          "eta_ms": 1700021600000,
+          "eta_source": "wait",
+          "id": "4d270ff0",
+          "state": "blocked",
+          "text": "Finish auth integration",
+          "wait": {
+            "agent_id": "agent_chain_peer",
+            "display_name": "Gardener",
+            "on": "Gardener",
+            "ref": "peer:agent_chain_peer",
+            "ref_state": "pending",
+            "since_ms": 1700000000000,
+            "via": {
+              "item_id": "cba04f1e",
+              "text": "Get Gardener sign-off"
+            }
+          }
+        },
+        {
+          "changed_at_ms": 1700000000000,
+          "eta_ms": 1700021600000,
+          "eta_source": "manual",
+          "id": "cba04f1e",
+          "state": "blocked",
+          "text": "Get Gardener sign-off",
+          "wait": {
+            "agent_id": "agent_chain_peer",
+            "display_name": "Gardener",
+            "on": "Gardener",
+            "ref": "peer:agent_chain_peer",
+            "ref_state": "pending",
+            "since_ms": 1700000000000
+          }
+        }
+      ],
+      "status": "Waiting",
+      "title": "Sign-off",
+      "updated_at_ms": 1700000000000
+    }
+  ],
+  "version": "3.0"
+}

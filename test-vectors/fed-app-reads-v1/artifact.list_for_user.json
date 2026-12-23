@@ -1,0 +1,41 @@
+{
+  "frame": "response",
+  "reply": {
+    "result": {
+      "items": [
+        {
+          "agentId": "<agent-id>",
+          "agentName": "Caller",
+          "artifact_id": "<artifact-id>",
+          "byte_count": 37,
+          "copies": [
+            {
+              "artifactId": "<artifact-id>"
+            }
+          ],
+          "created_at": 1800000000000,
+          "digest": "2e8829b1928455aa4e247dfeeb0ffe04d681b242f7fa32def588c54c6ef5506d",
+          "kind": "file",
+          "mime": "text/html",
+          "origin": "published",
+          "owner_agent_id": "<agent-id>",
+          "projectId": null,
+          "projectRoot": null,
+          "projectRoots": [],
+          "project_id": null,
+          "sealed": true,
+          "title": "release.html"
+        }
+      ],
+      "nextCursor": null
+    }
+  },
+  "request": {
+    "method": "artifact.list_for_user",
+    "params": {}
+  },
+  "route": {
+    "harness": "fed-app:1010101010101010",
+    "principal": "reserved:callosum"
+  }
+}

@@ -1,0 +1,46 @@
+{
+  "consumers": [
+    "desktop",
+    "phone"
+  ],
+  "replies": [
+    {
+      "targets": [
+        {
+          "harness": "opencode2",
+          "offered": false,
+          "reason": "agent_moving",
+          "runnerModule": "thalamus-harness",
+          "title": "OpenCode 2"
+        },
+        {
+          "harness": "claude-code",
+          "offered": false,
+          "reason": "agent_moving",
+          "runnerModule": "thalamus-harness",
+          "title": "Claude Code"
+        },
+        {
+          "harness": "antigravity",
+          "offered": false,
+          "reason": "agent_moving",
+          "runnerModule": "thalamus-harness",
+          "title": "Antigravity"
+        },
+        {
+          "harness": "broca",
+          "offered": false,
+          "reason": "agent_moving",
+          "runnerModule": "broca",
+          "title": "Model Runner"
+        }
+      ]
+    }
+  ],
+  "request": {
+    "method": "agent.switch_targets",
+    "params": {
+      "agentId": "switch-app-head"
+    }
+  }
+}

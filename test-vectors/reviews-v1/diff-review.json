@@ -1,0 +1,172 @@
+{
+  "agentMessage": "<system-reminder>\nInbox: 1 notice (1 wake).\n\n## Reviews\nReview <review-3> of repo ed8aa699c..1a202a39a (1 notes)\n\n[n1] Question on a.rs line 2 (new): \"    b();\"\nWhy call b here?\n\nThis session has no review tool yet, so you can't reply to these notes here. Act on them, then tell the user in chat what you changed.\n</system-reminder>",
+  "create": {
+    "reply": {
+      "clientNoteIds": {
+        "c1": "n1"
+      },
+      "replayed": false,
+      "review": {
+        "agentId": "<head-agent-id>",
+        "askId": null,
+        "createdAtMs": "<served-at>",
+        "id": "<review-3>",
+        "notes": [
+          {
+            "anchor": {
+              "endLine": 2,
+              "exact": "    b();",
+              "path": "a.rs",
+              "side": "new",
+              "startLine": 2
+            },
+            "attachments": [],
+            "author": {
+              "kind": "user"
+            },
+            "clientNoteId": "c1",
+            "createdAtMs": "<served-at>",
+            "id": "n1",
+            "kind": "question",
+            "reason": null,
+            "replacement": null,
+            "replies": [],
+            "round": 1,
+            "severity": null,
+            "state": "open",
+            "stateAtMs": null,
+            "stateBy": null,
+            "text": "Why call b here?"
+          }
+        ],
+        "openedBy": {
+          "kind": "user"
+        },
+        "rounds": [
+          {
+            "createdAtMs": "<served-at>",
+            "delivery": {
+              "state": "pending"
+            },
+            "hasSnapshot": true,
+            "number": 1,
+            "sendId": "send-diff-1",
+            "sender": {
+              "kind": "user"
+            },
+            "snapshot": {
+              "artifactId": "<diff-snapshot-artifact>",
+              "sha256": "<diff-snapshot-sha256>",
+              "sizeBytes": "<diff-snapshot-size>",
+              "state": "stored"
+            },
+            "version": "1a202a39a90c0ca38ecef5fce54355bd42ca2159"
+          }
+        ],
+        "subject": {
+          "base": "ed8aa699c029a0891bc531ef7a2018bf554fc268",
+          "files": [
+            {
+              "confidence": "high",
+              "path": "<scratch>/repo/c.md",
+              "reason": "New page, no code."
+            },
+            {
+              "confidence": "low",
+              "path": "<scratch>/repo/a.rs",
+              "reason": "Adds a call on the hot path."
+            }
+          ],
+          "head": "1a202a39a90c0ca38ecef5fce54355bd42ca2159",
+          "kind": "diff",
+          "repository": "<scratch>/repo"
+        },
+        "updatedAtMs": "<served-at>"
+      },
+      "round": 1
+    },
+    "request": {
+      "method": "review.create",
+      "params": {
+        "agent": "<head-agent-id>",
+        "notes": [
+          {
+            "anchor": {
+              "endLine": 2,
+              "exact": "    b();",
+              "path": "a.rs",
+              "side": "new",
+              "startLine": 2
+            },
+            "clientNoteId": "c1",
+            "kind": "question",
+            "text": "Why call b here?"
+          }
+        ],
+        "sendId": "send-diff-1",
+        "subject": {
+          "base": "ed8aa699c029a0891bc531ef7a2018bf554fc268",
+          "files": [
+            {
+              "confidence": "high",
+              "path": "<scratch>/repo/c.md",
+              "reason": "New page, no code."
+            },
+            {
+              "confidence": "low",
+              "path": "<scratch>/repo/a.rs",
+              "reason": "Adds a call on the hot path."
+            }
+          ],
+          "head": "1a202a39a90c0ca38ecef5fce54355bd42ca2159",
+          "kind": "diff",
+          "repository": "<scratch>/repo"
+        }
+      }
+    }
+  },
+  "firstPage": {
+    "reply": {
+      "base": "ed8aa699c029a0891bc531ef7a2018bf554fc268",
+      "fileCount": 3,
+      "files": [
+        {
+          "confidence": "low",
+          "hunks": "@@ -1 +1,3 @@\n-fn a() {}\n+fn a() {\n+    b();\n+}",
+          "oldPath": null,
+          "path": "a.rs",
+          "reason": "Adds a call on the hot path.",
+          "status": "modified"
+        },
+        {
+          "confidence": "high",
+          "hunks": "@@ -0,0 +1 @@\n+# C",
+          "oldPath": null,
+          "path": "c.md",
+          "reason": "New page, no code.",
+          "status": "added"
+        },
+        {
+          "confidence": null,
+          "hunks": "",
+          "oldPath": "old.txt",
+          "path": "new.txt",
+          "reason": null,
+          "status": "renamed"
+        }
+      ],
+      "head": "1a202a39a90c0ca38ecef5fce54355bd42ca2159",
+      "nextFileCursor": null,
+      "repository": "<scratch>/repo",
+      "review": "<review-3>",
+      "round": 1
+    },
+    "request": {
+      "method": "review.diff",
+      "params": {
+        "review": "<review-3>",
+        "round": 1
+      }
+    }
+  }
+}

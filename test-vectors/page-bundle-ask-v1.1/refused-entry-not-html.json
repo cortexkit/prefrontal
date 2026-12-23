@@ -1,0 +1,28 @@
+{
+  "ask_get_excerpt": {
+    "attachments": [
+      {
+        "byteCount": 18,
+        "index": 0,
+        "mime": "text/css",
+        "title": "style.css"
+      }
+    ],
+    "requestID": "<ask:refused-entry-not-html>"
+  },
+  "reply": {
+    "code": "entry_not_html",
+    "detail": {
+      "ask": "<ask:refused-entry-not-html>"
+    },
+    "message": "page.bundle: attachment 0 is text/css, not text/html"
+  },
+  "request": {
+    "method": "page.bundle",
+    "params": {
+      "artifact": "0",
+      "ask": "<ask:refused-entry-not-html>"
+    }
+  },
+  "tag": "page-bundle-vectors-v1.1"
+}

@@ -1,0 +1,58 @@
+{
+  "reply": {
+    "result": {
+      "choices": [
+        {
+          "current": false,
+          "default": true,
+          "description": "Default catalog test persona.",
+          "id": "@cortexkit/persona-swe-head",
+          "selectable": true,
+          "source": {
+            "kind": "catalog",
+            "package": "@cortexkit/persona-swe-head",
+            "version": "1.2.3"
+          },
+          "title": "SWE head"
+        },
+        {
+          "current": false,
+          "description": "Catalog persona. Second line.",
+          "id": "@example/persona",
+          "selectable": true,
+          "source": {
+            "kind": "catalog",
+            "package": "@example/persona",
+            "version": "1.2.3"
+          },
+          "title": "@example/persona"
+        },
+        {
+          "current": true,
+          "description": "A persona made on this computer, outside the catalog.",
+          "id": "local:persona-notes",
+          "selectable": true,
+          "selector": {
+            "package": "local:persona-notes",
+            "version": "3d26f47210527aab52c30b54d4cd85ea92060f770f5ccb73d497443f921addbc"
+          },
+          "source": {
+            "digest": "3d26f47210527aab52c30b54d4cd85ea92060f770f5ccb73d497443f921addbc",
+            "kind": "local"
+          },
+          "title": "local:persona-notes"
+        }
+      ]
+    }
+  },
+  "request": {
+    "method": "agent.persona_choices",
+    "params": {
+      "agentId": "agent_bbbbbbbb"
+    }
+  },
+  "route": {
+    "harness": "alfonso-desktop",
+    "principal": "direct"
+  }
+}

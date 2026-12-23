@@ -1,0 +1,15 @@
+{
+  "reply": "{\"error\":{\"code\":\"not_a_regular_file\",\"message\":\"path is not a regular file\"}}",
+  "request": {
+    "method": "operator.file_read",
+    "params": {
+      "path": "$FIXTURE_ROOT"
+    },
+    "route": {
+      "harness": "fed-phone:operator-file-fixture",
+      "operator": true,
+      "principal": "reserved:callosum",
+      "session": "ckios-operator-file-fixture"
+    }
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "kind": "wake_delivery",
+  "effect_type": "notify_parent",
+  "payload": {
+    "target_session_id": "ses_parent",
+    "transport": "in_process",
+    "no_reply": false,
+    "parts": [
+      {
+        "type": "text",
+        "text": "<system-reminder>\nBackground task bg_research_1 finished (completed).\n</system-reminder>"
+      }
+    ]
+  }
+}

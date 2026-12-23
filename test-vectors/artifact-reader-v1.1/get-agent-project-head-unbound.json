@@ -1,0 +1,20 @@
+{
+  "reply": "{\"error\":{\"code\":\"artifact_foreign_project\",\"message\":\"artifact art_0000000000000011 failed the project check: artifact project chat-agent-project does not match caller project null\"}}",
+  "request": {
+    "method": "artifact.get",
+    "params": {
+      "artifact_id": "art_0000000000000011",
+      "callerDirectory": "/tmp/artifact-reader-v1.1-phone-app",
+      "harness": "ck-app",
+      "session": "ckios-00000000-0000-0000-0000-000000000001",
+      "sessionId": "ckios-00000000-0000-0000-0000-000000000001"
+    },
+    "route": {
+      "harness": "opencode",
+      "operator": false,
+      "principal": null,
+      "project_id": null,
+      "session": "ses_artifact_reader_head"
+    }
+  }
+}

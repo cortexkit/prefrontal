@@ -1,0 +1,1542 @@
+{
+  "description": "Core config compatibility corpus. The Rust reader must match `expect` (accept or refuse, issue tokens and paths, full parsed output) and `effective` (the merged config). Retired keys such as `substrates` may be present in old input files but must not appear in parsed or effective config.",
+  "files": [
+    {
+      "name": "removed workers.service_tier",
+      "input": {"workers": {"service_tier": "fast"}},
+      "expect": {"accept": false, "issues": [{"token": "config_key_removed", "path": "workers.service_tier"}]}
+    },
+    {
+      "name": "worker compaction has no materialized project default",
+      "input": {"workers": {}},
+      "expect": {"accept": true, "output": {"workers": {}}}
+    },
+    {
+      "name": "worker compaction accepts explicit false",
+      "input": {"workers": {"compaction": false}},
+      "expect": {"accept": true, "output": {"workers": {"compaction": false}}}
+    },
+    {
+      "name": "worker compaction rejects a string",
+      "input": {"workers": {"compaction": "true"}},
+      "expect": {"accept": false, "issues": [{"token": "config_invalid", "path": "workers.compaction"}]}
+    },
+    {
+      "name": "empty document",
+      "input": {},
+      "expect": {
+        "accept": true,
+        "output": {}
+      }
+    },
+    {
+      "name": "unknown root keys are dropped",
+      "input": {
+        "board": {
+          "enabled": true
+        },
+        "not_a_key": 1
+      },
+      "expect": {
+        "accept": true,
+        "output": {
+          "board": {
+            "enabled": true
+          }
+        }
+      }
+    },
+    {
+      "name": "removed agent_name",
+      "input": {
+        "agent_name": "ALF",
+        "board": {
+          "enabled": true
+        }
+      },
+      "expect": {
+        "accept": false,
+        "issues": [
+          {
+            "token": "config_key_removed",
+            "path": "agent_name"
+          }
+        ]
+      }
+    },
+    {
+      "name": "athena block materializes the rigor default",
+      "input": {
+        "athena": {}
+      },
+      "expect": {
+        "accept": true,
+        "output": {
+          "athena": {
+            "rigor": {
+              "user_ceiling": "r2"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "athena rigor block materializes its user ceiling default",
+      "input": {
+        "athena": {
+          "rigor": {}
+        }
+      },
+      "expect": {
+        "accept": true,
+        "output": {
+          "athena": {
+            "rigor": {
+              "user_ceiling": "r2"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "removed push",
+      "input": {
+        "push": {}
+      },
+      "expect": {
+        "accept": false,
+        "issues": [
+          {
+            "token": "config_key_removed",
+            "path": "push"
+          }
+        ]
+      }
+    },
+    {
+      "name": "alfonso_agent materializes tdd",
+      "input": {
+        "alfonso_agent": {
+          "planner_enabled": true
+        }
+      },
+      "expect": {
+        "accept": true,
+        "output": {
+          "alfonso_agent": {
+            "planner_enabled": true,
+            "tdd": true
+          }
+        }
+      }
+    },
+    {
+      "name": "host-scoped keys are parsed",
+      "input": {
+        "default_run_agent": "alfonso",
+        "disabled_agents": [
+          "plan"
+        ],
+        "disabled_tools": [
+          "todowrite"
+        ],
+        "agents": {
+          "mason": {
+            "model": "openai/gpt-5",
+            "temperature": 0.5,
+            "permission": {
+              "bash": {
+                "git *": "allow"
+              }
+            }
+          },
+          "build": {
+            "fallback_models": [
+              "a/b",
+              {
+                "model": "c/d"
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "accept": true,
+        "output": {
+          "default_run_agent": "alfonso",
+          "disabled_agents": [
+            "plan"
+          ],
+          "disabled_tools": [
+            "todowrite"
+          ],
+          "agents": {
+            "build": {
+              "fallback_models": [
+                "a/b",
+                {
+                  "model": "c/d"
+                }
+              ]
+            },
+            "mason": {
+              "model": "openai/gpt-5",
+              "temperature": 0.5,
+              "permission": {
+                "bash": {
+                  "git *": "allow"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "core blocks round-trip with integral floats read as integers",
+      "input": {
+        "background_task": {
+          "defaultConcurrency": 3,
+          "providerConcurrency": {
+            "openai": 2
+          },
+          "modelConcurrency": {
+            "openai/gpt-5": 0
+          },
+          "maxDepth": 2,
+          "silentStallStaleAfterMs": 120000,
+          "silentStallConsecutiveProbes": 3,
+          "unboundLaunchTimeoutMs": 60000,
+          "noEditsSinceLaunchAfterMs": 1200000,
+          "staleTimeoutMs": 600000,
+          "unknownTimer": 5
+        },
+        "worktrees": {
+          "enabled": true,
+          "root": "auto",
+          "review_grace_ms": 0,
+          "prepare": [
+            "  bun install  ",
+            "cargo fetch"
+          ],
+          "pool": {
+            "enabled": true,
+            "size": 2
+          },
+          "hydrate": {
+            "strategy": "copy",
+            "copy": [
+              ".env"
+            ]
+          },
+          "cleanup": {
+            "inactive_timeout_ms": 3600000,
+            "build_output": {
+              "enabled": false
+            }
+          }
+        },
+        "retention": {
+          "enabled": true,
+          "task_blob_days": null,
+          "wake_fire_days": 7
+        },
+        "attachments": {
+          "max_bytes": 1048576
+        },
+        "artifacts": {
+          "max_bytes": 2097152
+        },
+        "substrates": {
+          "default": "opencode",
+          "workloads": {
+            "mason": "broca",
+            "athena": "broca"
+          }
+        },
+        "remote_exec": {
+          "enabled": true,
+          "default_demand": "linux"
+        },
+        "workers": {
+          "max_running": 4,
+          "build_jobs": 0
+        },
+        "recovery": {
+          "parked_owner_backstop_ms": 300000
+        },
+        "tools": {
+          "meetings": false,
+          "compat": {
+            "session_addressing_retired": true,
+            "retired_future_key": "kept"
+          }
+        },
+        "status_stamper": false,
+        "athena": {},
+        "autonomy": {
+          "preset": "checkpoint",
+          "fyi_threshold": 0.25,
+          "quiet_hours": {
+            "start": "22:00",
+            "end": "07:00"
+          }
+        }
+      },
+      "expect": {
+        "accept": true,
+        "output": {
+          "athena": {
+            "rigor": {
+              "user_ceiling": "r2"
+            }
+          },
+          "autonomy": {
+            "preset": "checkpoint",
+            "fyi_threshold": 0.25,
+            "quiet_hours": {
+              "start": "22:00",
+              "end": "07:00"
+            }
+          },
+          "status_stamper": false,
+          "background_task": {
+            "defaultConcurrency": 3,
+            "providerConcurrency": {
+              "openai": 2
+            },
+            "modelConcurrency": {
+              "openai/gpt-5": 0
+            },
+            "maxDepth": 2,
+            "silentStallStaleAfterMs": 120000,
+            "silentStallConsecutiveProbes": 3,
+            "unboundLaunchTimeoutMs": 60000,
+            "noEditsSinceLaunchAfterMs": 1200000,
+            "staleTimeoutMs": 600000
+          },
+          "attachments": {
+            "max_bytes": 1048576
+          },
+          "artifacts": {
+            "max_bytes": 2097152
+          },
+          "worktrees": {
+            "enabled": true,
+            "root": "auto",
+            "review_grace_ms": 0,
+            "prepare": [
+              "bun install",
+              "cargo fetch"
+            ],
+            "pool": {
+              "enabled": true,
+              "size": 2
+            },
+            "hydrate": {
+              "strategy": "copy",
+              "copy": [
+                ".env"
+              ]
+            },
+            "cleanup": {
+              "inactive_timeout_ms": 3600000,
+              "build_output": {
+                "enabled": false
+              }
+            }
+          },
+          "remote_exec": {
+            "enabled": true,
+            "default_demand": "linux"
+          },
+          "workers": {
+            "max_running": 4,
+            "build_jobs": 0
+          },
+          "retention": {
+            "enabled": true,
+            "task_blob_days": null,
+            "wake_fire_days": 7
+          },
+          "recovery": {
+            "parked_owner_backstop_ms": 300000
+          },
+          "tools": {
+            "meetings": false,
+            "compat": {
+              "session_addressing_retired": true,
+              "retired_future_key": "kept"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "removed background_task.taskTtlMs",
+      "input": {
+        "background_task": {
+          "taskTtlMs": 1
+        }
+      },
+      "expect": {
+        "accept": false,
+        "issues": [
+          {
+            "token": "config_key_removed",
+            "path": "background_task.taskTtlMs"
+          }
+        ]
+      }
+    },
+    {
+      "name": "removed background_task.maxToolCalls",
+      "input": {
+        "background_task": {
+          "maxToolCalls": 1
+        }
+      },
+      "expect": {
+        "accept": false,
+        "issues": [
+          {
+            "token": "config_key_removed",
+            "path": "background_task.maxToolCalls"
+          }
+        ]
+      }
+    },
+    {
+      "name": "removed background_task.circuitBreaker",
+      "input": {
+        "background_task": {
+          "circuitBreaker": {
+            "enabled": true
+          }
+        }
+      },
+      "expect": {
+        "accept": false,
+        "issues": [
+          {
+            "token": "config_key_removed",
+            "path": "background_task.circuitBreaker"
+          }
+        ]
+      }
+    },
+    {
+      "name": "removed background_task.detachedStaleTimeoutMs",
+      "input": {
+        "background_task": {
+          "detachedStaleTimeoutMs": 86400000
+        }
+      },
+      "expect": {
+        "accept": false,
+        "issues": [
+          {
+            "token": "config_key_removed",
+            "path": "background_task.detachedStaleTimeoutMs"
+          }
+        ]
+      }
+    },
+    {
+      "name": "removed work_graph.enabled",
+      "input": {
+        "work_graph": {
+          "enabled": true
+        }
+      },
+      "expect": {
+        "accept": false,
+        "issues": [
+          {
+            "token": "config_key_removed",
+            "path": "work_graph.enabled"
+          }
+        ]
+      }
+    },
+    {
+      "name": "removed enqueue_user_message.allow",
+      "input": {
+        "enqueue_user_message": {
+          "allow": true
+        }
+      },
+      "expect": {
+        "accept": false,
+        "issues": [
+          {
+            "token": "config_key_removed",
+            "path": "enqueue_user_message.allow"
+          }
+        ]
+      }
+    },
+    {
+      "name": "removed gather_context.max_package_tokens",
+      "input": {
+        "gather_context": {
+          "max_package_tokens": 4000
+        }
+      },
+      "expect": {
+        "accept": false,
+        "issues": [
+          {
+            "token": "config_key_removed",
+            "path": "gather_context.max_package_tokens"
+          }
+        ]
+      }
+    },
+    {
+      "name": "removed waker.route_overrides",
+      "input": {
+        "waker": {
+          "route_overrides": {}
+        }
+      },
+      "expect": {
+        "accept": false,
+        "issues": [
+          {
+            "token": "config_key_removed",
+            "path": "waker.route_overrides"
+          }
+        ]
+      }
+    },
+    {
+      "name": "removed waker.events_poll_minutes",
+      "input": {
+        "waker": {
+          "events_poll_minutes": 5
+        }
+      },
+      "expect": {
+        "accept": false,
+        "issues": [
+          {
+            "token": "config_key_removed",
+            "path": "waker.events_poll_minutes"
+          }
+        ]
+      }
+    },
+    {
+      "name": "removed waker.reaction_connections",
+      "input": {
+        "waker": {
+          "reaction_connections": {
+            "projects": {}
+          }
+        }
+      },
+      "expect": {
+        "accept": false,
+        "issues": [
+          {
+            "token": "config_key_removed",
+            "path": "waker.reaction_connections"
+          }
+        ]
+      }
+    },
+    {
+      "name": "removed tools.compat.entorhinal_session_registration",
+      "input": {
+        "tools": {
+          "compat": {
+            "entorhinal_session_registration": true
+          }
+        }
+      },
+      "expect": {
+        "accept": false,
+        "issues": [
+          {
+            "token": "config_key_removed",
+            "path": "tools.compat.entorhinal_session_registration"
+          }
+        ]
+      }
+    },
+    {
+      "name": "removed athena.max_panel_size",
+      "input": {
+        "athena": {
+          "max_panel_size": 3
+        }
+      },
+      "expect": {
+        "accept": false,
+        "issues": [
+          {
+            "token": "config_key_removed",
+            "path": "athena.max_panel_size"
+          }
+        ]
+      }
+    },
+    {
+      "name": "removed athena.iq_floor",
+      "input": {
+        "athena": {
+          "iq_floor": 80
+        }
+      },
+      "expect": {
+        "accept": false,
+        "issues": [
+          {
+            "token": "config_key_removed",
+            "path": "athena.iq_floor"
+          }
+        ]
+      }
+    },
+    {
+      "name": "removed athena.spec",
+      "input": {
+        "athena": {
+          "spec": {
+            "owner_loop": false
+          }
+        }
+      },
+      "expect": {
+        "accept": false,
+        "issues": [
+          {
+            "token": "config_key_removed",
+            "path": "athena.spec"
+          }
+        ]
+      }
+    },
+    {
+      "name": "moved athena.members",
+      "input": {
+        "athena": {
+          "members": {
+            "audit": [
+              {
+                "model": "a/b"
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "accept": false,
+        "issues": [
+          {
+            "token": "config_key_removed",
+            "path": "athena.members"
+          }
+        ]
+      }
+    },
+    {
+      "name": "moved athena.synthesizer",
+      "input": {
+        "athena": {
+          "synthesizer": {
+            "model": "a/b"
+          }
+        }
+      },
+      "expect": {
+        "accept": false,
+        "issues": [
+          {
+            "token": "config_key_removed",
+            "path": "athena.synthesizer"
+          }
+        ]
+      }
+    },
+    {
+      "name": "moved athena.campaign.members",
+      "input": {
+        "athena": {
+          "campaign": {
+            "members": [
+              {
+                "model": "a/b"
+              }
+            ]
+          }
+        }
+      },
+      "expect": {
+        "accept": false,
+        "issues": [
+          {
+            "token": "config_key_removed",
+            "path": "athena.campaign"
+          },
+          {
+            "token": "config_key_removed",
+            "path": "athena.campaign.members"
+          }
+        ]
+      }
+    },
+    {
+      "name": "moved athena.campaign.planner_model",
+      "input": {
+        "athena": {
+          "campaign": {
+            "planner_model": "a/b"
+          }
+        }
+      },
+      "expect": {
+        "accept": false,
+        "issues": [
+          {
+            "token": "config_key_removed",
+            "path": "athena.campaign"
+          },
+          {
+            "token": "config_key_removed",
+            "path": "athena.campaign.planner_model"
+          }
+        ]
+      }
+    },
+    {
+      "name": "moved athena.campaign.plannerModel",
+      "input": {
+        "athena": {
+          "campaign": {
+            "plannerModel": "a/b"
+          }
+        }
+      },
+      "expect": {
+        "accept": false,
+        "issues": [
+          {
+            "token": "config_key_removed",
+            "path": "athena.campaign"
+          },
+          {
+            "token": "config_key_removed",
+            "path": "athena.campaign.plannerModel"
+          }
+        ]
+      }
+    },
+    {
+      "name": "two removed keys are both reported and stop the object stage",
+      "input": {
+        "athena": {
+          "members": {},
+          "unknown_athena_key": 1
+        },
+        "background_task": {
+          "taskTtlMs": 1
+        }
+      },
+      "expect": {
+        "accept": false,
+        "issues": [
+          {
+            "token": "config_key_removed",
+            "path": "athena.members"
+          },
+          {
+            "token": "config_key_removed",
+            "path": "background_task.taskTtlMs"
+          }
+        ]
+      }
+    },
+    {
+      "name": "model_routing is refused at the root",
+      "input": {
+        "model_routing": {}
+      },
+      "expect": {
+        "accept": false,
+        "issues": [
+          {
+            "token": "config_invalid",
+            "path": "model_routing"
+          }
+        ]
+      }
+    },
+    {
+      "name": "model_families is refused at the root",
+      "input": {
+        "model_families": {}
+      },
+      "expect": {
+        "accept": false,
+        "issues": [
+          {
+            "token": "config_invalid",
+            "path": "model_families"
+          }
+        ]
+      }
+    },
+    {
+      "name": "model_capabilities is refused at the root",
+      "input": {
+        "model_capabilities": {}
+      },
+      "expect": {
+        "accept": false,
+        "issues": [
+          {
+            "token": "config_invalid",
+            "path": "model_capabilities"
+          }
+        ]
+      }
+    },
+    {
+      "name": "tools.mode is refused",
+      "input": {
+        "tools": {
+          "mode": "work"
+        }
+      },
+      "expect": {
+        "accept": false,
+        "issues": [
+          {
+            "token": "config_invalid",
+            "path": "tools.mode"
+          }
+        ]
+      }
+    },
+    {
+      "name": "invalid enum value",
+      "input": {
+        "athena": {
+          "rigor": {
+            "user_ceiling": "r9"
+          }
+        }
+      },
+      "expect": {
+        "accept": false,
+        "issues": [
+          {
+            "token": "config_invalid",
+            "path": "athena.rigor.user_ceiling"
+          }
+        ]
+      }
+    },
+    {
+      "name": "retired substrates ignores an unrecognized substrate name",
+      "input": {
+        "substrates": {
+          "default": "codex"
+        }
+      },
+      "expect": {
+        "accept": true,
+        "output": {}
+      }
+    },
+    {
+      "name": "retired substrates ignores an unrecognized workload key",
+      "input": {
+        "substrates": {
+          "workloads": {
+            "painter": "broca"
+          }
+        }
+      },
+      "expect": {
+        "accept": true,
+        "output": {}
+      }
+    },
+    {
+      "name": "value above its range",
+      "input": {
+        "background_task": {
+          "silentStallConsecutiveProbes": 11
+        }
+      },
+      "expect": {
+        "accept": false,
+        "issues": [
+          {
+            "token": "config_invalid",
+            "path": "background_task.silentStallConsecutiveProbes"
+          }
+        ]
+      }
+    },
+    {
+      "name": "value below its range",
+      "input": {
+        "background_task": {
+          "silentStallStaleAfterMs": 59999
+        }
+      },
+      "expect": {
+        "accept": false,
+        "issues": [
+          {
+            "token": "config_invalid",
+            "path": "background_task.silentStallStaleAfterMs"
+          }
+        ]
+      }
+    },
+    {
+      "name": "zero where a positive integer is required",
+      "input": {
+        "attachments": {
+          "max_bytes": 0
+        }
+      },
+      "expect": {
+        "accept": false,
+        "issues": [
+          {
+            "token": "config_invalid",
+            "path": "attachments.max_bytes"
+          }
+        ]
+      }
+    },
+    {
+      "name": "non-integer where an integer is required",
+      "input": {
+        "workers": {
+          "max_running": 1.5
+        }
+      },
+      "expect": {
+        "accept": false,
+        "issues": [
+          {
+            "token": "config_invalid",
+            "path": "workers.max_running"
+          }
+        ]
+      }
+    },
+    {
+      "name": "string failing its regex",
+      "input": {
+        "autonomy": {
+          "quiet_hours": {
+            "start": "9am",
+            "end": "18:00"
+          }
+        }
+      },
+      "expect": {
+        "accept": false,
+        "issues": [
+          {
+            "token": "config_invalid",
+            "path": "autonomy.quiet_hours.start"
+          }
+        ]
+      }
+    },
+    {
+      "name": "removed athena.campaign block",
+      "input": {
+        "athena": {
+          "campaign": {
+            "credentialHandles": {
+              "vast": "bearer:vast"
+            }
+          }
+        }
+      },
+      "expect": {
+        "accept": false,
+        "issues": [
+          {
+            "token": "config_key_removed",
+            "path": "athena.campaign"
+          }
+        ]
+      }
+    },
+    {
+      "name": "quiet hours failing their regex",
+      "input": {
+        "autonomy": {
+          "quiet_hours": {
+            "start": "9:00",
+            "end": "07:00"
+          }
+        }
+      },
+      "expect": {
+        "accept": false,
+        "issues": [
+          {
+            "token": "config_invalid",
+            "path": "autonomy.quiet_hours.start"
+          }
+        ]
+      }
+    },
+    {
+      "name": "unknown key in a strict block",
+      "input": {
+        "athena": {
+          "unknown_athena_key": 1
+        }
+      },
+      "expect": {
+        "accept": false,
+        "issues": [
+          {
+            "token": "config_invalid",
+            "path": "athena"
+          }
+        ]
+      }
+    },
+    {
+      "name": "unknown key in a strict nested block",
+      "input": {
+        "worktrees": {
+          "pool": {
+            "slotMaxAgeMs": 5
+          }
+        }
+      },
+      "expect": {
+        "accept": false,
+        "issues": [
+          {
+            "token": "config_invalid",
+            "path": "worktrees.pool"
+          }
+        ]
+      }
+    },
+    {
+      "name": "wrong type",
+      "input": {
+        "board": {
+          "enabled": "yes"
+        }
+      },
+      "expect": {
+        "accept": false,
+        "issues": [
+          {
+            "token": "config_invalid",
+            "path": "board.enabled"
+          }
+        ]
+      }
+    },
+    {
+      "name": "whitespace-only prepare command is refused after trimming",
+      "input": {
+        "worktrees": {
+          "prepare": [
+            "   "
+          ]
+        }
+      },
+      "expect": {
+        "accept": false,
+        "issues": [
+          {
+            "token": "config_invalid",
+            "path": "worktrees.prepare.0"
+          }
+        ]
+      }
+    },
+    {
+      "name": "missing required field",
+      "input": {
+        "autonomy": {
+          "quiet_hours": {
+            "start": "09:00"
+          }
+        }
+      },
+      "expect": {
+        "accept": false,
+        "issues": [
+          {
+            "token": "config_invalid",
+            "path": "autonomy.quiet_hours.end"
+          }
+        ]
+      }
+    },
+    {
+      "name": "invalid union value",
+      "input": {
+        "agents": {
+          "mason": {
+            "permission": {
+              "bash": 7
+            }
+          }
+        }
+      },
+      "expect": {
+        "accept": false,
+        "issues": [
+          {
+            "token": "config_invalid",
+            "path": "agents.mason.permission.bash"
+          }
+        ]
+      }
+    },
+    {
+      "name": "remote_exec rejects an unknown key",
+      "input": {
+        "remote_exec": {
+          "enabled": true,
+          "commands": [
+            "cargo test"
+          ]
+        }
+      },
+      "expect": {
+        "accept": false,
+        "issues": [
+          {
+            "token": "config_invalid",
+            "path": "remote_exec"
+          }
+        ]
+      }
+    },
+    {
+      "name": "several invalid values are all reported",
+      "input": {
+        "board": {
+          "enabled": 1
+        },
+        "workers": {
+          "max_running": 0
+        },
+        "retention": {
+          "wake_fire_days": -1
+        }
+      },
+      "expect": {
+        "accept": false,
+        "issues": [
+          {
+            "token": "config_invalid",
+            "path": "board.enabled"
+          },
+          {
+            "token": "config_invalid",
+            "path": "retention.wake_fire_days"
+          },
+          {
+            "token": "config_invalid",
+            "path": "workers.max_running"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a document that is not an object",
+      "input": [],
+      "expect": {
+        "accept": false,
+        "issues": [
+          {
+            "token": "config_invalid",
+            "path": ""
+          }
+        ]
+      }
+    }
+  ],
+  "merges": [
+    {
+      "name": "project worker budget inherits user compaction",
+      "global": {"workers": {"compaction": true, "max_running": 5}},
+      "project": {"workers": {"max_running": 2}},
+      "effective": {"workers": {"compaction": true, "max_running": 2}, "disabled_agents": [], "disabled_tools": []}
+    },
+    {
+      "name": "project explicitly disables inherited compaction",
+      "global": {"workers": {"compaction": true, "max_running": 5}},
+      "project": {"workers": {"compaction": false}},
+      "effective": {"workers": {"compaction": false, "max_running": 5}, "disabled_agents": [], "disabled_tools": []}
+    },
+    {
+      "name": "no files",
+      "global": null,
+      "project": null,
+      "effective": {
+        "disabled_agents": [],
+        "disabled_tools": []
+      }
+    },
+    {
+      "name": "global file only",
+      "global": {
+        "worktrees": {
+          "enabled": true
+        },
+        "background_task": {
+          "maxDepth": 3
+        },
+        "disabled_tools": [
+          "a",
+          "a",
+          "b"
+        ],
+        "remote_exec": {
+          "enabled": true,
+          "default_demand": "linux"
+        }
+      },
+      "project": null,
+      "effective": {
+        "disabled_tools": [
+          "a",
+          "b"
+        ],
+        "background_task": {
+          "maxDepth": 3
+        },
+        "worktrees": {
+          "enabled": true
+        },
+        "remote_exec": {
+          "enabled": true,
+          "default_demand": "linux"
+        },
+        "disabled_agents": []
+      }
+    },
+    {
+      "name": "project file only",
+      "global": null,
+      "project": {
+        "board": {
+          "enabled": true
+        },
+        "remote_exec": {
+          "enabled": true
+        },
+        "substrates": {
+          "workloads": {
+            "mason": "broca"
+          }
+        }
+      },
+      "effective": {
+        "board": {
+          "enabled": true
+        },
+        "disabled_agents": [],
+        "disabled_tools": []
+      }
+    },
+    {
+      "name": "project overrides top-level keys shallowly",
+      "global": {
+        "background_task": {
+          "maxDepth": 3,
+          "defaultConcurrency": 2
+        },
+        "retention": {
+          "enabled": true,
+          "wake_fire_days": 7
+        },
+        "status_stamper": true,
+        "autonomy": {
+          "preset": "checkpoint",
+          "k": 2
+        }
+      },
+      "project": {
+        "background_task": {
+          "defaultConcurrency": 5
+        },
+        "retention": {
+          "task_blob_days": 1
+        },
+        "status_stamper": false,
+        "autonomy": {
+          "k": 3
+        }
+      },
+      "effective": {
+        "autonomy": {
+          "k": 3
+        },
+        "status_stamper": false,
+        "background_task": {
+          "defaultConcurrency": 5
+        },
+        "retention": {
+          "task_blob_days": 1
+        },
+        "disabled_agents": [],
+        "disabled_tools": []
+      }
+    },
+    {
+      "name": "listed blocks deep-merge",
+      "global": {
+        "worktrees": {
+          "enabled": true,
+          "pool": {
+            "enabled": true,
+            "size": 2
+          },
+          "prepare": [
+            "a"
+          ]
+        },
+        "athena": {
+          "rigor": {
+            "user_ceiling": "r3"
+          }
+        },
+        "substrates": {
+          "default": "opencode",
+          "workloads": {
+            "athena": "broca"
+          }
+        },
+        "tools": {
+          "meetings": true
+        },
+        "board": {
+          "enabled": true
+        },
+        "workers": {
+          "max_running": 4
+        },
+        "attachments": {
+          "max_bytes": 10
+        },
+        "artifacts": {
+          "max_bytes": 20
+        },
+        "agents": {
+          "mason": {
+            "model": "a/b",
+            "temperature": 1
+          }
+        }
+      },
+      "project": {
+        "worktrees": {
+          "pool": {
+            "size": 4
+          },
+          "prepare": [
+            "b"
+          ]
+        },
+        "athena": {
+          "rigor": {
+            "user_ceiling": "r3"
+          }
+        },
+        "substrates": {
+          "workloads": {
+            "mason": "broca"
+          }
+        },
+        "tools": {
+          "compat": {
+            "session_addressing_retired": true
+          }
+        },
+        "workers": {
+          "build_jobs": 2
+        },
+        "attachments": {
+          "max_bytes": 11
+        },
+        "agents": {
+          "mason": {
+            "temperature": 0.5
+          },
+          "plan": {
+            "model": "c/d"
+          }
+        }
+      },
+      "effective": {
+        "agents": {
+          "mason": {
+            "model": "a/b",
+            "temperature": 0.5
+          },
+          "plan": {
+            "model": "c/d"
+          }
+        },
+        "athena": {
+          "rigor": {
+            "user_ceiling": "r3"
+          }
+        },
+        "board": {
+          "enabled": true
+        },
+        "attachments": {
+          "max_bytes": 11
+        },
+        "artifacts": {
+          "max_bytes": 20
+        },
+        "worktrees": {
+          "enabled": true,
+          "prepare": [
+            "b"
+          ],
+          "pool": {
+            "enabled": true,
+            "size": 4
+          }
+        },
+        "workers": {
+          "max_running": 4,
+          "build_jobs": 2
+        },
+        "tools": {
+          "meetings": true,
+          "compat": {
+            "session_addressing_retired": true
+          }
+        },
+        "disabled_agents": [],
+        "disabled_tools": []
+      }
+    },
+    {
+      "name": "disabled lists are unions with global entries first",
+      "global": {
+        "disabled_agents": [
+          "plan"
+        ],
+        "disabled_tools": [
+          "t1",
+          "t2"
+        ]
+      },
+      "project": {
+        "disabled_tools": [
+          "t3",
+          "t1"
+        ]
+      },
+      "effective": {
+        "disabled_agents": [
+          "plan"
+        ],
+        "disabled_tools": [
+          "t1",
+          "t2",
+          "t3"
+        ]
+      }
+    },
+    {
+      "name": "remote_exec project picks the demand once the user names one",
+      "global": {
+        "remote_exec": {
+          "enabled": true,
+          "default_demand": "linux"
+        }
+      },
+      "project": {
+        "remote_exec": {
+          "default_demand": "linux,4c"
+        }
+      },
+      "effective": {
+        "remote_exec": {
+          "enabled": true,
+          "default_demand": "linux,4c"
+        },
+        "disabled_agents": [],
+        "disabled_tools": []
+      }
+    },
+    {
+      "name": "remote_exec project cannot add a demand the user did not name",
+      "global": {
+        "remote_exec": {
+          "enabled": true
+        }
+      },
+      "project": {
+        "remote_exec": {
+          "enabled": true,
+          "default_demand": "linux"
+        }
+      },
+      "effective": {
+        "remote_exec": {
+          "enabled": true
+        },
+        "disabled_agents": [],
+        "disabled_tools": []
+      }
+    },
+    {
+      "name": "remote_exec project opts out",
+      "global": {
+        "remote_exec": {
+          "enabled": true,
+          "default_demand": "linux"
+        }
+      },
+      "project": {
+        "remote_exec": {
+          "enabled": false
+        }
+      },
+      "effective": {
+        "disabled_agents": [],
+        "disabled_tools": []
+      }
+    },
+    {
+      "name": "remote_exec needs user consent",
+      "global": {
+        "remote_exec": {
+          "enabled": false
+        }
+      },
+      "project": {
+        "remote_exec": {
+          "enabled": true
+        }
+      },
+      "effective": {
+        "disabled_agents": [],
+        "disabled_tools": []
+      }
+    }
+  ]
+}

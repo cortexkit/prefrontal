@@ -1,0 +1,76 @@
+{
+  "chair_supply": "null",
+  "convergence_assessment": {
+    "chair_supply": [],
+    "continue_rounds": 1,
+    "continue_rounds_note": null,
+    "novelty_rate": 0.35,
+    "read": "The Willow Plot panel agrees on the morning watering flow. Continue for one round to settle the rain gauge fallback, the shared tap allocation, and the acceptance checks for a day when the gauge never reports.",
+    "trajectory": [36, 23, 3],
+    "verdict": "CONTINUE"
+  },
+  "findings": [
+    {"blocking": true, "category": "coherence", "detail": "The intent says rain cancels the morning cycle but also says every bed is watered by noon. State that the noon promise applies to dry days only.", "id": "slot0#1", "question": null, "section": "intent", "where": null},
+    {"blocking": true, "category": "doneness", "detail": "Define what happens if the gauge never checks in: keep the valves closed and mark the gauge as unavailable on the signboard.", "id": "slot2#2", "question": null, "section": "intent", "where": null},
+    {"blocking": true, "category": "scope_honesty", "detail": "Measure the shared tap's daily supply rather than promising every tenant an unlimited refill.", "id": "slot1#3", "question": null, "section": "intent", "where": null},
+    {"blocking": true, "category": "coherence", "detail": "The example with no rain report must be separate from the dry-day example. A missing reading is not a reading of zero.", "id": "slot2#1", "question": null, "section": "acceptance_sketch", "where": null},
+    {"blocking": true, "category": "downstream_usability", "detail": "Give the signboard a distinct gauge-offline state so the gardener can distinguish an outage from a normal rain delay.", "id": "slot1#2", "question": null, "section": "intent", "where": null},
+    {"blocking": true, "category": "scope_honesty", "detail": "Treat a hand-watering recommendation as a notice, not as part of the automatic schedule.", "id": "own#1", "question": null, "section": "intent", "where": null},
+    {"blocking": false, "category": "coherence", "detail": "Use the term shared tap in the intent and in the example so readers know both refer to the same outlet.", "id": "slot0#4", "question": null, "section": "intent", "where": null},
+    {"blocking": false, "category": "needs_evidence", "detail": "The drawing and signboard mock-up disagree about the position of the rain gauge.", "id": "slot0#5", "question": "Which side of the Willow Plot shed has the installed gauge?", "section": "intent", "where": ["garden/diagrams/shed.svg", "garden/docs/signboard.md"]}
+  ],
+  "revised_sections": ["intent", "acceptance_sketch"],
+  "ruling_dispositions": null,
+  "schema": "spec-aggregator-reply-v1",
+  "slice_plan": {
+    "declared_slice_count": 7,
+    "schema": 1,
+    "shared_serialized_paths": [],
+    "slices": [
+      {
+        "id": "shed-layout",
+        "dependencies": [],
+        "file_fence": ["garden/diagrams/shed.svg", "garden/diagrams/beds.svg", "garden/docs/layout.md", "garden/tests/layout_cases.json"],
+        "acceptance_criteria": ["Show the gauge on the side of the shed where it is installed.", "Give each mapped bed a distinct label."]
+      },
+      {
+        "id": "gauge",
+        "dependencies": ["shed-layout"],
+        "file_fence": ["garden/gauge.py"],
+        "acceptance_criteria": ["Read the latest gauge observation.", "Reject a stale report.", "Preserve a reading of zero.", "Return unavailable if no report exists.", "Use millimeters for rainfall."]
+      },
+      {
+        "id": "tap-ledger",
+        "dependencies": ["gauge"],
+        "file_fence": ["garden/tap.py", "garden/tests/test_tap.py"],
+        "acceptance_criteria": ["Set a daily limit in liters.", "Subtract successful refills from the limit.", "Reject a refill above the remaining supply.", "Keep the remaining supply nonnegative.", "Reset the limit the next morning.", "Exercise an empty tap ledger."]
+      },
+      {
+        "id": "morning-schedule",
+        "dependencies": ["tap-ledger"],
+        "file_fence": ["garden/morning.py", "garden/docs/schedule.md", "garden/tests/test_morning.py"],
+        "acceptance_criteria": ["Open valves only when the gauge reports a dry morning.", "Leave valves shut on a rainy morning.", "Leave valves shut when the gauge is unavailable.", "Stop once the shared tap is exhausted."]
+      },
+      {
+        "id": "signboard",
+        "dependencies": ["morning-schedule"],
+        "file_fence": ["garden/signboard.py", "garden/docs/signboard.md"],
+        "acceptance_criteria": ["Render a rain delay separately from a gauge outage.", "Show the remaining tap allocation.", "Use the bed labels from the layout."]
+      },
+      {
+        "id": "notice",
+        "dependencies": ["signboard"],
+        "file_fence": ["garden/notice.py"],
+        "acceptance_criteria": ["Recommend hand watering when the gauge is offline.", "Keep the notice separate from the schedule.", "Include the bed label in the notice.", "Clear the notice after a fresh gauge reading."]
+      },
+      {
+        "id": "morning-examples",
+        "dependencies": ["notice"],
+        "file_fence": ["garden/examples/dry.json", "garden/examples/rain.json", "garden/examples/offline.json", "garden/examples/tap-full.json", "garden/examples/tap-empty.json", "garden/examples/signboard.json", "garden/tests/test_examples.py"],
+        "acceptance_criteria": ["Run the dry-day example from start to finish.", "Verify that rain does not produce an offline notice.", "Verify that an offline gauge never opens a valve."]
+      }
+    ]
+  },
+  "summary": "Selected the intent and acceptance sketch for revision. Test the morning flow on a dry day, a rainy day, and a day with no gauge report before approving the plan.",
+  "unrevised_sections": null
+}

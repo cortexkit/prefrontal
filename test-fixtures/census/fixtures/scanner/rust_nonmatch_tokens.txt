@@ -1,0 +1,13 @@
+# Must NOT match the closed Rust/SQL token rules
+project
+pathname
+module_id
+project_id
+session_id
+routeIdentityKey
+projectRootExists
+stableProjectRoot
+callerSession
+identity
+scope
+workspace

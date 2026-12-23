@@ -1,0 +1,15 @@
+Athena spec status: 1 shown (newest first)
+
+consult: ct_status
+kind: spec
+state: running (dispatch)
+age: 2m
+caller: ses_primary
+rejection: S3-rejected: rejected delivery
+holding: waiting for the active slice
+slice: wi:ct_status:1:s1 · S1-running · in_progress
+dispatch: running · bg_running
+slice: wi:ct_status:1:s2 · S2-undispatched · open
+dispatch: none
+slice: wi:ct_status:1:s3 · S3-rejected · open
+dispatch: rejected · bg_rejected · rejection=rejected delivery

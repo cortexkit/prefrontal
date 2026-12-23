@@ -1,0 +1,22 @@
+{
+  "reply": {
+    "result": {
+      "head_agent_id": "agent_eeeeeeee",
+      "head_name": "Worker owner",
+      "kind": "mason",
+      "scope_ref": "11111111111111111111111111111111",
+      "title": "Restore the index",
+      "work_item_id": "wi_describe"
+    }
+  },
+  "request": {
+    "method": "worker.describe",
+    "params": {
+      "scope_ref": "11111111111111111111111111111111"
+    }
+  },
+  "route": {
+    "principal": "reserved:cingulate",
+    "surface": "management"
+  }
+}

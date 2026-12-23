@@ -1,0 +1,100 @@
+{
+  "history_version": 0,
+  "incarnation": "inc_91c2d8ec94977cc3df78ca17a9e3955f",
+  "messages": [
+    {
+      "mid": "msg_6481f54417e4743599461990",
+      "ordinal": 1,
+      "row": {
+        "parts": [
+          {
+            "part": "0",
+            "text": "Run the example.",
+            "type": "text"
+          }
+        ],
+        "role": "user",
+        "sender": "prefrontal-core",
+        "text": "Run the example."
+      },
+      "written_at": 1700000000100
+    },
+    {
+      "mid": "msg_553c50fec1488ae86ac5684c",
+      "ordinal": 2,
+      "row": {
+        "parts": [],
+        "role": "system",
+        "text": ""
+      },
+      "written_at": 1700000000200
+    },
+    {
+      "mid": "msg_d42b247a8b846f6238353918",
+      "ordinal": 3,
+      "row": {
+        "model": "example/reader",
+        "parts": [
+          {
+            "part": "0",
+            "text": "Running the example.",
+            "type": "text"
+          },
+          {
+            "arguments": "{\"text\":\"example\"}",
+            "call_key": "msg_d42b247a8b846f6238353918/toolu_example",
+            "finished_at": 1700000000315,
+            "name": "echo",
+            "part": "1",
+            "schema_pin": "tp1:echo:f01fa8337e3237141446af66b4e71289da0033a43298fc76449bf01e4f3491e5:1",
+            "started_at": 1700000000305,
+            "tool_call_id": "toolu_example",
+            "type": "tool_call"
+          }
+        ],
+        "role": "assistant",
+        "text": "Running the example."
+      },
+      "written_at": 1700000000300
+    },
+    {
+      "mid": "msg_f99a6dcc461a7b83944c5b00",
+      "ordinal": 4,
+      "row": {
+        "parts": [
+          {
+            "content": "{\"code\":\"echo_refused\",\"outcome\":\"provider_error\",\"message\":\"The tool's error message was too long to show.\\n[The runner cut this result: 1 more line (3000 bytes) was left out.]\"}",
+            "cut": {
+              "bytes_omitted": 3000,
+              "lines_omitted": 1
+            },
+            "is_error": true,
+            "part": "0",
+            "tool_call_id": "toolu_example",
+            "type": "tool_result"
+          }
+        ],
+        "role": "user",
+        "text": ""
+      },
+      "written_at": 1700000000400
+    },
+    {
+      "mid": "msg_918dcae3e4b1f1b963af3d83",
+      "ordinal": 5,
+      "row": {
+        "model": "example/reader",
+        "parts": [
+          {
+            "part": "0",
+            "text": "Complete.",
+            "type": "text"
+          }
+        ],
+        "role": "assistant",
+        "text": "Complete."
+      },
+      "written_at": 1700000000500
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "method": "import.project",
+  "params": {
+    "folders": [
+      "/projects/example"
+    ],
+    "import_id": "import-example",
+    "project_id": "pj-example"
+  }
+}

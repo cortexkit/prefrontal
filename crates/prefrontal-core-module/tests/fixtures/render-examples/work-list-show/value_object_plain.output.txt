@@ -1,0 +1,4 @@
+artifactID: art_1
+count: 2
+detail:
+  ok: true

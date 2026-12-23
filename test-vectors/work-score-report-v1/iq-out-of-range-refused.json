@@ -1,0 +1,19 @@
+{
+  "reply": {
+    "code": "invalid_request",
+    "message": "IQ bounds must be integers from 0 to 100."
+  },
+  "request": {
+    "method": "work.score_report",
+    "params": {
+      "from_ms": 100,
+      "iq_max": 101,
+      "split_effort": false,
+      "to_ms": 300
+    }
+  },
+  "route": {
+    "harness": "ck-desktop",
+    "principal": "direct"
+  }
+}

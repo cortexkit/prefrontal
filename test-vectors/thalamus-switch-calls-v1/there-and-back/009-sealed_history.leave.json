@@ -1,0 +1,16 @@
+{
+  "answer": {
+    "result": {}
+  },
+  "request": {
+    "method": "sealed_history.leave",
+    "params": {
+      "move_id": "switch-to-claude-code",
+      "request_key": "switch-to-claude-code/leave"
+    }
+  },
+  "route": {
+    "harness": "opencode2",
+    "session": "ses_harness_move_border"
+  }
+}

@@ -1,0 +1,135 @@
+{
+  "version": "host-notice/v1",
+  "stamp": "[notice vocabulary {version}]",
+  "source": "TypeScript notice producers captured before entry-19 deletion",
+  "notices": {
+    "daemon_not_reachable": "{moduleId} daemon not reachable (connection {connectionFile}): {detail}",
+    "operation_failed": "{moduleId} {method} failed: {detail}",
+    "dead_route_unclassifiable": "{moduleId} route origin is terminally refused (project_origin_unclassifiable): {origin}; the origin is not a registered/classifiable project; register it as a project or use a classifiable project directory before retrying",
+    "dead_route_invalid": "{moduleId} route origin is terminally refused (project_origin_invalid): {origin}; reconnect is disabled for this process",
+    "parked_origin_managed": "route binding parked: managed worktree origin is not a registered/classifiable project: {origin}",
+    "parked_origin_vanished": "route binding parked: project root vanished (reclaimed worktree): {origin}",
+    "request_error": "Error: {detail}",
+    "request_retry_after": "Error: {detail} (retry after {retryAfterMs}ms)",
+    "rooms_backend_unavailable": "Error: the rooms service is unavailable: {detail}",
+    "rooms_post_indeterminate": "rooms.post outcome remains unknown after 3 attempts for room {roomId} and sendId {sendId}; retry manually with the same sendId. Last transport error: {detail}",
+    "rooms_subscribe_unavailable": "room subscription transport unavailable",
+    "transport_closed": "Harness session transport is closed",
+    "transport_closed_connecting": "Harness session transport closed while connecting",
+    "transport_closed_binding": "Harness session transport closed while binding",
+    "provider_connect_failed": "the host provider failed to connect after {attempts} attempts: {detail}",
+    "pi_transport_not_ready": "Pi session transport is not ready",
+    "pi_subscription_not_ready": "Pi tool subscription transport is not ready",
+    "pi_tool_registration_retired": "Tool registration retired; reload required",
+    "pi_call_identity_absent": "Pi did not expose durable tool call identity",
+    "pi_persona_pending": "Pi session persona material is pending: {detail}",
+    "pi_turn_refused": "Alfonso refused this turn ({code}): {detail}"
+  },
+  "cases": [
+    {
+      "code": "daemon_not_reachable",
+      "args": { "connectionFile": "/tmp/subc.json", "detail": "socket gone", "moduleId": "prefrontal-core" },
+      "expected": "prefrontal-core daemon not reachable (connection /tmp/subc.json): socket gone"
+    },
+    {
+      "code": "operation_failed",
+      "args": { "detail": "route closed", "method": "rooms.read", "moduleId": "prefrontal-core" },
+      "expected": "prefrontal-core rooms.read failed: route closed"
+    },
+    {
+      "code": "dead_route_unclassifiable",
+      "args": { "moduleId": "prefrontal-core", "origin": "/tmp/unregistered" },
+      "expected": "prefrontal-core route origin is terminally refused (project_origin_unclassifiable): /tmp/unregistered; the origin is not a registered/classifiable project; register it as a project or use a classifiable project directory before retrying"
+    },
+    {
+      "code": "dead_route_invalid",
+      "args": { "moduleId": "prefrontal-core", "origin": "relative/path" },
+      "expected": "prefrontal-core route origin is terminally refused (project_origin_invalid): relative/path; reconnect is disabled for this process"
+    },
+    {
+      "code": "parked_origin_managed",
+      "args": { "origin": "/tmp/alfonso/worktree" },
+      "expected": "route binding parked: managed worktree origin is not a registered/classifiable project: /tmp/alfonso/worktree"
+    },
+    {
+      "code": "parked_origin_vanished",
+      "args": { "origin": "/tmp/reclaimed" },
+      "expected": "route binding parked: project root vanished (reclaimed worktree): /tmp/reclaimed"
+    },
+    {
+      "code": "request_error",
+      "args": { "detail": "room not found" },
+      "expected": "Error: room not found"
+    },
+    {
+      "code": "request_retry_after",
+      "args": { "detail": "store busy", "retryAfterMs": "125" },
+      "expected": "Error: store busy (retry after 125ms)"
+    },
+    {
+      "code": "rooms_backend_unavailable",
+      "args": { "detail": "connection refused" },
+      "expected": "Error: the rooms service is unavailable: connection refused"
+    },
+    {
+      "code": "rooms_post_indeterminate",
+      "args": { "detail": "reply lost", "roomId": "rm_1", "sendId": "send_1" },
+      "expected": "rooms.post outcome remains unknown after 3 attempts for room rm_1 and sendId send_1; retry manually with the same sendId. Last transport error: reply lost"
+    },
+    {
+      "code": "rooms_subscribe_unavailable",
+      "args": {},
+      "expected": "room subscription transport unavailable"
+    },
+    {
+      "code": "transport_closed",
+      "args": {},
+      "expected": "Harness session transport is closed"
+    },
+    {
+      "code": "transport_closed_connecting",
+      "args": {},
+      "expected": "Harness session transport closed while connecting"
+    },
+    {
+      "code": "transport_closed_binding",
+      "args": {},
+      "expected": "Harness session transport closed while binding"
+    },
+    {
+      "code": "provider_connect_failed",
+      "args": { "attempts": "5", "detail": "daemon restarting" },
+      "expected": "the host provider failed to connect after 5 attempts: daemon restarting"
+    },
+    {
+      "code": "pi_transport_not_ready",
+      "args": {},
+      "expected": "Pi session transport is not ready"
+    },
+    {
+      "code": "pi_subscription_not_ready",
+      "args": {},
+      "expected": "Pi tool subscription transport is not ready"
+    },
+    {
+      "code": "pi_tool_registration_retired",
+      "args": {},
+      "expected": "Tool registration retired; reload required"
+    },
+    {
+      "code": "pi_call_identity_absent",
+      "args": {},
+      "expected": "Pi did not expose durable tool call identity"
+    },
+    {
+      "code": "pi_persona_pending",
+      "args": { "detail": "material is not ready" },
+      "expected": "Pi session persona material is pending: material is not ready"
+    },
+    {
+      "code": "pi_turn_refused",
+      "args": { "code": "persona_material_pending", "detail": "Pi session persona material is pending: material is not ready" },
+      "expected": "Alfonso refused this turn (persona_material_pending): Pi session persona material is pending: material is not ready"
+    }
+  ]
+}

@@ -1,0 +1,444 @@
+{
+  "consumers": [
+    "desktop",
+    "phone"
+  ],
+  "samples": [
+    {
+      "reply": {
+        "result": {
+          "mutes": [],
+          "nextCursor": null,
+          "notices": [
+            {
+              "attachments": null,
+              "body": null,
+              "createdAt": 10,
+              "id": 1,
+              "key": "host:x",
+              "muted": false,
+              "rateLimited": "none",
+              "readAt": null,
+              "requestedSeverity": "attention",
+              "resolution": null,
+              "resolvedAt": null,
+              "senderId": "head",
+              "senderKind": "agent",
+              "senderName": "head",
+              "severity": "attention",
+              "state": "unread",
+              "title": "fixture",
+              "updatedAt": 10
+            }
+          ]
+        }
+      },
+      "request": {
+        "method": "notice.list",
+        "params": {
+          "limit": 0
+        }
+      }
+    },
+    {
+      "reply": {
+        "result": {
+          "id": 1,
+          "state": "read"
+        }
+      },
+      "request": {
+        "method": "notice.read",
+        "params": {
+          "noticeId": 1
+        }
+      }
+    },
+    {
+      "reply": {
+        "result": {
+          "id": 1,
+          "state": "read"
+        }
+      },
+      "request": {
+        "method": "notice.read",
+        "params": {
+          "noticeId": 1
+        }
+      }
+    },
+    {
+      "reply": {
+        "result": {
+          "muteId": 1,
+          "prefix": "host",
+          "senderId": "head",
+          "senderKind": "agent",
+          "senderName": "head",
+          "until": 86400020
+        }
+      },
+      "request": {
+        "method": "notice.mute",
+        "params": {
+          "duration": "1d",
+          "noticeId": 1,
+          "scope": "prefix"
+        }
+      }
+    },
+    {
+      "reply": {
+        "result": {
+          "muteId": 1,
+          "prefix": "host",
+          "senderId": "head",
+          "senderKind": "agent",
+          "senderName": "head",
+          "until": 86400020
+        }
+      },
+      "request": {
+        "method": "notice.mute",
+        "params": {
+          "duration": "1d",
+          "noticeId": 1,
+          "scope": "prefix"
+        }
+      }
+    },
+    {
+      "reply": {
+        "result": {
+          "mutes": [
+            {
+              "muteId": 1,
+              "prefix": "host",
+              "senderId": "head",
+              "senderKind": "agent",
+              "senderName": "head",
+              "until": 86400020
+            }
+          ],
+          "nextCursor": null,
+          "notices": [
+            {
+              "attachments": null,
+              "body": null,
+              "createdAt": 10,
+              "id": 1,
+              "key": "host:x",
+              "muted": true,
+              "rateLimited": "none",
+              "readAt": 20,
+              "requestedSeverity": "attention",
+              "resolution": null,
+              "resolvedAt": null,
+              "senderId": "head",
+              "senderKind": "agent",
+              "senderName": "head",
+              "severity": "attention",
+              "state": "read",
+              "title": "fixture",
+              "updatedAt": 10
+            }
+          ]
+        }
+      },
+      "request": {
+        "method": "notice.list",
+        "params": {
+          "limit": 500
+        }
+      }
+    },
+    {
+      "reply": {
+        "result": {
+          "muteId": 1
+        }
+      },
+      "request": {
+        "method": "notice.unmute",
+        "params": {
+          "muteId": 1
+        }
+      }
+    },
+    {
+      "reply": {
+        "result": {
+          "muteId": 1
+        }
+      },
+      "request": {
+        "method": "notice.unmute",
+        "params": {
+          "muteId": 1
+        }
+      }
+    },
+    {
+      "reply": {
+        "result": {
+          "id": 1,
+          "state": "dismissed"
+        }
+      },
+      "request": {
+        "method": "notice.dismiss",
+        "params": {
+          "noticeId": 1
+        }
+      }
+    },
+    {
+      "reply": {
+        "result": {
+          "id": 1,
+          "state": "dismissed"
+        }
+      },
+      "request": {
+        "method": "notice.dismiss",
+        "params": {
+          "noticeId": 1
+        }
+      }
+    },
+    {
+      "reply": {
+        "error": {
+          "code": "notice.not_found",
+          "message": "This notice no longer exists: it was deleted or has expired."
+        }
+      },
+      "request": {
+        "method": "notice.read",
+        "params": {
+          "noticeId": 999
+        }
+      }
+    },
+    {
+      "reply": {
+        "error": {
+          "code": "notice.mute_invalid",
+          "message": "This mute can't be set. A mute covers one sender (scope `sender`) or one kind of notice (scope `prefix`), for `1d`, `7d` or `forever`. Muting a kind needs a notice that has a key, and the system can be muted only by kind, never as a whole sender."
+        }
+      },
+      "request": {
+        "method": "notice.mute",
+        "params": {
+          "duration": "1d",
+          "noticeId": 1,
+          "scope": "unknown"
+        }
+      }
+    },
+    {
+      "reply": {
+        "error": {
+          "code": "notice.cursor_invalid",
+          "message": "This list cursor isn't valid. Start the list again without a cursor."
+        }
+      },
+      "request": {
+        "method": "notice.list",
+        "params": {
+          "cursor": "not-a-cursor"
+        }
+      }
+    },
+    {
+      "reply": {
+        "result": {
+          "mutes": [],
+          "nextCursor": null,
+          "notices": [
+            {
+              "attachments": null,
+              "body": null,
+              "createdAt": 30,
+              "id": 2,
+              "key": "resolved",
+              "muted": false,
+              "rateLimited": "none",
+              "readAt": null,
+              "requestedSeverity": "attention",
+              "resolution": "fixture resolution",
+              "resolvedAt": 40,
+              "senderId": "head",
+              "senderKind": "agent",
+              "senderName": "head",
+              "severity": "attention",
+              "state": "resolved",
+              "title": "fixture",
+              "updatedAt": 30
+            }
+          ]
+        }
+      },
+      "request": {
+        "method": "notice.list",
+        "params": {}
+      }
+    },
+    {
+      "reply": {
+        "result": {
+          "mutes": [],
+          "nextCursor": "WyJub3RpY2UtdjEiLDExOSwyMl0",
+          "notices": [
+            {
+              "attachments": null,
+              "body": null,
+              "createdAt": 119,
+              "id": 22,
+              "key": "daily:19",
+              "muted": false,
+              "rateLimited": "daily",
+              "readAt": null,
+              "requestedSeverity": "attention",
+              "resolution": null,
+              "resolvedAt": null,
+              "senderId": "head",
+              "senderKind": "agent",
+              "senderName": "head",
+              "severity": "info",
+              "state": "unread",
+              "title": "fixture",
+              "updatedAt": 119
+            }
+          ]
+        }
+      },
+      "request": {
+        "method": "notice.list",
+        "params": {
+          "limit": 1
+        }
+      }
+    },
+    {
+      "reply": {
+        "result": {
+          "mutes": [],
+          "nextCursor": "WyJub3RpY2UtdjEiLDEzMCwyM10",
+          "notices": [
+            {
+              "attachments": null,
+              "body": null,
+              "createdAt": 130,
+              "id": 23,
+              "key": "exec:task:fixture",
+              "muted": false,
+              "prefixLabel": "stuck work",
+              "rateLimited": "none",
+              "readAt": null,
+              "requestedSeverity": "attention",
+              "resolution": null,
+              "resolvedAt": null,
+              "senderId": "system",
+              "senderKind": "system",
+              "senderName": "system",
+              "severity": "attention",
+              "state": "unread",
+              "title": "fixture",
+              "updatedAt": 130
+            }
+          ]
+        }
+      },
+      "request": {
+        "method": "notice.list",
+        "params": {
+          "limit": 1
+        }
+      }
+    },
+    {
+      "reply": {
+        "result": {
+          "id": 23,
+          "state": "read"
+        }
+      },
+      "request": {
+        "method": "notice.read",
+        "params": {
+          "noticeId": 23
+        }
+      }
+    },
+    {
+      "reply": {
+        "result": {
+          "muteId": 1,
+          "prefix": "exec",
+          "prefixLabel": "stuck work",
+          "senderId": "system",
+          "senderKind": "system",
+          "senderName": "system",
+          "until": null
+        }
+      },
+      "request": {
+        "method": "notice.mute",
+        "params": {
+          "duration": "forever",
+          "noticeId": 23,
+          "scope": "prefix"
+        }
+      }
+    },
+    {
+      "reply": {
+        "result": {
+          "mutes": [
+            {
+              "muteId": 1,
+              "prefix": "exec",
+              "prefixLabel": "stuck work",
+              "senderId": "system",
+              "senderKind": "system",
+              "senderName": "system",
+              "until": null
+            }
+          ],
+          "nextCursor": "WyJub3RpY2UtdjEiLDEzMCwyM10",
+          "notices": [
+            {
+              "attachments": null,
+              "body": null,
+              "createdAt": 130,
+              "id": 23,
+              "key": "exec:task:fixture",
+              "muted": true,
+              "prefixLabel": "stuck work",
+              "rateLimited": "none",
+              "readAt": 150,
+              "requestedSeverity": "attention",
+              "resolution": null,
+              "resolvedAt": null,
+              "senderId": "system",
+              "senderKind": "system",
+              "senderName": "system",
+              "severity": "attention",
+              "state": "read",
+              "title": "fixture",
+              "updatedAt": 130
+            }
+          ]
+        }
+      },
+      "request": {
+        "method": "notice.list",
+        "params": {
+          "limit": 1
+        }
+      }
+    }
+  ]
+}

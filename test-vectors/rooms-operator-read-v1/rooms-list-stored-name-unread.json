@@ -1,0 +1,34 @@
+{
+  "canAck": true,
+  "canPost": true,
+  "headSeq": 9,
+  "memberCount": 2,
+  "mentionCount": 1,
+  "room": {
+    "adjournDeadlineAnchorAt": null,
+    "adjournDeadlineMs": 1800000,
+    "agendaJson": null,
+    "createdAt": 1799999990000,
+    "createdBy": {
+      "harness": "opencode",
+      "sessionId": "ses_room_host"
+    },
+    "entryGraceMs": 600000,
+    "isPrimary": false,
+    "joinPolicy": "invite_only",
+    "maxMeetingLifetimeMs": 7200000,
+    "meetingStartedAt": null,
+    "minQuorum": 1,
+    "mode": "channel",
+    "roomId": "rm_read_vector_channel",
+    "stageTimeoutMs": 300000,
+    "startDeadlineAt": 1800001790000,
+    "startPolicy": "start_without",
+    "startingAt": null,
+    "state": "active",
+    "stateChangedAt": 1799999990000,
+    "title": "Release planning",
+    "updatedAt": 1800000010000
+  },
+  "unreadCount": 2
+}

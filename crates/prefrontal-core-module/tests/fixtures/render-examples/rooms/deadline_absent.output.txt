@@ -1,0 +1,12 @@
+room rm_demo · Design sync · channel · active
+you: Chair · role=chair · rsvp=accepted · ack_cursor=0 · signal_watermark=0
+served_seq: 0
+transcript: none
+board:
+MEMBER	REACTION	HAND	STAGE
+Chair [chair]	-	-	-
+Peer	-	-	-
+raise_queue: empty
+open_poll: none
+terminal: no
+mechanics: see room tool help

@@ -1,0 +1,15 @@
+{
+  "consumers": [
+    "desktop"
+  ],
+  "replies": [
+    {
+      "code": "operator_required",
+      "message": "Only the desktop app on this computer can import chats."
+    }
+  ],
+  "request": {
+    "method": "import.list",
+    "params": {}
+  }
+}

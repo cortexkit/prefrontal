@@ -1,0 +1,17 @@
+{
+  "operation": "peer_send",
+  "args": {
+    "agent": "AFT",
+    "message": "hello",
+    "send_id": "pm_explicit"
+  },
+  "sender_session_id": "ses_main",
+  "created_at_ms": 1700000000000,
+  "outcome": {
+    "outcome": "refused",
+    "refusal": {
+      "code": "delivery_error",
+      "deliveryCode": "queue_full"
+    }
+  }
+}

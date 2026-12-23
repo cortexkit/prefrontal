@@ -1,0 +1,899 @@
+{
+  "consumers": [
+    "desktop"
+  ],
+  "replies": [
+    {
+      "import": {
+        "endedAtMs": null,
+        "importId": "import-04040404040404040404040404040404",
+        "rows": [
+          {
+            "kind": "project",
+            "projectId": "pj-ada",
+            "rowId": "row-03030303030303030303030303030303",
+            "state": "pending",
+            "step": "knowledge",
+            "steps": [
+              {
+                "name": "knowledge",
+                "state": "pending"
+              }
+            ]
+          },
+          {
+            "agentId": null,
+            "chat": {
+              "harness": "pi",
+              "session": "chat-049"
+            },
+            "kind": "chat",
+            "name": "Ada",
+            "projectId": "pj-ada",
+            "role": "head",
+            "rowId": "row-02020202020202020202020202020202",
+            "state": "waiting",
+            "step": "check",
+            "steps": [
+              {
+                "name": "check",
+                "state": "waiting"
+              },
+              {
+                "name": "prepare",
+                "state": "pending"
+              },
+              {
+                "name": "create",
+                "state": "pending"
+              },
+              {
+                "name": "scope",
+                "state": "pending"
+              },
+              {
+                "name": "install",
+                "state": "pending"
+              },
+              {
+                "name": "code_history",
+                "state": "pending"
+              },
+              {
+                "name": "history",
+                "state": "pending"
+              },
+              {
+                "name": "first_view",
+                "state": "pending"
+              },
+              {
+                "name": "adopt",
+                "state": "pending"
+              }
+            ],
+            "supervisorAgentId": null,
+            "tag": "ADA",
+            "waitingOn": "row-03030303030303030303030303030303"
+          }
+        ],
+        "startedAtMs": 1800000000001,
+        "state": "running"
+      },
+      "kind": "resync"
+    },
+    {
+      "kind": "row",
+      "row": {
+        "kind": "project",
+        "projectId": "pj-ada",
+        "rowId": "row-03030303030303030303030303030303",
+        "state": "running",
+        "step": "knowledge",
+        "steps": [
+          {
+            "name": "knowledge",
+            "state": "running"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "row",
+      "row": {
+        "kind": "project",
+        "projectId": "pj-ada",
+        "rowId": "row-03030303030303030303030303030303",
+        "state": "done",
+        "step": "knowledge",
+        "steps": [
+          {
+            "name": "knowledge",
+            "state": "done"
+          }
+        ]
+      }
+    },
+    {
+      "kind": "row",
+      "row": {
+        "agentId": null,
+        "chat": {
+          "harness": "pi",
+          "session": "chat-049"
+        },
+        "kind": "chat",
+        "name": "Ada",
+        "projectId": "pj-ada",
+        "role": "head",
+        "rowId": "row-02020202020202020202020202020202",
+        "state": "pending",
+        "step": "check",
+        "steps": [
+          {
+            "name": "check",
+            "state": "pending"
+          },
+          {
+            "name": "prepare",
+            "state": "pending"
+          },
+          {
+            "name": "create",
+            "state": "pending"
+          },
+          {
+            "name": "scope",
+            "state": "pending"
+          },
+          {
+            "name": "install",
+            "state": "pending"
+          },
+          {
+            "name": "code_history",
+            "state": "pending"
+          },
+          {
+            "name": "history",
+            "state": "pending"
+          },
+          {
+            "name": "first_view",
+            "state": "pending"
+          },
+          {
+            "name": "adopt",
+            "state": "pending"
+          }
+        ],
+        "supervisorAgentId": null,
+        "tag": "ADA",
+        "waitingOn": null
+      }
+    },
+    {
+      "kind": "row",
+      "row": {
+        "agentId": null,
+        "chat": {
+          "harness": "pi",
+          "session": "chat-049"
+        },
+        "kind": "chat",
+        "name": "Ada",
+        "projectId": "pj-ada",
+        "role": "head",
+        "rowId": "row-02020202020202020202020202020202",
+        "state": "running",
+        "step": "check",
+        "steps": [
+          {
+            "name": "check",
+            "state": "running"
+          },
+          {
+            "name": "prepare",
+            "state": "pending"
+          },
+          {
+            "name": "create",
+            "state": "pending"
+          },
+          {
+            "name": "scope",
+            "state": "pending"
+          },
+          {
+            "name": "install",
+            "state": "pending"
+          },
+          {
+            "name": "code_history",
+            "state": "pending"
+          },
+          {
+            "name": "history",
+            "state": "pending"
+          },
+          {
+            "name": "first_view",
+            "state": "pending"
+          },
+          {
+            "name": "adopt",
+            "state": "pending"
+          }
+        ],
+        "supervisorAgentId": null,
+        "tag": "ADA",
+        "waitingOn": null
+      }
+    },
+    {
+      "kind": "row",
+      "row": {
+        "agentId": null,
+        "chat": {
+          "harness": "pi",
+          "session": "chat-049"
+        },
+        "kind": "chat",
+        "name": "Ada",
+        "projectId": "pj-ada",
+        "role": "head",
+        "rowId": "row-02020202020202020202020202020202",
+        "state": "running",
+        "step": "prepare",
+        "steps": [
+          {
+            "name": "check",
+            "state": "done"
+          },
+          {
+            "name": "prepare",
+            "state": "running"
+          },
+          {
+            "name": "create",
+            "state": "pending"
+          },
+          {
+            "name": "scope",
+            "state": "pending"
+          },
+          {
+            "name": "install",
+            "state": "pending"
+          },
+          {
+            "name": "code_history",
+            "state": "pending"
+          },
+          {
+            "name": "history",
+            "state": "pending"
+          },
+          {
+            "name": "first_view",
+            "state": "pending"
+          },
+          {
+            "name": "adopt",
+            "state": "pending"
+          }
+        ],
+        "supervisorAgentId": null,
+        "tag": "ADA",
+        "waitingOn": null
+      }
+    },
+    {
+      "kind": "row",
+      "row": {
+        "agentId": null,
+        "chat": {
+          "harness": "pi",
+          "session": "chat-049"
+        },
+        "kind": "chat",
+        "name": "Ada",
+        "projectId": "pj-ada",
+        "role": "head",
+        "rowId": "row-02020202020202020202020202020202",
+        "state": "running",
+        "step": "create",
+        "steps": [
+          {
+            "name": "check",
+            "state": "done"
+          },
+          {
+            "name": "prepare",
+            "state": "done"
+          },
+          {
+            "name": "create",
+            "state": "running"
+          },
+          {
+            "name": "scope",
+            "state": "pending"
+          },
+          {
+            "name": "install",
+            "state": "pending"
+          },
+          {
+            "name": "code_history",
+            "state": "pending"
+          },
+          {
+            "name": "history",
+            "state": "pending"
+          },
+          {
+            "name": "first_view",
+            "state": "pending"
+          },
+          {
+            "name": "adopt",
+            "state": "pending"
+          }
+        ],
+        "supervisorAgentId": null,
+        "tag": "ADA",
+        "waitingOn": null
+      }
+    },
+    {
+      "kind": "row",
+      "row": {
+        "agentId": "agent_imported",
+        "chat": {
+          "harness": "pi",
+          "session": "chat-049"
+        },
+        "kind": "chat",
+        "name": "Ada",
+        "projectId": "pj-ada",
+        "role": "head",
+        "rowId": "row-02020202020202020202020202020202",
+        "state": "running",
+        "step": "create",
+        "steps": [
+          {
+            "name": "check",
+            "state": "done"
+          },
+          {
+            "name": "prepare",
+            "state": "done"
+          },
+          {
+            "name": "create",
+            "state": "running"
+          },
+          {
+            "name": "scope",
+            "state": "pending"
+          },
+          {
+            "name": "install",
+            "state": "pending"
+          },
+          {
+            "name": "code_history",
+            "state": "pending"
+          },
+          {
+            "name": "history",
+            "state": "pending"
+          },
+          {
+            "name": "first_view",
+            "state": "pending"
+          },
+          {
+            "name": "adopt",
+            "state": "pending"
+          }
+        ],
+        "supervisorAgentId": null,
+        "tag": "ADA",
+        "waitingOn": null
+      }
+    },
+    {
+      "kind": "row",
+      "row": {
+        "agentId": "agent_imported",
+        "chat": {
+          "harness": "pi",
+          "session": "chat-049"
+        },
+        "kind": "chat",
+        "name": "Ada",
+        "projectId": "pj-ada",
+        "role": "head",
+        "rowId": "row-02020202020202020202020202020202",
+        "state": "running",
+        "step": "scope",
+        "steps": [
+          {
+            "name": "check",
+            "state": "done"
+          },
+          {
+            "name": "prepare",
+            "state": "done"
+          },
+          {
+            "name": "create",
+            "state": "done"
+          },
+          {
+            "name": "scope",
+            "state": "running"
+          },
+          {
+            "name": "install",
+            "state": "pending"
+          },
+          {
+            "name": "code_history",
+            "state": "pending"
+          },
+          {
+            "name": "history",
+            "state": "pending"
+          },
+          {
+            "name": "first_view",
+            "state": "pending"
+          },
+          {
+            "name": "adopt",
+            "state": "pending"
+          }
+        ],
+        "supervisorAgentId": null,
+        "tag": "ADA",
+        "waitingOn": null
+      }
+    },
+    {
+      "kind": "row",
+      "row": {
+        "agentId": "agent_imported",
+        "chat": {
+          "harness": "pi",
+          "session": "chat-049"
+        },
+        "kind": "chat",
+        "name": "Ada",
+        "projectId": "pj-ada",
+        "role": "head",
+        "rowId": "row-02020202020202020202020202020202",
+        "state": "running",
+        "step": "install",
+        "steps": [
+          {
+            "name": "check",
+            "state": "done"
+          },
+          {
+            "name": "prepare",
+            "state": "done"
+          },
+          {
+            "name": "create",
+            "state": "done"
+          },
+          {
+            "name": "scope",
+            "state": "done"
+          },
+          {
+            "name": "install",
+            "state": "running"
+          },
+          {
+            "name": "code_history",
+            "state": "pending"
+          },
+          {
+            "name": "history",
+            "state": "pending"
+          },
+          {
+            "name": "first_view",
+            "state": "pending"
+          },
+          {
+            "name": "adopt",
+            "state": "pending"
+          }
+        ],
+        "supervisorAgentId": null,
+        "tag": "ADA",
+        "waitingOn": null
+      }
+    },
+    {
+      "kind": "row",
+      "row": {
+        "agentId": "agent_imported",
+        "chat": {
+          "harness": "pi",
+          "session": "chat-049"
+        },
+        "kind": "chat",
+        "name": "Ada",
+        "projectId": "pj-ada",
+        "role": "head",
+        "rowId": "row-02020202020202020202020202020202",
+        "state": "running",
+        "step": "code_history",
+        "steps": [
+          {
+            "name": "check",
+            "state": "done"
+          },
+          {
+            "name": "prepare",
+            "state": "done"
+          },
+          {
+            "name": "create",
+            "state": "done"
+          },
+          {
+            "name": "scope",
+            "state": "done"
+          },
+          {
+            "name": "install",
+            "state": "done"
+          },
+          {
+            "name": "code_history",
+            "state": "running"
+          },
+          {
+            "name": "history",
+            "state": "pending"
+          },
+          {
+            "name": "first_view",
+            "state": "pending"
+          },
+          {
+            "name": "adopt",
+            "state": "pending"
+          }
+        ],
+        "supervisorAgentId": null,
+        "tag": "ADA",
+        "waitingOn": null
+      }
+    },
+    {
+      "kind": "row",
+      "row": {
+        "agentId": "agent_imported",
+        "chat": {
+          "harness": "pi",
+          "session": "chat-049"
+        },
+        "kind": "chat",
+        "name": "Ada",
+        "projectId": "pj-ada",
+        "role": "head",
+        "rowId": "row-02020202020202020202020202020202",
+        "state": "running",
+        "step": "history",
+        "steps": [
+          {
+            "name": "check",
+            "state": "done"
+          },
+          {
+            "name": "prepare",
+            "state": "done"
+          },
+          {
+            "name": "create",
+            "state": "done"
+          },
+          {
+            "name": "scope",
+            "state": "done"
+          },
+          {
+            "name": "install",
+            "state": "done"
+          },
+          {
+            "name": "code_history",
+            "state": "done"
+          },
+          {
+            "name": "history",
+            "state": "running"
+          },
+          {
+            "name": "first_view",
+            "state": "pending"
+          },
+          {
+            "name": "adopt",
+            "state": "pending"
+          }
+        ],
+        "supervisorAgentId": null,
+        "tag": "ADA",
+        "waitingOn": null
+      }
+    },
+    {
+      "kind": "row",
+      "row": {
+        "agentId": "agent_imported",
+        "chat": {
+          "harness": "pi",
+          "session": "chat-049"
+        },
+        "kind": "chat",
+        "name": "Ada",
+        "projectId": "pj-ada",
+        "role": "head",
+        "rowId": "row-02020202020202020202020202020202",
+        "state": "running",
+        "step": "first_view",
+        "steps": [
+          {
+            "name": "check",
+            "state": "done"
+          },
+          {
+            "name": "prepare",
+            "state": "done"
+          },
+          {
+            "name": "create",
+            "state": "done"
+          },
+          {
+            "name": "scope",
+            "state": "done"
+          },
+          {
+            "name": "install",
+            "state": "done"
+          },
+          {
+            "name": "code_history",
+            "state": "done"
+          },
+          {
+            "name": "history",
+            "state": "done"
+          },
+          {
+            "name": "first_view",
+            "state": "running"
+          },
+          {
+            "name": "adopt",
+            "state": "pending"
+          }
+        ],
+        "supervisorAgentId": null,
+        "tag": "ADA",
+        "waitingOn": null
+      }
+    },
+    {
+      "kind": "row",
+      "row": {
+        "agentId": "agent_imported",
+        "chat": {
+          "harness": "pi",
+          "session": "chat-049"
+        },
+        "kind": "chat",
+        "name": "Ada",
+        "projectId": "pj-ada",
+        "role": "head",
+        "rowId": "row-02020202020202020202020202020202",
+        "state": "running",
+        "step": "adopt",
+        "steps": [
+          {
+            "name": "check",
+            "state": "done"
+          },
+          {
+            "name": "prepare",
+            "state": "done"
+          },
+          {
+            "name": "create",
+            "state": "done"
+          },
+          {
+            "name": "scope",
+            "state": "done"
+          },
+          {
+            "name": "install",
+            "state": "done"
+          },
+          {
+            "name": "code_history",
+            "state": "done"
+          },
+          {
+            "name": "history",
+            "state": "done"
+          },
+          {
+            "name": "first_view",
+            "state": "done"
+          },
+          {
+            "name": "adopt",
+            "state": "running"
+          }
+        ],
+        "supervisorAgentId": null,
+        "tag": "ADA",
+        "waitingOn": null
+      }
+    },
+    {
+      "kind": "row",
+      "row": {
+        "agentId": "agent_imported",
+        "chat": {
+          "harness": "pi",
+          "session": "chat-049"
+        },
+        "kind": "chat",
+        "name": "Ada",
+        "projectId": "pj-ada",
+        "role": "head",
+        "rowId": "row-02020202020202020202020202020202",
+        "state": "done",
+        "step": "adopt",
+        "steps": [
+          {
+            "name": "check",
+            "state": "done"
+          },
+          {
+            "name": "prepare",
+            "state": "done"
+          },
+          {
+            "name": "create",
+            "state": "done"
+          },
+          {
+            "name": "scope",
+            "state": "done"
+          },
+          {
+            "name": "install",
+            "state": "done"
+          },
+          {
+            "name": "code_history",
+            "state": "done"
+          },
+          {
+            "name": "history",
+            "state": "done"
+          },
+          {
+            "name": "first_view",
+            "state": "done"
+          },
+          {
+            "name": "adopt",
+            "state": "done"
+          }
+        ],
+        "supervisorAgentId": null,
+        "tag": "ADA",
+        "waitingOn": null
+      }
+    },
+    {
+      "import": {
+        "endedAtMs": 1800000000001,
+        "importId": "import-04040404040404040404040404040404",
+        "rows": [
+          {
+            "kind": "project",
+            "projectId": "pj-ada",
+            "rowId": "row-03030303030303030303030303030303",
+            "state": "done",
+            "step": "knowledge",
+            "steps": [
+              {
+                "name": "knowledge",
+                "state": "done"
+              }
+            ]
+          },
+          {
+            "agentId": "agent_imported",
+            "chat": {
+              "harness": "pi",
+              "session": "chat-049"
+            },
+            "kind": "chat",
+            "name": "Ada",
+            "projectId": "pj-ada",
+            "role": "head",
+            "rowId": "row-02020202020202020202020202020202",
+            "state": "done",
+            "step": "adopt",
+            "steps": [
+              {
+                "name": "check",
+                "state": "done"
+              },
+              {
+                "name": "prepare",
+                "state": "done"
+              },
+              {
+                "name": "create",
+                "state": "done"
+              },
+              {
+                "name": "scope",
+                "state": "done"
+              },
+              {
+                "name": "install",
+                "state": "done"
+              },
+              {
+                "name": "code_history",
+                "state": "done"
+              },
+              {
+                "name": "history",
+                "state": "done"
+              },
+              {
+                "name": "first_view",
+                "state": "done"
+              },
+              {
+                "name": "adopt",
+                "state": "done"
+              }
+            ],
+            "supervisorAgentId": null,
+            "tag": "ADA",
+            "waitingOn": null
+          }
+        ],
+        "startedAtMs": 1800000000001,
+        "state": "done"
+      },
+      "kind": "import"
+    }
+  ],
+  "request": {
+    "method": "import.watch",
+    "params": {
+      "importId": "import-04040404040404040404040404040404"
+    }
+  }
+}

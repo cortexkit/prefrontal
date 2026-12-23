@@ -1,0 +1,16 @@
+{
+  "reply": "{\"error\":{\"code\":\"artifact_foreign_project\",\"message\":\"artifact art_0000000000000006 failed the project check: artifact project another-project does not match caller project phone-reader-project\"}}",
+  "request": {
+    "method": "artifact.get",
+    "params": {
+      "artifact_id": "art_0000000000000006"
+    },
+    "route": {
+      "harness": "fed-phone:artifact-reader-fixture",
+      "operator": true,
+      "principal": "reserved:callosum",
+      "project_id": "phone-reader-project",
+      "session": "ses_artifact_reader_phone"
+    }
+  }
+}

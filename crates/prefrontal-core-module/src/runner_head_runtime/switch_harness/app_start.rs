@@ -1,0 +1,207 @@
+use prefrontal_base::harness_move::ports::{
+    Answer, CallFailure, CallResult, ComposedPlan, FirstSend, Refused, Start,
+};
+use prefrontal_core_store::runner_head_typed::PreparedFirstSend;
+
+use super::*;
+use crate::harness_move_clients::model_runner::start_failure;
+
+fn not_sent(error: impl std::fmt::Debug) -> CallFailure {
+    CallFailure::transport("not_sent", format!("{error:?}"), true)
+}
+
+#[async_trait]
+impl Start for ManagerRuntime {
+    /// From the model facts that also size the evidence package of a review. A
+    /// model's window holds its input and its longest answer.
+    async fn input_limit(&self, _: &str, model: &Value) -> Option<u64> {
+        let key = format!(
+            "{}/{}",
+            model["provider"].as_str()?,
+            model["model"].as_str()?
+        );
+        let fact = self.routing_recorder().cached_budget_fact(&key)?;
+        input_tokens(fact.context_window?, fact.max_output_tokens)
+    }
+
+    async fn commit_thalamus(&self, switch_id: &str) -> CallResult<()> {
+        let row = load(&self.store, switch_id).map_err(not_sent)?;
+        let destination = row
+            .destination
+            .filter(|binding| row.origin == SwitchOrigin::App && binding.runner_module == RUNNER)
+            .ok_or_else(|| not_sent("no staged Thalamus destination"))?;
+        commit(&self.store, self, switch_id, &destination.native_session)
+            .await
+            .map(|_| ())
+            .map_err(|error| match error.code.as_str() {
+                "runner_head_switch_store"
+                | "runner_head_switch_draining"
+                | "runner_head_switch_plan_failed" => not_sent(error.message),
+                "runner_head_switch_host_plan_mismatch" => CallFailure::UnreadableReply,
+                _ => start_failure(error),
+            })
+    }
+
+    async fn compose_broca(&self, _: &str, staged: &RunnerHeadBinding) -> CallResult<ComposedPlan> {
+        let (mut port, scope) = self
+            .staged_runner_port(staged, true)
+            .await
+            .map_err(not_sent)?;
+        let reply = port.describe().await.map_err(start_failure)?;
+        let describe =
+            check_runner_head_describe(&staged.runner_module, Ok(reply)).map_err(start_failure)?;
+        if !crate::fetch_plan::admission::describe_advertises_plans(&describe) {
+            return Err(CallFailure::UnreadableReply);
+        }
+        let model = runner_head::binding_model(staged).map_err(not_sent)?;
+        let composed = self
+            .compose_runner_head_plan(
+                Path::new(&staged.project_root),
+                &staged.runner_module,
+                &model,
+                runner_capabilities(&describe),
+                scope,
+                true,
+                &describe,
+            )
+            .await
+            .map_err(not_sent)?;
+        // The driver pins this plan in the switch before attempting the send.
+        Ok(ComposedPlan {
+            plan: composed.value,
+            identity: composed.identity,
+            route_projection: composed.head_route_projection,
+        })
+    }
+
+    async fn first_send(
+        &self,
+        pinned: &RunnerHeadBinding,
+        request: &FirstSend,
+    ) -> CallResult<Answer<Value, Refused>> {
+        let (port, _) = self
+            .staged_runner_port(pinned, true)
+            .await
+            .map_err(not_sent)?;
+        send_first(&port, pinned, request).await
+    }
+
+    async fn register(&self, _: &str, destination: &RunnerHeadBinding) -> CallResult<()> {
+        SwitchRunner::register(self, destination)
+            .await
+            .map_err(start_failure)
+    }
+
+    async fn end_binding(&self, switch_id: &str, source: &RunnerHeadBinding) -> CallResult<()> {
+        let row = load(&self.store, switch_id).map_err(not_sent)?;
+        SwitchRunner::end_binding(self, source, row.source_epoch)
+            .await
+            .map_err(start_failure)
+    }
+}
+
+fn input_tokens(window: u64, longest_answer: Option<u64>) -> Option<u64> {
+    window
+        .checked_sub(longest_answer.unwrap_or(0))
+        .filter(|tokens| *tokens > 0)
+}
+
+async fn send_first(
+    port: &dyn RunnerHeadPort,
+    pinned: &RunnerHeadBinding,
+    request: &FirstSend,
+) -> CallResult<Answer<Value, Refused>> {
+    let params = first_send_params(pinned, request)?;
+    let reply = port.call(runner_head::OP_SESSION_SEND, params).await;
+    crate::harness_move_clients::model_runner::decode_start_send(reply)
+}
+
+fn first_send_params(pinned: &RunnerHeadBinding, request: &FirstSend) -> CallResult<Value> {
+    // The live head still points to the old chat until cutover finishes. Use
+    // the switch's pinned plan and sealed model, plus its fixed send id and
+    // prompt, so a replay still sends the same request to the new chat.
+    let params = json!({
+        "send_id": request.send_id,
+        "prompt": request.prompt,
+        "model": pinned.model,
+        "plan": pinned.plan,
+    });
+    let prepared = PreparedFirstSend::new(&pinned.plan_identity, &params).map_err(not_sent)?;
+    if prepared.plan().identity().is_empty() || prepared.send_id().is_empty() {
+        return Err(not_sent("first send is missing its pinned plan or send id"));
+    }
+    Ok(params)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_input_limit_leaves_room_for_the_longest_answer() {
+        assert_eq!(input_tokens(200_000, Some(64_000)), Some(136_000));
+        assert_eq!(input_tokens(200_000, None), Some(200_000));
+        assert_eq!(input_tokens(8_000, Some(8_000)), None);
+        assert_eq!(input_tokens(8_000, Some(9_000)), None);
+    }
+
+    #[derive(Default)]
+    struct LostReply(Mutex<Vec<Vec<u8>>>);
+
+    #[async_trait]
+    impl RunnerHeadPort for LostReply {
+        async fn call(&self, method: &str, params: Value) -> Result<Value, ErrorBody> {
+            assert_eq!(method, runner_head::OP_SESSION_SEND);
+            let mut captured = self.0.lock().unwrap();
+            captured.push(serde_json::to_vec(&params).unwrap());
+            if captured.len() == 1 {
+                Err(ErrorBody::new("runner_head_outcome_unknown", "lost reply"))
+            } else {
+                Ok(json!({"state":"active","run_id":"run-first"}))
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn broca_first_send_after_lost_reply_uses_byte_identical_params() {
+        let port = LostReply::default();
+        let request = FirstSend {
+            send_id: "sw:first".into(),
+            prompt: "Test first message.",
+        };
+        let binding = RunnerHeadBinding {
+            agent_id: "head".into(),
+            runner_module: "broca".into(),
+            harness: "broca".into(),
+            native_session: "ses_destination".into(),
+            project_root: "/project".into(),
+            model: json!({"provider":"stub", "model":"m", "variant":"sealed"}),
+            plan: json!({"composition_digest":"pinned-plan", "compaction_item":{"preset":"head"}}),
+            plan_identity: "pinned-plan".into(),
+            host_started_at_ms: None,
+            adopted_at_ms: None,
+        };
+        let durable = serde_json::to_vec(&binding).unwrap();
+        assert!(matches!(
+            send_first(&port, &binding, &request).await,
+            Err(CallFailure::Transport {
+                before_dispatch: false,
+                ..
+            })
+        ));
+        drop(binding);
+        let restored: RunnerHeadBinding = serde_json::from_slice(&durable).unwrap();
+        assert!(matches!(
+            send_first(&port, &restored, &request).await,
+            Ok(Answer::Accepted(_))
+        ));
+        let sends = port.0.lock().unwrap();
+        assert_eq!(sends.len(), 2);
+        assert_eq!(sends[0], sends[1]);
+        let sent: Value = serde_json::from_slice(&sends[1]).unwrap();
+        assert_eq!(
+            sent,
+            json!({"send_id":"sw:first", "prompt":"Test first message.", "model":restored.model,"plan":restored.plan})
+        );
+    }
+}

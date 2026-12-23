@@ -1,0 +1,69 @@
+{
+  "reply": {
+    "result": {
+      "agents": [
+        {
+          "agent_generation": 1,
+          "agent_id": "agent_aabb0001",
+          "created_at": 1,
+          "labels": [],
+          "name": "Probe Example",
+          "name_version": 1,
+          "probe": true,
+          "project_id": "project-team",
+          "reachability": {
+            "state": "unknown"
+          },
+          "residence": {
+            "address_json": {
+              "server": "fixture",
+              "session": "ses_probe",
+              "version": 1
+            },
+            "harness": "opencode",
+            "machine_id": "11111111111111111111111111111111",
+            "residence_epoch": 0,
+            "residence_state": "live"
+          },
+          "role": "head",
+          "tag": "probe-example"
+        },
+        {
+          "agent_generation": 1,
+          "agent_id": "agent_aabb0002",
+          "created_at": 1,
+          "labels": [],
+          "name": "Normal Example",
+          "name_version": 1,
+          "project_id": "project-other",
+          "reachability": {
+            "state": "unknown"
+          },
+          "residence": {
+            "address_json": {
+              "server": "fixture",
+              "session": "ses_normal",
+              "version": 1
+            },
+            "harness": "opencode",
+            "machine_id": "11111111111111111111111111111111",
+            "residence_epoch": 0,
+            "residence_state": "live"
+          },
+          "role": "head",
+          "tag": "normal-example"
+        }
+      ],
+      "generation": 1,
+      "incarnation": "0123456789abcdef"
+    }
+  },
+  "request": {
+    "method": "agent.list",
+    "params": {}
+  },
+  "route": {
+    "harness": "fed-phone:probe-fixture",
+    "principal": "reserved:callosum"
+  }
+}

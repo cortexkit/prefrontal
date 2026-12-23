@@ -1,0 +1,43 @@
+{
+  "consumers": [
+    "desktop"
+  ],
+  "replies": [
+    {
+      "agent_id": "switch-app-head",
+      "applied_generation": 176,
+      "applies": "next_run",
+      "apply_mode": "next_run",
+      "generation": 189,
+      "model_after": {
+        "model": "claude",
+        "provider": "anthropic",
+        "service_tier": "standard"
+      },
+      "model_before": {
+        "model": "claude",
+        "provider": "anthropic",
+        "service_tier": "standard"
+      },
+      "next_view_at_ms": 1700021600000,
+      "next_view_supported": false,
+      "notice_templates_changed": true,
+      "other_plan_details_changed": false,
+      "pending": true,
+      "pending_generation": 189,
+      "schemas": "unavailable",
+      "since_ms": 1700000000000,
+      "system_text": [],
+      "tool_modules": {},
+      "tools_added": [],
+      "tools_changed": [],
+      "tools_removed": []
+    }
+  ],
+  "request": {
+    "method": "runner_head.pending_changes",
+    "params": {
+      "agent_id": "switch-app-head"
+    }
+  }
+}

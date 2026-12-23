@@ -1,0 +1,32 @@
+{
+  "answer": {
+    "result": {
+      "idle": false,
+      "queued": 0,
+      "sealing": {
+        "done": 22,
+        "total": 32
+      }
+    }
+  },
+  "request": {
+    "method": "harness_move.freeze",
+    "params": {
+      "move_id": "switch-to-opencode2",
+      "request_key": "switch-to-opencode2/freeze",
+      "sealed": {
+        "to": {
+          "harness": "opencode2",
+          "model": {
+            "model": "probe",
+            "provider": "probe"
+          }
+        }
+      }
+    }
+  },
+  "route": {
+    "harness": "claude-code",
+    "session": "switch-to-claude-code-chat"
+  }
+}

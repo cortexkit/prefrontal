@@ -1,0 +1,8 @@
+[
+  {
+    "path": "test-vectors/wernicke-external-rooms-v1/chat-deliver.json",
+    "category": "account-id",
+    "sha256": "b24f07705a6940158a14d31b4c84a16c49f867f9f2fd586eb0154f8be509f719",
+    "reason": "Chat Bots' recorded samples use the synthetic fixture account 01KYACCOUNTALICE0000000000 for the linked person Alice; it names no real account."
+  }
+]

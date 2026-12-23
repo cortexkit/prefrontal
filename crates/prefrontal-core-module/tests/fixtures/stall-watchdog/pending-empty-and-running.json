@@ -1,0 +1,25 @@
+[
+  {
+    "role": "assistant",
+    "createdAt": 1000,
+    "isCompaction": false,
+    "seq": "streamed_tool_batch",
+    "parts": [
+      {
+        "kind": "tool_call",
+        "name": "bash",
+        "state": "running",
+        "input": { "command": "cargo nextest run" },
+        "call_id": "genuine_bash",
+        "started_at": 1000
+      },
+      {
+        "kind": "tool_call",
+        "name": "edit",
+        "state": "pending",
+        "input": {},
+        "call_id": "cut_off_edit"
+      }
+    ]
+  }
+]

@@ -1,0 +1,374 @@
+//! Durable redispatch of phone pushes.
+//!
+//! A receipt that says a phone may be tried again (the vault could not seal
+//! for it, or the hosted route answered retryable) carries the time its next
+//! attempt is due, computed when the receipt is written: 30 s after the first
+//! failure, doubling to a 15-minute cap. Each cadence tick reads the due
+//! receipts from one index and resends to exactly those phones through the
+//! normal send path, under the same delivery gate and per-phone receipt check,
+//! so a retry and an ordinary send can never both reach a phone. A retry stops
+//! when its ask or permission card leaves pending, when a newer delivery
+//! replaced it, or when the phone accepts it. Presence can postpone the next
+//! attempt without recording a failure or spending the retry budget.
+
+use std::collections::{BTreeMap, HashSet};
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+
+use prefrontal_core::ask::store::AskStore;
+use prefrontal_core::ask::types::AskRecipientKind;
+
+use crate::manager_runtime::ManagerRuntime;
+use crate::push_sender::PushKind;
+
+/// Due receipts handled in one pass; the rest wait for the next tick.
+const DUE_BATCH: usize = 64;
+
+/// How long recovery waits before rechecking an ask kept off the phone.
+const OFF_PHONE_RECHECK_MS: i64 = 5 * 60_000;
+
+pub(crate) enum AskPushOutcome {
+    Reached(HashSet<String>),
+    PresenceHeld,
+    Settled,
+}
+
+enum Redispatch {
+    /// The record settled or its delivery was superseded: stop retrying it.
+    Settled,
+    /// Sent; these receipt keys were reached or reported on.
+    Reached(HashSet<String>),
+    /// The send could not be attempted now; try again next tick.
+    Deferred,
+    /// Presence kept the ask off the phone; recheck it in five minutes.
+    PresenceHeld,
+}
+
+impl ManagerRuntime {
+    /// Start one redispatch pass on its own task unless one is still running,
+    /// so a slow vault or hosted route never delays the cadence tick.
+    pub(crate) fn spawn_push_redispatch(self: &Arc<Self>, now: i64) {
+        if self.push_redispatch_in_flight.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let runtime = Arc::clone(self);
+        tokio::spawn(async move {
+            runtime.redispatch_due_pushes(now).await;
+            runtime
+                .push_redispatch_in_flight
+                .store(false, Ordering::SeqCst);
+        });
+    }
+
+    /// Resend every delivery whose retry is due at `now`. Returns how many
+    /// deliveries were resent.
+    pub async fn redispatch_due_pushes(&self, now: i64) -> usize {
+        let recovered = self.dispatch_say_retractions(now).await
+            + self.recover_missing_ask_pushes(now).await
+            + self.recover_user_notice_pushes(now).await;
+        let due = match self.store.due_push_redispatches(now, DUE_BATCH) {
+            Ok(due) => due,
+            Err(error) => {
+                eprintln!("[push] redispatch read failed: {error}");
+                return recovered;
+            }
+        };
+        let mut groups: BTreeMap<(String, String, bool), (HashSet<String>, HashSet<String>)> =
+            BTreeMap::new();
+        for row in due {
+            let group = groups
+                .entry((row.record_id, row.delivery_key, row.lookup_retry))
+                .or_default();
+            group.0.insert(row.device_fingerprint);
+            group.1.insert(row.device);
+        }
+        let mut resent = recovered;
+        for ((record_id, delivery_key, lookup_retry), (fingerprints, devices)) in groups {
+            let outcome = if delivery_key.starts_with("notice-summary:")
+                || delivery_key.starts_with("notice-")
+            {
+                match self
+                    .push_user_notice_key_with_lookup_retry(
+                        &delivery_key,
+                        now,
+                        Some(&fingerprints),
+                        lookup_retry,
+                    )
+                    .await
+                {
+                    Some(reached) if reached.is_empty() => Redispatch::Settled,
+                    Some(reached) => Redispatch::Reached(reached),
+                    None => Redispatch::Deferred,
+                }
+            } else if let Some(round) =
+                crate::session_notice::elicitation_push_key_round(&record_id, &delivery_key)
+            {
+                self.redispatch_elicitation(&record_id, round, &fingerprints)
+                    .await
+            } else {
+                self.redispatch_ask(&record_id, &delivery_key, now, &fingerprints, lookup_retry)
+                    .await
+            };
+            let bookkeeping = match outcome {
+                Redispatch::Settled if lookup_retry => devices.iter().try_for_each(|device| {
+                    self.store
+                        .clear_push_redispatch(&record_id, &delivery_key, Some(device))
+                }),
+                Redispatch::Settled => {
+                    self.store
+                        .clear_push_redispatch(&record_id, &delivery_key, None)
+                }
+                Redispatch::Reached(reached)
+                    if reached.contains(crate::push_sender::ROSTER_READ_DEVICE) =>
+                {
+                    // No phone was tried, so no due phone can be cleared:
+                    // each keeps its retry for the next pass.
+                    Ok(())
+                }
+                Redispatch::Reached(reached) => {
+                    resent += 1;
+                    // A phone that left the roster, or that another send
+                    // reached first, got no new receipt: stop retrying it.
+                    devices
+                        .iter()
+                        .filter(|device| !reached.contains(*device))
+                        .try_for_each(|device| {
+                            self.store.clear_push_redispatch(
+                                &record_id,
+                                &delivery_key,
+                                Some(device),
+                            )
+                        })
+                }
+                Redispatch::Deferred => Ok(()),
+                Redispatch::PresenceHeld => devices.iter().try_for_each(|device| {
+                    self.store.defer_push_redispatch(
+                        &record_id,
+                        &delivery_key,
+                        device,
+                        now,
+                        now.saturating_add(OFF_PHONE_RECHECK_MS),
+                    )
+                }),
+            };
+            if let Err(error) = bookkeeping {
+                eprintln!("[push] redispatch bookkeeping failed for {record_id}: {error}");
+            }
+        }
+        resent
+    }
+
+    async fn recover_missing_ask_pushes(&self, now: i64) -> usize {
+        let missing = match self.store.missing_ask_pushes(now) {
+            Ok(missing) => missing,
+            Err(error) => {
+                eprintln!("[push] missing first-send read failed: {error}");
+                return 0;
+            }
+        };
+        let mut recovered = 0;
+        // A round kept off the phone has no delivery receipt for that round,
+        // so it is found again on every pass. Recheck presence only after the
+        // last off-phone decision is five minutes old.
+        let ids: Vec<String> = missing
+            .iter()
+            .map(|candidate| candidate.ask.request_id.clone())
+            .collect();
+        let recently_off_phone: HashSet<String> = match self.store.presence_deliveries("ask", &ids)
+        {
+            Ok(rows) => rows
+                .into_iter()
+                .filter(|row| {
+                    row.deliver != "phone"
+                        && now.saturating_sub(row.decided_at_ms) < OFF_PHONE_RECHECK_MS
+                })
+                .map(|row| row.id)
+                .collect(),
+            Err(error) => {
+                eprintln!("[push] missing first-send read failed: {error}");
+                return 0;
+            }
+        };
+        for candidate in missing {
+            if recently_off_phone.contains(&candidate.ask.request_id) {
+                continue;
+            }
+            if !crate::push_sender::ask_delivery_eligible(&candidate.ask)
+                || candidate.ask.silence_policy.as_ref().is_some_and(|policy| {
+                    policy.mode == prefrontal_core::ask::types::SilencePolicyMode::VetoWindow
+                        && policy.wait_until.is_some_and(|deadline| deadline <= now)
+                })
+            {
+                continue;
+            }
+            let key = crate::push_sender::ask_delivery_key(
+                &candidate.ask.request_id,
+                candidate.revision,
+                candidate.round,
+            );
+            // An empty roster or read outage can leave a delivery without a
+            // receipt across several passes. Report it only once per process.
+            static LOGGED: std::sync::OnceLock<
+                std::sync::Mutex<crate::push_sender::BoundedSet<String>>,
+            > = std::sync::OnceLock::new();
+            if LOGGED
+                .get_or_init(Default::default)
+                .lock()
+                .expect("push recovery log poisoned")
+                .insert(key.clone())
+            {
+                eprintln!("[push] recovering lost first delivery {key}");
+            }
+            if self
+                .push_ask_to_devices(
+                    &candidate.ask,
+                    PushKind::Delivery,
+                    candidate.event_at_ms,
+                    now,
+                    Some(&key),
+                    None,
+                    None,
+                    Some(
+                        &prefrontal_core_store::presence_delivery::AskPresenceTarget::Revision(
+                            candidate.revision,
+                        ),
+                    ),
+                    None,
+                )
+                .await
+                .is_some_and(
+                    |outcome| matches!(outcome, AskPushOutcome::Reached(keys) if !keys.is_empty()),
+                )
+            {
+                recovered += 1;
+            }
+        }
+        recovered
+    }
+
+    async fn redispatch_ask(
+        &self,
+        record_id: &str,
+        delivery_key: &str,
+        now: i64,
+        fingerprints: &HashSet<String>,
+        lookup_retry: bool,
+    ) -> Redispatch {
+        let ask = match AskStore::get(self.store.as_ref(), record_id) {
+            Ok(Some(ask)) => ask,
+            Ok(None) => return Redispatch::Settled,
+            Err(error) => {
+                eprintln!("[push] redispatch ask read failed for {record_id}: {error}");
+                return Redispatch::Deferred;
+            }
+        };
+        let pending = ask.recipient_kind == AskRecipientKind::User
+            && ask.answered_at.is_none()
+            && ask.canceled_at.is_none()
+            && ask.auto_proceeded_at.is_none();
+        if !pending {
+            return Redispatch::Settled;
+        }
+        if lookup_retry
+            && (!crate::push_sender::ask_delivery_eligible(&ask)
+                || ask.silence_policy.as_ref().is_some_and(|policy| {
+                    policy.mode == prefrontal_core::ask::types::SilencePolicyMode::VetoWindow
+                        && policy.wait_until.is_some_and(|deadline| deadline <= now)
+                }))
+        {
+            return Redispatch::Settled;
+        }
+        let projection = match self.store.ask_wire_projection(&ask) {
+            Ok(projection) => projection,
+            Err(error) => {
+                eprintln!("[push] redispatch ask read failed for {record_id}: {error}");
+                return Redispatch::Deferred;
+            }
+        };
+        // The same key the delivery planner builds; a different key means a
+        // newer revision or round superseded this retry.
+        let current_key = crate::push_sender::ask_delivery_key(
+            &ask.request_id,
+            projection["revision"].as_i64().unwrap_or(1),
+            projection["round"].as_i64().unwrap_or(1),
+        );
+        if current_key != delivery_key {
+            return Redispatch::Settled;
+        }
+        let Ok(Some((ask, form))) = self.ask_delivery_snapshot(&ask) else {
+            return Redispatch::Deferred;
+        };
+        let event_at_ms = projection["updatedAtMs"]
+            .as_i64()
+            .unwrap_or(ask.asked_at)
+            .max(ask.asked_at);
+        match self
+            .push_ask_to_devices(
+                &ask,
+                PushKind::Delivery,
+                event_at_ms,
+                now,
+                Some(delivery_key),
+                form.as_ref(),
+                None,
+                Some(
+                    &prefrontal_core_store::presence_delivery::AskPresenceTarget::Revision(
+                        projection["revision"].as_i64().unwrap_or(1),
+                    ),
+                ),
+                Some(fingerprints),
+            )
+            .await
+        {
+            Some(AskPushOutcome::PresenceHeld) => Redispatch::PresenceHeld,
+            Some(AskPushOutcome::Settled) => Redispatch::Settled,
+            Some(AskPushOutcome::Reached(reached)) => Redispatch::Reached(reached),
+            None => Redispatch::Deferred,
+        }
+    }
+
+    async fn redispatch_elicitation(
+        &self,
+        record_id: &str,
+        round: u32,
+        fingerprints: &HashSet<String>,
+    ) -> Redispatch {
+        let closed = ["settled", "withdrawn"].iter().map(|purpose| {
+            self.store
+                .tool_permission_notice_in_round(record_id, purpose, round)
+        });
+        for row in closed {
+            match row {
+                Ok(Some(_)) => return Redispatch::Settled,
+                Ok(None) => {}
+                Err(_) => return Redispatch::Deferred,
+            }
+        }
+        let body = match self
+            .store
+            .tool_permission_notice_in_round(record_id, "escalated", round)
+        {
+            Ok(Some(body)) => body,
+            Ok(None) => return Redispatch::Settled,
+            Err(_) => return Redispatch::Deferred,
+        };
+        let Some(notice) = serde_json::from_str(&body)
+            .ok()
+            .and_then(|body| crate::session_notice::Notice::parse(body).ok())
+        else {
+            eprintln!("[push] escalated notice for {record_id} no longer parses; not retried");
+            return Redispatch::Settled;
+        };
+        match self
+            .push_tool_permission_notice_to(&notice, Some(fingerprints))
+            .await
+        {
+            Some(reached) => Redispatch::Reached(reached),
+            None => Redispatch::Deferred,
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "push_redispatch_tests.rs"]
+mod tests;

@@ -1,0 +1,62 @@
+{
+ "code": "no_route",
+ "detail": {
+  "adequacyFloor": 0.95,
+  "bestRejected": {
+   "adequacy": 0.2,
+   "route_key": "example-provider/model-a"
+  },
+  "blockingCauses": [
+   {
+    "adequateRoutes": [
+     {
+      "resetAtMs": 1800001800000.0,
+      "routeKey": "example-subscription/model-c"
+     }
+    ],
+    "count": 1,
+    "reason": "subscription_reserve",
+    "routes": [
+     {
+      "detail": "{\"aggregation\":\"sum_within_tier\",\"plans\":[{\"accountCount\":3,\"availablePoints\":0.0,\"bankedResetsApplied\":0,\"headroomPoints\":10.0,\"keepFreePercentPerAccount\":30.0,\"keepFreePoints\":10.0,\"shortWalledAccountCount\":2,\"tier\":null}],\"pool\":\"example-subscription\",\"rule\":\"workers may spend only live quota above the per-account keep-free margin; subscription_reserve means no account has quota above that margin\",\"unit\":\"weekly_percentage_points_per_account\"}",
+      "reason": "subscription_reserve",
+      "routeKey": "example-subscription/model-c"
+     }
+    ]
+   },
+   {
+    "adequateRoutes": [],
+    "count": 2,
+    "reason": "not_available",
+    "routes": [
+     {
+      "reason": "not_available",
+      "routeKey": "example-provider/model-b"
+     },
+     {
+      "reason": "not_available",
+      "routeKey": "example-subscription/model-d"
+     }
+    ]
+   }
+  ],
+  "reason": "all_inadequate",
+  "rejected": [
+   {
+    "reason": "not_available",
+    "routeKey": "example-provider/model-b"
+   },
+   {
+    "reason": "not_available",
+    "routeKey": "example-subscription/model-d"
+   },
+   {
+    "detail": "{\"aggregation\":\"sum_within_tier\",\"plans\":[{\"accountCount\":3,\"availablePoints\":0.0,\"bankedResetsApplied\":0,\"headroomPoints\":10.0,\"keepFreePercentPerAccount\":30.0,\"keepFreePoints\":10.0,\"shortWalledAccountCount\":2,\"tier\":null}],\"pool\":\"example-subscription\",\"rule\":\"workers may spend only live quota above the per-account keep-free margin; subscription_reserve means no account has quota above that margin\",\"unit\":\"weekly_percentage_points_per_account\"}",
+    "reason": "subscription_reserve",
+    "routeKey": "example-subscription/model-c"
+   }
+  ],
+  "reset_at_ms": 1800000900000
+ },
+ "message": "no route meets the request: all_inadequate: no route clears the adequacy floor (0.95); best candidate example-provider/model-a has adequacy 0.20; best effort disabled by consumer policy. Adequate routes blocked: example-subscription/model-c: subscription_reserve (workers may spend only live quota above the per-account keep-free margin; subscription_reserve means no account has quota above that margin). Other unavailable routes: 2 not_available. Earliest route wall expiry: example-subscription/model-c (until_ms=1800001800000); other fences may remain."
+}

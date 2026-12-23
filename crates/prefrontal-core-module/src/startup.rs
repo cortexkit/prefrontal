@@ -1,0 +1,741 @@
+//! Startup prepares the scope owner before it starts recovery or background work.
+
+use super::*;
+
+#[derive(Default)]
+pub(super) struct BackgroundTasks {
+    pub(crate) quick_sessions: OnceLock<Arc<crate::app_operation::quick_sessions::Service>>,
+    pub(crate) quick_session_delete_recovery: OnceLock<tokio::task::JoinHandle<()>>,
+    #[cfg(test)]
+    pub(crate) project_removal_fixture:
+        OnceLock<Arc<dyn crate::app_operation::project_removal::ReviewPort>>,
+    pub(super) _handles: Vec<tokio::task::JoinHandle<()>>,
+    pub(super) inbox_delivery_retention_indexes: OnceLock<tokio::task::JoinHandle<()>>,
+    pub(super) deferred_migration_indexes: OnceLock<tokio::task::JoinHandle<()>>,
+    pub(super) legacy_room_post_table: OnceLock<tokio::task::JoinHandle<()>>,
+    pub(super) first_send_backfill: OnceLock<tokio::task::JoinHandle<()>>,
+    pub(super) runner_head_orphan_sweep: OnceLock<tokio::task::JoinHandle<()>>,
+    pub(super) persona_render_age_index: OnceLock<tokio::task::JoinHandle<()>>,
+    pub(super) payload_archive_indexes: OnceLock<tokio::task::JoinHandle<()>>,
+    pub(super) mason_anchor_index: OnceLock<tokio::task::JoinHandle<()>>,
+    pub(super) waiting_review_indexes: OnceLock<tokio::task::JoinHandle<()>>,
+    pub(super) room_unread_index: OnceLock<tokio::task::JoinHandle<()>>,
+    pub(super) import_runs: OnceLock<crate::import_run_app::Wake>,
+    pub(super) sidekick_journal_retention_indexes: OnceLock<tokio::task::JoinHandle<()>>,
+}
+
+impl BackgroundTasks {
+    /// Stop every background task, including the index builders started after serving.
+    pub(super) fn abort_all(&self) {
+        for handle in self
+            ._handles
+            .iter()
+            .chain(self.inbox_delivery_retention_indexes.get())
+            .chain(self.deferred_migration_indexes.get())
+            .chain(self.legacy_room_post_table.get())
+            .chain(self.first_send_backfill.get())
+            .chain(self.runner_head_orphan_sweep.get())
+            .chain(self.persona_render_age_index.get())
+            .chain(self.payload_archive_indexes.get())
+            .chain(self.mason_anchor_index.get())
+            .chain(self.waiting_review_indexes.get())
+            .chain(self.room_unread_index.get())
+            .chain(self.sidekick_journal_retention_indexes.get())
+            .chain(self.quick_session_delete_recovery.get())
+        {
+            handle.abort();
+        }
+    }
+}
+
+pub(super) fn spawn_inbox_delivery_retention_indexes(state: &CoreState) {
+    state
+        ._background_tasks
+        .inbox_delivery_retention_indexes
+        .get_or_init(|| {
+            let store = Arc::clone(&state.store);
+            state
+                .manager
+                .spawn_startup_index_builder("inbox_delivery_retention_indexes", move || {
+                    store.prepare_inbox_delivery_retention_indexes()
+                })
+        });
+}
+
+pub(super) fn spawn_deferred_migration_indexes(state: &CoreState) {
+    state
+        ._background_tasks
+        .deferred_migration_indexes
+        .get_or_init(|| {
+            let store = Arc::clone(&state.store);
+            state
+                .manager
+                // The cadence only schedules this work; CREATE INDEX holds
+                // the SQLite writer and must run on the blocking pool.
+                .spawn_startup_index_builder("deferred_migration_indexes", move || {
+                    store.prepare_deferred_migration_indexes()
+                })
+        });
+}
+
+pub(super) fn spawn_first_send_backfill(state: &CoreState) {
+    state._background_tasks.first_send_backfill.get_or_init(|| {
+        let store = Arc::clone(&state.store);
+        state
+            .manager
+            .spawn_startup_store_worker("first_send_confirmation_backfill", move || {
+                store.backfill_first_send_confirmations()
+            })
+    });
+}
+
+pub(super) fn spawn_legacy_room_post_table_drop(state: &CoreState) {
+    state
+        ._background_tasks
+        .legacy_room_post_table
+        .get_or_init(|| {
+            let store = Arc::clone(&state.store);
+            state
+                .manager
+                .spawn_startup_index_builder("legacy_room_post_table_drop", move || {
+                    store.drop_legacy_room_post_table()
+                })
+        });
+}
+
+pub(super) fn spawn_runner_head_orphan_sweep(state: &CoreState) {
+    state
+        ._background_tasks
+        .runner_head_orphan_sweep
+        .get_or_init(|| {
+            let store = Arc::clone(&state.store);
+            state
+                .manager
+                .spawn_startup_store_worker("runner_head_orphan_sweep", move || {
+                    store.sweep_runner_head_orphan_chunk()
+                })
+        });
+}
+
+pub(super) fn spawn_payload_archive_indexes(state: &CoreState) {
+    if prefrontal_core_store::payload_archive::MOVEMENT_ENABLED {
+        state
+            ._background_tasks
+            .payload_archive_indexes
+            .get_or_init(|| {
+                let store = Arc::clone(&state.store);
+                state
+                    .manager
+                    .spawn_startup_index_builder("payload_archive_indexes", move || {
+                        if !store.archive_payload_indexes_ready()? {
+                            store.prepare_archive_payload_indexes()?;
+                        }
+                        Ok(())
+                    })
+            });
+    }
+}
+
+pub(super) fn spawn_waiting_review_indexes(state: &CoreState) {
+    state
+        ._background_tasks
+        .waiting_review_indexes
+        .get_or_init(|| {
+            let store = Arc::clone(&state.store);
+            state
+                .manager
+                .spawn_startup_index_builder("waiting_review_indexes", move || {
+                    store.prepare_waiting_review_indexes()
+                })
+        });
+}
+
+pub(super) fn spawn_persona_render_age_index(state: &CoreState) {
+    state
+        ._background_tasks
+        .persona_render_age_index
+        .get_or_init(|| {
+            let store = Arc::clone(&state.store);
+            state
+                .manager
+                .spawn_startup_index_builder("persona_render_age_index", move || {
+                    store.prepare_persona_render_age_index()
+                })
+        });
+}
+
+pub(super) fn spawn_mason_anchor_index(state: &CoreState) {
+    state._background_tasks.mason_anchor_index.get_or_init(|| {
+        let store = Arc::clone(&state.store);
+        state
+            .manager
+            .spawn_startup_index_builder("mason_anchor_index", move || {
+                store.prepare_mason_anchor_index()
+            })
+    });
+}
+
+pub(super) fn spawn_room_unread_index(state: &CoreState) {
+    state._background_tasks.room_unread_index.get_or_init(|| {
+        let store = Arc::clone(&state.store);
+        state
+            .manager
+            .spawn_startup_index_builder("room_unread_index", move || {
+                store.prepare_room_unread_index()
+            })
+    });
+}
+
+pub(super) fn spawn_sidekick_journal_retention_indexes(state: &CoreState) {
+    state
+        ._background_tasks
+        .sidekick_journal_retention_indexes
+        .get_or_init(|| {
+            let store = Arc::clone(&state.store);
+            state
+                .manager
+                .spawn_startup_index_builder("sidekick_journal_retention_indexes", move || {
+                    store.prepare_sidekick_journal_retention_indexes()
+                })
+        });
+}
+
+pub(super) fn spawn_harness_switch_recovery(state: &CoreState) {
+    let drivers = harness_switch_app::drivers(state).clone();
+    state
+        .manager
+        .spawn_startup_store_worker("harness_switch_recovery", move || {
+            drivers.start_existing().map(|()| true)
+        });
+}
+
+pub(super) fn spawn_board_history_worker(state: &CoreState) {
+    let store = Arc::clone(&state.store);
+    let manager = Arc::clone(&state.manager);
+    tokio::spawn(async move {
+        manager
+            .run_cadence_pass("board_history", async move {
+                let result = tokio::task::spawn_blocking(move || {
+                    let report = store.run_board_history_conversion()?;
+                    for opaque in &report.opaque_rooms {
+                        store.raise_board_history_opaque(opaque, now_ms() as i64)?;
+                    }
+                    store.run_board_room_cleanup()
+                })
+                .await;
+                match result {
+                    Ok(Ok(())) => {}
+                    Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
+                    error => tracing::error!(?error, "board_history_worker_failed"),
+                }
+            })
+            .await;
+    });
+}
+use subc_client_rs::ModuleHandle;
+
+mod daemon_ready;
+pub(super) use daemon_ready::starting_manifest;
+
+#[cfg(test)]
+mod tests;
+#[cfg(test)]
+pub(super) use tests::StartupHold;
+
+/// The folder that calls without a project of their own name as their root. It's
+/// empty, and it's in core's own data folder: a fixed name in the shared temp
+/// folder could belong to another person on this computer.
+fn rootless_calls_folder(sqlite_path: &Path) -> PathBuf {
+    sqlite_path.with_file_name("no-project")
+}
+
+#[cfg_attr(test, derive(Clone))]
+pub(super) struct PreparedStartup {
+    store: SharedStore,
+    manager: Arc<ManagerRuntime>,
+    breaker: Option<BreakerEvidence>,
+    sqlite_path: PathBuf,
+}
+
+impl PreparedStartup {
+    pub(super) fn boot_ledger_path(&self) -> PathBuf {
+        boot_breaker::ledger_path_for_store(&self.sqlite_path)
+    }
+}
+
+impl CoreHandler {
+    pub(super) fn prepare_startup(
+        &self,
+        descriptor: &StorageDescriptor,
+        sqlite_path: PathBuf,
+        decision: &BootDecision,
+        acked_machine_id: Option<&str>,
+    ) -> Result<PreparedStartup, InitializationFailure> {
+        let breaker = match decision {
+            BootDecision::Normal => None,
+            BootDecision::Breaker(evidence) => Some(evidence.clone()),
+        };
+        let store = if breaker.is_some() {
+            open_store_read_only(descriptor)
+                .map_err(|e| InitializationPhase::StoreOpen.failure(e))?
+        } else {
+            let store =
+                open_store(descriptor).map_err(|e| InitializationPhase::StoreOpen.failure(e))?;
+            // Before anything is served, so no reader ever sees the pre-adoption id.
+            adopt_daemon_machine_id(&store, acked_machine_id)
+                .map_err(|e| InitializationPhase::MachineIdentity.failure(e))?;
+            store
+                .adopt_catalog_cutover(
+                    |_, reference| {
+                        prefrontal_base::persona::catalog::loader::head_persona_package(reference)
+                    },
+                    crate::now_ms() as i64,
+                )
+                .map_err(|error| {
+                    InitializationPhase::StoreOpen.failure(ModuleError::Message(error.to_string()))
+                })?;
+            store
+        };
+        let manager = Arc::new(ManagerRuntime::new_with_sqlite_path(
+            Arc::clone(&store),
+            self.inner.connection_file_path.clone(),
+            sqlite_path.clone(),
+            rootless_calls_folder(&sqlite_path),
+        ));
+        if breaker.is_none() {
+            manager.prepare_projects_registry_on_boot(self.inner.projects_registry.clone());
+            manager.check_routing_before_inbox_retries();
+        }
+        Ok(PreparedStartup {
+            store,
+            manager,
+            breaker,
+            sqlite_path,
+        })
+    }
+
+    pub(super) fn initialize(
+        &self,
+        prepared: PreparedStartup,
+        initial_config: Option<subc_protocol::config::ConfigView>,
+        project_delivery: Option<ModuleHandle>,
+    ) -> Result<Arc<CoreState>, InitializationFailure> {
+        let PreparedStartup {
+            store,
+            manager,
+            breaker,
+            sqlite_path,
+        } = prepared;
+        if breaker.is_none() {
+            // node_modules hydration clones only from checkouts whose tasks the
+            // ledger shows as finished; it reads task state through this lookup.
+            #[cfg(not(test))]
+            {
+                let ledger = Arc::clone(&store);
+                prefrontal_core_module::worktree::install_node_source_state_lookup(Arc::new(
+                    move |paths: &[std::path::PathBuf]| {
+                        prefrontal_core_module::worktree::node_source_task_states_from_store(
+                            ledger.as_ref(),
+                            paths,
+                        )
+                    },
+                ));
+            }
+        }
+        let route_contexts: RouteContexts =
+            Arc::new(std::sync::Mutex::new(RouteBindings::default()));
+
+        if breaker.is_none() {
+            let _ = std::fs::create_dir_all(rootless_calls_folder(&sqlite_path));
+        }
+        if let Some(handle) = project_delivery {
+            manager
+                .core_config_files()
+                .enable_projects(handle, manager.shared_projects_consumer());
+        }
+        if breaker.is_none() {
+            #[cfg(not(test))]
+            prefrontal_core_module::core_config::applied::install_process_settings(Arc::clone(
+                manager.core_config_files(),
+            ));
+            #[cfg(not(test))]
+            prefrontal_core_module::remote_workspaces::install(
+                self.inner.connection_file_path.clone(),
+                Arc::clone(&store),
+                manager.catalog_consumer(),
+            );
+        }
+        if let Ok(operator_root) = std::env::current_dir() {
+            manager.set_operator_root(operator_root);
+        }
+
+        if breaker.is_none() {
+            manager.rehydrate_non_registry_config();
+            if let Some(view) = initial_config {
+                manager.apply_managed_settings(view).map_err(|reasons| {
+                    InitializationPhase::CoreConfig
+                        .failure(ModuleError::Message(reasons.join("; ")))
+                })?;
+            } else {
+                eprintln!(
+                    "[{PREFRONTAL_MODULE_ID}] WARN: the daemon doesn't offer managed settings (no config.gate), so prefrontal runs on its built-in defaults and ignores prefrontal.jsonc"
+                );
+                manager.core_config_files().use_builtin_defaults();
+            }
+        }
+
+        if breaker.is_none() {
+            #[cfg(test)]
+            if let Some(hold) = self.inner.startup_hold.get() {
+                hold.before_recovery();
+            }
+            if let Some(decision) = self.inner.live_upgrade.decision() {
+                return Err(InitializationPhase::ManagerRehydrate.failure(decision.into_error()));
+            }
+            store
+                .set_cadence_silence_loops_enabled(now_ms() as i64)
+                .map_err(|error| {
+                    InitializationPhase::ManagerRehydrate.failure(ModuleError::Message(format!(
+                        "enable module-owned cadence loops: {error}"
+                    )))
+                })?;
+            manager.reconcile_persona_releases_on_boot().map_err(|e| {
+                InitializationPhase::ManagerRehydrate.failure(ModuleError::Message(format!(
+                    "reconcile persona releases: {}",
+                    e.message
+                )))
+            })?;
+            let (reattached, requeued) = manager.rehydrate_on_boot().map_err(|e| {
+                InitializationPhase::ManagerRehydrate.failure(ModuleError::Message(format!(
+                    "rehydrate_on_boot failed: {}",
+                    e.message
+                )))
+            })?;
+            if reattached + requeued > 0 {
+                eprintln!("[{PREFRONTAL_MODULE_ID}] rehydrated {reattached} reattached + {requeued} requeued tasks on boot");
+            }
+            prefrontal_core_module::scope_owner::scope_set_changed();
+        }
+
+        let mut background_tasks =
+            start_background_tasks(&manager, Arc::clone(&store), breaker.is_some());
+        let bus_health = Arc::new(std::sync::Mutex::new(
+            prefrontal_core_module::bus::health::BusHealth::default(),
+        ));
+        let consent_client = manager.consent_client();
+        match &consent_client {
+            Some(client) => {
+                bus_health.lock().expect("bus health poisoned").consent =
+                    Some(Arc::clone(&client.health));
+            }
+            None => {
+                bus_health.lock().expect("bus health poisoned").consent =
+                    Some(Arc::new(arc_swap::ArcSwap::from_pointee(
+                        prefrontal_core_module::consent_client::ConsentLedger {
+                            unavailable_cause: Some("store_unavailable".into()),
+                            ..Default::default()
+                        },
+                    )));
+            }
+        }
+        if breaker.is_none() {
+            background_tasks
+                ._handles
+                .push(crate::managed_settings::spawn_settings_conversion(
+                    &manager,
+                    Arc::clone(&store),
+                ));
+            background_tasks
+                ._handles
+                .push(crate::app_operation::project_removal::spawn_expiry(
+                    &manager,
+                    Arc::clone(&store),
+                ));
+            background_tasks._handles.push(
+                prefrontal_core_module::harness_move_clients::spawn_operator_stall_notices(
+                    &manager,
+                ),
+            );
+            let (wake, worker) = crate::import_run_app::Wake::start(&manager, Arc::clone(&store));
+            let _ = background_tasks.import_runs.set(wake);
+            background_tasks._handles.push(worker);
+            background_tasks
+                ._handles
+                .push(prefrontal_core_module::bus::start(
+                    Arc::clone(&store),
+                    Arc::clone(&manager),
+                    self.inner.connection_file_path.clone(),
+                    Arc::clone(&bus_health),
+                ));
+        }
+        let projects_consumer = manager.shared_projects_consumer();
+        let catalog = Arc::new(
+            prefrontal_core_module::catalog_consumer::CatalogConsumer::new(
+                Arc::new(
+                    prefrontal_core_module::catalog_consumer::SubcCatalogWire::new(
+                        self.inner.connection_file_path.clone(),
+                        sqlite_path.parent().unwrap_or(Path::new(".")).to_path_buf(),
+                    ),
+                ),
+                prefrontal_core_module::catalog_blob::BlobCache::for_database(&sqlite_path),
+            ),
+        );
+        let catalog = manager.persona.attach_catalog_consumer(catalog);
+        Ok(Arc::new(CoreState {
+            tool_control: Default::default(),
+            store,
+            catalog: Some(catalog),
+            manager: Arc::clone(&manager),
+            harness_switch_drivers: OnceLock::from(
+                prefrontal_core_module::harness_move_clients::registry(&manager),
+            ),
+            breaker: breaker.into(),
+            _background_tasks: background_tasks,
+            bus_health,
+            projects_consumer,
+            route_contexts,
+        }))
+    }
+
+    pub(super) async fn start_scope_owner(&self, startup: &PreparedStartup, handle: &ModuleHandle) {
+        if startup.breaker.is_some() {
+            eprintln!(
+                "[{PREFRONTAL_MODULE_ID}] scope.sync skipped: breaker boot; core runs unscoped"
+            );
+            return;
+        }
+        let on_behalf_of_agent_supported = handle
+            .daemon_supports(prefrontal_core_module::scope_owner::ON_BEHALF_OF_AGENT_CAPABILITY);
+        let worker_runs_supported =
+            handle.daemon_supports(prefrontal_core_module::scope_owner::WORKER_RUNS_CAPABILITY);
+        let bind_proof_supported = handle
+            .daemon_supports(prefrontal_core_module::scope_bind_proof::CAP_SCOPE_BIND_PROOF_V2);
+        let replace_if_idle_supported =
+            handle.daemon_supports(subc_protocol::manifest::CAP_SCOPE_REPLACE_IF_IDLE_V1);
+        let scope_workdir_supported =
+            handle.daemon_supports(subc_protocol::scope::SCOPE_WORKDIR_CAPABILITY);
+        let manager = &startup.manager;
+        let mut owner = prefrontal_core_module::scope_owner::ScopeOwner::new(
+            Arc::clone(&startup.store),
+            handle.clone(),
+            self.inner.module_id.clone(),
+        )
+        .with_scope_workdir(scope_workdir_supported, manager.shared_projects_consumer())
+        .with_on_behalf_of_agent_supported(on_behalf_of_agent_supported)
+        .with_worker_runs_supported(worker_runs_supported)
+        .with_scope_apply_supported(self.inner.scope_apply_supported.load(Ordering::Acquire))
+        .with_bind_proof_supported(bind_proof_supported)
+        .with_replace_if_idle_supported(replace_if_idle_supported)
+        .with_withdraw_port(manager.clone())
+        .with_flow_catalog_port(manager.clone())
+        .with_session_tools_port(manager.clone());
+        if let Some(client) = manager.consent_client() {
+            owner = owner.with_consent_client(client);
+        }
+        // Give the durable scope set the first pass before recovery touches it.
+        // If publication is unavailable, normal sync-loop retries take over;
+        // a refused or unsupported first pass must not stop core from booting.
+        let owner = Arc::new(owner);
+        self.register_upgrade_scope_owner(&owner, handle);
+        let mut view = owner.synced_view();
+        self.start_initial_sync(owner, handle);
+        tokio::select! {
+            _ = handle.closed() => {}
+            _ = view.wait_for(|view| view.passes != 0) => {}
+        }
+    }
+
+    pub(crate) fn spawn_connection_refreshes(
+        &self,
+        state: &CoreState,
+        closed: prefrontal_base::subscription_hub::connection::Closed,
+        import_done: Arc<std::sync::atomic::AtomicBool>,
+        location_position: prefrontal_base::entorhinal_residence::WatchPosition,
+    ) -> Vec<tokio::task::JoinHandle<()>> {
+        if state.breaker.is_some() {
+            return Vec::new();
+        }
+        let spend_limits = tokio::spawn({
+            let manager = state.manager.clone();
+            let closed = closed.clone();
+            async move {
+                tokio::select! {
+                    _ = closed => {},
+                    _ = prefrontal_core_module::spend_limit_notices::follow(manager) => {},
+                }
+            }
+        });
+        let ability_automations = tokio::spawn({
+            let manager = state.manager.clone();
+            let closed = closed.clone();
+            async move {
+                tokio::select! {
+                    _ = closed => {},
+                    _ = prefrontal_core_module::ability_automations::follow(manager) => {},
+                }
+            }
+        });
+        let project_files = tokio::spawn({
+            let connection_file = self.inner.connection_file_path.clone();
+            let store = Arc::clone(&state.store);
+            let closed = closed.clone();
+            async move {
+                tokio::select! {
+                    _ = closed => {},
+                    _ = prefrontal_core_module::project_files_watch::follow(&store, &connection_file) => {},
+                }
+            }
+        });
+        let agent_move_sweep = tokio::spawn(prefrontal_core_module::agent_move::sweep_on_timer(
+            Arc::clone(&state.store),
+            closed.clone(),
+        ));
+        let entorhinal_changes = state.manager.entorhinal_changes();
+        let project_removal = crate::app_operation::project_removal::spawn_receipts(
+            state,
+            entorhinal_changes.project_removal(),
+            closed.clone(),
+        );
+        let install_roles = state.catalog.as_ref().map(|catalog| {
+            let catalog = Arc::clone(catalog);
+            let manager = Arc::clone(&state.manager);
+            let store = Arc::clone(&state.store);
+            let wake = entorhinal_changes.catalog_install();
+            let installed_wake = entorhinal_changes.catalog_installed();
+            let closed = closed.clone();
+            tokio::spawn(async move {
+                tokio::select! {
+                    _ = closed => {},
+                    _ = catalog.follow_install_roles(&wake) => {},
+                    _ = catalog.follow_installed_flows(&installed_wake) => {},
+                    _ = manager.follow_catalog_plan_changes(&catalog) => {},
+                    _ = manager.follow_catalog_flows(&catalog) => {},
+                    // Use reports are not needed for start-up: leave the
+                    // pooled readers to start-up until the first recovery
+                    // pass has finished.
+                    _ = async {
+                        manager.first_recovery_pass_done().await;
+                        catalog.follow_catalog_uses(&store, |installed, locked, agent| {
+                            prefrontal_core_module::agent_configuration::catalog_use_candidate(&store, installed, locked, agent)
+                        }).await
+                    } => {},
+                }
+            })
+        });
+        let residence = prefrontal_core_module::entorhinal_residence::spawn(
+            Arc::clone(&state.store),
+            self.inner.connection_file_path.clone(),
+            state.manager.catalog_consumer(),
+            state.projects_consumer.clone(),
+            closed.clone(),
+            location_position,
+            entorhinal_changes.agent_waiting(),
+        );
+        let placement_changed = entorhinal_changes.registry().changed();
+        let profile = prefrontal_core_module::user_profile::spawn_refresh(
+            Arc::clone(&state.store),
+            self.inner.connection_file_path.clone(),
+            state.manager.catalog_consumer(),
+            entorhinal_changes.profile(),
+            closed.clone(),
+        );
+        let placement = prefrontal_core_module::projects_consumer::spawn_agent_placement_refresh(
+            Arc::clone(&state.store),
+            state.projects_consumer.clone(),
+            entorhinal_changes.registry(),
+            closed.clone(),
+        );
+        let manager = Arc::clone(&state.manager);
+        let retirement_wake = Arc::new(tokio::sync::Notify::new());
+        let pull = prefrontal_core_module::agent_identity_consumer::IdentityPull::new(
+            Arc::clone(&state.store),
+            placement_changed,
+            Arc::new(move || manager.activate_agent_identity_replica()),
+        )
+        .with_retirement_wake(Arc::clone(&retirement_wake));
+        let approval_runner = tokio::spawn({
+            let store = Arc::clone(&state.store);
+            let manager = Arc::clone(&state.manager);
+            let retirement_wake = Arc::clone(&retirement_wake);
+            let closed = closed.clone();
+            async move {
+                tokio::select! {
+                    _ = closed => {},
+                    _ = crate::dispatch::agent_hire::run_approval_runner(store, manager, retirement_wake) => {},
+                }
+            }
+        });
+        let manager = Arc::clone(&state.manager);
+        let cleanup_closed = closed.clone();
+        let drivers = harness_switch_app::drivers(state).clone();
+        let retirement = tokio::spawn(async move {
+            tokio::select! {
+                _ = cleanup_closed => {},
+                _ = manager.run_retired_agent_cleanup(&retirement_wake, &drivers) => {},
+            }
+        });
+        let store = Arc::clone(&state.store);
+        let relay = state.manager.assertion_identity_relay();
+        let connection_file = self.inner.connection_file_path.clone();
+        let project_root = connection_file
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .to_path_buf();
+        let identity = tokio::spawn(async move {
+            let startup = async {
+                // Only ambiguous or unsent imports retry automatically, using
+                // the same saved source path and digest. The pull loop can
+                // observe an operator's later import or adoption of the registry.
+                let mut backoff = std::time::Duration::from_millis(100);
+                while !import_done.load(Ordering::Acquire) {
+                    match prefrontal_core_module::manager_runtime::run_agent_identity_zero_import(
+                        &store,
+                        relay.as_ref(),
+                    )
+                    .await
+                    {
+                        Ok(()) => {
+                            import_done.store(true, Ordering::Release);
+                        }
+                        Err(error) => {
+                            eprintln!(
+                                "[{PREFRONTAL_MODULE_ID}] identity startup refused: {} ({})",
+                                error.message,
+                                error.upstream_code.as_deref().unwrap_or(error.code)
+                            );
+                            if !matches!(error.code, "relay_not_sent" | "relay_outcome_unknown") {
+                                import_done.store(true, Ordering::Release);
+                                continue;
+                            }
+                            tokio::time::sleep(backoff).await;
+                            backoff = (backoff * 2).min(std::time::Duration::from_secs(5));
+                        }
+                    }
+                }
+                let connector =
+                    prefrontal_core_module::agent_identity_consumer::SubcIdentityConnector {
+                        connection_file,
+                        project_root,
+                    };
+                pull.run(&connector).await;
+            };
+            tokio::select! { _=closed=>{}, _=startup=>{} }
+        });
+        vec![
+            agent_move_sweep,
+            spend_limits,
+            ability_automations,
+            project_files,
+            residence,
+            profile,
+            placement,
+            identity,
+            retirement,
+            approval_runner,
+            project_removal,
+        ]
+        .into_iter()
+        .chain(install_roles)
+        .collect()
+    }
+}

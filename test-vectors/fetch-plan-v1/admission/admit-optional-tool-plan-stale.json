@@ -1,0 +1,47 @@
+{
+  "plan": "plans/broca-worker-optional-tool.json",
+  "composition": "compositions/broca-worker-optional-tool.json",
+  "fetches": [
+    {
+      "provider": "plexus",
+      "phase": "tools",
+      "budget_ms": 5000,
+      "answer": {
+        "composition_digest": "dcaa55d3339b3317212be7c4d17d28910f2948ded66e506ae829df6dda5813c9",
+        "tool_names": []
+      },
+      "differences": [
+        {
+          "kind": "tools",
+          "provider": "plexus",
+          "missing": [
+            "web_search"
+          ],
+          "unexpected": []
+        }
+      ]
+    }
+  ],
+  "admitted_composition": "compositions/broca-worker-optional-tool-admitted.json",
+  "expected": {
+    "admitted": true,
+    "baseline": {
+      "absent_items": [
+        {
+          "provider": "plexus",
+          "kind": "tool",
+          "reason": "plan_stale"
+        }
+      ],
+      "composition_digest": "c39930d6b85fdc167adf31d66ce8f5b00adc1dc697eb8428d70ce76e0ecd1788"
+    }
+  },
+  "settled": "the runner contract",
+  "runner_declaration": {
+    "hooks": false,
+    "compaction": false,
+    "capabilities": [
+      "fetch-plan-optional-tools/v1"
+    ]
+  }
+}

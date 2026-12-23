@@ -1,0 +1,41 @@
+{
+  "interrupt_send_status": {
+    "delivered": {
+      "as": "turn",
+      "ref": "run_2df45880f8d9dfcf2771dd0b"
+    },
+    "run_id": "run_2df45880f8d9dfcf2771dd0b",
+    "state": "active"
+  },
+  "send_reply": {
+    "run_id": "run_2df45880f8d9dfcf2771dd0b",
+    "state": "pending",
+    "submission_id": "[\"prefrontal-core\",\"interrupt\"]"
+  },
+  "steer_send_status": {
+    "delivered": {
+      "as": "turn",
+      "ref": "run_aae6043c6607f7416831549a"
+    },
+    "run_id": "run_aae6043c6607f7416831549a",
+    "state": "finished"
+  },
+  "stopped_run_status": {
+    "final_step_finish_reason": "aborted",
+    "finish": "other",
+    "state": "cancelled",
+    "undelivered_steers": [],
+    "usage": {
+      "by_model": [
+        {
+          "model": "reader",
+          "provider": "example",
+          "steps": 1,
+          "unreported_steps": 1
+        }
+      ],
+      "steps": 1,
+      "unreported_steps": 1
+    }
+  }
+}

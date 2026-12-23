@@ -1,0 +1,87 @@
+# Persona authoring vectors
+
+`save-ops.json` records management requests and their replies from the real
+handler. The fixture runs the operations in a sequence so later requests can
+name an earlier reply's digest. The case names are labels, not request keys.
+The recorder replaces the random lineage ID with `<lineage>` and row timestamps
+with `0`; persona digests, selector versions, and reply details are unchanged.
+
+`persona.read` with `name` and `version` returns the whole content of an
+installed catalog persona (`read-installed-catalog-persona`). `persona.save`
+with `from` copies that persona. With `title`, `summary`, `prompt`, `body` and
+`requires` next to `from` it saves the changed copy in the same step
+(`fork-catalog-with-changes`); a request with only some of them is refused.
+
+`persona.request_status` checks the receipt for the exact save or delete
+params, including the request key. `not_recorded` means no receipt was visible
+when checked; the write can still commit later with the same key.
+
+The recorder is `persona_authoring_samples_match_real_handlers`. To regenerate
+the file, set `PERSONA_AUTHORING_VECTORS_OUTPUT` to an output path and run that
+test. Run it without the variable to compare the handler replies with the file.
+
+`preview.json` records `persona.preview` for a draft, a stored persona and a
+named Alfonso, along with diagnostic and request-refusal cases. Successful
+replies use a `$ref` into `vocabularies` to avoid repeating the same vocabulary
+in every sample. The recorder checks that replies for the `head` target share
+one vocabulary and replies for the `quick_session` target share another.
+Successful replies also include `options` in compiled order. Besides each
+effective declaration, an entry records `declared_by` (the package that first
+declared it), `default_from` (the package whose default won), and `local`
+(whether the authored layer declared it or overrode its default). Draft layers
+are named `local:persona-<slug>`; stored previews use the stored package name.
+Embedded bases use their canonical `@cortexkit/persona-base` or
+`@cortexkit/persona-swe-head` package names. Unchanged stored previews derive
+provenance from the stored body and source layers, never the currently installed
+base. An option with no recoverable provenance has null `declared_by` and
+`default_from` and `local: false`; a stored local declaration or override still
+reports its stored `default_from` and `local: true` when its original declarer
+is unknown.
+
+Set `PERSONA_PREVIEW_VECTORS_OUTPUT` and run
+`persona_preview_samples_match_real_handlers` to regenerate the file. Run the
+same test without the variable to compare with the committed vectors.
+
+`editor-contract.json` records the create, preview, edit and delete contract for
+Desktop's editor: non-empty capability, skill and flow lists, exact and ranged
+package pins, malformed-entry refusals, stale edits, version-scoped deletion,
+and identical write retries. Successful preview replies use `$ref` into the
+file's `vocabularies` map. Set `PERSONA_EDITOR_CONTRACT_VECTORS_OUTPUT` and run
+`persona_editor_contract_samples_match_real_handlers` to regenerate the file.
+Run it without the variable to compare with the committed vectors.
+
+A saved persona names the versions installed at that moment, and any installed
+version counts later: an update of its base, a flow or a skill doesn't take the
+persona away, and the next edit takes the versions installed then. A published
+persona accepts compatible versions (`^`). `catalog_read_pending` means that the
+list of installed automations hasn't been read since the start. Nothing was
+written; send the same request again after `retry_after_ms`.
+
+A persona that a person built on an installed persona takes over that persona's
+compatible updates by itself. The person's text stays as it is, and what used
+the previous version uses the new one, as after an edit. `persona.read` and
+`persona.list` mark such a version with `renewed: true` (`read-renewed`); the
+field is absent otherwise. A save on the digest that was open before the update
+is an edit of the renewed version (`edit-opened-before-renewal`). Only a version
+that a person saved makes an older digest stale. The answers of `persona.save`,
+`persona.delete` and `persona.request_status` and a row's `source` don't mention
+the update.
+
+An update that can't be taken over without the person leaves the persona as it
+is. Its latest row in `persona.list` then has
+`update: {package, from, to, reason}` (`list-after-base-updates`): `package` is
+the persona it builds on, `from` and `to` are the version it was compiled with
+and the installed one. `reason` is `major_version`, or the code of the refusal
+that a save of the unchanged content gives now. The field is absent when there
+is nothing to do.
+
+`publish.json` records `persona.publish_prepare` for the desktop and paired
+phone routes. The recorder replaces the scratch data directory in `path` with
+`/data`; the preview is the manifest written to `ck.json`. It also checks the
+on-disk release and reloads a prepared fork through the catalog reader. Set
+`PERSONA_PUBLISH_VECTORS_OUTPUT` and run `persona_publish_samples_match_real_handlers`
+to regenerate the file. The prepare call writes the folder but does not publish
+it or produce a catalog approval card.
+
+After running the recorders, refresh the checksum manifest in the output
+directory with `sha256sum editor-contract.json preview.json publish.json save-ops.json > SHA256SUMS`.

@@ -1,0 +1,164 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/persona-swe-head",
+  "version": "1.2.1",
+  "kind": "persona",
+  "summary": "The software-engineering Alfonso: design, delegation, verification, and review for a shared codebase.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/prefrontal",
+  "requires": {
+    "capabilities": [],
+    "packages": {
+      "@cortexkit/persona-base": "=1.3.0",
+      "@cortexkit/flow-watch-file": "=5.0.0",
+      "@cortexkit/flow-watch-git": "=5.0.0",
+      "@cortexkit/flow-watch-github": "=7.0.0",
+      "@cortexkit/flow-github-repo-events": "=2.0.0",
+      "@cortexkit/flow-review-findings": "=2.0.0",
+      "@cortexkit/flow-docs-proposals": "=1.0.0",
+      "@cortexkit/flow-github-ci-watch": "=3.0.0",
+      "@cortexkit/flow-github-commit-ci": "=2.0.0",
+      "@cortexkit/flow-memory-keeper-list": "=2.0.0"
+    }
+  },
+  "files": [
+    {
+      "path": "PROMPT.md",
+      "sha256": "b864e5e997b589e6755092d3481f1814c4a1e62fb203d492a9311dfd6f11f22b",
+      "bytes": 5904
+    }
+  ],
+  "body": {
+    "prompt": "PROMPT.md",
+    "extends": "@cortexkit/persona-base",
+    "capabilities": [
+      {
+        "capability": "code.read/v1",
+        "need": "recommended",
+        "delivery": "direct"
+      },
+      {
+        "capability": "code.edit/v1",
+        "need": "recommended",
+        "delivery": "direct"
+      },
+      {
+        "capability": "code.search/v1",
+        "need": "recommended",
+        "delivery": "direct"
+      },
+      {
+        "capability": "code.outline/v1",
+        "need": "recommended",
+        "delivery": "direct"
+      },
+      {
+        "capability": "code.files/v1",
+        "need": "recommended",
+        "delivery": "direct"
+      },
+      {
+        "capability": "code.diagnostics/v1",
+        "need": "recommended",
+        "delivery": "direct"
+      },
+      {
+        "capability": "code.callgraph/v1",
+        "need": "recommended",
+        "delivery": "direct"
+      },
+      {
+        "capability": "shell.exec/v1",
+        "need": "recommended",
+        "delivery": "direct"
+      },
+      {
+        "capability": "aft:code.ast_grep/v1",
+        "need": "recommended",
+        "delivery": "direct"
+      },
+      {
+        "capability": "aft:git.conflicts/v1",
+        "need": "recommended",
+        "delivery": "direct"
+      },
+      {
+        "capability": "code.search.public/v1",
+        "need": "recommended",
+        "delivery": "direct"
+      }
+    ],
+    "flows": [
+      {
+        "flow": "@cortexkit/flow-watch-file",
+        "need": "mandatory"
+      },
+      {
+        "flow": "@cortexkit/flow-watch-git",
+        "need": "mandatory"
+      },
+      {
+        "flow": "@cortexkit/flow-watch-github",
+        "need": "mandatory"
+      },
+      {
+        "flow": "@cortexkit/flow-github-repo-events",
+        "need": "mandatory"
+      },
+      {
+        "flow": "@cortexkit/flow-review-findings",
+        "need": "mandatory"
+      },
+      {
+        "flow": "@cortexkit/flow-docs-proposals",
+        "need": "mandatory"
+      },
+      {
+        "flow": "@cortexkit/flow-github-ci-watch",
+        "need": "mandatory"
+      },
+      {
+        "flow": "@cortexkit/flow-github-commit-ci",
+        "need": "mandatory"
+      },
+      {
+        "flow": "@cortexkit/flow-memory-keeper-list",
+        "need": "optional"
+      }
+    ],
+    "skills": [
+      {
+        "skill": "github:cortexkit/skills#work-tool",
+        "commit": "d976f672a56d1ff8768172fd94a27fa171d3ab59",
+        "content_sha256": "f6e11610211ee9abc1e328ba35c3e47eb807c54eb10888e54ed70f352b14e378",
+        "need": "recommended",
+        "delivery": "search"
+      },
+      {
+        "skill": "github:cortexkit/skills#spec-campaigns",
+        "commit": "d976f672a56d1ff8768172fd94a27fa171d3ab59",
+        "content_sha256": "4e5b6a11b0f75641d66b098f0be7173ee3bb2d83d384a723e4392389b48374c6",
+        "need": "recommended",
+        "delivery": "search"
+      }
+    ],
+    "implements": [
+      "prefrontal/persona@1"
+    ],
+    "routing": {
+      "iq": 100,
+      "eq": 90
+    },
+    "activation": [
+      {
+        "target": "agent",
+        "contexts": [
+          {
+            "model_family": "any",
+            "harness": "any"
+          }
+        ]
+      }
+    ]
+  }
+}

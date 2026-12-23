@@ -1,0 +1,143 @@
+//! Whether a switch may leave a chat's closed messages in sealed parts, and
+//! whether a list of parts still covers everything the chat had before.
+
+use cortexkit_role_llm_runner::sealed as contract;
+use prefrontal_core_store::runner_head::switch_harness::SwitchHistory;
+
+use super::ports::{PartEnd, SealedPart, SealedStores};
+
+/// What the choice between the two kinds of switch depends on.
+#[derive(Clone, Copy, Debug)]
+pub struct HistoryFacts<'a> {
+    /// The parts of the chat's newest committed sealed switch.
+    pub stored_parts: Option<&'a [SealedPart]>,
+    /// The chat's runner refused earlier to move it without its parts.
+    pub runner_requires_parts: bool,
+    pub source: Option<&'a SealedStores>,
+    pub destination: Option<&'a SealedStores>,
+    pub compaction_provider: bool,
+}
+
+/// Why a chat that depends on its parts can't switch now.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum HistoryRefusal {
+    SourceCannotSeal,
+    DestinationCannotSeal,
+    DestinationCannotReadParts,
+    CompactionProviderCannotFollow,
+}
+
+impl HistoryRefusal {
+    /// The person reads the sentence that belongs to the code in
+    /// `harness_switch_app`.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::SourceCannotSeal => "sealed_history_source_unsupported",
+            Self::DestinationCannotSeal => "sealed_history_destination_unsupported",
+            Self::DestinationCannotReadParts => "sealed_history_parts_unreadable",
+            Self::CompactionProviderCannotFollow => "sealed_history_compaction_unsupported",
+        }
+    }
+}
+
+/// Choose the kind of switch before anything is frozen or held. A chat that
+/// depends on its parts is never copied: the copy would lack its older messages.
+pub fn choose_history(facts: HistoryFacts<'_>) -> Result<SwitchHistory, HistoryRefusal> {
+    match sealing_obstacle(&facts) {
+        None => Ok(SwitchHistory::Sealed),
+        Some(_) if facts.stored_parts.is_none() && !facts.runner_requires_parts => {
+            Ok(SwitchHistory::Copy)
+        }
+        Some(refusal) => Err(refusal),
+    }
+}
+
+fn sealing_obstacle(facts: &HistoryFacts<'_>) -> Option<HistoryRefusal> {
+    let Some(source) = facts.source else {
+        return Some(HistoryRefusal::SourceCannotSeal);
+    };
+    let Some(destination) = facts.destination else {
+        return Some(HistoryRefusal::DestinationCannotSeal);
+    };
+    let readable = |store: &String| destination.reads.contains(store);
+    let parts = facts.stored_parts.unwrap_or_default();
+    if !readable(&source.store) || !parts.iter().all(|part| readable(&part.store)) {
+        return Some(HistoryRefusal::DestinationCannotReadParts);
+    }
+    (!facts.compaction_provider).then_some(HistoryRefusal::CompactionProviderCannotFollow)
+}
+
+/// Check a source's list of parts by itself and against the list the chat was
+/// committed with, and name the rule it breaks. A list that lost or changed an
+/// older part would lose that part's messages for good.
+pub fn check_list(saved: Option<&[SealedPart]>, new: &[SealedPart]) -> Result<(), &'static str> {
+    let new = wire_parts(new);
+    contract::check_parts(&new).map_err(|error| parts_reason(error, new.len()))?;
+    contract::check_successor(&wire_parts(saved.unwrap_or_default()), &new)
+        .map_err(|error| successor_reason(error, new.len()))
+}
+
+/// The parts in the runner contract's own type.
+pub fn wire_parts(parts: &[SealedPart]) -> Vec<contract::SealedPart> {
+    parts
+        .iter()
+        .map(|part| {
+            contract::SealedPart::new(
+                contract::PartRef::new(&part.store, &part.locator, &part.incarnation),
+                &part.position,
+                part.first,
+                part.tag_before,
+                contract::SealedThrough::new(
+                    part.through.ordinal,
+                    &part.through.mid,
+                    part.through.tag_checkpoint,
+                ),
+            )
+        })
+        .collect()
+}
+
+/// The parts of a runner's answer in the form the store keeps.
+pub fn stored_parts(parts: Vec<contract::SealedPart>) -> Vec<SealedPart> {
+    parts
+        .into_iter()
+        .map(|part| SealedPart {
+            store: part.store,
+            locator: part.locator,
+            incarnation: part.incarnation,
+            position: part.position,
+            first: part.first,
+            tag_before: part.tag_before,
+            through: PartEnd {
+                ordinal: part.through.ordinal,
+                mid: part.through.mid,
+                tag_checkpoint: part.through.tag_checkpoint,
+            },
+        })
+        .collect()
+}
+
+fn parts_reason(error: contract::PartsError, parts: usize) -> &'static str {
+    use contract::PartsError::*;
+    match error {
+        Length if parts == 0 => "no_parts",
+        Length => "too_many_parts",
+        First { .. } | ThroughOrdinal { .. } => "message_numbers_broken",
+        TagBefore { .. } | ThroughTagCheckpoint { .. } => "tag_numbers_broken",
+        _ => "malformed_part",
+    }
+}
+
+fn successor_reason(error: contract::SuccessorError, parts: usize) -> &'static str {
+    use contract::SuccessorError::*;
+    match error {
+        Saved(_) => "saved_parts_broken",
+        New(error) => parts_reason(error, parts),
+        Removed { .. } => "part_lost",
+        ChangedEarlierPart { .. } => "older_part_changed",
+        ChangedLastIdentity { .. } => "last_part_replaced",
+        OrdinalWentBack { .. } | TagCheckpointWentBack { .. } => "last_part_shrank",
+        ChangedMidAtSameOrdinal { .. } => "last_message_changed",
+        _ => "parts_changed",
+    }
+}

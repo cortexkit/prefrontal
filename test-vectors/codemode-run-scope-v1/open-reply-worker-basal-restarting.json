@@ -1,0 +1,22 @@
+{
+  "catalog": [
+    {
+      "module": "aft",
+      "op": "read",
+      "tool": "read"
+    }
+  ],
+  "expires_at_ms": 101000,
+  "omitted_providers": [
+    {
+      "code": "module_warming",
+      "message": "restarting",
+      "module": "basal"
+    }
+  ],
+  "preset": "worker",
+  "scope": {
+    "epoch": 1,
+    "ref": "run:test-run"
+  }
+}

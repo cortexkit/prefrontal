@@ -1,0 +1,20 @@
+{
+  "body": {
+    "file": "end-range.bin",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "size": 0
+  },
+  "frame": {
+    "binary": true,
+    "flags": 3,
+    "type": "response"
+  },
+  "request": {
+    "method": "artifact.read_range",
+    "params": {
+      "artifactId": "art_0000000000000001",
+      "length": 1048576,
+      "offset": 1048613
+    }
+  }
+}

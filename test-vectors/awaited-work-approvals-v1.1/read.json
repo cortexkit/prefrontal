@@ -1,0 +1,38 @@
+{
+  "replies": [
+    {
+      "rows": [],
+      "seq": 1
+    },
+    {
+      "rows": [
+        {
+          "agentId": "agent-a",
+          "cardId": "el_sample_spending_01",
+          "chat": {
+            "harness": "opencode",
+            "session": "main-a"
+          },
+          "from": {
+            "kind": "head"
+          },
+          "job": {
+            "key": "voice-media-job",
+            "module": "media-a"
+          },
+          "label": "Voice and media render",
+          "openedAtMs": 1700000000000
+        }
+      ],
+      "seq": 1
+    },
+    {
+      "rows": [],
+      "seq": 1
+    }
+  ],
+  "request": {
+    "method": "awaited_work.approvals",
+    "params": {}
+  }
+}

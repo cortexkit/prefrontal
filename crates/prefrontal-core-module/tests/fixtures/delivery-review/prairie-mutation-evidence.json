@@ -1,0 +1,22 @@
+{
+  "source_background_task_id": "bg_0000000000000021",
+  "verified": [
+    "bun test garden.test.ts -t 'garden .* seed count|keep duplicate labels' - passed: two example tests."
+  ],
+  "mutation_evidence": [
+    {
+      "control": "Remove example validation check 1.",
+      "expected_red": "keep duplicate labels out of the inventory",
+      "captured_output": "Expected 1 label; received 2. (fail) keep duplicate labels out of the inventory. 0 pass, 1 fail, 4 filtered out; no extra errors.",
+      "applied_evidence": "garden.ts: replaced validation check 1; original restored after this run.",
+      "outcome": "reddened"
+    },
+    {
+      "control": "Remove example validation check 2.",
+      "expected_red": "garden rejects a negative seed count",
+      "captured_output": "Expected a refusal; received a successful count. (fail) garden rejects a negative seed count. 0 pass, 1 fail, 4 filtered out; no extra errors.",
+      "applied_evidence": "garden.ts: replaced validation check 2; original restored after this run.",
+      "outcome": "reddened"
+    }
+  ]
+}

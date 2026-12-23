@@ -1,0 +1,19 @@
+{
+  "changedHint": {
+    "digest": "6560818e0587abbf6f8421fc85c89e97776dfe506cc3db9c0eb6254b2926e616",
+    "frame": "hint"
+  },
+  "changedReadBytes": 196674,
+  "fixture": {
+    "id": {
+      "count": 196609,
+      "repeat": "x"
+    },
+    "kind": "notice"
+  },
+  "hint": {
+    "digest": "a859486e121b703c91f17619f9d913a85c2e5d30867a1782710099a4b9f817bd",
+    "frame": "hint"
+  },
+  "readBytes": 196676
+}

@@ -1,0 +1,41 @@
+{
+  "result": {
+    "findings": [
+      {
+        "check": "unshipped_settled_work",
+        "checked_refs": [
+          "main"
+        ],
+        "count": 0,
+        "first_seen_ms": 56799000,
+        "hint": "merge campaign/sidekick-lanes into main and deploy, or settle the items unintegrated if they were abandoned",
+        "key": "[\"/repos/example\",\"campaign/sidekick-lanes\"]",
+        "last_seen_ms": 56799100,
+        "samples": [
+          {
+            "default_branch": "main",
+            "holding_ref": "campaign/sidekick-lanes",
+            "merged_ref": "1111111111111111111111111111111111111111",
+            "repository": "/repos/example",
+            "settled_at_ms": 56799100,
+            "title": "Title wi_lanes_two",
+            "work_item_id": "wi_lanes_two"
+          },
+          {
+            "default_branch": "main",
+            "holding_ref": "campaign/sidekick-lanes",
+            "merged_ref": "1111111111111111111111111111111111111111",
+            "repository": "/repos/example",
+            "settled_at_ms": 56799000,
+            "title": "Title wi_lanes_one",
+            "work_item_id": "wi_lanes_one"
+          }
+        ],
+        "severity": "warn",
+        "summary": "2 settled work items in /repos/example have not reached main more than 12 hours after settling. Items: wi_lanes_two (\"Title wi_lanes_two\", 1111111111111111111111111111111111111111), wi_lanes_one (\"Title wi_lanes_one\", 1111111111111111111111111111111111111111)."
+      }
+    ],
+    "generated_at_ms": 100000000,
+    "window_ms": 21600000
+  }
+}

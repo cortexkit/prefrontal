@@ -1,0 +1,17 @@
+{
+  "result": {
+    "outcome": "completed",
+    "result": {
+      "content": [
+        {
+          "text": "peer reply",
+          "type": "text"
+        },
+        {
+          "text": "Ran on workstation.",
+          "type": "text"
+        }
+      ]
+    }
+  }
+}

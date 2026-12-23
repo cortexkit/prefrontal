@@ -1,0 +1,157 @@
+{
+  "schema_version": 1,
+  "module_id": "prefrontal",
+  "entries": [
+    {
+      "entry_id": "prefrontal/store",
+      "class": "portable",
+      "mechanism": "page-db",
+      "path": "store.db",
+      "writer_interaction": "read-transaction-live",
+      "exclude_tables": [
+        "persona_assembly_record",
+        "write_ledger_minutes",
+        "write_ledger_process_minutes",
+        "room_operator_audit",
+        "harness_instance_transition",
+        "agent_placement",
+        "agent_placement_state",
+        "board_owner_generation",
+        "board_generation_state",
+        "board_dependency",
+        "board_generation_dirty_owner",
+        "board_generation_pending"
+      ]
+    },
+    {
+      "entry_id": "prefrontal/archive",
+      "class": "portable",
+      "mechanism": "page-db",
+      "path": "archive.db",
+      "writer_interaction": "read-transaction-live"
+    },
+    {
+      "entry_id": "prefrontal/artifact-cas",
+      "class": "portable",
+      "mechanism": "filetree",
+      "path": "artifacts"
+    },
+    {
+      "entry_id": "prefrontal/attachments",
+      "class": "portable",
+      "mechanism": "filetree",
+      "path": "attachments"
+    },
+    {
+      "entry_id": "prefrontal/preserved-artifacts",
+      "class": "device-local",
+      "mechanism": "filetree",
+      "path": "preserved-artifacts",
+      "reason": "Preserved files and manifests refer to local worktree paths."
+    },
+    {
+      "entry_id": "prefrontal/controller-spool",
+      "class": "device-local",
+      "mechanism": "filetree",
+      "path": ".alfonso-controller",
+      "reason": "Active campaign recovery files refer to local processes and worktrees."
+    },
+    {
+      "entry_id": "prefrontal/sidekick-answers",
+      "class": "portable",
+      "mechanism": "filetree",
+      "path": "sidekick-answers"
+    },
+    {
+      "entry_id": "prefrontal/boot-strikes",
+      "class": "excluded",
+      "mechanism": "filetree",
+      "path": "boot-strikes.json",
+      "reason": "Machine-specific boot-breaker diagnostics are checked by deployment and are not user data."
+    },
+    {
+      "entry_id": "prefrontal/build-slots",
+      "class": "excluded",
+      "mechanism": "filetree",
+      "path": "build-slots",
+      "reason": "Build-slot locks are machine-local coordination state that is recreated on demand."
+    },
+    {
+      "entry_id": "prefrontal/daemon-log",
+      "class": "excluded",
+      "mechanism": "filetree",
+      "path": "daemon.log",
+      "reason": "Rotating diagnostic logs can contain sensitive operational details and are not backup state."
+    },
+    {
+      "entry_id": "prefrontal/daemon-log-1",
+      "class": "excluded",
+      "mechanism": "filetree",
+      "path": "daemon.log.1",
+      "reason": "Rotating diagnostic logs can contain sensitive operational details and are not backup state."
+    },
+    {
+      "entry_id": "prefrontal/daemon-log-2",
+      "class": "excluded",
+      "mechanism": "filetree",
+      "path": "daemon.log.2",
+      "reason": "Rotating diagnostic logs can contain sensitive operational details and are not backup state."
+    },
+    {
+      "entry_id": "prefrontal/daemon-log-3",
+      "class": "excluded",
+      "mechanism": "filetree",
+      "path": "daemon.log.3",
+      "reason": "Rotating diagnostic logs can contain sensitive operational details and are not backup state."
+    },
+    {
+      "entry_id": "prefrontal/daemon-log-4",
+      "class": "excluded",
+      "mechanism": "filetree",
+      "path": "daemon.log.4",
+      "reason": "Rotating diagnostic logs can contain sensitive operational details and are not backup state."
+    },
+    {
+      "entry_id": "prefrontal/daemon-log-5",
+      "class": "excluded",
+      "mechanism": "filetree",
+      "path": "daemon.log.5",
+      "reason": "Rotating diagnostic logs can contain sensitive operational details and are not backup state."
+    },
+    {
+      "entry_id": "prefrontal/diagnostics",
+      "class": "excluded",
+      "mechanism": "filetree",
+      "path": "diagnostics",
+      "reason": "CPU profiles are diagnostic captures that can be regenerated."
+    },
+    {
+      "entry_id": "prefrontal/engram-catalog",
+      "class": "excluded",
+      "mechanism": "filetree",
+      "path": "engram-catalog.json",
+      "reason": "The module regenerates this catalog from its bundled crate source at startup."
+    },
+    {
+      "entry_id": "prefrontal/hooks",
+      "class": "excluded",
+      "mechanism": "filetree",
+      "path": "hooks",
+      "reason": "Content-addressed Git hooks are rebuilt from the current core binary when needed."
+    },
+    {
+      "entry_id": "prefrontal/notice-vocabulary",
+      "class": "excluded",
+      "mechanism": "filetree",
+      "path": "notice-vocabulary.json",
+      "reason": "This host-notice vocabulary is a cache refreshed from the module."
+    },
+    {
+      "entry_id": "prefrontal/sidekick-traces",
+      "class": "excluded",
+      "mechanism": "filetree",
+      "path": "sidekick-traces",
+      "reason": "Research traces are explicitly diagnostic output and can be regenerated."
+    }
+  ]
+}

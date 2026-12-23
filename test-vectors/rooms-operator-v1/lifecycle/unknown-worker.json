@@ -1,0 +1,18 @@
+{
+  "error": {
+    "code": "agent_unknown",
+    "message": "Only registry agents can be invited, by agent name or agent id."
+  },
+  "request": {
+    "method": "rooms.create",
+    "params": {
+      "invitees": [
+        {
+          "agent_id": "worker_unknown"
+        }
+      ],
+      "sendId": "create-worker",
+      "title": "Refused"
+    }
+  }
+}

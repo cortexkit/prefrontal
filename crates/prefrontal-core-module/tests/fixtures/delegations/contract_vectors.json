@@ -1,0 +1,190 @@
+{
+  "schemaVersion": 1,
+  "kindVocabularyComment": "Closed work.delegations kind vocabulary; every token has a producer-real row below.",
+  "kindVocabulary": [
+    "mason",
+    "sidekick",
+    "consult",
+    "spec_campaign"
+  ],
+  "terminalStatusComment": "Closed canonical terminal status set used to derive each row's terminal flag.",
+  "terminalStatuses": [
+    "completed",
+    "failed",
+    "cancelled"
+  ],
+  "scenarioComments": {
+    "absence": "Never-launched slice omits workerSessionId and workerHarness; neither key may be encoded as null.",
+    "steeredDeadWorker": "updatedAtMs is fresh after steering while lastActivityMs remains the stale worker-generation timestamp."
+  },
+  "vectors": [
+    {
+      "name": "caller_scoped_since_window",
+      "request": {
+        "callerSession": "ses_phone_owner",
+        "sinceMs": 5000,
+        "limit": 50
+      },
+      "reply": {
+        "delegations": [
+          {
+            "id": "wi_sk_bg_sidekick_steered",
+            "kind": "sidekick",
+            "title": "Steered dead worker",
+            "status": "running",
+            "workerSessionId": "ses_sidekick_steered",
+            "workerHarness": "opencode",
+            "lastActivityMs": 1500,
+            "activitySource": "store",
+            "lastActivity": {
+              "atMs": 1500,
+              "source": "transcript"
+            },
+            "launchedAtMs": 1500,
+            "updatedAtMs": 9000,
+            "createdAtMs": 1400,
+            "terminal": false
+          },
+          {
+            "id": "ct_spec_live",
+            "kind": "spec_campaign",
+            "title": "Live spec campaign",
+            "status": "dispatch",
+            "lastActivityMs": 2500,
+            "activitySource": "store",
+            "lastActivity": {
+              "atMs": 2500,
+              "source": "transcript"
+            },
+            "updatedAtMs": 8500,
+            "createdAtMs": 2500,
+            "terminal": false
+          },
+          {
+            "id": "wi:ct_spec_live:1:s1",
+            "kind": "mason",
+            "title": "Never-launched slice",
+            "status": "open",
+            "lastActivityMs": 2600,
+            "activitySource": "store",
+            "lastActivity": {
+              "atMs": 2600,
+              "source": "transcript"
+            },
+            "launchedAtMs": 2600,
+            "updatedAtMs": 8500,
+            "createdAtMs": 2600,
+            "terminal": false
+          },
+          {
+            "id": "wi_mason_live",
+            "kind": "mason",
+            "title": "Live mason",
+            "status": "running",
+            "workerSessionId": "ses_mason_live",
+            "workerHarness": "opencode",
+            "lastActivityMs": 1100,
+            "activitySource": "store",
+            "lastActivity": {
+              "atMs": 1100,
+              "source": "transcript"
+            },
+            "launchedAtMs": 1100,
+            "updatedAtMs": 8000,
+            "createdAtMs": 1000,
+            "terminal": false
+          },
+          {
+            "id": "wi_sk_bg_sidekick_live",
+            "kind": "sidekick",
+            "title": "Live sidekick",
+            "status": "running",
+            "workerSessionId": "ses_sidekick_live",
+            "workerHarness": "broca",
+            "lastActivityMs": 1300,
+            "activitySource": "store",
+            "lastActivity": {
+              "atMs": 1300,
+              "source": "transcript"
+            },
+            "launchedAtMs": 1300,
+            "updatedAtMs": 7900,
+            "createdAtMs": 1200,
+            "terminal": false
+          },
+          {
+            "id": "ct_consult_live",
+            "kind": "consult",
+            "title": "Live consult",
+            "status": "gather",
+            "workerSessionId": "ses_consult_runner",
+            "workerHarness": "broca",
+            "lastActivityMs": 2200,
+            "activitySource": "store",
+            "lastActivity": {
+              "atMs": 2200,
+              "source": "transcript"
+            },
+            "updatedAtMs": 7800,
+            "createdAtMs": 2000,
+            "terminal": false
+          },
+          {
+            "id": "wi_sk_bg_terminal_cancelled",
+            "kind": "sidekick",
+            "title": "Cancelled tail",
+            "status": "cancelled",
+            "workerSessionId": "ses_bg_terminal_cancelled",
+            "workerHarness": "opencode",
+            "lastActivityMs": 6100,
+            "activitySource": "store",
+            "lastActivity": {
+              "atMs": 6100,
+              "source": "transcript"
+            },
+            "launchedAtMs": 3300,
+            "updatedAtMs": 6200,
+            "createdAtMs": 3200,
+            "terminal": true
+          },
+          {
+            "id": "wi_sk_bg_terminal_failed",
+            "kind": "sidekick",
+            "title": "Failed tail",
+            "status": "failed",
+            "workerSessionId": "ses_bg_terminal_failed",
+            "workerHarness": "opencode",
+            "lastActivityMs": 6000,
+            "activitySource": "store",
+            "lastActivity": {
+              "atMs": 6000,
+              "source": "transcript"
+            },
+            "launchedAtMs": 3200,
+            "updatedAtMs": 6100,
+            "createdAtMs": 3100,
+            "terminal": true
+          },
+          {
+            "id": "wi_sk_bg_terminal_completed",
+            "kind": "sidekick",
+            "title": "Completed tail",
+            "status": "completed",
+            "workerSessionId": "ses_bg_terminal_completed",
+            "workerHarness": "opencode",
+            "lastActivityMs": 5900,
+            "activitySource": "store",
+            "lastActivity": {
+              "atMs": 5900,
+              "source": "transcript"
+            },
+            "launchedAtMs": 3100,
+            "updatedAtMs": 6000,
+            "createdAtMs": 3000,
+            "terminal": true
+          }
+        ]
+      }
+    }
+  ]
+}

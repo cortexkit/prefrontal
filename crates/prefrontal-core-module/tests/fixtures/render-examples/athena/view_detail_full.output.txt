@@ -1,0 +1,22 @@
+Athena consult: ct_show
+kind: verdict
+phase: synthesize (round 1)
+age: 1m
+caller: ses_primary
+engine state: fanout (round 2)
+requested plan: class=evaluate; mode=vocabulary-restricted; evidence=shared; gather=yes; panel=2,mixed,iq>=60,family
+executed plan: class=evaluate; gather=yes; panel=1; clamps=panel_size:2->1
+attempts: 1
+route | phase | state | age
+openai/gpt-5.6-sol | fanout/r1 | replied | 30s
+evidence: 3 (signature=1, snippet=2)
+verdicts: 1
+member | status | round
+openai/gpt-5.6-sol | final | r1
+spec finding counts:
+round 1: substance_theater=0 doneness=1 coherence=2
+recorded chair rulings: 2
+synthesis: model
+sentinels: coverage_gap
+notify: outcome_unknown
+output: /tmp/ct_show/report.json

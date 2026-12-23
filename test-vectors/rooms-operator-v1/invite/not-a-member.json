@@ -1,0 +1,15 @@
+{
+  "error": {
+    "code": "forbidden",
+    "message": "You can add members only to a meeting you're in."
+  },
+  "request": {
+    "method": "rooms.invite",
+    "params": {
+      "invitee": {
+        "agent": "Scout"
+      },
+      "roomId": "rm_operator_invite_vector_meeting"
+    }
+  }
+}

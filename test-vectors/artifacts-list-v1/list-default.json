@@ -1,0 +1,65 @@
+{
+  "reply": {
+    "result": {
+      "items": [
+        {
+          "agentId": "<owner-agent>",
+          "agentName": "Caller",
+          "artifact_id": "art_00000000000000a3",
+          "byte_count": 10,
+          "copies": [
+            {
+              "artifactId": "art_00000000000000a3",
+              "askId": "<ask:second>"
+            },
+            {
+              "artifactId": "art_00000000000000a2",
+              "askId": "<ask:first>"
+            }
+          ],
+          "created_at": 3000,
+          "digest": "0000000000000000000000000000000000000000000000000000000000000002",
+          "kind": "file",
+          "mime": "text/html",
+          "origin": "ask_attachment",
+          "owner_agent_id": "<owner-agent>",
+          "projectId": "pj-caller",
+          "projectRoot": null,
+          "projectRoots": [],
+          "project_id": "pj-caller",
+          "sealed": true,
+          "title": "report.html"
+        },
+        {
+          "agentId": "<owner-agent>",
+          "agentName": "Caller",
+          "artifact_id": "art_00000000000000a1",
+          "byte_count": 10,
+          "copies": [
+            {
+              "artifactId": "art_00000000000000a1"
+            }
+          ],
+          "created_at": 1000,
+          "digest": "0000000000000000000000000000000000000000000000000000000000000001",
+          "kind": "file",
+          "mime": "text/html",
+          "origin": "published",
+          "owner_agent_id": "<owner-agent>",
+          "projectId": "pj-caller",
+          "projectRoot": null,
+          "projectRoots": [],
+          "project_id": "pj-caller",
+          "sealed": true,
+          "title": "notes.html"
+        }
+      ],
+      "nextCursor": null
+    }
+  },
+  "request": {
+    "method": "artifact.list_for_user",
+    "params": {}
+  },
+  "tag": "artifacts-list-v1"
+}

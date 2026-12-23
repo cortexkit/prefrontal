@@ -1,0 +1,39 @@
+{
+  "consumers": [
+    "desktop"
+  ],
+  "replies": [
+    {
+      "results": [
+        {
+          "agent_id": "agent_00000011",
+          "code": "pending_changed",
+          "message": "The waiting plan changed after it was shown, so nothing was applied. Read the waiting plan again, show it, and apply that one.",
+          "outcome": "refused",
+          "pending_generation": 2
+        },
+        {
+          "agent_id": "agent_00000033",
+          "applied_generation": 0,
+          "applies_from_next_run": true,
+          "generation": 2,
+          "outcome": "accepted",
+          "run_in_progress": false
+        }
+      ]
+    }
+  ],
+  "request": {
+    "method": "runner_head.flush",
+    "params": {
+      "agent_ids": [
+        "agent_00000011",
+        "agent_00000033"
+      ],
+      "pending_generation": {
+        "agent_00000011": 1,
+        "agent_00000033": 1
+      }
+    }
+  }
+}

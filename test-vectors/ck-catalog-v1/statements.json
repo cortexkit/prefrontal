@@ -1,0 +1,2534 @@
+{
+  "schema": "ck-catalog-v1/statements",
+  "signing": {
+    "signing_input": "ASCII schema string as the domain tag, one 0x00 byte, then the UTF-8 JCS bytes of the parsed statement",
+    "algorithm": "Ed25519 (RFC 8032, pure, deterministic)",
+    "key_windows": "half open: valid_from is inside, valid_until is not"
+  },
+  "keys": {
+    "WARNING": "Every key below is TEST-ONLY with a published seed. Registry roots, online status keys, the publisher-certification root and publisher keys are separate.",
+    "root": {
+      "WARNING": "TEST-ONLY KEY. The seed is published. Never trust anything signed by it outside these vectors.",
+      "label": "TEST-ONLY @cortexkit root key",
+      "seed_derivation": "SHA-256 of the UTF-8 bytes of seed_text",
+      "seed_text": "ck-catalog-v1 TEST-ONLY @cortexkit ROOT key. Published on purpose. Never trust anything it signs.",
+      "seed_hex": "c8e0b6c495e584c18e8c5e4b88b7fd3cace2701d169e2c1f1929e4b70ee0b0f5",
+      "public_key_hex": "2627e86928debd3e5f5a37687443683a643269ff32567a4cde4a962d9dccd82c",
+      "fingerprint": "aca385bc90addb9ed31a17b7b192396ab122815a4c5ed77069dda807a91c48c4"
+    },
+    "registry_roots": {
+      "root-1": {
+        "WARNING": "TEST-ONLY KEY. The seed is published. Never trust anything signed by it outside these vectors.",
+        "label": "TEST-ONLY registry root 1",
+        "seed_derivation": "SHA-256 of the UTF-8 bytes of seed_text",
+        "seed_text": "ck-catalog-v1 TEST-ONLY registry root 1. Published on purpose. Never trust anything it signs.",
+        "seed_hex": "e246ddcb8101d0f4a2a9cbf144e91c7040a184f01d593e80e6e2755e5af20958",
+        "public_key_hex": "76b69d0d2a911e13a6968c935b1a898d0f70f5c509c0ef9286c560330c458e4f",
+        "fingerprint": "6e398538adcaa34a1ca6023448d27e23132fab6981e4d6e3cb63121539503865"
+      },
+      "root-2": {
+        "WARNING": "TEST-ONLY KEY. The seed is published. Never trust anything signed by it outside these vectors.",
+        "label": "TEST-ONLY registry root 2",
+        "seed_derivation": "SHA-256 of the UTF-8 bytes of seed_text",
+        "seed_text": "ck-catalog-v1 TEST-ONLY registry root 2. Published on purpose. Never trust anything it signs.",
+        "seed_hex": "acd167cb3df3dbd686df5a1a7758c8572cfa747c831cad35489d9e72fcbcc6e0",
+        "public_key_hex": "2c52d4ab754ee4ebbcd609987fcfa20e3d1234a89d8f9983469f543484bdf9d9",
+        "fingerprint": "c2227de244df4b3fc8667527cbf66ed84e5053a57796f3d209030e3241e220e9"
+      }
+    },
+    "registry_status": [
+      {
+        "WARNING": "TEST-ONLY KEY. The seed is published. Never trust anything signed by it outside these vectors.",
+        "label": "TEST-ONLY registry status key 1",
+        "seed_derivation": "SHA-256 of the UTF-8 bytes of seed_text",
+        "seed_text": "ck-catalog-v1 TEST-ONLY registry status key 1. Published on purpose. Never trust anything it signs.",
+        "seed_hex": "b7c923c3cf0b018112d8d73268c4daabc86f4ba138feecb3af05e7da9788a375",
+        "public_key_hex": "96951ad4c9ce89883b6fa257901d21afed42fa84083ab91cf4b089c9c9717446",
+        "fingerprint": "be55844e99710ad19a031694f64817a22f75da98f95e08d23cf7137537c601ce"
+      },
+      {
+        "WARNING": "TEST-ONLY KEY. The seed is published. Never trust anything signed by it outside these vectors.",
+        "label": "TEST-ONLY registry status key 2",
+        "seed_derivation": "SHA-256 of the UTF-8 bytes of seed_text",
+        "seed_text": "ck-catalog-v1 TEST-ONLY registry status key 2. Published on purpose. Never trust anything it signs.",
+        "seed_hex": "64b816da76c14becd7571b872a8363445535da43ca16d39793a5ed56548a96c4",
+        "public_key_hex": "31551e595edb5f60a0ab4af39bb87084c72841414e29893582bb364a4052aa40",
+        "fingerprint": "0f59150e719807a8e2f73faa42cf48458d2f540a28ec7254e3f3257fa191b03c"
+      }
+    ],
+    "cortexkit_publish": [
+      {
+        "WARNING": "TEST-ONLY KEY. The seed is published. Never trust anything signed by it outside these vectors.",
+        "label": "TEST-ONLY @cortexkit publish key 1",
+        "seed_derivation": "SHA-256 of the UTF-8 bytes of seed_text",
+        "seed_text": "ck-catalog-v1 TEST-ONLY @cortexkit publish key 1. Published on purpose. Never trust anything it signs.",
+        "seed_hex": "47578286d8a66688bbd52c95828e5ca0b0ba97a523b48d8bef41c7c089056e74",
+        "public_key_hex": "27543dcc1ba216946c1ea38d2d2adc2d47a5024c0bd4abd053fe6ea477a66dd4",
+        "fingerprint": "137af88167ddd3e764d8e0772c4c6fe5a9f0ce5ecc0eb891e2cc05b13b9d1b1b"
+      },
+      {
+        "WARNING": "TEST-ONLY KEY. The seed is published. Never trust anything signed by it outside these vectors.",
+        "label": "TEST-ONLY @cortexkit publish key 2",
+        "seed_derivation": "SHA-256 of the UTF-8 bytes of seed_text",
+        "seed_text": "ck-catalog-v1 TEST-ONLY @cortexkit publish key 2. Published on purpose. Never trust anything it signs.",
+        "seed_hex": "30199759a404398f65bdb0eca9efc747a6822749a5cc89f70a6be6a9c5b0437f",
+        "public_key_hex": "7662087c5e278d4105c230eaf461e494e87f057d6db3fdee3d032e0328476dae",
+        "fingerprint": "9d98373d94c9cec101024caad845bfcdd0f26a90c39947b3edf9dde10f2119ad"
+      }
+    ],
+    "publishers": [
+      {
+        "WARNING": "TEST-ONLY KEY. The seed is published. Never trust anything signed by it outside these vectors.",
+        "label": "TEST-ONLY publisher key 1",
+        "seed_derivation": "SHA-256 of the UTF-8 bytes of seed_text",
+        "seed_text": "ck-catalog-v1 TEST-ONLY key 1. Published on purpose. Never trust anything it signs.",
+        "seed_hex": "8622b406211e97ee01e56ff3ba32e444b4b4de74ea443f4d8051846fe413add1",
+        "public_key_hex": "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4",
+        "fingerprint": "e59aba440dbdcfead40e3951057f266b2319ba945125a5d551c369b8daa2423d"
+      },
+      {
+        "WARNING": "TEST-ONLY KEY. The seed is published. Never trust anything signed by it outside these vectors.",
+        "label": "TEST-ONLY publisher key 2",
+        "seed_derivation": "SHA-256 of the UTF-8 bytes of seed_text",
+        "seed_text": "ck-catalog-v1 TEST-ONLY key 2. Published on purpose. Never trust anything it signs.",
+        "seed_hex": "cfc41c52fa2f3d55cc87491b151ee1665516174d8ec2d234789ad488c3a07393",
+        "public_key_hex": "9dfb817489437ec5ed58311f6ffc4bc4f2cd3d5c47721142209797f7c9a235d9",
+        "fingerprint": "bcad7ac96bb056fdbbc8a150e20f9a56aeb1eae1ae3eb6be1322340ed4930d49"
+      },
+      {
+        "WARNING": "TEST-ONLY KEY. The seed is published. Never trust anything signed by it outside these vectors.",
+        "label": "TEST-ONLY publisher key 3",
+        "seed_derivation": "SHA-256 of the UTF-8 bytes of seed_text",
+        "seed_text": "ck-catalog-v1 TEST-ONLY publisher key 3. Published on purpose. Never trust anything it signs.",
+        "seed_hex": "da43de06dfee4021fda6be6e6ffd352fda958303c928c2eab733a5270acf6c40",
+        "public_key_hex": "20bd8538eefc04b377f08fc55d923f0807579f0912058005a712ec1be5cf1a19",
+        "fingerprint": "ca4eaf8aa6e77bc7045a3ae613cf321892ccb3328b9db1a3dd7d81a30fbf2d73"
+      }
+    ]
+  },
+  "ck-registry-key/v2": {
+    "fields": [
+      "schema",
+      "registry",
+      "root_id",
+      "key_id",
+      "public_key",
+      "valid_from"
+    ],
+    "optional_fields": [
+      "compromised_from"
+    ],
+    "order": [
+      "statement_invalid",
+      "record_mismatch",
+      "key_unknown",
+      "signature_invalid",
+      "duplicate",
+      "key_conflict"
+    ],
+    "request": "GET /v1/registry/keys",
+    "reply": {
+      "schema": "ck-registry-keys/v2",
+      "registry": "https://catalog.cortexkit.io",
+      "keys": [
+        {
+          "statement": {
+            "schema": "ck-registry-key/v2",
+            "registry": "https://catalog.cortexkit.io",
+            "root_id": "root-1",
+            "key_id": "test-registry-1",
+            "public_key": "96951ad4c9ce89883b6fa257901d21afed42fa84083ab91cf4b089c9c9717446",
+            "valid_from": "2026-10-14T09:00:00Z"
+          },
+          "signature": "075fc49a80eebb2a059f33be2ec74b7f336b8054826c1d62c36f5028026ca90d6106287fbb357c1446a8c2101b2025640371a4f5ee30af9c00ed00236b61f208"
+        },
+        {
+          "statement": {
+            "schema": "ck-registry-key/v2",
+            "registry": "https://catalog.cortexkit.io",
+            "root_id": "root-1",
+            "key_id": "test-registry-1",
+            "public_key": "96951ad4c9ce89883b6fa257901d21afed42fa84083ab91cf4b089c9c9717446",
+            "valid_from": "2026-10-14T09:00:00Z",
+            "compromised_from": "2026-10-25T00:00:00Z"
+          },
+          "signature": "0a27d59f4861f39ae3512f7862e993c1f009971f5153a6fa3a8539d9bc42fe8f1438dc4725f1fe13f362cdffd686c9041323b6bb37472e586be01b824c2c900d"
+        },
+        {
+          "statement": {
+            "schema": "ck-registry-key/v2",
+            "registry": "https://catalog.cortexkit.io",
+            "root_id": "root-1",
+            "key_id": "test-registry-2",
+            "public_key": "31551e595edb5f60a0ab4af39bb87084c72841414e29893582bb364a4052aa40",
+            "valid_from": "2026-11-01T00:00:00Z"
+          },
+          "signature": "721ba9134130a91777eb5639b6f642a98814cfcb7d417938ae32d6aa8f168e436d85486555fbec62c829a93fd1a96f63a6f7b7c1b33ec4701742934851ef160f"
+        }
+      ]
+    },
+    "cases": [
+      {
+        "name": "genesis",
+        "pinned": {
+          "registry": "https://catalog.cortexkit.io",
+          "pinned_roots": [
+            {
+              "root_id": "root-1",
+              "public_key": "76b69d0d2a911e13a6968c935b1a898d0f70f5c509c0ef9286c560330c458e4f"
+            }
+          ],
+          "held_statements": []
+        },
+        "statement": {
+          "schema": "ck-registry-key/v2",
+          "registry": "https://catalog.cortexkit.io",
+          "root_id": "root-1",
+          "key_id": "test-registry-1",
+          "public_key": "96951ad4c9ce89883b6fa257901d21afed42fa84083ab91cf4b089c9c9717446",
+          "valid_from": "2026-10-14T09:00:00Z"
+        },
+        "canonical": "{\"key_id\":\"test-registry-1\",\"public_key\":\"96951ad4c9ce89883b6fa257901d21afed42fa84083ab91cf4b089c9c9717446\",\"registry\":\"https://catalog.cortexkit.io\",\"root_id\":\"root-1\",\"schema\":\"ck-registry-key/v2\",\"valid_from\":\"2026-10-14T09:00:00Z\"}",
+        "canonical_sha256": "768866b7157116b283f2e8716855f6775d864c41647da3a94f4174d726ac0361",
+        "signing_input_hex": "636b2d72656769737472792d6b65792f7632007b226b65795f6964223a22746573742d72656769737472792d31222c227075626c69635f6b6579223a2239363935316164346339636538393838336236666132353739303164323161666564343266613834303833616239316366346230383963396339373137343436222c227265676973747279223a2268747470733a2f2f636174616c6f672e636f727465786b69742e696f222c22726f6f745f6964223a22726f6f742d31222c22736368656d61223a22636b2d72656769737472792d6b65792f7632222c2276616c69645f66726f6d223a22323032362d31302d31345430393a30303a30305a227d",
+        "statement_text": "{\"key_id\":\"test-registry-1\",\"public_key\":\"96951ad4c9ce89883b6fa257901d21afed42fa84083ab91cf4b089c9c9717446\",\"registry\":\"https://catalog.cortexkit.io\",\"root_id\":\"root-1\",\"schema\":\"ck-registry-key/v2\",\"valid_from\":\"2026-10-14T09:00:00Z\"}",
+        "signature": "075fc49a80eebb2a059f33be2ec74b7f336b8054826c1d62c36f5028026ca90d6106287fbb357c1446a8c2101b2025640371a4f5ee30af9c00ed00236b61f208",
+        "expect": {
+          "ok": true,
+          "result": "accepted"
+        }
+      },
+      {
+        "name": "later_online_key",
+        "pinned": {
+          "registry": "https://catalog.cortexkit.io",
+          "pinned_roots": [
+            {
+              "root_id": "root-1",
+              "public_key": "76b69d0d2a911e13a6968c935b1a898d0f70f5c509c0ef9286c560330c458e4f"
+            }
+          ],
+          "held_statements": [
+            {
+              "schema": "ck-registry-key/v2",
+              "registry": "https://catalog.cortexkit.io",
+              "root_id": "root-1",
+              "key_id": "test-registry-1",
+              "public_key": "96951ad4c9ce89883b6fa257901d21afed42fa84083ab91cf4b089c9c9717446",
+              "valid_from": "2026-10-14T09:00:00Z"
+            }
+          ]
+        },
+        "statement": {
+          "schema": "ck-registry-key/v2",
+          "registry": "https://catalog.cortexkit.io",
+          "root_id": "root-1",
+          "key_id": "test-registry-2",
+          "public_key": "31551e595edb5f60a0ab4af39bb87084c72841414e29893582bb364a4052aa40",
+          "valid_from": "2026-11-01T00:00:00Z"
+        },
+        "canonical": "{\"key_id\":\"test-registry-2\",\"public_key\":\"31551e595edb5f60a0ab4af39bb87084c72841414e29893582bb364a4052aa40\",\"registry\":\"https://catalog.cortexkit.io\",\"root_id\":\"root-1\",\"schema\":\"ck-registry-key/v2\",\"valid_from\":\"2026-11-01T00:00:00Z\"}",
+        "canonical_sha256": "33fff87cf2182f890ac435f648d0eb1af0639297944beada2c1426451b140abe",
+        "signing_input_hex": "636b2d72656769737472792d6b65792f7632007b226b65795f6964223a22746573742d72656769737472792d32222c227075626c69635f6b6579223a2233313535316535393565646235663630613061623461663339626238373038346337323834313431346532393839333538326262333634613430353261613430222c227265676973747279223a2268747470733a2f2f636174616c6f672e636f727465786b69742e696f222c22726f6f745f6964223a22726f6f742d31222c22736368656d61223a22636b2d72656769737472792d6b65792f7632222c2276616c69645f66726f6d223a22323032362d31312d30315430303a30303a30305a227d",
+        "statement_text": "{\"key_id\":\"test-registry-2\",\"public_key\":\"31551e595edb5f60a0ab4af39bb87084c72841414e29893582bb364a4052aa40\",\"registry\":\"https://catalog.cortexkit.io\",\"root_id\":\"root-1\",\"schema\":\"ck-registry-key/v2\",\"valid_from\":\"2026-11-01T00:00:00Z\"}",
+        "signature": "721ba9134130a91777eb5639b6f642a98814cfcb7d417938ae32d6aa8f168e436d85486555fbec62c829a93fd1a96f63a6f7b7c1b33ec4701742934851ef160f",
+        "expect": {
+          "ok": true,
+          "result": "accepted"
+        }
+      },
+      {
+        "name": "later_key_without_genesis",
+        "pinned": {
+          "registry": "https://catalog.cortexkit.io",
+          "pinned_roots": [
+            {
+              "root_id": "root-1",
+              "public_key": "76b69d0d2a911e13a6968c935b1a898d0f70f5c509c0ef9286c560330c458e4f"
+            }
+          ],
+          "held_statements": []
+        },
+        "statement": {
+          "schema": "ck-registry-key/v2",
+          "registry": "https://catalog.cortexkit.io",
+          "root_id": "root-1",
+          "key_id": "test-registry-2",
+          "public_key": "31551e595edb5f60a0ab4af39bb87084c72841414e29893582bb364a4052aa40",
+          "valid_from": "2026-11-01T00:00:00Z"
+        },
+        "canonical": "{\"key_id\":\"test-registry-2\",\"public_key\":\"31551e595edb5f60a0ab4af39bb87084c72841414e29893582bb364a4052aa40\",\"registry\":\"https://catalog.cortexkit.io\",\"root_id\":\"root-1\",\"schema\":\"ck-registry-key/v2\",\"valid_from\":\"2026-11-01T00:00:00Z\"}",
+        "canonical_sha256": "33fff87cf2182f890ac435f648d0eb1af0639297944beada2c1426451b140abe",
+        "signing_input_hex": "636b2d72656769737472792d6b65792f7632007b226b65795f6964223a22746573742d72656769737472792d32222c227075626c69635f6b6579223a2233313535316535393565646235663630613061623461663339626238373038346337323834313431346532393839333538326262333634613430353261613430222c227265676973747279223a2268747470733a2f2f636174616c6f672e636f727465786b69742e696f222c22726f6f745f6964223a22726f6f742d31222c22736368656d61223a22636b2d72656769737472792d6b65792f7632222c2276616c69645f66726f6d223a22323032362d31312d30315430303a30303a30305a227d",
+        "statement_text": "{\"key_id\":\"test-registry-2\",\"public_key\":\"31551e595edb5f60a0ab4af39bb87084c72841414e29893582bb364a4052aa40\",\"registry\":\"https://catalog.cortexkit.io\",\"root_id\":\"root-1\",\"schema\":\"ck-registry-key/v2\",\"valid_from\":\"2026-11-01T00:00:00Z\"}",
+        "signature": "721ba9134130a91777eb5639b6f642a98814cfcb7d417938ae32d6aa8f168e436d85486555fbec62c829a93fd1a96f63a6f7b7c1b33ec4701742934851ef160f",
+        "expect": {
+          "ok": true,
+          "result": "accepted"
+        }
+      },
+      {
+        "name": "second_pinned_root",
+        "pinned": {
+          "registry": "https://catalog.cortexkit.io",
+          "pinned_roots": [
+            {
+              "root_id": "root-1",
+              "public_key": "76b69d0d2a911e13a6968c935b1a898d0f70f5c509c0ef9286c560330c458e4f"
+            },
+            {
+              "root_id": "root-2",
+              "public_key": "2c52d4ab754ee4ebbcd609987fcfa20e3d1234a89d8f9983469f543484bdf9d9"
+            }
+          ],
+          "held_statements": [
+            {
+              "schema": "ck-registry-key/v2",
+              "registry": "https://catalog.cortexkit.io",
+              "root_id": "root-1",
+              "key_id": "test-registry-1",
+              "public_key": "96951ad4c9ce89883b6fa257901d21afed42fa84083ab91cf4b089c9c9717446",
+              "valid_from": "2026-10-14T09:00:00Z"
+            }
+          ]
+        },
+        "statement": {
+          "schema": "ck-registry-key/v2",
+          "registry": "https://catalog.cortexkit.io",
+          "root_id": "root-2",
+          "key_id": "test-registry-2",
+          "public_key": "31551e595edb5f60a0ab4af39bb87084c72841414e29893582bb364a4052aa40",
+          "valid_from": "2026-11-01T00:00:00Z"
+        },
+        "canonical": "{\"key_id\":\"test-registry-2\",\"public_key\":\"31551e595edb5f60a0ab4af39bb87084c72841414e29893582bb364a4052aa40\",\"registry\":\"https://catalog.cortexkit.io\",\"root_id\":\"root-2\",\"schema\":\"ck-registry-key/v2\",\"valid_from\":\"2026-11-01T00:00:00Z\"}",
+        "canonical_sha256": "483f1b0d5feb28efba8be998e028502b4c612b493453d334795b9a13ab2b2a1b",
+        "signing_input_hex": "636b2d72656769737472792d6b65792f7632007b226b65795f6964223a22746573742d72656769737472792d32222c227075626c69635f6b6579223a2233313535316535393565646235663630613061623461663339626238373038346337323834313431346532393839333538326262333634613430353261613430222c227265676973747279223a2268747470733a2f2f636174616c6f672e636f727465786b69742e696f222c22726f6f745f6964223a22726f6f742d32222c22736368656d61223a22636b2d72656769737472792d6b65792f7632222c2276616c69645f66726f6d223a22323032362d31312d30315430303a30303a30305a227d",
+        "statement_text": "{\"key_id\":\"test-registry-2\",\"public_key\":\"31551e595edb5f60a0ab4af39bb87084c72841414e29893582bb364a4052aa40\",\"registry\":\"https://catalog.cortexkit.io\",\"root_id\":\"root-2\",\"schema\":\"ck-registry-key/v2\",\"valid_from\":\"2026-11-01T00:00:00Z\"}",
+        "signature": "4012ba67ad854de132ae7233c389a6f4b57d29198c68d686f21a2702e37a093744dc8e9ffa45f4509927eb66c2a38440964c65aa15e7fadb6a2445a3e056620a",
+        "expect": {
+          "ok": true,
+          "result": "accepted"
+        }
+      },
+      {
+        "name": "compromise_existing_key",
+        "pinned": {
+          "registry": "https://catalog.cortexkit.io",
+          "pinned_roots": [
+            {
+              "root_id": "root-1",
+              "public_key": "76b69d0d2a911e13a6968c935b1a898d0f70f5c509c0ef9286c560330c458e4f"
+            }
+          ],
+          "held_statements": [
+            {
+              "schema": "ck-registry-key/v2",
+              "registry": "https://catalog.cortexkit.io",
+              "root_id": "root-1",
+              "key_id": "test-registry-1",
+              "public_key": "96951ad4c9ce89883b6fa257901d21afed42fa84083ab91cf4b089c9c9717446",
+              "valid_from": "2026-10-14T09:00:00Z"
+            }
+          ]
+        },
+        "statement": {
+          "schema": "ck-registry-key/v2",
+          "registry": "https://catalog.cortexkit.io",
+          "root_id": "root-1",
+          "key_id": "test-registry-1",
+          "public_key": "96951ad4c9ce89883b6fa257901d21afed42fa84083ab91cf4b089c9c9717446",
+          "valid_from": "2026-10-14T09:00:00Z",
+          "compromised_from": "2026-10-25T00:00:00Z"
+        },
+        "canonical": "{\"compromised_from\":\"2026-10-25T00:00:00Z\",\"key_id\":\"test-registry-1\",\"public_key\":\"96951ad4c9ce89883b6fa257901d21afed42fa84083ab91cf4b089c9c9717446\",\"registry\":\"https://catalog.cortexkit.io\",\"root_id\":\"root-1\",\"schema\":\"ck-registry-key/v2\",\"valid_from\":\"2026-10-14T09:00:00Z\"}",
+        "canonical_sha256": "54ef4cacabc1f15fe5d2678d8b48455dadfab7f9f90f6806db086d071bec2797",
+        "signing_input_hex": "636b2d72656769737472792d6b65792f7632007b22636f6d70726f6d697365645f66726f6d223a22323032362d31302d32355430303a30303a30305a222c226b65795f6964223a22746573742d72656769737472792d31222c227075626c69635f6b6579223a2239363935316164346339636538393838336236666132353739303164323161666564343266613834303833616239316366346230383963396339373137343436222c227265676973747279223a2268747470733a2f2f636174616c6f672e636f727465786b69742e696f222c22726f6f745f6964223a22726f6f742d31222c22736368656d61223a22636b2d72656769737472792d6b65792f7632222c2276616c69645f66726f6d223a22323032362d31302d31345430393a30303a30305a227d",
+        "statement_text": "{\"compromised_from\":\"2026-10-25T00:00:00Z\",\"key_id\":\"test-registry-1\",\"public_key\":\"96951ad4c9ce89883b6fa257901d21afed42fa84083ab91cf4b089c9c9717446\",\"registry\":\"https://catalog.cortexkit.io\",\"root_id\":\"root-1\",\"schema\":\"ck-registry-key/v2\",\"valid_from\":\"2026-10-14T09:00:00Z\"}",
+        "signature": "0a27d59f4861f39ae3512f7862e993c1f009971f5153a6fa3a8539d9bc42fe8f1438dc4725f1fe13f362cdffd686c9041323b6bb37472e586be01b824c2c900d",
+        "expect": {
+          "ok": true,
+          "result": "accepted"
+        }
+      },
+      {
+        "name": "compromise_before_genesis",
+        "pinned": {
+          "registry": "https://catalog.cortexkit.io",
+          "pinned_roots": [
+            {
+              "root_id": "root-1",
+              "public_key": "76b69d0d2a911e13a6968c935b1a898d0f70f5c509c0ef9286c560330c458e4f"
+            }
+          ],
+          "held_statements": []
+        },
+        "statement": {
+          "schema": "ck-registry-key/v2",
+          "registry": "https://catalog.cortexkit.io",
+          "root_id": "root-1",
+          "key_id": "test-registry-1",
+          "public_key": "96951ad4c9ce89883b6fa257901d21afed42fa84083ab91cf4b089c9c9717446",
+          "valid_from": "2026-10-14T09:00:00Z",
+          "compromised_from": "2026-10-25T00:00:00Z"
+        },
+        "canonical": "{\"compromised_from\":\"2026-10-25T00:00:00Z\",\"key_id\":\"test-registry-1\",\"public_key\":\"96951ad4c9ce89883b6fa257901d21afed42fa84083ab91cf4b089c9c9717446\",\"registry\":\"https://catalog.cortexkit.io\",\"root_id\":\"root-1\",\"schema\":\"ck-registry-key/v2\",\"valid_from\":\"2026-10-14T09:00:00Z\"}",
+        "canonical_sha256": "54ef4cacabc1f15fe5d2678d8b48455dadfab7f9f90f6806db086d071bec2797",
+        "signing_input_hex": "636b2d72656769737472792d6b65792f7632007b22636f6d70726f6d697365645f66726f6d223a22323032362d31302d32355430303a30303a30305a222c226b65795f6964223a22746573742d72656769737472792d31222c227075626c69635f6b6579223a2239363935316164346339636538393838336236666132353739303164323161666564343266613834303833616239316366346230383963396339373137343436222c227265676973747279223a2268747470733a2f2f636174616c6f672e636f727465786b69742e696f222c22726f6f745f6964223a22726f6f742d31222c22736368656d61223a22636b2d72656769737472792d6b65792f7632222c2276616c69645f66726f6d223a22323032362d31302d31345430393a30303a30305a227d",
+        "statement_text": "{\"compromised_from\":\"2026-10-25T00:00:00Z\",\"key_id\":\"test-registry-1\",\"public_key\":\"96951ad4c9ce89883b6fa257901d21afed42fa84083ab91cf4b089c9c9717446\",\"registry\":\"https://catalog.cortexkit.io\",\"root_id\":\"root-1\",\"schema\":\"ck-registry-key/v2\",\"valid_from\":\"2026-10-14T09:00:00Z\"}",
+        "signature": "0a27d59f4861f39ae3512f7862e993c1f009971f5153a6fa3a8539d9bc42fe8f1438dc4725f1fe13f362cdffd686c9041323b6bb37472e586be01b824c2c900d",
+        "expect": {
+          "ok": true,
+          "result": "accepted"
+        }
+      },
+      {
+        "name": "byte_identical_replay",
+        "pinned": {
+          "registry": "https://catalog.cortexkit.io",
+          "pinned_roots": [
+            {
+              "root_id": "root-1",
+              "public_key": "76b69d0d2a911e13a6968c935b1a898d0f70f5c509c0ef9286c560330c458e4f"
+            }
+          ],
+          "held_statements": [
+            {
+              "schema": "ck-registry-key/v2",
+              "registry": "https://catalog.cortexkit.io",
+              "root_id": "root-1",
+              "key_id": "test-registry-1",
+              "public_key": "96951ad4c9ce89883b6fa257901d21afed42fa84083ab91cf4b089c9c9717446",
+              "valid_from": "2026-10-14T09:00:00Z"
+            }
+          ]
+        },
+        "statement": {
+          "schema": "ck-registry-key/v2",
+          "registry": "https://catalog.cortexkit.io",
+          "root_id": "root-1",
+          "key_id": "test-registry-1",
+          "public_key": "96951ad4c9ce89883b6fa257901d21afed42fa84083ab91cf4b089c9c9717446",
+          "valid_from": "2026-10-14T09:00:00Z"
+        },
+        "canonical": "{\"key_id\":\"test-registry-1\",\"public_key\":\"96951ad4c9ce89883b6fa257901d21afed42fa84083ab91cf4b089c9c9717446\",\"registry\":\"https://catalog.cortexkit.io\",\"root_id\":\"root-1\",\"schema\":\"ck-registry-key/v2\",\"valid_from\":\"2026-10-14T09:00:00Z\"}",
+        "canonical_sha256": "768866b7157116b283f2e8716855f6775d864c41647da3a94f4174d726ac0361",
+        "signing_input_hex": "636b2d72656769737472792d6b65792f7632007b226b65795f6964223a22746573742d72656769737472792d31222c227075626c69635f6b6579223a2239363935316164346339636538393838336236666132353739303164323161666564343266613834303833616239316366346230383963396339373137343436222c227265676973747279223a2268747470733a2f2f636174616c6f672e636f727465786b69742e696f222c22726f6f745f6964223a22726f6f742d31222c22736368656d61223a22636b2d72656769737472792d6b65792f7632222c2276616c69645f66726f6d223a22323032362d31302d31345430393a30303a30305a227d",
+        "statement_text": "{\"key_id\":\"test-registry-1\",\"public_key\":\"96951ad4c9ce89883b6fa257901d21afed42fa84083ab91cf4b089c9c9717446\",\"registry\":\"https://catalog.cortexkit.io\",\"root_id\":\"root-1\",\"schema\":\"ck-registry-key/v2\",\"valid_from\":\"2026-10-14T09:00:00Z\"}",
+        "signature": "075fc49a80eebb2a059f33be2ec74b7f336b8054826c1d62c36f5028026ca90d6106287fbb357c1446a8c2101b2025640371a4f5ee30af9c00ed00236b61f208",
+        "expect": {
+          "ok": true,
+          "result": "duplicate"
+        }
+      },
+      {
+        "name": "reformatted_replay",
+        "pinned": {
+          "registry": "https://catalog.cortexkit.io",
+          "pinned_roots": [
+            {
+              "root_id": "root-1",
+              "public_key": "76b69d0d2a911e13a6968c935b1a898d0f70f5c509c0ef9286c560330c458e4f"
+            }
+          ],
+          "held_statements": [
+            {
+              "schema": "ck-registry-key/v2",
+              "registry": "https://catalog.cortexkit.io",
+              "root_id": "root-1",
+              "key_id": "test-registry-1",
+              "public_key": "96951ad4c9ce89883b6fa257901d21afed42fa84083ab91cf4b089c9c9717446",
+              "valid_from": "2026-10-14T09:00:00Z"
+            }
+          ]
+        },
+        "statement": {
+          "schema": "ck-registry-key/v2",
+          "registry": "https://catalog.cortexkit.io",
+          "root_id": "root-1",
+          "key_id": "test-registry-1",
+          "public_key": "96951ad4c9ce89883b6fa257901d21afed42fa84083ab91cf4b089c9c9717446",
+          "valid_from": "2026-10-14T09:00:00Z"
+        },
+        "canonical": "{\"key_id\":\"test-registry-1\",\"public_key\":\"96951ad4c9ce89883b6fa257901d21afed42fa84083ab91cf4b089c9c9717446\",\"registry\":\"https://catalog.cortexkit.io\",\"root_id\":\"root-1\",\"schema\":\"ck-registry-key/v2\",\"valid_from\":\"2026-10-14T09:00:00Z\"}",
+        "canonical_sha256": "768866b7157116b283f2e8716855f6775d864c41647da3a94f4174d726ac0361",
+        "signing_input_hex": "636b2d72656769737472792d6b65792f7632007b226b65795f6964223a22746573742d72656769737472792d31222c227075626c69635f6b6579223a2239363935316164346339636538393838336236666132353739303164323161666564343266613834303833616239316366346230383963396339373137343436222c227265676973747279223a2268747470733a2f2f636174616c6f672e636f727465786b69742e696f222c22726f6f745f6964223a22726f6f742d31222c22736368656d61223a22636b2d72656769737472792d6b65792f7632222c2276616c69645f66726f6d223a22323032362d31302d31345430393a30303a30305a227d",
+        "statement_text": "{\n  \"schema\": \"ck-registry-key/v2\",\n  \"registry\": \"https://catalog.cortexkit.io\",\n  \"root_id\": \"root-1\",\n  \"key_id\": \"test-registry-1\",\n  \"public_key\": \"96951ad4c9ce89883b6fa257901d21afed42fa84083ab91cf4b089c9c9717446\",\n  \"valid_from\": \"2026-10-14T09:00:00Z\"\n}",
+        "signature": "075fc49a80eebb2a059f33be2ec74b7f336b8054826c1d62c36f5028026ca90d6106287fbb357c1446a8c2101b2025640371a4f5ee30af9c00ed00236b61f208",
+        "expect": {
+          "ok": true,
+          "result": "duplicate"
+        }
+      },
+      {
+        "name": "duplicate_json_member",
+        "pinned": {
+          "registry": "https://catalog.cortexkit.io",
+          "pinned_roots": [
+            {
+              "root_id": "root-1",
+              "public_key": "76b69d0d2a911e13a6968c935b1a898d0f70f5c509c0ef9286c560330c458e4f"
+            }
+          ],
+          "held_statements": []
+        },
+        "statement": {
+          "schema": "ck-registry-key/v2",
+          "registry": "https://catalog.cortexkit.io",
+          "root_id": "root-1",
+          "key_id": "test-registry-1",
+          "public_key": "96951ad4c9ce89883b6fa257901d21afed42fa84083ab91cf4b089c9c9717446",
+          "valid_from": "2026-10-14T09:00:00Z"
+        },
+        "canonical": "{\"key_id\":\"test-registry-1\",\"public_key\":\"96951ad4c9ce89883b6fa257901d21afed42fa84083ab91cf4b089c9c9717446\",\"registry\":\"https://catalog.cortexkit.io\",\"root_id\":\"root-1\",\"schema\":\"ck-registry-key/v2\",\"valid_from\":\"2026-10-14T09:00:00Z\"}",
+        "canonical_sha256": "768866b7157116b283f2e8716855f6775d864c41647da3a94f4174d726ac0361",
+        "signing_input_hex": "636b2d72656769737472792d6b65792f7632007b226b65795f6964223a22746573742d72656769737472792d31222c227075626c69635f6b6579223a2239363935316164346339636538393838336236666132353739303164323161666564343266613834303833616239316366346230383963396339373137343436222c227265676973747279223a2268747470733a2f2f636174616c6f672e636f727465786b69742e696f222c22726f6f745f6964223a22726f6f742d31222c22736368656d61223a22636b2d72656769737472792d6b65792f7632222c2276616c69645f66726f6d223a22323032362d31302d31345430393a30303a30305a227d",
+        "statement_text": "{\"root_id\":\"root-2\",\"key_id\":\"test-registry-1\",\"public_key\":\"96951ad4c9ce89883b6fa257901d21afed42fa84083ab91cf4b089c9c9717446\",\"registry\":\"https://catalog.cortexkit.io\",\"root_id\":\"root-1\",\"schema\":\"ck-registry-key/v2\",\"valid_from\":\"2026-10-14T09:00:00Z\"}",
+        "signature": "075fc49a80eebb2a059f33be2ec74b7f336b8054826c1d62c36f5028026ca90d6106287fbb357c1446a8c2101b2025640371a4f5ee30af9c00ed00236b61f208",
+        "expect": {
+          "ok": false,
+          "code": "statement_invalid",
+          "field": "json"
+        }
+      },
+      {
+        "name": "unknown_field",
+        "pinned": {
+          "registry": "https://catalog.cortexkit.io",
+          "pinned_roots": [
+            {
+              "root_id": "root-1",
+              "public_key": "76b69d0d2a911e13a6968c935b1a898d0f70f5c509c0ef9286c560330c458e4f"
+            }
+          ],
+          "held_statements": []
+        },
+        "statement": {
+          "schema": "ck-registry-key/v2",
+          "registry": "https://catalog.cortexkit.io",
+          "root_id": "root-1",
+          "key_id": "test-registry-1",
+          "public_key": "96951ad4c9ce89883b6fa257901d21afed42fa84083ab91cf4b089c9c9717446",
+          "valid_from": "2026-10-14T09:00:00Z",
+          "extra": true
+        },
+        "canonical": "{\"extra\":true,\"key_id\":\"test-registry-1\",\"public_key\":\"96951ad4c9ce89883b6fa257901d21afed42fa84083ab91cf4b089c9c9717446\",\"registry\":\"https://catalog.cortexkit.io\",\"root_id\":\"root-1\",\"schema\":\"ck-registry-key/v2\",\"valid_from\":\"2026-10-14T09:00:00Z\"}",
+        "canonical_sha256": "ce35deb71624f5862dffc5d980dbf8ef1364ba4494db3f6b92b5cb3140a78710",
+        "signing_input_hex": "636b2d72656769737472792d6b65792f7632007b226578747261223a747275652c226b65795f6964223a22746573742d72656769737472792d31222c227075626c69635f6b6579223a2239363935316164346339636538393838336236666132353739303164323161666564343266613834303833616239316366346230383963396339373137343436222c227265676973747279223a2268747470733a2f2f636174616c6f672e636f727465786b69742e696f222c22726f6f745f6964223a22726f6f742d31222c22736368656d61223a22636b2d72656769737472792d6b65792f7632222c2276616c69645f66726f6d223a22323032362d31302d31345430393a30303a30305a227d",
+        "statement_text": "{\"extra\":true,\"key_id\":\"test-registry-1\",\"public_key\":\"96951ad4c9ce89883b6fa257901d21afed42fa84083ab91cf4b089c9c9717446\",\"registry\":\"https://catalog.cortexkit.io\",\"root_id\":\"root-1\",\"schema\":\"ck-registry-key/v2\",\"valid_from\":\"2026-10-14T09:00:00Z\"}",
+        "signature": "0a6d6bc08acf8804e125170454ee545e8394e1788db9a8c2afa211385443298d0528a222d30484ef1051ccd3446592ec099c8301d6139f5e1a31f4c13f15f001",
+        "expect": {
+          "ok": false,
+          "code": "statement_invalid",
+          "field": "extra"
+        }
+      },
+      {
+        "name": "other_registry",
+        "pinned": {
+          "registry": "https://catalog.cortexkit.io",
+          "pinned_roots": [
+            {
+              "root_id": "root-1",
+              "public_key": "76b69d0d2a911e13a6968c935b1a898d0f70f5c509c0ef9286c560330c458e4f"
+            }
+          ],
+          "held_statements": []
+        },
+        "statement": {
+          "schema": "ck-registry-key/v2",
+          "registry": "https://other.example.invalid",
+          "root_id": "root-1",
+          "key_id": "test-registry-1",
+          "public_key": "96951ad4c9ce89883b6fa257901d21afed42fa84083ab91cf4b089c9c9717446",
+          "valid_from": "2026-10-14T09:00:00Z"
+        },
+        "canonical": "{\"key_id\":\"test-registry-1\",\"public_key\":\"96951ad4c9ce89883b6fa257901d21afed42fa84083ab91cf4b089c9c9717446\",\"registry\":\"https://other.example.invalid\",\"root_id\":\"root-1\",\"schema\":\"ck-registry-key/v2\",\"valid_from\":\"2026-10-14T09:00:00Z\"}",
+        "canonical_sha256": "68a4f27e67a46bce2cfc63639495952de011de86a12e15a2309283f171647d9d",
+        "signing_input_hex": "636b2d72656769737472792d6b65792f7632007b226b65795f6964223a22746573742d72656769737472792d31222c227075626c69635f6b6579223a2239363935316164346339636538393838336236666132353739303164323161666564343266613834303833616239316366346230383963396339373137343436222c227265676973747279223a2268747470733a2f2f6f746865722e6578616d706c652e696e76616c6964222c22726f6f745f6964223a22726f6f742d31222c22736368656d61223a22636b2d72656769737472792d6b65792f7632222c2276616c69645f66726f6d223a22323032362d31302d31345430393a30303a30305a227d",
+        "statement_text": "{\"key_id\":\"test-registry-1\",\"public_key\":\"96951ad4c9ce89883b6fa257901d21afed42fa84083ab91cf4b089c9c9717446\",\"registry\":\"https://other.example.invalid\",\"root_id\":\"root-1\",\"schema\":\"ck-registry-key/v2\",\"valid_from\":\"2026-10-14T09:00:00Z\"}",
+        "signature": "23c3ea81309105bd3e545803436a81626b4912d898e8acb3e07c8fa093fbcf919ed901f25ddbf0aad8403fe40c65ae799dc6dbb6a3fc6fb2ae4eaa3c1a06b203",
+        "expect": {
+          "ok": false,
+          "code": "record_mismatch",
+          "field": "registry"
+        }
+      },
+      {
+        "name": "unpinned_root",
+        "pinned": {
+          "registry": "https://catalog.cortexkit.io",
+          "pinned_roots": [
+            {
+              "root_id": "root-1",
+              "public_key": "76b69d0d2a911e13a6968c935b1a898d0f70f5c509c0ef9286c560330c458e4f"
+            }
+          ],
+          "held_statements": [
+            {
+              "schema": "ck-registry-key/v2",
+              "registry": "https://catalog.cortexkit.io",
+              "root_id": "root-1",
+              "key_id": "test-registry-1",
+              "public_key": "96951ad4c9ce89883b6fa257901d21afed42fa84083ab91cf4b089c9c9717446",
+              "valid_from": "2026-10-14T09:00:00Z"
+            }
+          ]
+        },
+        "statement": {
+          "schema": "ck-registry-key/v2",
+          "registry": "https://catalog.cortexkit.io",
+          "root_id": "root-2",
+          "key_id": "test-registry-2",
+          "public_key": "31551e595edb5f60a0ab4af39bb87084c72841414e29893582bb364a4052aa40",
+          "valid_from": "2026-11-01T00:00:00Z"
+        },
+        "canonical": "{\"key_id\":\"test-registry-2\",\"public_key\":\"31551e595edb5f60a0ab4af39bb87084c72841414e29893582bb364a4052aa40\",\"registry\":\"https://catalog.cortexkit.io\",\"root_id\":\"root-2\",\"schema\":\"ck-registry-key/v2\",\"valid_from\":\"2026-11-01T00:00:00Z\"}",
+        "canonical_sha256": "483f1b0d5feb28efba8be998e028502b4c612b493453d334795b9a13ab2b2a1b",
+        "signing_input_hex": "636b2d72656769737472792d6b65792f7632007b226b65795f6964223a22746573742d72656769737472792d32222c227075626c69635f6b6579223a2233313535316535393565646235663630613061623461663339626238373038346337323834313431346532393839333538326262333634613430353261613430222c227265676973747279223a2268747470733a2f2f636174616c6f672e636f727465786b69742e696f222c22726f6f745f6964223a22726f6f742d32222c22736368656d61223a22636b2d72656769737472792d6b65792f7632222c2276616c69645f66726f6d223a22323032362d31312d30315430303a30303a30305a227d",
+        "statement_text": "{\"key_id\":\"test-registry-2\",\"public_key\":\"31551e595edb5f60a0ab4af39bb87084c72841414e29893582bb364a4052aa40\",\"registry\":\"https://catalog.cortexkit.io\",\"root_id\":\"root-2\",\"schema\":\"ck-registry-key/v2\",\"valid_from\":\"2026-11-01T00:00:00Z\"}",
+        "signature": "4012ba67ad854de132ae7233c389a6f4b57d29198c68d686f21a2702e37a093744dc8e9ffa45f4509927eb66c2a38440964c65aa15e7fadb6a2445a3e056620a",
+        "expect": {
+          "ok": false,
+          "code": "key_unknown"
+        }
+      },
+      {
+        "name": "bad_signature",
+        "pinned": {
+          "registry": "https://catalog.cortexkit.io",
+          "pinned_roots": [
+            {
+              "root_id": "root-1",
+              "public_key": "76b69d0d2a911e13a6968c935b1a898d0f70f5c509c0ef9286c560330c458e4f"
+            }
+          ],
+          "held_statements": []
+        },
+        "statement": {
+          "schema": "ck-registry-key/v2",
+          "registry": "https://catalog.cortexkit.io",
+          "root_id": "root-1",
+          "key_id": "test-registry-1",
+          "public_key": "96951ad4c9ce89883b6fa257901d21afed42fa84083ab91cf4b089c9c9717446",
+          "valid_from": "2026-10-14T09:00:00Z"
+        },
+        "canonical": "{\"key_id\":\"test-registry-1\",\"public_key\":\"96951ad4c9ce89883b6fa257901d21afed42fa84083ab91cf4b089c9c9717446\",\"registry\":\"https://catalog.cortexkit.io\",\"root_id\":\"root-1\",\"schema\":\"ck-registry-key/v2\",\"valid_from\":\"2026-10-14T09:00:00Z\"}",
+        "canonical_sha256": "768866b7157116b283f2e8716855f6775d864c41647da3a94f4174d726ac0361",
+        "signing_input_hex": "636b2d72656769737472792d6b65792f7632007b226b65795f6964223a22746573742d72656769737472792d31222c227075626c69635f6b6579223a2239363935316164346339636538393838336236666132353739303164323161666564343266613834303833616239316366346230383963396339373137343436222c227265676973747279223a2268747470733a2f2f636174616c6f672e636f727465786b69742e696f222c22726f6f745f6964223a22726f6f742d31222c22736368656d61223a22636b2d72656769737472792d6b65792f7632222c2276616c69645f66726f6d223a22323032362d31302d31345430393a30303a30305a227d",
+        "statement_text": "{\"key_id\":\"test-registry-1\",\"public_key\":\"96951ad4c9ce89883b6fa257901d21afed42fa84083ab91cf4b089c9c9717446\",\"registry\":\"https://catalog.cortexkit.io\",\"root_id\":\"root-1\",\"schema\":\"ck-registry-key/v2\",\"valid_from\":\"2026-10-14T09:00:00Z\"}",
+        "signature": "065fc49a80eebb2a059f33be2ec74b7f336b8054826c1d62c36f5028026ca90d6106287fbb357c1446a8c2101b2025640371a4f5ee30af9c00ed00236b61f208",
+        "expect": {
+          "ok": false,
+          "code": "signature_invalid"
+        }
+      },
+      {
+        "name": "bad_signature_on_replay",
+        "pinned": {
+          "registry": "https://catalog.cortexkit.io",
+          "pinned_roots": [
+            {
+              "root_id": "root-1",
+              "public_key": "76b69d0d2a911e13a6968c935b1a898d0f70f5c509c0ef9286c560330c458e4f"
+            }
+          ],
+          "held_statements": [
+            {
+              "schema": "ck-registry-key/v2",
+              "registry": "https://catalog.cortexkit.io",
+              "root_id": "root-1",
+              "key_id": "test-registry-1",
+              "public_key": "96951ad4c9ce89883b6fa257901d21afed42fa84083ab91cf4b089c9c9717446",
+              "valid_from": "2026-10-14T09:00:00Z"
+            }
+          ]
+        },
+        "statement": {
+          "schema": "ck-registry-key/v2",
+          "registry": "https://catalog.cortexkit.io",
+          "root_id": "root-1",
+          "key_id": "test-registry-1",
+          "public_key": "96951ad4c9ce89883b6fa257901d21afed42fa84083ab91cf4b089c9c9717446",
+          "valid_from": "2026-10-14T09:00:00Z"
+        },
+        "canonical": "{\"key_id\":\"test-registry-1\",\"public_key\":\"96951ad4c9ce89883b6fa257901d21afed42fa84083ab91cf4b089c9c9717446\",\"registry\":\"https://catalog.cortexkit.io\",\"root_id\":\"root-1\",\"schema\":\"ck-registry-key/v2\",\"valid_from\":\"2026-10-14T09:00:00Z\"}",
+        "canonical_sha256": "768866b7157116b283f2e8716855f6775d864c41647da3a94f4174d726ac0361",
+        "signing_input_hex": "636b2d72656769737472792d6b65792f7632007b226b65795f6964223a22746573742d72656769737472792d31222c227075626c69635f6b6579223a2239363935316164346339636538393838336236666132353739303164323161666564343266613834303833616239316366346230383963396339373137343436222c227265676973747279223a2268747470733a2f2f636174616c6f672e636f727465786b69742e696f222c22726f6f745f6964223a22726f6f742d31222c22736368656d61223a22636b2d72656769737472792d6b65792f7632222c2276616c69645f66726f6d223a22323032362d31302d31345430393a30303a30305a227d",
+        "statement_text": "{\"key_id\":\"test-registry-1\",\"public_key\":\"96951ad4c9ce89883b6fa257901d21afed42fa84083ab91cf4b089c9c9717446\",\"registry\":\"https://catalog.cortexkit.io\",\"root_id\":\"root-1\",\"schema\":\"ck-registry-key/v2\",\"valid_from\":\"2026-10-14T09:00:00Z\"}",
+        "signature": "065fc49a80eebb2a059f33be2ec74b7f336b8054826c1d62c36f5028026ca90d6106287fbb357c1446a8c2101b2025640371a4f5ee30af9c00ed00236b61f208",
+        "expect": {
+          "ok": false,
+          "code": "signature_invalid"
+        }
+      },
+      {
+        "name": "held_id_other_key",
+        "pinned": {
+          "registry": "https://catalog.cortexkit.io",
+          "pinned_roots": [
+            {
+              "root_id": "root-1",
+              "public_key": "76b69d0d2a911e13a6968c935b1a898d0f70f5c509c0ef9286c560330c458e4f"
+            }
+          ],
+          "held_statements": [
+            {
+              "schema": "ck-registry-key/v2",
+              "registry": "https://catalog.cortexkit.io",
+              "root_id": "root-1",
+              "key_id": "test-registry-1",
+              "public_key": "96951ad4c9ce89883b6fa257901d21afed42fa84083ab91cf4b089c9c9717446",
+              "valid_from": "2026-10-14T09:00:00Z"
+            }
+          ]
+        },
+        "statement": {
+          "schema": "ck-registry-key/v2",
+          "registry": "https://catalog.cortexkit.io",
+          "root_id": "root-1",
+          "key_id": "test-registry-1",
+          "public_key": "31551e595edb5f60a0ab4af39bb87084c72841414e29893582bb364a4052aa40",
+          "valid_from": "2026-11-01T00:00:00Z"
+        },
+        "canonical": "{\"key_id\":\"test-registry-1\",\"public_key\":\"31551e595edb5f60a0ab4af39bb87084c72841414e29893582bb364a4052aa40\",\"registry\":\"https://catalog.cortexkit.io\",\"root_id\":\"root-1\",\"schema\":\"ck-registry-key/v2\",\"valid_from\":\"2026-11-01T00:00:00Z\"}",
+        "canonical_sha256": "fc4e9e61d21be62e5d74ddceba7ccb80cc567a2c4c90047524db92ee1a2f4188",
+        "signing_input_hex": "636b2d72656769737472792d6b65792f7632007b226b65795f6964223a22746573742d72656769737472792d31222c227075626c69635f6b6579223a2233313535316535393565646235663630613061623461663339626238373038346337323834313431346532393839333538326262333634613430353261613430222c227265676973747279223a2268747470733a2f2f636174616c6f672e636f727465786b69742e696f222c22726f6f745f6964223a22726f6f742d31222c22736368656d61223a22636b2d72656769737472792d6b65792f7632222c2276616c69645f66726f6d223a22323032362d31312d30315430303a30303a30305a227d",
+        "statement_text": "{\"key_id\":\"test-registry-1\",\"public_key\":\"31551e595edb5f60a0ab4af39bb87084c72841414e29893582bb364a4052aa40\",\"registry\":\"https://catalog.cortexkit.io\",\"root_id\":\"root-1\",\"schema\":\"ck-registry-key/v2\",\"valid_from\":\"2026-11-01T00:00:00Z\"}",
+        "signature": "a7bd8a0903471948996a15c4ac8721e8cb43852d8e58ff896e59fddd3e7cbdb67b647d862e1580de0e28bec87f9c473f2ad7395a5492c840f8f59aa3801a8c04",
+        "expect": {
+          "ok": false,
+          "code": "key_conflict",
+          "field": "key_id"
+        }
+      },
+      {
+        "name": "held_key_other_id",
+        "pinned": {
+          "registry": "https://catalog.cortexkit.io",
+          "pinned_roots": [
+            {
+              "root_id": "root-1",
+              "public_key": "76b69d0d2a911e13a6968c935b1a898d0f70f5c509c0ef9286c560330c458e4f"
+            }
+          ],
+          "held_statements": [
+            {
+              "schema": "ck-registry-key/v2",
+              "registry": "https://catalog.cortexkit.io",
+              "root_id": "root-1",
+              "key_id": "test-registry-1",
+              "public_key": "96951ad4c9ce89883b6fa257901d21afed42fa84083ab91cf4b089c9c9717446",
+              "valid_from": "2026-10-14T09:00:00Z"
+            }
+          ]
+        },
+        "statement": {
+          "schema": "ck-registry-key/v2",
+          "registry": "https://catalog.cortexkit.io",
+          "root_id": "root-1",
+          "key_id": "test-registry-2",
+          "public_key": "96951ad4c9ce89883b6fa257901d21afed42fa84083ab91cf4b089c9c9717446",
+          "valid_from": "2026-11-01T00:00:00Z"
+        },
+        "canonical": "{\"key_id\":\"test-registry-2\",\"public_key\":\"96951ad4c9ce89883b6fa257901d21afed42fa84083ab91cf4b089c9c9717446\",\"registry\":\"https://catalog.cortexkit.io\",\"root_id\":\"root-1\",\"schema\":\"ck-registry-key/v2\",\"valid_from\":\"2026-11-01T00:00:00Z\"}",
+        "canonical_sha256": "37572042aca66a750b07bd07851492ac9fa41c015332775881344f7727404679",
+        "signing_input_hex": "636b2d72656769737472792d6b65792f7632007b226b65795f6964223a22746573742d72656769737472792d32222c227075626c69635f6b6579223a2239363935316164346339636538393838336236666132353739303164323161666564343266613834303833616239316366346230383963396339373137343436222c227265676973747279223a2268747470733a2f2f636174616c6f672e636f727465786b69742e696f222c22726f6f745f6964223a22726f6f742d31222c22736368656d61223a22636b2d72656769737472792d6b65792f7632222c2276616c69645f66726f6d223a22323032362d31312d30315430303a30303a30305a227d",
+        "statement_text": "{\"key_id\":\"test-registry-2\",\"public_key\":\"96951ad4c9ce89883b6fa257901d21afed42fa84083ab91cf4b089c9c9717446\",\"registry\":\"https://catalog.cortexkit.io\",\"root_id\":\"root-1\",\"schema\":\"ck-registry-key/v2\",\"valid_from\":\"2026-11-01T00:00:00Z\"}",
+        "signature": "a0560c87a6f67dfb23ee5a01adaf83667bdc1290fac53f7a5a2e533c55d85af18e659de7fdc1f68441c29e3889b24e89e6771824df500f4c2a643debe38deb02",
+        "expect": {
+          "ok": false,
+          "code": "key_conflict",
+          "field": "public_key"
+        }
+      },
+      {
+        "name": "reserved_root_id",
+        "pinned": {
+          "registry": "https://catalog.cortexkit.io",
+          "pinned_roots": [
+            {
+              "root_id": "root-1",
+              "public_key": "76b69d0d2a911e13a6968c935b1a898d0f70f5c509c0ef9286c560330c458e4f"
+            }
+          ],
+          "held_statements": []
+        },
+        "statement": {
+          "schema": "ck-registry-key/v2",
+          "registry": "https://catalog.cortexkit.io",
+          "root_id": "root-1",
+          "key_id": "root-9",
+          "public_key": "96951ad4c9ce89883b6fa257901d21afed42fa84083ab91cf4b089c9c9717446",
+          "valid_from": "2026-10-14T09:00:00Z"
+        },
+        "canonical": "{\"key_id\":\"root-9\",\"public_key\":\"96951ad4c9ce89883b6fa257901d21afed42fa84083ab91cf4b089c9c9717446\",\"registry\":\"https://catalog.cortexkit.io\",\"root_id\":\"root-1\",\"schema\":\"ck-registry-key/v2\",\"valid_from\":\"2026-10-14T09:00:00Z\"}",
+        "canonical_sha256": "16f7fae3da1c7bfb3e3534aaecde136a2fbb283e0aece897ebbe517423ab1c46",
+        "signing_input_hex": "636b2d72656769737472792d6b65792f7632007b226b65795f6964223a22726f6f742d39222c227075626c69635f6b6579223a2239363935316164346339636538393838336236666132353739303164323161666564343266613834303833616239316366346230383963396339373137343436222c227265676973747279223a2268747470733a2f2f636174616c6f672e636f727465786b69742e696f222c22726f6f745f6964223a22726f6f742d31222c22736368656d61223a22636b2d72656769737472792d6b65792f7632222c2276616c69645f66726f6d223a22323032362d31302d31345430393a30303a30305a227d",
+        "statement_text": "{\"key_id\":\"root-9\",\"public_key\":\"96951ad4c9ce89883b6fa257901d21afed42fa84083ab91cf4b089c9c9717446\",\"registry\":\"https://catalog.cortexkit.io\",\"root_id\":\"root-1\",\"schema\":\"ck-registry-key/v2\",\"valid_from\":\"2026-10-14T09:00:00Z\"}",
+        "signature": "31c06240a1689b75ac98919d0873bf4fe2544cc399ba5c296294603bdd9a3b028f0d58b6a1516d25747780369baae874820c70f3b32e5c3bb04da7e59229e704",
+        "expect": {
+          "ok": false,
+          "code": "key_conflict",
+          "field": "key_id"
+        }
+      },
+      {
+        "name": "pinned_root_public_key",
+        "pinned": {
+          "registry": "https://catalog.cortexkit.io",
+          "pinned_roots": [
+            {
+              "root_id": "root-1",
+              "public_key": "76b69d0d2a911e13a6968c935b1a898d0f70f5c509c0ef9286c560330c458e4f"
+            }
+          ],
+          "held_statements": []
+        },
+        "statement": {
+          "schema": "ck-registry-key/v2",
+          "registry": "https://catalog.cortexkit.io",
+          "root_id": "root-1",
+          "key_id": "test-registry-1",
+          "public_key": "76b69d0d2a911e13a6968c935b1a898d0f70f5c509c0ef9286c560330c458e4f",
+          "valid_from": "2026-10-14T09:00:00Z"
+        },
+        "canonical": "{\"key_id\":\"test-registry-1\",\"public_key\":\"76b69d0d2a911e13a6968c935b1a898d0f70f5c509c0ef9286c560330c458e4f\",\"registry\":\"https://catalog.cortexkit.io\",\"root_id\":\"root-1\",\"schema\":\"ck-registry-key/v2\",\"valid_from\":\"2026-10-14T09:00:00Z\"}",
+        "canonical_sha256": "4d4f140c1e68facc1a78ba4507ee95062282555562c9b47adceb333baf9015f5",
+        "signing_input_hex": "636b2d72656769737472792d6b65792f7632007b226b65795f6964223a22746573742d72656769737472792d31222c227075626c69635f6b6579223a2237366236396430643261393131653133613639363863393335623161383938643066373066356335303963306566393238366335363033333063343538653466222c227265676973747279223a2268747470733a2f2f636174616c6f672e636f727465786b69742e696f222c22726f6f745f6964223a22726f6f742d31222c22736368656d61223a22636b2d72656769737472792d6b65792f7632222c2276616c69645f66726f6d223a22323032362d31302d31345430393a30303a30305a227d",
+        "statement_text": "{\"key_id\":\"test-registry-1\",\"public_key\":\"76b69d0d2a911e13a6968c935b1a898d0f70f5c509c0ef9286c560330c458e4f\",\"registry\":\"https://catalog.cortexkit.io\",\"root_id\":\"root-1\",\"schema\":\"ck-registry-key/v2\",\"valid_from\":\"2026-10-14T09:00:00Z\"}",
+        "signature": "89f1a24298d95cd1868b713eceed6318d191a2b6196994b5451db0bfdb86a3cac0d8496b6ac6e23cd406f7a7986082a53d46f8daf3bb3ba531a80351d8b22c07",
+        "expect": {
+          "ok": false,
+          "code": "key_conflict",
+          "field": "public_key"
+        }
+      },
+      {
+        "name": "different_compromise_time",
+        "pinned": {
+          "registry": "https://catalog.cortexkit.io",
+          "pinned_roots": [
+            {
+              "root_id": "root-1",
+              "public_key": "76b69d0d2a911e13a6968c935b1a898d0f70f5c509c0ef9286c560330c458e4f"
+            }
+          ],
+          "held_statements": [
+            {
+              "schema": "ck-registry-key/v2",
+              "registry": "https://catalog.cortexkit.io",
+              "root_id": "root-1",
+              "key_id": "test-registry-1",
+              "public_key": "96951ad4c9ce89883b6fa257901d21afed42fa84083ab91cf4b089c9c9717446",
+              "valid_from": "2026-10-14T09:00:00Z"
+            },
+            {
+              "schema": "ck-registry-key/v2",
+              "registry": "https://catalog.cortexkit.io",
+              "root_id": "root-1",
+              "key_id": "test-registry-1",
+              "public_key": "96951ad4c9ce89883b6fa257901d21afed42fa84083ab91cf4b089c9c9717446",
+              "valid_from": "2026-10-14T09:00:00Z",
+              "compromised_from": "2026-10-25T00:00:00Z"
+            }
+          ]
+        },
+        "statement": {
+          "schema": "ck-registry-key/v2",
+          "registry": "https://catalog.cortexkit.io",
+          "root_id": "root-1",
+          "key_id": "test-registry-1",
+          "public_key": "96951ad4c9ce89883b6fa257901d21afed42fa84083ab91cf4b089c9c9717446",
+          "valid_from": "2026-10-14T09:00:00Z",
+          "compromised_from": "2026-10-24T00:00:00Z"
+        },
+        "canonical": "{\"compromised_from\":\"2026-10-24T00:00:00Z\",\"key_id\":\"test-registry-1\",\"public_key\":\"96951ad4c9ce89883b6fa257901d21afed42fa84083ab91cf4b089c9c9717446\",\"registry\":\"https://catalog.cortexkit.io\",\"root_id\":\"root-1\",\"schema\":\"ck-registry-key/v2\",\"valid_from\":\"2026-10-14T09:00:00Z\"}",
+        "canonical_sha256": "a4b80a1e9d3df61ca942a24f0aa60a9339ce453e0895505be2732adb992c2ea0",
+        "signing_input_hex": "636b2d72656769737472792d6b65792f7632007b22636f6d70726f6d697365645f66726f6d223a22323032362d31302d32345430303a30303a30305a222c226b65795f6964223a22746573742d72656769737472792d31222c227075626c69635f6b6579223a2239363935316164346339636538393838336236666132353739303164323161666564343266613834303833616239316366346230383963396339373137343436222c227265676973747279223a2268747470733a2f2f636174616c6f672e636f727465786b69742e696f222c22726f6f745f6964223a22726f6f742d31222c22736368656d61223a22636b2d72656769737472792d6b65792f7632222c2276616c69645f66726f6d223a22323032362d31302d31345430393a30303a30305a227d",
+        "statement_text": "{\"compromised_from\":\"2026-10-24T00:00:00Z\",\"key_id\":\"test-registry-1\",\"public_key\":\"96951ad4c9ce89883b6fa257901d21afed42fa84083ab91cf4b089c9c9717446\",\"registry\":\"https://catalog.cortexkit.io\",\"root_id\":\"root-1\",\"schema\":\"ck-registry-key/v2\",\"valid_from\":\"2026-10-14T09:00:00Z\"}",
+        "signature": "12206c41f4df283b0bfa5ca7b0a8cd2e2839d8b1e4979f029fd565ab92e02f4aa44bf37ec9b6c9e33b38edf91f81e936f11dec7ce34690f5bdd89d6899efc402",
+        "expect": {
+          "ok": false,
+          "code": "key_conflict",
+          "field": "compromised_from"
+        }
+      }
+    ]
+  },
+  "ck-key-rotation/v1": {
+    "fields": [
+      "schema",
+      "scope",
+      "old_key",
+      "new_key"
+    ],
+    "served_as": "{statement, old_signature, new_signature}; both signatures over the same signing input",
+    "order": [
+      "statement_invalid",
+      "record_mismatch (scope)",
+      "signature_invalid (old_signature, then new_signature)",
+      "key_unknown / key_revoked / key_not_valid (old key must be current)",
+      "key_reused (registry only)"
+    ],
+    "valid": {
+      "statement": {
+        "schema": "ck-key-rotation/v1",
+        "scope": "example",
+        "old_key": "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4",
+        "new_key": "20bd8538eefc04b377f08fc55d923f0807579f0912058005a712ec1be5cf1a19"
+      },
+      "canonical": "{\"new_key\":\"20bd8538eefc04b377f08fc55d923f0807579f0912058005a712ec1be5cf1a19\",\"old_key\":\"0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4\",\"schema\":\"ck-key-rotation/v1\",\"scope\":\"example\"}",
+      "canonical_sha256": "5b723f9293faa56205cec62a82e146791776c6d613f3f3cc3fa4cd329d5b1646",
+      "signing_input_hex": "636b2d6b65792d726f746174696f6e2f7631007b226e65775f6b6579223a2232306264383533386565666330346233373766303866633535643932336630383037353739663039313230353830303561373132656331626535636631613139222c226f6c645f6b6579223a2230653937386536383838323165613236663637386235336433313835666139313964623835376533363939363930373466313732363838303237623063366634222c22736368656d61223a22636b2d6b65792d726f746174696f6e2f7631222c2273636f7065223a226578616d706c65227d",
+      "old_signature": "c04bf5b7a15e31c50dc9e2e05dcba2bcfb0233bbee71cea8147a723ac48ede9520fecba48af8d58d2387246c59e7bf306ab405d44e0d87fe25105f45c04b190b",
+      "new_signature": "efb443a5556edbad4350e91c38238e8975ad0ef25cd8fba5c7538e75b7a560fb718e49dff468bbee1e063090989769cf43ac098331b5fedb3f0d1ad5a7b61105"
+    },
+    "cases": [
+      {
+        "name": "cross_signed",
+        "note": "old key authorizes, new key proves possession",
+        "scope": "example",
+        "scope_keys": [
+          {
+            "public_key": "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4",
+            "valid_from": "2026-01-01T00:00:00Z",
+            "valid_until": null,
+            "revocation": null
+          }
+        ],
+        "ever_in_any_scope": [
+          "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4"
+        ],
+        "served": {
+          "statement": {
+            "schema": "ck-key-rotation/v1",
+            "scope": "example",
+            "old_key": "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4",
+            "new_key": "20bd8538eefc04b377f08fc55d923f0807579f0912058005a712ec1be5cf1a19"
+          },
+          "old_signature": "c04bf5b7a15e31c50dc9e2e05dcba2bcfb0233bbee71cea8147a723ac48ede9520fecba48af8d58d2387246c59e7bf306ab405d44e0d87fe25105f45c04b190b",
+          "new_signature": "efb443a5556edbad4350e91c38238e8975ad0ef25cd8fba5c7538e75b7a560fb718e49dff468bbee1e063090989769cf43ac098331b5fedb3f0d1ad5a7b61105"
+        },
+        "expect": {
+          "ok": true,
+          "result": "accepted"
+        }
+      },
+      {
+        "name": "old_signature_bit_flip",
+        "note": "",
+        "scope": "example",
+        "scope_keys": [
+          {
+            "public_key": "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4",
+            "valid_from": "2026-01-01T00:00:00Z",
+            "valid_until": null,
+            "revocation": null
+          }
+        ],
+        "ever_in_any_scope": [
+          "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4"
+        ],
+        "served": {
+          "statement": {
+            "schema": "ck-key-rotation/v1",
+            "scope": "example",
+            "old_key": "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4",
+            "new_key": "20bd8538eefc04b377f08fc55d923f0807579f0912058005a712ec1be5cf1a19"
+          },
+          "old_signature": "c14bf5b7a15e31c50dc9e2e05dcba2bcfb0233bbee71cea8147a723ac48ede9520fecba48af8d58d2387246c59e7bf306ab405d44e0d87fe25105f45c04b190b",
+          "new_signature": "efb443a5556edbad4350e91c38238e8975ad0ef25cd8fba5c7538e75b7a560fb718e49dff468bbee1e063090989769cf43ac098331b5fedb3f0d1ad5a7b61105"
+        },
+        "expect": {
+          "ok": false,
+          "code": "signature_invalid",
+          "field": "old_signature"
+        }
+      },
+      {
+        "name": "new_signature_by_old_key",
+        "note": "no proof that the submitter holds the new key",
+        "scope": "example",
+        "scope_keys": [
+          {
+            "public_key": "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4",
+            "valid_from": "2026-01-01T00:00:00Z",
+            "valid_until": null,
+            "revocation": null
+          }
+        ],
+        "ever_in_any_scope": [
+          "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4"
+        ],
+        "served": {
+          "statement": {
+            "schema": "ck-key-rotation/v1",
+            "scope": "example",
+            "old_key": "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4",
+            "new_key": "20bd8538eefc04b377f08fc55d923f0807579f0912058005a712ec1be5cf1a19"
+          },
+          "old_signature": "c04bf5b7a15e31c50dc9e2e05dcba2bcfb0233bbee71cea8147a723ac48ede9520fecba48af8d58d2387246c59e7bf306ab405d44e0d87fe25105f45c04b190b",
+          "new_signature": "c04bf5b7a15e31c50dc9e2e05dcba2bcfb0233bbee71cea8147a723ac48ede9520fecba48af8d58d2387246c59e7bf306ab405d44e0d87fe25105f45c04b190b"
+        },
+        "expect": {
+          "ok": false,
+          "code": "signature_invalid",
+          "field": "new_signature"
+        }
+      },
+      {
+        "name": "record_domain_tag",
+        "note": "both signatures made under ck-record/v1",
+        "scope": "example",
+        "scope_keys": [
+          {
+            "public_key": "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4",
+            "valid_from": "2026-01-01T00:00:00Z",
+            "valid_until": null,
+            "revocation": null
+          }
+        ],
+        "ever_in_any_scope": [
+          "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4"
+        ],
+        "served": {
+          "statement": {
+            "schema": "ck-key-rotation/v1",
+            "scope": "example",
+            "old_key": "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4",
+            "new_key": "20bd8538eefc04b377f08fc55d923f0807579f0912058005a712ec1be5cf1a19"
+          },
+          "old_signature": "31a83a944e6a6455e9094b44f632f81bc4acff662cc4d9b370fb8d15dfcbf39da8a8f800b216029a55758caad571a3fde86b9107452f936d692cac3240186400",
+          "new_signature": "8e49b82e466472eaafa5765493bbf20ae54ebcf800c1766f9978a26538f47b973116a5730bad8d4f63fbc799553bcac9be08cd2a245227255fab913e21933303"
+        },
+        "expect": {
+          "ok": false,
+          "code": "signature_invalid",
+          "field": "old_signature"
+        }
+      },
+      {
+        "name": "old_key_not_in_scope",
+        "note": "key 2 signs correctly but is not in @example's set",
+        "scope": "example",
+        "scope_keys": [
+          {
+            "public_key": "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4",
+            "valid_from": "2026-01-01T00:00:00Z",
+            "valid_until": null,
+            "revocation": null
+          }
+        ],
+        "ever_in_any_scope": [
+          "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4"
+        ],
+        "served": {
+          "statement": {
+            "schema": "ck-key-rotation/v1",
+            "scope": "example",
+            "old_key": "9dfb817489437ec5ed58311f6ffc4bc4f2cd3d5c47721142209797f7c9a235d9",
+            "new_key": "20bd8538eefc04b377f08fc55d923f0807579f0912058005a712ec1be5cf1a19"
+          },
+          "old_signature": "a7854a2f892157c3a5046d7040671aca6ebb0a7c5e523601753901bbb0f646cdb857557e1e123f9a93b2ce7235467d4db96d60459aa5ba5d24f5a6dd4cd50505",
+          "new_signature": "096ce7d418fe66a034288a80c454efb03edc138ded325f35f0c4918fab8aa38144890ab690ccb92e8b4d1528ba3495d74babcca86ccb4831e24fa7d3100fe40f"
+        },
+        "expect": {
+          "ok": false,
+          "code": "key_unknown"
+        }
+      },
+      {
+        "name": "old_key_revoked",
+        "note": "a revoked key cannot hand over its scope",
+        "scope": "example",
+        "scope_keys": [
+          {
+            "public_key": "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4",
+            "valid_from": "2026-01-01T00:00:00Z",
+            "valid_until": null,
+            "revocation": {
+              "reason": "key compromise",
+              "compromise_from": "2026-10-20T00:00:00Z"
+            }
+          }
+        ],
+        "ever_in_any_scope": [
+          "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4"
+        ],
+        "served": {
+          "statement": {
+            "schema": "ck-key-rotation/v1",
+            "scope": "example",
+            "old_key": "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4",
+            "new_key": "20bd8538eefc04b377f08fc55d923f0807579f0912058005a712ec1be5cf1a19"
+          },
+          "old_signature": "c04bf5b7a15e31c50dc9e2e05dcba2bcfb0233bbee71cea8147a723ac48ede9520fecba48af8d58d2387246c59e7bf306ab405d44e0d87fe25105f45c04b190b",
+          "new_signature": "efb443a5556edbad4350e91c38238e8975ad0ef25cd8fba5c7538e75b7a560fb718e49dff468bbee1e063090989769cf43ac098331b5fedb3f0d1ad5a7b61105"
+        },
+        "expect": {
+          "ok": false,
+          "code": "key_revoked"
+        }
+      },
+      {
+        "name": "old_key_retired",
+        "note": "only a current key can rotate",
+        "scope": "example",
+        "scope_keys": [
+          {
+            "public_key": "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4",
+            "valid_from": "2026-01-01T00:00:00Z",
+            "valid_until": "2026-06-01T00:00:00Z",
+            "revocation": null
+          }
+        ],
+        "ever_in_any_scope": [
+          "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4"
+        ],
+        "served": {
+          "statement": {
+            "schema": "ck-key-rotation/v1",
+            "scope": "example",
+            "old_key": "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4",
+            "new_key": "20bd8538eefc04b377f08fc55d923f0807579f0912058005a712ec1be5cf1a19"
+          },
+          "old_signature": "c04bf5b7a15e31c50dc9e2e05dcba2bcfb0233bbee71cea8147a723ac48ede9520fecba48af8d58d2387246c59e7bf306ab405d44e0d87fe25105f45c04b190b",
+          "new_signature": "efb443a5556edbad4350e91c38238e8975ad0ef25cd8fba5c7538e75b7a560fb718e49dff468bbee1e063090989769cf43ac098331b5fedb3f0d1ad5a7b61105"
+        },
+        "expect": {
+          "ok": false,
+          "code": "key_not_valid"
+        }
+      },
+      {
+        "name": "new_key_was_in_a_scope",
+        "note": "a key ever in any scope's set is never added again",
+        "scope": "example",
+        "scope_keys": [
+          {
+            "public_key": "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4",
+            "valid_from": "2026-01-01T00:00:00Z",
+            "valid_until": null,
+            "revocation": null
+          }
+        ],
+        "ever_in_any_scope": [
+          "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4",
+          "20bd8538eefc04b377f08fc55d923f0807579f0912058005a712ec1be5cf1a19"
+        ],
+        "served": {
+          "statement": {
+            "schema": "ck-key-rotation/v1",
+            "scope": "example",
+            "old_key": "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4",
+            "new_key": "20bd8538eefc04b377f08fc55d923f0807579f0912058005a712ec1be5cf1a19"
+          },
+          "old_signature": "c04bf5b7a15e31c50dc9e2e05dcba2bcfb0233bbee71cea8147a723ac48ede9520fecba48af8d58d2387246c59e7bf306ab405d44e0d87fe25105f45c04b190b",
+          "new_signature": "efb443a5556edbad4350e91c38238e8975ad0ef25cd8fba5c7538e75b7a560fb718e49dff468bbee1e063090989769cf43ac098331b5fedb3f0d1ad5a7b61105"
+        },
+        "expect": {
+          "ok": false,
+          "code": "key_reused"
+        }
+      },
+      {
+        "name": "same_key",
+        "note": "",
+        "scope": "example",
+        "scope_keys": [
+          {
+            "public_key": "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4",
+            "valid_from": "2026-01-01T00:00:00Z",
+            "valid_until": null,
+            "revocation": null
+          }
+        ],
+        "ever_in_any_scope": [
+          "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4"
+        ],
+        "served": {
+          "statement": {
+            "schema": "ck-key-rotation/v1",
+            "scope": "example",
+            "old_key": "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4",
+            "new_key": "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4"
+          },
+          "old_signature": "e153c7a72a39fe0f22d6d7e59392c817c4b1e032c0745b1ee7c494fa1d7dab2b45e61a14336be633c265da3e9101ea48f94e2380f5004cbab00c134571fae401",
+          "new_signature": "e153c7a72a39fe0f22d6d7e59392c817c4b1e032c0745b1ee7c494fa1d7dab2b45e61a14336be633c265da3e9101ea48f94e2380f5004cbab00c134571fae401"
+        },
+        "expect": {
+          "ok": false,
+          "code": "statement_invalid",
+          "field": "new_key"
+        }
+      },
+      {
+        "name": "other_scope",
+        "note": "submitted for @example but names @acme",
+        "scope": "example",
+        "scope_keys": [
+          {
+            "public_key": "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4",
+            "valid_from": "2026-01-01T00:00:00Z",
+            "valid_until": null,
+            "revocation": null
+          }
+        ],
+        "ever_in_any_scope": [
+          "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4"
+        ],
+        "served": {
+          "statement": {
+            "schema": "ck-key-rotation/v1",
+            "scope": "acme",
+            "old_key": "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4",
+            "new_key": "20bd8538eefc04b377f08fc55d923f0807579f0912058005a712ec1be5cf1a19"
+          },
+          "old_signature": "ff3c62012b37ad1f643f1946687f8513f07701f1525554c4f5186ebf83153537ae47d27e8d1228b8bf1bdb8ca2e48d294a503de5855deda4fef6c128bfb47b00",
+          "new_signature": "4a6119e6e163d88743711c8df2a995f3ce47af636abe0751221bdc5b91fc464b99c8c7cd9f9aa0a613d4b2e6523bd292a2b946b2dbd421cbce8bac8537189105"
+        },
+        "expect": {
+          "ok": false,
+          "code": "record_mismatch",
+          "field": "scope"
+        }
+      },
+      {
+        "name": "carries_valid_from",
+        "note": "the registry assigns valid_from; the statement may not",
+        "scope": "example",
+        "scope_keys": [
+          {
+            "public_key": "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4",
+            "valid_from": "2026-01-01T00:00:00Z",
+            "valid_until": null,
+            "revocation": null
+          }
+        ],
+        "ever_in_any_scope": [
+          "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4"
+        ],
+        "served": {
+          "statement": {
+            "schema": "ck-key-rotation/v1",
+            "scope": "example",
+            "old_key": "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4",
+            "new_key": "20bd8538eefc04b377f08fc55d923f0807579f0912058005a712ec1be5cf1a19",
+            "valid_from": "2026-10-14T09:00:00Z"
+          },
+          "old_signature": "e276ca1848e4cb03665bb8ffb3590dfd53c8f050d140ea337e974e30e6218c62c70d7e8a01e3e76b73b1501d47a178a7ba1b685e51ac73406014039b7e470c04",
+          "new_signature": "f49438a6f3bab48feeb8e2fb5a86e18e218dcdade4eae03aff0898d2f91d918ff95ccdec71df52593e3f2e4f3182b1fe9aaabc6b2315639b4d682444e257410c"
+        },
+        "expect": {
+          "ok": false,
+          "code": "statement_invalid",
+          "field": "valid_from"
+        }
+      }
+    ]
+  },
+  "ck-key-cert/v1": {
+    "fields": [
+      "schema",
+      "scope",
+      "public_key",
+      "valid_from",
+      "valid_until"
+    ],
+    "served_as": "{statement, signature} beside each @cortexkit key in GET /v1/scopes/cortexkit; verified against the compiled-in root public key",
+    "valid": [
+      {
+        "name": "bounded_cert",
+        "statement": {
+          "schema": "ck-key-cert/v1",
+          "scope": "cortexkit",
+          "public_key": "27543dcc1ba216946c1ea38d2d2adc2d47a5024c0bd4abd053fe6ea477a66dd4",
+          "valid_from": "2026-10-01T00:00:00Z",
+          "valid_until": "2027-04-01T00:00:00Z"
+        },
+        "canonical": "{\"public_key\":\"27543dcc1ba216946c1ea38d2d2adc2d47a5024c0bd4abd053fe6ea477a66dd4\",\"schema\":\"ck-key-cert/v1\",\"scope\":\"cortexkit\",\"valid_from\":\"2026-10-01T00:00:00Z\",\"valid_until\":\"2027-04-01T00:00:00Z\"}",
+        "canonical_sha256": "b33ed97e8a3650418ba38da6518a5f5ba29d3af05dba9f1864cf8c6d2de35716",
+        "signing_input_hex": "636b2d6b65792d636572742f7631007b227075626c69635f6b6579223a2232373534336463633162613231363934366331656133386432643261646332643437613530323463306264346162643035336665366561343737613636646434222c22736368656d61223a22636b2d6b65792d636572742f7631222c2273636f7065223a22636f727465786b6974222c2276616c69645f66726f6d223a22323032362d31302d30315430303a30303a30305a222c2276616c69645f756e74696c223a22323032372d30342d30315430303a30303a30305a227d",
+        "signature": "56153fad23b8c71a1d151b3d7e219bb08a06d75fcdb1caa30f2fe79806eb2168abd22377379c623a47fbb64712642aece5a19f27390dcd9982e0e73d7a1e4109"
+      },
+      {
+        "name": "open_ended_cert",
+        "statement": {
+          "schema": "ck-key-cert/v1",
+          "scope": "cortexkit",
+          "public_key": "7662087c5e278d4105c230eaf461e494e87f057d6db3fdee3d032e0328476dae",
+          "valid_from": "2027-03-01T00:00:00Z",
+          "valid_until": null
+        },
+        "canonical": "{\"public_key\":\"7662087c5e278d4105c230eaf461e494e87f057d6db3fdee3d032e0328476dae\",\"schema\":\"ck-key-cert/v1\",\"scope\":\"cortexkit\",\"valid_from\":\"2027-03-01T00:00:00Z\",\"valid_until\":null}",
+        "canonical_sha256": "9dcee077bd88d849d5ddc7b18b80fc2500d9d5de45e2dfa3ca2bd7ed7be22b24",
+        "signing_input_hex": "636b2d6b65792d636572742f7631007b227075626c69635f6b6579223a2237363632303837633565323738643431303563323330656166343631653439346538376630353764366462336664656533643033326530333238343736646165222c22736368656d61223a22636b2d6b65792d636572742f7631222c2273636f7065223a22636f727465786b6974222c2276616c69645f66726f6d223a22323032372d30332d30315430303a30303a30305a222c2276616c69645f756e74696c223a6e756c6c7d",
+        "signature": "312ecfed922ab42b9f1a678010db73e74afe7cb990c79b5876ae7a1b9e0e86b5291f6597fbc4adab07bfa5c143f7bb6709567fbb03ae1ae5da59ee5053591d08"
+      }
+    ],
+    "cases": [
+      {
+        "name": "bounded_cert",
+        "note": "",
+        "served": {
+          "statement": {
+            "schema": "ck-key-cert/v1",
+            "scope": "cortexkit",
+            "public_key": "27543dcc1ba216946c1ea38d2d2adc2d47a5024c0bd4abd053fe6ea477a66dd4",
+            "valid_from": "2026-10-01T00:00:00Z",
+            "valid_until": "2027-04-01T00:00:00Z"
+          },
+          "signature": "56153fad23b8c71a1d151b3d7e219bb08a06d75fcdb1caa30f2fe79806eb2168abd22377379c623a47fbb64712642aece5a19f27390dcd9982e0e73d7a1e4109"
+        },
+        "expect": {
+          "ok": true,
+          "result": "certified"
+        }
+      },
+      {
+        "name": "open_ended_cert",
+        "note": "valid_until null: valid until a later cert or a revocation",
+        "served": {
+          "statement": {
+            "schema": "ck-key-cert/v1",
+            "scope": "cortexkit",
+            "public_key": "7662087c5e278d4105c230eaf461e494e87f057d6db3fdee3d032e0328476dae",
+            "valid_from": "2027-03-01T00:00:00Z",
+            "valid_until": null
+          },
+          "signature": "312ecfed922ab42b9f1a678010db73e74afe7cb990c79b5876ae7a1b9e0e86b5291f6597fbc4adab07bfa5c143f7bb6709567fbb03ae1ae5da59ee5053591d08"
+        },
+        "expect": {
+          "ok": true,
+          "result": "certified"
+        }
+      },
+      {
+        "name": "self_certified",
+        "note": "signed by the certified key itself",
+        "served": {
+          "statement": {
+            "schema": "ck-key-cert/v1",
+            "scope": "cortexkit",
+            "public_key": "27543dcc1ba216946c1ea38d2d2adc2d47a5024c0bd4abd053fe6ea477a66dd4",
+            "valid_from": "2026-10-01T00:00:00Z",
+            "valid_until": "2027-04-01T00:00:00Z"
+          },
+          "signature": "1739ced4f99383f4d70843ac51c495b7bdec0581a65737aba87193fcbf5f37196efa9a45d11fde48edfe1ea33883b6272a6c095de09c0a25b8a947f59a56e405"
+        },
+        "expect": {
+          "ok": false,
+          "code": "signature_invalid"
+        }
+      },
+      {
+        "name": "signed_by_registry_key",
+        "note": "the registry can never make a key trusted",
+        "served": {
+          "statement": {
+            "schema": "ck-key-cert/v1",
+            "scope": "cortexkit",
+            "public_key": "27543dcc1ba216946c1ea38d2d2adc2d47a5024c0bd4abd053fe6ea477a66dd4",
+            "valid_from": "2026-10-01T00:00:00Z",
+            "valid_until": "2027-04-01T00:00:00Z"
+          },
+          "signature": "ca48961ee1714eb089caa3c2437b1a18946058f78bb69b22992e14beb65a23ae823cebf733b8dcb68654b5143df3ee72cbdcdbd8112646b942cbe7850916570a"
+        },
+        "expect": {
+          "ok": false,
+          "code": "signature_invalid"
+        }
+      },
+      {
+        "name": "signed_by_publisher_key",
+        "note": "",
+        "served": {
+          "statement": {
+            "schema": "ck-key-cert/v1",
+            "scope": "cortexkit",
+            "public_key": "27543dcc1ba216946c1ea38d2d2adc2d47a5024c0bd4abd053fe6ea477a66dd4",
+            "valid_from": "2026-10-01T00:00:00Z",
+            "valid_until": "2027-04-01T00:00:00Z"
+          },
+          "signature": "e67c79b7ec822e05bbf5bc0fefe67334f49d5a4f2bd8cac791ec44ec46b9c016aa09588d82066fec62104e3f6009e7a963d98f2cb56150468f7654d2c4cb6907"
+        },
+        "expect": {
+          "ok": false,
+          "code": "signature_invalid"
+        }
+      },
+      {
+        "name": "record_domain_tag",
+        "note": "root signature under ck-record/v1",
+        "served": {
+          "statement": {
+            "schema": "ck-key-cert/v1",
+            "scope": "cortexkit",
+            "public_key": "27543dcc1ba216946c1ea38d2d2adc2d47a5024c0bd4abd053fe6ea477a66dd4",
+            "valid_from": "2026-10-01T00:00:00Z",
+            "valid_until": "2027-04-01T00:00:00Z"
+          },
+          "signature": "c2b347e7fc7ba888390797d02d1a13e43572abe1f3083263d52c803f416566af89d01d24efdb8506de06438109be76f9fa0ab8d607de58f1bdab7abc1c30ca05"
+        },
+        "expect": {
+          "ok": false,
+          "code": "signature_invalid"
+        }
+      },
+      {
+        "name": "other_scope",
+        "note": "the root certifies @cortexkit keys only",
+        "served": {
+          "statement": {
+            "schema": "ck-key-cert/v1",
+            "scope": "example",
+            "public_key": "27543dcc1ba216946c1ea38d2d2adc2d47a5024c0bd4abd053fe6ea477a66dd4",
+            "valid_from": "2026-10-01T00:00:00Z",
+            "valid_until": "2027-04-01T00:00:00Z"
+          },
+          "signature": "2ae252fa7a13bdbd21b3606fc021fa677a28d1e517681649b2e2b196d528ad15dd2f840087932e660cdc186932cff617c864bd06ab41fcf0dc29bd1e303e990a"
+        },
+        "expect": {
+          "ok": false,
+          "code": "statement_invalid",
+          "field": "scope"
+        }
+      },
+      {
+        "name": "empty_window",
+        "note": "valid_until must be later than valid_from",
+        "served": {
+          "statement": {
+            "schema": "ck-key-cert/v1",
+            "scope": "cortexkit",
+            "public_key": "27543dcc1ba216946c1ea38d2d2adc2d47a5024c0bd4abd053fe6ea477a66dd4",
+            "valid_from": "2026-10-01T00:00:00Z",
+            "valid_until": "2026-10-01T00:00:00Z"
+          },
+          "signature": "bdbaeddbcf637e0efc47c32d9721cff86bea5849e07431dbef92bb0f69167f5692661b357be50d7523105dd102856f91cb3fb9982c4870785bcebf4d615e5d07"
+        },
+        "expect": {
+          "ok": false,
+          "code": "statement_invalid",
+          "field": "valid_until"
+        }
+      },
+      {
+        "name": "uppercase_public_key",
+        "note": "",
+        "served": {
+          "statement": {
+            "schema": "ck-key-cert/v1",
+            "scope": "cortexkit",
+            "public_key": "27543DCC1BA216946C1EA38D2D2ADC2D47A5024C0BD4ABD053FE6EA477A66DD4",
+            "valid_from": "2026-10-01T00:00:00Z",
+            "valid_until": "2027-04-01T00:00:00Z"
+          },
+          "signature": "66769d5cbdc5b334dd659fcfcd691a0fb129719c4990aff1277ec57a18951556d9cbc868d0ecf310107ef4dd39198666dae48b2f1a0a3b4772d99c6f8081d302"
+        },
+        "expect": {
+          "ok": false,
+          "code": "statement_invalid",
+          "field": "public_key"
+        }
+      },
+      {
+        "name": "unknown_field",
+        "note": "",
+        "served": {
+          "statement": {
+            "schema": "ck-key-cert/v1",
+            "scope": "cortexkit",
+            "public_key": "27543dcc1ba216946c1ea38d2d2adc2d47a5024c0bd4abd053fe6ea477a66dd4",
+            "valid_from": "2026-10-01T00:00:00Z",
+            "valid_until": "2027-04-01T00:00:00Z",
+            "name": "@cortexkit/swe-head"
+          },
+          "signature": "e2a359f2ed3be2d1494bff74b2deb38be62e8da9919b1d8c4b16648c8028e78e4b471881aeb299434a39abc92586d203e4292b01dc48852041a99cdf26cee909"
+        },
+        "expect": {
+          "ok": false,
+          "code": "statement_invalid",
+          "field": "name"
+        }
+      }
+    ],
+    "window_cases": [
+      {
+        "cert": "bounded_cert",
+        "published_at": "2026-09-30T23:59:59Z",
+        "expect": {
+          "ok": false,
+          "code": "key_not_valid"
+        }
+      },
+      {
+        "cert": "bounded_cert",
+        "published_at": "2026-10-01T00:00:00Z",
+        "expect": {
+          "ok": true
+        }
+      },
+      {
+        "cert": "bounded_cert",
+        "published_at": "2027-03-31T23:59:59Z",
+        "expect": {
+          "ok": true
+        }
+      },
+      {
+        "cert": "bounded_cert",
+        "published_at": "2027-04-01T00:00:00Z",
+        "expect": {
+          "ok": false,
+          "code": "key_not_valid"
+        }
+      },
+      {
+        "cert": "open_ended_cert",
+        "published_at": "2027-02-28T23:59:59Z",
+        "expect": {
+          "ok": false,
+          "code": "key_not_valid"
+        }
+      },
+      {
+        "cert": "open_ended_cert",
+        "published_at": "2030-01-01T00:00:00Z",
+        "expect": {
+          "ok": true
+        }
+      }
+    ]
+  },
+  "ck-status-request/v1": {
+    "fields": [
+      "schema",
+      "action",
+      "name",
+      "version",
+      "archive_sha256",
+      "reason",
+      "after_sequence"
+    ],
+    "served_as": "POST /v1/packages/{scope}/{name}/{version}/withdraw or /unwithdraw with body {statement, public_key, signature}",
+    "order": [
+      "statement_invalid",
+      "record_mismatch (action, name, version against the path)",
+      "signature_invalid",
+      "key_unknown / key_revoked / key_not_valid (a current key of the scope or an in-window root-certified @cortexkit key)",
+      "record_mismatch (archive_sha256)",
+      "status_sequence_conflict (after_sequence must equal the current sequence)",
+      "action_not_allowed (withdraw only from available, unwithdraw only from withdrawn)"
+    ],
+    "valid": [
+      {
+        "statement": {
+          "schema": "ck-status-request/v1",
+          "action": "withdraw",
+          "name": "@example/hello-skill",
+          "version": "1.0.0",
+          "archive_sha256": "e238dc41dff661632518c120752f3e4d58168acb393fa0ca8f6881e718e0e398",
+          "reason": "The script prints the wrong greeting",
+          "after_sequence": 1
+        },
+        "canonical": "{\"action\":\"withdraw\",\"after_sequence\":1,\"archive_sha256\":\"e238dc41dff661632518c120752f3e4d58168acb393fa0ca8f6881e718e0e398\",\"name\":\"@example/hello-skill\",\"reason\":\"The script prints the wrong greeting\",\"schema\":\"ck-status-request/v1\",\"version\":\"1.0.0\"}",
+        "canonical_sha256": "14d133277457a7d37d53e24848f19f692499a29e2a347893273569e5896a8fc5",
+        "signing_input_hex": "636b2d7374617475732d726571756573742f7631007b22616374696f6e223a227769746864726177222c2261667465725f73657175656e6365223a312c22617263686976655f736861323536223a2265323338646334316466663636313633323531386331323037353266336534643538313638616362333933666130636138663638383165373138653065333938222c226e616d65223a22406578616d706c652f68656c6c6f2d736b696c6c222c22726561736f6e223a2254686520736372697074207072696e7473207468652077726f6e67206772656574696e67222c22736368656d61223a22636b2d7374617475732d726571756573742f7631222c2276657273696f6e223a22312e302e30227d",
+        "public_key": "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4",
+        "signature": "b8c377b67be10b80762f00db0fd5339bf10122137545c8db03802cc5141baf31fb8f6323ec979086947db1df5329e1e080f55b6b2a3ef7c48d1f1ef8931ec607"
+      },
+      {
+        "statement": {
+          "schema": "ck-status-request/v1",
+          "action": "unwithdraw",
+          "name": "@example/hello-skill",
+          "version": "1.0.0",
+          "archive_sha256": "e238dc41dff661632518c120752f3e4d58168acb393fa0ca8f6881e718e0e398",
+          "reason": null,
+          "after_sequence": 2
+        },
+        "canonical": "{\"action\":\"unwithdraw\",\"after_sequence\":2,\"archive_sha256\":\"e238dc41dff661632518c120752f3e4d58168acb393fa0ca8f6881e718e0e398\",\"name\":\"@example/hello-skill\",\"reason\":null,\"schema\":\"ck-status-request/v1\",\"version\":\"1.0.0\"}",
+        "canonical_sha256": "3f59bbd28a7a53b5337cb8126b9a914cc1da8395315d6df16f9753209ff61a64",
+        "signing_input_hex": "636b2d7374617475732d726571756573742f7631007b22616374696f6e223a22756e7769746864726177222c2261667465725f73657175656e6365223a322c22617263686976655f736861323536223a2265323338646334316466663636313633323531386331323037353266336534643538313638616362333933666130636138663638383165373138653065333938222c226e616d65223a22406578616d706c652f68656c6c6f2d736b696c6c222c22726561736f6e223a6e756c6c2c22736368656d61223a22636b2d7374617475732d726571756573742f7631222c2276657273696f6e223a22312e302e30227d",
+        "public_key": "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4",
+        "signature": "d264233c0f01fcdd2e81b130fe28ac56c96d785cbe6a31b23a147cdd13db3ef8183bf84d878fdbfd9aaa9a26b041d78d51217b2c742897a70ce65a4e0da8e106"
+      }
+    ],
+    "cases": [
+      {
+        "name": "withdraw",
+        "note": "",
+        "path": {
+          "action": "withdraw",
+          "name": "@example/hello-skill",
+          "version": "1.0.0"
+        },
+        "request": {
+          "statement": {
+            "schema": "ck-status-request/v1",
+            "action": "withdraw",
+            "name": "@example/hello-skill",
+            "version": "1.0.0",
+            "archive_sha256": "e238dc41dff661632518c120752f3e4d58168acb393fa0ca8f6881e718e0e398",
+            "reason": "The script prints the wrong greeting",
+            "after_sequence": 1
+          },
+          "public_key": "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4",
+          "signature": "b8c377b67be10b80762f00db0fd5339bf10122137545c8db03802cc5141baf31fb8f6323ec979086947db1df5329e1e080f55b6b2a3ef7c48d1f1ef8931ec607"
+        },
+        "current": {
+          "archive_sha256": "e238dc41dff661632518c120752f3e4d58168acb393fa0ca8f6881e718e0e398",
+          "sequence": 1,
+          "state": "available"
+        },
+        "scope_keys": [
+          {
+            "public_key": "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4",
+            "valid_from": "2026-01-01T00:00:00Z",
+            "valid_until": null,
+            "revocation": null
+          }
+        ],
+        "expect": {
+          "ok": true,
+          "result": "applied",
+          "next": {
+            "sequence": 2,
+            "state": "withdrawn"
+          }
+        }
+      },
+      {
+        "name": "unwithdraw",
+        "note": "reason may be null when reversing a withdrawal",
+        "path": {
+          "action": "unwithdraw",
+          "name": "@example/hello-skill",
+          "version": "1.0.0"
+        },
+        "request": {
+          "statement": {
+            "schema": "ck-status-request/v1",
+            "action": "unwithdraw",
+            "name": "@example/hello-skill",
+            "version": "1.0.0",
+            "archive_sha256": "e238dc41dff661632518c120752f3e4d58168acb393fa0ca8f6881e718e0e398",
+            "reason": null,
+            "after_sequence": 2
+          },
+          "public_key": "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4",
+          "signature": "d264233c0f01fcdd2e81b130fe28ac56c96d785cbe6a31b23a147cdd13db3ef8183bf84d878fdbfd9aaa9a26b041d78d51217b2c742897a70ce65a4e0da8e106"
+        },
+        "current": {
+          "archive_sha256": "e238dc41dff661632518c120752f3e4d58168acb393fa0ca8f6881e718e0e398",
+          "sequence": 2,
+          "state": "withdrawn"
+        },
+        "scope_keys": [
+          {
+            "public_key": "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4",
+            "valid_from": "2026-01-01T00:00:00Z",
+            "valid_until": null,
+            "revocation": null
+          }
+        ],
+        "expect": {
+          "ok": true,
+          "result": "applied",
+          "next": {
+            "sequence": 3,
+            "state": "available"
+          }
+        }
+      },
+      {
+        "name": "replayed_withdraw",
+        "note": "the same signed request after it applied",
+        "path": {
+          "action": "withdraw",
+          "name": "@example/hello-skill",
+          "version": "1.0.0"
+        },
+        "request": {
+          "statement": {
+            "schema": "ck-status-request/v1",
+            "action": "withdraw",
+            "name": "@example/hello-skill",
+            "version": "1.0.0",
+            "archive_sha256": "e238dc41dff661632518c120752f3e4d58168acb393fa0ca8f6881e718e0e398",
+            "reason": "The script prints the wrong greeting",
+            "after_sequence": 1
+          },
+          "public_key": "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4",
+          "signature": "b8c377b67be10b80762f00db0fd5339bf10122137545c8db03802cc5141baf31fb8f6323ec979086947db1df5329e1e080f55b6b2a3ef7c48d1f1ef8931ec607"
+        },
+        "current": {
+          "archive_sha256": "e238dc41dff661632518c120752f3e4d58168acb393fa0ca8f6881e718e0e398",
+          "sequence": 2,
+          "state": "withdrawn"
+        },
+        "scope_keys": [
+          {
+            "public_key": "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4",
+            "valid_from": "2026-01-01T00:00:00Z",
+            "valid_until": null,
+            "revocation": null
+          }
+        ],
+        "expect": {
+          "ok": false,
+          "code": "status_sequence_conflict"
+        }
+      },
+      {
+        "name": "replayed_after_reversal",
+        "note": "the state would allow a withdrawal again, but the sequence has moved on",
+        "path": {
+          "action": "withdraw",
+          "name": "@example/hello-skill",
+          "version": "1.0.0"
+        },
+        "request": {
+          "statement": {
+            "schema": "ck-status-request/v1",
+            "action": "withdraw",
+            "name": "@example/hello-skill",
+            "version": "1.0.0",
+            "archive_sha256": "e238dc41dff661632518c120752f3e4d58168acb393fa0ca8f6881e718e0e398",
+            "reason": "The script prints the wrong greeting",
+            "after_sequence": 1
+          },
+          "public_key": "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4",
+          "signature": "b8c377b67be10b80762f00db0fd5339bf10122137545c8db03802cc5141baf31fb8f6323ec979086947db1df5329e1e080f55b6b2a3ef7c48d1f1ef8931ec607"
+        },
+        "current": {
+          "archive_sha256": "e238dc41dff661632518c120752f3e4d58168acb393fa0ca8f6881e718e0e398",
+          "sequence": 3,
+          "state": "available"
+        },
+        "scope_keys": [
+          {
+            "public_key": "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4",
+            "valid_from": "2026-01-01T00:00:00Z",
+            "valid_until": null,
+            "revocation": null
+          }
+        ],
+        "expect": {
+          "ok": false,
+          "code": "status_sequence_conflict"
+        }
+      },
+      {
+        "name": "after_sequence_ahead",
+        "note": "",
+        "path": {
+          "action": "withdraw",
+          "name": "@example/hello-skill",
+          "version": "1.0.0"
+        },
+        "request": {
+          "statement": {
+            "schema": "ck-status-request/v1",
+            "action": "withdraw",
+            "name": "@example/hello-skill",
+            "version": "1.0.0",
+            "archive_sha256": "e238dc41dff661632518c120752f3e4d58168acb393fa0ca8f6881e718e0e398",
+            "reason": "The script prints the wrong greeting",
+            "after_sequence": 5
+          },
+          "public_key": "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4",
+          "signature": "86b10c4d4371a3b5715abb7e583da5d3a5beeaa159872b787c4d29945b41744515acc9dd986111baec9459055795a5afab8567f7056bcffe524a3ee12a1c1f03"
+        },
+        "current": {
+          "archive_sha256": "e238dc41dff661632518c120752f3e4d58168acb393fa0ca8f6881e718e0e398",
+          "sequence": 1,
+          "state": "available"
+        },
+        "scope_keys": [
+          {
+            "public_key": "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4",
+            "valid_from": "2026-01-01T00:00:00Z",
+            "valid_until": null,
+            "revocation": null
+          }
+        ],
+        "expect": {
+          "ok": false,
+          "code": "status_sequence_conflict"
+        }
+      },
+      {
+        "name": "withdraw_withdrawn",
+        "note": "",
+        "path": {
+          "action": "withdraw",
+          "name": "@example/hello-skill",
+          "version": "1.0.0"
+        },
+        "request": {
+          "statement": {
+            "schema": "ck-status-request/v1",
+            "action": "withdraw",
+            "name": "@example/hello-skill",
+            "version": "1.0.0",
+            "archive_sha256": "e238dc41dff661632518c120752f3e4d58168acb393fa0ca8f6881e718e0e398",
+            "reason": "The script prints the wrong greeting",
+            "after_sequence": 2
+          },
+          "public_key": "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4",
+          "signature": "cd83e6c1f7eeda5c2b90a925cdd7b803d2b38607cc9e666283e70ea9f771ee99e2c52fa126b1c4439c9cfcac2494db47809707f406082667b4dd71e71e50380a"
+        },
+        "current": {
+          "archive_sha256": "e238dc41dff661632518c120752f3e4d58168acb393fa0ca8f6881e718e0e398",
+          "sequence": 2,
+          "state": "withdrawn"
+        },
+        "scope_keys": [
+          {
+            "public_key": "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4",
+            "valid_from": "2026-01-01T00:00:00Z",
+            "valid_until": null,
+            "revocation": null
+          }
+        ],
+        "expect": {
+          "ok": false,
+          "code": "action_not_allowed"
+        }
+      },
+      {
+        "name": "unwithdraw_available",
+        "note": "",
+        "path": {
+          "action": "unwithdraw",
+          "name": "@example/hello-skill",
+          "version": "1.0.0"
+        },
+        "request": {
+          "statement": {
+            "schema": "ck-status-request/v1",
+            "action": "unwithdraw",
+            "name": "@example/hello-skill",
+            "version": "1.0.0",
+            "archive_sha256": "e238dc41dff661632518c120752f3e4d58168acb393fa0ca8f6881e718e0e398",
+            "reason": null,
+            "after_sequence": 1
+          },
+          "public_key": "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4",
+          "signature": "f92bbe717683d0d018c1a5c46ca552c6ee22b67f1cad15afadf6359aee4706bcb3dde35a187da51118b8ab72eb190bb966b9e6a5a7c46c462cd83466b02ec506"
+        },
+        "current": {
+          "archive_sha256": "e238dc41dff661632518c120752f3e4d58168acb393fa0ca8f6881e718e0e398",
+          "sequence": 1,
+          "state": "available"
+        },
+        "scope_keys": [
+          {
+            "public_key": "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4",
+            "valid_from": "2026-01-01T00:00:00Z",
+            "valid_until": null,
+            "revocation": null
+          }
+        ],
+        "expect": {
+          "ok": false,
+          "code": "action_not_allowed"
+        }
+      },
+      {
+        "name": "withdraw_tombstoned",
+        "note": "",
+        "path": {
+          "action": "withdraw",
+          "name": "@example/hello-skill",
+          "version": "1.0.0"
+        },
+        "request": {
+          "statement": {
+            "schema": "ck-status-request/v1",
+            "action": "withdraw",
+            "name": "@example/hello-skill",
+            "version": "1.0.0",
+            "archive_sha256": "e238dc41dff661632518c120752f3e4d58168acb393fa0ca8f6881e718e0e398",
+            "reason": "The script prints the wrong greeting",
+            "after_sequence": 4
+          },
+          "public_key": "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4",
+          "signature": "6fb16487425c7cb74b3a088f958c23ce66d409332b892bb1ed7011ee4143eafc36528b2da6610c1aace85beaac2eb3e1e6d42dbdcdfce4e0ff8e8226666a5405"
+        },
+        "current": {
+          "archive_sha256": "e238dc41dff661632518c120752f3e4d58168acb393fa0ca8f6881e718e0e398",
+          "sequence": 4,
+          "state": "tombstoned"
+        },
+        "scope_keys": [
+          {
+            "public_key": "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4",
+            "valid_from": "2026-01-01T00:00:00Z",
+            "valid_until": null,
+            "revocation": null
+          }
+        ],
+        "expect": {
+          "ok": false,
+          "code": "action_not_allowed"
+        }
+      },
+      {
+        "name": "withdraw_without_reason",
+        "note": "",
+        "path": {
+          "action": "withdraw",
+          "name": "@example/hello-skill",
+          "version": "1.0.0"
+        },
+        "request": {
+          "statement": {
+            "schema": "ck-status-request/v1",
+            "action": "withdraw",
+            "name": "@example/hello-skill",
+            "version": "1.0.0",
+            "archive_sha256": "e238dc41dff661632518c120752f3e4d58168acb393fa0ca8f6881e718e0e398",
+            "reason": null,
+            "after_sequence": 1
+          },
+          "public_key": "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4",
+          "signature": "5116f47058eb6538a7b2d8fd644be34aef7e902bcea5196fb1463ab8e74d3602ae317fd1b80752134bb454e9315fa4b9b78e7763d6e7db0ee59e58164dcd230e"
+        },
+        "current": {
+          "archive_sha256": "e238dc41dff661632518c120752f3e4d58168acb393fa0ca8f6881e718e0e398",
+          "sequence": 1,
+          "state": "available"
+        },
+        "scope_keys": [
+          {
+            "public_key": "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4",
+            "valid_from": "2026-01-01T00:00:00Z",
+            "valid_until": null,
+            "revocation": null
+          }
+        ],
+        "expect": {
+          "ok": false,
+          "code": "statement_invalid",
+          "field": "reason"
+        }
+      },
+      {
+        "name": "unknown_action",
+        "note": "",
+        "path": {
+          "action": "withdraw",
+          "name": "@example/hello-skill",
+          "version": "1.0.0"
+        },
+        "request": {
+          "statement": {
+            "schema": "ck-status-request/v1",
+            "action": "delete",
+            "name": "@example/hello-skill",
+            "version": "1.0.0",
+            "archive_sha256": "e238dc41dff661632518c120752f3e4d58168acb393fa0ca8f6881e718e0e398",
+            "reason": "The script prints the wrong greeting",
+            "after_sequence": 1
+          },
+          "public_key": "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4",
+          "signature": "7527db3db0381ff2043d049aecbcdf7b06589f94a712e6aca458c110e831c1eddb1b49d3712e4c96027dbdf4f66d900124871e4f637485a296cd57e4eee0170f"
+        },
+        "current": {
+          "archive_sha256": "e238dc41dff661632518c120752f3e4d58168acb393fa0ca8f6881e718e0e398",
+          "sequence": 1,
+          "state": "available"
+        },
+        "scope_keys": [
+          {
+            "public_key": "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4",
+            "valid_from": "2026-01-01T00:00:00Z",
+            "valid_until": null,
+            "revocation": null
+          }
+        ],
+        "expect": {
+          "ok": false,
+          "code": "statement_invalid",
+          "field": "action"
+        }
+      },
+      {
+        "name": "after_sequence_zero",
+        "note": "",
+        "path": {
+          "action": "withdraw",
+          "name": "@example/hello-skill",
+          "version": "1.0.0"
+        },
+        "request": {
+          "statement": {
+            "schema": "ck-status-request/v1",
+            "action": "withdraw",
+            "name": "@example/hello-skill",
+            "version": "1.0.0",
+            "archive_sha256": "e238dc41dff661632518c120752f3e4d58168acb393fa0ca8f6881e718e0e398",
+            "reason": "The script prints the wrong greeting",
+            "after_sequence": 0
+          },
+          "public_key": "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4",
+          "signature": "98955cc0b5fe823582db86f8f57b97cfc80e6bbdbf046b958cc17d7949db54db85baab2a41bce5954de8c1d172fc14ba678e3ffef1d7bb99039cd05d64e2720a"
+        },
+        "current": {
+          "archive_sha256": "e238dc41dff661632518c120752f3e4d58168acb393fa0ca8f6881e718e0e398",
+          "sequence": 1,
+          "state": "available"
+        },
+        "scope_keys": [
+          {
+            "public_key": "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4",
+            "valid_from": "2026-01-01T00:00:00Z",
+            "valid_until": null,
+            "revocation": null
+          }
+        ],
+        "expect": {
+          "ok": false,
+          "code": "statement_invalid",
+          "field": "after_sequence"
+        }
+      },
+      {
+        "name": "posted_to_other_path",
+        "note": "a withdraw statement sent to /unwithdraw",
+        "path": {
+          "action": "unwithdraw",
+          "name": "@example/hello-skill",
+          "version": "1.0.0"
+        },
+        "request": {
+          "statement": {
+            "schema": "ck-status-request/v1",
+            "action": "withdraw",
+            "name": "@example/hello-skill",
+            "version": "1.0.0",
+            "archive_sha256": "e238dc41dff661632518c120752f3e4d58168acb393fa0ca8f6881e718e0e398",
+            "reason": "The script prints the wrong greeting",
+            "after_sequence": 1
+          },
+          "public_key": "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4",
+          "signature": "b8c377b67be10b80762f00db0fd5339bf10122137545c8db03802cc5141baf31fb8f6323ec979086947db1df5329e1e080f55b6b2a3ef7c48d1f1ef8931ec607"
+        },
+        "current": {
+          "archive_sha256": "e238dc41dff661632518c120752f3e4d58168acb393fa0ca8f6881e718e0e398",
+          "sequence": 1,
+          "state": "available"
+        },
+        "scope_keys": [
+          {
+            "public_key": "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4",
+            "valid_from": "2026-01-01T00:00:00Z",
+            "valid_until": null,
+            "revocation": null
+          }
+        ],
+        "expect": {
+          "ok": false,
+          "code": "record_mismatch",
+          "field": "action"
+        }
+      },
+      {
+        "name": "bit_flip",
+        "note": "",
+        "path": {
+          "action": "withdraw",
+          "name": "@example/hello-skill",
+          "version": "1.0.0"
+        },
+        "request": {
+          "statement": {
+            "schema": "ck-status-request/v1",
+            "action": "withdraw",
+            "name": "@example/hello-skill",
+            "version": "1.0.0",
+            "archive_sha256": "e238dc41dff661632518c120752f3e4d58168acb393fa0ca8f6881e718e0e398",
+            "reason": "The script prints the wrong greeting",
+            "after_sequence": 1
+          },
+          "public_key": "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4",
+          "signature": "b9c377b67be10b80762f00db0fd5339bf10122137545c8db03802cc5141baf31fb8f6323ec979086947db1df5329e1e080f55b6b2a3ef7c48d1f1ef8931ec607"
+        },
+        "current": {
+          "archive_sha256": "e238dc41dff661632518c120752f3e4d58168acb393fa0ca8f6881e718e0e398",
+          "sequence": 1,
+          "state": "available"
+        },
+        "scope_keys": [
+          {
+            "public_key": "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4",
+            "valid_from": "2026-01-01T00:00:00Z",
+            "valid_until": null,
+            "revocation": null
+          }
+        ],
+        "expect": {
+          "ok": false,
+          "code": "signature_invalid"
+        }
+      },
+      {
+        "name": "record_domain_tag",
+        "note": "signed under ck-record/v1",
+        "path": {
+          "action": "withdraw",
+          "name": "@example/hello-skill",
+          "version": "1.0.0"
+        },
+        "request": {
+          "statement": {
+            "schema": "ck-status-request/v1",
+            "action": "withdraw",
+            "name": "@example/hello-skill",
+            "version": "1.0.0",
+            "archive_sha256": "e238dc41dff661632518c120752f3e4d58168acb393fa0ca8f6881e718e0e398",
+            "reason": "The script prints the wrong greeting",
+            "after_sequence": 1
+          },
+          "public_key": "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4",
+          "signature": "85f58f17bfbfb4e2a42e754a40bd8fb3182534614e91dc9c04e33edc3b148d3a92e239199f5b410b02fa253878448696843de17651a9ffc723e3be3fdabd1f0e"
+        },
+        "current": {
+          "archive_sha256": "e238dc41dff661632518c120752f3e4d58168acb393fa0ca8f6881e718e0e398",
+          "sequence": 1,
+          "state": "available"
+        },
+        "scope_keys": [
+          {
+            "public_key": "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4",
+            "valid_from": "2026-01-01T00:00:00Z",
+            "valid_until": null,
+            "revocation": null
+          }
+        ],
+        "expect": {
+          "ok": false,
+          "code": "signature_invalid"
+        }
+      },
+      {
+        "name": "key_outside_scope",
+        "note": "valid signature by a key not in @example's set",
+        "path": {
+          "action": "withdraw",
+          "name": "@example/hello-skill",
+          "version": "1.0.0"
+        },
+        "request": {
+          "statement": {
+            "schema": "ck-status-request/v1",
+            "action": "withdraw",
+            "name": "@example/hello-skill",
+            "version": "1.0.0",
+            "archive_sha256": "e238dc41dff661632518c120752f3e4d58168acb393fa0ca8f6881e718e0e398",
+            "reason": "The script prints the wrong greeting",
+            "after_sequence": 1
+          },
+          "public_key": "9dfb817489437ec5ed58311f6ffc4bc4f2cd3d5c47721142209797f7c9a235d9",
+          "signature": "f1c659f5f5124a57ba88187453fdc7820f18ebac2e9952c1d6642246b08b68f5d2997a5ee99d95fdc02a89096b10bf4ef422f198718361f7513b758fb0d75207"
+        },
+        "current": {
+          "archive_sha256": "e238dc41dff661632518c120752f3e4d58168acb393fa0ca8f6881e718e0e398",
+          "sequence": 1,
+          "state": "available"
+        },
+        "scope_keys": [
+          {
+            "public_key": "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4",
+            "valid_from": "2026-01-01T00:00:00Z",
+            "valid_until": null,
+            "revocation": null
+          }
+        ],
+        "expect": {
+          "ok": false,
+          "code": "key_unknown"
+        }
+      },
+      {
+        "name": "revoked_key",
+        "note": "",
+        "path": {
+          "action": "withdraw",
+          "name": "@example/hello-skill",
+          "version": "1.0.0"
+        },
+        "request": {
+          "statement": {
+            "schema": "ck-status-request/v1",
+            "action": "withdraw",
+            "name": "@example/hello-skill",
+            "version": "1.0.0",
+            "archive_sha256": "e238dc41dff661632518c120752f3e4d58168acb393fa0ca8f6881e718e0e398",
+            "reason": "The script prints the wrong greeting",
+            "after_sequence": 1
+          },
+          "public_key": "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4",
+          "signature": "b8c377b67be10b80762f00db0fd5339bf10122137545c8db03802cc5141baf31fb8f6323ec979086947db1df5329e1e080f55b6b2a3ef7c48d1f1ef8931ec607"
+        },
+        "current": {
+          "archive_sha256": "e238dc41dff661632518c120752f3e4d58168acb393fa0ca8f6881e718e0e398",
+          "sequence": 1,
+          "state": "available"
+        },
+        "scope_keys": [
+          {
+            "public_key": "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4",
+            "valid_from": "2026-01-01T00:00:00Z",
+            "valid_until": null,
+            "revocation": {
+              "reason": "key compromise",
+              "compromise_from": "2026-10-20T00:00:00Z"
+            }
+          }
+        ],
+        "expect": {
+          "ok": false,
+          "code": "key_revoked"
+        }
+      },
+      {
+        "name": "retired_key",
+        "note": "a rotated-out key can no longer act for the scope",
+        "path": {
+          "action": "withdraw",
+          "name": "@example/hello-skill",
+          "version": "1.0.0"
+        },
+        "request": {
+          "statement": {
+            "schema": "ck-status-request/v1",
+            "action": "withdraw",
+            "name": "@example/hello-skill",
+            "version": "1.0.0",
+            "archive_sha256": "e238dc41dff661632518c120752f3e4d58168acb393fa0ca8f6881e718e0e398",
+            "reason": "The script prints the wrong greeting",
+            "after_sequence": 1
+          },
+          "public_key": "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4",
+          "signature": "b8c377b67be10b80762f00db0fd5339bf10122137545c8db03802cc5141baf31fb8f6323ec979086947db1df5329e1e080f55b6b2a3ef7c48d1f1ef8931ec607"
+        },
+        "current": {
+          "archive_sha256": "e238dc41dff661632518c120752f3e4d58168acb393fa0ca8f6881e718e0e398",
+          "sequence": 1,
+          "state": "available"
+        },
+        "scope_keys": [
+          {
+            "public_key": "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4",
+            "valid_from": "2026-01-01T00:00:00Z",
+            "valid_until": "2026-06-01T00:00:00Z",
+            "revocation": null
+          },
+          {
+            "public_key": "20bd8538eefc04b377f08fc55d923f0807579f0912058005a712ec1be5cf1a19",
+            "valid_from": "2026-06-01T00:00:00Z",
+            "valid_until": null,
+            "revocation": null
+          }
+        ],
+        "expect": {
+          "ok": false,
+          "code": "key_not_valid"
+        }
+      },
+      {
+        "name": "other_archive",
+        "note": "",
+        "path": {
+          "action": "withdraw",
+          "name": "@example/hello-skill",
+          "version": "1.0.0"
+        },
+        "request": {
+          "statement": {
+            "schema": "ck-status-request/v1",
+            "action": "withdraw",
+            "name": "@example/hello-skill",
+            "version": "1.0.0",
+            "archive_sha256": "89d6bee3b0bdffaf7646d000e4d98f60181df12e4894159b7cdba5e3ed6a4639",
+            "reason": "The script prints the wrong greeting",
+            "after_sequence": 1
+          },
+          "public_key": "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4",
+          "signature": "e95a30da3188e49fde744c04c7eedd9ceb864bc46ccdc7f24b72d0f71e5e4a6f03ba34faca76c231289c7b4bcb74641b1aab59ceef12bd963aa65aadceb05208"
+        },
+        "current": {
+          "archive_sha256": "e238dc41dff661632518c120752f3e4d58168acb393fa0ca8f6881e718e0e398",
+          "sequence": 1,
+          "state": "available"
+        },
+        "scope_keys": [
+          {
+            "public_key": "0e978e688821ea26f678b53d3185fa919db857e369969074f172688027b0c6f4",
+            "valid_from": "2026-01-01T00:00:00Z",
+            "valid_until": null,
+            "revocation": null
+          }
+        ],
+        "expect": {
+          "ok": false,
+          "code": "record_mismatch",
+          "field": "archive_sha256"
+        }
+      },
+      {
+        "name": "finite_cert_withdraw_inside_window",
+        "note": "the root-certified key may withdraw at valid_from",
+        "path": {
+          "action": "withdraw",
+          "name": "@cortexkit/hello-skill",
+          "version": "1.0.0"
+        },
+        "request": {
+          "statement": {
+            "schema": "ck-status-request/v1",
+            "action": "withdraw",
+            "name": "@cortexkit/hello-skill",
+            "version": "1.0.0",
+            "archive_sha256": "e238dc41dff661632518c120752f3e4d58168acb393fa0ca8f6881e718e0e398",
+            "reason": "The script prints the wrong greeting",
+            "after_sequence": 1
+          },
+          "public_key": "27543dcc1ba216946c1ea38d2d2adc2d47a5024c0bd4abd053fe6ea477a66dd4",
+          "signature": "872bf71ad2d29fed06143936f352be970f9b8cf7d5ae182be37625bf4a88332d2349fdc33b288b794a1e0e3f93a9e1e99d434bd897c0ed0143a623b7559be007"
+        },
+        "current": {
+          "archive_sha256": "e238dc41dff661632518c120752f3e4d58168acb393fa0ca8f6881e718e0e398",
+          "sequence": 1,
+          "state": "available"
+        },
+        "scope_keys": [
+          {
+            "public_key": "27543dcc1ba216946c1ea38d2d2adc2d47a5024c0bd4abd053fe6ea477a66dd4",
+            "valid_from": "2026-10-01T00:00:00Z",
+            "valid_until": "2027-04-01T00:00:00Z",
+            "revocation": null
+          }
+        ],
+        "request_time": "2026-10-01T00:00:00Z",
+        "expect": {
+          "ok": true,
+          "result": "applied",
+          "next": {
+            "sequence": 2,
+            "state": "withdrawn"
+          }
+        }
+      },
+      {
+        "name": "finite_cert_unwithdraw_inside_window",
+        "note": "the root-certified key may unwithdraw just before valid_until",
+        "path": {
+          "action": "unwithdraw",
+          "name": "@cortexkit/hello-skill",
+          "version": "1.0.0"
+        },
+        "request": {
+          "statement": {
+            "schema": "ck-status-request/v1",
+            "action": "unwithdraw",
+            "name": "@cortexkit/hello-skill",
+            "version": "1.0.0",
+            "archive_sha256": "e238dc41dff661632518c120752f3e4d58168acb393fa0ca8f6881e718e0e398",
+            "reason": null,
+            "after_sequence": 2
+          },
+          "public_key": "27543dcc1ba216946c1ea38d2d2adc2d47a5024c0bd4abd053fe6ea477a66dd4",
+          "signature": "5b0febf182439472e97b7a2997fb05316df46c2432d81e89198545fdc60ce8d4dd3ce173c489dc7b52de48a48fcf3aeafcb60912a868092d0ae7bee38deaad0a"
+        },
+        "current": {
+          "archive_sha256": "e238dc41dff661632518c120752f3e4d58168acb393fa0ca8f6881e718e0e398",
+          "sequence": 2,
+          "state": "withdrawn"
+        },
+        "scope_keys": [
+          {
+            "public_key": "27543dcc1ba216946c1ea38d2d2adc2d47a5024c0bd4abd053fe6ea477a66dd4",
+            "valid_from": "2026-10-01T00:00:00Z",
+            "valid_until": "2027-04-01T00:00:00Z",
+            "revocation": null
+          }
+        ],
+        "request_time": "2027-03-31T23:59:59Z",
+        "expect": {
+          "ok": true,
+          "result": "applied",
+          "next": {
+            "sequence": 3,
+            "state": "available"
+          }
+        }
+      },
+      {
+        "name": "finite_cert_withdraw_at_valid_until",
+        "note": "valid_until is exclusive",
+        "path": {
+          "action": "withdraw",
+          "name": "@cortexkit/hello-skill",
+          "version": "1.0.0"
+        },
+        "request": {
+          "statement": {
+            "schema": "ck-status-request/v1",
+            "action": "withdraw",
+            "name": "@cortexkit/hello-skill",
+            "version": "1.0.0",
+            "archive_sha256": "e238dc41dff661632518c120752f3e4d58168acb393fa0ca8f6881e718e0e398",
+            "reason": "The script prints the wrong greeting",
+            "after_sequence": 1
+          },
+          "public_key": "27543dcc1ba216946c1ea38d2d2adc2d47a5024c0bd4abd053fe6ea477a66dd4",
+          "signature": "872bf71ad2d29fed06143936f352be970f9b8cf7d5ae182be37625bf4a88332d2349fdc33b288b794a1e0e3f93a9e1e99d434bd897c0ed0143a623b7559be007"
+        },
+        "current": {
+          "archive_sha256": "e238dc41dff661632518c120752f3e4d58168acb393fa0ca8f6881e718e0e398",
+          "sequence": 1,
+          "state": "available"
+        },
+        "scope_keys": [
+          {
+            "public_key": "27543dcc1ba216946c1ea38d2d2adc2d47a5024c0bd4abd053fe6ea477a66dd4",
+            "valid_from": "2026-10-01T00:00:00Z",
+            "valid_until": "2027-04-01T00:00:00Z",
+            "revocation": null
+          }
+        ],
+        "request_time": "2027-04-01T00:00:00Z",
+        "expect": {
+          "ok": false,
+          "code": "key_not_valid"
+        }
+      },
+      {
+        "name": "finite_cert_unwithdraw_at_valid_until",
+        "note": "valid_until is exclusive",
+        "path": {
+          "action": "unwithdraw",
+          "name": "@cortexkit/hello-skill",
+          "version": "1.0.0"
+        },
+        "request": {
+          "statement": {
+            "schema": "ck-status-request/v1",
+            "action": "unwithdraw",
+            "name": "@cortexkit/hello-skill",
+            "version": "1.0.0",
+            "archive_sha256": "e238dc41dff661632518c120752f3e4d58168acb393fa0ca8f6881e718e0e398",
+            "reason": null,
+            "after_sequence": 2
+          },
+          "public_key": "27543dcc1ba216946c1ea38d2d2adc2d47a5024c0bd4abd053fe6ea477a66dd4",
+          "signature": "5b0febf182439472e97b7a2997fb05316df46c2432d81e89198545fdc60ce8d4dd3ce173c489dc7b52de48a48fcf3aeafcb60912a868092d0ae7bee38deaad0a"
+        },
+        "current": {
+          "archive_sha256": "e238dc41dff661632518c120752f3e4d58168acb393fa0ca8f6881e718e0e398",
+          "sequence": 2,
+          "state": "withdrawn"
+        },
+        "scope_keys": [
+          {
+            "public_key": "27543dcc1ba216946c1ea38d2d2adc2d47a5024c0bd4abd053fe6ea477a66dd4",
+            "valid_from": "2026-10-01T00:00:00Z",
+            "valid_until": "2027-04-01T00:00:00Z",
+            "revocation": null
+          }
+        ],
+        "request_time": "2027-04-01T00:00:00Z",
+        "expect": {
+          "ok": false,
+          "code": "key_not_valid"
+        }
+      },
+      {
+        "name": "finite_cert_withdraw_before_valid_from",
+        "note": "the certificate is not yet valid",
+        "path": {
+          "action": "withdraw",
+          "name": "@cortexkit/hello-skill",
+          "version": "1.0.0"
+        },
+        "request": {
+          "statement": {
+            "schema": "ck-status-request/v1",
+            "action": "withdraw",
+            "name": "@cortexkit/hello-skill",
+            "version": "1.0.0",
+            "archive_sha256": "e238dc41dff661632518c120752f3e4d58168acb393fa0ca8f6881e718e0e398",
+            "reason": "The script prints the wrong greeting",
+            "after_sequence": 1
+          },
+          "public_key": "27543dcc1ba216946c1ea38d2d2adc2d47a5024c0bd4abd053fe6ea477a66dd4",
+          "signature": "872bf71ad2d29fed06143936f352be970f9b8cf7d5ae182be37625bf4a88332d2349fdc33b288b794a1e0e3f93a9e1e99d434bd897c0ed0143a623b7559be007"
+        },
+        "current": {
+          "archive_sha256": "e238dc41dff661632518c120752f3e4d58168acb393fa0ca8f6881e718e0e398",
+          "sequence": 1,
+          "state": "available"
+        },
+        "scope_keys": [
+          {
+            "public_key": "27543dcc1ba216946c1ea38d2d2adc2d47a5024c0bd4abd053fe6ea477a66dd4",
+            "valid_from": "2026-10-01T00:00:00Z",
+            "valid_until": "2027-04-01T00:00:00Z",
+            "revocation": null
+          }
+        ],
+        "request_time": "2026-09-30T23:59:59Z",
+        "expect": {
+          "ok": false,
+          "code": "key_not_valid"
+        }
+      },
+      {
+        "name": "finite_cert_unwithdraw_before_valid_from",
+        "note": "the certificate is not yet valid",
+        "path": {
+          "action": "unwithdraw",
+          "name": "@cortexkit/hello-skill",
+          "version": "1.0.0"
+        },
+        "request": {
+          "statement": {
+            "schema": "ck-status-request/v1",
+            "action": "unwithdraw",
+            "name": "@cortexkit/hello-skill",
+            "version": "1.0.0",
+            "archive_sha256": "e238dc41dff661632518c120752f3e4d58168acb393fa0ca8f6881e718e0e398",
+            "reason": null,
+            "after_sequence": 2
+          },
+          "public_key": "27543dcc1ba216946c1ea38d2d2adc2d47a5024c0bd4abd053fe6ea477a66dd4",
+          "signature": "5b0febf182439472e97b7a2997fb05316df46c2432d81e89198545fdc60ce8d4dd3ce173c489dc7b52de48a48fcf3aeafcb60912a868092d0ae7bee38deaad0a"
+        },
+        "current": {
+          "archive_sha256": "e238dc41dff661632518c120752f3e4d58168acb393fa0ca8f6881e718e0e398",
+          "sequence": 2,
+          "state": "withdrawn"
+        },
+        "scope_keys": [
+          {
+            "public_key": "27543dcc1ba216946c1ea38d2d2adc2d47a5024c0bd4abd053fe6ea477a66dd4",
+            "valid_from": "2026-10-01T00:00:00Z",
+            "valid_until": "2027-04-01T00:00:00Z",
+            "revocation": null
+          }
+        ],
+        "request_time": "2026-09-30T23:59:59Z",
+        "expect": {
+          "ok": false,
+          "code": "key_not_valid"
+        }
+      }
+    ],
+    "default_request_time": "2026-11-01T00:00:00Z"
+  }
+}

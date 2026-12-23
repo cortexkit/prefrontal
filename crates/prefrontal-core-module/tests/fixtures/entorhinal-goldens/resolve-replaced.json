@@ -1,0 +1,57 @@
+{
+  "result": {
+    "bindingStatus": null,
+    "canonicalRoot": "/fixture/common-auth",
+    "generation": 11,
+    "gone": false,
+    "incarnation": "0123456789abcdef",
+    "matchedRoot": "/fixture/common-auth",
+    "projectId": "pj-openai-auth",
+    "projectName": "openai-auth",
+    "rootRecords": [
+      {
+        "approval": {
+          "journalSeq": null,
+          "state": "unapproved"
+        },
+        "identity": "replaced",
+        "incarnation": null,
+        "registrationEpoch": null,
+        "remotes": [
+          {
+            "name": "origin",
+            "owned": false,
+            "owner": "cortexkit",
+            "repo": "common-auth"
+          }
+        ],
+        "root": "/fixture/common-auth"
+      },
+      {
+        "approval": {
+          "journalSeq": 7,
+          "state": "approved"
+        },
+        "identity": "bound",
+        "incarnation": {
+          "kind": "token",
+          "value": "0000000000000000000000000000000000000000000000000000000000000005"
+        },
+        "registrationEpoch": "00000000000000000000000000000006",
+        "remotes": [
+          {
+            "name": "origin",
+            "owned": false,
+            "owner": "cortexkit",
+            "repo": "openai-auth"
+          }
+        ],
+        "root": "/fixture/openai-auth"
+      }
+    ],
+    "sourceRoot": null,
+    "via": "root",
+    "workspaceId": null,
+    "workspaceRoot": null
+  }
+}

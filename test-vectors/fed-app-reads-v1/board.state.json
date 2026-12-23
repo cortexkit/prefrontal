@@ -1,0 +1,118 @@
+{
+  "frame": "response",
+  "reply": {
+    "result": {
+      "agentId": "<agent-id>",
+      "blocks": [
+        {
+          "blockId": "ask-ask-clarify",
+          "digest": {
+            "badge": "ask",
+            "title": "Pick a release window.",
+            "urgency": "normal"
+          },
+          "kind": "ask",
+          "lane": "asks",
+          "props": {
+            "ageMs": 60000,
+            "allowFreeText": true,
+            "answerPhotos": true,
+            "askedAt": 1000,
+            "options": [],
+            "question": "Pick a release window.",
+            "requestId": "ask-clarify",
+            "silencePolicy": {},
+            "status": "pending",
+            "thread": [
+              {
+                "atMs": 2100,
+                "text": "Which time zone?",
+                "who": "user"
+              }
+            ]
+          },
+          "rev": 1,
+          "updatedAtMs": 1000
+        },
+        {
+          "blockId": "ask-ask-keep",
+          "digest": {
+            "badge": "ask",
+            "title": "Should this wait for the next release?",
+            "urgency": "normal"
+          },
+          "kind": "ask",
+          "lane": "asks",
+          "props": {
+            "ageMs": 60000,
+            "allowFreeText": true,
+            "answerPhotos": true,
+            "askedAt": 1000,
+            "options": [],
+            "question": "Should this wait for the next release?",
+            "requestId": "ask-keep",
+            "silencePolicy": {},
+            "status": "pending"
+          },
+          "rev": 1,
+          "updatedAtMs": 1000
+        },
+        {
+          "blockId": "ask-ask-release-status",
+          "digest": {
+            "badge": "answered",
+            "line2": "answered: Yes, publish them.",
+            "title": "Publish the release notes?"
+          },
+          "kind": "ask",
+          "lane": "asks",
+          "props": {
+            "ageMs": 60000,
+            "allowFreeText": true,
+            "answer": "Yes, publish them.",
+            "answerPhotos": true,
+            "answeredAtMs": 2000,
+            "askedAt": 1000,
+            "options": [],
+            "question": "Publish the release notes?",
+            "requestId": "ask-release-status",
+            "resolvedAt": 2000,
+            "silencePolicy": {},
+            "status": "answered"
+          },
+          "rev": 2,
+          "updatedAtMs": 1000
+        }
+      ],
+      "health": {
+        "kind": "health",
+        "props": {
+          "rung2Counters": {
+            "turnFinalQuestionsWithoutAsk": 0
+          },
+          "rung3Counters": {
+            "nudges": 0,
+            "staleChipShown": false
+          },
+          "statusTruncations": 0
+        }
+      },
+      "laneBlocks": [],
+      "servedBlocks": 3,
+      "servedSeq": 0,
+      "totalBlocks": 3,
+      "version": "<board-version>",
+      "vocabulary": "board-wire-v1"
+    }
+  },
+  "request": {
+    "method": "board.state",
+    "params": {
+      "agentId": "<agent-id>"
+    }
+  },
+  "route": {
+    "harness": "fed-app:1010101010101010",
+    "principal": "reserved:callosum"
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "reply": {
+    "outcome": "kept_local",
+    "roomId": "rm_damaged_owner"
+  },
+  "request": {
+    "method": "rooms.repair",
+    "params": {
+      "roomId": "rm_damaged_owner"
+    }
+  }
+}

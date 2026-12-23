@@ -1,0 +1,35 @@
+{
+  "first_ordinal": 1,
+  "head": {
+    "session": "17873e2c558cc6ea",
+    "sub_index": 4,
+    "wal_seq": 2
+  },
+  "history_version": 1,
+  "host": "unknown",
+  "incarnation": "inc_f9aeb4f07c6d4290b7bf30c7fab8a3b2",
+  "input": {
+    "attachments": "unknown"
+  },
+  "last_ordinal": 6,
+  "last_run_state": {
+    "run_id": "text-run",
+    "state": "active"
+  },
+  "model": {
+    "model": "claude-opus-5",
+    "provider": "anthropic"
+  },
+  "sender": {
+    "interrupt": true,
+    "modes": [
+      "tool_result",
+      "turn_system_cleared",
+      "steer",
+      "idle_start"
+    ],
+    "owner": true
+  },
+  "service_tier": "standard",
+  "updated_at": 1000000
+}

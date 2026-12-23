@@ -1,0 +1,29 @@
+{
+  "operation": "create",
+  "now_ms": 1800000000000,
+  "request": {
+    "requestID": "ask_options_malformed",
+    "question": "Choose an option",
+    "silencePolicy": {
+      "mode": "block"
+    }
+  },
+  "state_action": {
+    "kind": "record",
+    "params": {
+      "requestID": "ask_options_malformed",
+      "recipientKind": "user",
+      "askerSessionID": "ses_primary",
+      "question": "Choose an option",
+      "options": [
+        {
+          "description": "no label"
+        },
+        42,
+        null,
+        "  "
+      ],
+      "askedAt": 1800000000000
+    }
+  }
+}

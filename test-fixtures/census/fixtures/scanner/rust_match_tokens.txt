@@ -1,0 +1,19 @@
+# Closed Rust/SQL token rules — must match
+directory
+dir
+origin_dir
+origin_path
+root
+caller_directory
+parent_directory
+to_directory
+added_by_directory
+project_root
+canonical_root
+repo_root
+known_project_roots
+route_subscription_project
+route_event_project
+routeIdentityKey
+file_path
+workspace_root

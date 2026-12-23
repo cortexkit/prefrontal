@@ -1,0 +1,427 @@
+use super::*;
+use std::{future::Future, path::Path, pin::Pin};
+
+use prefrontal_base::{
+    agent_hire::head_choices,
+    catalog_follower::shared_daemon_catalog_consumer,
+    fetch_plan::{
+        admission,
+        preflight::{ManifestCache, PreflightError, PreflightPort, Preflighter},
+    },
+    inbox::runner_head::{verdict, Verdict},
+    llm_runner_consumer::session_retention,
+    outbound_scope::{core_scope_selector, open_core_route_scoped_raw},
+    scope_owner::{
+        quick_sessions::quick_session_scope, scope_set_changed, wait_next_sync_pass,
+        wait_scope_held, SCOPE_SYNC_WAIT,
+    },
+    task_lifecycle::launch_admission::require_folder_approval,
+};
+use prefrontal_core_module::manager_runtime::ManagerRuntime;
+use rand_core::{OsRng, RngCore};
+use subc_client_rs::{CallError, CallOptions};
+use subc_protocol::{BindIdentity, RouteTarget};
+
+pub(in crate::app_operation) struct QuickRuntime<'a>(
+    pub(in crate::app_operation) &'a ManagerRuntime,
+);
+
+struct CatalogPort<'a> {
+    runtime: &'a QuickRuntime<'a>,
+    row: &'a StoredSession,
+}
+
+type CatalogReply<'a> = Pin<Box<dyn Future<Output = Result<Value, PreflightError>> + Send + 'a>>;
+
+impl CatalogPort<'_> {
+    async fn request(
+        &self,
+        module: &str,
+        stage: &'static str,
+        request: Value,
+    ) -> Result<Value, PreflightError> {
+        self.runtime
+            .call(
+                self.row,
+                module,
+                json!({"name":stage,"arguments":request}),
+                true,
+                true,
+            )
+            .await
+            .map(|body| body.get("result").cloned().unwrap_or(body))
+            .map_err(|error| PreflightError::Transport {
+                module: module.to_owned(),
+                stage,
+                code: "session_catalog_unavailable".into(),
+                message: error.to_string(),
+            })
+    }
+}
+
+impl PreflightPort for CatalogPort<'_> {
+    fn catalog<'a>(&'a self, module: &'a str, _: &'a Path, request: Value) -> CatalogReply<'a> {
+        Box::pin(self.request(module, "tool.catalog", request))
+    }
+
+    fn describe<'a>(&'a self, module: &'a str, _: &'a Path) -> CatalogReply<'a> {
+        Box::pin(self.request(module, "role.describe", json!({})))
+    }
+}
+
+fn host(request: &Host) -> Result<(&str, &str), ErrorBody> {
+    match (request.runner.as_str(), request.harness.as_str()) {
+        value @ (("broca", "broca") | ("thalamus-harness", "opencode2" | "claude-code" | "pi")) => {
+            Ok(value)
+        }
+        _ => Err(refusal("host_unavailable")),
+    }
+}
+
+fn fresh_id() -> Result<String, ErrorBody> {
+    let mut bytes = [0; 16];
+    OsRng
+        .try_fill_bytes(&mut bytes)
+        .map_err(|_| refusal("session_store_unavailable"))?;
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+fn wire_error(error: impl std::fmt::Display) -> CallError {
+    CallError::NotSent(error.to_string().into())
+}
+
+impl QuickRuntime<'_> {
+    pub(in crate::app_operation) async fn call(
+        &self,
+        row: &StoredSession,
+        module: &str,
+        body: Value,
+        scope: bool,
+        tools: bool,
+    ) -> Result<Value, CallError> {
+        let consumer =
+            shared_daemon_catalog_consumer(self.0.connection_file(), &self.0.catalog_consumer())
+                .await
+                .map_err(|error| wire_error(error.message))?;
+        let options = CallOptions {
+            timeout: Duration::from_secs(if tools { 8 } else { 20 }),
+            role_versions: tools.then(|| {
+                [(
+                    cortexkit_role_tool_provider::ROLE.to_owned(),
+                    cortexkit_role_tool_provider::VERSION.to_owned(),
+                )]
+                .into()
+            }),
+            ..Default::default()
+        };
+        let target = if tools {
+            RouteTarget::ToolProvider {
+                module_id: module.into(),
+            }
+        } else {
+            RouteTarget::ManagementSurface {
+                module_id: module.into(),
+            }
+        };
+        let identity = BindIdentity::new(&row.harness, &row.session);
+        let handle = if scope {
+            let record = quick_session_scope(row);
+            wait_scope_held(&record.scope_ref, record.scope_epoch, SCOPE_SYNC_WAIT)
+                .await
+                .map_err(wire_error)?;
+            let selector = core_scope_selector(
+                &record.scope_ref,
+                record.scope_epoch,
+                &record.attributes,
+                module,
+            )
+            .map_err(|error| wire_error(error.error_body().message))?;
+            open_core_route_scoped_raw(
+                &consumer,
+                target,
+                module,
+                identity,
+                selector,
+                &record.attributes,
+                options.clone(),
+            )
+            .await?
+        } else {
+            prefrontal_base::route_open::open_route(&consumer, target, identity, options.clone())
+                .await?
+        };
+        let result = consumer
+            .request(&handle, body.to_string().into_bytes(), options)
+            .await;
+        let _ = consumer
+            .close_handle(&handle, subc_client_rs::CloseRouteOptions::default())
+            .await;
+        serde_json::from_slice(&result?)
+            .map_err(|error| CallError::OutcomeUnknown(error.to_string().into()))
+    }
+}
+
+#[subc_client_rs::async_trait]
+impl SessionPort for QuickRuntime<'_> {
+    fn computer(&self) -> Result<Value, ErrorBody> {
+        let id = self.0.ensure_local_machine_binding().map_err(|error| {
+            tracing::warn!(code = %error.code, "could not read quick session owning computer");
+            refusal("session_store_unavailable")
+        })?;
+        let name = std::env::var("COMPUTERNAME")
+            .or_else(|_| std::env::var("HOSTNAME"))
+            .ok()
+            .filter(|name| !name.trim().is_empty())
+            .unwrap_or_else(|| id.clone());
+        Ok(json!({"id":id,"name":name}))
+    }
+
+    async fn resolve_open(&self, key: &str, request: &Open) -> Result<StoredSession, ErrorBody> {
+        let projects = self.0.shared_projects_consumer();
+        let project = projects
+            .enumerate()
+            .await
+            .map_err(|_| refusal("session_store_unavailable"))?
+            .projects
+            .into_iter()
+            .find(|project| !project.implicit && project.project_id == request.project_id)
+            .ok_or_else(|| refusal("project_not_found"))?;
+        if project.roots.is_empty() {
+            return Err(refusal("session_needs_folder"));
+        }
+        let folder = request.folder.as_ref().unwrap_or(&project.roots[0]);
+        if !std::path::Path::new(folder).is_absolute()
+            || subc_protocol::scope::validate_project_id(&project.project_id).is_err()
+        {
+            return Err(refusal("folder_not_approved"));
+        }
+        let folder = std::fs::canonicalize(folder).map_err(|_| refusal("folder_not_approved"))?;
+        let folder = prefrontal_process::strip_windows_verbatim_prefix(&folder).into_owned();
+        let folder = folder
+            .into_os_string()
+            .into_string()
+            .map_err(|_| refusal("folder_not_approved"))?;
+        require_folder_approval(&projects, &folder, Some(&project.project_id), true)
+            .await
+            .map_err(|_| refusal("folder_not_approved"))?;
+        let (runner, harness) = host(&request.host)?;
+        if !request.model.is_valid() {
+            return Err(refusal("model_unavailable"));
+        }
+        match head_choices::offered_for_host(
+            self.0.connection_file(),
+            &self.0.catalog_consumer(),
+            runner,
+            harness,
+            &request.model,
+        )
+        .await
+        {
+            Ok(Some(true)) => {}
+            Ok(Some(false)) => return Err(refusal("model_unavailable")),
+            _ => return Err(refusal("host_unavailable")),
+        }
+        let now = prefrontal_base::clock::now_ms();
+        Ok(StoredSession {
+            id: format!("qs_{}", fresh_id()?),
+            project_id: project.project_id,
+            folder,
+            persona: request.persona.clone(),
+            persona_version: String::new(),
+            persona_incarnation: String::new(),
+            persona_revision_json: String::new(),
+            persona_templates_json: String::new(),
+            title: request.title.clone(),
+            model_provider: request.model.provider.clone(),
+            model_id: request.model.model.clone(),
+            model_variant: request.model.variant.clone(),
+            model_service_tier: request.model.service_tier.as_ref().map(|tier| {
+                serde_json::to_value(tier)
+                    .expect("quick session service tier serializes")
+                    .as_str()
+                    .expect("service tier serializes as a string")
+                    .to_owned()
+            }),
+            runner: runner.into(),
+            harness: harness.into(),
+            session: format!("quick-session-{}", fresh_id()?),
+            scope: fresh_id()?,
+            created_at_ms: now,
+            open_request_key: key.into(),
+            context_provider: None,
+        })
+    }
+
+    async fn prepare(&self, row: &StoredSession) -> Result<Value, ErrorBody> {
+        let modules = self
+            .0
+            .daemon_catalog_modules()
+            .await
+            .map_err(|_| refusal("host_unavailable"))?;
+        let describe = self
+            .call(
+                row,
+                &row.runner,
+                json!({"method":"role.describe","params":{}}),
+                false,
+                false,
+            )
+            .await
+            .map_err(|_| refusal("host_unavailable"))?;
+        let describe = describe.get("result").unwrap_or(&describe);
+        if !admission::describe_advertises_plans(describe) || !session_retention::declared(describe)
+        {
+            return Err(refusal("host_unavailable"));
+        }
+        // Catalogs may depend on the chat's scope, so never reuse another
+        // session's preflight results for these scoped requests.
+        let preflighter = Preflighter::new(
+            Arc::new(ManifestCache::new()),
+            CatalogPort { runtime: self, row },
+            self.computer()?["id"].as_str().unwrap_or_default(),
+        );
+        plan::compose(&preflighter, row, &modules, describe).await
+    }
+
+    async fn send(&self, row: &StoredSession, params: Value) -> Result<Value, FirstSendError> {
+        personas::check_archive(row, self.0.persona.catalog_consumer())
+            .map_err(FirstSendError::Refused)?;
+        let result = self
+            .call(
+                row,
+                &row.runner,
+                json!({"method":"session.send","params":params}),
+                true,
+                false,
+            )
+            .await;
+        match result {
+            Ok(answer) if answer.get("result").is_some() => {
+                match verdict(&Ok(answer["result"].clone())) {
+                    Verdict::Landed => Ok(answer),
+                    Verdict::Refused(_) => {
+                        Err(FirstSendError::Refused(refusal("host_unavailable")))
+                    }
+                    Verdict::Unknown(_) => Err(FirstSendError::Uncertain),
+                }
+            }
+            Err(CallError::Module(error)) => {
+                if error.code == session_retention::BACKUP_UNSUPPORTED {
+                    return Err(FirstSendError::BackupUnsupported);
+                }
+                let code = match error.code.as_str() {
+                    "model_unavailable" | "model_not_supported" | "model_not_offered" => {
+                        "model_unavailable"
+                    }
+                    "session_persona_archive_missing" => "session_persona_archive_missing",
+                    _ => "host_unavailable",
+                };
+                tracing::debug!(code = %error.code, "runner refused opening a quick session");
+                Err(FirstSendError::Refused(refusal(code)))
+            }
+            _ => Err(FirstSendError::Uncertain),
+        }
+    }
+
+    async fn release_runner(&self, row: &StoredSession) -> Result<(), ErrorBody> {
+        let answer = self
+            .call(
+                row,
+                &row.runner,
+                json!({"method":"session.release","params":{}}),
+                true,
+                false,
+            )
+            .await
+            .map_err(|_| refusal("host_unavailable"))?;
+        match answer["result"]["state"].as_str() {
+            Some("deleted" | "absent") => Ok(()),
+            _ => Err(refusal("host_unavailable")),
+        }
+    }
+
+    async fn erase_context(&self, row: &StoredSession) -> Result<(), ErrorBody> {
+        let provider = row
+            .context_provider
+            .as_deref()
+            .ok_or_else(|| refusal("session_store_unavailable"))?;
+        read_erase(
+            self.call(row, provider, erase_request(row), false, false)
+                .await,
+        )
+    }
+
+    async fn release_scope(&self) -> Result<(), ErrorBody> {
+        scope_set_changed();
+        wait_next_sync_pass(SCOPE_SYNC_WAIT)
+            .await
+            .map_err(|_| refusal("session_store_unavailable"))
+    }
+}
+
+pub(super) fn erase_request(row: &StoredSession) -> Value {
+    json!({"method":"chat.erase","params":{"harness":row.harness,"session":row.session}})
+}
+
+/// Ask Magic Context to erase its records of a worker chat, on a management
+/// route bound to that chat as [`QuickRuntime::call`] binds a quick session.
+pub(in crate::app_operation) async fn erase_worker_chat(
+    manager: &ManagerRuntime,
+    module: &str,
+    harness: &str,
+    session: &str,
+) -> Result<(), ErrorBody> {
+    let call = async {
+        let consumer =
+            shared_daemon_catalog_consumer(manager.connection_file(), &manager.catalog_consumer())
+                .await
+                .map_err(|error| wire_error(error.message))?;
+        let options = CallOptions {
+            timeout: Duration::from_secs(20),
+            ..Default::default()
+        };
+        let handle = prefrontal_base::route_open::open_route(
+            &consumer,
+            RouteTarget::ManagementSurface {
+                module_id: module.into(),
+            },
+            BindIdentity::new(harness, session),
+            options.clone(),
+        )
+        .await?;
+        let body = json!({"method":"chat.erase","params":{"harness":harness,"session":session}});
+        let result = consumer
+            .request(&handle, body.to_string().into_bytes(), options)
+            .await;
+        let _ = consumer
+            .close_handle(&handle, subc_client_rs::CloseRouteOptions::default())
+            .await;
+        serde_json::from_slice(&result?)
+            .map_err(|error| CallError::OutcomeUnknown(error.to_string().into()))
+    };
+    read_erase(call.await)
+}
+
+pub(in crate::app_operation) fn read_erase(
+    answer: Result<Value, CallError>,
+) -> Result<(), ErrorBody> {
+    let refusal_code = |code| match code {
+        Some("not_a_session") => refusal("not_a_session"),
+        Some("chat_live") => refusal("chat_live"),
+        _ => refusal("session_store_unavailable"),
+    };
+    let answer = match answer {
+        Err(CallError::Module(error)) => return Err(refusal_code(Some(&error.code))),
+        Err(_) => return Err(refusal_code(None)),
+        Ok(body) => body,
+    };
+    if let Some(error) = answer.get("error") {
+        return Err(refusal_code(error["code"].as_str()));
+    }
+    let reply = &answer["result"];
+    if reply["erased"] == true || (reply["erased"] == false && reply["reason"] == "absent") {
+        Ok(())
+    } else {
+        Err(refusal("session_store_unavailable"))
+    }
+}

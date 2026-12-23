@@ -1,0 +1,20 @@
+{
+  "format": 1,
+  "id": "remind-at",
+  "version": 6,
+  "title": "Reminder at a set time",
+  "purpose": "Wake the creating agent once at a requested time, including one catch-up after downtime.",
+  "explanation": "Wakes the agent that created the reminder once, at the time it asked for, with the reminder's note. If Automations was stopped at that time, it wakes the agent once when Automations is back. It also marks that agent's board wait on this reminder as met, then ends. It reads nothing and changes nothing on any board or repository.",
+  "changes": "Adds a title, this description of what the template does, an icon, and wording the apps use to name each copy and its settings. How it runs doesn't change: the script, trigger and permissions are the same.",
+  "display": {
+    "icon": "bell",
+    "name": ["Remind {agent} at {at}: {note}", "Remind {agent} at {at}"]
+  },
+  "trigger": { "schedule": { "at": "$params.at", "missed": "once" } },
+  "sinks": [{ "agent": "$self", "digest_max": "wake" }, { "kind": "wait" }],
+  "params": {
+    "note": { "type": "string", "max_bytes": 4096, "title": "Note" },
+    "at": { "type": "timestamp", "max_ahead": "365d", "title": "When" }
+  },
+  "template": { "max_per_agent": 100, "max_lifetime": "365d", "fire_is_due": true }
+}

@@ -1,0 +1,159 @@
+{
+  "task": {
+    "background_task_id": "bg_00000000000003e8",
+    "session_id": "bg_00000000000003e8",
+    "agent": "mason",
+    "substrate": "broca",
+    "owner_provider_id": "substrate:broca",
+    "task_state": "running",
+    "time_created": 1700000000000,
+    "started_at": 1700000002942,
+    "time_updated": 1700007874936
+  },
+  "model": {
+    "modelID": "gpt-6-luna",
+    "providerID": "openai",
+    "variant": "xhigh"
+  },
+  "state": {
+    "mason_run_anchors": {
+      "run-sid-Example0000000000003e8": 1700000000000
+    },
+    "mason_send_anchors": {
+      "run-sid-Example0000000000003e8": 1700000000000
+    },
+    "active_run_id": null,
+    "latest_run_id": "run-sid-Example0000000000003e8",
+    "control_terminal_run_id": "run-sid-Example0000000000003e8",
+    "last_control_event_at": 1700000018198,
+    "queued_send_ids": [],
+    "queued_submission_ids": [],
+    "last_send": {
+      "send_id": "initial-prompt-bg_00000000000003e8",
+      "request": {
+        "structured_output": {
+          "mode": "submit_tool",
+          "name": "mason_result"
+        }
+      }
+    },
+    "run_sends": {
+      "run-sid-Example0000000000003e8": {
+        "send_id": "initial-prompt-bg_00000000000003e8",
+        "request": {
+          "structured_output": {
+            "mode": "submit_tool",
+            "name": "mason_result"
+          }
+        }
+      }
+    },
+    "session_send_frame": {
+      "repeated": {
+        "model": {
+          "modelID": "gpt-6-luna",
+          "providerID": "openai",
+          "variant": "xhigh"
+        },
+        "stop_when": [
+          {
+            "type": "loop_finished"
+          }
+        ],
+        "work_class": "mason"
+      }
+    },
+    "plan": {
+      "identity": "ccbce3d1dbf906ba51c422bb0f38324257ad0be17b0cf1cec38c7b1c30da0f2c",
+      "composition_digest": "00ffdeea01014848c2bae0a55db869a6bd9f64d70889e0de9e46de7e1fbd398b",
+      "send_id": "initial-prompt-bg_00000000000003e8",
+      "baseline": {
+        "accepted_generation": 0,
+        "applied_generation": 0,
+        "cache": {
+          "ttl_ms": 1800000,
+          "ttl_options_ms": [
+            1800000
+          ],
+          "warm": "supported"
+        },
+        "composition_digest": "00ffdeea01014848c2bae0a55db869a6bd9f64d70889e0de9e46de7e1fbd398b",
+        "items": [
+          {
+            "item_digest": "986a768bec86b78387d6fc2afe2d6be87d4a89d5758bd4e7dc4ae290bdcad298",
+            "provider": "aft"
+          },
+          {
+            "item_digest": "sha256:d712d3400105416db2db94d83714109c29799bb78f662b6702ee7e62bdb8974d",
+            "provider": "plexus"
+          },
+          {
+            "item_digest": "1659a9b5150212b59567a87ce7459aa12648e5e13d28b3caebdd4c83315da8ee",
+            "provider": "prefrontal-core"
+          }
+        ],
+        "tool_names": [
+          "status",
+          "bash",
+          "read",
+          "write",
+          "edit",
+          "apply_patch",
+          "grep",
+          "glob",
+          "search",
+          "outline",
+          "zoom",
+          "inspect",
+          "callgraph",
+          "conflicts",
+          "ast_search",
+          "ast_replace",
+          "delete",
+          "move",
+          "import",
+          "safety",
+          "bash_status",
+          "bash_watch",
+          "bash_kill",
+          "bash_write",
+          "browser_use",
+          "computer_use",
+          "ask",
+          "knowhow",
+          "sidekick",
+          "web_search",
+          "code_search"
+        ]
+      }
+    }
+  },
+  "initial_effect_tombstone": {
+    "effect_id": "initial-prompt-bg_00000000000003e8",
+    "task_id": "bg_00000000000003e8",
+    "effect_type": "prompt_session",
+    "status": "completed",
+    "terminal_reason": null,
+    "settled_at": 1700000003759,
+    "harness_callback_checkpoint": null
+  },
+  "run_status": {
+    "state": "completed",
+    "final_step_finish_reason": "stop",
+    "undelivered_steers": [],
+    "structured_output": {
+      "mode": "submit_tool",
+      "enforcement": "enforced",
+      "validation": "passed",
+      "skipped_siblings": [],
+      "value": {
+        "status": "completed",
+        "changed_files": [],
+        "commit_sha": "0000000000000000000000000000000000000002",
+        "mutation_evidence": [],
+        "confidence": null,
+        "least_confident": []
+      }
+    }
+  }
+}

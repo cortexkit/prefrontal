@@ -1,0 +1,13 @@
+{
+  "notice": {
+    "kind": "resync",
+    "servedSeq": 3
+  },
+  "request": {
+    "method": "rooms.posts_watch",
+    "params": {
+      "roomId": "rm_remote_seat_watch",
+      "sinceSeq": 3
+    }
+  }
+}

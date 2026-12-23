@@ -1,0 +1,19 @@
+{
+  "operator": true,
+  "reply": {
+    "code": "runner_head_scope_mismatch",
+    "message": "This head moved to another session since core recorded its runner, so the change wasn't sent. Try again."
+  },
+  "request": {
+    "method": "runner_head.set_model",
+    "params": {
+      "agent_id": "agent_00000011",
+      "model": {
+        "model": "claude-opus-5-5",
+        "provider": "anthropic",
+        "service_tier": "fast",
+        "variant": "medium"
+      }
+    }
+  }
+}

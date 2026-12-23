@@ -1,0 +1,28 @@
+{
+  "ask_get_excerpt": {
+    "attachments": [
+      {
+        "byteCount": 32,
+        "index": 0,
+        "mime": "text/html",
+        "title": "report.html"
+      }
+    ],
+    "requestID": "<ask:refused-index-out-of-range>"
+  },
+  "reply": {
+    "code": "artifact_not_on_ask",
+    "detail": {
+      "ask": "<ask:refused-index-out-of-range>"
+    },
+    "message": "page.bundle: the ask carries attachments [\"0\"], not 7"
+  },
+  "request": {
+    "method": "page.bundle",
+    "params": {
+      "artifact": "7",
+      "ask": "<ask:refused-index-out-of-range>"
+    }
+  },
+  "tag": "page-bundle-vectors-v1.1"
+}

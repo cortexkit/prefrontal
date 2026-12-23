@@ -1,0 +1,8 @@
+{
+  "family": "broca-read-role-v1",
+  "input": "Synthetic read-role sessions with a scripted provider and fixture-only stores",
+  "before": "Read replies without normalized roles",
+  "after": "Read replies with normalized roles",
+  "control": "Run-result and subscribe replies retain their existing wire shape",
+  "pins": "SHA256SUMS"
+}

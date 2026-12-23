@@ -1,0 +1,63 @@
+{
+  "providers": [
+    {
+      "provider": "aft",
+      "tools": [
+        {
+          "name": "bash",
+          "capabilities": [
+            "shell.exec/v1"
+          ]
+        },
+        {
+          "name": "edit",
+          "capabilities": [
+            "code.edit/v1"
+          ]
+        },
+        {
+          "name": "read",
+          "capabilities": [
+            "code.read/v1"
+          ]
+        },
+        {
+          "name": "write",
+          "capabilities": [
+            "code.edit/v1"
+          ]
+        }
+      ]
+    },
+    {
+      "provider": "prefrontal-core",
+      "tools": [
+        {
+          "name": "ask",
+          "capabilities": [
+            "prefrontal-core:parent.ask/v1"
+          ]
+        },
+        {
+          "name": "knowhow",
+          "capabilities": [
+            "prefrontal-core:knowhow.read/v1"
+          ]
+        },
+        {
+          "name": "notify",
+          "capabilities": [
+            "prefrontal-core:notify/v1"
+          ]
+        },
+        {
+          "name": "sidekick",
+          "capabilities": [
+            "prefrontal-core:sidekick.research/v1"
+          ]
+        }
+      ]
+    }
+  ],
+  "step_transform_items": []
+}

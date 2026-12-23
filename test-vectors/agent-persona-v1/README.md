@@ -1,0 +1,51 @@
+# Alfonso details persona picker
+
+These samples come from the core management handler using a local desktop
+operator route. `SHA256SUMS` pins every JSON capture in this directory.
+
+- `details-catalog.json` uses the active revision's recorded package and version,
+  not a pending selection. `details-default.json` shows a head that has not yet
+  composed a plan and reports the installed default pin. Both use the installed
+  package's display title; the active revision falls back to the package id if
+  the package is not installed. `details-legacy.json` describes an active
+  revision that still uses built-in material. The `agent.details` persona is
+  optional: workers have no persona, and a head without an active revision
+  omits it if the package is not installed.
+- `choices-default.json` and `choices-catalog.json` show `agent.persona_choices`
+  with only the default installed and with other catalog packages installed.
+  Served root personas for Alfonsos are selectable. Dependency and
+  quick-session personas are omitted. Only `@cortexkit/persona-swe-head` has
+  `default: true`, which an app
+  can use to preselect a persona for a new hire before sending its id.
+  `choices-without-agent.json` omits `current`; `choices-local.json` and
+  `choices-unready.json` show non-selectable current personas.
+- `choices-catalog-titles.json` shows a titled package, a package that falls
+  back to its name, and a titled package outside the `@cortexkit` namespace.
+  Every choice includes a string `title`.
+- `set-now.json` and `set-next-refresh.json` show the two accepted `apply` values
+  on `agent.set_persona`. `set-default.json` omits `apply` and uses
+  `next_refresh`, and passes `null` to select the catalog default. This leaves
+  delivery to the next plan rebuild. `now` requests an
+  immediate flush on an adopted head. The fixture has no
+  runner session attached to the agent, so no reply reports a plan sent.
+- `set-catalog.json` selects an installed root persona; `set-from-catalog.json`
+  selects the fallback without advancing the applied catalog revision.
+- `refused-apply.json` records an unknown `apply` value. `refused-catalog.json`
+  refuses a non-root catalog persona. `refused-hire-in-progress.json` refuses
+  a switch while the hire is still waiting for its initial persona plan. `refused-default-not-installed.json`
+  shows a reset refused because the default isn't installed.
+
+The published `agent-details-v1`, `agent-details-v2`, and
+`agent-details-runner-harness-v1` samples remain unchanged. Their tests compare
+the corresponding live replies with the additive persona field removed.
+
+Regenerate from the repository root:
+
+```sh
+UPDATE_AGENT_PERSONA_VECTORS=1 cargo nextest run --locked -p prefrontal-core-module \
+  --bin ck-prefrontal -E 'test(=agent_details_vectors::agent_persona_vectors_match_real_handler)'
+```
+
+For remote captures, also set `AGENT_PERSONA_VECTORS_OUTPUT` to an untracked
+output directory and copy its `agent-persona-v1` captures and checksum file back.
+Run the same filtered test without the update environment to verify the pins.

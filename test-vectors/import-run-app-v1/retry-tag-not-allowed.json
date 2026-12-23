@@ -1,0 +1,19 @@
+{
+  "consumers": [
+    "desktop"
+  ],
+  "replies": [
+    {
+      "code": "tag_not_allowed",
+      "message": "A new tag can only be given when the chat stopped because its name or tag was not accepted."
+    }
+  ],
+  "request": {
+    "method": "import.retry",
+    "params": {
+      "importId": "import-04040404040404040404040404040404",
+      "rowId": "row-02020202020202020202020202020202",
+      "tag": "OTHER"
+    }
+  }
+}

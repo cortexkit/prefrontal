@@ -1,0 +1,28 @@
+{
+  "format": 1,
+  "id": "github-ci-watch",
+  "version": 3,
+  "title": "GitHub CI failures",
+  "purpose": "Watch GitHub CI failures for the creating agent, updating one digest item per run attempt.",
+  "explanation": "Reads GitHub CI events from Service Connections for the repositories and branches the creating agent chose: failed jobs and finished runs. Each failed job is reported to that agent at once, gathered into one digest item per run attempt with the agent's note and links to the jobs and the run. A failure on the main branch wakes the agent; failures on other branches wait for its next wake. When a reported run later turns green, the item says so without waking it. It keeps a short record of reported jobs so none is reported twice. It writes nothing to GitHub or to any board, and runs until it expires or the agent ends it.",
+  "changes": "Adds a title, this description of what the template does, an icon, and wording the apps use to name each copy and its settings. How it runs doesn't change: the script, triggers and permissions are the same.",
+  "display": {
+    "icon": "circle-check",
+    "name": ["CI failures in {repo} on {branch}", "CI failures in {repo}"]
+  },
+  "trigger": {
+    "events": [
+      { "module": "plexus", "name": "github_ci_job_failed", "version": 2, "match": { "repo": "$params.repo", "branch": "$params.branch" } },
+      { "module": "plexus", "name": "github_ci_run_completed", "version": 2, "match": { "repo": "$params.repo", "branch": "$params.branch" } }
+    ]
+  },
+  "sinks": [{ "agent": "$self", "digest_max": "wake" }],
+  "ops": [{ "module": "plexus", "op": "events_get" }],
+  "params": {
+    "note": { "type": "string", "max_bytes": 1024, "title": "Note" },
+    "repo": { "type": "string", "max_bytes": 200, "title": "Repositories" },
+    "branch": { "type": "string", "max_bytes": 256, "title": "Branches" },
+    "main_branch": { "type": "string", "max_bytes": 256, "title": "Main branch" }
+  },
+  "template": { "max_per_agent": 100, "max_lifetime": "365d" }
+}

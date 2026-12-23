@@ -1,0 +1,23 @@
+{
+  "consumers": [
+    "desktop",
+    "phone"
+  ],
+  "replies": [
+    {
+      "code": "agent_unknown",
+      "message": "Prefrontal knows no Fonso with that id."
+    }
+  ],
+  "request": {
+    "method": "agent.switch_harness",
+    "params": {
+      "agentId": "missing-head",
+      "harness": "claude-code",
+      "model": {
+        "model": "claude",
+        "provider": "anthropic"
+      }
+    }
+  }
+}

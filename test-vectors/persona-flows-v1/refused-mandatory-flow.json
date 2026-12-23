@@ -1,0 +1,20 @@
+{
+  "frame": "error",
+  "reply": {
+    "code": "flow_mandatory",
+    "message": "This flow is mandatory for this Fonso's persona, so it can't be turned off. Nothing was changed."
+  },
+  "request": {
+    "method": "persona.flows.override",
+    "params": {
+      "agent": "agent_sample_sage",
+      "disabled": true,
+      "package": "sample-cleanup"
+    }
+  },
+  "route": {
+    "operator_app": "alfonso-desktop",
+    "principal": "direct",
+    "surface": "management"
+  }
+}

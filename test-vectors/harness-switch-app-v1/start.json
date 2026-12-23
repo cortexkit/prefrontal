@@ -1,0 +1,22 @@
+{
+  "consumers": [
+    "desktop",
+    "phone"
+  ],
+  "replies": [
+    {
+      "switchId": "00000000000000000000000000000001"
+    }
+  ],
+  "request": {
+    "method": "agent.switch_harness",
+    "params": {
+      "agentId": "switch-app-head",
+      "harness": "claude-code",
+      "model": {
+        "model": "claude",
+        "provider": "anthropic"
+      }
+    }
+  }
+}

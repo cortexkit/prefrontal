@@ -1,0 +1,1 @@
+{"tag":"board_correction_nudge","write":{"body":{"items":[{"at":1700000000123,"excerpt":"Exact model text: é 🦀 界.","kind":"notice","refs":{"family":"board_correction_nudge","title":"Board reminder"}}]},"kind":"wake","runner":{"kind":"reserved","module_id":"thalamus-pi"},"send_id":"inbox-send_0000000000000001","session":"native_session"}}

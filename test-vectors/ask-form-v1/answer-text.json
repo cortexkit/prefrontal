@@ -1,0 +1,6 @@
+{
+  "answered": "- Choose the endpoint route [route]: Split the route\n    between two owners (answered)\n- Name the release [codename]: Harbor\n    second line (answered)\n- Pick the platforms to ship [platforms]: (none) (answered)\n- Set the retry window [retry_window]: 15 minutes (recommended default)",
+  "silence": "- Choose the endpoint route [route]: Use the project route (recommended default)\n- Set the retry window [retry_window]: 15 minutes (recommended default)",
+  "two_round": "- Name the release [codename]: Lighthouse (answered)\n- Choose the endpoint route [route]: Use the admin route (answered)\n- Pick the launch day [launch_day]: Launch on Friday (answered)\n- Set the beta seat count [beta_seats]: 100 (recommended default)",
+  "unknown_kind": "- Pick the card colour [shade]: {\"hex\":\"#336699\"} (recommended default)\n- Add a note [note]: Keep it calm (answered)"
+}

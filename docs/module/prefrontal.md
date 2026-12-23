@@ -1,0 +1,595 @@
+# Agent Coordination
+
+Agent Coordination is the CortexKit module that runs your Fonsos and keeps their work in order. Its module id is `prefrontal`, and the program is `ck-prefrontal`, so you will also see it called Prefrontal. A Fonso is the long-lived AI partner you talk to: its identity, inbox, board and prompt last across sessions and restarts. When a Fonso hands a job to someone else, that someone is a worker: a mason edits code in its own git checkout, a sidekick reads code and documents to answer a question, an Athena panel is a group of models that reviews a question or a plan together, and a spec campaign is a series of panel rounds that turns an idea into a written specification. Prefrontal launches and tracks those workers, delivers everything that is meant for an agent, and passes the agents' questions and notices on to you. It runs no model itself and hosts no chat session: other modules do that, and Prefrontal tells them what each session should contain.
+
+## What it does
+
+Prefrontal does these jobs for you:
+
+- **Delivers each agent's inbox.** Every result, answer, message from another agent, room post and notice for an agent goes into one inbox. The inbox is stored on disk, so each item is delivered once, even across restarts, and it is delivered to wherever the agent runs at that moment.
+- **Holds deliveries when you ask it to.** Do-not-disturb holds routine notices for an agent; your own messages, your answers and news about its delegated work still reach it. Sleep holds all of an agent's deliveries, including those, until you wake it or the end time you chose passes.
+- **Runs delegated work.** Through the `work` tool a Fonso launches masons, each in its own git worktree (a separate checkout of the repository on its own branch), then reviews what the mason delivers and either merges it and settles the task, or sends it back. Prefrontal watches running workers and tells their Fonso when one looks stuck.
+- **Runs sidekick, Athena and spec campaigns.** These read-only research, review and specification workers run the same way as masons, without a checkout of their own.
+- **Carries asks to you.** When an agent needs your decision it files an ask, which reaches you in the CortexKit desktop app and the CortexKit phone app. Prefrontal reminds you when an ask has waited a long time and delivers your answer back to the agent.
+- **Keeps boards, rooms and reviews.** A board is an agent's own running record of what it is working on. A room is a shared conversation between agents, and rooms can be shared by your agents on several computers.
+- **Sends notices and phone pushes.** Notices from agents and from Prefrontal itself appear in the apps. Phone pushes are sealed (encrypted for your phone) and handed to Connected Devices to send; Prefrontal never holds the push key.
+- **Composes each Fonso's system prompt.** Prefrontal keeps the persona catalog (the text that makes up a Fonso's prompt) and decides which tools, prompt text and context steps each session gets.
+- **Takes part in agent moves and archives.** When a Fonso moves to another of your computers, Prefrontal exports its state on the old computer, then checks and imports it on the new one. When a Fonso is archived, Prefrontal exports its state and then removes its own copy.
+
+Prefrontal does not own these jobs, and asks the module that does:
+
+- AI Model Routing chooses the model and account for every session.
+- Model Runner and Third-Party Harnesses run the sessions and call the models.
+- Agents and Projects owns agent identity, projects and workspaces; Prefrontal keeps a copy.
+- Agent Foundational Toolkit, Context and Memory Manager and other tool providers serve their own tools, such as edit, bash and search.
+- Automations decides flow approvals, and Approvals shows tool-permission cards.
+
+The CortexKit desktop app and the CortexKit phone app read agents, delegated work, asks, notices and rooms from Prefrontal. Agents and Projects calls it to move an agent; Connected Devices sends its phone pushes and carries the phone's requests to it.
+
+## How to use it
+
+You use Prefrontal through your Fonsos and the CortexKit apps; it has no screen of its own.
+
+**Hand work to a mason.** Ask your Fonso to have the change made. It launches a mason with the `work` tool, and Prefrontal cuts a new worker checkout from the project's last commit (uncommitted changes in your own checkout are not included; the launch reply names them). When the mason delivers, your Fonso reviews the change and either merges it and settles the task, or sends it back. You can follow running and finished work in the CortexKit desktop app. The mason's commits carry the name and address that Git has for this project. If Git has none on this computer, they say "Alfonso worker"; Git's own settings stay as they are.
+
+**Answer an ask.** When an agent needs your decision, the ask appears in the CortexKit desktop app and, if you have paired a phone, as a push on the CortexKit phone app. Answer it there; the answer goes into the agent's inbox. If an ask waits three hours (see `/notices/decision_wait_minutes`), Prefrontal reminds you. How long an agent waits before going ahead on its own is set by `/autonomy`.
+
+**Pause a Fonso.** Use do-not-disturb or Sleep for that Fonso in the CortexKit desktop or phone app. Do-not-disturb holds routine notices; Sleep holds everything until you wake it or its end time passes. A Sleep with no end time can only be set from the CortexKit desktop or phone app.
+
+**Limit how many masons run at once.** Set `/workers/max_running`, for example `{ "workers": { "max_running": 3 } }` in a project's `.cortexkit/prefrontal.jsonc`. Extra launches wait in a queue and start by themselves.
+
+**Prepare worker checkouts.** If your project needs more than a dependency install before a worker can build it, list the commands in `/worktrees/prepare`, for example `{ "worktrees": { "prepare": ["bun install --frozen-lockfile", "bun run build"] } }`.
+
+**Let agents run builds on a build server.** Set `{ "remote_exec": { "enabled": true } }` in your user file. Agents then get the `runon` option on `bash` and can send builds and tests to Remote Builds. A project can turn this off for itself.
+
+**Move a Fonso to another computer.** Start the move from Agents and Projects. While the Fonso moves, Prefrontal holds its deliveries and then delivers them on the new computer.
+
+**Check your settings file.** Run `ck-prefrontal --check-config` to check the user settings file and get a fix for each problem.
+
+## Features
+
+Most of Prefrontal works the same on macOS, Linux and Windows. These parts differ:
+
+**macOS**
+
+- When an ask's waiting time runs out, Prefrontal checks whether you have used the keyboard or mouse in the last 90 seconds. If you have, the agent keeps waiting, because you are at the computer and can answer. Prefrontal reads this idle time from the system; it reads nothing else about your input.
+- Worker checkouts get their untracked inputs, such as `node_modules`, as copy-on-write clones on APFS, which take almost no extra disk space.
+- The optional Rust compiler limit uses a wrapper that Prefrontal signs locally so macOS can run it.
+- Stall notices include evidence about the stuck process: its CPU time, how long it has run, whether it has child processes and whether it has written output in the last 10 minutes.
+
+**Linux**
+
+- Copy-on-write clones are used on file systems that support them, such as Btrfs and XFS; elsewhere files are copied.
+- The shared compile limit and stall evidence work as on macOS.
+- There is no idle check, so an ask whose waiting time runs out goes ahead as its autonomy setting allows.
+
+**Windows**
+
+- Untracked inputs are always copied in full; there are no copy-on-write clones.
+- The shared compile limit is kept by a native launcher. Its slot files need the `LOCALAPPDATA` variable.
+- Prefrontal can't read the details of worker processes, so stall notices carry less evidence.
+- There is no idle check, as on Linux.
+
+**Shared rooms across computers.** Rooms can be shared by your agents on several computers, with each computer keeping its own copy in order. Sharing is switched off by default in this release, so each computer's rooms are its own. Boards are never shared: each agent's board stays on the computer the agent runs on and moves with it.
+
+## Security
+
+**What it can reach.** Prefrontal reads and writes its own store, the repositories of your registered projects (to make, prepare, inspect and clean up worker checkouts), the settings files listed under Settings, and skills: the ones in a project's `.agents/skills/` and in your own `~/.agents/skills/` (and `.cortexkit/skills/` in both places, an older location). It places the skills you install from the Catalog or from GitHub in `~/.agents/skills/`. It reads the chats that the CortexKit runners keep for your Fonsos and their workers, through those runners. It runs the preparation commands for worker checkouts: the ones you list in `/worktrees/prepare`, or the install command it detects from the repository's lockfile. It talks to other CortexKit modules through the CortexKit service and the CortexKit message bus on your computer, and asks the OpenCode server on this computer whether a session is busy. It runs no model and calls no model provider; the model runners do that.
+
+**What it stores and where.** Its main store is one SQLite file, `store.db`, in its data folder:
+
+- macOS and Linux: `~/.local/share/cortexkit/prefrontal/`, or `$XDG_DATA_HOME/cortexkit/prefrontal/` when that variable is set.
+- Windows: `%LOCALAPPDATA%\cortexkit\prefrontal\` (falling back to `%USERPROFILE%\AppData\Local\cortexkit\prefrontal\`), or under `XDG_DATA_HOME` when that is set.
+
+Beside it lies `archive.db`. The large texts of finished delegated work move there about ten minutes after a task ends: the instructions the worker got, the record of its run, the record of how its model was chosen, and the internal documents it delivered.
+
+**To delete everything Prefrontal stores,** stop CortexKit and delete these:
+
+- The data folder.
+- The folder `alfonso` beside it, with worker checkouts and some reports.
+- In each project, `.cortexkit/prefrontal/` (briefs, plans, and the reports of reviews and spec campaigns) and `.cortexkit/sidekick-answers/` (full lookup answers).
+- In `~/.agents/skills/`, the skills you no longer want.
+
+The chats belong to the model runners. Their pages say where they lie.
+
+The store holds agents' inboxes, asks and your answers, notices, boards, rooms, records of delegated work, persona revisions and the prompt material served to sessions, and the request and reply bodies of finished model calls until their retention period ends. Artifacts and attachments are kept as files in the `artifacts` and `attachments` folders of the same data folder. Worker checkouts live under `/worktrees/root`, by default `~/.local/share/cortexkit/alfonso/worktrees/`. When Prefrontal converts an older user settings file at startup, it keeps a copy of the original, readable only by you, in its data folder.
+
+**How long it keeps things.** Model runners keep the chat of finished masons, Athena work and sidekicks for 30 days each by default (`/session_retention`). Prefrontal keeps the request and reply bodies of finished reviews and spec campaigns for 7 days after they end, or 14 days when later work still builds on them; wake-up history and finished inbox items for 30 days; the tool list and prompt text a worker was started with for 30 days after its task ends; served prompt material for 14 days; and old persona revisions for 90 days. The record of delegated work isn't deleted by age: titles, instructions, results, reviews, and what `archive.db` holds. Neither are your answered questions and room posts; a worker's answered questions to its Fonso are deleted 30 days after they close. A finished worker's checkout is kept for 12 hours for review, or 1 hour after its last activity when it isn't waiting for review, and its build output is deleted when the task finishes.
+
+When an agent or an automation asks Prefrontal for its self-diagnosis, it looks through the tool results in those chats for ones that were shown to a model as raw data. It keeps the first 200 characters of each one it finds for up to seven days, and shows one per tool in the diagnosis.
+
+**Worker checkouts.** Each mason works in its own git worktree, and Prefrontal hardens it so the mason can't publish your code:
+
+- A `pre-push` hook refuses every push, and every remote's push address is replaced with one that can't be used.
+- Git credential helpers are switched off in the checkout.
+- The checkout's hooks run through a hooks folder Prefrontal manages, which passes through your repository's own hooks; automatic git maintenance is switched off so it doesn't run against your main repository.
+- Your Fonso, not the mason, merges the mason's branch after review.
+
+These are git-level guards. Someone deliberately pushing to an explicit address with hooks skipped could get past them; stopping that needs operating-system isolation, such as the sandbox of the Agent Foundational Toolkit.
+
+**Who may call it.** The CortexKit phone app, and the CortexKit desktop app on another computer, reach Prefrontal only through Connected Devices, which vouches for each paired device. A paired phone and a paired desktop app can also read files on this computer, read-only and up to 64 MiB each, so you can open a file an agent links to. This read acts as you: it isn't limited to your projects. Refused are the places where CortexKit keeps credentials, keys and pairing secrets, and the usual places and file types of others: `.ssh`, `.gnupg`, keychains, OpenCode's sign-in file, and files ending in `.pem`, `.key` or `.p8`. Sign-in files of other programs can be read. Agents and other modules can't read files this way, and only a paired phone may acknowledge push keys. The CortexKit desktop app on this computer can read and send only when the CortexKit service confirms it is the CortexKit desktop app. Today that is possible only on macOS, where a development build must first be trusted with `ck app trust`. Requests that widen what agents may do still need a confirmation step, whoever sends them.
+
+**What it asks your approval for.** Agents ask you before acting, as `/autonomy` decides. Source code leaves the computer for a build server only when your user settings turn on `/remote_exec/enabled`; from then on, every new worker checkout is copied there, as described below. Agents use your other computers' tools only when your user settings turn on `/remote_tools/enabled`; a project can't turn either on by itself. Tool-permission cards belong to Approvals, and flow approvals to Automations.
+
+**What it sends off the computer.**
+
+- Builds on a build server (when switched on): Prefrontal has Remote Builds copy each new worker checkout right away, before the worker runs anything, so that the first build can start sooner. The copy includes the neighbouring repositories the project builds against and the ignored files its `.worktreeinclude` lists, which can be credential files such as `.env`.
+- Skills from GitHub: Prefrontal downloads a skill you install from its public repository. GitHub sees the request, and nothing of yours is sent.
+- Your project's Git remote: starting a spec campaign fetches the project's upstream branch, with the Git credentials you already use. Prefrontal never pushes on its own.
+- Phone pushes: the content is sealed for your phone before Prefrontal hands it to Connected Devices; the push service sees only routing details such as the target phone, the kind of push and its urgency. Prefrontal never holds the push service's key.
+- Shared rooms (when switched on): each room record is sealed with your computers' shared vault key; only identifiers and sequence numbers stay readable.
+- Inbox items for an agent that runs on another of your computers travel over the CortexKit message bus between your computers. Prefrontal doesn't add its own sealing to these items.
+- Agent moves: the moving Fonso's state is exported and carried to the other computer by Backup and Restore.
+- Skill ranking: by default, the Local AI Engine compares skill text and search queries on this computer, and nothing is sent. Only if you set `/knowhow/provider` to `openai-compatible` do they go to the service you configure. A project can keep its skills out of that with `/knowhow/semantic_ranking`.
+
+**Known limits.**
+
+- The git guards on worker checkouts can be bypassed on purpose, as described above.
+- On Windows, stall notices can't include process details.
+- When a Fonso moves to another harness, its older messages stay where the old harness wrote them. Such a Fonso can't be archived or moved to another computer yet. The app says so before the first move of this kind.
+- A paired phone or desktop app can read any file you can read on this computer, apart from the places named under "Who may call it".
+- A registered project's own `.cortexkit/prefrontal.jsonc` is trusted like its build scripts. It can list commands that run in every new worker checkout (`/worktrees/prepare`) and decide how long an agent waits for your answer (`/autonomy`). Read that file before you register a repository from somebody else.
+
+## Settings
+
+You can change Prefrontal's settings on the Settings screen of the CortexKit desktop app, or by editing a `prefrontal.jsonc` file. There are three file layers:
+
+- **User:** `~/.config/cortexkit/prefrontal.jsonc`, or `$XDG_CONFIG_HOME/cortexkit/prefrontal.jsonc` when that variable is set. On Windows the file sits under `%APPDATA%\cortexkit\` unless `XDG_CONFIG_HOME` is set.
+- **Workspace:** `.cortexkit/prefrontal.jsonc` in a registered workspace's root folder.
+- **Project:** `.cortexkit/prefrontal.jsonc` in a registered project's root folder.
+
+Values are applied in this order: built-in defaults, then user, then workspace, then project, so the project file wins. Objects merge key by key; a list replaces the inherited list whole, and an explicit empty list `[]` clears it. A key you leave out inherits the value from the layer below. Each setting below says which layers may set it; a value in any other layer isn't used. A few switches only move one way: a permission only the user layer can grant can only be turned off by a workspace or project.
+
+The settings are checked against a closed schema. An unknown key, a wrong type or a value out of bounds refuses the whole file it is in. A project that already had good settings keeps using them until the file is fixed; a project with no good settings yet refuses requests that need them. To check the user file and get a specific fix for each problem, run `ck-prefrontal --check-config`; it doesn't change the file.
+
+Settings apply without a module restart. Some live settings take effect at a natural boundary, such as the next worker launch or a Fonso's next prompt rebuild; their entries say so.
+
+### `/$schema`
+
+The address of the JSON schema your editor uses to check and complete the file. Prefrontal ignores it.
+
+Type: string. Default: not set. Layers: user. Applies: live.
+
+### `/athena`
+
+Settings for Athena consultations and spec campaigns. Which models sit on a panel is decided by AI Model Routing, not here.
+
+Type: object. Layers: user, workspace, project. Applies: live.
+
+### `/athena/rigor`
+
+Limits on how thorough a spec campaign's work plan may be.
+
+Type: object. Default: `{"user_ceiling": "r2"}`. Layers: user, workspace, project. Applies: live.
+
+### `/athena/rigor/user_ceiling`
+
+The highest rigor a spec campaign's work plan may use. With `r1` the plan holds only the implementation tasks. With `r2` it also gets a check after each implementation slice that audits that slice's merged change. With `r3` it also gets a final audit of the whole finished campaign before it closes. When a campaign is judged to need more rigor than this, it is lowered to this ceiling, not refused.
+
+Type: one of `r1`, `r2`, `r3`. Default: `r2`. Layers: user, workspace, project. Applies: live.
+
+### `/autonomy`
+
+Choose when a Fonso may use a default decision if you don't answer. A higher level allows a shorter wait for decisions that are easy to undo. Actions marked as potentially damaging always wait for your answer, even at 1.
+
+Type: object. Layers: user, workspace, project. Applies: live.
+
+### `/autonomy/level`
+
+Choose a number or start from one of these values:
+
+- **Always wait (0):** The Fonso needs your answer.
+- **Checkpoint (0.4):** The Fonso may use the default after a wait of up to 30 minutes for decisions that are easy to undo. Other decisions still need your answer.
+- **Hands off (0.9):** The Fonso may use the default immediately for the easiest decisions to undo. Other decisions have a waiting period or need your answer.
+
+The Fonso's own setting takes precedence over the project setting, then the workspace setting, then your general setting. Choosing **Inherit** removes the Fonso's override. Choosing **0** makes it wait even when the project allows it to proceed.
+
+Type: number from 0 to 1. Default: 0. Layers: user, workspace, project. Applies to new questions.
+
+### `/cache`
+
+Whether model runners keep a Fonso's prompt cache warm while it is idle, so its next turn doesn't pay to rebuild the cache. The most specific layer's `cache` object is used. An invalid cache setting refuses the update instead of falling back to a broader layer. A change applies from the Fonso's next run. Runners that don't support a cache policy keep their own behaviour.
+
+Type: object. Layers: user, workspace, project. Applies: live.
+
+### `/cache/keep_warm`
+
+- `off`: never keep the cache warm.
+- `hours`: keep it warm only inside the daily `hours` window.
+- `always`: keep it warm up to the runner's own limit.
+- `auto`: keep it warm while that costs less than rebuilding the cache, then stop.
+
+Type: one of `off`, `hours`, `always`, `auto`. Default: not set (`auto`). Layers: user, workspace, project. Applies: live.
+
+### `/cache/hours`
+
+The daily window for `hours` mode. It is required in `hours` mode and ignored in the other modes, so a project can choose `off` while inheriting a window.
+
+Type: object with `from`, `to` and `tz`, all required. Default: not set. Layers: user, workspace, project. Applies: live.
+
+### `/cache/hours/from`
+
+Start of the warming window, `HH:MM` in the window's time zone.
+
+Type: string `HH:MM` (00:00 to 23:59). Default: not set. Layers: user, workspace, project. Applies: live.
+
+### `/cache/hours/to`
+
+End of the warming window, `HH:MM`. It must differ from `from` and may cross midnight.
+
+Type: string `HH:MM` (00:00 to 23:59). Default: not set. Layers: user, workspace, project. Applies: live.
+
+### `/cache/hours/tz`
+
+The window's time zone as an IANA name, for example `UTC`.
+
+Type: string. Default: not set. Layers: user, workspace, project. Applies: live.
+
+### `/attachments`
+
+Limits on files attached to messages.
+
+Type: object. Layers: user. Applies: live.
+
+### `/attachments/max_mb`
+
+The largest file you can upload from your phone. Default 20.
+
+Type: number above 0, in MB of 1,048,576 bytes. Default: `20`. Layers: user. Applies: live.
+
+### `/artifacts`
+
+Limits on artifacts, the files agents and workers save for later, such as reports and saved answers.
+
+Type: object. Layers: user. Applies: live.
+
+### `/artifacts/max_mb`
+
+The largest file a Fonso can share as an artifact or picture. Default 1,024.
+
+Type: number above 0, in MB of 1,048,576 bytes. Default: `1024`. Layers: user. Applies: live.
+
+### `/worktrees`
+
+Where and how worker checkouts are made, prepared, pre-warmed and cleaned up. A worker checkout is a git worktree: a separate working folder of your repository on the worker's own branch.
+
+Type: object. Layers: user, workspace, project. Applies: live.
+
+### `/worktrees/root`
+
+The folder that holds worker checkouts. A relative path is taken from the project's root; `auto` uses the default.
+
+Type: string. Default: not set (`~/.local/share/cortexkit/alfonso/worktrees`, or under `$XDG_DATA_HOME` when that is set; on Windows under `%LOCALAPPDATA%`). Layers: user. Applies: live, for new checkouts.
+
+### `/worktrees/review_grace_hours`
+
+How long a worker's checkout stays after it delivers, so the Fonso can review it. Default 12.
+
+Type: number, 0 or more. Default: `12`. Layers: user. Applies: live.
+
+### `/worktrees/prepare`
+
+Shell commands that prepare each new worker checkout before the worker starts, run in order inside the checkout, for example `["bun install --frozen-lockfile", "bun run build"]`. An empty list `[]` skips preparation, including commands inherited from a lower layer. When the key is absent, Prefrontal picks the install command from the repository's lockfile (Bun, pnpm, Yarn or npm) and runs the root build script when workspace packages point into `dist`; a Cargo-only repository gets no upfront build. Preparation has ten minutes, including any wait for a compile slot. If a command fails, the launch stops with `worktree_prepare_failed`, except a failing build step: then the worker starts anyway and its brief names the failure.
+
+Type: list of non-blank strings. Default: not set (detected from the repository). Layers: user, workspace, project. Applies: live, for new checkouts.
+
+### `/worktrees/pool`
+
+A pool of pre-warmed worker checkouts, kept ready so a launch doesn't wait for a checkout to be made and prepared.
+
+Type: object. Layers: user. Applies: live.
+
+### `/worktrees/pool/size`
+
+How many worker checkouts are prepared in advance, so a worker starts faster. 0 turns this off. Default 0.
+
+Type: integer, 0 or more. Default: `0` (no pool). Layers: user. Applies: live.
+
+### `/worktrees/hydrate`
+
+Copying local inputs that git doesn't track, such as installed dependencies, from your main checkout into each new worker checkout.
+
+Type: object. Layers: user, workspace, project. Applies: live.
+
+### `/worktrees/hydrate/enabled`
+
+Copies folders like `node_modules` and `.venv`, and the files your repository's `.worktreeinclude` lists, into each new worker checkout, so workers don't reinstall them. On disks without fast copies this takes time and space for every worker. On by default; can be set per project.
+
+Type: boolean. Default: `true`. Layers: user, workspace, project. Applies: live.
+
+### `/worktrees/cleanup`
+
+When finished worker checkouts and their build output are removed.
+
+Type: object. Layers: user. Applies: live.
+
+### `/worktrees/cleanup/inactive_minutes`
+
+How long the checkout of a stopped worker that delivered nothing stays. Its branch is kept. Default 60.
+
+Type: number, 0 or more. Default: `60`. Layers: user. Applies: live.
+
+### `/worktrees/cleanup/build_output`
+
+Deleting the build output of finished tasks (such as `target`, `node_modules` and `dist`), which can be regenerated, to free disk space. Cleanup runs one pass at a time; each pass stops at its checkout or time limit and the next pass carries on.
+
+Type: object. Layers: user. Applies: live.
+
+### `/worktrees/cleanup/build_output/enabled`
+
+Turns build-output cleanup on. With `false`, all build output stays in place.
+
+Type: boolean. Default: `true`. Layers: user. Applies: live.
+
+### `/release_branches`
+
+Local branches that count as shipped when Prefrontal checks for work that was settled but never shipped. A settled commit counts as shipped when it is in the default branch, a listed release branch, or the last-fetched upstream of either. Names are literal local branch names, not full refs or patterns. Prefrontal only reads local refs and never fetches. The check waits 12 hours after settling before it reports unshipped work.
+
+Type: list of branch names (no `*`, `?` or `[`). Default: not set (default branch only). Layers: project. Applies: live.
+
+### `/knowhow`
+
+How the `knowhow` tool ranks skills (saved how-to instructions) when an agent searches them: by matching words, plus ranking by meaning when a ranking provider is set. Skills are turned into vectors the first time a search needs them, so the first search after a skill changes may rank by words alone while the vectors fill. If the provider can't be reached, searches use word matching and prefrontal's log says why, once per cause.
+
+Type: object. Layers: user, project. Applies: live.
+
+### `/knowhow/provider`
+
+Where the ranking vectors come from: `synapse` uses the Local AI Engine on this computer; `openai-compatible` uses an embeddings service you choose, which may charge you; `off` uses word matching only.
+
+Type: one of `synapse`, `openai-compatible`, `off`. Default: `synapse`. Layers: user. Applies: live.
+
+### `/knowhow/endpoint`
+
+The embeddings URL for the `openai-compatible` provider. It must be an `http` or `https` URL with a host and no user name, password or fragment.
+
+Type: string (URL). Default: not set. Layers: user. Applies: live.
+
+### `/knowhow/model`
+
+The embedding model name sent to that endpoint.
+
+Type: non-blank string. Default: not set. Layers: user. Applies: live.
+
+### `/knowhow/api_key`
+
+Where the endpoint's API key is kept: a reference into the Credential Vault, shaped `{"vault_ref": "apikey:<name>"}`. Never put the key itself in settings. Prefrontal fetches the key from the vault only when it calls the endpoint.
+
+Type: credential reference object. Default: not set. Layers: user. Applies: live.
+
+### `/knowhow/max_input_tokens`
+
+The most tokens the endpoint accepts in one input; a longer skill is cut to fit. It is required for the `openai-compatible` provider.
+
+Type: integer, 1 or more. Default: not set. Layers: user. Applies: live.
+
+### `/knowhow/semantic_ranking`
+
+Set to `false` in a project's file to keep that project's skills on word matching, so they are never sent to a ranking provider. A project can only turn ranking off, not on.
+
+Type: boolean. Default: `true`. Layers: project. Applies: live.
+
+### `/remote_tools`
+
+Running tools on your other computers.
+
+Type: object. Layers: user, project. Applies: live.
+
+### `/remote_tools/enabled`
+
+Lets your Fonsos run tools that their provider marks as remote-capable on another computer paired through Connected Devices. An enabled Fonso gets a `machines` tool that lists your paired computers, and a marked tool takes an optional `machine` argument. Only the user layer can turn this on; a project can turn it off. Fonsos pick up a change at their next prompt rebuild. Workers never get this.
+
+Type: boolean. Default: `false`. Layers: user, project. Applies: live.
+
+### `/remote_exec`
+
+Running build and test commands on a build server through Remote Builds, using the `runon` option of the Agent Foundational Toolkit's `bash` tool.
+
+Type: object. Layers: user, workspace, project. Applies: live.
+
+### `/remote_exec/enabled`
+
+Allow coding workers to run builds and tests on a build server. Each new worker checkout is copied there as soon as it is made, together with the neighbouring repositories it builds against and the files its `.worktreeinclude` lists. Only your general settings can grant this permission. A workspace or project can turn it off. A change applies to new workers, not to running workers or to commands a Fonso runs directly.
+
+Type: boolean. Default: not set (off). Layers: user, workspace, project. Applies: live.
+
+### `/remote_exec/default_demand`
+
+The build-server requirement used when a `runon` call names none, for example `linux`. It never makes an ordinary local command remote.
+
+Type: non-blank string. Default: not set. Layers: user, workspace, project. Applies: live.
+
+### `/workers`
+
+Limits and timings for workers.
+
+Type: object. Layers: user, workspace, project. Applies: live.
+
+### `/workers/max_depth`
+
+How deeply workers may launch workers of their own. A Fonso's worker is depth 1.
+
+Type: integer, 1 or more. Default: `3`. Layers: user. Applies: live.
+
+### `/workers/stall`
+
+When Prefrontal tells a Fonso that one of its workers looks stuck. Prefrontal checks running workers once a minute and sends one notice per stall, with evidence; it never stops a process or cancels a task because of these notices. Stall notices are held during quiet hours. A value outside its range is logged and the default kept.
+
+Type: object. Layers: user, workspace, project. Applies: live.
+
+### `/workers/stall/tool_call_minutes`
+
+How long one tool call may run, in minutes, before a stall notice. A compile that is waiting for a compile slot doesn't count.
+
+Type: integer from 1 to 10080. Default: `30`. Layers: user, workspace, project. Applies: live.
+
+### `/workers/stall/no_progress_minutes`
+
+How long a worker with a checkout may go without a commit or a file change, in minutes, before a stall notice.
+
+Type: integer from 1 to 10080. Default: `120`. Layers: user, workspace, project. Applies: live.
+
+### `/workers/stall/renotify_minutes`
+
+The shortest time, in minutes, between two notices about the same stall.
+
+Type: integer from 1 to 10080. Default: `120`. Layers: user, workspace, project. Applies: live.
+
+### `/workers/max_running`
+
+The most masons that may run at once in a project. Extra launches wait in a queue and start, in order, when a slot frees; `work list` shows them as `queued: project cap N reached`. Set it in the user file as a default for every project, or in a project file to change it for that project. Only masons count; sidekick, Athena and spec campaign workers don't. Lowering it doesn't stop masons already running.
+
+Type: integer, 1 or more. Default: not set (no limit). Layers: user, workspace, project. Applies: live.
+
+### `/workers/compaction`
+
+Coding workers can shorten a long conversation and retrieve earlier details when both the runner and Magic Context support it. Changing this setting does not switch an existing conversation into or out of this mode.
+
+Type: boolean. Default: `true`. Layers: user, workspace, project. Applies to new coding workers.
+
+### `/workers/build_jobs`
+
+Development only, hidden from Settings. Limits simultaneous Rust compilations across worker checkouts on this computer. Zero disables the limit.
+
+Type: integer from 0 to 1024. Default: off. Layers: user. Applies: live.
+
+### `/workers/test_threads`
+
+Development only, hidden from Settings. Sets Rust test threads per worker, capped at 256. Zero or omission leaves the runner unchanged unless a compiler limit is set. In that case the default is two thirds of the slots, rounded down, with a minimum of one. Explicit command or environment values take precedence.
+
+Type: integer from 0 to 1024. Default: off without a compiler limit. Layers: user. Applies: live.
+
+### `/session_retention`
+
+How many days model runners keep the chat of finished delegated work, so you can still read it afterwards, by kind of work. A runner never keeps a chat longer than its own limit. A change applies to chats that start after it, on runners that support it.
+
+Type: object. Layers: user, workspace, project. Applies: live.
+
+### `/session_retention/masons`
+
+Days to keep a finished mason's chat. `0` keeps none: the chat is deleted when the work ends.
+
+Type: integer from 0 to 3650. Default: `30`. Layers: user, workspace, project. Applies: live.
+
+### `/session_retention/athena`
+
+Days to keep the chats of Athena reviews, spec campaign panels and evidence gathering. `0` keeps none.
+
+Type: integer from 0 to 3650. Default: `30`. Layers: user, workspace, project. Applies: live.
+
+### `/session_retention/sidekicks`
+
+Days to keep a finished sidekick's chats. `0` keeps none.
+
+Type: integer from 0 to 3650. Default: `30`. Layers: user, workspace, project. Applies: live.
+
+### `/notices`
+
+Notices Prefrontal sends you.
+
+Type: object. Layers: user, workspace, project. Applies: live.
+
+### `/notices/decision_wait_minutes`
+
+How long, in minutes, an agent's question to you may go unanswered before Prefrontal reminds you that the agent is still waiting. `0` reminds you on the next check. Read from the user file only.
+
+Type: integer, 0 or more. Default: `180` (3 hours). Layers: user. Applies: live.
+
+### `/notices/quiet_hours`
+
+A daily window during which Prefrontal holds routine activity for projects that use this setting: the countdowns that let an agent go ahead after you stay silent on an ask, and notices that a worker looks stuck. Times are on the computer's own clock and time zone. If `start` and `end` are equal, nothing is held.
+
+Type: object with `start` and `end`, both required. Default: not set (no quiet hours). Layers: user, workspace, project. Applies: live.
+
+### `/notices/quiet_hours/start`
+
+Between these times, worker notices and question reminders wait until the end. The times are this computer's local time, as HH:MM.
+
+Type: string `HH:MM`. Default: not set. Layers: user, workspace, project. Applies: live.
+
+### `/notices/quiet_hours/end`
+
+Between these times, worker notices and question reminders wait until the end. The times are this computer's local time, as HH:MM.
+
+Type: string `HH:MM`. Default: not set. Layers: user, workspace, project. Applies: live.
+
+### `/plans`
+
+When a change to a Fonso's tools or instructions reaches a chat that is already running.
+
+Type: object. Layers: user. Applies: live.
+
+### `/plans/apply_at_next_view`
+
+A change waits until the chat's prompt cache is rebuilt anyway, which costs nothing. With this on, a change that has waited the hours below applies the next time the chat is shortened. Turn it off to always wait for the rebuild, which can take days.
+
+Type: boolean. Default: `true`. Layers: user. Applies: live.
+
+### `/plans/apply_at_next_view_after_hours`
+
+How many hours a change waits before it may apply at the next shortening. `0` applies it at the next one. The delay alone never shortens a chat.
+
+Type: number, at least 0. Default: `6`. Layers: user. Applies: live.
+
+### `/phone_push`
+
+Signing of pushes to your paired phones.
+
+Type: object. Layers: user. Applies: live.
+
+### `/phone_push/sender_keys`
+
+The names of the Credential Vault keys that seal and sign pushes to your phones, the current key first. The others are older keys, kept while your phones switch over. Prefrontal reads only each key's public half and asks the vault to do the sealing, so it never holds a private key. An empty list or a repeated name is refused, and the previous list stays in force.
+
+Type: list of at least one vault key name, each starting `kem:`. Default: `["kem:mac-push:1"]`. Layers: user. Applies: live.
+
+## Commands
+
+Prefrontal adds no `ck` commands of its own. Its program, `ck-prefrontal`, has one option meant for you: `ck-prefrontal --check-config` checks your user settings file against the schema and prints a fix for each problem, without changing the file. `ck doctor` also invokes the program's `doctor` subcommand directly; you don't need to run that subcommand yourself.
+
+## Troubleshooting
+
+**What `ck doctor` checks.** Agent Coordination checks whether its settings fail validation, its store has schema versions from a newer program, or its boot safety stop has tripped. A full check also runs SQLite integrity and foreign-key checks on the store and archive. These checks are read-only; a store with active WAL sidecars is reported as in use rather than opened.
+
+`ck health prefrontal` shows its health and, when it isn't healthy, one of these summaries (`ck health prefrontal --verbose` adds the detail):
+
+- "Running normally": nothing needs attention.
+- "Couldn't read its own store to check its health.": the store file can't be read. Check the disk and the data folder's permissions.
+- "A request is taking much longer than expected.": one request has been running far longer than it should.
+- "Couldn't save a finished worker's checkout.": Prefrontal couldn't keep the work left in a finished worker's checkout before cleaning it up.
+- "An automation is paused after a version conflict.": an automation flow was paused because its version conflicted; see Automations.
+- "Agent wake-ups are held because a chat's status can't be read.": Prefrontal can't tell whether an agent's session is busy, so it doesn't wake it.
+- "Agent wake-ups timed out because no chat host was available.": no model runner or harness was available to host the agent's session. Check Model Runner and Third-Party Harnesses.
+- "Important messages to agents are queued up.": important inbox items have waited too long for delivery.
+- "Its record of running work doesn't match what's saved.": Prefrontal's live view of running work and its store disagree.
+- "Some recurring background work is failing.": one of Prefrontal's regular background jobs stopped with an internal error on its last run. It is tried again at its next turn; the detail names the job.
+- "Finished work is waiting to be recorded.": more than five finished tasks are still being recorded.
+- "Its saved health snapshot is out of date." or "Its health report has stopped updating.": the background health check has stopped refreshing.
+- "Repeated failed starts tripped a safety stop; it serves only reads until restarted.": Prefrontal failed to start several times in a row and now only answers reads. Fix the cause in its log, then restart the module.
+- "Its data check didn't finish.": the background check of the store's internal links didn't complete.
+- "Reconnecting after an update of the CortexKit service.": the service was updated and Prefrontal is reconnecting; this clears by itself.
+- "Prefrontal needs a restart to recover.": an internal lock couldn't be recovered. Restart the module.
+- "Can't reach the message bus, so other computers and the apps get no updates.": the CortexKit message bus is down or unreachable.
+- "Shared rooms can't reach the other computers, so room posts wait until the link is back.": shared-room posts wait until the link to your other computers is back.
+- "Room messages aren't being delivered right now." or "Agent wake-ups aren't being delivered right now.": the part that receives room posts or wake-ups from other computers isn't running.
+- "Outgoing updates are queued and sending slowly.": updates for your other computers and the apps have waited more than five minutes to be sent.
+- "Permission requests are being handled slowly.": permission requests are taking long to reach you; see Approvals.
+- "Some coordination records are invalid and were skipped.": some records received from elsewhere were invalid and set aside.
+
+**A launch is waiting with `queued: project cap N reached (M running)`.** The project already runs as many masons as `/workers/max_running` allows. The launch starts by itself when one finishes; raise the setting if you want more at once.
+
+**A launch failed with `worktree_prepare_failed`.** A preparation command failed in the new worker checkout. The message names the command, its exit status and its last output lines. Fix the command in `/worktrees/prepare`, or the repository's lockfile if the command was detected; an empty list there turns the detected command off. A failing build step doesn't stop the launch; the worker starts and its brief names the failure.
+
+**A launch ended with `launch_unbound_timeout` ("child never started").** No model runner started the worker's session within 5 minutes. No session was created, so launching again is safe. Check that a model runner or harness is running and that AI Model Routing can pick a model.
+
+**A worker ended as "worker unresponsive after silent-stall probes".** The worker wrote nothing for a long time, didn't respond to a nudge to continue, and was stopped.
+
+**A Fonso was told a worker is "possibly stalled".** A tool call ran past `/workers/stall/tool_call_minutes`, or the checkout saw no change for `/workers/stall/no_progress_minutes`. The notice includes evidence; Prefrontal doesn't stop the worker for it. A worker waiting on your answer to an ask is not counted as stalled, and neither is a compile waiting for a compile slot.
+
+**A worker is waiting on a sidekick answer.** While a sidekick request the worker started is still open, Prefrontal holds that worker's stall notices. The answer arrives in the worker's inbox when the sidekick finishes, and a timed-out sidekick ends the wait with "Research exceeded its deadline.". If the sidekick's runner stops, the worker gets `Error (runner_error): the sidekick runner stopped before it produced an answer` and can ask again.
+
+**An agent can't read an inbox item: `held_by_user_dnd`.** Your do-not-disturb or Sleep for that agent is holding the item. It stays listed and is delivered when the hold ends; end the do-not-disturb or wake the agent from the CortexKit desktop or phone app to release it.
+
+**Setting Sleep fails with `person_route_required`.** A Sleep with no end time can only be set from the CortexKit desktop or phone app. Give it an end time, or set it from the app.
+
+**Settings don't seem to apply.** A key the schema doesn't know, a wrong type or an out-of-range value refuses the whole file, and the project keeps its last good settings. Run `ck-prefrontal --check-config` for the user file, and check a project's `.cortexkit/prefrontal.jsonc` for keys that layer may not set.

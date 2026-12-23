@@ -1,0 +1,1 @@
+ask_veto · parked for the user; if they don't respond in ~30 min you'll be told to proceed with your default (deploy). Keep working other threads meanwhile. · The user sees this ask in the chat and on the phone, so don't repeat it in your reply. If they answer in chat, close it with ask(action:"dismiss", id:"ask_veto").

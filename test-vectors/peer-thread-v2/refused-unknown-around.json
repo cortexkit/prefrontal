@@ -1,0 +1,18 @@
+{
+  "reply": {
+    "code": "not_found",
+    "message": "peer.thread around names no message in this thread; leave around out to open at the newest message"
+  },
+  "request": {
+    "method": "peer.thread",
+    "params": {
+      "agent_a": "agent_a",
+      "agent_b": "agent_b",
+      "around": "pm_missing"
+    }
+  },
+  "route": {
+    "harness": "ck-desktop",
+    "principal": "direct"
+  }
+}

@@ -1,0 +1,51 @@
+{
+  "ask_get_excerpt": {
+    "attachments": [
+      {
+        "byteCount": 32,
+        "index": 0,
+        "mime": "text/html",
+        "title": "report.html"
+      }
+    ],
+    "requestID": "<ask:entry-only>"
+  },
+  "manifest": {
+    "agent": "<asking-agent>",
+    "created_at_ms": "<served-at>",
+    "entry": "report.html",
+    "files": {
+      "report.html": {
+        "artifact": "<file:entry-only:report.html>",
+        "mime": "text/html",
+        "sha256": "ff373993749e64fa7592766cc81f54800e89c22203854bee0e08620d51ae40c6",
+        "size": 32
+      }
+    },
+    "network": "unknown",
+    "omitted": [],
+    "session": {
+      "harness": "opencode",
+      "session": "<asking-session>"
+    },
+    "version": 1
+  },
+  "reply": {
+    "result": {
+      "bundle": "<bundle:entry-only>",
+      "bytes": 32,
+      "entry": "report.html",
+      "files": 1,
+      "omitted": [],
+      "reused": false
+    }
+  },
+  "request": {
+    "method": "page.bundle",
+    "params": {
+      "artifact": "0",
+      "ask": "<ask:entry-only>"
+    }
+  },
+  "tag": "page-bundle-vectors-v1.1"
+}

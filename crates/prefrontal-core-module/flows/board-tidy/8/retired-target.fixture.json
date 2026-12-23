@@ -1,0 +1,80 @@
+{
+  "board": {
+    "boards": [
+      {
+        "agent_id": "ag_test",
+        "board": {
+          "agentId": "ag_test",
+          "blocks": [],
+          "health": {
+            "kind": "health",
+            "props": {
+              "rung2Counters": {
+                "turnFinalQuestionsWithoutAsk": 0
+              },
+              "rung3Counters": {
+                "nudges": 0,
+                "staleChipShown": false
+              },
+              "statusTruncations": 0
+            }
+          },
+          "laneBlocks": [
+            {
+              "id": "ln_0000000000000002",
+              "items": [
+                {
+                  "changed_at_ms": 20,
+                  "content_changed_at_ms": 20,
+                  "id": "f081589f",
+                  "state": "active",
+                  "text": "Unrelated work"
+                }
+              ],
+              "status": "Working",
+              "title": "Still working",
+              "updated_at_ms": 250
+            }
+          ],
+          "servedBlocks": 0,
+          "servedSeq": 5,
+          "totalBlocks": 0,
+          "version": "bv2-03d80bc6079f2dd596a3b82ec7e4d035",
+          "vocabulary": "board-wire-v1"
+        },
+        "name": "TEST"
+      }
+    ],
+    "next_cursor": null,
+    "page_cap": 16,
+    "seq": 11
+  },
+  "now_ms": 500,
+  "waits": {
+    "items": [
+      {
+        "agent_id": "ag_other",
+        "eta_ms": 300,
+        "item_id": "416e5ee9",
+        "lane_title": "Rollout",
+        "name": "OTHER",
+        "ref_state": "terminal",
+        "text": "Wait for release",
+        "wait_ref": "item:ag_test/e21c1804",
+        "waited_ms": 400
+      },
+      {
+        "agent_id": "ag_other",
+        "eta_ms": 300,
+        "item_id": "c82335aa",
+        "lane_title": "Rollout",
+        "name": "OTHER",
+        "text": "Wait for delivery",
+        "wait_ref": "item:ag_test/fb534328",
+        "waited_ms": 400
+      }
+    ],
+    "next_cursor": null,
+    "page_cap": 16
+  }
+}

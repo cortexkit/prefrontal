@@ -1,0 +1,22 @@
+{
+  "frame": "response",
+  "reply": {
+    "result": {
+      "agent_id": "agent_0000000000000001",
+      "persona": "swe-head",
+      "plan_sent": false
+    }
+  },
+  "request": {
+    "method": "agent.set_persona",
+    "params": {
+      "agent_id": "agent_0000000000000001",
+      "persona": "swe-head"
+    }
+  },
+  "route": {
+    "class": "app",
+    "harness": "fed-app:1010101010101010",
+    "principal": "reserved:callosum"
+  }
+}

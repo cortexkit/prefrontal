@@ -1,0 +1,46 @@
+{
+  "args": {
+    "verb": "show",
+    "lane": "age_days"
+  },
+  "reply": {
+    "state": {
+      "roomId": "rm_board_ses_corpus",
+      "sessionId": "ses_corpus",
+      "vocabulary": "board-wire-v1",
+      "servedSeq": 17,
+      "lanes": [
+        "asks",
+        "status",
+        "artifacts",
+        "work"
+      ],
+      "laneBlocks": [
+        {
+          "kind": "lane",
+          "lane": {
+            "id": "ln_age_days",
+            "title": "age_days",
+            "status": "Shipping the module renderer.",
+            "updated_at_ms": 4102185600000,
+            "items": []
+          }
+        }
+      ],
+      "blocks": [],
+      "health": {
+        "kind": "health",
+        "props": {
+          "rung2Counters": {
+            "turnFinalQuestionsWithoutAsk": 0
+          },
+          "rung3Counters": {
+            "nudges": 0,
+            "staleChipShown": false
+          }
+        }
+      }
+    }
+  },
+  "now_ms": 4102444800000
+}

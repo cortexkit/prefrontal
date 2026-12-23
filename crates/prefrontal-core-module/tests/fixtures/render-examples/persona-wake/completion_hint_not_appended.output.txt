@@ -1,0 +1,1 @@
+{"composed_text":["<system-reminder>\nBackground task bg_research_1 finished (completed).\n</system-reminder>"],"no_reply":false,"parts":[{"text":"<system-reminder>\nBackground task bg_research_1 finished (completed).\n</system-reminder>","type":"text"}],"target_session_id":"ses_parent","transport":"in_process"}

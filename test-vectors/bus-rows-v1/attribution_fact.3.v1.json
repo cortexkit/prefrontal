@@ -1,0 +1,9 @@
+{
+  "body": "{\"alfonso\":null,\"effective_from_ms\":30,\"fact_id\":\"attr:0123456789abcdef0123456789abcdef:3\",\"parent\":{\"harness\":\"broca\",\"kind\":\"session\",\"runner\":\"broca\",\"session\":\"alfonso:sample-one\"},\"project_id\":null,\"recorded_at_ms\":30,\"seq\":3,\"subject\":{\"harness\":\"broca\",\"kind\":\"run\",\"run_id\":\"run_sample\"},\"supersedes\":null,\"workload\":\"oneshot\"}",
+  "headers": {
+    "Ck-Content-Digest": "a2c6c562c5735293553100ec0af32f4db6f5e5762ab021b627177947407a93a2",
+    "Ck-Kind": "attribution_fact.v1",
+    "Nats-Msg-Id": "attr:0123456789abcdef0123456789abcdef:3"
+  },
+  "subject": "ck.box_test.event.prefrontal.attribution_fact.v1"
+}

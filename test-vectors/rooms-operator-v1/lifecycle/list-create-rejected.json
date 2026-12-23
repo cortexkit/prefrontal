@@ -1,0 +1,157 @@
+{
+  "reply": {
+    "pending": [
+      {
+        "eventId": "ev:19:<refused-room-id>:32:0123456789abcdef0123456789abcdef:1:l:1:6",
+        "kind": "channel",
+        "reason": "already_exists",
+        "roomId": "<refused-room-id>",
+        "sendId": "create-refused",
+        "state": "rejected",
+        "title": "Room with rejected create"
+      }
+    ],
+    "rooms": [
+      {
+        "canAck": true,
+        "canPost": false,
+        "headSeq": 2,
+        "memberCount": 1,
+        "mentionCount": 0,
+        "room": {
+          "adjournDeadlineAnchorAt": null,
+          "adjournDeadlineMs": 1800000,
+          "agendaJson": null,
+          "createdAt": 1800000000000,
+          "createdBy": {
+            "harness": "opencode",
+            "sessionId": "ses_room_host"
+          },
+          "entryGraceMs": 600000,
+          "isPrimary": false,
+          "joinPolicy": "invite_only",
+          "maxMeetingLifetimeMs": 7200000,
+          "meetingStartedAt": null,
+          "minQuorum": 1,
+          "mode": "channel",
+          "roomId": "rm_foreign_lifecycle",
+          "stageTimeoutMs": 300000,
+          "startDeadlineAt": 1800001800000,
+          "startPolicy": "start_without",
+          "startingAt": null,
+          "state": "adjourned",
+          "stateChangedAt": 1800000003300,
+          "title": "Operator room",
+          "updatedAt": 1800000003300
+        },
+        "unreadCount": 0
+      },
+      {
+        "canAck": true,
+        "canPost": true,
+        "headSeq": 4,
+        "memberCount": 2,
+        "mentionCount": 0,
+        "room": {
+          "adjournDeadlineAnchorAt": null,
+          "adjournDeadlineMs": 1800000,
+          "agendaJson": null,
+          "createdAt": 1800000003000,
+          "createdBy": {
+            "harness": "ck-operator",
+            "sessionId": "operator"
+          },
+          "entryGraceMs": 600000,
+          "isPrimary": false,
+          "joinPolicy": "invite_only",
+          "maxMeetingLifetimeMs": 7200000,
+          "meetingStartedAt": null,
+          "minQuorum": 1,
+          "mode": "channel",
+          "roomId": "<invited-room-id>",
+          "stageTimeoutMs": 300000,
+          "startDeadlineAt": 1800001803000,
+          "startPolicy": "start_without",
+          "startingAt": null,
+          "state": "active",
+          "stateChangedAt": 1800000003000,
+          "title": "Fleet with agents",
+          "updatedAt": 1800000003200
+        },
+        "unreadCount": 0
+      },
+      {
+        "canAck": true,
+        "canPost": true,
+        "headSeq": 3,
+        "memberCount": 2,
+        "mentionCount": 0,
+        "room": {
+          "adjournDeadlineAnchorAt": null,
+          "adjournDeadlineMs": 1800000,
+          "agendaJson": null,
+          "createdAt": 1800000002000,
+          "createdBy": {
+            "harness": "ck-operator",
+            "sessionId": "operator"
+          },
+          "entryGraceMs": 600000,
+          "isPrimary": false,
+          "joinPolicy": "invite_only",
+          "maxMeetingLifetimeMs": 7200000,
+          "meetingStartedAt": null,
+          "minQuorum": 1,
+          "mode": "channel",
+          "roomId": "<empty-room-id>",
+          "stageTimeoutMs": 300000,
+          "startDeadlineAt": 1800001802000,
+          "startPolicy": "start_without",
+          "startingAt": null,
+          "state": "active",
+          "stateChangedAt": 1800000002000,
+          "title": "Fleet",
+          "updatedAt": 1800000003100
+        },
+        "unreadCount": 0
+      },
+      {
+        "canAck": true,
+        "canPost": true,
+        "headSeq": 1,
+        "memberCount": 1,
+        "mentionCount": 0,
+        "room": {
+          "adjournDeadlineAnchorAt": null,
+          "adjournDeadlineMs": 1800000,
+          "agendaJson": null,
+          "createdAt": 1800000003000,
+          "createdBy": {
+            "harness": "ck-operator",
+            "sessionId": "operator"
+          },
+          "entryGraceMs": 600000,
+          "isPrimary": false,
+          "joinPolicy": "invite_only",
+          "maxMeetingLifetimeMs": 7200000,
+          "meetingStartedAt": null,
+          "minQuorum": 1,
+          "mode": "channel",
+          "roomId": "<forged-room-id>",
+          "stageTimeoutMs": 300000,
+          "startDeadlineAt": 1800001803000,
+          "startPolicy": "start_without",
+          "startingAt": null,
+          "state": "active",
+          "stateChangedAt": 1800000003000,
+          "title": "Forged fields ignored",
+          "updatedAt": 1800000003000
+        },
+        "unreadCount": 0
+      }
+    ]
+  },
+  "request": {
+    "method": "rooms.list_for_user",
+    "params": {}
+  }
+}

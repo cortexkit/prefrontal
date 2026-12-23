@@ -1,0 +1,28 @@
+{
+  "request": {},
+  "result": {
+    "contracts": [
+      {
+        "contract": "prefrontal/worker.swe@1",
+        "role": "builtin",
+        "source": "builtin",
+        "state": "ok"
+      },
+      {
+        "contract": "prefrontal/reader@1",
+        "role": {
+          "package": "@example/computer-reader",
+          "version": "1.0.0"
+        },
+        "source": "computer",
+        "state": "ok"
+      },
+      {
+        "contract": "prefrontal/panelist@1",
+        "role": "builtin",
+        "source": "builtin",
+        "state": "ok"
+      }
+    ]
+  }
+}

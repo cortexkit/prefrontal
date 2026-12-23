@@ -1,0 +1,16 @@
+{
+  "request": {
+    "method": "package.supersede",
+    "params": {
+      "by": "cortexkit--flow-remind-at",
+      "package": "remind-at"
+    }
+  },
+  "response": {
+    "error": {
+      "code": "package_unregistered",
+      "detail": null,
+      "message": "package_unregistered"
+    }
+  }
+}

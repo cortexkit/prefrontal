@@ -1,0 +1,196 @@
+use super::{
+    branch_head_sha, git, git_discovery, linked_registration, same_filesystem_path, TaskWorktree,
+    WorktreeError,
+};
+use crate::internal_docs::{inspect_child, names, open_directory, open_root};
+use std::collections::HashSet;
+use std::fs::File;
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+
+const OPERATOR_LOCK_REFUSAL: &str = "worktree_operator_locked:";
+
+/// A lock refusal is logged at the checkout, so reclaim callers only need to record the failure.
+#[doc(hidden)]
+pub fn is_operator_lock_refusal(error: &str) -> bool {
+    error.starts_with(OPERATOR_LOCK_REFUSAL)
+}
+
+pub(super) fn repair_pending_checkout(
+    worktree: &TaskWorktree,
+) -> Result<CheckoutOperation, WorktreeError> {
+    let operation = CheckoutOperation::claim(&worktree.path).map_err(WorktreeError::Git)?;
+    if operation
+        .is_initializing(&worktree.repo_root)
+        .map_err(WorktreeError::InvalidExistingPath)?
+    {
+        let sha = worktree.checkout_sha();
+        if branch_head_sha(&worktree.repo_root, &worktree.branch).as_deref() != Some(sha) {
+            return Err(WorktreeError::InvalidExistingPath(format!(
+                "initializing worktree {} has an unexpected branch tip; expected {sha}",
+                worktree.path
+            )));
+        }
+        // The task has not launched. Finish Git's interrupted checkout without moving its branch.
+        let _git = crate::git_policy::worker::task_scope(worktree, &worktree.branch)
+            .map_err(WorktreeError::Git)?;
+        git(
+            &worktree.path,
+            &["reset", "--hard", "--no-recurse-submodules", sha],
+        )
+        .map_err(|error| {
+            WorktreeError::Git(format!(
+                "finish initializing worktree {}: {error}",
+                worktree.path
+            ))
+        })?;
+        operation
+            .unlock_initializing(&worktree.repo_root, &worktree.path)
+            .map_err(WorktreeError::Git)?;
+    }
+    Ok(operation)
+}
+
+fn operations() -> &'static Mutex<HashSet<PathBuf>> {
+    static PATHS: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
+    PATHS.get_or_init(Mutex::default)
+}
+
+/// Share a guard with `git worktree add` so repair cannot mistake an active add for a dead one.
+pub(crate) struct CheckoutOperation(PathBuf);
+
+impl CheckoutOperation {
+    pub(super) fn claim(path: &str) -> Result<Self, String> {
+        Self::claim_path(&prefrontal_core::stored_path::resolve_stored_path(path))
+    }
+
+    pub(crate) fn claim_path(path: &Path) -> Result<Self, String> {
+        // Resolve the parent, not the checkout, so the key stays the same as Git creates it.
+        let key = path
+            .parent()
+            .zip(path.file_name())
+            .and_then(|(parent, leaf)| Some(parent.canonicalize().ok()?.join(leaf)))
+            .unwrap_or_else(|| path.to_path_buf());
+        if !operations()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(key.clone())
+        {
+            return Err(format!(
+                "worktree operation in progress for {}",
+                key.display()
+            ));
+        }
+        Ok(Self(key))
+    }
+
+    pub(super) fn is_initializing(&self, repo: &str) -> Result<bool, String> {
+        let read = || -> io::Result<_> {
+            let Some(admin) = registration_admin(repo, &self.0)? else {
+                return Ok(None);
+            };
+            let file = match inspect_child(&admin, "locked".as_ref()) {
+                Ok(file) => file,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+                Err(error) => return Err(error),
+            };
+            if !file.metadata()?.is_file() {
+                return Err(io::Error::other("locked is not a regular file"));
+            }
+            let mut reason = Vec::new();
+            file.take(4096).read_to_end(&mut reason)?;
+            Ok(Some(reason))
+        };
+        match read()
+            .map_err(|error| format!("inspect worktree lock for {}: {error}", self.0.display()))?
+        {
+            None => Ok(false),
+            // Git writes its in-flight marker with write_file(), which appends one
+            // trailing newline, so the file holds `initializing\n`. Accept the marker
+            // with or without that single newline; anything else is an operator lock.
+            Some(reason) if reason == b"initializing" || reason == b"initializing\n" => Ok(true),
+            Some(reason) => Err(operator_lock(&self.0, &reason)),
+        }
+    }
+
+    pub(super) fn unlock_initializing(&self, repo: &str, path: &str) -> Result<(), String> {
+        // Check again after checkout repair or removal preparation, which can take a while.
+        if self.is_initializing(repo)? {
+            git(
+                repo,
+                &[
+                    "worktree",
+                    "unlock",
+                    &prefrontal_process::git_path_str(path),
+                ],
+            )?;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for CheckoutOperation {
+    fn drop(&mut self) {
+        operations()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(&self.0);
+    }
+}
+
+fn registration_admin(repo: &str, path: &Path) -> io::Result<Option<File>> {
+    if let Some((_, admin)) = linked_registration::registration(repo.as_ref(), path) {
+        return Ok(Some(admin));
+    }
+    // An absent checkout has no .git pointer. Match its registration by the admin back-pointer.
+    let Some(worktrees) =
+        git_discovery::local_common_dir(repo).map(|common| common.join("worktrees"))
+    else {
+        return Ok(None);
+    };
+    let dir = match open_root(&worktrees) {
+        Ok(dir) => dir,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let mut matched = None;
+    for name in names(&dir)? {
+        let Ok(admin) = open_directory(&dir, &name) else {
+            continue;
+        };
+        let Some(back) = linked_registration::read_record(&admin, "gitdir") else {
+            continue;
+        };
+        let pointer = worktrees
+            .join(name)
+            .join(back.trim_end_matches(['\r', '\n']));
+        if pointer.file_name().is_some_and(|leaf| leaf == ".git")
+            && pointer
+                .parent()
+                .is_some_and(|checkout| same_filesystem_path(checkout, path))
+            && matched.replace(admin).is_some()
+        {
+            return Err(io::Error::other("ambiguous Git worktree registration"));
+        }
+    }
+    Ok(matched)
+}
+
+fn operator_lock(path: &Path, reason: &[u8]) -> String {
+    static LOGGED: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    let reason = String::from_utf8_lossy(reason);
+    let message = format!(
+        "{OPERATOR_LOCK_REFUSAL} {} is locked (reason: {reason:?})",
+        path.display()
+    );
+    if LOGGED
+        .get_or_init(Mutex::default)
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .insert(message.clone())
+    {
+        eprintln!("[prefrontal] WARN: {message}");
+    }
+    message
+}

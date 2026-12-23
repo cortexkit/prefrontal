@@ -1,0 +1,24 @@
+{
+  "format": 1,
+  "id": "board-tidy",
+  "version": 9,
+  "title": "Tidy this agent's board",
+  "purpose": "Keep this agent's forgotten work and dependencies visible without changing its board.",
+  "explanation": "Reminds this agent about stale active and waiting items, planned items left untouched (even when their due dates are still ahead), passed due times, ended waits, unanswered questions with no ask, completed lanes, and deliveries waiting for review or settlement. An ended wait is repeated every two hours until the item moves. A planned item with no due time is flagged after six hours without a text change, then daily. If an item this agent waits on was removed, the reminder asks it to re-point the wait or finish its own item; a wait on an item that can't be found is flagged after six hours. When another agent waits on one of this agent's items with no due time, this agent is reminded after six hours, then every two hours, and it is told when another agent waits on it past the ETA. A wait on another agent's item with no due time, or past it, reminds both sides daily. An item whose date was pushed back three or more times gets a daily reminder to decide: done, blocked on a named wait, or removed. A lane whose status line hasn't changed for three days, or whose open items all wait on others, is flagged once a day. Finished items count as finished even after their lane is retired, and a wait on a question this agent can't open counts as ended. Reminders go only to this agent and change nothing on any board.",
+  "changes": "Adds four reminders: items whose date was pushed back three or more times need a decision, late or undated items another agent waits on (both sides), waits on questions this agent can't open count as ended, and stale lanes.",
+  "display": {
+    "icon": "list-checks",
+    "name": ["Tidy {agent}'s board"]
+  },
+  "trigger": {"schedule": {"cron": "*/5 * * * *", "tz": "UTC", "missed": "once"}},
+  "audience": {"kind": "agent", "id": "$self"},
+  "ops": [
+    {"module": "prefrontal", "op": "board.read"},
+    {"module": "prefrontal", "op": "board.waits_on_me"},
+    {"module": "prefrontal", "op": "work.unsettled"}
+  ],
+  "board_read": ["$audience"],
+  "facts": {"targets": ["$self"]},
+  "sinks": [{"agent": "$audience", "digest_max": "wake"}],
+  "deadline": "4m"
+}

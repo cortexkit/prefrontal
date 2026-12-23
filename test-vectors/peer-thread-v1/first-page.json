@@ -1,0 +1,39 @@
+{
+  "reply": {
+    "result": {
+      "messages": [
+        {
+          "body": "pm_04",
+          "fromAgentId": "agent_b",
+          "id": "pm_04",
+          "read": false,
+          "sentAt": 2000,
+          "toAgentId": "agent_a"
+        },
+        {
+          "body": "pm_03",
+          "fromAgentId": "agent_a",
+          "id": "pm_03",
+          "read": true,
+          "readAt": 2100,
+          "replyToId": "pm_02",
+          "sentAt": 2000,
+          "toAgentId": "agent_b"
+        }
+      ],
+      "next": "WzEsImFnZW50X2EiLCJhZ2VudF9iIiwyMDAwLCJwbV8wMyJd"
+    }
+  },
+  "request": {
+    "method": "peer.thread",
+    "params": {
+      "agent_a": "agent_a",
+      "agent_b": "agent_b",
+      "limit": 2
+    }
+  },
+  "route": {
+    "harness": "fed-phone:thread",
+    "principal": "reserved:callosum"
+  }
+}

@@ -1,0 +1,73 @@
+{
+  "args": {
+    "verb": "show",
+    "lane": "release"
+  },
+  "reply": {
+    "state": {
+      "roomId": "rm_board_ses_corpus",
+      "sessionId": "ses_corpus",
+      "vocabulary": "board-wire-v1",
+      "servedSeq": 17,
+      "lanes": [
+        "asks",
+        "status",
+        "artifacts",
+        "work"
+      ],
+      "laneBlocks": [
+        {
+          "kind": "lane",
+          "lane": {
+            "id": "ln_release0",
+            "title": "release",
+            "status": "Shipping the module renderer.",
+            "updated_at_ms": 4102444500000,
+            "items": [
+              {
+                "id": "it_active",
+                "text": "land renderer",
+                "state": "active"
+              },
+              {
+                "id": "it_wait",
+                "text": "hear from reviewer",
+                "state": "blocked",
+                "wait": {
+                  "on": "agt_123",
+                  "sender": "Mira",
+                  "since_ms": 4102442880000,
+                  "ref": "work:wi_missing",
+                  "ref_state": "unknown"
+                }
+              }
+            ],
+            "attached": [
+              {
+                "id": "wi_slice",
+                "kind": "work",
+                "status": "in_progress",
+                "terminal": false,
+                "updated_at_ms": 4102444740000
+              }
+            ]
+          }
+        }
+      ],
+      "blocks": [],
+      "health": {
+        "kind": "health",
+        "props": {
+          "rung2Counters": {
+            "turnFinalQuestionsWithoutAsk": 0
+          },
+          "rung3Counters": {
+            "nudges": 0,
+            "staleChipShown": false
+          }
+        }
+      }
+    }
+  },
+  "now_ms": 4102444800000
+}

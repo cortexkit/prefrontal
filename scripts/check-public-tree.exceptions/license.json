@@ -1,0 +1,14 @@
+[
+  {
+    "path": "LICENSE",
+    "category": "deny-list",
+    "sha256": "870f5cecea7fcd1703aaf1870b5126463d45df0a2c3c4b40441a5bd881093946",
+    "reason": "The MIT license names its copyright holder, as every CortexKit repository does."
+  },
+  {
+    "path": "licenses/openai-codex.txt",
+    "category": "host",
+    "sha256": "1bc6aaba2b015f3bf0e517e2bf9f10c32457fbf88a96a22bc0c661a918a5bd31",
+    "reason": "The Apache License 2.0 text names its own web address."
+  }
+]

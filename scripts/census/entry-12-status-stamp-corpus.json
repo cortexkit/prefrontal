@@ -1,0 +1,179 @@
+{
+  "schemaVersion": 1,
+  "capturedFrom": {
+    "commit": "ee2a681d6cdac956f159ad3f46dd8fc2c2a85684",
+    "sources": {
+      "packages/core/src/features/status-stamper/index.ts": "30c15224390bcdd355a9360b86919d84e109c0243704e2d4d07580d4b9a11626",
+      "packages/core/src/features/board/question-leak.ts": "32d15f95bd60c2b673d7344f11ca3e920c98ff8fe6e7f179e4aade5ae65050e5",
+      "packages/core/src/features/ask/turn-tracker.ts": "f66220bf0c1118ba6569d04af2e781c34112efcbbfe8068e2d4fc48132fdb0cb"
+    }
+  },
+  "statusCases": [
+    {
+      "id": "fresh_changed_line",
+      "output": "tool result",
+      "metadata": null,
+      "enabled": true,
+      "statusLine": "aft ready | pfc 2 running",
+      "refreshedAtMs": 1000,
+      "nowMs": 1001,
+      "expectedOutput": "tool result\n[aft ready | pfc 2 running]",
+      "expectedStamped": true
+    },
+    {
+      "id": "error_prefix",
+      "output": "  Error: refused",
+      "metadata": null,
+      "enabled": true,
+      "statusLine": "aft ready",
+      "refreshedAtMs": 1000,
+      "nowMs": 1001,
+      "expectedOutput": "  Error: refused",
+      "expectedStamped": false
+    },
+    {
+      "id": "metadata_error",
+      "output": "refused",
+      "metadata": {
+        "error": true
+      },
+      "enabled": true,
+      "statusLine": "aft ready",
+      "refreshedAtMs": 1000,
+      "nowMs": 1001,
+      "expectedOutput": "refused",
+      "expectedStamped": false
+    },
+    {
+      "id": "metadata_is_error_camel",
+      "output": "refused",
+      "metadata": {
+        "isError": true
+      },
+      "enabled": true,
+      "statusLine": "aft ready",
+      "refreshedAtMs": 1000,
+      "nowMs": 1001,
+      "expectedOutput": "refused",
+      "expectedStamped": false
+    },
+    {
+      "id": "metadata_is_error_snake",
+      "output": "refused",
+      "metadata": {
+        "is_error": true
+      },
+      "enabled": true,
+      "statusLine": "aft ready",
+      "refreshedAtMs": 1000,
+      "nowMs": 1001,
+      "expectedOutput": "refused",
+      "expectedStamped": false
+    },
+    {
+      "id": "empty_line",
+      "output": "result",
+      "metadata": null,
+      "enabled": true,
+      "statusLine": "",
+      "refreshedAtMs": 1000,
+      "nowMs": 1001,
+      "expectedOutput": "result",
+      "expectedStamped": false
+    },
+    {
+      "id": "stale_at_ceiling",
+      "output": "unchanged",
+      "metadata": null,
+      "enabled": true,
+      "statusLine": "aft stale",
+      "refreshedAtMs": 5000,
+      "nowMs": 35000,
+      "expectedOutput": "unchanged",
+      "expectedStamped": false
+    },
+    {
+      "id": "disabled",
+      "output": "result",
+      "metadata": null,
+      "enabled": false,
+      "statusLine": "aft ready",
+      "refreshedAtMs": 1000,
+      "nowMs": 1001,
+      "expectedOutput": "result",
+      "expectedStamped": false
+    }
+  ],
+  "questionCases": [
+    {
+      "id": "terminal_question_mark",
+      "text": "Migration is ready. Should I deploy?",
+      "askFiled": false,
+      "expectedQuestion": true,
+      "expectedRecord": true
+    },
+    {
+      "id": "terminal_statement",
+      "text": "Migration is ready.",
+      "askFiled": false,
+      "expectedQuestion": false,
+      "expectedRecord": false
+    },
+    {
+      "id": "fenced_question_only",
+      "text": "```ts\nconst prompt = 'continue?'\n```\nDone.",
+      "askFiled": false,
+      "expectedQuestion": false,
+      "expectedRecord": false
+    },
+    {
+      "id": "inline_question_only",
+      "text": "The command prints `Continue?`.",
+      "askFiled": false,
+      "expectedQuestion": false,
+      "expectedRecord": false
+    },
+    {
+      "id": "inline_directed_question_only",
+      "text": "The command prints `Want me to deploy`",
+      "askFiled": false,
+      "expectedQuestion": false,
+      "expectedRecord": false
+    },
+    {
+      "id": "unmatched_backtick",
+      "text": "A stray ` marker remains. Continue?",
+      "askFiled": false,
+      "expectedQuestion": true,
+      "expectedRecord": true
+    },
+    {
+      "id": "directed_question_without_mark",
+      "text": "The branch is green. Want me to deploy",
+      "askFiled": false,
+      "expectedQuestion": true,
+      "expectedRecord": true
+    },
+    {
+      "id": "trailing_snooze_control",
+      "text": "Should I deploy?\n<snooze minutes=90>",
+      "askFiled": false,
+      "expectedQuestion": true,
+      "expectedRecord": true
+    },
+    {
+      "id": "filed_ask_suppresses_leak",
+      "text": "The decision is tracked. Should I deploy?",
+      "askFiled": true,
+      "expectedQuestion": true,
+      "expectedRecord": false
+    },
+    {
+      "id": "unclosed_fence_question_at_end",
+      "text": "Shipped.\n```\nready?",
+      "askFiled": false,
+      "expectedQuestion": false,
+      "expectedRecord": false
+    }
+  ]
+}

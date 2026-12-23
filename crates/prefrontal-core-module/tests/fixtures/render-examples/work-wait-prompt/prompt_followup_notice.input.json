@@ -1,0 +1,8 @@
+{
+  "operation": "prompt",
+  "view": "prompted",
+  "task_id": "bg_prompt",
+  "action": "follow_up",
+  "status": "completed",
+  "has_session": true
+}

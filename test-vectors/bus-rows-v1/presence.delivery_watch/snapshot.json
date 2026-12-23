@@ -1,0 +1,78 @@
+{
+  "changed": {
+    "body": {
+      "deliveries": [
+        {
+          "decided_at_ms": 4000,
+          "deliver": "none",
+          "id": "card-one"
+        },
+        {
+          "decided_at_ms": 2000,
+          "deliver": "phone",
+          "id": "card-two"
+        }
+      ]
+    },
+    "digest": "d5e9067f6bd3d1f4cfa96fe13e7ee2385a8c9f8a34cb99f0d5385d84b011c95e",
+    "frame": "snapshot"
+  },
+  "changedRead": {
+    "deliveries": [
+      {
+        "decided_at_ms": 4000,
+        "deliver": "none",
+        "id": "card-one"
+      },
+      {
+        "decided_at_ms": 2000,
+        "deliver": "phone",
+        "id": "card-two"
+      }
+    ]
+  },
+  "read": {
+    "deliveries": [
+      {
+        "decided_at_ms": 1000,
+        "deliver": "desktop",
+        "id": "card-one"
+      },
+      {
+        "decided_at_ms": 2000,
+        "deliver": "phone",
+        "id": "card-two"
+      }
+    ]
+  },
+  "request": {
+    "method": "presence.delivery_watch",
+    "params": {
+      "ids": [
+        "card-one",
+        "missing",
+        "card-two",
+        "card-one"
+      ],
+      "kind": "card"
+    }
+  },
+  "snapshot": {
+    "body": {
+      "deliveries": [
+        {
+          "decided_at_ms": 1000,
+          "deliver": "desktop",
+          "id": "card-one"
+        },
+        {
+          "decided_at_ms": 2000,
+          "deliver": "phone",
+          "id": "card-two"
+        }
+      ]
+    },
+    "digest": "b7eb7d2cfd9b21cbb93e5fb916a91433570bb03b17566c6273fe9a42d234740d",
+    "frame": "snapshot"
+  }
+}

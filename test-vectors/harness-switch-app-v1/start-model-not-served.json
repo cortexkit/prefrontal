@@ -1,0 +1,23 @@
+{
+  "consumers": [
+    "desktop",
+    "phone"
+  ],
+  "replies": [
+    {
+      "code": "model_not_served",
+      "message": "The chosen harness doesn't serve that model. Pick a model it lists."
+    }
+  ],
+  "request": {
+    "method": "agent.switch_harness",
+    "params": {
+      "agentId": "switch-app-head",
+      "harness": "claude-code",
+      "model": {
+        "model": "claude",
+        "provider": "anthropic"
+      }
+    }
+  }
+}

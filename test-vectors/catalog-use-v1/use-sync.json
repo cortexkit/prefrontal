@@ -1,0 +1,1 @@
+{"method":"catalog.use_sync","params":{"owner":"prefrontal","request_key":"fixture","seen":[{"incarnation":"initial","package":"@example/catalog-use"}],"users":[{"id":"agent_0000000000000042","kind":"agent"}],"uses":[{"incarnation":"initial","package":"@example/catalog-use","user":{"id":"agent_0000000000000042","kind":"agent"}}]}}

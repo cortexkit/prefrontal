@@ -1,0 +1,86 @@
+{
+  "frame": "response",
+  "reply": {
+    "result": {
+      "alreadyAnswered": false,
+      "ok": true,
+      "request": {
+        "answer": "- Which platforms ship first? [pick]: own answer: \"Ship the web build alone this week\" (answered)",
+        "answerKind": "form",
+        "answerPhotos": true,
+        "answeredAt": 2000,
+        "answeredAtMs": 2000,
+        "answeredBy": "operator:local-direct",
+        "askedAt": 1000,
+        "askerSessionID": "ses_head",
+        "blocking": false,
+        "deliver": "phone",
+        "materialDamage": false,
+        "purpose": "general",
+        "question": "Release plan",
+        "recipientKind": "user",
+        "renudgeAttempts": 0,
+        "requestID": "ask-desk-form-single-own",
+        "reversibility": 0.5,
+        "revision": 1,
+        "round": 1,
+        "rounds": [
+          {
+            "answers": {
+              "pick": {
+                "source": "person",
+                "value": {
+                  "own": "Ship the web build alone this week"
+                }
+              }
+            },
+            "questions": [
+              {
+                "id": "pick",
+                "kind": "single",
+                "options": [
+                  {
+                    "id": "a",
+                    "label": "A"
+                  },
+                  {
+                    "id": "b",
+                    "label": "B"
+                  }
+                ],
+                "recommended": "a",
+                "title": "Which platforms ship first?"
+              }
+            ],
+            "round": 1
+          }
+        ],
+        "silencePolicy": {
+          "effectiveAutonomy": 0.0,
+          "mode": "block"
+        },
+        "title": "Release plan",
+        "urgency": "normal"
+      }
+    }
+  },
+  "request": {
+    "method": "ask.persist_answer",
+    "params": {
+      "answeredAt": 2000,
+      "answers": {
+        "pick": {
+          "own": " Ship the web build alone this week "
+        }
+      },
+      "expectedRevision": 1,
+      "requestID": "ask-desk-form-single-own"
+    }
+  },
+  "route": {
+    "harness": "ck-desktop",
+    "principal": "direct",
+    "scope": null,
+    "session": "ckdesk-install"
+  }
+}

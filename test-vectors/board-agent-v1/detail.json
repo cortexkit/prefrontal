@@ -1,0 +1,36 @@
+{
+  "blocks": [
+    {
+      "blockId": "status.main",
+      "digest": {
+        "title": "Ready for sign-off"
+      },
+      "kind": "status",
+      "lane": "status",
+      "lastSeq": 2,
+      "props": {
+        "text": "Ready for sign-off"
+      },
+      "retired": false,
+      "rev": 2,
+      "revisionLineage": [
+        {
+          "retired": false,
+          "rev": 1,
+          "seq": 1,
+          "supersedes": null
+        },
+        {
+          "retired": false,
+          "rev": 2,
+          "seq": 2,
+          "supersedes": 1
+        }
+      ],
+      "updatedAtMs": 1700000000002
+    }
+  ],
+  "missing": [
+    "missing"
+  ]
+}

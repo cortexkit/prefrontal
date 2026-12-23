@@ -1,0 +1,11 @@
+{
+  "agentId": "agent_host",
+  "agentName": "Host",
+  "eventAtMs": 1800000002000,
+  "excerpt": "You have the floor",
+  "kind": "room_mention",
+  "postSeq": 7,
+  "reason": "floor",
+  "roomId": "rm_read_vector_meeting",
+  "roomTitle": "Release planning"
+}

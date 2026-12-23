@@ -1,0 +1,236 @@
+[
+  {
+    "path": "test-vectors/broca-reader-checks/adopt-open-uploads-v1.1/exchanges.jsonl",
+    "category": "execution-id",
+    "sha256": "55d7fc77e5d67d6a574f85ffb6e1bfd660104a82d4ddc0e96fafae1e51574840",
+    "reason": "Pinned Model Runner adopt-open-uploads-v1.1 serve fixture captured with a stand-in model and provider catalog. The run IDs identify synthetic test sessions, not live runs."
+  },
+  {
+    "path": "test-vectors/broca-reader-checks/immediate-turn-receipt-v1/idle-start.active.session.send.json",
+    "category": "execution-id",
+    "sha256": "6fbabae54e893cb887d174373a10d891ad78917c3ed4aa3b2ccf2abba78b0dce",
+    "reason": "Model Runner (BROCA) immediate-turn-receipt-v1 serve fixture captured with a scripted model. The run IDs identify synthetic test sessions, not live runs."
+  },
+  {
+    "path": "test-vectors/broca-reader-checks/immediate-turn-receipt-v1/idle-start.active.session.send_status.json",
+    "category": "execution-id",
+    "sha256": "6fbabae54e893cb887d174373a10d891ad78917c3ed4aa3b2ccf2abba78b0dce",
+    "reason": "Model Runner (BROCA) immediate-turn-receipt-v1 serve fixture captured with a scripted model. The run IDs identify synthetic test sessions, not live runs."
+  },
+  {
+    "path": "test-vectors/broca-reader-checks/immediate-turn-receipt-v1/idle-start.finished.session.send.json",
+    "category": "execution-id",
+    "sha256": "1c873c39107d693c1e1d9dc73071993d77e25bb3e88568e481c0834ca881e644",
+    "reason": "Model Runner (BROCA) immediate-turn-receipt-v1 serve fixture captured with a scripted model. The run IDs identify synthetic test sessions, not live runs."
+  },
+  {
+    "path": "test-vectors/broca-reader-checks/immediate-turn-receipt-v1/idle-start.finished.session.send_status.json",
+    "category": "execution-id",
+    "sha256": "1c873c39107d693c1e1d9dc73071993d77e25bb3e88568e481c0834ca881e644",
+    "reason": "Model Runner (BROCA) immediate-turn-receipt-v1 serve fixture captured with a scripted model. The run IDs identify synthetic test sessions, not live runs."
+  },
+  {
+    "path": "test-vectors/broca-reader-checks/immediate-turn-receipt-v1/idle-start.initial.session.send.json",
+    "category": "execution-id",
+    "sha256": "6fbabae54e893cb887d174373a10d891ad78917c3ed4aa3b2ccf2abba78b0dce",
+    "reason": "Model Runner (BROCA) immediate-turn-receipt-v1 serve fixture captured with a scripted model. The run IDs identify synthetic test sessions, not live runs."
+  },
+  {
+    "path": "test-vectors/broca-reader-checks/immediate-turn-receipt-v1/idle-start.restarted.session.send.json",
+    "category": "execution-id",
+    "sha256": "1c873c39107d693c1e1d9dc73071993d77e25bb3e88568e481c0834ca881e644",
+    "reason": "Model Runner (BROCA) immediate-turn-receipt-v1 serve fixture captured with a scripted model. The run IDs identify synthetic test sessions, not live runs."
+  },
+  {
+    "path": "test-vectors/broca-reader-checks/immediate-turn-receipt-v1/idle-start.restarted.session.send_status.json",
+    "category": "execution-id",
+    "sha256": "1c873c39107d693c1e1d9dc73071993d77e25bb3e88568e481c0834ca881e644",
+    "reason": "Model Runner (BROCA) immediate-turn-receipt-v1 serve fixture captured with a scripted model. The run IDs identify synthetic test sessions, not live runs."
+  },
+  {
+    "path": "test-vectors/broca-reader-checks/immediate-turn-receipt-v1/interrupt.active.session.send.json",
+    "category": "execution-id",
+    "sha256": "3fa426bb8c26f669999cd435392cb5f509045ea2ac57d461e1f1ae1a9b22468f",
+    "reason": "Model Runner (BROCA) immediate-turn-receipt-v1 serve fixture captured with a scripted model. The run IDs identify synthetic test sessions, not live runs."
+  },
+  {
+    "path": "test-vectors/broca-reader-checks/immediate-turn-receipt-v1/interrupt.active.session.send_status.json",
+    "category": "execution-id",
+    "sha256": "3fa426bb8c26f669999cd435392cb5f509045ea2ac57d461e1f1ae1a9b22468f",
+    "reason": "Model Runner (BROCA) immediate-turn-receipt-v1 serve fixture captured with a scripted model. The run IDs identify synthetic test sessions, not live runs."
+  },
+  {
+    "path": "test-vectors/broca-reader-checks/immediate-turn-receipt-v1/interrupt.finished.session.send.json",
+    "category": "execution-id",
+    "sha256": "f670fba5fb007b5212956356f3e05fc7df260e64c8cfe02fcd05f1722d74f9b2",
+    "reason": "Model Runner (BROCA) immediate-turn-receipt-v1 serve fixture captured with a scripted model. The run IDs identify synthetic test sessions, not live runs."
+  },
+  {
+    "path": "test-vectors/broca-reader-checks/immediate-turn-receipt-v1/interrupt.finished.session.send_status.json",
+    "category": "execution-id",
+    "sha256": "f670fba5fb007b5212956356f3e05fc7df260e64c8cfe02fcd05f1722d74f9b2",
+    "reason": "Model Runner (BROCA) immediate-turn-receipt-v1 serve fixture captured with a scripted model. The run IDs identify synthetic test sessions, not live runs."
+  },
+  {
+    "path": "test-vectors/broca-reader-checks/immediate-turn-receipt-v1/interrupt.initial.session.send.json",
+    "category": "execution-id",
+    "sha256": "3fa426bb8c26f669999cd435392cb5f509045ea2ac57d461e1f1ae1a9b22468f",
+    "reason": "Model Runner (BROCA) immediate-turn-receipt-v1 serve fixture captured with a scripted model. The run IDs identify synthetic test sessions, not live runs."
+  },
+  {
+    "path": "test-vectors/broca-reader-checks/immediate-turn-receipt-v1/interrupt.restarted.session.send.json",
+    "category": "execution-id",
+    "sha256": "f670fba5fb007b5212956356f3e05fc7df260e64c8cfe02fcd05f1722d74f9b2",
+    "reason": "Model Runner (BROCA) immediate-turn-receipt-v1 serve fixture captured with a scripted model. The run IDs identify synthetic test sessions, not live runs."
+  },
+  {
+    "path": "test-vectors/broca-reader-checks/immediate-turn-receipt-v1/interrupt.restarted.session.send_status.json",
+    "category": "execution-id",
+    "sha256": "f670fba5fb007b5212956356f3e05fc7df260e64c8cfe02fcd05f1722d74f9b2",
+    "reason": "Model Runner (BROCA) immediate-turn-receipt-v1 serve fixture captured with a scripted model. The run IDs identify synthetic test sessions, not live runs."
+  },
+  {
+    "path": "test-vectors/broca-reader-checks/immediate-turn-receipt-v1/plain.active.session.send.json",
+    "category": "execution-id",
+    "sha256": "c74255c2be55ea929637a87f7198d60db6c78e6b18acf4d437aec8410f1163ca",
+    "reason": "Model Runner (BROCA) immediate-turn-receipt-v1 serve fixture captured with a scripted model. The run IDs identify synthetic test sessions, not live runs."
+  },
+  {
+    "path": "test-vectors/broca-reader-checks/immediate-turn-receipt-v1/plain.active.session.send_status.json",
+    "category": "execution-id",
+    "sha256": "c74255c2be55ea929637a87f7198d60db6c78e6b18acf4d437aec8410f1163ca",
+    "reason": "Model Runner (BROCA) immediate-turn-receipt-v1 serve fixture captured with a scripted model. The run IDs identify synthetic test sessions, not live runs."
+  },
+  {
+    "path": "test-vectors/broca-reader-checks/immediate-turn-receipt-v1/plain.finished.session.send.json",
+    "category": "execution-id",
+    "sha256": "cd86c6e5bb2b9f0525406fca22cfa8a7fa60e08cd4ea436b869734284cc6b3db",
+    "reason": "Model Runner (BROCA) immediate-turn-receipt-v1 serve fixture captured with a scripted model. The run IDs identify synthetic test sessions, not live runs."
+  },
+  {
+    "path": "test-vectors/broca-reader-checks/immediate-turn-receipt-v1/plain.finished.session.send_status.json",
+    "category": "execution-id",
+    "sha256": "cd86c6e5bb2b9f0525406fca22cfa8a7fa60e08cd4ea436b869734284cc6b3db",
+    "reason": "Model Runner (BROCA) immediate-turn-receipt-v1 serve fixture captured with a scripted model. The run IDs identify synthetic test sessions, not live runs."
+  },
+  {
+    "path": "test-vectors/broca-reader-checks/immediate-turn-receipt-v1/plain.initial.session.send.json",
+    "category": "execution-id",
+    "sha256": "c74255c2be55ea929637a87f7198d60db6c78e6b18acf4d437aec8410f1163ca",
+    "reason": "Model Runner (BROCA) immediate-turn-receipt-v1 serve fixture captured with a scripted model. The run IDs identify synthetic test sessions, not live runs."
+  },
+  {
+    "path": "test-vectors/broca-reader-checks/immediate-turn-receipt-v1/plain.restarted.session.send.json",
+    "category": "execution-id",
+    "sha256": "cd86c6e5bb2b9f0525406fca22cfa8a7fa60e08cd4ea436b869734284cc6b3db",
+    "reason": "Model Runner (BROCA) immediate-turn-receipt-v1 serve fixture captured with a scripted model. The run IDs identify synthetic test sessions, not live runs."
+  },
+  {
+    "path": "test-vectors/broca-reader-checks/immediate-turn-receipt-v1/plain.restarted.session.send_status.json",
+    "category": "execution-id",
+    "sha256": "cd86c6e5bb2b9f0525406fca22cfa8a7fa60e08cd4ea436b869734284cc6b3db",
+    "reason": "Model Runner (BROCA) immediate-turn-receipt-v1 serve fixture captured with a scripted model. The run IDs identify synthetic test sessions, not live runs."
+  },
+  {
+    "path": "test-vectors/broca-reader-checks/queued-turn-receipt-v1/after/resend.json",
+    "category": "execution-id",
+    "sha256": "1ba26f607c661552d569d9af06c64cb41d51127de98b3d7ad61550f4d6b88413",
+    "reason": "Model Runner (BROCA) reply bodies from its in-process module serve test with a temporary session store and a scripted provider; the run ids are derived from that synthetic session's scratch path, not taken from a live run. Copied byte for byte from BROCA's queued-turn-receipt-v1 sample (SHA256SUMS a780cb5bd9ff9b7852a2636abf3e8fa46870bdb15950f3a328533bb53112bf89)."
+  },
+  {
+    "path": "test-vectors/broca-reader-checks/queued-turn-receipt-v1/after/send.status.json",
+    "category": "execution-id",
+    "sha256": "1ba26f607c661552d569d9af06c64cb41d51127de98b3d7ad61550f4d6b88413",
+    "reason": "Model Runner (BROCA) reply bodies from its in-process module serve test with a temporary session store and a scripted provider; the run ids are derived from that synthetic session's scratch path, not taken from a live run. Copied byte for byte from BROCA's queued-turn-receipt-v1 sample (SHA256SUMS a780cb5bd9ff9b7852a2636abf3e8fa46870bdb15950f3a328533bb53112bf89)."
+  },
+  {
+    "path": "test-vectors/broca-reader-checks/queued-turn-receipt-v1/after/session.send_status.json",
+    "category": "execution-id",
+    "sha256": "1ba26f607c661552d569d9af06c64cb41d51127de98b3d7ad61550f4d6b88413",
+    "reason": "Model Runner (BROCA) reply bodies from its in-process module serve test with a temporary session store and a scripted provider; the run ids are derived from that synthetic session's scratch path, not taken from a live run. Copied byte for byte from BROCA's queued-turn-receipt-v1 sample (SHA256SUMS a780cb5bd9ff9b7852a2636abf3e8fa46870bdb15950f3a328533bb53112bf89)."
+  },
+  {
+    "path": "test-vectors/broca-reader-checks/queued-turn-receipt-v1/before/resend.json",
+    "category": "execution-id",
+    "sha256": "e785fff203daf3bb3376ec1430f0abd964643ef79d969ab30c3e44eb72763dd8",
+    "reason": "Model Runner (BROCA) reply bodies from its in-process module serve test with a temporary session store and a scripted provider; the run ids are derived from that synthetic session's scratch path, not taken from a live run. Copied byte for byte from BROCA's queued-turn-receipt-v1 sample (SHA256SUMS a780cb5bd9ff9b7852a2636abf3e8fa46870bdb15950f3a328533bb53112bf89)."
+  },
+  {
+    "path": "test-vectors/broca-reader-checks/queued-turn-receipt-v1/before/send.status.json",
+    "category": "execution-id",
+    "sha256": "e785fff203daf3bb3376ec1430f0abd964643ef79d969ab30c3e44eb72763dd8",
+    "reason": "Model Runner (BROCA) reply bodies from its in-process module serve test with a temporary session store and a scripted provider; the run ids are derived from that synthetic session's scratch path, not taken from a live run. Copied byte for byte from BROCA's queued-turn-receipt-v1 sample (SHA256SUMS a780cb5bd9ff9b7852a2636abf3e8fa46870bdb15950f3a328533bb53112bf89)."
+  },
+  {
+    "path": "test-vectors/broca-reader-checks/queued-turn-receipt-v1/before/session.send_status.json",
+    "category": "execution-id",
+    "sha256": "e785fff203daf3bb3376ec1430f0abd964643ef79d969ab30c3e44eb72763dd8",
+    "reason": "Model Runner (BROCA) reply bodies from its in-process module serve test with a temporary session store and a scripted provider; the run ids are derived from that synthetic session's scratch path, not taken from a live run. Copied byte for byte from BROCA's queued-turn-receipt-v1 sample (SHA256SUMS a780cb5bd9ff9b7852a2636abf3e8fa46870bdb15950f3a328533bb53112bf89)."
+  },
+  {
+    "path": "test-vectors/broca-reader-checks/queued-turn-receipt-v1/immediate/resend.json",
+    "category": "execution-id",
+    "sha256": "25b8930b7b115566d20319c467b9a1021f1cc1a2d22e067a8ac3dc7f8e875f0b",
+    "reason": "Model Runner (BROCA) reply bodies from its in-process module serve test with a temporary session store and a scripted provider; the run ids are derived from that synthetic session's scratch path, not taken from a live run. Copied byte for byte from BROCA's queued-turn-receipt-v1 sample (SHA256SUMS a780cb5bd9ff9b7852a2636abf3e8fa46870bdb15950f3a328533bb53112bf89)."
+  },
+  {
+    "path": "test-vectors/broca-reader-checks/queued-turn-receipt-v1/immediate/send.status.json",
+    "category": "execution-id",
+    "sha256": "1b8efa74480ab94ed4cf5b92e1a97d83f4a7cbe593abd2b146c5a5154920266b",
+    "reason": "Model Runner (BROCA) reply bodies from its in-process module serve test with a temporary session store and a scripted provider; the run ids are derived from that synthetic session's scratch path, not taken from a live run. Copied byte for byte from BROCA's queued-turn-receipt-v1 sample (SHA256SUMS a780cb5bd9ff9b7852a2636abf3e8fa46870bdb15950f3a328533bb53112bf89)."
+  },
+  {
+    "path": "test-vectors/broca-reader-checks/queued-turn-receipt-v1/immediate/session.send_status.json",
+    "category": "execution-id",
+    "sha256": "1b8efa74480ab94ed4cf5b92e1a97d83f4a7cbe593abd2b146c5a5154920266b",
+    "reason": "Model Runner (BROCA) reply bodies from its in-process module serve test with a temporary session store and a scripted provider; the run ids are derived from that synthetic session's scratch path, not taken from a live run. Copied byte for byte from BROCA's queued-turn-receipt-v1 sample (SHA256SUMS a780cb5bd9ff9b7852a2636abf3e8fa46870bdb15950f3a328533bb53112bf89)."
+  },
+  {
+    "path": "test-vectors/broca-reader-checks/reply-method-v1/session.head.cleared.reply.json",
+    "category": "execution-id",
+    "sha256": "a938c7e8163519a708599765a12bada2be3ae608e1b464d973c7b6138377af77",
+    "reason": "Pinned Model Runner reply-method-v1 serve fixture with scripted model and tool responses. The run IDs identify the synthetic fixture session, not a live run."
+  },
+  {
+    "path": "test-vectors/broca-reader-checks/reply-method-v1/session.head.say.reply.json",
+    "category": "execution-id",
+    "sha256": "930b70f1328fb46b7cb5f866d3518ad2f6a5c1781c8a0ca4dc729fd68b4a3ab5",
+    "reason": "Pinned Model Runner reply-method-v1 serve fixture with scripted model and tool responses. The run IDs identify the synthetic fixture session, not a live run."
+  },
+  {
+    "path": "test-vectors/broca-reader-checks/reply-method-v1/session.head.text.reply.json",
+    "category": "execution-id",
+    "sha256": "b75be649147820ba00453fcd1fb99ab805e27b0775e6a0129ad4d2c82ad0d1a0",
+    "reason": "Pinned Model Runner reply-method-v1 serve fixture with scripted model and tool responses. The run IDs identify the synthetic fixture session, not a live run."
+  },
+  {
+    "path": "test-vectors/broca-reader-checks/reply-method-v1/session.read.opt-in.reply.json",
+    "category": "execution-id",
+    "sha256": "b7d9af7a33cef2518a66367e669159ff7b8328294f7b9d40f9863feb41b81302",
+    "reason": "Pinned Model Runner reply-method-v1 serve fixture with scripted model and tool responses. The run IDs identify the synthetic fixture session, not a live run."
+  },
+  {
+    "path": "test-vectors/broca-reader-checks/reply-method-v1/session.read.plain.reply.json",
+    "category": "execution-id",
+    "sha256": "fc157c5143c952763f28aca13d532781226a5aed5484bcf4cab0e4bc8ee29790",
+    "reason": "Pinned Model Runner reply-method-v1 serve fixture with scripted model and tool responses. The run IDs identify the synthetic fixture session, not a live run."
+  },
+  {
+    "path": "test-vectors/broca-reader-checks/reply-method-v1/session.subscribe.live.frames.jsonl",
+    "category": "execution-id",
+    "sha256": "7c338692b07041b2412aefba431e2dceedbae9ddcd129f013315d2ba0b56abf6",
+    "reason": "Pinned Model Runner reply-method-v1 serve fixture with scripted model and tool responses. The run IDs identify the synthetic fixture session, not a live run."
+  },
+  {
+    "path": "test-vectors/broca-reader-checks/tool-result-cut-v1/cut-off.entries.json",
+    "category": "execution-id",
+    "sha256": "ba4a769181b9d402f163c431f2cbe16ec7fd201df50021a1c0efa47b4c6432ad",
+    "reason": "Pinned Model Runner tool-result-cut-v1 session.read capture of the scripted fake provider and cut-fixture call. The run IDs identify the synthetic fixture, not a live run."
+  },
+  {
+    "path": "test-vectors/broca-reader-checks/tool-result-cut-v1/cut-on.entries.json",
+    "category": "execution-id",
+    "sha256": "621e84504a2144a591af8f8d2635260e5c9f748581261e4183c8e42d0f1a82e9",
+    "reason": "Pinned Model Runner tool-result-cut-v1 session.read capture of the scripted fake provider and cut-fixture call. The run IDs identify the synthetic fixture, not a live run."
+  }
+]

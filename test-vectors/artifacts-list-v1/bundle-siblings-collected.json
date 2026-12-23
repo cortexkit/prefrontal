@@ -1,0 +1,51 @@
+{
+  "manifest": {
+    "agent": "<owner-agent>",
+    "created_at_ms": "<served-at>",
+    "entry": "index.html",
+    "files": {
+      "img/logo.png": {
+        "artifact": "<file:bundle-siblings-collected:img/logo.png>",
+        "mime": "image/png",
+        "sha256": "2323e0e7da7ccf37a49d86b32ddebe5002af71ed9c27aba1a43da7eb918bd438",
+        "size": 9
+      },
+      "index.html": {
+        "artifact": "<file:bundle-siblings-collected:index.html>",
+        "mime": "text/html",
+        "sha256": "e6d693f0a26081dd12d0ed287c198da4251f43b415d0dd45af3b978887847790",
+        "size": 86
+      },
+      "style.css": {
+        "artifact": "<file:bundle-siblings-collected:style.css>",
+        "mime": "text/css",
+        "sha256": "0af36560c6cb8bd1a80d0d8ceae12418197af74f7620a705249781f918398d72",
+        "size": 18
+      }
+    },
+    "network": "unknown",
+    "omitted": [],
+    "session": {
+      "harness": "opencode",
+      "session": "<owner-session>"
+    },
+    "version": 1
+  },
+  "reply": {
+    "result": {
+      "bundle": "<bundle:bundle-siblings-collected>",
+      "bytes": 113,
+      "entry": "index.html",
+      "files": 3,
+      "omitted": [],
+      "reused": false
+    }
+  },
+  "request": {
+    "method": "page.bundle",
+    "params": {
+      "artifact": "<artifact:bundle-siblings-collected>"
+    }
+  },
+  "tag": "artifacts-list-v1"
+}

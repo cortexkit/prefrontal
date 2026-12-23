@@ -1,0 +1,30 @@
+{
+  "request": {
+    "agent_id": "agent_00000001"
+  },
+  "result": {
+    "contracts": [
+      {
+        "contract": "prefrontal/worker.swe@1",
+        "role": "builtin",
+        "source": "builtin",
+        "state": "ok"
+      },
+      {
+        "contract": "prefrontal/reader@1",
+        "role": {
+          "package": "@example/persona-reader",
+          "version": "1.0.0"
+        },
+        "source": "persona",
+        "state": "ok"
+      },
+      {
+        "contract": "prefrontal/panelist@1",
+        "role": "builtin",
+        "source": "builtin",
+        "state": "ok"
+      }
+    ]
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "operation": "peer_send",
+  "args": {
+    "agent": " RIDGE ",
+    "message": " land once ",
+    "urgency": "medium"
+  },
+  "sender_session_id": "ses_main",
+  "created_at_ms": 179999,
+  "outcome": {
+    "outcome": "queued",
+    "pmid": "pm_3f783407c5183ac19a683e92b333d0b2"
+  }
+}

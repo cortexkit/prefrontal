@@ -1,0 +1,37 @@
+{
+  "template_revision": 7,
+ "record_schema": {
+  "name": "core.peer_send",
+  "revision": 1,
+  "fields": {
+   "toAgent": "agent_id",
+   "messageId": "id",
+   "state": "code"
+  }
+ },
+ "reads": [],
+ "template": {
+  "row": {
+   "schema": "occipital.template/1",
+   "profile": "tool_row",
+   "executionDialect": "1.0",
+   "catalog": {
+    "version": "1.1",
+    "digest": "sha256:91c70fc8da7937f8c1acfa4d7b41c0ac4a716fde3a224d14124b65bcaaedc0e1"
+   },
+   "reads": [],
+   "source": "<ToolHeader icon=\"message\" title={\"To \" + (input.agent ?? input.agent_id ?? \"an agent\")} subtitle={input.urgency == \"high\" ? \"Urgent\" : null}>\n<Slot width=\"short\" needs={view.record}>\n{view.record.outcome == \"error\" ? <ToolText tone=\"danger\" text=\"Not sent\" /> : view.record.state == \"held\" ? <ToolText tone=\"muted\" text=\"Queued\" /> : <ToolText tone=\"success\" text=\"Sent ✓\" />}\n</Slot>\n</ToolHeader>\n\n<ToolText markdown={true} maxLines={3} text={input.message ?? \"\"} />\n"
+  },
+  "page": {
+   "schema": "occipital.template/1",
+   "profile": "tool_page",
+   "executionDialect": "1.0",
+   "catalog": {
+    "version": "1.1",
+    "digest": "sha256:91c70fc8da7937f8c1acfa4d7b41c0ac4a716fde3a224d14124b65bcaaedc0e1"
+   },
+   "reads": [],
+   "source": "<AppPage id={\"peer:\" + (view.record.toAgent ?? \"\")} />\n"
+  }
+ }
+}

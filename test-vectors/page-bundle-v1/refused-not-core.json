@@ -1,0 +1,53 @@
+{
+  "provider_frames": [
+    {
+      "module": "aft",
+      "replayed": "collect-refused-not-core",
+      "reply": {
+        "binary": false,
+        "body": {
+          "data": {
+            "code": "page_caller_refused",
+            "detail": {},
+            "message": "page.collect serves only core's management principal"
+          },
+          "op": "page.collect",
+          "status": "error"
+        }
+      },
+      "request": {
+        "op": "page.collect",
+        "params": {
+          "entry": "site/index.html",
+          "harness": "opencode",
+          "limits": {
+            "deadline_ms": 5000,
+            "entry_max_bytes": 2097152,
+            "import_depth": 1,
+            "max_file_bytes": 8388608,
+            "max_files": 64,
+            "max_total_bytes": 20971520
+          },
+          "session": "<head-session>"
+        }
+      }
+    }
+  ],
+  "reply": {
+    "code": "page_caller_refused",
+    "detail": {},
+    "message": "page.collect serves only core's management principal"
+  },
+  "request": {
+    "method": "page.bundle",
+    "params": {
+      "harness": "opencode",
+      "path": "site/index.html",
+      "session": "<head-session>"
+    }
+  },
+  "route": {
+    "harness": "fed-phone:pages",
+    "principal": "reserved:callosum"
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "request": {
+    "correlation": { "session_id": "assembly-session", "turn_id": "turn-1" },
+    "material_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "suffix_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  "response": { "kind": "recorded" }
+}

@@ -1,0 +1,12 @@
+[package]
+name = "cortexkit-cow"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }
+
+[dev-dependencies]
+prefrontal-test-support = { path = "../prefrontal-test-support" }

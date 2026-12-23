@@ -1,0 +1,50 @@
+[
+  {
+    "path": "crates/broca-wire/tests/golden/session_read.tool_turn.json",
+    "added_envelope_roles": [
+      "user",
+      "assistant",
+      "tool",
+      "assistant"
+    ],
+    "only_added_role": true,
+    "before_sha256": "82762d9d97912d69cd211c80fcff553730f83d933c47450a6b6c2c857342f950",
+    "after_sha256": "d31c829fbf8dcdda037e24bbe8b166b89d564ed773301572b0ff71719df82409"
+  },
+  {
+    "path": "crates/broca-wire/tests/golden/session_read.default_display_facts_baseline.json",
+    "added_envelope_roles": [
+      "user",
+      "assistant",
+      "tool",
+      "assistant"
+    ],
+    "only_added_role": true,
+    "before_sha256": "ebe67eba131762376130e43944e4716afa2521fdc50c3e6f6b1ef9875b69f712",
+    "after_sha256": "d983aa9e1adec653b020aef81eb765a082cbe315e0a9feefbf7530fd0c818fa9"
+  },
+  {
+    "path": "crates/broca-wire/tests/golden/session_read.two_episode.json",
+    "added_envelope_roles": [
+      "user",
+      "assistant",
+      "user",
+      "assistant"
+    ],
+    "only_added_role": true,
+    "before_sha256": "1d8bb05a446dd778d2c9f1aa94d13de780b34f6285eeff16e15bc38c32ee506e",
+    "after_sha256": "5aee5067fd5bb22f2ddd26abf99621562056c9e5fd615357a3066596231d88cd"
+  },
+  {
+    "path": "crates/broca-wire/tests/golden/session_read.two_episode.descriptors.json",
+    "added_envelope_roles": [
+      "user",
+      "assistant",
+      "user",
+      "assistant"
+    ],
+    "only_added_role": true,
+    "before_sha256": "73ab4d8c02c1713958c953ef66526ae2999e1d02f074695bc812712a4a51d9ed",
+    "after_sha256": "aebde543b79f817f7287d3d783423e6dc5be1bd1acd0542b8ca093eb283b1efe"
+  }
+]

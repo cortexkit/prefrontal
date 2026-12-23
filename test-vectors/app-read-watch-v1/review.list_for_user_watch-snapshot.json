@@ -1,0 +1,134 @@
+{
+  "changed": {
+    "body": {
+      "nextCursor": null,
+      "reviews": [
+        {
+          "agentId": "agent_aaaaaaaa",
+          "agentName": "agent_aaaaaaaa",
+          "agentReplies": 0,
+          "askId": null,
+          "createdAtMs": 100,
+          "id": "rev_watch_1",
+          "lastAgentReplyAtMs": null,
+          "notes": 1,
+          "openNotes": 1,
+          "projectId": "watch-project",
+          "projectRoot": "/fixture/project",
+          "projectRoots": [
+            "/fixture/project"
+          ],
+          "rounds": 1,
+          "subject": {
+            "artifact": "art_0000000000000001",
+            "kind": "artifact",
+            "mime": "text/html"
+          },
+          "title": "Document revision 22",
+          "updatedAtMs": 100
+        }
+      ]
+    },
+    "digest": "cd0b5215ca3547d4f668b37967c3c5fab3129786ae5b3b3229af0c5af5123c58",
+    "frame": "snapshot"
+  },
+  "changedRead": {
+    "nextCursor": null,
+    "reviews": [
+      {
+        "agentId": "agent_aaaaaaaa",
+        "agentName": "agent_aaaaaaaa",
+        "agentReplies": 0,
+        "askId": null,
+        "createdAtMs": 100,
+        "id": "rev_watch_1",
+        "lastAgentReplyAtMs": null,
+        "notes": 1,
+        "openNotes": 1,
+        "projectId": "watch-project",
+        "projectRoot": "/fixture/project",
+        "projectRoots": [
+          "/fixture/project"
+        ],
+        "rounds": 1,
+        "subject": {
+          "artifact": "art_0000000000000001",
+          "kind": "artifact",
+          "mime": "text/html"
+        },
+        "title": "Document revision 22",
+        "updatedAtMs": 100
+      }
+    ]
+  },
+  "read": {
+    "nextCursor": null,
+    "reviews": [
+      {
+        "agentId": "agent_aaaaaaaa",
+        "agentName": "agent_aaaaaaaa",
+        "agentReplies": 0,
+        "askId": null,
+        "createdAtMs": 100,
+        "id": "rev_watch_1",
+        "lastAgentReplyAtMs": null,
+        "notes": 1,
+        "openNotes": 1,
+        "projectId": "watch-project",
+        "projectRoot": "/fixture/project",
+        "projectRoots": [
+          "/fixture/project"
+        ],
+        "rounds": 1,
+        "subject": {
+          "artifact": "art_0000000000000001",
+          "kind": "artifact",
+          "mime": "text/html"
+        },
+        "title": "Document revision 21",
+        "updatedAtMs": 100
+      }
+    ]
+  },
+  "request": {
+    "method": "review.list_for_user_watch",
+    "params": {
+      "agentId": "agent_aaaaaaaa",
+      "projectId": "watch-project",
+      "workspaceId": "watch-workspace"
+    }
+  },
+  "snapshot": {
+    "body": {
+      "nextCursor": null,
+      "reviews": [
+        {
+          "agentId": "agent_aaaaaaaa",
+          "agentName": "agent_aaaaaaaa",
+          "agentReplies": 0,
+          "askId": null,
+          "createdAtMs": 100,
+          "id": "rev_watch_1",
+          "lastAgentReplyAtMs": null,
+          "notes": 1,
+          "openNotes": 1,
+          "projectId": "watch-project",
+          "projectRoot": "/fixture/project",
+          "projectRoots": [
+            "/fixture/project"
+          ],
+          "rounds": 1,
+          "subject": {
+            "artifact": "art_0000000000000001",
+            "kind": "artifact",
+            "mime": "text/html"
+          },
+          "title": "Document revision 21",
+          "updatedAtMs": 100
+        }
+      ]
+    },
+    "digest": "6d9e889727dfb3030c1787bbaedbc6293e70347c5be2a67e27410c3690c2d5ad",
+    "frame": "snapshot"
+  }
+}

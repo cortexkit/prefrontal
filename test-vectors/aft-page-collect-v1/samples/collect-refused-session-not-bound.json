@@ -1,0 +1,27 @@
+{
+  "request": {
+    "op": "page.collect",
+    "params": {
+      "harness": "test-harness",
+      "session": "no-such-session",
+      "entry": "site/index.html",
+      "limits": {
+        "entry_max_bytes": 2097152,
+        "max_files": 64,
+        "max_file_bytes": 8388608,
+        "max_total_bytes": 20971520,
+        "import_depth": 1,
+        "deadline_ms": 5000
+      }
+    }
+  },
+  "reply": {
+    "op": "page.collect",
+    "status": "error",
+    "data": {
+      "code": "session_not_bound",
+      "message": "no live tool route of this session is bound to AFT",
+      "detail": {}
+    }
+  }
+}

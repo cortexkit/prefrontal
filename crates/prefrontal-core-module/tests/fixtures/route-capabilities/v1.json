@@ -1,0 +1,37 @@
+{
+  "fixture_version": 1,
+  "assumption": "A-13 verified",
+  "sources": [
+    "crates/prefrontal-core/src/harness/mod.rs:196-213",
+    "crates/prefrontal-core-module/src/harness_controls.rs"
+  ],
+  "support_vocabulary": ["native", "emulated", "unsupported"],
+  "projects_overview_agent": {
+    "sessionId": "pi-session",
+    "harness": "pi",
+    "route": "pi_plugin"
+  },
+  "routes": {
+    "opencode_plugin": {
+      "abort": { "kind": "native" },
+      "model_switch": { "kind": "native" },
+      "enqueue": { "kind": "emulated", "strategy": "enqueue_next_turn" },
+      "steer": { "kind": "native" },
+      "prompt": { "kind": "native" }
+    },
+    "pi_plugin": {
+      "abort": { "kind": "native" },
+      "model_switch": { "kind": "native" },
+      "enqueue": { "kind": "native" },
+      "steer": { "kind": "native" },
+      "prompt": { "kind": "native" }
+    },
+    "pi_rpc": {
+      "abort": { "kind": "unsupported" },
+      "model_switch": { "kind": "unsupported" },
+      "enqueue": { "kind": "unsupported" },
+      "steer": { "kind": "unsupported" },
+      "prompt": { "kind": "unsupported" }
+    }
+  }
+}

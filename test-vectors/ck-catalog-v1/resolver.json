@@ -1,0 +1,2490 @@
+{
+  "schema": "ck-catalog-v1/resolver",
+  "rules": {
+    "versions": "SemVer 2.0.0 without build metadata; every core part (major, minor, patch) is at most 2^53 - 1 everywhere a version appears",
+    "capability_token": "^cap\\/[a-z][a-z0-9]*(\\.[a-z][a-z0-9]*)?@[1-9][0-9]*$",
+    "range_grammar": "range := set (\"||\" set)*; set := comparator (whitespace comparator)*; comparator := \"*\" | op? partial; op := ^ ~ >= <= > < =; partial := N | N.N | N.N.N | N.N.N-prerelease",
+    "prerelease": "a prerelease version satisfies a range only when one ||-set is exactly that version (bare or =); a prerelease anywhere else in a range is range_invalid",
+    "eligibility": "status available, and every requires.capabilities token is declared by a local module (exact string match)",
+    "algorithm": "in passes: walk breadth-first from the root, dependencies in name order; pick each package once per pass as the highest eligible version satisfying every range recorded for it so far, then record that version's requires.packages ranges (keyed by requester name@version). Stop after a pass that records nothing new. Recorded ranges are never removed. Then check cycles, then body references.",
+    "pin_stability": "the synthetic root requires every current pin at =version except subject roots and pinned dependencies no non-subject root reaches; install subjects only the new root, named upgrade subjects that root, and upgrade all subjects every root. A conflicting exact pin refuses pin_conflict.",
+    "refusal_detail": "ranges are listed sorted by requested_by; '(root)' is the spec's own range; other requesters are name@version",
+    "picks_order": "picks and moves are objects keyed by package name in ascending order"
+  },
+  "ranges": [
+    {
+      "range": "^1",
+      "version": "1.0.0",
+      "satisfies": true
+    },
+    {
+      "range": "^1",
+      "version": "1.9.3",
+      "satisfies": true
+    },
+    {
+      "range": "^1",
+      "version": "2.0.0",
+      "satisfies": false
+    },
+    {
+      "range": "^1",
+      "version": "0.9.0",
+      "satisfies": false
+    },
+    {
+      "range": "^1.2",
+      "version": "1.2.0",
+      "satisfies": true
+    },
+    {
+      "range": "^1.2",
+      "version": "1.1.9",
+      "satisfies": false
+    },
+    {
+      "range": "^1.2.3",
+      "version": "1.2.3",
+      "satisfies": true
+    },
+    {
+      "range": "^1.2.3",
+      "version": "1.2.2",
+      "satisfies": false
+    },
+    {
+      "range": "^1.2.3",
+      "version": "1.99.0",
+      "satisfies": true
+    },
+    {
+      "range": "^0.2.3",
+      "version": "0.2.9",
+      "satisfies": true
+    },
+    {
+      "range": "^0.2.3",
+      "version": "0.3.0",
+      "satisfies": false
+    },
+    {
+      "range": "^0.0.3",
+      "version": "0.0.3",
+      "satisfies": true
+    },
+    {
+      "range": "^0.0.3",
+      "version": "0.0.4",
+      "satisfies": false
+    },
+    {
+      "range": "^0.0",
+      "version": "0.0.9",
+      "satisfies": true
+    },
+    {
+      "range": "^0.0",
+      "version": "0.1.0",
+      "satisfies": false
+    },
+    {
+      "range": "^0",
+      "version": "0.9.9",
+      "satisfies": true
+    },
+    {
+      "range": "^0",
+      "version": "1.0.0",
+      "satisfies": false
+    },
+    {
+      "range": "~1",
+      "version": "1.9.0",
+      "satisfies": true
+    },
+    {
+      "range": "~1.2",
+      "version": "1.2.9",
+      "satisfies": true
+    },
+    {
+      "range": "~1.2",
+      "version": "1.3.0",
+      "satisfies": false
+    },
+    {
+      "range": "~1.2.3",
+      "version": "1.2.2",
+      "satisfies": false
+    },
+    {
+      "range": "~1.2.3",
+      "version": "1.2.9",
+      "satisfies": true
+    },
+    {
+      "range": "1",
+      "version": "1.5.0",
+      "satisfies": true
+    },
+    {
+      "range": "1.2",
+      "version": "1.2.7",
+      "satisfies": true
+    },
+    {
+      "range": "1.2",
+      "version": "1.3.0",
+      "satisfies": false
+    },
+    {
+      "range": "1.2.3",
+      "version": "1.2.3",
+      "satisfies": true
+    },
+    {
+      "range": "1.2.3",
+      "version": "1.2.4",
+      "satisfies": false
+    },
+    {
+      "range": "=1.2.3",
+      "version": "1.2.3",
+      "satisfies": true
+    },
+    {
+      "range": "=1.2",
+      "version": "1.2.5",
+      "satisfies": true
+    },
+    {
+      "range": ">=1.2.3",
+      "version": "2.0.0",
+      "satisfies": true
+    },
+    {
+      "range": ">1.2.3",
+      "version": "1.2.3",
+      "satisfies": false
+    },
+    {
+      "range": ">1.2",
+      "version": "1.2.9",
+      "satisfies": false
+    },
+    {
+      "range": ">1.2",
+      "version": "1.3.0",
+      "satisfies": true
+    },
+    {
+      "range": "<1.2",
+      "version": "1.1.9",
+      "satisfies": true
+    },
+    {
+      "range": "<1.2",
+      "version": "1.2.0",
+      "satisfies": false
+    },
+    {
+      "range": "<=1.2",
+      "version": "1.2.9",
+      "satisfies": true
+    },
+    {
+      "range": "<=1.2",
+      "version": "1.3.0",
+      "satisfies": false
+    },
+    {
+      "range": "<=1.2.3",
+      "version": "1.2.3",
+      "satisfies": true
+    },
+    {
+      "range": "<=1.2.3",
+      "version": "1.2.4",
+      "satisfies": false
+    },
+    {
+      "range": ">=1.2.0 <1.4.0",
+      "version": "1.3.9",
+      "satisfies": true
+    },
+    {
+      "range": ">=1.2.0 <1.4.0",
+      "version": "1.4.0",
+      "satisfies": false
+    },
+    {
+      "range": "^1 || ^3",
+      "version": "3.1.0",
+      "satisfies": true
+    },
+    {
+      "range": "^1 || ^3",
+      "version": "2.0.0",
+      "satisfies": false
+    },
+    {
+      "range": "^1||^3",
+      "version": "1.0.0",
+      "satisfies": true
+    },
+    {
+      "range": "*",
+      "version": "5.0.0",
+      "satisfies": true
+    },
+    {
+      "range": "*",
+      "version": "0.0.0",
+      "satisfies": true
+    },
+    {
+      "range": "*",
+      "version": "1.0.0-beta.1",
+      "satisfies": false
+    },
+    {
+      "range": "^1",
+      "version": "1.3.0-beta.1",
+      "satisfies": false
+    },
+    {
+      "range": "<1.3.0",
+      "version": "1.3.0-beta.1",
+      "satisfies": false
+    },
+    {
+      "range": "1.3.0",
+      "version": "1.3.0-beta.1",
+      "satisfies": false
+    },
+    {
+      "range": "1.3.0-beta.1",
+      "version": "1.3.0-beta.1",
+      "satisfies": true
+    },
+    {
+      "range": "=1.3.0-beta.1",
+      "version": "1.3.0-beta.1",
+      "satisfies": true
+    },
+    {
+      "range": "1.3.0-beta.1",
+      "version": "1.3.0-beta.2",
+      "satisfies": false
+    },
+    {
+      "range": "1.3.0-beta.1",
+      "version": "1.3.0",
+      "satisfies": false
+    },
+    {
+      "range": "1.3.0-beta.1 || ^2",
+      "version": "1.3.0-beta.1",
+      "satisfies": true
+    },
+    {
+      "range": "=9007199254740991.0.0",
+      "version": "9007199254740991.0.0",
+      "satisfies": true
+    }
+  ],
+  "invalid_ranges": [
+    {
+      "range": "",
+      "code": "range_invalid"
+    },
+    {
+      "range": " ",
+      "code": "range_invalid"
+    },
+    {
+      "range": "latest",
+      "code": "range_invalid"
+    },
+    {
+      "range": "^",
+      "code": "range_invalid"
+    },
+    {
+      "range": "1.x",
+      "code": "range_invalid"
+    },
+    {
+      "range": "1.2.*",
+      "code": "range_invalid"
+    },
+    {
+      "range": "v1.2.3",
+      "code": "range_invalid"
+    },
+    {
+      "range": ">= 1.2.3",
+      "code": "range_invalid"
+    },
+    {
+      "range": "1.2 - 1.4",
+      "code": "range_invalid"
+    },
+    {
+      "range": "^1.2.3-beta.1",
+      "code": "range_invalid"
+    },
+    {
+      "range": ">=1.0.0-rc.1",
+      "code": "range_invalid"
+    },
+    {
+      "range": "~1.2.3-beta",
+      "code": "range_invalid"
+    },
+    {
+      "range": "1.3.0-beta.1 >=1.0.0",
+      "code": "range_invalid"
+    },
+    {
+      "range": "1.2.3+build",
+      "code": "range_invalid"
+    },
+    {
+      "range": "01.2.3",
+      "code": "range_invalid"
+    },
+    {
+      "range": "* >1",
+      "code": "range_invalid"
+    },
+    {
+      "range": "1 ||",
+      "code": "range_invalid"
+    }
+  ],
+  "precedence_ascending": [
+    "1.0.0-alpha",
+    "1.0.0-alpha.1",
+    "1.0.0-alpha.beta",
+    "1.0.0-beta",
+    "1.0.0-beta.2",
+    "1.0.0-beta.11",
+    "1.0.0-rc.1",
+    "1.0.0",
+    "1.0.1",
+    "1.1.0",
+    "1.10.0",
+    "2.0.0"
+  ],
+  "invalid_versions": [
+    {
+      "version": "1.0",
+      "code": "version_invalid"
+    },
+    {
+      "version": "1",
+      "code": "version_invalid"
+    },
+    {
+      "version": "1.0.0+build.1",
+      "code": "version_invalid"
+    },
+    {
+      "version": "01.0.0",
+      "code": "version_invalid"
+    },
+    {
+      "version": "1.0.0-01",
+      "code": "version_invalid"
+    },
+    {
+      "version": "v1.0.0",
+      "code": "version_invalid"
+    },
+    {
+      "version": "1.0.0-",
+      "code": "version_invalid"
+    },
+    {
+      "version": "1.0.0-beta..1",
+      "code": "version_invalid"
+    },
+    {
+      "version": "1.0.0 ",
+      "code": "version_invalid"
+    },
+    {
+      "version": "9007199254740992.0.0",
+      "code": "version_invalid"
+    },
+    {
+      "version": "0.9007199254740992.0",
+      "code": "version_invalid"
+    },
+    {
+      "version": "0.0.9007199254740992",
+      "code": "version_invalid"
+    }
+  ],
+  "capability_tokens": {
+    "valid": [
+      "cap/code.read@1",
+      "cap/shell@1",
+      "cap/flow.template@2",
+      "cap/code.read@10"
+    ],
+    "invalid": [
+      "code.read@1",
+      "cap/code.read",
+      "cap/code.read@0",
+      "cap/code.read@01",
+      "cap/Code.read@1",
+      "cap/code.read.all@1",
+      "cap/code_read@1",
+      "flow-templates/v1",
+      "cap/.read@1",
+      "cap/code.@1",
+      "cap/memory-profile.read@1",
+      "cap/code-x.read@1",
+      "cap/code.re-ad@1",
+      "cap/1code.read@1",
+      "cap/code.1read@1"
+    ]
+  },
+  "capability_manifest_mapping": {
+    "pairs": [
+      {
+        "token": "cap/code.read@1",
+        "capability": "cap-code-read/v1"
+      },
+      {
+        "token": "cap/shell@1",
+        "capability": "cap-shell/v1"
+      },
+      {
+        "token": "cap/flow.template@2",
+        "capability": "cap-flow-template/v2"
+      },
+      {
+        "token": "cap/code.read@10",
+        "capability": "cap-code-read/v10"
+      },
+      {
+        "token": "cap/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@1",
+        "capability": "cap-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/v1"
+      }
+    ],
+    "token_too_long": "cap/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@1",
+    "capability_not_a_token": [
+      "cap-a-b-c/v1",
+      "cap-/v1",
+      "cap-code-/v1",
+      "flow-scopes/v1",
+      "cap-code-read/v0",
+      "cap-Code-read/v1"
+    ]
+  },
+  "cases": [
+    {
+      "name": "highest_in_range",
+      "note": "",
+      "local_capabilities": [],
+      "registry": {
+        "@x/head": [
+          {
+            "version": "1.0.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {}
+            }
+          },
+          {
+            "version": "1.2.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {}
+            }
+          },
+          {
+            "version": "2.0.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {}
+            }
+          }
+        ]
+      },
+      "root": {
+        "package": "@x/head",
+        "range": "^1"
+      },
+      "expect": {
+        "ok": true,
+        "picks": {
+          "@x/head": "1.2.0"
+        }
+      }
+    },
+    {
+      "name": "withdrawn_skipped",
+      "note": "",
+      "local_capabilities": [],
+      "registry": {
+        "@x/head": [
+          {
+            "version": "1.1.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {}
+            }
+          },
+          {
+            "version": "1.2.0",
+            "kind": "persona",
+            "status": "withdrawn",
+            "requires": {
+              "capabilities": [],
+              "packages": {}
+            }
+          }
+        ]
+      },
+      "root": {
+        "package": "@x/head",
+        "range": "^1"
+      },
+      "expect": {
+        "ok": true,
+        "picks": {
+          "@x/head": "1.1.0"
+        }
+      }
+    },
+    {
+      "name": "tombstoned_and_revoked_skipped",
+      "note": "",
+      "local_capabilities": [],
+      "registry": {
+        "@x/head": [
+          {
+            "version": "1.1.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {}
+            }
+          },
+          {
+            "version": "1.2.0",
+            "kind": "persona",
+            "status": "revoked",
+            "requires": {
+              "capabilities": [],
+              "packages": {}
+            }
+          },
+          {
+            "version": "1.3.0",
+            "kind": "persona",
+            "status": "tombstoned",
+            "requires": {
+              "capabilities": [],
+              "packages": {}
+            }
+          }
+        ]
+      },
+      "root": {
+        "package": "@x/head",
+        "range": "^1"
+      },
+      "expect": {
+        "ok": true,
+        "picks": {
+          "@x/head": "1.1.0"
+        }
+      }
+    },
+    {
+      "name": "exact_range_on_withdrawn_version",
+      "note": "resolution skips a withdrawn version even when the range names it exactly; an existing pin to it keeps working, outside resolution",
+      "local_capabilities": [],
+      "registry": {
+        "@x/head": [
+          {
+            "version": "1.1.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {}
+            }
+          },
+          {
+            "version": "1.2.0",
+            "kind": "persona",
+            "status": "withdrawn",
+            "requires": {
+              "capabilities": [],
+              "packages": {}
+            }
+          }
+        ]
+      },
+      "root": {
+        "package": "@x/head",
+        "range": "1.2.0"
+      },
+      "expect": {
+        "ok": false,
+        "refusal": {
+          "code": "no_matching_version",
+          "package": "@x/head",
+          "ranges": [
+            {
+              "requested_by": "(root)",
+              "range": "1.2.0"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "prerelease_not_picked_by_range",
+      "note": "",
+      "local_capabilities": [],
+      "registry": {
+        "@x/head": [
+          {
+            "version": "1.2.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {}
+            }
+          },
+          {
+            "version": "1.3.0-beta.1",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {}
+            }
+          }
+        ]
+      },
+      "root": {
+        "package": "@x/head",
+        "range": "^1"
+      },
+      "expect": {
+        "ok": true,
+        "picks": {
+          "@x/head": "1.2.0"
+        }
+      }
+    },
+    {
+      "name": "prerelease_named_exactly",
+      "note": "",
+      "local_capabilities": [],
+      "registry": {
+        "@x/head": [
+          {
+            "version": "1.2.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {}
+            }
+          },
+          {
+            "version": "1.3.0-beta.1",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {}
+            }
+          }
+        ]
+      },
+      "root": {
+        "package": "@x/head",
+        "range": "1.3.0-beta.1"
+      },
+      "expect": {
+        "ok": true,
+        "picks": {
+          "@x/head": "1.3.0-beta.1"
+        }
+      }
+    },
+    {
+      "name": "capability_filter",
+      "note": "1.3.0 needs a token no local module declares; tokens match by exact string",
+      "local_capabilities": [
+        "cap/flow.template@1"
+      ],
+      "registry": {
+        "@x/head": [
+          {
+            "version": "1.2.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [
+                "cap/flow.template@1"
+              ],
+              "packages": {}
+            }
+          },
+          {
+            "version": "1.3.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [
+                "cap/flow.template@2"
+              ],
+              "packages": {}
+            }
+          }
+        ]
+      },
+      "root": {
+        "package": "@x/head",
+        "range": "^1"
+      },
+      "expect": {
+        "ok": true,
+        "picks": {
+          "@x/head": "1.2.0"
+        }
+      }
+    },
+    {
+      "name": "capability_unmet",
+      "note": "",
+      "local_capabilities": [
+        "cap/flow.template@1"
+      ],
+      "registry": {
+        "@x/head": [
+          {
+            "version": "1.3.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [
+                "cap/flow.template@2"
+              ],
+              "packages": {}
+            }
+          }
+        ]
+      },
+      "root": {
+        "package": "@x/head",
+        "range": "^1"
+      },
+      "expect": {
+        "ok": false,
+        "refusal": {
+          "code": "no_matching_version",
+          "package": "@x/head",
+          "ranges": [
+            {
+              "requested_by": "(root)",
+              "range": "^1"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "persona_closure",
+      "note": "every body reference is in requires.packages and resolves to the expected kind; the delegate keeps its legacy name because prefixes are checked only on first publish",
+      "local_capabilities": [],
+      "registry": {
+        "@x/head": [
+          {
+            "version": "1.0.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {
+                "@x/base": "^1",
+                "@x/skill-a": "^2",
+                "@x/flow-a": "^4",
+                "@x/mason": "^1",
+                "@x/memory": "^1"
+              }
+            },
+            "refs": [
+              {
+                "field": "extends",
+                "package": "@x/base"
+              },
+              {
+                "field": "skills",
+                "package": "@x/skill-a"
+              },
+              {
+                "field": "flows",
+                "package": "@x/flow-a"
+              },
+              {
+                "field": "delegates_to",
+                "package": "@x/mason"
+              },
+              {
+                "field": "memory_profile",
+                "package": "@x/memory"
+              }
+            ]
+          }
+        ],
+        "@x/base": [
+          {
+            "version": "1.0.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {}
+            }
+          },
+          {
+            "version": "1.4.1",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {}
+            }
+          }
+        ],
+        "@x/skill-a": [
+          {
+            "version": "2.0.0",
+            "kind": "skill",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {}
+            }
+          },
+          {
+            "version": "2.1.0",
+            "kind": "skill",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {}
+            }
+          },
+          {
+            "version": "3.0.0",
+            "kind": "skill",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {}
+            }
+          }
+        ],
+        "@x/flow-a": [
+          {
+            "version": "4.2.0",
+            "kind": "flow",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {}
+            }
+          }
+        ],
+        "@x/mason": [
+          {
+            "version": "1.0.0",
+            "kind": "role",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {}
+            }
+          }
+        ],
+        "@x/memory": [
+          {
+            "version": "1.0.0",
+            "kind": "memory-profile",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {}
+            }
+          }
+        ]
+      },
+      "root": {
+        "package": "@x/head",
+        "range": "^1"
+      },
+      "expect": {
+        "ok": true,
+        "picks": {
+          "@x/base": "1.4.1",
+          "@x/flow-a": "4.2.0",
+          "@x/head": "1.0.0",
+          "@x/mason": "1.0.0",
+          "@x/memory": "1.0.0",
+          "@x/skill-a": "2.1.0"
+        }
+      }
+    },
+    {
+      "name": "persona_extends_builtin",
+      "note": "a v2 root persona has no extends, so it adds no resolver reference or package dependency",
+      "local_capabilities": [],
+      "registry": {
+        "@x/head": [
+          {
+            "version": "1.0.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {}
+            },
+            "body": {
+              "prompt": "PROMPT.md",
+              "capabilities": [],
+              "flows": [],
+              "skills": []
+            }
+          }
+        ]
+      },
+      "root": {
+        "package": "@x/head",
+        "range": "^1"
+      },
+      "expect": {
+        "ok": true,
+        "picks": {
+          "@x/head": "1.0.0"
+        }
+      }
+    },
+    {
+      "name": "shared_dependency_intersection",
+      "note": "one version per package: c must satisfy both ^1.2 and ~1.3",
+      "local_capabilities": [],
+      "registry": {
+        "@x/head": [
+          {
+            "version": "1.0.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {
+                "@x/a": "^1",
+                "@x/b": "^1"
+              }
+            }
+          }
+        ],
+        "@x/a": [
+          {
+            "version": "1.0.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {
+                "@x/c": "^1.2"
+              }
+            }
+          }
+        ],
+        "@x/b": [
+          {
+            "version": "1.0.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {
+                "@x/c": "~1.3"
+              }
+            }
+          }
+        ],
+        "@x/c": [
+          {
+            "version": "1.2.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {}
+            }
+          },
+          {
+            "version": "1.3.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {}
+            }
+          },
+          {
+            "version": "1.3.5",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {}
+            }
+          },
+          {
+            "version": "1.4.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {}
+            }
+          }
+        ]
+      },
+      "root": {
+        "package": "@x/head",
+        "range": "^1"
+      },
+      "expect": {
+        "ok": true,
+        "picks": {
+          "@x/a": "1.0.0",
+          "@x/b": "1.0.0",
+          "@x/c": "1.3.5",
+          "@x/head": "1.0.0"
+        }
+      }
+    },
+    {
+      "name": "conflicting_ranges",
+      "note": "each range alone has a version; together none: refused by name",
+      "local_capabilities": [],
+      "registry": {
+        "@x/head": [
+          {
+            "version": "1.0.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {
+                "@x/a": "^1",
+                "@x/b": "^1"
+              }
+            }
+          }
+        ],
+        "@x/a": [
+          {
+            "version": "1.0.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {
+                "@x/c": "^1"
+              }
+            }
+          }
+        ],
+        "@x/b": [
+          {
+            "version": "1.0.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {
+                "@x/c": "^2"
+              }
+            }
+          }
+        ],
+        "@x/c": [
+          {
+            "version": "1.0.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {}
+            }
+          },
+          {
+            "version": "2.0.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {}
+            }
+          }
+        ]
+      },
+      "root": {
+        "package": "@x/head",
+        "range": "^1"
+      },
+      "expect": {
+        "ok": false,
+        "refusal": {
+          "code": "range_conflict",
+          "package": "@x/c",
+          "ranges": [
+            {
+              "requested_by": "@x/a@1.0.0",
+              "range": "^1"
+            },
+            {
+              "requested_by": "@x/b@1.0.0",
+              "range": "^2"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "later_range_moves_pick_down",
+      "note": "a@1.1.0 asks for c ~1.0, so c resolves to 1.0.5, not the highest ^1 version",
+      "local_capabilities": [],
+      "registry": {
+        "@x/head": [
+          {
+            "version": "1.0.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {
+                "@x/a": "^1",
+                "@x/c": "^1"
+              }
+            }
+          }
+        ],
+        "@x/a": [
+          {
+            "version": "1.0.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {}
+            }
+          },
+          {
+            "version": "1.1.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {
+                "@x/c": "~1.0"
+              }
+            }
+          }
+        ],
+        "@x/c": [
+          {
+            "version": "1.0.5",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {}
+            }
+          },
+          {
+            "version": "1.1.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {}
+            }
+          }
+        ]
+      },
+      "root": {
+        "package": "@x/head",
+        "range": "^1"
+      },
+      "expect": {
+        "ok": true,
+        "picks": {
+          "@x/a": "1.1.0",
+          "@x/c": "1.0.5",
+          "@x/head": "1.0.0"
+        }
+      }
+    },
+    {
+      "name": "superseded_ranges_kept",
+      "note": "b@1.1.0 asked for a <1.1 before b moved down; that range stays, so a ends at 1.0.0 although a backtracking solver could pick a 1.1.0",
+      "local_capabilities": [],
+      "registry": {
+        "@x/head": [
+          {
+            "version": "1.0.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {
+                "@x/a": "^1",
+                "@x/b": "^1"
+              }
+            }
+          }
+        ],
+        "@x/a": [
+          {
+            "version": "1.0.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {
+                "@x/b": "<1.1"
+              }
+            }
+          },
+          {
+            "version": "1.1.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {}
+            }
+          }
+        ],
+        "@x/b": [
+          {
+            "version": "1.0.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {}
+            }
+          },
+          {
+            "version": "1.1.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {
+                "@x/a": "<1.1"
+              }
+            }
+          }
+        ]
+      },
+      "root": {
+        "package": "@x/head",
+        "range": "^1"
+      },
+      "expect": {
+        "ok": true,
+        "picks": {
+          "@x/a": "1.0.0",
+          "@x/b": "1.0.0",
+          "@x/head": "1.0.0"
+        }
+      }
+    },
+    {
+      "name": "cycle",
+      "note": "",
+      "local_capabilities": [],
+      "registry": {
+        "@x/head": [
+          {
+            "version": "1.0.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {
+                "@x/a": "^1"
+              }
+            }
+          }
+        ],
+        "@x/a": [
+          {
+            "version": "1.0.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {
+                "@x/b": "^1"
+              }
+            }
+          }
+        ],
+        "@x/b": [
+          {
+            "version": "1.0.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {
+                "@x/a": "^1"
+              }
+            }
+          }
+        ]
+      },
+      "root": {
+        "package": "@x/head",
+        "range": "^1"
+      },
+      "expect": {
+        "ok": false,
+        "refusal": {
+          "code": "dependency_cycle",
+          "cycle": [
+            "@x/a",
+            "@x/b",
+            "@x/a"
+          ]
+        }
+      }
+    },
+    {
+      "name": "self_dependency",
+      "note": "",
+      "local_capabilities": [],
+      "registry": {
+        "@x/head": [
+          {
+            "version": "1.0.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {
+                "@x/head": "^1"
+              }
+            }
+          }
+        ]
+      },
+      "root": {
+        "package": "@x/head",
+        "range": "^1"
+      },
+      "expect": {
+        "ok": false,
+        "refusal": {
+          "code": "dependency_cycle",
+          "cycle": [
+            "@x/head",
+            "@x/head"
+          ]
+        }
+      }
+    },
+    {
+      "name": "unknown_package",
+      "note": "",
+      "local_capabilities": [],
+      "registry": {
+        "@x/head": [
+          {
+            "version": "1.0.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {
+                "@x/missing": "^1"
+              }
+            }
+          }
+        ]
+      },
+      "root": {
+        "package": "@x/head",
+        "range": "^1"
+      },
+      "expect": {
+        "ok": false,
+        "refusal": {
+          "code": "package_not_found",
+          "package": "@x/missing"
+        }
+      }
+    },
+    {
+      "name": "invalid_dependency_range",
+      "note": "",
+      "local_capabilities": [],
+      "registry": {
+        "@x/head": [
+          {
+            "version": "1.0.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {
+                "@x/a": "1.x"
+              }
+            }
+          }
+        ],
+        "@x/a": [
+          {
+            "version": "1.0.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {}
+            }
+          }
+        ]
+      },
+      "root": {
+        "package": "@x/head",
+        "range": "^1"
+      },
+      "expect": {
+        "ok": false,
+        "refusal": {
+          "code": "range_invalid",
+          "package": "@x/a",
+          "range": "1.x",
+          "requested_by": "@x/head@1.0.0"
+        }
+      }
+    },
+    {
+      "name": "invalid_root_range",
+      "note": "",
+      "local_capabilities": [],
+      "registry": {
+        "@x/head": [
+          {
+            "version": "1.0.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {}
+            }
+          }
+        ]
+      },
+      "root": {
+        "package": "@x/head",
+        "range": "latest"
+      },
+      "expect": {
+        "ok": false,
+        "refusal": {
+          "code": "range_invalid",
+          "package": "@x/head",
+          "range": "latest",
+          "requested_by": "(root)"
+        }
+      }
+    },
+    {
+      "name": "body_ref_not_in_requires",
+      "note": "a body field names a package the dependency list lacks",
+      "local_capabilities": [],
+      "registry": {
+        "@x/head": [
+          {
+            "version": "1.0.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {}
+            },
+            "refs": [
+              {
+                "field": "skills",
+                "package": "@x/skill-a"
+              }
+            ]
+          }
+        ],
+        "@x/skill-a": [
+          {
+            "version": "1.0.0",
+            "kind": "skill",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {}
+            }
+          }
+        ]
+      },
+      "root": {
+        "package": "@x/head",
+        "range": "^1"
+      },
+      "expect": {
+        "ok": false,
+        "refusal": {
+          "code": "body_ref_missing",
+          "package": "@x/head",
+          "field": "body.skills",
+          "ref": "@x/skill-a"
+        }
+      }
+    },
+    {
+      "name": "body_ref_wrong_kind",
+      "note": "skills names a persona package",
+      "local_capabilities": [],
+      "registry": {
+        "@x/head": [
+          {
+            "version": "1.0.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {
+                "@x/skill-a": "^1"
+              }
+            },
+            "refs": [
+              {
+                "field": "skills",
+                "package": "@x/skill-a"
+              }
+            ]
+          }
+        ],
+        "@x/skill-a": [
+          {
+            "version": "1.0.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {}
+            }
+          }
+        ]
+      },
+      "root": {
+        "package": "@x/head",
+        "range": "^1"
+      },
+      "expect": {
+        "ok": false,
+        "refusal": {
+          "code": "kind_mismatch",
+          "package": "@x/head",
+          "field": "body.skills",
+          "ref": "@x/skill-a",
+          "expected": "skill",
+          "found": "persona"
+        }
+      }
+    },
+    {
+      "name": "downgrade_after_withdrawal",
+      "note": "the pinned 1.3.0 was withdrawn; an explicit upgrade re-resolves and the pin moves down",
+      "local_capabilities": [],
+      "registry": {
+        "@x/head": [
+          {
+            "version": "1.2.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {
+                "@x/a": "^1"
+              }
+            }
+          },
+          {
+            "version": "1.3.0",
+            "kind": "persona",
+            "status": "withdrawn",
+            "requires": {
+              "capabilities": [],
+              "packages": {
+                "@x/a": "~1.1"
+              }
+            }
+          }
+        ],
+        "@x/a": [
+          {
+            "version": "1.1.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {}
+            }
+          },
+          {
+            "version": "1.2.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {}
+            }
+          }
+        ]
+      },
+      "root": {
+        "package": "@x/head",
+        "range": "^1"
+      },
+      "current_pins": {
+        "@x/head": "1.3.0",
+        "@x/a": "1.1.0"
+      },
+      "expect": {
+        "ok": true,
+        "picks": {
+          "@x/a": "1.2.0",
+          "@x/head": "1.2.0"
+        },
+        "moves": {
+          "@x/a": {
+            "from": "1.1.0",
+            "to": "1.2.0",
+            "direction": "up"
+          },
+          "@x/head": {
+            "from": "1.3.0",
+            "to": "1.2.0",
+            "direction": "down"
+          }
+        }
+      }
+    },
+    {
+      "name": "dependency_dropped",
+      "note": "",
+      "local_capabilities": [],
+      "registry": {
+        "@x/head": [
+          {
+            "version": "1.0.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {
+                "@x/old": "^1"
+              }
+            }
+          },
+          {
+            "version": "1.1.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {}
+            }
+          }
+        ],
+        "@x/old": [
+          {
+            "version": "1.0.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {}
+            }
+          }
+        ]
+      },
+      "root": {
+        "package": "@x/head",
+        "range": "^1"
+      },
+      "current_pins": {
+        "@x/head": "1.0.0",
+        "@x/old": "1.0.0"
+      },
+      "expect": {
+        "ok": true,
+        "picks": {
+          "@x/head": "1.1.0"
+        },
+        "moves": {
+          "@x/head": {
+            "from": "1.0.0",
+            "to": "1.1.0",
+            "direction": "up"
+          },
+          "@x/old": {
+            "from": "1.0.0",
+            "to": null,
+            "direction": "removed"
+          }
+        }
+      }
+    },
+    {
+      "name": "install_preserves_existing_pins",
+      "note": "installing B pins existing root A and shared dependency D exactly, while B and its new dependency E are added",
+      "local_capabilities": [],
+      "registry": {
+        "@x/a": [
+          {
+            "version": "1.0.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {
+                "@x/d": "^1.0.0"
+              }
+            }
+          }
+        ],
+        "@x/b": [
+          {
+            "version": "1.0.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {
+                "@x/d": "^1.0.0",
+                "@x/e": "^1.0.0"
+              }
+            }
+          }
+        ],
+        "@x/d": [
+          {
+            "version": "1.0.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {}
+            }
+          },
+          {
+            "version": "1.1.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {}
+            }
+          }
+        ],
+        "@x/e": [
+          {
+            "version": "1.0.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {}
+            }
+          }
+        ]
+      },
+      "roots": {
+        "@x/a": "^1.0.0",
+        "@x/b": "^1.0.0"
+      },
+      "subject_roots": [
+        "@x/b"
+      ],
+      "current_pins": {
+        "@x/a": "1.0.0",
+        "@x/d": "1.0.0"
+      },
+      "synthetic_root": {
+        "requires": {
+          "packages": {
+            "@x/a": "=1.0.0",
+            "@x/b": "^1.0.0",
+            "@x/d": "=1.0.0"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "picks": {
+          "@x/a": "1.0.0",
+          "@x/b": "1.0.0",
+          "@x/d": "1.0.0",
+          "@x/e": "1.0.0"
+        },
+        "moves": {
+          "@x/a": {
+            "from": "1.0.0",
+            "to": "1.0.0",
+            "direction": "same"
+          },
+          "@x/b": {
+            "from": null,
+            "to": "1.0.0",
+            "direction": "added"
+          },
+          "@x/d": {
+            "from": "1.0.0",
+            "to": "1.0.0",
+            "direction": "same"
+          },
+          "@x/e": {
+            "from": null,
+            "to": "1.0.0",
+            "direction": "added"
+          }
+        }
+      }
+    },
+    {
+      "name": "install_pin_conflict",
+      "note": "B's D range conflicts with D's exact installed pin, so install refuses instead of moving D",
+      "local_capabilities": [],
+      "registry": {
+        "@x/a": [
+          {
+            "version": "1.0.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {
+                "@x/d": "^1.0.0"
+              }
+            }
+          }
+        ],
+        "@x/b": [
+          {
+            "version": "1.0.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {
+                "@x/d": "^1.1.0",
+                "@x/e": "^1.0.0"
+              }
+            }
+          }
+        ],
+        "@x/d": [
+          {
+            "version": "1.0.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {}
+            }
+          },
+          {
+            "version": "1.1.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {}
+            }
+          }
+        ],
+        "@x/e": [
+          {
+            "version": "1.0.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {}
+            }
+          }
+        ]
+      },
+      "roots": {
+        "@x/a": "^1.0.0",
+        "@x/b": "^1.0.0"
+      },
+      "subject_roots": [
+        "@x/b"
+      ],
+      "current_pins": {
+        "@x/a": "1.0.0",
+        "@x/d": "1.0.0"
+      },
+      "synthetic_root": {
+        "requires": {
+          "packages": {
+            "@x/a": "=1.0.0",
+            "@x/b": "^1.0.0",
+            "@x/d": "=1.0.0"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "refusal": {
+          "code": "pin_conflict",
+          "package": "@x/d",
+          "pinned_version": "1.0.0",
+          "range": "^1.1.0",
+          "requested_by": "@x/b@1.0.0"
+        }
+      }
+    },
+    {
+      "name": "named_upgrade_keeps_shared_dependency_pinned",
+      "note": "upgrading A lets A move, but C also reaches D so D remains pinned at 1.0.0",
+      "local_capabilities": [],
+      "registry": {
+        "@x/a": [
+          {
+            "version": "1.0.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {
+                "@x/d": "^1.0.0"
+              }
+            }
+          },
+          {
+            "version": "1.1.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {
+                "@x/d": "^1.0.0"
+              }
+            }
+          }
+        ],
+        "@x/c": [
+          {
+            "version": "1.0.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {
+                "@x/d": "^1.0.0"
+              }
+            }
+          }
+        ],
+        "@x/d": [
+          {
+            "version": "1.0.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {}
+            }
+          },
+          {
+            "version": "1.1.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {}
+            }
+          }
+        ]
+      },
+      "roots": {
+        "@x/a": "^1.0.0",
+        "@x/c": "^1.0.0"
+      },
+      "subject_roots": [
+        "@x/a"
+      ],
+      "current_pins": {
+        "@x/a": "1.0.0",
+        "@x/c": "1.0.0",
+        "@x/d": "1.0.0"
+      },
+      "synthetic_root": {
+        "requires": {
+          "packages": {
+            "@x/a": "^1.0.0",
+            "@x/c": "=1.0.0",
+            "@x/d": "=1.0.0"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "picks": {
+          "@x/a": "1.1.0",
+          "@x/c": "1.0.0",
+          "@x/d": "1.0.0"
+        },
+        "moves": {
+          "@x/a": {
+            "from": "1.0.0",
+            "to": "1.1.0",
+            "direction": "up"
+          },
+          "@x/c": {
+            "from": "1.0.0",
+            "to": "1.0.0",
+            "direction": "same"
+          },
+          "@x/d": {
+            "from": "1.0.0",
+            "to": "1.0.0",
+            "direction": "same"
+          }
+        }
+      }
+    },
+    {
+      "name": "upgrade_all_moves_shared_dependency",
+      "note": "both roots are subjects, so no root outside the upgrade pins shared dependency D",
+      "local_capabilities": [],
+      "registry": {
+        "@x/a": [
+          {
+            "version": "1.0.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {
+                "@x/d": "^1.0.0"
+              }
+            }
+          },
+          {
+            "version": "1.1.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {
+                "@x/d": "^1.0.0"
+              }
+            }
+          }
+        ],
+        "@x/c": [
+          {
+            "version": "1.0.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {
+                "@x/d": "^1.0.0"
+              }
+            }
+          }
+        ],
+        "@x/d": [
+          {
+            "version": "1.0.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {}
+            }
+          },
+          {
+            "version": "1.1.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {}
+            }
+          }
+        ]
+      },
+      "roots": {
+        "@x/a": "^1.0.0",
+        "@x/c": "^1.0.0"
+      },
+      "subject_roots": [
+        "@x/a",
+        "@x/c"
+      ],
+      "current_pins": {
+        "@x/a": "1.0.0",
+        "@x/c": "1.0.0",
+        "@x/d": "1.0.0"
+      },
+      "synthetic_root": {
+        "requires": {
+          "packages": {
+            "@x/a": "^1.0.0",
+            "@x/c": "^1.0.0"
+          }
+        }
+      },
+      "expect": {
+        "ok": true,
+        "picks": {
+          "@x/a": "1.1.0",
+          "@x/c": "1.0.0",
+          "@x/d": "1.1.0"
+        },
+        "moves": {
+          "@x/a": {
+            "from": "1.0.0",
+            "to": "1.1.0",
+            "direction": "up"
+          },
+          "@x/c": {
+            "from": "1.0.0",
+            "to": "1.0.0",
+            "direction": "same"
+          },
+          "@x/d": {
+            "from": "1.0.0",
+            "to": "1.1.0",
+            "direction": "up"
+          }
+        }
+      }
+    },
+    {
+      "name": "persona_memory_profile_agent",
+      "note": "a persona's agent pack resolves, and that pack can depend on a base pack",
+      "local_capabilities": [],
+      "registry": {
+        "@x/head": [
+          {
+            "version": "1.0.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {
+                "@x/memory": "^1"
+              }
+            },
+            "refs": [
+              {
+                "field": "memory_profile",
+                "package": "@x/memory"
+              }
+            ]
+          }
+        ],
+        "@x/memory": [
+          {
+            "version": "1.0.0",
+            "kind": "memory-profile",
+            "role": "agent",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {
+                "@x/memory-base": "^1"
+              }
+            }
+          }
+        ],
+        "@x/memory-base": [
+          {
+            "version": "1.0.0",
+            "kind": "memory-profile",
+            "role": "base",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {}
+            }
+          }
+        ]
+      },
+      "root": {
+        "package": "@x/head",
+        "range": "^1"
+      },
+      "expect": {
+        "ok": true,
+        "picks": {
+          "@x/head": "1.0.0",
+          "@x/memory": "1.0.0",
+          "@x/memory-base": "1.0.0"
+        }
+      }
+    },
+    {
+      "name": "persona_memory_profile_project",
+      "note": "a persona's memory_profile cannot name a project pack even though its kind matches",
+      "local_capabilities": [],
+      "registry": {
+        "@x/head": [
+          {
+            "version": "1.0.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {
+                "@x/memory": "^1"
+              }
+            },
+            "refs": [
+              {
+                "field": "memory_profile",
+                "package": "@x/memory"
+              }
+            ]
+          }
+        ],
+        "@x/memory": [
+          {
+            "version": "1.0.0",
+            "kind": "memory-profile",
+            "role": "project",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {}
+            }
+          }
+        ]
+      },
+      "root": {
+        "package": "@x/head",
+        "range": "^1"
+      },
+      "expect": {
+        "ok": false,
+        "refusal": {
+          "code": "role_mismatch",
+          "detail": {
+            "package": "@x/memory",
+            "role": "project",
+            "expected": "agent"
+          }
+        }
+      }
+    },
+    {
+      "name": "persona_memory_profile_base",
+      "note": "a persona's memory_profile cannot place a base pack in its memory slot",
+      "local_capabilities": [],
+      "registry": {
+        "@x/head": [
+          {
+            "version": "1.0.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {
+                "@x/memory": "^1"
+              }
+            },
+            "refs": [
+              {
+                "field": "memory_profile",
+                "package": "@x/memory"
+              }
+            ]
+          }
+        ],
+        "@x/memory": [
+          {
+            "version": "1.0.0",
+            "kind": "memory-profile",
+            "role": "base",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {}
+            }
+          }
+        ]
+      },
+      "root": {
+        "package": "@x/head",
+        "range": "^1"
+      },
+      "expect": {
+        "ok": false,
+        "refusal": {
+          "code": "role_mismatch",
+          "detail": {
+            "package": "@x/memory",
+            "role": "base",
+            "expected": "agent"
+          }
+        }
+      }
+    },
+    {
+      "name": "memory_profile_base_root",
+      "note": "a base pack is dependency-only and cannot be installed as an agent root",
+      "local_capabilities": [],
+      "registry": {
+        "@x/memory": [
+          {
+            "version": "1.0.0",
+            "kind": "memory-profile",
+            "role": "base",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {}
+            }
+          }
+        ]
+      },
+      "root": {
+        "package": "@x/memory",
+        "range": "^1"
+      },
+      "expect": {
+        "ok": false,
+        "refusal": {
+          "code": "role_mismatch",
+          "detail": {
+            "package": "@x/memory",
+            "role": "base",
+            "expected": "agent"
+          }
+        }
+      }
+    },
+    {
+      "name": "memory_profile_agent_slot_taken",
+      "note": "installing another agent pack refuses because the installed persona already fills the agent's memory slot",
+      "local_capabilities": [],
+      "registry": {
+        "@x/head": [
+          {
+            "version": "1.0.0",
+            "kind": "persona",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {
+                "@x/memory": "^1"
+              }
+            },
+            "refs": [
+              {
+                "field": "memory_profile",
+                "package": "@x/memory"
+              }
+            ]
+          }
+        ],
+        "@x/memory": [
+          {
+            "version": "1.0.0",
+            "kind": "memory-profile",
+            "role": "agent",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {}
+            }
+          }
+        ],
+        "@x/memory-other": [
+          {
+            "version": "1.0.0",
+            "kind": "memory-profile",
+            "role": "agent",
+            "status": "available",
+            "requires": {
+              "capabilities": [],
+              "packages": {}
+            }
+          }
+        ]
+      },
+      "roots": {
+        "@x/head": "^1",
+        "@x/memory-other": "^1"
+      },
+      "subject_roots": [
+        "@x/memory-other"
+      ],
+      "current_pins": {
+        "@x/head": "1.0.0",
+        "@x/memory": "1.0.0"
+      },
+      "synthetic_root": {
+        "requires": {
+          "packages": {
+            "@x/head": "=1.0.0",
+            "@x/memory": "=1.0.0",
+            "@x/memory-other": "^1"
+          }
+        }
+      },
+      "expect": {
+        "ok": false,
+        "refusal": {
+          "code": "kind_slot_taken"
+        }
+      }
+    }
+  ]
+}

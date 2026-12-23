@@ -1,0 +1,10 @@
+{
+  "reply": "{\"error\":{\"code\":\"caller_not_phone\",\"message\":\"Only a paired phone or desktop app may read files on this computer.\"}}",
+  "request": {
+    "method": "operator.dir_list",
+    "params": {
+      "path": "$FIXTURE_ROOT/field-notes"
+    },
+    "route": null
+  }
+}

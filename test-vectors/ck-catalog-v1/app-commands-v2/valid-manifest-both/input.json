@@ -1,0 +1,68 @@
+{
+  "format": "ck-ability/1",
+  "name": "@acme/ability-demo-drafts",
+  "version": "1.0.0",
+  "title": "Demo drafts",
+  "platforms": [
+    "macos"
+  ],
+  "operations": [
+    {
+      "name": "deliver",
+      "acts": true,
+      "title": "Deliver",
+      "summary": "Synthetic operation.",
+      "input": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "stage",
+      "acts": true,
+      "title": "Stage",
+      "summary": "Synthetic operation.",
+      "input": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "reach": {
+    "apps": [],
+    "sites": [],
+    "stores": [],
+    "app_commands": [
+      {
+        "command": "create_draft",
+        "app": "com.apple.mail",
+        "platform": "macos",
+        "outside": true,
+        "operation": "stage"
+      },
+      {
+        "command": "send",
+        "app": "com.apple.mail",
+        "platform": "macos",
+        "outside": true,
+        "operation": "deliver"
+      }
+    ]
+  }
+}

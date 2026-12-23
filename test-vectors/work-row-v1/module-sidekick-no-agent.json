@@ -1,0 +1,22 @@
+{
+  "reply": {
+    "result": {
+      "id": "sk_module_row",
+      "kind": "sidekick",
+      "prompt": "[]",
+      "startedAtMs": 220,
+      "status": "running",
+      "title": "Sidekick request"
+    }
+  },
+  "request": {
+    "method": "work.row",
+    "params": {
+      "id": "sk_module_row"
+    }
+  },
+  "route": {
+    "harness": "ckdesk",
+    "principal": "direct"
+  }
+}

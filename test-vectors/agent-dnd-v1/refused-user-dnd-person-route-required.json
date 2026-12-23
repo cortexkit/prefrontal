@@ -1,0 +1,1 @@
+{"frame":"error","reply":{"code":"person_route_required","message":"Only the person can keep Do not disturb on until it's turned off, from the desktop app or the phone. From here, send until_ms with a time in the future."},"request":{"method":"dnd.set","params":{"scope":{"kind":"fleet"}}}}

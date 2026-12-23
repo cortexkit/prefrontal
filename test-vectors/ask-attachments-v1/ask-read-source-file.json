@@ -1,0 +1,39 @@
+{
+  "reply": {
+    "result": {
+      "answerKind": "free_form",
+      "answerPhotos": true,
+      "askedAt": 1000,
+      "askerAgentID": "<asking-agent>",
+      "askerSessionID": "<asking-session>",
+      "attachments": [
+        {
+          "artifactId": "<source-artifact-0>",
+          "attachedAtMs": 1000,
+          "byteCount": 24,
+          "kind": "file",
+          "mime": "text/plain",
+          "sealed": true,
+          "sha256": "dc24a2149ae9222950e167782c3ee8c4e9c9bbb389a4ba131ae8ef432493ab29",
+          "sourcePath": "/fixture/attached/source.txt",
+          "title": "source.txt"
+        }
+      ],
+      "blocking": false,
+      "deliver": "phone",
+      "materialDamage": false,
+      "purpose": "general",
+      "question": "Which report?",
+      "recipientKind": "user",
+      "renudgeAttempts": 0,
+      "requestID": "<ask-read-source-file>",
+      "urgency": "normal"
+    }
+  },
+  "request": {
+    "method": "ask.get",
+    "params": {
+      "requestID": "<ask-read-source-file>"
+    }
+  }
+}

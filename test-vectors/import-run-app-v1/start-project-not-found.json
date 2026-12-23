@@ -1,0 +1,44 @@
+{
+  "consumers": [
+    "desktop"
+  ],
+  "replies": [
+    {
+      "code": "project_not_found",
+      "detail": {
+        "projectId": "pj-unknown"
+      },
+      "message": "One of the chosen projects no longer exists."
+    }
+  ],
+  "request": {
+    "method": "import.start",
+    "params": {
+      "projects": [
+        {
+          "head": {
+            "avatar": {
+              "type": "creature.classic",
+              "version": 2
+            },
+            "chat": {
+              "harness": "pi",
+              "session": "chat-049"
+            },
+            "folder": "/import-sample/nested",
+            "model": {
+              "model": "claude",
+              "provider": "anthropic",
+              "variant": "fast"
+            },
+            "name": "Ada",
+            "tag": "ADA"
+          },
+          "hires": [],
+          "projectId": "pj-unknown"
+        }
+      ],
+      "requestKey": "sample-start"
+    }
+  }
+}

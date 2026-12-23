@@ -1,0 +1,29 @@
+{
+  "answer": {
+    "result": {
+      "bytes": 793,
+      "entries": 0,
+      "format": "harness-move/v1",
+      "media": {
+        "bytes": 0,
+        "count": 0
+      },
+      "package_id": "pkg_68966e6d506746c5a957fd4e0ed70ca3",
+      "sha256": "9923d1c099220d003b75a7d7134152ce013629e5144a78f674f0fda5967361b3"
+    }
+  },
+  "request": {
+    "method": "harness_move.export",
+    "params": {
+      "move_id": "switch-to-opencode2",
+      "reader": "thalamus-harness",
+      "request_key": "switch-to-opencode2/export",
+      "sealed": true,
+      "through_mid": "msg_standin_0004"
+    }
+  },
+  "route": {
+    "harness": "claude-code",
+    "session": "switch-to-claude-code-chat"
+  }
+}

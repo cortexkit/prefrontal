@@ -1,0 +1,29 @@
+{
+  "request_body": {
+    "op": "page.read",
+    "params": {
+      "snapshot": "5624df711bf30e1db1119b8800617038",
+      "path": "index.html",
+      "harness": "test-harness",
+      "session": "page-session"
+    }
+  },
+  "frame": {
+    "type": "Response",
+    "channel": 12,
+    "epoch": 1,
+    "corr": 1031,
+    "flags": 0,
+    "flags_binary": false,
+    "body_len": 134,
+    "body_json": {
+      "op": "page.read",
+      "status": "error",
+      "data": {
+        "code": "invalid_request",
+        "message": "page.read params: missing field `length`",
+        "detail": {}
+      }
+    }
+  }
+}

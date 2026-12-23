@@ -1,0 +1,17 @@
+{
+  "blocks": {
+    "evidenceIrContract": "OUTPUT CONTRACT (Sidekick Gather Reply)\nReply with exactly one JSON code block and nothing else. The object, each snippet, each answer, and each unanswered item reject unknown fields. An omission's unknown fields are dropped and recorded as a repair, so put nothing an omission needs outside `id`, `what`, `why`, and `detail`. Field names use the camelCase spelling shown here.\n\n```json\n{\n  \"interpretation\": \"Inspect the request against repository evidence.\",\n  \"snippets\": [\n    {\n      \"id\": \"snippet-1\",\n      \"path\": \"src/example.rs\",\n      \"startLine\": 10,\n      \"endLine\": 24,\n      \"language\": \"rust\",\n      \"complete\": false\n    }\n  ],\n  \"omissions\": [\n    {\n      \"id\": \"omission-1\",\n      \"what\": \"A relevant lead not inspected\",\n      \"why\": \"budget\",\n      \"detail\": \"The exploration budget ended before this lead was read.\"\n    }\n  ],\n  \"answers\": [\n    {\n      \"questionId\": \"q1\",\n      \"statement\": \"The example definition handles the requested behavior.\",\n      \"citations\": [\n        \"snippet-1\"\n      ]\n    }\n  ],\n  \"unanswered\": [\n    {\n      \"questionId\": \"q2\",\n      \"reason\": \"evidence_insufficient\"\n    }\n  ]\n}\n```\n\nRules:\n- `interpretation` and `snippets` are required. `omissions` may be omitted when nothing was omitted; `answers` and `unanswered` may be omitted when there are no questions.\n- Each snippet is a repository-root-relative pointer. `id`, `path`, `startLine`, and `endLine` are required. `language` and `complete` are optional. Do not include source text, a root, a citation, or repository provenance; the module reads and roots the bytes.\n- Snippet and omission ids are non-empty, unique across both arrays, and must not start with `module:`.\n- Each omission requires `id`, `what`, `why`, and `detail`. `why` is exactly one of: budget | empty_result | skipped_candidate | depth_limit.\n- Each answer requires `questionId`, `statement`, and `citations`. Citations contain snippet ids from this reply.\n- Each unanswered item requires `questionId` and `reason`. `reason` is exactly one of: external_source_not_permitted | root_unavailable | budget_exhausted | source_unavailable | ask_expired | evidence_insufficient.\n- Use each question's exact `questionId` from the request in both `answers` and `unanswered`; do not renumber questions that already have ids. Only when the request supplies no question ids, use `q1`, `q2`, and so on in the order the questions were asked. Emit at most one answer or unanswered item for each question.\n- Do not add `roots`, `units`, `kind`, or `type` discriminators.",
+    "toolInventory": "For a repo-only request on one unindexed root, the inventory is `ask`, `read`, `search`, and `glob`.\nUse only read-only tools. Start with `search` for concepts and identifiers, then use `read` for exact ranges and `glob` only to locate files by name.\nRun independent reads concurrently. Editing and shell tools are outside this role, and every read stays inside the root bound to this session."
+  },
+  "provenance": {
+    "capturedAt": "2026-09-17",
+    "note": "Recorded from the producer-path sidekick.gather render by this ignored test.",
+    "renderContext": {
+      "aftRegistered": false,
+      "rootCount": 1,
+      "sources": "repo"
+    },
+    "sourcePath": "crates/prefrontal-core-module/role_base/sidekick.gather/PERSONA.md"
+  },
+  "schema": "sidekick-prefix-block-capture/v1"
+}

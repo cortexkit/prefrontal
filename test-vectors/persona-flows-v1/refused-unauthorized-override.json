@@ -1,0 +1,19 @@
+{
+  "frame": "error",
+  "reply": {
+    "code": "plain_connection_refused",
+    "message": "persona.flows.override can't run on a plain connection: it needs a Fonso, app or paired-device route."
+  },
+  "request": {
+    "method": "persona.flows.override",
+    "params": {
+      "agent": "agent_sample_sage",
+      "disabled": true,
+      "package": "sample-calendar"
+    }
+  },
+  "route": {
+    "principal": "direct",
+    "surface": "management"
+  }
+}

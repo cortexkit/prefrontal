@@ -1,0 +1,15 @@
+{
+  "error": {
+    "code": "already_exists",
+    "message": "This agent is already a member of the room."
+  },
+  "request": {
+    "method": "rooms.invite",
+    "params": {
+      "invitee": {
+        "agent": "Scout"
+      },
+      "roomId": "rm_operator_invite_vector"
+    }
+  }
+}

@@ -1,0 +1,348 @@
+//! `athena` for a head hosted by an llm-runner: start a durable consult through
+//! `athena.consult`, or use the core operations that inspect and control it.
+//!
+//! `athena.consult` takes two facts from hosts that a runner head does not have:
+//! - `callerProviderId`, the calling process's identity. Core uses it only to
+//!   find the caller's project layer (falling back to `callerDirectory`) and
+//!   records it on the consult; the completion wake reaches the head through
+//!   the inbox, which sends it to the runner. A runner head sends
+//!   `runner-head:<agent id>`, which names no process, so core uses the caller
+//!   directory.
+//! - `availableModels`, the host's discovered models. Athena's classifier and
+//!   panel run on Broca, whose seats routing chooses from Broca-served routes,
+//!   not from this list; `athena.consult` still requires it to be non-empty.
+//!   A runner head sends every model routing's live catalog knows.
+
+use super::tool_refusal;
+use super::*;
+
+/// The provider identity a runner head's consult records. It names no plugin
+/// process, so core resolves the caller's project from its directory.
+pub(crate) fn caller_provider_id(route: &RouteContext) -> String {
+    let agent = route
+        .scope
+        .as_ref()
+        .and_then(|scope| scope.attributes.agent_id.as_deref())
+        .unwrap_or(&route.session);
+    format!("runner-head:{agent}")
+}
+
+pub(super) async fn athena(
+    state: &CoreState,
+    route: &RouteContext,
+    args: &Value,
+    now: i64,
+) -> Result<ProgramReply, ErrorBody> {
+    let action = args["action"].as_str().unwrap_or("start");
+    if args.get("offset").is_some() && !matches!(action, "show" | "list") {
+        return Err(invalid_argument(
+            "offset works only with athena show or list.",
+        ));
+    }
+    if action == "start" {
+        if args.get("consult_id").is_some() {
+            return Err(invalid_argument(
+                "start takes prompt, with optional evidence and panel_context; consult_id is only for show, pause, resume and cancel.",
+            ));
+        }
+        return start(state, route, args).await;
+    }
+    if ["prompt", "evidence", "panel_context"]
+        .iter()
+        .any(|field| args.get(*field).is_some())
+    {
+        return Err(invalid_argument(&format!(
+            "{action} takes no prompt, evidence or panel_context; those are only for start."
+        )));
+    }
+    match (action, trimmed(&args["consult_id"])) {
+        ("list", None) if args.get("consult_id").is_none() => {
+            view(state, route, action, None, now).await?.page_read(args)
+        }
+        ("show", Some(id)) => view(state, route, action, Some(id), now)
+            .await?
+            .page_read(args),
+        ("pause" | "resume" | "cancel", Some(id)) => {
+            view(state, route, action, Some(id), now).await
+        }
+        _ => Err(invalid_argument(
+            "list takes no consult_id; show, pause, resume and cancel each need consult_id.",
+        )),
+    }
+}
+
+/// Routing couldn't list the models a consult or campaign may use. Nothing was started, and
+/// a saved refire stays usable, so the call can simply be sent again.
+pub(crate) fn model_list_unavailable(error: String) -> ErrorBody {
+    ErrorBody::new(
+        "routing_unavailable",
+        format!(
+            "Routing couldn't list the available models, so nothing was started: {error}. \
+             Send the same call again in a minute."
+        ),
+    )
+}
+
+async fn start(
+    state: &CoreState,
+    route: &RouteContext,
+    args: &Value,
+) -> Result<ProgramReply, ErrorBody> {
+    // The served schema already refused unknown keys and malformed values.
+    // The caller is the head itself, so it is a primary session.
+    let prompt = args["prompt"].as_str().map(str::trim).unwrap_or("");
+    if prompt.is_empty() {
+        return Ok(tool_refusal(
+            "Error: athena requires prompt.",
+            "invalid_argument",
+        ));
+    }
+    let available_models = state
+        .manager
+        .routing_catalog_model_keys()
+        .await
+        .map_err(model_list_unavailable)?;
+    let mut params = json!({
+        "prompt": prompt,
+        "callerKind": "primary",
+        "callerSession": route.session,
+        "callerProviderId": caller_provider_id(route),
+        "callerDirectory": caller_directory(route),
+        "callerHarness": route.harness,
+        "availableModels": available_models,
+    });
+    if let Some(context) = args.get("panel_context") {
+        params["panelContext"] = context.clone();
+    }
+    if let Some(evidence) = args.get("evidence") {
+        params["evidence"] = evidence.clone();
+    }
+    let result = crate::core_op(state, route, "athena.consult", params).await?;
+    let text = render_athena_start(&result);
+    Ok(if text.starts_with("Error:") {
+        tool_refusal(&text, "invalid_argument")
+    } else {
+        ProgramReply::text(text)
+    })
+}
+
+async fn view(
+    state: &CoreState,
+    route: &RouteContext,
+    action: &str,
+    consult_id: Option<&str>,
+    now: i64,
+) -> Result<ProgramReply, ErrorBody> {
+    let manager =
+        |method: &'static str, params: Value| crate::core_op(state, route, method, params);
+    if let Some(id) = consult_id {
+        // Specs have ct_ ids too; only the stored kind tells them apart.
+        match manager("athena.get_consult", json!({"consultId": id})).await {
+            Ok(detail) if detail["kind"] == "spec" || detail["validationOnly"].is_boolean() => {
+                return Err(invalid_argument(&format!(
+                    "{id} is a spec campaign, not a consult; use work(action=\"{}\", id=\"{id}\") for it.",
+                    if action == "list" { "show" } else { action }
+                )));
+            }
+            Ok(_) => {}
+            // An unknown id keeps core's own not-found rendering below.
+            Err(error) if error.message.contains("was not found") => {}
+            Err(error) => return Err(error),
+        }
+    }
+    let reply = match action {
+        "cancel" => manager("athena.cancel_view", json!({"consultId": consult_id})).await?,
+        "pause" | "resume" => {
+            manager(
+                if action == "pause" {
+                    "athena.pause"
+                } else {
+                    "athena.resume"
+                },
+                json!({"consultId":consult_id,"callerSessionID":route.session}),
+            )
+            .await?
+        }
+        _ => {
+            let mut params = json!({
+                "operation": if consult_id.is_some() { "detail" } else { "list" },
+                "callerSession": route.session,
+                "nowMs": now,
+            });
+            if let Some(id) = consult_id {
+                params["consultId"] = json!(id);
+            }
+            manager("athena.render_view", params).await?
+        }
+    };
+    Ok(ProgramReply::text(codemode_head_runtime::text(reply)?))
+}
+
+/// The reply the caller reads after starting a consult: which consult
+/// started, whether it joined one already running for the same request, any
+/// parked campaign it closed, the evidence, mint and ruling notes a spec
+/// re-run reports, and how the result arrives.
+pub(crate) fn render_athena_start(result: &Value) -> String {
+    let empty = serde_json::Map::new();
+    let reply = result.as_object().unwrap_or(&empty);
+    let text = |field: &str| {
+        reply
+            .get(field)
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+    };
+    let Some(consult_id) = text("consultId") else {
+        let keys: Vec<&str> = reply.keys().map(String::as_str).collect();
+        return format!(
+            "Error: athena.consult did not return a consult id (reply fields: {}).",
+            if keys.is_empty() {
+                "none".to_owned()
+            } else {
+                keys.join(", ")
+            }
+        );
+    };
+    let state = text("state").unwrap_or("running");
+    let mut lines = vec![if reply.get("adopted") == Some(&Value::Bool(true)) {
+        format!("Consult {consult_id} was already running for this request ({state}); this call joined it instead of starting another.")
+    } else {
+        format!("Consult {consult_id} started ({state}).")
+    }];
+    let trimmed = |field: &str| {
+        reply
+            .get(field)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+    };
+    if let Some(notice) = trimmed("notice") {
+        lines.push(notice.to_owned());
+    } else if let Some(superseded) = reply
+        .get("supersededParked")
+        .and_then(Value::as_array)
+        .filter(|ids| !ids.is_empty())
+    {
+        let ids: Vec<String> = superseded.iter().map(js_text).collect();
+        lines.push(format!(
+            "Closed parked campaign(s) {} as superseded by {consult_id}.",
+            ids.join(", ")
+        ));
+    }
+    for field in [
+        "evidencePin",
+        "evidenceInForce",
+        "mintInForce",
+        "rulingRepeats",
+        "rulingRecordings",
+    ] {
+        if let Some(value) = trimmed(field) {
+            lines.push(value.to_owned());
+        }
+    }
+    for field in ["includeEntries", "includedFiles"] {
+        if let Some(number) = reply.get(field).filter(|value| value.is_number()) {
+            lines.push(format!("{field}: {}", js_text(number)));
+        }
+    }
+    if let Some(path) = trimmed("rulingApplicationReportPath") {
+        // The ruling pass runs after the refire reply, so a campaign parked
+        // for seating (or any other pre-pass hold) has no report file yet.
+        // Name it as pending so the calling head does not read a missing file.
+        // Staging and finalization only write the file (see
+        // stage_spec_ruling_application_report and
+        // finalize_spec_ruling_application_report); neither posts a wake or
+        // notice for the report itself, so the calling head's next signal is the
+        // completion wake below (or the park ask that already woke it).
+        if std::path::Path::new(path).is_file() {
+            lines.push(format!(
+                "Ruling application report (written before review; not a round): {path}"
+            ));
+        } else {
+            lines.push(format!(
+                "Ruling application report (written before review; not a round): not written yet. It goes to {path} when the ruling pass runs, with no separate wake when it lands."
+            ));
+        }
+    }
+    lines.push(if reply.get("kind").and_then(Value::as_str) == Some("spec") {
+        format!("You'll be woken when it finishes; work(action=\"show\", id=\"{consult_id}\") shows progress.")
+    } else {
+        format!("You'll be woken when it finishes; athena(action=\"show\", consult_id=\"{consult_id}\") shows progress.")
+    });
+    lines.join("\n")
+}
+
+/// A JSON value as JavaScript's string conversion shows it: strings bare,
+/// whole numbers without a fraction.
+fn js_text(value: &Value) -> String {
+    match value {
+        Value::String(text) => text.clone(),
+        Value::Number(number) => match number.as_f64() {
+            Some(float) if float.fract() == 0.0 && float.abs() < 1e15 => {
+                format!("{}", float as i64)
+            }
+            _ => number.to_string(),
+        },
+        other => other.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod ruling_report_pending_tests {
+    use super::*;
+    use serde_json::json;
+
+    /// A parked refire names a ruling report that does not exist yet (both the
+    /// file and its parent directory are missing while parked for seating).
+    /// The reply must say pending instead of naming it as written.
+    #[test]
+    fn missing_ruling_report_renders_pending() {
+        let dir = prefrontal_core_store::ScratchDir::new("refire-ruling-report-pending");
+        let missing = dir
+            .join("task-outputs")
+            .join("consult-ct_pending")
+            .join("ruling-application.md");
+        let missing = missing.to_string_lossy().into_owned();
+        assert!(!std::path::Path::new(&missing).is_file());
+        let rendered = render_athena_start(&json!({
+            "consultId": "ct_pending",
+            "kind": "spec",
+            "rulingApplicationReportPath": missing,
+        }));
+        assert!(
+            rendered.contains(&format!(
+                "not written yet. It goes to {missing} when the ruling pass runs"
+            )),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("with no separate wake when it lands"),
+            "{rendered}"
+        );
+        assert!(
+            !rendered.contains(&format!(
+                "Ruling application report (written before review; not a round): {missing}"
+            )),
+            "{rendered}"
+        );
+    }
+
+    #[test]
+    fn existing_ruling_report_keeps_current_line() {
+        let dir = prefrontal_core_store::ScratchDir::new("refire-ruling-report-present");
+        let path = dir.join("ruling-application.md");
+        std::fs::write(&path, "# report\n").unwrap();
+        let path = path.to_string_lossy().into_owned();
+        let rendered = render_athena_start(&json!({
+            "consultId": "ct_present",
+            "kind": "spec",
+            "rulingApplicationReportPath": path,
+        }));
+        assert!(
+            rendered.contains(&format!(
+                "Ruling application report (written before review; not a round): {path}"
+            )),
+            "{rendered}"
+        );
+        assert!(!rendered.contains("not written yet"), "{rendered}");
+    }
+}

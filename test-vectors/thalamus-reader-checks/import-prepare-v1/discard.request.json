@@ -1,0 +1,6 @@
+{
+  "method": "import.discard",
+  "params": {
+    "prepare_id": "prep_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  }
+}

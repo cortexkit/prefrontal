@@ -1,0 +1,141 @@
+{
+  "reply": {
+    "canAck": true,
+    "canPost": true,
+    "events": [
+      {
+        "actionable": true,
+        "author": {
+          "harness": "ck-operator",
+          "kind": "member",
+          "sessionId": "operator"
+        },
+        "body": {
+          "beatSeq": 8,
+          "kind": "ACK_AGREE",
+          "note": null,
+          "operatorDevice": {
+            "harness": "ck-app",
+            "sessionId": "ckios-vector-device"
+          },
+          "requestFingerprint": "{\"kind\":\"ACK_AGREE\",\"note\":null,\"seq\":2}",
+          "sendId": "committed-agree-on-post",
+          "targetSeq": 2
+        },
+        "createdAt": 1800000008000,
+        "eventId": "ev:19:<shared-room-id>:32:0123456789abcdef0123456789abcdef:1:l:2:23",
+        "kind": "signal",
+        "roomId": "<shared-room-id>",
+        "seq": 9,
+        "targetSeq": 2
+      }
+    ],
+    "servedSeq": 9,
+    "snapshot": {
+      "board": [
+        {
+          "cell": {
+            "floorRequest": false,
+            "floorRequestSeq": null,
+            "reaction": {
+              "beatAnchorSeq": 8,
+              "kind": "ACK_AGREE",
+              "note": null,
+              "seq": 9,
+              "targetSeq": 2
+            }
+          },
+          "identity": {
+            "harness": "ck-operator",
+            "sessionId": "operator"
+          }
+        }
+      ],
+      "enteredMembers": [
+        {
+          "harness": "opencode",
+          "sessionId": "ses_vector_scout"
+        },
+        {
+          "harness": "ck-operator",
+          "sessionId": "operator"
+        }
+      ],
+      "headSeq": 9,
+      "leaseGeneration": 0,
+      "members": [
+        {
+          "ackCursor": 0,
+          "createdAt": 1800000005000,
+          "displayName": "Robin",
+          "identity": {
+            "harness": "ck-operator",
+            "sessionId": "operator"
+          },
+          "lastRoute": null,
+          "role": "human",
+          "roomId": "<shared-room-id>",
+          "rsvp": "accepted",
+          "servedSeq": 0,
+          "signalWatermark": 0,
+          "updatedAt": 1800000008000
+        },
+        {
+          "ackCursor": 2,
+          "agentId": "<scout-agent-id>",
+          "createdAt": 1800000005000,
+          "displayName": "Scout",
+          "identity": {
+            "harness": "opencode",
+            "sessionId": "ses_vector_scout"
+          },
+          "lastRoute": null,
+          "role": "member",
+          "roomId": "<shared-room-id>",
+          "rsvp": "accepted",
+          "servedSeq": 2,
+          "signalWatermark": 2,
+          "updatedAt": 1800000005000
+        }
+      ],
+      "minutes": null,
+      "openPoll": null,
+      "raiseQueue": [],
+      "room": {
+        "adjournDeadlineAnchorAt": null,
+        "adjournDeadlineMs": 1800000,
+        "agendaJson": null,
+        "createdAt": 1800000005000,
+        "createdBy": {
+          "harness": "ck-operator",
+          "sessionId": "operator"
+        },
+        "entryGraceMs": 600000,
+        "isPrimary": false,
+        "joinPolicy": "invite_only",
+        "maxMeetingLifetimeMs": 7200000,
+        "meetingStartedAt": null,
+        "minQuorum": 1,
+        "mode": "channel",
+        "roomId": "<shared-room-id>",
+        "stageTimeoutMs": 300000,
+        "startDeadlineAt": 1800001805000,
+        "startPolicy": "start_without",
+        "startingAt": null,
+        "state": "active",
+        "stateChangedAt": 1800000005000,
+        "title": "Shared channel",
+        "updatedAt": 1800000008000
+      },
+      "stage": null,
+      "unservedAtAdjourn": []
+    }
+  },
+  "request": {
+    "method": "rooms.read_for_user",
+    "params": {
+      "roomId": "<shared-room-id>",
+      "sinceSeq": 8
+    }
+  }
+}

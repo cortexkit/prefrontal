@@ -1,0 +1,24 @@
+{
+  "operation": "create",
+  "now_ms": 1800000000000,
+  "request": {
+    "requestID": "ask_options_non_array",
+    "question": "Choose an option",
+    "silencePolicy": {
+      "mode": "block"
+    }
+  },
+  "state_action": {
+    "kind": "record",
+    "params": {
+      "requestID": "ask_options_non_array",
+      "recipientKind": "user",
+      "askerSessionID": "ses_primary",
+      "question": "Choose an option",
+      "options": {
+        "label": "not an array"
+      },
+      "askedAt": 1800000000000
+    }
+  }
+}

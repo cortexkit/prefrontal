@@ -1,0 +1,9 @@
+{
+  "body": "{\"agent_id\":\"ag_survivor_sample\",\"change\":\"retired\",\"seq\":5}",
+  "headers": {
+    "Ck-Content-Digest": "8dde96189e775d9ee231ade4cc0ebd634f1da47254e01f7e589587af9c53035b",
+    "Ck-Kind": "agent_changed.v1",
+    "Nats-Msg-Id": "agent:ag_survivor_sample:retired:5"
+  },
+  "subject": "ck.box_test.event.prefrontal.agent_changed.v1"
+}

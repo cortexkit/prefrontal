@@ -1,0 +1,18 @@
+{
+  "operator": true,
+  "reply": {
+    "agent_id": "agent_00000011",
+    "applied_generation": 0,
+    "pending": false,
+    "system_text": [],
+    "tools_added": [],
+    "tools_changed": [],
+    "tools_removed": []
+  },
+  "request": {
+    "method": "runner_head.pending_changes",
+    "params": {
+      "agent_id": "agent_00000011"
+    }
+  }
+}

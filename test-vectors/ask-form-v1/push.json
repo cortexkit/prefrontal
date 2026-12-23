@@ -1,0 +1,40 @@
+{
+  "delivery": {
+    "plaintext": {
+      "answerKind": "form",
+      "askId": "ask_form_v1_kinds",
+      "deadlineAtMs": 601000,
+      "eventAtMs": 1000,
+      "kind": "delivery",
+      "machineId": "machine-ask-form-v1",
+      "questionCount": 6,
+      "title": "Plan the release"
+    },
+    "wire": "{\"answerKind\":\"form\",\"askId\":\"ask_form_v1_kinds\",\"deadlineAtMs\":601000,\"eventAtMs\":1000,\"kind\":\"delivery\",\"machineId\":\"machine-ask-form-v1\",\"questionCount\":6,\"title\":\"Plan the release\"}"
+  },
+  "long_title_delivery": {
+    "plaintext": {
+      "answerKind": "form",
+      "askId": "ask_form_v1_long_title",
+      "eventAtMs": 11000,
+      "kind": "delivery",
+      "machineId": "machine-ask-form-v1",
+      "questionCount": 1,
+      "title": "Approve the staged rollout plan 𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞…"
+    },
+    "wire": "{\"answerKind\":\"form\",\"askId\":\"ask_form_v1_long_title\",\"eventAtMs\":11000,\"kind\":\"delivery\",\"machineId\":\"machine-ask-form-v1\",\"questionCount\":1,\"title\":\"Approve the staged rollout plan 𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞𝄞…\"}"
+  },
+  "round_delivery": {
+    "plaintext": {
+      "answerKind": "form",
+      "askId": "ask_form_v1_two_round",
+      "eventAtMs": 7000,
+      "kind": "delivery",
+      "machineId": "machine-ask-form-v1",
+      "questionCount": 2,
+      "round": 2,
+      "title": "Schedule the launch"
+    },
+    "wire": "{\"answerKind\":\"form\",\"askId\":\"ask_form_v1_two_round\",\"eventAtMs\":7000,\"kind\":\"delivery\",\"machineId\":\"machine-ask-form-v1\",\"questionCount\":2,\"round\":2,\"title\":\"Schedule the launch\"}"
+  }
+}

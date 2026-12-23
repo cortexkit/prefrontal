@@ -1,0 +1,2 @@
+[glyph_pending] (ln_glyph_pending) Shipping the module renderer. (upd 5m)
+  · pending item [it_glyph_pending] (pending)

@@ -1,0 +1,1 @@
+{"method":"route.select","params":{"available_routes":["anthropic-platform/claude-sample","opencode-go/probe"],"consumer":"prefrontal.mason","requirements":{"iq":70},"runners":["broca","thalamus-harness"]}}

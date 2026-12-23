@@ -1,0 +1,170 @@
+[
+  {
+    "path": "test-vectors/broca-run-references-v1/head-tool.model_attempt.jsonl",
+    "category": "execution-id",
+    "sha256": "029e358845b4e1cc7c595a795fae723b09e3b8ac80456cc6e025fb4966533773",
+    "reason": "Model Runner recording from its serve-harness rig (provider and model 'fake', synthetic chat names); the run ids are minted by that rig, not taken from a live run."
+  },
+  {
+    "path": "test-vectors/broca-run-references-v1/head-tool.run.ended.v1.json",
+    "category": "execution-id",
+    "sha256": "3f8b4532a1009c190871a789f32dbb89f503fbd52df34cfa97578306beb57f8a",
+    "reason": "Model Runner recording from its serve-harness rig (provider and model 'fake', synthetic chat names); the run ids are minted by that rig, not taken from a live run."
+  },
+  {
+    "path": "test-vectors/broca-run-references-v1/head-tool.run.started.v1.json",
+    "category": "execution-id",
+    "sha256": "39841bbb4e180120c15207a417284251021dbb6e7d994a69646917e275707a64",
+    "reason": "Model Runner recording from its serve-harness rig (provider and model 'fake', synthetic chat names); the run ids are minted by that rig, not taken from a live run."
+  },
+  {
+    "path": "test-vectors/broca-run-references-v1/head-tool.session.read.reply.json",
+    "category": "execution-id",
+    "sha256": "232fc4575e2c29b45d2d95d62805e5741880ce0e8a956ec579f63547378479ed",
+    "reason": "Model Runner recording from its serve-harness rig (provider and model 'fake', synthetic chat names); the run ids are minted by that rig, not taken from a live run."
+  },
+  {
+    "path": "test-vectors/broca-run-references-v1/idle-steer.model_attempt.jsonl",
+    "category": "execution-id",
+    "sha256": "fcf537c2d980998865422e1fdc028a1ba660be33502715847a054011ec442dd4",
+    "reason": "Model Runner recording from its serve-harness rig (provider and model 'fake', synthetic chat names); the run ids are minted by that rig, not taken from a live run."
+  },
+  {
+    "path": "test-vectors/broca-run-references-v1/idle-steer.run.ended.v1.json",
+    "category": "execution-id",
+    "sha256": "a49bbd9eca0acc7d11f2cf7ebf5e82e31cebee47748f0a35687ed4ed9050ee75",
+    "reason": "Model Runner recording from its serve-harness rig (provider and model 'fake', synthetic chat names); the run ids are minted by that rig, not taken from a live run."
+  },
+  {
+    "path": "test-vectors/broca-run-references-v1/idle-steer.run.started.v1.json",
+    "category": "execution-id",
+    "sha256": "e456ddc96abd0092c78c8f3c364c4d17d272f46235a63aee399079963bd2970a",
+    "reason": "Model Runner recording from its serve-harness rig (provider and model 'fake', synthetic chat names); the run ids are minted by that rig, not taken from a live run."
+  },
+  {
+    "path": "test-vectors/broca-run-references-v1/idle-steer.session.read.reply.json",
+    "category": "execution-id",
+    "sha256": "72812c982124202b4f5b49246b2b5ed9f2b83a7a20b4e4b1d3011a41db5e02a2",
+    "reason": "Model Runner recording from its serve-harness rig (provider and model 'fake', synthetic chat names); the run ids are minted by that rig, not taken from a live run."
+  },
+  {
+    "path": "test-vectors/broca-run-references-v1/long-session.model_attempt.jsonl",
+    "category": "execution-id",
+    "sha256": "8c8446d8028e11b7074285ec197f6bf0ec11a4eb2b0e03aa8169e717b6966c06",
+    "reason": "Model Runner recording from its serve-harness rig (provider and model 'fake', synthetic chat names); the run ids are minted by that rig, not taken from a live run."
+  },
+  {
+    "path": "test-vectors/broca-run-references-v1/long-session.run.ended.v1.json",
+    "category": "execution-id",
+    "sha256": "3043e910429ece33ab1abcb316d3a46404a89978acec152dc8427a756a8e2899",
+    "reason": "Model Runner recording from its serve-harness rig (provider and model 'fake', synthetic chat names); the run ids are minted by that rig, not taken from a live run."
+  },
+  {
+    "path": "test-vectors/broca-run-references-v1/long-session.run.started.v1.json",
+    "category": "execution-id",
+    "sha256": "b00266e1b18546cfbe105ee43f10d389efc1d94b0aa7b49d53e2f47d33e4411f",
+    "reason": "Model Runner recording from its serve-harness rig (provider and model 'fake', synthetic chat names); the run ids are minted by that rig, not taken from a live run."
+  },
+  {
+    "path": "test-vectors/broca-run-references-v1/long-session.session.read.reply.json",
+    "category": "execution-id",
+    "sha256": "cfa23405e0f135d0e4f38d3e7f0c31e687506ad8262a4e70baaca052abbaf7b4",
+    "reason": "Model Runner recording from its serve-harness rig (provider and model 'fake', synthetic chat names); the run ids are minted by that rig, not taken from a live run."
+  },
+  {
+    "path": "test-vectors/broca-run-references-v1/no-reply.model_attempt.jsonl",
+    "category": "execution-id",
+    "sha256": "35c656f800cd4c7c92ee9c65cc0182a7638616dc6cb4ffe44debd46c4ab24c9c",
+    "reason": "Model Runner recording from its serve-harness rig (provider and model 'fake', synthetic chat names); the run ids are minted by that rig, not taken from a live run."
+  },
+  {
+    "path": "test-vectors/broca-run-references-v1/no-reply.run.ended.v1.json",
+    "category": "execution-id",
+    "sha256": "3ea0a1e3db4414e3b066de3009997cbf535615915ebb8e9cbbc278b840fb3590",
+    "reason": "Model Runner recording from its serve-harness rig (provider and model 'fake', synthetic chat names); the run ids are minted by that rig, not taken from a live run."
+  },
+  {
+    "path": "test-vectors/broca-run-references-v1/no-reply.run.started.v1.json",
+    "category": "execution-id",
+    "sha256": "d4b024016a43c3e9641f5e17fe6a6ab58e1072b429cda9d6c9029a42cd45a48c",
+    "reason": "Model Runner recording from its serve-harness rig (provider and model 'fake', synthetic chat names); the run ids are minted by that rig, not taken from a live run."
+  },
+  {
+    "path": "test-vectors/broca-run-references-v1/no-reply.session.read.reply.json",
+    "category": "execution-id",
+    "sha256": "1e063b3a2315c3743365df468dfe9472bb36992a11033b4d1e82212121dfa325",
+    "reason": "Model Runner recording from its serve-harness rig (provider and model 'fake', synthetic chat names); the run ids are minted by that rig, not taken from a live run."
+  },
+  {
+    "path": "test-vectors/broca-run-references-v1/retry.model_attempt.jsonl",
+    "category": "execution-id",
+    "sha256": "d36c662a2138056e0215f8438a80fe1d2ccbc8c49e70a317a2b9350c07a9d8cd",
+    "reason": "Model Runner recording from its serve-harness rig (provider and model 'fake', synthetic chat names); the run ids are minted by that rig, not taken from a live run."
+  },
+  {
+    "path": "test-vectors/broca-run-references-v1/retry.run.ended.v1.json",
+    "category": "execution-id",
+    "sha256": "3c3b017942bc98ec3865955a1ca70211c3d4315748a0d53dd33b06157ec7ec85",
+    "reason": "Model Runner recording from its serve-harness rig (provider and model 'fake', synthetic chat names); the run ids are minted by that rig, not taken from a live run."
+  },
+  {
+    "path": "test-vectors/broca-run-references-v1/retry.run.started.v1.json",
+    "category": "execution-id",
+    "sha256": "e6fd62535bdf1ee21a85bf24d297ddd34f80061580556edde05bc68eef47592a",
+    "reason": "Model Runner recording from its serve-harness rig (provider and model 'fake', synthetic chat names); the run ids are minted by that rig, not taken from a live run."
+  },
+  {
+    "path": "test-vectors/broca-run-references-v1/retry.session.read.reply.json",
+    "category": "execution-id",
+    "sha256": "d29304ff5f816b727c4a001df90611e90f265b02e761905c1a82bd8d4baa7f50",
+    "reason": "Model Runner recording from its serve-harness rig (provider and model 'fake', synthetic chat names); the run ids are minted by that rig, not taken from a live run."
+  },
+  {
+    "path": "test-vectors/broca-run-references-v1/summary-first.model_attempt.jsonl",
+    "category": "execution-id",
+    "sha256": "9cdba594ba39fa1a44a4205f5f447341fcf360786f020c26feea3e526a8082eb",
+    "reason": "Model Runner recording from its serve-harness rig (provider and model 'fake', synthetic chat names); the run ids are minted by that rig, not taken from a live run."
+  },
+  {
+    "path": "test-vectors/broca-run-references-v1/summary-first.run.ended.v1.json",
+    "category": "execution-id",
+    "sha256": "0cef8aac9701545ab689350fb2edb4e10ca2f7ec9ec11354b43ac84450b365fe",
+    "reason": "Model Runner recording from its serve-harness rig (provider and model 'fake', synthetic chat names); the run ids are minted by that rig, not taken from a live run."
+  },
+  {
+    "path": "test-vectors/broca-run-references-v1/summary-first.run.started.v1.json",
+    "category": "execution-id",
+    "sha256": "19fb419ae83c798e8027cee728bb114fff51f05341ad0e2e600ef3ecff87db00",
+    "reason": "Model Runner recording from its serve-harness rig (provider and model 'fake', synthetic chat names); the run ids are minted by that rig, not taken from a live run."
+  },
+  {
+    "path": "test-vectors/broca-run-references-v1/summary-first.session.read.reply.json",
+    "category": "execution-id",
+    "sha256": "81fee94554ceb03e8ff6eead71931a0eea4864bf7aeea211555b32b2509b6d9a",
+    "reason": "Model Runner recording from its serve-harness rig (provider and model 'fake', synthetic chat names); the run ids are minted by that rig, not taken from a live run."
+  },
+  {
+    "path": "test-vectors/broca-run-references-v1/summary-next.model_attempt.jsonl",
+    "category": "execution-id",
+    "sha256": "a63531057560e189d613d74d985b01ebdf202793718f3c932f7964aaa141816b",
+    "reason": "Model Runner recording from its serve-harness rig (provider and model 'fake', synthetic chat names); the run ids are minted by that rig, not taken from a live run."
+  },
+  {
+    "path": "test-vectors/broca-run-references-v1/summary-next.run.ended.v1.json",
+    "category": "execution-id",
+    "sha256": "861f80cdb74fa6602c5e02352b6e8404dfa029cdb70cc07c89041d3d94ef134b",
+    "reason": "Model Runner recording from its serve-harness rig (provider and model 'fake', synthetic chat names); the run ids are minted by that rig, not taken from a live run."
+  },
+  {
+    "path": "test-vectors/broca-run-references-v1/summary-next.run.started.v1.json",
+    "category": "execution-id",
+    "sha256": "8753563dc6c01ae6984e4507278757268ea4c281e1d4c839f7e56475384c6e6d",
+    "reason": "Model Runner recording from its serve-harness rig (provider and model 'fake', synthetic chat names); the run ids are minted by that rig, not taken from a live run."
+  },
+  {
+    "path": "test-vectors/broca-run-references-v1/summary-next.session.read.reply.json",
+    "category": "execution-id",
+    "sha256": "cb1a0880da34afbef3301d4352776ec479dab2f9abdb569a317ba2ec74618ec6",
+    "reason": "Model Runner recording from its serve-harness rig (provider and model 'fake', synthetic chat names); the run ids are minted by that rig, not taken from a live run."
+  }
+]

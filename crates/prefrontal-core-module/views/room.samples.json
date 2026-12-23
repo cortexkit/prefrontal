@@ -1,0 +1,28 @@
+[
+ {
+  "input": {
+   "action": "post",
+   "room_id": "rm_0123456789abcdef0123456789abcdef",
+   "text": "ALF → @LAKE: that fits. Prefrontal will follow `HUB_ROOMS` with an ordered push consumer."
+  },
+  "record": {
+   "outcome": "success",
+   "roomId": "rm_0123456789abcdef0123456789abcdef",
+   "action": "post",
+   "seq": 11684,
+   "durationMs": 12
+  }
+ },
+ {
+  "input": {
+   "action": "create",
+   "title": "Agents reply to Robin Example through one tool call",
+   "invitees": []
+  },
+  "record": {
+   "outcome": "success",
+   "action": "create",
+   "durationMs": 12
+  }
+ }
+]

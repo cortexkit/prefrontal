@@ -1,0 +1,10 @@
+{
+  "now_ms": 1800000000000,
+  "value": {
+    "delivery": {
+      "commit_sha": "abc",
+      "mutation_evidence": []
+    },
+    "id": "wi_show"
+  }
+}

@@ -1,0 +1,47 @@
+{
+  "reply": {
+    "result": {
+      "activeCounts": {},
+      "closedAsks": [],
+      "computer": {
+        "id": "22222222222222222222222222222222",
+        "name": "Example Laptop"
+      },
+      "paused": [],
+      "pausedCounts": {},
+      "project": {
+        "id": "project-team",
+        "roots": [
+          "/projects/team"
+        ]
+      },
+      "releasedHere": {
+        "atMs": 1700000000100,
+        "detail": {
+          "holderBox": "22222222222222222222222222222222"
+        },
+        "endConfirmed": false,
+        "reason": "held_elsewhere"
+      },
+      "reports": [],
+      "running": [],
+      "runningCounts": {},
+      "statusHistory": [],
+      "timeline": {
+        "events": []
+      },
+      "work": [],
+      "workCounts": {}
+    }
+  },
+  "request": {
+    "method": "agent.details",
+    "params": {
+      "agentId": "agent_00000001"
+    }
+  },
+  "route": {
+    "harness": "fed-phone:release-fixture",
+    "principal": "reserved:callosum"
+  }
+}

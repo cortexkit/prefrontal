@@ -1,0 +1,18 @@
+{
+  "consumers": [
+    "desktop"
+  ],
+  "replies": [
+    {
+      "code": "invalid_params",
+      "message": "The app sent an import request that couldn't be read, so nothing was started or changed."
+    }
+  ],
+  "request": {
+    "method": "import.start",
+    "params": {
+      "projects": [],
+      "requestKey": "sample-start"
+    }
+  }
+}

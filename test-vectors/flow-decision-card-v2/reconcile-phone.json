@@ -1,0 +1,89 @@
+{
+  "createdAtMs": 1000,
+  "default": "unresolved",
+  "elicitationId": "el_vector",
+  "expiresAtMs": 61000,
+  "expiresInMs": 60000,
+  "facts": [
+    {
+      "label": "Flow",
+      "value": "flow-x (version 3)"
+    },
+    {
+      "label": "Decision",
+      "value": "Unknown outcome"
+    },
+    {
+      "label": "Run",
+      "value": "run-x"
+    },
+    {
+      "label": "Admitted",
+      "value": "2026-06-02 14:00 UTC"
+    },
+    {
+      "label": "Step",
+      "value": "writer/send"
+    },
+    {
+      "label": "Call in doubt",
+      "value": "prefrontal-core.sink.digest, attempt 2"
+    },
+    {
+      "label": "Why unknown",
+      "value": "The connection closed after the call was sent"
+    }
+  ],
+  "flowDecision": {
+    "attempts": 2,
+    "call_key": "call-x",
+    "decision": "reconcile",
+    "flow_id": "flow-x",
+    "op": "prefrontal-core.sink.digest",
+    "run_admitted_at_ms": 1780408800000,
+    "run_id": "run-x",
+    "step": "writer/send",
+    "unknown_reason": "connection_lost",
+    "version": 3
+  },
+  "kind": "flow_decision",
+  "lateExecution": "notify_only",
+  "materialDamage": false,
+  "onExpiry": "deny",
+  "options": [
+    {
+      "effect": "choose",
+      "id": "send_again",
+      "label": "Send again"
+    },
+    {
+      "effect": "choose",
+      "id": "continue",
+      "label": "Continue: it ran"
+    },
+    {
+      "effect": "choose",
+      "id": "cancel",
+      "label": "Cancel the run"
+    },
+    {
+      "effect": "decline",
+      "id": "unresolved",
+      "label": "Leave it unresolved"
+    }
+  ],
+  "prompt": "Run 14:00 of flow-x may not have finished: it reached writer/send and lost track of whether the send went out.",
+  "scope": {
+    "flow_id": "flow-x"
+  },
+  "state": "pending",
+  "subject": {
+    "label": "operator decision"
+  },
+  "target": {
+    "kind": "flow",
+    "label": "flow-x"
+  },
+  "title": "Decide about flow-x",
+  "urgency": "normal"
+}

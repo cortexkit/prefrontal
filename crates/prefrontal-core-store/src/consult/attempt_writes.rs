@@ -1,0 +1,341 @@
+use super::{
+    attempt_fence, err, invariant, AlfonsoCoreStore, ConsultStoreError, ConsultStoreResult,
+};
+use prefrontal_core::consult::evidence::payload_digest;
+use prefrontal_core::consult::LlmAttemptRecord;
+use rusqlite::{params, OptionalExtension};
+
+pub(super) fn inherit_merge_authorization(
+    conn: &rusqlite::Connection,
+    predecessor: &str,
+    replacement: &str,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE llm_attempt SET (spec_merge_authorized_sections_json,spec_merge_tool_budget)=(
+            SELECT spec_merge_authorized_sections_json,spec_merge_tool_budget FROM llm_attempt WHERE attempt_id=?1
+         ) WHERE attempt_id=?2 AND phase='merge'",
+        params![predecessor, replacement],
+    )?;
+    Ok(())
+}
+
+fn write_prepared_payload(
+    conn: &rusqlite::Connection,
+    attempt: &str,
+    payload: &str,
+) -> rusqlite::Result<()> {
+    let updated = conn.execute(
+        "UPDATE llm_attempt_body SET send_payload_json=?2
+         WHERE attempt_id=?1 AND send_payload_json IS NOT ?2",
+        params![attempt, payload],
+    )?;
+    let has_body = updated == 1
+        || conn
+            .prepare("SELECT 1 FROM llm_attempt_body WHERE attempt_id=?1")?
+            .exists([attempt])?;
+    if !has_body {
+        return Err(invariant("prepared attempt is missing its frozen body"));
+    }
+    Ok(())
+}
+
+impl AlfonsoCoreStore {
+    /// A media refusal on the idle adopted chat consumes neither a run nor the
+    /// first send id. Discard the refused wire request but keep the adoption record
+    /// so the retry sends text to the same open chat.
+    pub fn retry_prepared_picture_send_without_uploads(
+        &self,
+        expected: &LlmAttemptRecord,
+        now: i64,
+    ) -> ConsultStoreResult<bool> {
+        self.with_conn(|conn| {
+            let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+            if !attempt_fence(&tx, expected)? {
+                return Ok(false);
+            }
+            let changed = tx.execute(
+                "UPDATE llm_attempt SET next_action_at=?3,
+                   registry_context_json=json_set(json_remove(registry_context_json, '$.brocaSend'),
+                       '$.pictureDelivery.abandoned', json('true'),
+                       '$.pictureDelivery.revision', json_extract(registry_context_json, '$.pictureDelivery.revision') + 1)
+                 WHERE attempt_id=?1 AND send_id=?2 AND state='prepared' AND cancel_requested_at IS NULL
+                   AND json_extract(registry_context_json, '$.pictureDelivery.opened')=1
+                   AND json_extract(registry_context_json, '$.pictureDelivery.abandoned')=0
+                   AND json_extract(registry_context_json, '$.brocaSend.sendId')=?2
+                   AND json_extract(registry_context_json, '$.brocaSend.receipt') IS NULL",
+                params![expected.attempt_id, expected.send_id, now],
+            )? == 1;
+            if changed {
+                tx.execute("DELETE FROM llm_attempt_send_journal WHERE session_id=?1 AND send_id=?2", params![expected.session_id, expected.send_id])?;
+            }
+            tx.commit()?;
+            Ok(changed)
+        })
+        .map_err(err)
+    }
+
+    /// Keep pre-send media progress separate from the exact first-send journal.
+    /// Once the send is journaled, recovery must repeat that request unchanged.
+    pub fn record_prepared_attempt_pictures(
+        &self,
+        expected: &LlmAttemptRecord,
+        revision: Option<i64>,
+        progress: &str,
+    ) -> ConsultStoreResult<bool> {
+        self.with_conn(|conn| {
+            let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+            if !attempt_fence(&tx, expected)? {
+                return Ok(false);
+            }
+            let changed = tx.execute(
+                "UPDATE llm_attempt SET registry_context_json=json_set(COALESCE(registry_context_json,'{}'),
+                   '$.pictureDelivery',json(?4))
+                 WHERE attempt_id=?1 AND send_id=?2 AND state='prepared'
+                   AND cancel_requested_at IS NULL
+                   AND json_extract(registry_context_json,'$.pictureDelivery.revision') IS ?3
+                   AND NOT EXISTS (SELECT 1 FROM llm_attempt_send_journal WHERE send_id=?2)",
+                params![expected.attempt_id, expected.send_id, revision, progress],
+            )? == 1;
+            tx.commit()?;
+            Ok(changed)
+        })
+        .map_err(err)
+    }
+
+    /// Change the chair of a parked retry before its first send, and keep that
+    /// pin for future rounds. The old payload must never enter the send journal.
+    pub fn switch_parked_synthesizer(
+        &self,
+        expected: &LlmAttemptRecord,
+        payload: &str,
+        context: &str,
+        pin: &serde_json::Value,
+        now: i64,
+    ) -> ConsultStoreResult<bool> {
+        let digest = payload_digest(payload).map_err(ConsultStoreError)?;
+        self.with_conn(|conn| {
+            let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+            if !attempt_fence(&tx, expected)? {
+                return Ok(false);
+            }
+            let changed = tx.execute(
+                "UPDATE llm_attempt SET registry_context_json=?2,payload_digest=?3,next_action_at=?4,
+                   route_outcome_reported_at=NULL
+                 WHERE attempt_id=?1 AND state='prepared' AND payload_digest=?5
+                   AND NOT EXISTS (SELECT 1 FROM llm_attempt_send_journal j WHERE j.send_id=llm_attempt.send_id)",
+                params![expected.attempt_id, context, digest, now, expected.payload_digest],
+            )?;
+            if changed == 0 {
+                return Ok(false);
+            }
+            write_prepared_payload(&tx, &expected.attempt_id, payload)?;
+            tx.execute(
+                "UPDATE consult SET effective_config_json=json_set(COALESCE(effective_config_json,'{}'),
+                   '$.providerWallSynthesizerPin',json(?2)) WHERE consult_id=?1",
+                params![expected.consult_id, pin.to_string()],
+            )?;
+            tx.commit()?;
+            Ok(true)
+        })
+        .map_err(err)
+    }
+
+    /// Keep the blocked-send history on the same row as its next retry.
+    pub fn defer_prepared_attempt_for_send_block(
+        &self,
+        expected: &LlmAttemptRecord,
+        block_json: &str,
+        retry_at: i64,
+    ) -> ConsultStoreResult<bool> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "UPDATE llm_attempt SET next_action_at=?2,probe_attempts=probe_attempts+1,
+                 registry_context_json=json_set(COALESCE(registry_context_json,'{}'),
+                   '$.preparedSendBlock',json(?3))
+                 WHERE attempt_id=?1 AND state='prepared' AND send_id=?4
+                 AND next_action_at=?5 AND probe_attempts=?6",
+                params![
+                    expected.attempt_id,
+                    retry_at,
+                    block_json,
+                    expected.send_id,
+                    expected.next_action_at,
+                    expected.probe_attempts,
+                ],
+            )
+        })
+        .map(|changed| changed == 1)
+        .map_err(err)
+    }
+
+    /// Bind a previously decisionless frozen attempt before its first send.
+    pub fn set_prepared_attempt_report_decision(
+        &self,
+        attempt: &str,
+        decision: &str,
+        surface: &str,
+        project: Option<&str>,
+    ) -> ConsultStoreResult<bool> {
+        self.set_prepared_attempt_route_admission(attempt, decision, surface, project, None)
+    }
+
+    /// A pinned route can refresh its credentials once, before the original
+    /// request and decision become part of the send journal.
+    pub fn set_prepared_attempt_route_admission(
+        &self,
+        attempt: &str,
+        decision: &str,
+        surface: &str,
+        project: Option<&str>,
+        payload: Option<&str>,
+    ) -> ConsultStoreResult<bool> {
+        let digest = payload
+            .map(payload_digest)
+            .transpose()
+            .map_err(ConsultStoreError)?;
+        let placement = payload
+            .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
+            .and_then(|body| {
+                prefrontal_core::manager::substrate::WorkerPlacement::from_model(&body["model"])
+            })
+            .map(|placement| serde_json::to_string(&placement).expect("placement serializes"));
+        self.with_conn(|conn| {
+            let tx = conn.unchecked_transaction()?;
+            let changed = tx.execute(
+                "UPDATE llm_attempt SET registry_context_json=json_patch(
+                    json_set(COALESCE(registry_context_json,'{}'), '$.decisionId',?2,'$.decisionSurface',?3,'$.project_id',?4),
+                    CASE WHEN ?6 IS NULL THEN '{}' ELSE json_object('workerPlacement',json(?6)) END),
+                 payload_digest=COALESCE(?5,payload_digest)
+                 WHERE attempt_id=?1 AND state='prepared'
+                 AND (registry_context_json IS NULL OR json_valid(registry_context_json))
+                 AND json_extract(COALESCE(registry_context_json,'{}'),'$.decisionId') IS NULL
+                 AND json_extract(COALESCE(registry_context_json,'{}'),'$.decisionID') IS NULL
+                 AND json_extract(COALESCE(registry_context_json,'{}'),'$.brocaSend') IS NULL
+                 AND NOT EXISTS (SELECT 1 FROM llm_attempt_send_journal j WHERE j.send_id=llm_attempt.send_id)",
+                params![attempt, decision, surface, project, digest, placement],
+            )? == 1;
+            if changed {
+                if let Some(payload) = payload {
+                    write_prepared_payload(&tx, attempt, payload)?;
+                }
+            }
+            tx.commit()?;
+            Ok(changed)
+        })
+        .map_err(err)
+    }
+
+    /// Persist the exact request before I/O, leaving only the send marker on the attempt.
+    pub fn record_attempt_pending_broca_request(
+        &self,
+        session: &str,
+        send_id: &str,
+        request_json: &str,
+    ) -> ConsultStoreResult<bool> {
+        self.with_conn(|conn| {
+            let tx = conn.unchecked_transaction()?;
+            let changed = tx.execute(
+                "UPDATE llm_attempt SET registry_context_json=json_set(COALESCE(registry_context_json,'{}'),
+                 '$.brocaSend',json_object('sendId',?2))
+                 WHERE session_id=?1 AND send_id=?2 AND state='prepared'
+                 AND json_extract(COALESCE(registry_context_json,'{}'),'$.brocaSend.sendId') IS NOT ?2
+                 AND NOT EXISTS (SELECT 1 FROM llm_attempt_send_journal WHERE send_id=?2)",
+                params![session, send_id],
+            )? == 1;
+            if changed {
+                tx.execute(
+                    "INSERT INTO llm_attempt_send_journal(session_id,send_id,request_json) VALUES (?1,?2,?3)",
+                    params![session, send_id, request_json],
+                )?;
+                let attempt: String = tx.query_row(
+                    "SELECT attempt_id FROM llm_attempt WHERE send_id=?1",
+                    [send_id],
+                    |row| row.get(0),
+                )?;
+                crate::attribution::jobs::start_seat(&tx, &attempt, crate::now_ms())?;
+            }
+            tx.commit()?;
+            Ok(changed)
+        })
+        .map_err(err)
+    }
+
+    pub fn pending_attempt_broca_request(
+        &self,
+        session: &str,
+        send_id: &str,
+    ) -> ConsultStoreResult<Option<String>> {
+        self.with_read(|conn| {
+            conn.query_row(
+                "SELECT request_json FROM llm_attempt_send_journal WHERE session_id=?1 AND send_id=?2",
+                params![session, send_id],
+                |row| row.get(0),
+            )
+            .optional()
+        })
+        .map_err(err)
+    }
+
+    pub fn record_attempt_broca_receipt(
+        &self,
+        attempt_id: &str,
+        send_id: &str,
+        receipt_json: &str,
+        pending_request_json: Option<&str>,
+    ) -> ConsultStoreResult<bool> {
+        self.record_attempt_broca_receipt_with_admission_holder(
+            attempt_id,
+            send_id,
+            receipt_json,
+            pending_request_json,
+            None,
+        )
+    }
+
+    /// Save the receipt and admission-reporting holder atomically with the journal.
+    /// A later receipt retains the same holder and drops the request once admission resolves.
+    pub fn record_attempt_broca_receipt_with_admission_holder(
+        &self,
+        attempt_id: &str,
+        send_id: &str,
+        receipt_json: &str,
+        pending_request_json: Option<&str>,
+        admission_holder_json: Option<&str>,
+    ) -> ConsultStoreResult<bool> {
+        self.with_conn(|conn| {
+            let tx = conn.unchecked_transaction()?;
+            let changed = tx.execute(
+                "UPDATE llm_attempt SET payload_aging_complete=CASE WHEN ?5 THEN 0 ELSE payload_aging_complete END,
+                 registry_context_json=json_set(COALESCE(registry_context_json,'{}'),
+                  '$.brocaSend',json_patch(json_object('sendId',?2,'receipt',json(?3)),
+                  json_object('admissionHolder',json(COALESCE(?4,CASE WHEN json_extract(registry_context_json,'$.brocaSend.sendId')=?2
+                  THEN json_extract(registry_context_json,'$.brocaSend.admissionHolder') END)))))
+                  WHERE attempt_id=?1 AND send_id=?2",
+                params![attempt_id, send_id, receipt_json, admission_holder_json, pending_request_json.is_some()],
+            )? == 1;
+            if changed {
+                if let Some(request) = pending_request_json {
+                    tx.execute(
+                        "INSERT INTO llm_attempt_send_journal(session_id,send_id,request_json)
+                         SELECT session_id,send_id,?3 FROM llm_attempt WHERE attempt_id=?1 AND send_id=?2
+                         ON CONFLICT(session_id,send_id) DO UPDATE SET request_json=excluded.request_json
+                         WHERE request_json IS NOT excluded.request_json",
+                        params![attempt_id, send_id, request],
+                    )?;
+                } else {
+                    tx.execute("DELETE FROM llm_attempt_send_journal WHERE send_id=?1", [send_id])?;
+                }
+                let receipt: serde_json::Value = serde_json::from_str(receipt_json)
+                    .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
+                let now = crate::now_ms();
+                if let (Some(run), Some(fact)) = (
+                    receipt["run_id"].as_str(), crate::attribution::attempt_fact(&tx, attempt_id, now)?,
+                ) {
+                    crate::attribution::record_run(&tx, fact, run, now)?;
+                }
+            }
+            tx.commit()?;
+            Ok(changed)
+        }).map_err(err)
+    }
+}

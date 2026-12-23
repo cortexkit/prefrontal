@@ -1,0 +1,74 @@
+{
+  "reply": {
+    "result": {
+      "rows": [
+        {
+          "count": 1,
+          "max": 21,
+          "median": 21.0,
+          "min": 21,
+          "rejected": 1,
+          "scorer": {
+            "model": "reader",
+            "provider": "alpha",
+            "variant": "high"
+          },
+          "worker": {
+            "model": "mason",
+            "provider": "beta",
+            "variant": "low"
+          }
+        },
+        {
+          "count": 2,
+          "max": 90,
+          "median": 80.0,
+          "min": 70,
+          "rejected": 0,
+          "scorer": {
+            "model": "reader",
+            "provider": "alpha",
+            "variant": "medium"
+          },
+          "worker": {
+            "model": "mason",
+            "provider": "beta",
+            "variant": "high"
+          }
+        },
+        {
+          "count": 1,
+          "max": 60,
+          "median": 60.0,
+          "min": 60,
+          "rejected": 0,
+          "scorer": {
+            "model": "reader",
+            "provider": "alpha",
+            "variant": "medium"
+          },
+          "worker": {
+            "model": "small",
+            "provider": "gamma"
+          }
+        }
+      ],
+      "scored_total": 4,
+      "unknown_iq_count": 0,
+      "unknown_scorer_count": 0,
+      "unknown_worker_count": 0
+    }
+  },
+  "request": {
+    "method": "work.score_report",
+    "params": {
+      "from_ms": 100,
+      "split_effort": true,
+      "to_ms": 300
+    }
+  },
+  "route": {
+    "harness": "fed-phone:score-report",
+    "principal": "reserved:callosum"
+  }
+}

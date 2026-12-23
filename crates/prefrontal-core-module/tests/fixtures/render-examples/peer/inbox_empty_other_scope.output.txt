@@ -1,0 +1,3 @@
+Inbox empty.
+4 messages under another scope: project_id=pj-legacy directory=/projects/legacy count=4.
+Authoritative for peer messages accepted after 2026-08-28; system notices, room invites, and wake digests are not listed here.

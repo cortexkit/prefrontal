@@ -1,0 +1,79 @@
+{
+  "frame": "response",
+  "reply": {
+    "result": {
+      "agent": "agent_sample_sage",
+      "flow_id": "sample-calendar_61666885b4a4d111",
+      "flows": [
+        {
+          "action": "pending",
+          "package": "@a/b",
+          "reason": "unregistered",
+          "state": "queued"
+        },
+        {
+          "action": "pending",
+          "package": "@cortexkit/a-very-long-package-name-that-needs-hashing",
+          "reason": "unregistered",
+          "state": "queued"
+        },
+        {
+          "action": "ensure",
+          "package": "sample-calendar",
+          "reason": null,
+          "state": "queued"
+        },
+        {
+          "action": "remove",
+          "package": "sample-cleanup",
+          "reason": null,
+          "state": "queued"
+        },
+        {
+          "action": "keep",
+          "package": "sample-mandatory",
+          "reason": null,
+          "state": "queued"
+        },
+        {
+          "action": "remove",
+          "package": "sample-optional-off",
+          "reason": null,
+          "state": "queued"
+        },
+        {
+          "action": "ensure",
+          "package": "sample-proposals",
+          "reason": null,
+          "state": "queued"
+        },
+        {
+          "action": "pending",
+          "package": "sample-reminder",
+          "reason": "pending",
+          "state": "queued"
+        },
+        {
+          "action": "ensure",
+          "package": "sample-watch",
+          "reason": null,
+          "state": "queued"
+        }
+      ],
+      "package": "sample-calendar"
+    }
+  },
+  "request": {
+    "method": "persona.flows.override",
+    "params": {
+      "agent": "agent_sample_sage",
+      "clear": true,
+      "package": "sample-calendar"
+    }
+  },
+  "route": {
+    "operator_app": "alfonso-desktop",
+    "principal": "direct",
+    "surface": "management"
+  }
+}

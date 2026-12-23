@@ -1,0 +1,81 @@
+{
+  "reads": [],
+  "record_schema": {
+    "fields": {
+      "action": "code",
+      "answered": "integer",
+      "askId": "id",
+      "formQuestions": "integer",
+      "listed": "integer",
+      "option": "integer",
+      "state": "code"
+    },
+    "name": "core.ask",
+    "revision": 2
+  },
+  "template": {
+    "page": {
+      "catalog": {
+        "digest": "sha256:91c70fc8da7937f8c1acfa4d7b41c0ac4a716fde3a224d14124b65bcaaedc0e1",
+        "version": "1.1"
+      },
+      "executionDialect": "1.0",
+      "profile": "tool_page",
+      "reads": [],
+      "schema": "occipital.template/1",
+      "source": "<AppPage id={view.record.askId ?? \"\"} />\n"
+    },
+    "row": {
+      "catalog": {
+        "digest": "sha256:91c70fc8da7937f8c1acfa4d7b41c0ac4a716fde3a224d14124b65bcaaedc0e1",
+        "version": "1.1"
+      },
+      "executionDialect": "1.0",
+      "profile": "tool_row",
+      "reads": [],
+      "schema": "occipital.template/1",
+      "source": "<ToolHeader icon=\"question\" title={input.action == \"update\" ? \"Updated the ask\" : input.action == \"append\" ? \"Answered your note on the ask\" : input.action == \"dismiss\" ? \"Closed the ask\" : input.action == \"list\" ? \"Listed asks\" : input.action == \"read\" ? \"Read an ask\" : \"Asked you\"}>\n<Slot width=\"long\" needs={view.record}>\n{view.record.outcome == \"error\" ? <ToolText tone=\"danger\" text=\"Not sent\" /> : input.action != null && input.action != \"create\" ? null : view.completion == null ? <ToolText tone=\"warning\" text=\"Waiting for you\" /> : view.completion.state == \"answered\" ? <ToolText tone=\"success\" text={view.completion.option != null ? \"You answered: \" + (input.options ?? [])[view.completion.option] : view.completion.answered != null ? \"You answered \" + Text(view.completion.answered) + \" of \" + Text(Count(input.questions ?? [])) : \"You answered in your own words\"} /> : view.completion.state == \"default\" ? <ToolText tone=\"muted\" text={view.completion.option != null ? \"No answer · went ahead with \" + (input.options ?? [])[view.completion.option] : \"No answer · the default applied\"} /> : view.completion.state == \"cancelled\" ? <ToolText tone=\"muted\" text=\"Cancelled · the work it was for ended\" /> : <ToolText tone=\"muted\" text=\"Dismissed\" />}\n</Slot>\n</ToolHeader>\n\n{input.action == null || input.action == \"create\" ? <ToolText font=\"serif\" maxLines={3} text={input.title ?? input.question ?? \"\"} /> : null}\n"
+    }
+  },
+  "template_revision": 7,
+  "tool": {
+    "input_schema": {
+      "additionalProperties": false,
+      "properties": {
+        "context": {
+          "description": "Background the parent needs to answer well.",
+          "type": "string"
+        },
+        "options": {
+          "description": "Concrete answer choices, if the decision is a pick.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "question": {
+          "description": "The question for the parent session.",
+          "type": "string"
+        },
+        "urgency": {
+          "enum": [
+            "low",
+            "normal",
+            "high"
+          ],
+          "type": "string"
+        },
+        "why_it_matters": {
+          "description": "What changes depending on the answer.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "question"
+      ],
+      "type": "object"
+    },
+    "name": "ask",
+    "semantics": 1
+  }
+}

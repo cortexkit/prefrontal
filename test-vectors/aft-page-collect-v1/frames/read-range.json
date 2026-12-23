@@ -1,0 +1,23 @@
+{
+  "request_body": {
+    "op": "page.read",
+    "params": {
+      "snapshot": "dabed2844d2bd7fa918e1ecc65253a93",
+      "path": "css/site.css",
+      "offset": 21,
+      "length": 4,
+      "harness": "test-harness",
+      "session": "page-session"
+    }
+  },
+  "frame": {
+    "type": "Response",
+    "channel": 12,
+    "epoch": 1,
+    "corr": 1004,
+    "flags": 1,
+    "flags_binary": true,
+    "body_len": 4,
+    "body_hex": "626f6479"
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "consumers": [
+    "desktop",
+    "phone"
+  ],
+  "replies": [
+    {
+      "code": "harness_unsupported",
+      "message": "That harness can't host this Fonso yet."
+    }
+  ],
+  "request": {
+    "method": "agent.switch_harness",
+    "params": {
+      "agentId": "switch-app-head",
+      "harness": "pi",
+      "model": {
+        "model": "claude",
+        "provider": "anthropic"
+      }
+    }
+  }
+}

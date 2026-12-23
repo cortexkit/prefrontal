@@ -1,0 +1,28 @@
+# Hire an Alfonso app samples, v1
+
+`samples.json` maps case names to the request and reply from Prefrontal's app handlers. `ask-watch-hire-proposal` carries a watch notice rather than a unary reply. Paths, random session IDs, the store incarnation and wall-clock timestamps are normalized for reproducibility.
+
+- `hire-project-head`, `hire-workspace-head` and `hire-supervised-resumed` cover the three placements across desktop, the shipped phone route and a federated phone route. The workspace placement is `{role: "workspace_head", workspace_id, reports_to?}`. `hire-workspace-head-under-supervisor` links the new head before starting it. The hierarchy-unavailable refusal applies when the catalog does not advertise the operation; the other workspace supervisor refusals carry Entorhinal's code. The supervised hiree follows `hire-first-note-failed`; `hire-exact-replay` uses the identical request after it starts.
+- `hire-rootless-project-head` shows a desktop `agent.hire` into a project with no folder. The head starts in its private working folder, and the reply returns the agent ID, not the folder path. `hire-rootless-workspace-unavailable` shows the direct `agent.hire` reply (not a status read) when that folder cannot be created or opened at start, after persona activation: `state: "failed"`, `step: "d"`, `code: "rootless_workspace_unavailable"`, and the assigned `agent_id`. The app can retry with the same request key after the folder problem is fixed.
+- `hire-nonlocal-start-folder` names an absolute path absent from the project's folder list on the computer that receives the hire. `hire-project-without-local-folders` omits `start_folder`, but the folder-backed project has no folder on that computer. Both are `state: "refused"` with `code: "folder_not_on_this_computer"`; `detail` identifies the requested path or the project, respectively.
+- `hire-avatar-classic` and `hire-avatar-sprouts` supply genomes; `hire-avatar-wild` leaves the genome to be generated and shows a successful retry after the avatar reply was lost. `hire-avatar-wrong-length` shows that an odd number of hex characters is refused before creating an agent.
+- `catalog-app-review` is a direct project hire with an Entorhinal install review v2. `catalog-workspace-head-install-pending` returns `started` with the workspace head's ID when the activation wait expires; `agent.details` reports that the head is waiting for its persona. `catalog-workspace-head-install-started` replays the same request after the deferred start completes.
+- The remaining hire cases cover call refusals, durable refusals, failed checkpoints and an abandoned hire. A per-call refusal does not erase any already-recorded hire for that key. The `identity_refused` sample preserves the upstream refusal code in `detail`.
+- `persona-choices-before-hire` lists installed catalog personas without marking a current persona. `set-purpose` and `clear-purpose` use the workspace head. Details show purposes; fleet rows identify the supervised hiree by `supervisorAgentId`. Fleet and details identify a workspace head by `seat: "workspace_head"` and include `workspace: {id, name}`. `name` comes from the local Entorhinal replica and is null when not yet known. The fleet and agent-details sample sets pin the reporting fields.
+- The ask reads show open hire and retire proposals, answered hires that started or failed after creation, and answered retire proposals whose targets were retired or merged. `resultAgentId` is the created agent, when known. Retire proposals use `agentId` for the target instead.
+- The decline cases show the optional trimmed `hireDecision.reply` and the refusal to accept a reply when the hire decision is `Approve`.
+- `persona-choices-paired-desktop`, `configuration-preview-paired-desktop`, `hire-change-first-paired-desktop` and `ask-change-first-resolved-paired-desktop` record the paired desktop the desktop team is pairing: persona choices, a persona preview for a new hire, and a Change-first `agent.hire` with `proposal` + `request_key` completing an open hire proposal, with the proposal ask's resulting state. The proposal is filed on the serving computer, which owns the project the paired caller's computer does not know. `hire-change-first-paired-computer-refused` records the same hire refused from a paired computer, which must not act as the person.
+- `configuration-preview-catalog-persona-paired-desktop` previews a catalog persona with a media group that covers the older image group. Other tools omits both the covered image group and the undeclared Prefrontal sidekick group.
+- `hire-catalog-change-first-paired-desktop` records a paired desktop editing and approving an open hire proposal with `proposal` and the default catalog persona as a package selection.
+
+The nested `hireDecision.placement` and `hireDecision.model` values and optional `hireDecision.start_folder` keep the frozen `agent.hire` field names so they can be copied into an edited hire request. The project hire's `agent.details.start_folder` records the selected folder; `agent.details.project.working_root` comes from the running chat.
+
+## Verify or regenerate
+
+```sh
+cargo nextest run --locked -p prefrontal-core-module --bins -E 'test(/hire_app_samples_/)'
+```
+
+Set `UPDATE_HIRE_APP_VECTORS=1` to write the regenerated samples and `SHA256SUMS`; leave it unset to compare both files byte for byte.
+When regenerating, filter to `test(=dispatch::agent_hire::samples::hire_app_samples_match_real_handlers)` so the decode test does not run against the older samples.
+For builds with a read-only checkout, also set `HIRE_APP_VECTORS_OUTPUT_DIR` to a writable directory and copy the two generated files back here.

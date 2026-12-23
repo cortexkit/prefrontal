@@ -1,0 +1,1 @@
+{"method":"route.select","params":{"available_routes":["anthropic-platform/claude-sample"],"consumer":"prefrontal.mason","harness":"broca-uncapped","requirements":{"iq":0},"runners":["broca"]}}

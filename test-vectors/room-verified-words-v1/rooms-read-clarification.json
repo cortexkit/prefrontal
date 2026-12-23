@@ -1,0 +1,151 @@
+{
+  "consumers": [
+    "desktop",
+    "phone"
+  ],
+  "reply": {
+    "result": {
+      "events": [
+        {
+          "actionable": true,
+          "author": {
+            "harness": "opencode",
+            "kind": "member",
+            "sessionId": "ses_room_host"
+          },
+          "body": {
+            "leaseGeneration": null,
+            "mentions": [],
+            "replyToSeq": null,
+            "requestFingerprint": "{\"replyToSeq\":null,\"text\":\"The user asked for clarification, not approval.\",\"verifiedWords\":[{\"ask_id\":\"ask-room-clarification\",\"clarified_at\":1700000003000,\"entry_number\":1,\"kind\":\"ask_clarification\",\"question\":\"Which checks should run?\",\"text\":\"Which environment?\\nKeep <scope> unchanged.\"}]}",
+            "sendId": "fixture-post-clarification",
+            "text": "The user asked for clarification, not approval.",
+            "urgent": false,
+            "verifiedWords": [
+              {
+                "ask_id": "ask-room-clarification",
+                "clarified_at": 1700000003000,
+                "entry_number": 1,
+                "kind": "ask_clarification",
+                "question": "Which checks should run?",
+                "text": "Which environment?\nKeep <scope> unchanged."
+              }
+            ]
+          },
+          "createdAt": 1700000000000,
+          "kind": "post",
+          "roomId": "rm_verified_words",
+          "seq": 7
+        }
+      ],
+      "servedSeq": 7,
+      "snapshot": {
+        "board": [],
+        "callerMember": {
+          "ackCursor": 0,
+          "createdAt": 1700000000000,
+          "displayName": "Host",
+          "identity": {
+            "harness": "opencode",
+            "sessionId": "ses_room_host"
+          },
+          "lastRoute": "{\"callerDirectory\":\"/fixture/room-verified-words\",\"channel\":174}",
+          "role": "chair",
+          "roomId": "rm_verified_words",
+          "rsvp": "accepted",
+          "servedSeq": 7,
+          "signalWatermark": 0,
+          "updatedAt": 1700000000000
+        },
+        "enteredMembers": [
+          {
+            "harness": "ck-operator",
+            "sessionId": "operator"
+          },
+          {
+            "harness": "opencode",
+            "sessionId": "ses_room_host"
+          }
+        ],
+        "headSeq": 7,
+        "leaseGeneration": 0,
+        "members": [
+          {
+            "ackCursor": 0,
+            "createdAt": 1700000000000,
+            "displayName": "Host",
+            "identity": {
+              "harness": "opencode",
+              "sessionId": "ses_room_host"
+            },
+            "lastRoute": "{\"callerDirectory\":\"/fixture/room-verified-words\",\"channel\":174}",
+            "role": "chair",
+            "roomId": "rm_verified_words",
+            "rsvp": "accepted",
+            "servedSeq": 7,
+            "signalWatermark": 0,
+            "updatedAt": 1700000000000
+          },
+          {
+            "ackCursor": 1,
+            "createdAt": 1700000000000,
+            "displayName": "User",
+            "identity": {
+              "harness": "ck-operator",
+              "sessionId": "operator"
+            },
+            "lastRoute": null,
+            "role": "human",
+            "roomId": "rm_verified_words",
+            "rsvp": "accepted",
+            "servedSeq": 1,
+            "signalWatermark": 1,
+            "updatedAt": 1700000000000
+          }
+        ],
+        "minutes": null,
+        "openPoll": null,
+        "raiseQueue": [],
+        "room": {
+          "adjournDeadlineAnchorAt": null,
+          "adjournDeadlineMs": 1700000000000,
+          "agendaJson": null,
+          "createdAt": 1700000000000,
+          "createdBy": {
+            "harness": "opencode",
+            "sessionId": "ses_room_host"
+          },
+          "entryGraceMs": 1700000000000,
+          "isPrimary": false,
+          "joinPolicy": "open",
+          "maxMeetingLifetimeMs": 1700000000000,
+          "meetingStartedAt": null,
+          "minQuorum": 1,
+          "mode": "channel",
+          "roomId": "rm_verified_words",
+          "stageTimeoutMs": 1700000000000,
+          "startDeadlineAt": 1700000000000,
+          "startPolicy": "start_without",
+          "startingAt": null,
+          "state": "active",
+          "stateChangedAt": 1700000000000,
+          "title": "Verified words sample",
+          "updatedAt": 1700000000000
+        },
+        "stage": null,
+        "unservedAtAdjourn": []
+      }
+    }
+  },
+  "request": {
+    "method": "rooms.read",
+    "params": {
+      "callerDirectory": "/fixture/room-verified-words",
+      "harness": "opencode",
+      "limit": 100,
+      "roomId": "rm_verified_words",
+      "sessionId": "ses_room_host",
+      "sinceSeq": 6
+    }
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "calls": [
+    {
+      "args": {
+        "command": "printf PROBE_TOOL",
+        "description": "Print a probe marker"
+      },
+      "call_key": "msg_224c973970018C6GrtoLOvPWkz/call_probe",
+      "dispatched_to": "fed:0123456789abcdef0123456789abcdef:test-tools",
+      "name": "bash",
+      "ordinal": 2,
+      "outcome": "succeeded",
+      "position": 0,
+      "result_bytes": 98,
+      "result_ordinal": 2,
+      "tool_call_id": "call_probe",
+      "tool_route": {
+        "argument": "machine",
+        "value": "workstation"
+      }
+    }
+  ],
+  "run_id": "run_ce0f8e040b522decfab3e3cb"
+}

@@ -1,0 +1,13 @@
+{
+  "caller": "agent",
+  "request": {
+    "method": "review.list_for_user",
+    "params": {}
+  },
+  "reply": {
+    "error": {
+      "code": "operator_required",
+      "message": "content listings require the operator's route"
+    }
+  }
+}

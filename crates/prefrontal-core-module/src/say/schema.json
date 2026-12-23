@@ -1,0 +1,114 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "text"
+  ],
+  "properties": {
+    "reply_to": {
+      "type": "integer",
+      "description": "Tag of the message this answers: one the user typed, or a request handed over from a live call."
+    },
+    "quote": {
+      "type": "string",
+      "description": "A short exact excerpt of the question you answer, shown above your answer. Use it only when that message asked several things and you answer each in its own say. Needs reply_to."
+    },
+    "text": {
+      "type": "string",
+      "description": "Markdown with the display tags."
+    },
+    "media": {
+      "type": "array",
+      "description": "Images, files, artifacts, links or a diff, by reference; never paste their content.",
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "path"
+            ],
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string",
+                "description": "Name shown for the file; defaults to its file name."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "artifact_id"
+            ],
+            "properties": {
+              "artifact_id": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "url"
+            ],
+            "properties": {
+              "url": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string",
+                "description": "One line shown under the link title."
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "repo"
+            ],
+            "properties": {
+              "repo": {
+                "type": "string"
+              },
+              "commit": {
+                "type": "string"
+              },
+              "range": {
+                "type": "string"
+              },
+              "pr": {
+                "type": "integer"
+              }
+            }
+          }
+        ]
+      }
+    },
+    "level": {
+      "type": "string",
+      "enum": [
+        "chat",
+        "info",
+        "attention",
+        "urgent"
+      ]
+    },
+    "key": {
+      "type": "string",
+      "description": "Names a condition; a later say with the same key updates it."
+    },
+    "done": {
+      "type": "boolean",
+      "description": "With key: the condition has cleared."
+    }
+  }
+}

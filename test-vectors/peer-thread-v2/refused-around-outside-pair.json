@@ -1,0 +1,18 @@
+{
+  "reply": {
+    "code": "invalid_request",
+    "message": "peer.thread around must name a message between agent_a and agent_b"
+  },
+  "request": {
+    "method": "peer.thread",
+    "params": {
+      "agent_a": "agent_a",
+      "agent_b": "agent_b",
+      "around": "pm_foreign"
+    }
+  },
+  "route": {
+    "harness": "ck-desktop",
+    "principal": "direct"
+  }
+}

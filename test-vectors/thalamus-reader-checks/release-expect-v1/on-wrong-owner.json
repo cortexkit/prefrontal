@@ -1,0 +1,23 @@
+{
+  "request": {
+    "method": "session.release",
+    "params": {
+      "expect": {
+        "history_version": 19,
+        "incarnation": "previous"
+      }
+    }
+  },
+  "response": {
+    "refusal": {
+      "code": "scope_owner_mismatch",
+      "detail": {
+        "owner": {
+          "kind": "reserved",
+          "module_id": "prefrontal-core"
+        }
+      },
+      "message": "only the session's owner may do this"
+    }
+  }
+}

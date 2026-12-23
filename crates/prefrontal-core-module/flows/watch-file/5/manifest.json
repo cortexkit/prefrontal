@@ -1,0 +1,24 @@
+{
+  "format": 1,
+  "id": "watch-file",
+  "version": 5,
+  "title": "Watch a file",
+  "purpose": "Wake the creating agent once when a file exists, contains text, or lacks text.",
+  "explanation": "Checks one file under ~/Work at the interval the creating agent chose, using only file status and file reads. When the file exists, contains the given text, or lacks it, as asked, it wakes that agent once with its note, marks the agent's board wait on this watch as met, and ends. If the file can no longer be read under its approved path, or the condition can never be met, it wakes the agent to say the watch stopped, and ends. It writes no files and changes nothing on any board or repository.",
+  "changes": "Adds a title, this description of what the template does, an icon, and wording the apps use to name each copy and its settings. How it runs doesn't change: the script, trigger and permissions are the same.",
+  "display": {
+    "icon": "file-search",
+    "name": ["{path} {condition} “{text}”", "{path} {condition}", "{path} changes"]
+  },
+  "trigger": { "schedule": { "interval": "$params.every" } },
+  "sinks": [{ "agent": "$self", "digest_max": "wake" }, { "kind": "wait" }],
+  "fs": { "read": ["$params.path"] },
+  "params": {
+    "note": { "type": "string", "max_bytes": 4096, "title": "Note" },
+    "path": { "type": "path", "under": ["~/Work"], "title": "File" },
+    "condition": { "type": "enum", "values": ["exists", "contains", "lacks"], "title": "Wake when the file" },
+    "text": { "type": "string", "max_bytes": 1024, "title": "Text" },
+    "every": { "type": "duration", "min": "5m", "max": "1d", "title": "Check every" }
+  },
+  "template": { "max_per_agent": 100, "max_lifetime": "365d" }
+}

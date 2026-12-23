@@ -1,0 +1,137 @@
+{
+  "kind": "persona_state",
+  "scenario": "freeze_session_not_taken",
+  "material": "CATALOG",
+  "first": {
+    "sessionID": "session-freeze-existing",
+    "target": {
+      "kind": "agent",
+      "role": "alfonso",
+      "agent_id": "agent-1"
+    },
+    "context": {
+      "agent": {
+        "name": "ALF",
+        "agent_id": "agent-1",
+        "project": "project-1",
+        "workspace": "workspace-1",
+        "role": "alfonso"
+      },
+      "model": {
+        "provider": "anthropic",
+        "id": "claude",
+        "family": "claude",
+        "variant": "default"
+      },
+      "harness": {
+        "id": "opencode",
+        "capabilities": {
+          "steer_native": false,
+          "enqueue_native": false
+        }
+      },
+      "tools": {
+        "read": true
+      },
+      "mcp": {},
+      "demand": {
+        "iq": 100,
+        "eq": 90
+      },
+      "config": {
+        "tools": {
+          "mode": "work"
+        },
+        "board": {
+          "enabled": true
+        },
+        "athena": {
+          "enabled": true
+        },
+        "status_line": {
+          "gh": true
+        },
+        "substrates": {
+          "default": "opencode",
+          "workloads": {}
+        }
+      },
+      "env": {
+        "os": "darwin",
+        "timezone": "Europe/Lisbon",
+        "locale": "en-US"
+      }
+    },
+    "cwd": "/workspace/one",
+    "platform": "darwin",
+    "date": "2026-09-10",
+    "timezone": "Europe/Lisbon",
+    "locale": "en-US"
+  },
+  "changed": {
+    "sessionID": "session-freeze-existing",
+    "target": {
+      "kind": "agent",
+      "role": "alfonso",
+      "agent_id": "agent-1"
+    },
+    "context": {
+      "agent": {
+        "name": "ALF",
+        "agent_id": "agent-1",
+        "project": "project-1",
+        "workspace": "workspace-1",
+        "role": "alfonso"
+      },
+      "model": {
+        "provider": "anthropic",
+        "id": "claude",
+        "family": "claude",
+        "variant": "default"
+      },
+      "harness": {
+        "id": "opencode",
+        "capabilities": {
+          "steer_native": false,
+          "enqueue_native": false
+        }
+      },
+      "tools": {
+        "read": true
+      },
+      "mcp": {},
+      "demand": {
+        "iq": 100,
+        "eq": 90
+      },
+      "config": {
+        "tools": {
+          "mode": "work"
+        },
+        "board": {
+          "enabled": true
+        },
+        "athena": {
+          "enabled": true
+        },
+        "status_line": {
+          "gh": true
+        },
+        "substrates": {
+          "default": "opencode",
+          "workloads": {}
+        }
+      },
+      "env": {
+        "os": "linux",
+        "timezone": "UTC",
+        "locale": "tr-TR"
+      }
+    },
+    "cwd": "/workspace/two",
+    "platform": "linux",
+    "date": "2030-01-01",
+    "timezone": "UTC",
+    "locale": "tr-TR"
+  }
+}

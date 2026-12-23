@@ -1,0 +1,18 @@
+{
+  "reply": {
+    "result": {
+      "open_work": [],
+      "total": 0
+    }
+  },
+  "request": {
+    "method": "agent.open_work",
+    "params": {
+      "agentId": "agent_bbbbbbbb"
+    }
+  },
+  "route": {
+    "harness": "ckdesk",
+    "principal": "direct"
+  }
+}

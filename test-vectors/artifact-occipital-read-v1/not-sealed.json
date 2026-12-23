@@ -1,0 +1,19 @@
+{
+  "frame": {
+    "binary": false,
+    "flags": 2,
+    "type": "error"
+  },
+  "reply": {
+    "code": "artifact_not_sealed",
+    "message": "This artifact isn't sealed yet, so its bytes can still change. Read it once it is sealed."
+  },
+  "request": {
+    "method": "artifact.read_range",
+    "params": {
+      "artifactId": "art_0000000000000011",
+      "length": 8,
+      "offset": 0
+    }
+  }
+}

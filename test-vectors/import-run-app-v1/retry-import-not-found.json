@@ -1,0 +1,20 @@
+{
+  "consumers": [
+    "desktop"
+  ],
+  "replies": [
+    {
+      "code": "import_not_found",
+      "message": "That import no longer exists. Open the import screen again."
+    }
+  ],
+  "request": {
+    "method": "import.retry",
+    "params": {
+      "importId": "missing",
+      "name": "unallowed",
+      "rowId": "missing",
+      "tag": "unallowed"
+    }
+  }
+}

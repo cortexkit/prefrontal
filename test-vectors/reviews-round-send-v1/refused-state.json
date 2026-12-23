@@ -1,0 +1,42 @@
+{
+  "error": {
+    "code": "invalid_state",
+    "detail": {
+      "index": 1,
+      "part": "states"
+    },
+    "message": "states[1]: state must be done, wont_fix or open. Nothing was saved."
+  },
+  "request": {
+    "method": "review.round",
+    "params": {
+      "notes": [
+        {
+          "clientNoteId": "c3",
+          "kind": "comment",
+          "text": "Add a heading above the checklist."
+        }
+      ],
+      "replies": [
+        {
+          "note": "n1",
+          "text": "Thanks for clarifying."
+        }
+      ],
+      "review": "<review-id>",
+      "sendId": "refused-state",
+      "states": [
+        {
+          "note": "n1",
+          "state": "done"
+        },
+        {
+          "note": "n2",
+          "reason": "The link is in the introduction.",
+          "state": "closed"
+        }
+      ],
+      "version": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    }
+  }
+}

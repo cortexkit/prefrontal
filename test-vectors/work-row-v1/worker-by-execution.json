@@ -1,0 +1,36 @@
+{
+  "reply": {
+    "result": {
+      "endedAtMs": 210,
+      "executions": [
+        {
+          "executionId": "bg_native",
+          "harness": "opencode",
+          "rawSession": "session-bg_native",
+          "runIds": [],
+          "runner": "opencode",
+          "session": "session-bg_native"
+        }
+      ],
+      "id": "wi_bg_native",
+      "kind": "mason",
+      "model": "fixture/worker",
+      "ownerAgentId": "agent_aaaaaaaa",
+      "pausedTotalMs": 0,
+      "prompt": "Repository worktree: /fixture/worktrees/bg_native\nPort the timeline cursor tests to the shared scratch root. Keep the test names.",
+      "startedAtMs": 200,
+      "status": "done",
+      "title": "Port the timeline cursor tests to the shared scratch root."
+    }
+  },
+  "request": {
+    "method": "work.row",
+    "params": {
+      "id": "bg_native"
+    }
+  },
+  "route": {
+    "harness": "ckdesk",
+    "principal": "direct"
+  }
+}

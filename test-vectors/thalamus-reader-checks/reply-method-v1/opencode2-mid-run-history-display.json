@@ -1,0 +1,116 @@
+{
+  "history_version": 0,
+  "incarnation": "inc_01496730c8344f84bbe5c7fb8ef40ce5",
+  "messages": [
+    {
+      "mid": "m0003",
+      "ordinal": 1,
+      "row": {
+        "parts": [
+          {
+            "part": "0",
+            "text": "first prompt",
+            "type": "text"
+          }
+        ],
+        "role": "user",
+        "sender": "prefrontal-core",
+        "text": "first prompt"
+      },
+      "written_at": 3
+    },
+    {
+      "mid": "first-model-reply",
+      "ordinal": 2,
+      "row": {
+        "parts": [
+          {
+            "arguments": "{\"command\":\"first\"}",
+            "call_key": "first-model-reply/prior",
+            "name": "bash",
+            "part": "0",
+            "tool_call_id": "prior",
+            "type": "tool_call"
+          }
+        ],
+        "reply_method": "say",
+        "rich_ui": {
+          "catalog_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "dialect": "1.0"
+        },
+        "role": "assistant",
+        "text": ""
+      },
+      "written_at": 1000000
+    },
+    {
+      "mid": "second-model-reply",
+      "ordinal": 3,
+      "row": {
+        "parts": [
+          {
+            "part": "0",
+            "text": "second-model-reply",
+            "type": "text"
+          },
+          {
+            "arguments": "{\"path\":\"synthetic.txt\"}",
+            "call_key": "second-model-reply/call-second-model-reply",
+            "name": "read",
+            "part": "1",
+            "tool_call_id": "call-second-model-reply",
+            "type": "tool_call"
+          }
+        ],
+        "reply_method": "text",
+        "rich_ui": {
+          "catalog_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "dialect": "1.0"
+        },
+        "role": "assistant",
+        "text": "second-model-reply"
+      },
+      "written_at": 1000001
+    },
+    {
+      "mid": "third-model-reply",
+      "ordinal": 4,
+      "row": {
+        "parts": [
+          {
+            "part": "0",
+            "text": "third-model-reply",
+            "type": "text"
+          },
+          {
+            "arguments": "{\"path\":\"synthetic.txt\"}",
+            "call_key": "third-model-reply/call-third-model-reply",
+            "name": "read",
+            "part": "1",
+            "tool_call_id": "call-third-model-reply",
+            "type": "tool_call"
+          }
+        ],
+        "role": "assistant",
+        "text": "third-model-reply"
+      },
+      "written_at": 1000002
+    },
+    {
+      "mid": "m0005",
+      "ordinal": 5,
+      "row": {
+        "parts": [
+          {
+            "part": "0",
+            "text": "final words after clear",
+            "type": "text"
+          }
+        ],
+        "role": "assistant",
+        "text": "final words after clear"
+      },
+      "written_at": 5
+    }
+  ]
+}

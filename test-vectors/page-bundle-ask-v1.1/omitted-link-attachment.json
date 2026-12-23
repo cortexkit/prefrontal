@@ -1,0 +1,69 @@
+{
+  "ask_get_excerpt": {
+    "attachments": [
+      {
+        "byteCount": 45,
+        "index": 0,
+        "mime": "text/html",
+        "title": "report.html"
+      },
+      {
+        "artifactId": "<link-artifact>",
+        "kind": "link",
+        "mime": "text/html",
+        "sealed": true,
+        "title": "linked.html",
+        "url": "https://example.com/page"
+      }
+    ],
+    "requestID": "<ask:omitted-link-attachment>"
+  },
+  "manifest": {
+    "agent": "<asking-agent>",
+    "created_at_ms": "<served-at>",
+    "entry": "report.html",
+    "files": {
+      "report.html": {
+        "artifact": "<file:omitted-link-attachment:report.html>",
+        "mime": "text/html",
+        "sha256": "319706f3ec501680c1e9bdbde33f906c649e587121f75c9d7275ea7d8a6779c5",
+        "size": 45
+      }
+    },
+    "network": "unknown",
+    "omitted": [
+      {
+        "path": "linked.html",
+        "reason": "not_in_attachment"
+      }
+    ],
+    "session": {
+      "harness": "opencode",
+      "session": "<asking-session>"
+    },
+    "version": 1
+  },
+  "reply": {
+    "result": {
+      "bundle": "<bundle:omitted-link-attachment>",
+      "bytes": 45,
+      "entry": "report.html",
+      "files": 1,
+      "omitted": [
+        {
+          "path": "linked.html",
+          "reason": "not_in_attachment"
+        }
+      ],
+      "reused": false
+    }
+  },
+  "request": {
+    "method": "page.bundle",
+    "params": {
+      "artifact": "0",
+      "ask": "<ask:omitted-link-attachment>"
+    }
+  },
+  "tag": "page-bundle-vectors-v1.1"
+}

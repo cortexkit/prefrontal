@@ -1,0 +1,4 @@
+{
+  "content": "{{HEAD}}{{HEAD}}hello{{TAIL}}",
+  "role": "system"
+}

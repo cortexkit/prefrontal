@@ -1,0 +1,65 @@
+#[test]
+fn spec_refire_history_reads_once_for_a_lineage_without_entering_writer() {
+    let db = TestDb::new("spec-refire-history");
+    let store = db.open();
+    for (id, created) in [
+        ("ct_both", 21),
+        ("ct_current", 20),
+        ("ct_legacy", 20),
+        ("ct_other", 20),
+        ("source_0", 20),
+    ] {
+        store.seed_spec_campaign(&input(id), created).unwrap();
+    }
+    store
+        .with_conn(|conn| {
+            conn.execute_batch(
+                "UPDATE consult SET phase='done';
+                 UPDATE campaign SET refired_from='source_0' WHERE campaign_id IN ('ct_current','ct_both','source_0');
+                 UPDATE campaign SET refired_from='source_1' WHERE campaign_id='ct_other';
+                 UPDATE consult SET prompt_json='not JSON' WHERE consult_id='ct_current';
+                 UPDATE consult SET prompt_json='{\"refiredFrom\":\"source_0\"}' WHERE consult_id='ct_both';
+                 UPDATE consult SET prompt_json='{\"refiredFrom\":\"source_1\"}' WHERE consult_id='ct_legacy';
+                 UPDATE consult SET prompt_json='{\"refiredFrom\":\"source_0\"}' WHERE consult_id='ct_other';
+                 DELETE FROM campaign WHERE campaign_id='ct_legacy';
+                 INSERT INTO spec_ruling_application(campaign_id,outcome,applied_sections_json,reason,created_at_ms)
+                 VALUES('ct_both','fallback','[]','refused',22);",
+            )
+        })
+        .unwrap();
+
+    let sources = ["source_0", "source_1", "source_2", "source_0"];
+    let connections = store.connection_access_call_count();
+    let writers = store.writer_access_call_count();
+    let rows = store.list_spec_refire_successors_for_sources(&sources).unwrap();
+    assert_eq!(store.writer_access_call_count() - writers, 0);
+    assert_eq!(store.connection_access_call_count() - connections, 1);
+    assert_eq!(
+        rows["source_0"]
+            .iter()
+            .map(|s| (s.campaign_id.as_str(), s.created_at_ms, s.ruling_application_failed))
+            .collect::<Vec<_>>(),
+        [("ct_current", 20, false), ("ct_other", 20, false), ("ct_both", 21, true)],
+    );
+    assert_eq!(
+        rows["source_1"].iter().map(|s| s.campaign_id.as_str()).collect::<Vec<_>>(),
+        ["ct_legacy", "ct_other"],
+    );
+    assert!(!rows.contains_key("source_2"));
+
+    assert_eq!(store.list_spec_refire_successors("source_0").unwrap(), rows["source_0"]);
+    store.list_spec_decisions("source_0").unwrap();
+    assert_eq!(store.writer_access_call_count() - writers, 0);
+
+    // The pooled lookup must scan the consult table once, not once per source.
+    store
+        .with_read(|conn| {
+            let mut statement = conn.prepare(&format!("EXPLAIN QUERY PLAN {SPEC_REFIRE_SUCCESSORS_SQL}"))?;
+            let plan = statement
+                .query_map([json!(sources).to_string()], |row| row.get::<_, String>(3))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            assert_eq!(plan.iter().filter(|detail| *detail == "SCAN consult").count(), 1, "{plan:?}");
+            Ok(())
+        })
+        .unwrap();
+}

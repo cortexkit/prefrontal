@@ -1,0 +1,23 @@
+{
+  "reply": {
+    "result": {
+      "rows": [],
+      "scored_total": 0,
+      "unknown_iq_count": 0,
+      "unknown_scorer_count": 0,
+      "unknown_worker_count": 0
+    }
+  },
+  "request": {
+    "method": "work.score_report",
+    "params": {
+      "from_ms": 600,
+      "split_effort": false,
+      "to_ms": 700
+    }
+  },
+  "route": {
+    "harness": "fed-phone:score-report",
+    "principal": "reserved:callosum"
+  }
+}

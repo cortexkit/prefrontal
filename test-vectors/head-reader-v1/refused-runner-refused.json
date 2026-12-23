@@ -1,0 +1,16 @@
+{
+  "operator_route": "desktop",
+  "reply": {
+    "error": {
+      "code": "runner_unavailable",
+      "detail": null,
+      "message": "Core couldn't change who may read this agent's chat: the stand-in runner is unreachable"
+    }
+  },
+  "request": {
+    "method": "head_reader.grant",
+    "params": {
+      "agent_id": "head-reader-test"
+    }
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "error": {
+    "code": "room_not_damaged",
+    "message": "This room isn't damaged, so there is nothing to repair."
+  },
+  "request": {
+    "method": "rooms.repair",
+    "params": {
+      "roomId": "rm_healthy"
+    }
+  }
+}

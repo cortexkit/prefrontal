@@ -1,0 +1,39 @@
+{
+  "reply": {
+    "result": {
+      "executions": [
+        {
+          "executionId": "bg_slice_demo",
+          "harness": "opencode",
+          "rawSession": "session-bg_slice_demo",
+          "runIds": [],
+          "runner": "opencode",
+          "session": "session-bg_slice_demo"
+        }
+      ],
+      "id": "wi_slice_demo",
+      "kind": "mason",
+      "ownerAgentId": "agent_bbbbbbbb",
+      "parent": {
+        "id": "ct_slice_demo",
+        "kind": "spec_campaign",
+        "title": "slice-demo.md"
+      },
+      "pausedTotalMs": 0,
+      "prompt": "Demo slice",
+      "startedAtMs": 210,
+      "status": "running",
+      "title": "Demo slice"
+    }
+  },
+  "request": {
+    "method": "work.row",
+    "params": {
+      "id": "wi_slice_demo"
+    }
+  },
+  "route": {
+    "harness": "ckdesk",
+    "principal": "direct"
+  }
+}

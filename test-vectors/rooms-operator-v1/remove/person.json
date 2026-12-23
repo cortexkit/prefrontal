@@ -1,0 +1,16 @@
+{
+  "error": {
+    "code": "forbidden",
+    "message": "Only agents can be removed from a room from the app. Name the agent."
+  },
+  "request": {
+    "method": "rooms.remove",
+    "params": {
+      "member": {
+        "agent": "Scout",
+        "role": "human"
+      },
+      "roomId": "rm_operator_remove_vector"
+    }
+  }
+}

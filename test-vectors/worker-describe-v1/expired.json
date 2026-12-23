@@ -1,0 +1,16 @@
+{
+  "reply": {
+    "code": "scope_unknown",
+    "message": "Prefrontal didn't issue this scope, or it ended more than 30 days ago."
+  },
+  "request": {
+    "method": "worker.describe",
+    "params": {
+      "scope_ref": "22222222222222222222222222222222"
+    }
+  },
+  "route": {
+    "principal": "reserved:cingulate",
+    "surface": "management"
+  }
+}

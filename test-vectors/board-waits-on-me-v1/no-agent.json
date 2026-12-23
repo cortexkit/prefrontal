@@ -1,0 +1,17 @@
+{
+  "reply": {
+    "code": "board_waits_on_me_agent_required",
+    "message": "board.waits_on_me needs an agent on the daemon's flow stamp. Use an instance bound to an agent; global and workspace instances have none."
+  },
+  "request": {
+    "method": "board.waits_on_me",
+    "params": {
+      "stamp": {
+        "code_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+        "flow_id": "workspace-flow",
+        "flow_install_id": "daily-install",
+        "flow_version": 1
+      }
+    }
+  }
+}

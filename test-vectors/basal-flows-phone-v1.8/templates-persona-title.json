@@ -1,0 +1,26 @@
+{
+  "templates": [
+    {
+      "copies": 1,
+      "made_by": {
+        "persona_titles": {
+          "docs": "Docs Helper"
+        },
+        "personas": [
+          "docs"
+        ]
+      },
+      "name": "phone-persona",
+      "params": [],
+      "purpose": "A test flow.",
+      "requires": {
+        "modules": [
+          "mock",
+          "plexus"
+        ]
+      },
+      "title": null,
+      "version": 1
+    }
+  ]
+}

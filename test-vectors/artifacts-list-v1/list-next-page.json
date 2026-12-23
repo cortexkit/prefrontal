@@ -1,0 +1,40 @@
+{
+  "reply": {
+    "result": {
+      "items": [
+        {
+          "agentId": "<owner-agent>",
+          "agentName": "Caller",
+          "artifact_id": "art_00000000000000a1",
+          "byte_count": 10,
+          "copies": [
+            {
+              "artifactId": "art_00000000000000a1"
+            }
+          ],
+          "created_at": 1000,
+          "digest": "0000000000000000000000000000000000000000000000000000000000000001",
+          "kind": "file",
+          "mime": "text/html",
+          "origin": "published",
+          "owner_agent_id": "<owner-agent>",
+          "projectId": "pj-caller",
+          "projectRoot": null,
+          "projectRoots": [],
+          "project_id": "pj-caller",
+          "sealed": true,
+          "title": "notes.html"
+        }
+      ],
+      "nextCursor": null
+    }
+  },
+  "request": {
+    "method": "artifact.list_for_user",
+    "params": {
+      "cursor": "eyJ2ZXJzaW9uIjoxLCJtZXRob2QiOiJhcnRpZmFjdC5saXN0X2Zvcl91c2VyIiwiZmlsdGVyIjp7IndvcmtzcGFjZUlkIjpudWxsLCJwcm9qZWN0SWQiOm51bGwsImFnZW50SWQiOm51bGx9LCJiZWZvcmUiOnsiY3JlYXRlZF9hdCI6MzAwMCwiaWQiOiJhcnRfMDAwMDAwMDAwMDAwMDBhMyJ9fQ",
+      "limit": 1
+    }
+  },
+  "tag": "artifacts-list-v1"
+}

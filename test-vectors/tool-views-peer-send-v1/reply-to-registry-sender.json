@@ -1,0 +1,14 @@
+{
+  "input": {
+    "message": "A reply to the registry sender.",
+    "reply_to_pmid": "pm_00000000000000aa",
+    "urgency": "medium"
+  },
+  "record": {
+    "durationMs": 0,
+    "messageId": "pm_0000000000000042",
+    "outcome": "success",
+    "state": "sent",
+    "toAgent": "agent_0000000000000042"
+  }
+}

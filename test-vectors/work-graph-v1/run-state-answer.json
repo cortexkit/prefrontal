@@ -1,0 +1,240 @@
+{
+  "reply": {
+    "result": {
+      "id": "ct_wg_campaign",
+      "kind": "campaign",
+      "nodes": [
+        {
+          "endedAtMs": 1800000020190,
+          "id": "attempt:ct_wg_campaign:gather:-1::1:0",
+          "kind": "gather",
+          "label": "Gather",
+          "model": "anthropic/claude-opus-5-5",
+          "parents": [],
+          "session": null,
+          "startedAtMs": 1800000020105,
+          "state": "done"
+        },
+        {
+          "detail": "answered",
+          "endedAtMs": 1800000020400,
+          "id": "ask:ask_wg_clarify",
+          "kind": "clarify",
+          "label": "Clarifying question",
+          "parents": [
+            "attempt:ct_wg_campaign:gather:-1::1:0"
+          ],
+          "session": null,
+          "startedAtMs": 1800000020300,
+          "state": "done"
+        },
+        {
+          "endedAtMs": 1800000021090,
+          "group": "round:ct_wg_campaign:0",
+          "id": "attempt:ct_wg_campaign:fanout:0:slot0-openai-gpt-6-astra:1:0",
+          "kind": "seat",
+          "label": "Seat 1",
+          "model": "openai/gpt-6-astra",
+          "parents": [
+            "round:ct_wg_campaign:0"
+          ],
+          "session": {
+            "harness": "broca",
+            "runner": "broca",
+            "session": "alfonso:consult-ct_wg_campaign-fanout-0-slot0-openai-gpt-6-astra-1-0"
+          },
+          "startedAtMs": 1800000021005,
+          "state": "done"
+        },
+        {
+          "detail": "2 of 2 seats",
+          "endedAtMs": 1800000021290,
+          "id": "round:ct_wg_campaign:0",
+          "kind": "round",
+          "label": "Round 1",
+          "parents": [
+            "ask:ask_wg_clarify"
+          ],
+          "session": null,
+          "startedAtMs": 1800000021005,
+          "state": "done"
+        },
+        {
+          "endedAtMs": 1800000021100,
+          "group": "round:ct_wg_campaign:0",
+          "id": "attempt:ct_wg_campaign:fanout:0:slot1-anthropic-claude-opus-5-5:1:0",
+          "kind": "seat",
+          "label": "Seat 2",
+          "model": "anthropic/claude-opus-5-5",
+          "parents": [
+            "round:ct_wg_campaign:0"
+          ],
+          "session": null,
+          "startedAtMs": 1800000021015,
+          "state": "done"
+        },
+        {
+          "endedAtMs": 1800000021290,
+          "group": "round:ct_wg_campaign:0",
+          "id": "attempt:ct_wg_campaign:merge:0:spec-aggregator:1:0",
+          "kind": "aggregate",
+          "label": "Aggregate",
+          "model": "openai/gpt-6-luna",
+          "parents": [
+            "attempt:ct_wg_campaign:fanout:0:slot0-openai-gpt-6-astra:1:0",
+            "attempt:ct_wg_campaign:fanout:0:slot1-anthropic-claude-opus-5-5:1:0"
+          ],
+          "session": null,
+          "startedAtMs": 1800000021205,
+          "state": "done"
+        },
+        {
+          "detail": "answered",
+          "endedAtMs": 1800000021500,
+          "id": "ask:ask_wg_decision",
+          "kind": "decision",
+          "label": "Convergence decision",
+          "parents": [
+            "attempt:ct_wg_campaign:merge:0:spec-aggregator:1:0"
+          ],
+          "session": null,
+          "startedAtMs": 1800000021400,
+          "state": "done"
+        },
+        {
+          "endedAtMs": 1800000021690,
+          "id": "attempt:ct_wg_campaign:synthesize:-1:spec-aggregator-slice-plan:1:0",
+          "kind": "mint",
+          "label": "Slice plan",
+          "model": "openai/gpt-6-luna",
+          "parents": [
+            "attempt:ct_wg_campaign:merge:0:spec-aggregator:1:0"
+          ],
+          "session": null,
+          "startedAtMs": 1800000021605,
+          "state": "done"
+        },
+        {
+          "endedAtMs": 1800000021800,
+          "id": "mint:ct_wg_campaign:0",
+          "kind": "mint",
+          "label": "Mint",
+          "parents": [
+            "attempt:ct_wg_campaign:synthesize:-1:spec-aggregator-slice-plan:1:0"
+          ],
+          "session": null,
+          "startedAtMs": 1800000021800,
+          "state": "done"
+        },
+        {
+          "id": "item:wi:ct_wg_campaign:0:s1v",
+          "kind": "verify",
+          "label": "Verify slice 1",
+          "parents": [
+            "item:wi:ct_wg_campaign:0:s1"
+          ],
+          "session": null,
+          "state": "pending"
+        },
+        {
+          "endedAtMs": 1800000023900,
+          "group": "item:wi:ct_wg_campaign:0:s1",
+          "id": "execution:x_wg_s1",
+          "kind": "execution",
+          "label": "Mason",
+          "model": "anthropic/claude-opus-5-5",
+          "parents": [
+            "item:wi:ct_wg_campaign:0:s1"
+          ],
+          "pausedTotalMs": 0,
+          "session": {
+            "harness": "broca",
+            "runner": "broca",
+            "session": "alfonso:session-bg_wg_s1"
+          },
+          "startedAtMs": 1800000022000,
+          "state": "done",
+          "variant": "high"
+        },
+        {
+          "endedAtMs": 1800000023900,
+          "id": "item:wi:ct_wg_campaign:0:s1",
+          "kind": "slice",
+          "label": "Slice 1: Move the loader into routing-core",
+          "parents": [
+            "mint:ct_wg_campaign:0"
+          ],
+          "session": null,
+          "startedAtMs": 1800000022000,
+          "state": "done"
+        },
+        {
+          "detail": "relaunched",
+          "endedAtMs": 1800000024500,
+          "group": "item:wi:ct_wg_campaign:0:s2",
+          "id": "execution:x_wg_s2a",
+          "kind": "execution",
+          "label": "Mason",
+          "model": "anthropic/claude-opus-5-5",
+          "parents": [
+            "item:wi:ct_wg_campaign:0:s2"
+          ],
+          "pausedTotalMs": 0,
+          "session": null,
+          "startedAtMs": 1800000024100,
+          "state": "failed",
+          "variant": "high"
+        },
+        {
+          "group": "item:wi:ct_wg_campaign:0:s2",
+          "id": "execution:x_wg_s2b",
+          "kind": "execution",
+          "label": "Mason · attempt 2",
+          "model": "anthropic/claude-opus-5-5",
+          "parents": [
+            "item:wi:ct_wg_campaign:0:s2"
+          ],
+          "pausedTotalMs": 0,
+          "runState": {
+            "sinceMs": 1800000020000,
+            "state": "waiting",
+            "waitingOn": "answer"
+          },
+          "session": {
+            "harness": "broca",
+            "runner": "broca",
+            "session": "alfonso:session-bg_wg_s2b"
+          },
+          "startedAtMs": 1800000024600,
+          "state": "running",
+          "variant": "high"
+        },
+        {
+          "detail": "2 runs",
+          "id": "item:wi:ct_wg_campaign:0:s2",
+          "kind": "slice",
+          "label": "Slice 2: Point the module at the shared loader",
+          "parents": [
+            "item:wi:ct_wg_campaign:0:s1"
+          ],
+          "session": null,
+          "startedAtMs": 1800000024600,
+          "state": "running"
+        }
+      ],
+      "state": "running",
+      "title": "Split the routing config loader into a reusable crate",
+      "version": "1920e3452d4ac430e31e4583"
+    }
+  },
+  "request": {
+    "method": "work.graph",
+    "params": {
+      "id": "ct_wg_campaign"
+    }
+  },
+  "route": {
+    "harness": "fed-phone:graph",
+    "principal": "reserved:callosum"
+  }
+}

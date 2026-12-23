@@ -1,0 +1,143 @@
+# Prefrontal's Rust workspace lives under crates/; script/ holds the TypeScript
+# operator scripts. See ARCHITECTURE.md and STRUCTURE.md for the layout.
+#
+#   - Core: prefrontal-core domain types, prefrontal-core-store SQLite backends,
+#     and prefrontal-core-module (the ck-prefrontal subc binary).
+#   - Shared support: prefrontal-process, cortexkit-cow, ck-prefrontal-harness,
+#     prefrontal-build-slot, prefrontal-test-support, and prefrontal-bus-rig.
+#
+# The subc wire-contract and CortexKit role/storage crates are published external
+# dependencies declared below, not workspace members or sibling-checkout path
+# dependencies. The unpublished cortexkit-push-seal dependency is pinned to a
+# commons git revision instead.
+[workspace]
+resolver = "2"
+members = [
+    "crates/prefrontal-test-support",
+    "crates/prefrontal-build-slot",
+    "crates/cortexkit-cow",
+    "crates/ck-prefrontal-harness",
+    "crates/prefrontal-core",
+    "crates/prefrontal-process",
+    "crates/prefrontal-core-store",
+    "crates/prefrontal-base",
+    "crates/prefrontal-campaign",
+    "crates/prefrontal-core-module",
+    "crates/prefrontal-bus-rig",
+]
+
+# The remote runner's background warm build for this repository (motor-runner
+# reads it from the integration tip's tree; cargo ignores workspace metadata).
+# The package-scoped builds keep the feature sets the core gates compile with
+# warm, which a single workspace-wide build would not.
+[workspace.metadata.motor]
+warm-commands = [
+    "cargo nextest run --workspace --no-run",
+    "cargo nextest run -p prefrontal-core-module --lib --bins --no-run",
+    "cargo nextest run -p prefrontal-core-store --no-run",
+    "cargo nextest run -p prefrontal-core-module --test persona_material_contract --test it --no-run",
+]
+
+# Test/dev binaries carry line-tables only: full debuginfo dominated macOS link
+# time across ~60 test binaries, and backtraces keep file:line either way.
+# The normal release profile is untouched.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.test]
+debug = "line-tables-only"
+
+# Heap profiles need function names without increasing normal release artifacts.
+[profile.release-heapprof]
+inherits = "release"
+debug = 1
+strip = false
+
+[workspace.dependencies]
+cortexkit-claustrum-client = "=0.20.2"
+# subc wire-contract crates, pinned to crates.io releases. These used to be path
+# deps on the sibling subconscious checkout, so every commit there rewrote this
+# lock mid-build and blocked worker launches on a dirty Cargo.lock; a release pin
+# moves only when we choose. The real-daemon e2e tests still build the ck-subc
+# binary from ../subconscious separately; that build never touches this lock.
+subc-protocol = "=0.40.0"
+subc-transport = "=0.20.0"
+subc-client-rs = "=0.49.2"
+subc-config = "=0.2.0"
+subc-control = "=0.49.1"
+subc-daemon = "=0.59.4"
+# The one launch-nonce reader (`subc_os::launch_nonce()`): every module read of
+# the nonce goes through it, so the pipe the daemon hands over is read once.
+subc-os = "=0.1.63"
+# The tool-provider/v1 wire contract and conformance runner from CortexKit's
+# shared commons repository. These releases include the user-commands wire.
+cortexkit-role-tool-provider = "=0.15.41"
+cortexkit-role-tool-provider-conformance = "=0.15.46"
+cortexkit-role-tool-display = "=0.1.18"
+cortexkit-doctor = "=0.4.2"
+cortexkit-doctor-conformance = "=0.4.2"
+cortexkit-log-manifest = "=0.3.1"
+cortexkit-occipital-refs = "=0.1.3"
+# Keep the runner and kit paired: this kit requires this exact runner release.
+# The runner includes role.describe.routed_accounts (introduced in 0.8.7).
+cortexkit-role-budget = "=0.1.1"
+cortexkit-role-llm-runner = "=0.10.57"
+cortexkit-role-llm-runner-conformance = "=0.19.61"
+cortexkit-role-compaction = "=0.5.5"
+cortexkit-role-step-transform-provider = "=0.5.2"
+cortexkit-role-agent-inbox = "=0.1.0"
+cortexkit-role-agent-orchestrator = "=0.3.0"
+cortexkit-role-harness = "0.1.0"
+# The routing/v1 wire contract used by core's routing consumers. The provider
+# lives in Striatum and continues to serve the same wire contract.
+cortexkit-role-routing = "=0.10.4"
+# Reads the trust file Fusiform writes beside its catalog. Its default feature
+# changes how every crate in the build reads JSON numbers, so it stays off.
+fusiform-protocol = { version = "=0.110.0", default-features = false }
+subc-jsonc = "0.1.5"
+
+# Shared CortexKit storage layer (single-writer lease + namespace-keyed migration
+# runner + sqlite/postgres backends). These releases avoid making Cargo.lock
+# depend on the sibling commons checkout.
+cortexkit-store = "0.5.5"
+cortexkit-store-types = "=0.2.4"
+# Canonical project-root query construction shared with the registry.
+cortexkit-paths = "0.1.3"
+cortexkit-project-identity = "=0.1.6"
+cortexkit-agent-identity = "=0.1.0"
+# This crate is not published; pin it to the commons revision used for this build.
+cortexkit-push-seal = { git = "https://github.com/cortexkit/commons.git", rev = "0a6079c0980547ee16ac48df099451948d04f263" }
+cortexkit-presence = "0.1.0"
+
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+# Minijinja 2.12.0 provides strict rendering, in-memory inheritance, and fuel
+# accounting without enabling its filesystem loader.
+minijinja = { version = "=2.12.0", default-features = false, features = ["builtins", "debug", "fuel", "multi_template", "serde", "unstable_machinery"] }
+semver = "1.0.27"
+tracing = "0.1"
+arc-swap = "1.7"
+# Same rusqlite (bundled) cortexkit-store uses, so the Connection types match.
+rusqlite = { version = "0.43", features = ["bundled"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-webpki-roots-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "prefer-post-quantum"] }
+rand_core = { version = "0.6", features = ["getrandom"] }
+ed25519-dalek = { version = "2", default-features = false, features = ["std", "fast"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time"] }
+async-nats = { version = "0.50", default-features = false }
+async-trait = "0.1"
+base64 = "0.22"
+blake3 = "1"
+chrono = "0.4"
+chrono-tz = "0.10"
+cortexkit-bus-client = "=0.5.4"
+cortexkit-bus-inmemory = "0.4.1"
+cortexkit-bus-naming = "=0.5.29"
+cortexkit-bus-nats = "0.5.9"
+cortexkit-bus-trait = "0.3.1"
+futures-util = "0.3"
+libc = "0.2"
+schemars = "1"
+sha2 = "0.10"
+tempfile = "3"

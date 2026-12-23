@@ -1,0 +1,36 @@
+{
+  "direct_revoke": {
+    "result": {
+      "state": "none"
+    }
+  },
+  "empty": {
+    "result": {
+      "plugins": []
+    }
+  },
+  "granted": {
+    "result": {
+      "plugins": [
+        {
+          "package": "@cortexkit/plugin-drive",
+          "state": "none",
+          "tag": "plugin:drive/v1"
+        },
+        {
+          "package": "@cortexkit/plugin-notion",
+          "state": "granted",
+          "tag": "plugin:notion/v1"
+        }
+      ]
+    }
+  },
+  "refusal": {
+    "error": {
+      "code": "invalid_request",
+      "field": "package",
+      "message": "unknown_field: package",
+      "reason": "unknown_field"
+    }
+  }
+}

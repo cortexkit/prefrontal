@@ -1,0 +1,38 @@
+{
+  "first_ordinal": 1,
+  "head": {
+    "digest": "06623cef1c2647fe",
+    "incarnation": "1836a419e45c510010d47ef74d14fe36",
+    "sub_index": 0,
+    "wal_seq": 7
+  },
+  "history_version": 1,
+  "incarnation": "1836a419e45c510010d47ef74d14fe36",
+  "last_ordinal": 1,
+  "last_run_spend_limit": {
+    "card_id": "example-card",
+    "limit": {
+      "id": "example-project",
+      "limit_nanos": 200000000,
+      "period": "day",
+      "resets_at_ms": 1900000300000,
+      "scope": "project",
+      "spent_nanos": 199000000
+    }
+  },
+  "last_run_state": {
+    "awaits": {
+      "party": "runner",
+      "reason": "spend_limit",
+      "since_ms": 1900000235000
+    },
+    "reason": "spend_limit",
+    "run_id": "example-run",
+    "state": "paused"
+  },
+  "model": {
+    "model": "m",
+    "provider": "stub"
+  },
+  "updated_at": 1900000235000
+}

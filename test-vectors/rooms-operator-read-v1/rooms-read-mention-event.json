@@ -1,0 +1,28 @@
+{
+  "actionable": true,
+  "author": {
+    "harness": "opencode",
+    "kind": "member",
+    "sessionId": "ses_room_host"
+  },
+  "body": {
+    "leaseGeneration": null,
+    "mentions": [
+      {
+        "harness": "ck-operator",
+        "sessionId": "operator"
+      }
+    ],
+    "replyToSeq": null,
+    "requestFingerprint": "{\"replyToSeq\":null,\"text\":\"The deploy window moved @Operator, please confirm\"}",
+    "sendId": null,
+    "text": "The deploy window moved @Operator, please confirm",
+    "urgent": false
+  },
+  "createdAt": 1800000002000,
+  "deliver": "phone",
+  "eventId": "local-ev:22:rm_read_vector_channel:1:6",
+  "kind": "post",
+  "roomId": "rm_read_vector_channel",
+  "seq": 6
+}

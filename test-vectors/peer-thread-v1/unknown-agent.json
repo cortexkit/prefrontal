@@ -1,0 +1,18 @@
+{
+  "reply": {
+    "result": {
+      "messages": []
+    }
+  },
+  "request": {
+    "method": "peer.thread",
+    "params": {
+      "agent_a": "agent_a",
+      "agent_b": "agent_missing"
+    }
+  },
+  "route": {
+    "harness": "fed-phone:thread",
+    "principal": "reserved:callosum"
+  }
+}

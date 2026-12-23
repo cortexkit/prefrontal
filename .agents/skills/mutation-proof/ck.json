@@ -1,0 +1,25 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/mutation-proof",
+  "version": "1.0.0",
+  "kind": "skill",
+  "summary": "How to prove a test bites: run it green, break the code it defends, see it fail, restore, and record both diffs.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/prefrontal/tree/main/.agents/skills/mutation-proof",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "SKILL.md",
+      "sha256": "36e133203492d36d19207cde1ca95e9ced881cf3dc54cd95efa1c7520d1e8197",
+      "bytes": 2795
+    }
+  ],
+  "body": {
+    "entry": "SKILL.md",
+    "audience": "developer",
+    "scripts": []
+  }
+}

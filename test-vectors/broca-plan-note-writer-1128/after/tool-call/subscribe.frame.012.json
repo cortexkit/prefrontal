@@ -1,0 +1,1 @@
+{"kind":"control","cursor":{"wal_seq":21,"sub_index":1,"incarnation":"1e07c6ae9c86450cb85bb92ac6121663","digest":"be14e3b7125e1f9d"},"unit":{"type":"tool_call","call":{"tool_call_id":"sample-lookup","tool_name":"lookup","input":{}}},"seq":13}

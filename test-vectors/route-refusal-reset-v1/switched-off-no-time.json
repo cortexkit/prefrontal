@@ -1,0 +1,71 @@
+{
+ "code": "no_route",
+ "detail": {
+  "blockingCauses": [
+   {
+    "adequateRoutes": [
+     {
+      "routeKey": "example-provider/model-a"
+     },
+     {
+      "routeKey": "example-provider/model-b"
+     },
+     {
+      "routeKey": "example-subscription/model-d"
+     }
+    ],
+    "count": 3,
+    "reason": "not_available",
+    "routes": [
+     {
+      "reason": "not_available",
+      "routeKey": "example-provider/model-a"
+     },
+     {
+      "reason": "not_available",
+      "routeKey": "example-provider/model-b"
+     },
+     {
+      "reason": "not_available",
+      "routeKey": "example-subscription/model-d"
+     }
+    ]
+   },
+   {
+    "adequateRoutes": [
+     {
+      "routeKey": "example-subscription/model-c"
+     }
+    ],
+    "count": 1,
+    "reason": "excluded_by_operator",
+    "routes": [
+     {
+      "reason": "excluded_by_operator",
+      "routeKey": "example-subscription/model-c"
+     }
+    ]
+   }
+  ],
+  "reason": "no_available_model",
+  "rejected": [
+   {
+    "reason": "not_available",
+    "routeKey": "example-provider/model-a"
+   },
+   {
+    "reason": "not_available",
+    "routeKey": "example-provider/model-b"
+   },
+   {
+    "reason": "excluded_by_operator",
+    "routeKey": "example-subscription/model-c"
+   },
+   {
+    "reason": "not_available",
+    "routeKey": "example-subscription/model-d"
+   }
+  ]
+ },
+ "message": "no route meets the request: no_available_model: no admissible model route for requirements"
+}

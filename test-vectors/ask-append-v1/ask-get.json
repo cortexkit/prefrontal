@@ -1,0 +1,44 @@
+{
+  "reply": {
+    "result": {
+      "answerKind": "free_form",
+      "answerPhotos": true,
+      "askedAt": 1000,
+      "askerAgentID": "<asking-agent>",
+      "askerSessionID": "<asking-session>",
+      "blocking": false,
+      "deliver": "phone",
+      "materialDamage": false,
+      "purpose": "general",
+      "question": "Should the desktop card open at the new entry?",
+      "recipientKind": "user",
+      "renudgeAttempts": 0,
+      "requestID": "ask_append_desktop_sample",
+      "silencePolicy": {
+        "effectiveAutonomy": 0.0,
+        "mode": "block"
+      },
+      "thread": [
+        {
+          "atMs": 2000,
+          "deliver": "phone",
+          "text": "Seed context: the restart finished cleanly.",
+          "who": "agent"
+        },
+        {
+          "atMs": 3000,
+          "deliver": "phone",
+          "text": "New context: the restart log shows a clean shutdown.",
+          "who": "agent"
+        }
+      ],
+      "urgency": "normal"
+    }
+  },
+  "request": {
+    "method": "ask.get",
+    "params": {
+      "requestID": "ask_append_desktop_sample"
+    }
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "instantiate_request": {"template":"watch","version":2,"params":{"path":"/work/inbox"},"expires_in":"7d"},
+  "instantiate_reply": {"flow_id":"watch_0123456789abcdef","template":"watch","version":2,"agent_id":"agent_head","params":{"path":"/work/inbox"},"expires_at":1793001600000,"new":true},
+  "end_request": {"flow_id":"watch_0123456789abcdef"},
+  "end_reply": {"flow_id":"watch_0123456789abcdef","ended":true},
+  "end_repeat_reply": {"flow_id":"watch_0123456789abcdef","ended":false}
+}

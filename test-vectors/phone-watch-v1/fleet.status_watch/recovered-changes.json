@@ -1,0 +1,1 @@
+{"agents":[{"agentId":"agent-a","board":{"lanes":[],"statusText":"ses-a","truncated":false,"updatedAtMs":1700000000000},"latestActivityMs":1700000000000,"pendingAskCount":1,"unavailableGroups":null}],"cursor":"00000000000000000000000000000000:3","final":true,"kind":"changes","unreadNoticeCount":0}

@@ -1,0 +1,36 @@
+{
+  "now_ms": 1800000000000,
+  "value": {
+    "waiting_on_you": [
+      {
+        "ageMs": 65000,
+        "backgroundTaskId": "bg_unmerged",
+        "branch": "worker/s3",
+        "commitsAhead": 2,
+        "delivery": "unmerged",
+        "errorClass": "worker_failed",
+        "integrationRef": "main",
+        "kind": "delivered",
+        "workItemId": "wi_unmerged"
+      },
+      {
+        "ageMs": 5000,
+        "backgroundTaskId": "bg_error",
+        "delivery": "error",
+        "errorClass": "checkout_failed",
+        "kind": "delivered",
+        "workItemId": "wi_error"
+      },
+      {
+        "kind": "answer_ask",
+        "requestID": "ask_1",
+        "promptId": "wi_ask",
+        "question": "Which branch should I use?"
+      },
+      {
+        "kind": "claim",
+        "workItemId": "wi_claim"
+      }
+    ]
+  }
+}

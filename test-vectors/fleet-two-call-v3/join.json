@@ -1,0 +1,1710 @@
+{
+  "tag": "fleet-two-call-v3",
+  "success": {
+    "identityReply": {
+      "agents": [
+        {
+          "agentId": "agent_0000000000000001",
+          "avatar": {
+            "fingerprint": "b4c04a5d931e65a48e022b8943678d55",
+            "type": "creature.classic",
+            "version": 2
+          },
+          "displayName": "Dormant",
+          "labels": [],
+          "role": "assistant",
+          "tag": "fixture"
+        },
+        {
+          "agentId": "agent_0000000000000002",
+          "avatar": {
+            "fingerprint": "7e979f241829d1e4bbf22b7fbdb419d4",
+            "type": "creature.classic"
+          },
+          "displayName": "Identity only",
+          "labels": [],
+          "role": "assistant",
+          "tag": "fixture"
+        },
+        {
+          "agentId": "agent_0000000000000003",
+          "displayName": "Project",
+          "labels": [],
+          "project": {
+            "canonicalRoot": "/Users/example/fleet-fixture/entorhinal/target/module-agent-reads/2547-0/project-team",
+            "id": "project-team",
+            "name": "project-team"
+          },
+          "role": "hiree",
+          "tag": "fixture",
+          "workspace": {
+            "id": "moved-workspace",
+            "name": "moved-workspace"
+          }
+        },
+        {
+          "agentId": "agent_0000000000000004",
+          "displayName": "Session",
+          "labels": [],
+          "role": "assistant",
+          "tag": "fixture"
+        }
+      ],
+      "generation": 8,
+      "incarnation": "0123456789abcdef",
+      "token": "0123456789abcdef:8",
+      "unchanged": false
+    },
+    "coreReply": {
+      "agents": [
+        {
+          "activity": "unknown",
+          "agentId": "agent_0000000000000001",
+          "board": {
+            "lanes": [],
+            "truncated": false
+          },
+          "residence": null,
+          "unreadNoticeCount": 0,
+          "waitingModulesKnown": false,
+          "work": {
+            "campaigns": 0,
+            "consults": 0,
+            "masons": 0,
+            "sidekicks": 0
+          }
+        },
+        {
+          "activity": "busy",
+          "activityAtMs": 12000,
+          "agentId": "agent_0000000000000003",
+          "board": {
+            "lanes": [
+              {
+                "active": 1,
+                "blocked": 3,
+                "done": 1,
+                "laneId": "ln_11111111",
+                "onUser": 2,
+                "pending": 1,
+                "title": "Ship Fleet"
+              }
+            ],
+            "statusState": "focused",
+            "statusText": "Working the fleet wire",
+            "truncated": false,
+            "updatedAtMs": 5000
+          },
+          "latestActivityMs": 6000,
+          "pendingAskCount": 1,
+          "project": {
+            "id": "project-team",
+            "roots": [
+              "/projects/team"
+            ]
+          },
+          "residence": {
+            "harness": "opencode",
+            "session": "session-current",
+            "state": "active"
+          },
+          "unreadNoticeCount": 0,
+          "waitingModulesKnown": false,
+          "work": {
+            "campaigns": 0,
+            "consults": 1,
+            "masons": 1,
+            "sidekicks": 2
+          }
+        },
+        {
+          "activity": "idle",
+          "activityAtMs": 11500,
+          "agentId": "agent_0000000000000004",
+          "board": {
+            "lanes": [],
+            "truncated": false
+          },
+          "latestActivityMs": 7000,
+          "pendingAskCount": 1,
+          "residence": {
+            "harness": "opencode",
+            "session": "session-unscoped",
+            "state": "active"
+          },
+          "unreadNoticeCount": 0,
+          "waitingModulesKnown": false,
+          "work": {
+            "campaigns": 0,
+            "consults": 0,
+            "masons": 0,
+            "sidekicks": 1
+          }
+        },
+        {
+          "activity": "unknown",
+          "agentId": "agent_0000000000000005",
+          "board": {
+            "lanes": [],
+            "truncated": false
+          },
+          "residence": null,
+          "unreadNoticeCount": 0,
+          "waitingModulesKnown": false,
+          "work": {
+            "campaigns": 0,
+            "consults": 0,
+            "masons": 0,
+            "sidekicks": 0
+          }
+        }
+      ],
+      "token": "8480e91c334bbd83:1",
+      "unchanged": false,
+      "unreadNoticeCount": 0
+    },
+    "expectedJoinedRows": [
+      {
+        "agentId": "agent_0000000000000001",
+        "avatar": {
+          "fingerprint": "b4c04a5d931e65a48e022b8943678d55",
+          "type": "creature.classic",
+          "version": 2
+        },
+        "displayName": "Dormant",
+        "labels": [],
+        "role": "assistant",
+        "tag": "fixture",
+        "activity": "unknown",
+        "board": {
+          "lanes": [],
+          "truncated": false
+        },
+        "residence": null,
+        "unreadNoticeCount": 0,
+        "waitingModulesKnown": false,
+        "work": {
+          "campaigns": 0,
+          "consults": 0,
+          "masons": 0,
+          "sidekicks": 0
+        }
+      },
+      {
+        "agentId": "agent_0000000000000002",
+        "avatar": {
+          "fingerprint": "7e979f241829d1e4bbf22b7fbdb419d4",
+          "type": "creature.classic"
+        },
+        "displayName": "Identity only",
+        "labels": [],
+        "role": "assistant",
+        "tag": "fixture"
+      },
+      {
+        "agentId": "agent_0000000000000003",
+        "displayName": "Project",
+        "labels": [],
+        "project": {
+          "canonicalRoot": "/Users/example/fleet-fixture/entorhinal/target/module-agent-reads/2547-0/project-team",
+          "id": "project-team",
+          "name": "project-team",
+          "roots": [
+            "/projects/team"
+          ]
+        },
+        "role": "hiree",
+        "tag": "fixture",
+        "workspace": {
+          "id": "moved-workspace",
+          "name": "moved-workspace"
+        },
+        "activity": "busy",
+        "activityAtMs": 12000,
+        "board": {
+          "lanes": [
+            {
+              "active": 1,
+              "blocked": 3,
+              "done": 1,
+              "laneId": "ln_11111111",
+              "onUser": 2,
+              "pending": 1,
+              "title": "Ship Fleet"
+            }
+          ],
+          "statusState": "focused",
+          "statusText": "Working the fleet wire",
+          "truncated": false,
+          "updatedAtMs": 5000
+        },
+        "latestActivityMs": 6000,
+        "pendingAskCount": 1,
+        "residence": {
+          "harness": "opencode",
+          "session": "session-current",
+          "state": "active"
+        },
+        "unreadNoticeCount": 0,
+        "waitingModulesKnown": false,
+        "work": {
+          "campaigns": 0,
+          "consults": 1,
+          "masons": 1,
+          "sidekicks": 2
+        }
+      },
+      {
+        "agentId": "agent_0000000000000004",
+        "displayName": "Session",
+        "labels": [],
+        "role": "assistant",
+        "tag": "fixture",
+        "activity": "idle",
+        "activityAtMs": 11500,
+        "board": {
+          "lanes": [],
+          "truncated": false
+        },
+        "latestActivityMs": 7000,
+        "pendingAskCount": 1,
+        "residence": {
+          "harness": "opencode",
+          "session": "session-unscoped",
+          "state": "active"
+        },
+        "unreadNoticeCount": 0,
+        "waitingModulesKnown": false,
+        "work": {
+          "campaigns": 0,
+          "consults": 0,
+          "masons": 0,
+          "sidekicks": 1
+        }
+      }
+    ],
+    "expectedStates": [
+      {
+        "agentId": "agent_0000000000000001",
+        "state": "not_running"
+      },
+      {
+        "agentId": "agent_0000000000000002",
+        "state": "unknown"
+      },
+      {
+        "agentId": "agent_0000000000000003",
+        "state": "running"
+      },
+      {
+        "agentId": "agent_0000000000000004",
+        "state": "running"
+      }
+    ]
+  },
+  "duplicates": [
+    {
+      "name": "duplicate-identity",
+      "identityReply": {
+        "agents": [
+          {
+            "agentId": "agent_0000000000000001",
+            "avatar": {
+              "fingerprint": "b4c04a5d931e65a48e022b8943678d55",
+              "type": "creature.classic",
+              "version": 2
+            },
+            "displayName": "Dormant",
+            "labels": [],
+            "role": "assistant",
+            "tag": "fixture"
+          },
+          {
+            "agentId": "agent_0000000000000002",
+            "avatar": {
+              "fingerprint": "7e979f241829d1e4bbf22b7fbdb419d4",
+              "type": "creature.classic"
+            },
+            "displayName": "Identity only",
+            "labels": [],
+            "role": "assistant",
+            "tag": "fixture"
+          },
+          {
+            "agentId": "agent_0000000000000003",
+            "displayName": "Project",
+            "labels": [],
+            "project": {
+              "canonicalRoot": "/Users/example/fleet-fixture/entorhinal/target/module-agent-reads/2547-0/project-team",
+              "id": "project-team",
+              "name": "project-team"
+            },
+            "role": "hiree",
+            "tag": "fixture",
+            "workspace": {
+              "id": "moved-workspace",
+              "name": "moved-workspace"
+            }
+          },
+          {
+            "agentId": "agent_0000000000000004",
+            "displayName": "Session",
+            "labels": [],
+            "role": "assistant",
+            "tag": "fixture"
+          },
+          {
+            "agentId": "agent_0000000000000001",
+            "avatar": {
+              "fingerprint": "b4c04a5d931e65a48e022b8943678d55",
+              "type": "creature.classic",
+              "version": 2
+            },
+            "displayName": "Dormant",
+            "labels": [],
+            "role": "assistant",
+            "tag": "fixture"
+          }
+        ],
+        "generation": 8,
+        "incarnation": "0123456789abcdef",
+        "token": "0123456789abcdef:8",
+        "unchanged": false
+      },
+      "coreReply": {
+        "agents": [
+          {
+            "activity": "unknown",
+            "agentId": "agent_0000000000000001",
+            "board": {
+              "lanes": [],
+              "truncated": false
+            },
+            "residence": null,
+            "unreadNoticeCount": 0,
+            "waitingModulesKnown": false,
+            "work": {
+              "campaigns": 0,
+              "consults": 0,
+              "masons": 0,
+              "sidekicks": 0
+            }
+          },
+          {
+            "activity": "busy",
+            "activityAtMs": 12000,
+            "agentId": "agent_0000000000000003",
+            "board": {
+              "lanes": [
+                {
+                  "active": 1,
+                  "blocked": 3,
+                  "done": 1,
+                  "laneId": "ln_11111111",
+                  "onUser": 2,
+                  "pending": 1,
+                  "title": "Ship Fleet"
+                }
+              ],
+              "statusState": "focused",
+              "statusText": "Working the fleet wire",
+              "truncated": false,
+              "updatedAtMs": 5000
+            },
+            "latestActivityMs": 6000,
+            "pendingAskCount": 1,
+            "project": {
+              "id": "project-team",
+              "roots": [
+                "/projects/team"
+              ]
+            },
+            "residence": {
+              "harness": "opencode",
+              "session": "session-current",
+              "state": "active"
+            },
+            "unreadNoticeCount": 0,
+            "waitingModulesKnown": false,
+            "work": {
+              "campaigns": 0,
+              "consults": 1,
+              "masons": 1,
+              "sidekicks": 2
+            }
+          },
+          {
+            "activity": "idle",
+            "activityAtMs": 11500,
+            "agentId": "agent_0000000000000004",
+            "board": {
+              "lanes": [],
+              "truncated": false
+            },
+            "latestActivityMs": 7000,
+            "pendingAskCount": 1,
+            "residence": {
+              "harness": "opencode",
+              "session": "session-unscoped",
+              "state": "active"
+            },
+            "unreadNoticeCount": 0,
+            "waitingModulesKnown": false,
+            "work": {
+              "campaigns": 0,
+              "consults": 0,
+              "masons": 0,
+              "sidekicks": 1
+            }
+          },
+          {
+            "activity": "unknown",
+            "agentId": "agent_0000000000000005",
+            "board": {
+              "lanes": [],
+              "truncated": false
+            },
+            "residence": null,
+            "unreadNoticeCount": 0,
+            "waitingModulesKnown": false,
+            "work": {
+              "campaigns": 0,
+              "consults": 0,
+              "masons": 0,
+              "sidekicks": 0
+            }
+          }
+        ],
+        "token": "8480e91c334bbd83:1",
+        "unchanged": false,
+        "unreadNoticeCount": 0
+      },
+      "expectedError": {
+        "name": "AgentRegistryInvalidResponseError",
+        "message": "duplicate identity agentId agent_0000000000000001"
+      }
+    },
+    {
+      "name": "duplicate-residence",
+      "identityReply": {
+        "agents": [
+          {
+            "agentId": "agent_0000000000000001",
+            "avatar": {
+              "fingerprint": "b4c04a5d931e65a48e022b8943678d55",
+              "type": "creature.classic",
+              "version": 2
+            },
+            "displayName": "Dormant",
+            "labels": [],
+            "role": "assistant",
+            "tag": "fixture"
+          },
+          {
+            "agentId": "agent_0000000000000002",
+            "avatar": {
+              "fingerprint": "7e979f241829d1e4bbf22b7fbdb419d4",
+              "type": "creature.classic"
+            },
+            "displayName": "Identity only",
+            "labels": [],
+            "role": "assistant",
+            "tag": "fixture"
+          },
+          {
+            "agentId": "agent_0000000000000003",
+            "displayName": "Project",
+            "labels": [],
+            "project": {
+              "canonicalRoot": "/Users/example/fleet-fixture/entorhinal/target/module-agent-reads/2547-0/project-team",
+              "id": "project-team",
+              "name": "project-team"
+            },
+            "role": "hiree",
+            "tag": "fixture",
+            "workspace": {
+              "id": "moved-workspace",
+              "name": "moved-workspace"
+            }
+          },
+          {
+            "agentId": "agent_0000000000000004",
+            "displayName": "Session",
+            "labels": [],
+            "role": "assistant",
+            "tag": "fixture"
+          }
+        ],
+        "generation": 8,
+        "incarnation": "0123456789abcdef",
+        "token": "0123456789abcdef:8",
+        "unchanged": false
+      },
+      "coreReply": {
+        "agents": [
+          {
+            "activity": "unknown",
+            "agentId": "agent_0000000000000001",
+            "board": {
+              "lanes": [],
+              "truncated": false
+            },
+            "residence": null,
+            "unreadNoticeCount": 0,
+            "waitingModulesKnown": false,
+            "work": {
+              "campaigns": 0,
+              "consults": 0,
+              "masons": 0,
+              "sidekicks": 0
+            }
+          },
+          {
+            "activity": "busy",
+            "activityAtMs": 12000,
+            "agentId": "agent_0000000000000003",
+            "board": {
+              "lanes": [
+                {
+                  "active": 1,
+                  "blocked": 3,
+                  "done": 1,
+                  "laneId": "ln_11111111",
+                  "onUser": 2,
+                  "pending": 1,
+                  "title": "Ship Fleet"
+                }
+              ],
+              "statusState": "focused",
+              "statusText": "Working the fleet wire",
+              "truncated": false,
+              "updatedAtMs": 5000
+            },
+            "latestActivityMs": 6000,
+            "pendingAskCount": 1,
+            "project": {
+              "id": "project-team",
+              "roots": [
+                "/projects/team"
+              ]
+            },
+            "residence": {
+              "harness": "opencode",
+              "session": "session-current",
+              "state": "active"
+            },
+            "unreadNoticeCount": 0,
+            "waitingModulesKnown": false,
+            "work": {
+              "campaigns": 0,
+              "consults": 1,
+              "masons": 1,
+              "sidekicks": 2
+            }
+          },
+          {
+            "activity": "idle",
+            "activityAtMs": 11500,
+            "agentId": "agent_0000000000000004",
+            "board": {
+              "lanes": [],
+              "truncated": false
+            },
+            "latestActivityMs": 7000,
+            "pendingAskCount": 1,
+            "residence": {
+              "harness": "opencode",
+              "session": "session-unscoped",
+              "state": "active"
+            },
+            "unreadNoticeCount": 0,
+            "waitingModulesKnown": false,
+            "work": {
+              "campaigns": 0,
+              "consults": 0,
+              "masons": 0,
+              "sidekicks": 1
+            }
+          },
+          {
+            "activity": "unknown",
+            "agentId": "agent_0000000000000005",
+            "board": {
+              "lanes": [],
+              "truncated": false
+            },
+            "residence": null,
+            "unreadNoticeCount": 0,
+            "waitingModulesKnown": false,
+            "work": {
+              "campaigns": 0,
+              "consults": 0,
+              "masons": 0,
+              "sidekicks": 0
+            }
+          },
+          {
+            "activity": "unknown",
+            "agentId": "agent_0000000000000001",
+            "board": {
+              "lanes": [],
+              "truncated": false
+            },
+            "residence": null,
+            "unreadNoticeCount": 0,
+            "waitingModulesKnown": false,
+            "work": {
+              "campaigns": 0,
+              "consults": 0,
+              "masons": 0,
+              "sidekicks": 0
+            }
+          }
+        ],
+        "token": "8480e91c334bbd83:1",
+        "unchanged": false,
+        "unreadNoticeCount": 0
+      },
+      "expectedError": {
+        "name": "AgentRegistryInvalidResponseError",
+        "message": "duplicate residence agentId agent_0000000000000001"
+      }
+    },
+    {
+      "name": "duplicate-core-only",
+      "identityReply": {
+        "agents": [
+          {
+            "agentId": "agent_0000000000000001",
+            "avatar": {
+              "fingerprint": "b4c04a5d931e65a48e022b8943678d55",
+              "type": "creature.classic",
+              "version": 2
+            },
+            "displayName": "Dormant",
+            "labels": [],
+            "role": "assistant",
+            "tag": "fixture"
+          },
+          {
+            "agentId": "agent_0000000000000002",
+            "avatar": {
+              "fingerprint": "7e979f241829d1e4bbf22b7fbdb419d4",
+              "type": "creature.classic"
+            },
+            "displayName": "Identity only",
+            "labels": [],
+            "role": "assistant",
+            "tag": "fixture"
+          },
+          {
+            "agentId": "agent_0000000000000003",
+            "displayName": "Project",
+            "labels": [],
+            "project": {
+              "canonicalRoot": "/Users/example/fleet-fixture/entorhinal/target/module-agent-reads/2547-0/project-team",
+              "id": "project-team",
+              "name": "project-team"
+            },
+            "role": "hiree",
+            "tag": "fixture",
+            "workspace": {
+              "id": "moved-workspace",
+              "name": "moved-workspace"
+            }
+          },
+          {
+            "agentId": "agent_0000000000000004",
+            "displayName": "Session",
+            "labels": [],
+            "role": "assistant",
+            "tag": "fixture"
+          }
+        ],
+        "generation": 8,
+        "incarnation": "0123456789abcdef",
+        "token": "0123456789abcdef:8",
+        "unchanged": false
+      },
+      "coreReply": {
+        "agents": [
+          {
+            "activity": "unknown",
+            "agentId": "agent_0000000000000001",
+            "board": {
+              "lanes": [],
+              "truncated": false
+            },
+            "residence": null,
+            "unreadNoticeCount": 0,
+            "waitingModulesKnown": false,
+            "work": {
+              "campaigns": 0,
+              "consults": 0,
+              "masons": 0,
+              "sidekicks": 0
+            }
+          },
+          {
+            "activity": "busy",
+            "activityAtMs": 12000,
+            "agentId": "agent_0000000000000003",
+            "board": {
+              "lanes": [
+                {
+                  "active": 1,
+                  "blocked": 3,
+                  "done": 1,
+                  "laneId": "ln_11111111",
+                  "onUser": 2,
+                  "pending": 1,
+                  "title": "Ship Fleet"
+                }
+              ],
+              "statusState": "focused",
+              "statusText": "Working the fleet wire",
+              "truncated": false,
+              "updatedAtMs": 5000
+            },
+            "latestActivityMs": 6000,
+            "pendingAskCount": 1,
+            "project": {
+              "id": "project-team",
+              "roots": [
+                "/projects/team"
+              ]
+            },
+            "residence": {
+              "harness": "opencode",
+              "session": "session-current",
+              "state": "active"
+            },
+            "unreadNoticeCount": 0,
+            "waitingModulesKnown": false,
+            "work": {
+              "campaigns": 0,
+              "consults": 1,
+              "masons": 1,
+              "sidekicks": 2
+            }
+          },
+          {
+            "activity": "idle",
+            "activityAtMs": 11500,
+            "agentId": "agent_0000000000000004",
+            "board": {
+              "lanes": [],
+              "truncated": false
+            },
+            "latestActivityMs": 7000,
+            "pendingAskCount": 1,
+            "residence": {
+              "harness": "opencode",
+              "session": "session-unscoped",
+              "state": "active"
+            },
+            "unreadNoticeCount": 0,
+            "waitingModulesKnown": false,
+            "work": {
+              "campaigns": 0,
+              "consults": 0,
+              "masons": 0,
+              "sidekicks": 1
+            }
+          },
+          {
+            "activity": "unknown",
+            "agentId": "agent_0000000000000005",
+            "board": {
+              "lanes": [],
+              "truncated": false
+            },
+            "residence": null,
+            "unreadNoticeCount": 0,
+            "waitingModulesKnown": false,
+            "work": {
+              "campaigns": 0,
+              "consults": 0,
+              "masons": 0,
+              "sidekicks": 0
+            }
+          },
+          {
+            "activity": "unknown",
+            "agentId": "agent_0000000000000005",
+            "board": {
+              "lanes": [],
+              "truncated": false
+            },
+            "residence": null,
+            "unreadNoticeCount": 0,
+            "waitingModulesKnown": false,
+            "work": {
+              "campaigns": 0,
+              "consults": 0,
+              "masons": 0,
+              "sidekicks": 0
+            }
+          }
+        ],
+        "token": "8480e91c334bbd83:1",
+        "unchanged": false,
+        "unreadNoticeCount": 0
+      },
+      "expectedError": {
+        "name": "AgentRegistryInvalidResponseError",
+        "message": "duplicate residence agentId agent_0000000000000005"
+      }
+    }
+  ],
+  "failures": [
+    {
+      "name": "identity-failure-warm",
+      "side": "identity",
+      "previousCompleteRows": [
+        {
+          "agentId": "agent_0000000000000001",
+          "avatar": {
+            "fingerprint": "b4c04a5d931e65a48e022b8943678d55",
+            "type": "creature.classic",
+            "version": 2
+          },
+          "displayName": "Dormant",
+          "labels": [],
+          "role": "assistant",
+          "tag": "fixture",
+          "activity": "unknown",
+          "board": {
+            "lanes": [],
+            "truncated": false
+          },
+          "residence": null,
+          "unreadNoticeCount": 0,
+          "waitingModulesKnown": false,
+          "work": {
+            "campaigns": 0,
+            "consults": 0,
+            "masons": 0,
+            "sidekicks": 0
+          }
+        },
+        {
+          "agentId": "agent_0000000000000002",
+          "avatar": {
+            "fingerprint": "7e979f241829d1e4bbf22b7fbdb419d4",
+            "type": "creature.classic"
+          },
+          "displayName": "Identity only",
+          "labels": [],
+          "role": "assistant",
+          "tag": "fixture"
+        },
+        {
+          "agentId": "agent_0000000000000003",
+          "displayName": "Project",
+          "labels": [],
+          "project": {
+            "canonicalRoot": "/Users/example/fleet-fixture/entorhinal/target/module-agent-reads/2547-0/project-team",
+            "id": "project-team",
+            "name": "project-team",
+            "roots": [
+              "/projects/team"
+            ]
+          },
+          "role": "hiree",
+          "tag": "fixture",
+          "workspace": {
+            "id": "moved-workspace",
+            "name": "moved-workspace"
+          },
+          "activity": "busy",
+          "activityAtMs": 12000,
+          "board": {
+            "lanes": [
+              {
+                "active": 1,
+                "blocked": 3,
+                "done": 1,
+                "laneId": "ln_11111111",
+                "onUser": 2,
+                "pending": 1,
+                "title": "Ship Fleet"
+              }
+            ],
+            "statusState": "focused",
+            "statusText": "Working the fleet wire",
+            "truncated": false,
+            "updatedAtMs": 5000
+          },
+          "latestActivityMs": 6000,
+          "pendingAskCount": 1,
+          "residence": {
+            "harness": "opencode",
+            "session": "session-current",
+            "state": "active"
+          },
+          "unreadNoticeCount": 0,
+          "waitingModulesKnown": false,
+          "work": {
+            "campaigns": 0,
+            "consults": 1,
+            "masons": 1,
+            "sidekicks": 2
+          }
+        },
+        {
+          "agentId": "agent_0000000000000004",
+          "displayName": "Session",
+          "labels": [],
+          "role": "assistant",
+          "tag": "fixture",
+          "activity": "idle",
+          "activityAtMs": 11500,
+          "board": {
+            "lanes": [],
+            "truncated": false
+          },
+          "latestActivityMs": 7000,
+          "pendingAskCount": 1,
+          "residence": {
+            "harness": "opencode",
+            "session": "session-unscoped",
+            "state": "active"
+          },
+          "unreadNoticeCount": 0,
+          "waitingModulesKnown": false,
+          "work": {
+            "campaigns": 0,
+            "consults": 0,
+            "masons": 0,
+            "sidekicks": 1
+          }
+        }
+      ],
+      "failedRead": {
+        "code": "storage_unavailable",
+        "message": "agent identity storage is not ready"
+      },
+      "identityReply": null,
+      "coreReply": {
+        "agents": [
+          {
+            "activity": "unknown",
+            "agentId": "agent_0000000000000001",
+            "board": {
+              "lanes": [],
+              "truncated": false
+            },
+            "residence": null,
+            "unreadNoticeCount": 0,
+            "waitingModulesKnown": false,
+            "work": {
+              "campaigns": 0,
+              "consults": 0,
+              "masons": 0,
+              "sidekicks": 0
+            }
+          },
+          {
+            "activity": "busy",
+            "activityAtMs": 12000,
+            "agentId": "agent_0000000000000003",
+            "board": {
+              "lanes": [
+                {
+                  "active": 1,
+                  "blocked": 3,
+                  "done": 1,
+                  "laneId": "ln_11111111",
+                  "onUser": 2,
+                  "pending": 1,
+                  "title": "Ship Fleet"
+                }
+              ],
+              "statusState": "focused",
+              "statusText": "Working the fleet wire",
+              "truncated": false,
+              "updatedAtMs": 5000
+            },
+            "latestActivityMs": 6000,
+            "pendingAskCount": 1,
+            "project": {
+              "id": "project-team",
+              "roots": [
+                "/projects/team"
+              ]
+            },
+            "residence": {
+              "harness": "opencode",
+              "session": "session-current",
+              "state": "active"
+            },
+            "unreadNoticeCount": 0,
+            "waitingModulesKnown": false,
+            "work": {
+              "campaigns": 0,
+              "consults": 1,
+              "masons": 1,
+              "sidekicks": 2
+            }
+          },
+          {
+            "activity": "idle",
+            "activityAtMs": 11500,
+            "agentId": "agent_0000000000000004",
+            "board": {
+              "lanes": [],
+              "truncated": false
+            },
+            "latestActivityMs": 7000,
+            "pendingAskCount": 1,
+            "residence": {
+              "harness": "opencode",
+              "session": "session-unscoped",
+              "state": "active"
+            },
+            "unreadNoticeCount": 0,
+            "waitingModulesKnown": false,
+            "work": {
+              "campaigns": 0,
+              "consults": 0,
+              "masons": 0,
+              "sidekicks": 1
+            }
+          },
+          {
+            "activity": "unknown",
+            "agentId": "agent_0000000000000005",
+            "board": {
+              "lanes": [],
+              "truncated": false
+            },
+            "residence": null,
+            "unreadNoticeCount": 0,
+            "waitingModulesKnown": false,
+            "work": {
+              "campaigns": 0,
+              "consults": 0,
+              "masons": 0,
+              "sidekicks": 0
+            }
+          }
+        ],
+        "token": "8480e91c334bbd83:1",
+        "unchanged": false,
+        "unreadNoticeCount": 0
+      },
+      "expectedJoinedRows": [
+        {
+          "agentId": "agent_0000000000000001",
+          "avatar": {
+            "fingerprint": "b4c04a5d931e65a48e022b8943678d55",
+            "type": "creature.classic",
+            "version": 2
+          },
+          "displayName": "Dormant",
+          "labels": [],
+          "role": "assistant",
+          "tag": "fixture",
+          "activity": "unknown",
+          "board": {
+            "lanes": [],
+            "truncated": false
+          },
+          "residence": null,
+          "unreadNoticeCount": 0,
+          "waitingModulesKnown": false,
+          "work": {
+            "campaigns": 0,
+            "consults": 0,
+            "masons": 0,
+            "sidekicks": 0
+          }
+        },
+        {
+          "agentId": "agent_0000000000000002",
+          "avatar": {
+            "fingerprint": "7e979f241829d1e4bbf22b7fbdb419d4",
+            "type": "creature.classic"
+          },
+          "displayName": "Identity only",
+          "labels": [],
+          "role": "assistant",
+          "tag": "fixture"
+        },
+        {
+          "agentId": "agent_0000000000000003",
+          "displayName": "Project",
+          "labels": [],
+          "project": {
+            "canonicalRoot": "/Users/example/fleet-fixture/entorhinal/target/module-agent-reads/2547-0/project-team",
+            "id": "project-team",
+            "name": "project-team",
+            "roots": [
+              "/projects/team"
+            ]
+          },
+          "role": "hiree",
+          "tag": "fixture",
+          "workspace": {
+            "id": "moved-workspace",
+            "name": "moved-workspace"
+          },
+          "activity": "busy",
+          "activityAtMs": 12000,
+          "board": {
+            "lanes": [
+              {
+                "active": 1,
+                "blocked": 3,
+                "done": 1,
+                "laneId": "ln_11111111",
+                "onUser": 2,
+                "pending": 1,
+                "title": "Ship Fleet"
+              }
+            ],
+            "statusState": "focused",
+            "statusText": "Working the fleet wire",
+            "truncated": false,
+            "updatedAtMs": 5000
+          },
+          "latestActivityMs": 6000,
+          "pendingAskCount": 1,
+          "residence": {
+            "harness": "opencode",
+            "session": "session-current",
+            "state": "active"
+          },
+          "unreadNoticeCount": 0,
+          "waitingModulesKnown": false,
+          "work": {
+            "campaigns": 0,
+            "consults": 1,
+            "masons": 1,
+            "sidekicks": 2
+          }
+        },
+        {
+          "agentId": "agent_0000000000000004",
+          "displayName": "Session",
+          "labels": [],
+          "role": "assistant",
+          "tag": "fixture",
+          "activity": "idle",
+          "activityAtMs": 11500,
+          "board": {
+            "lanes": [],
+            "truncated": false
+          },
+          "latestActivityMs": 7000,
+          "pendingAskCount": 1,
+          "residence": {
+            "harness": "opencode",
+            "session": "session-unscoped",
+            "state": "active"
+          },
+          "unreadNoticeCount": 0,
+          "waitingModulesKnown": false,
+          "work": {
+            "campaigns": 0,
+            "consults": 0,
+            "masons": 0,
+            "sidekicks": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "identity-failure-cold",
+      "side": "identity",
+      "failedRead": {
+        "code": "storage_unavailable",
+        "message": "agent identity storage is not ready"
+      },
+      "identityReply": null,
+      "coreReply": {
+        "agents": [
+          {
+            "activity": "unknown",
+            "agentId": "agent_0000000000000001",
+            "board": {
+              "lanes": [],
+              "truncated": false
+            },
+            "residence": null,
+            "unreadNoticeCount": 0,
+            "waitingModulesKnown": false,
+            "work": {
+              "campaigns": 0,
+              "consults": 0,
+              "masons": 0,
+              "sidekicks": 0
+            }
+          },
+          {
+            "activity": "busy",
+            "activityAtMs": 12000,
+            "agentId": "agent_0000000000000003",
+            "board": {
+              "lanes": [
+                {
+                  "active": 1,
+                  "blocked": 3,
+                  "done": 1,
+                  "laneId": "ln_11111111",
+                  "onUser": 2,
+                  "pending": 1,
+                  "title": "Ship Fleet"
+                }
+              ],
+              "statusState": "focused",
+              "statusText": "Working the fleet wire",
+              "truncated": false,
+              "updatedAtMs": 5000
+            },
+            "latestActivityMs": 6000,
+            "pendingAskCount": 1,
+            "project": {
+              "id": "project-team",
+              "roots": [
+                "/projects/team"
+              ]
+            },
+            "residence": {
+              "harness": "opencode",
+              "session": "session-current",
+              "state": "active"
+            },
+            "unreadNoticeCount": 0,
+            "waitingModulesKnown": false,
+            "work": {
+              "campaigns": 0,
+              "consults": 1,
+              "masons": 1,
+              "sidekicks": 2
+            }
+          },
+          {
+            "activity": "idle",
+            "activityAtMs": 11500,
+            "agentId": "agent_0000000000000004",
+            "board": {
+              "lanes": [],
+              "truncated": false
+            },
+            "latestActivityMs": 7000,
+            "pendingAskCount": 1,
+            "residence": {
+              "harness": "opencode",
+              "session": "session-unscoped",
+              "state": "active"
+            },
+            "unreadNoticeCount": 0,
+            "waitingModulesKnown": false,
+            "work": {
+              "campaigns": 0,
+              "consults": 0,
+              "masons": 0,
+              "sidekicks": 1
+            }
+          },
+          {
+            "activity": "unknown",
+            "agentId": "agent_0000000000000005",
+            "board": {
+              "lanes": [],
+              "truncated": false
+            },
+            "residence": null,
+            "unreadNoticeCount": 0,
+            "waitingModulesKnown": false,
+            "work": {
+              "campaigns": 0,
+              "consults": 0,
+              "masons": 0,
+              "sidekicks": 0
+            }
+          }
+        ],
+        "token": "8480e91c334bbd83:1",
+        "unchanged": false,
+        "unreadNoticeCount": 0
+      },
+      "expectedError": {
+        "name": "Error",
+        "message": "storage_unavailable: agent identity storage is not ready"
+      }
+    },
+    {
+      "name": "core-failure-warm",
+      "side": "core",
+      "previousCompleteRows": [
+        {
+          "agentId": "agent_0000000000000001",
+          "avatar": {
+            "fingerprint": "b4c04a5d931e65a48e022b8943678d55",
+            "type": "creature.classic",
+            "version": 2
+          },
+          "displayName": "Dormant",
+          "labels": [],
+          "role": "assistant",
+          "tag": "fixture",
+          "activity": "unknown",
+          "board": {
+            "lanes": [],
+            "truncated": false
+          },
+          "residence": null,
+          "unreadNoticeCount": 0,
+          "waitingModulesKnown": false,
+          "work": {
+            "campaigns": 0,
+            "consults": 0,
+            "masons": 0,
+            "sidekicks": 0
+          }
+        },
+        {
+          "agentId": "agent_0000000000000002",
+          "avatar": {
+            "fingerprint": "7e979f241829d1e4bbf22b7fbdb419d4",
+            "type": "creature.classic"
+          },
+          "displayName": "Identity only",
+          "labels": [],
+          "role": "assistant",
+          "tag": "fixture"
+        },
+        {
+          "agentId": "agent_0000000000000003",
+          "displayName": "Project",
+          "labels": [],
+          "project": {
+            "canonicalRoot": "/Users/example/fleet-fixture/entorhinal/target/module-agent-reads/2547-0/project-team",
+            "id": "project-team",
+            "name": "project-team",
+            "roots": [
+              "/projects/team"
+            ]
+          },
+          "role": "hiree",
+          "tag": "fixture",
+          "workspace": {
+            "id": "moved-workspace",
+            "name": "moved-workspace"
+          },
+          "activity": "busy",
+          "activityAtMs": 12000,
+          "board": {
+            "lanes": [
+              {
+                "active": 1,
+                "blocked": 3,
+                "done": 1,
+                "laneId": "ln_11111111",
+                "onUser": 2,
+                "pending": 1,
+                "title": "Ship Fleet"
+              }
+            ],
+            "statusState": "focused",
+            "statusText": "Working the fleet wire",
+            "truncated": false,
+            "updatedAtMs": 5000
+          },
+          "latestActivityMs": 6000,
+          "pendingAskCount": 1,
+          "residence": {
+            "harness": "opencode",
+            "session": "session-current",
+            "state": "active"
+          },
+          "unreadNoticeCount": 0,
+          "waitingModulesKnown": false,
+          "work": {
+            "campaigns": 0,
+            "consults": 1,
+            "masons": 1,
+            "sidekicks": 2
+          }
+        },
+        {
+          "agentId": "agent_0000000000000004",
+          "displayName": "Session",
+          "labels": [],
+          "role": "assistant",
+          "tag": "fixture",
+          "activity": "idle",
+          "activityAtMs": 11500,
+          "board": {
+            "lanes": [],
+            "truncated": false
+          },
+          "latestActivityMs": 7000,
+          "pendingAskCount": 1,
+          "residence": {
+            "harness": "opencode",
+            "session": "session-unscoped",
+            "state": "active"
+          },
+          "unreadNoticeCount": 0,
+          "waitingModulesKnown": false,
+          "work": {
+            "campaigns": 0,
+            "consults": 0,
+            "masons": 0,
+            "sidekicks": 1
+          }
+        }
+      ],
+      "failedRead": {
+        "code": "registry_not_activated",
+        "message": "agent registry replica not ready: awaiting_import"
+      },
+      "identityReply": {
+        "agents": [
+          {
+            "agentId": "agent_0000000000000001",
+            "avatar": {
+              "fingerprint": "b4c04a5d931e65a48e022b8943678d55",
+              "type": "creature.classic",
+              "version": 2
+            },
+            "displayName": "Dormant",
+            "labels": [],
+            "role": "assistant",
+            "tag": "fixture"
+          },
+          {
+            "agentId": "agent_0000000000000002",
+            "avatar": {
+              "fingerprint": "7e979f241829d1e4bbf22b7fbdb419d4",
+              "type": "creature.classic"
+            },
+            "displayName": "Identity only",
+            "labels": [],
+            "role": "assistant",
+            "tag": "fixture"
+          },
+          {
+            "agentId": "agent_0000000000000003",
+            "displayName": "Project",
+            "labels": [],
+            "project": {
+              "canonicalRoot": "/Users/example/fleet-fixture/entorhinal/target/module-agent-reads/2547-0/project-team",
+              "id": "project-team",
+              "name": "project-team"
+            },
+            "role": "hiree",
+            "tag": "fixture",
+            "workspace": {
+              "id": "moved-workspace",
+              "name": "moved-workspace"
+            }
+          },
+          {
+            "agentId": "agent_0000000000000004",
+            "displayName": "Session",
+            "labels": [],
+            "role": "assistant",
+            "tag": "fixture"
+          }
+        ],
+        "generation": 8,
+        "incarnation": "0123456789abcdef",
+        "token": "0123456789abcdef:8",
+        "unchanged": false
+      },
+      "coreReply": null,
+      "expectedJoinedRows": [
+        {
+          "agentId": "agent_0000000000000001",
+          "avatar": {
+            "fingerprint": "b4c04a5d931e65a48e022b8943678d55",
+            "type": "creature.classic",
+            "version": 2
+          },
+          "displayName": "Dormant",
+          "labels": [],
+          "role": "assistant",
+          "tag": "fixture",
+          "activity": "unknown",
+          "board": {
+            "lanes": [],
+            "truncated": false
+          },
+          "residence": null,
+          "unreadNoticeCount": 0,
+          "waitingModulesKnown": false,
+          "work": {
+            "campaigns": 0,
+            "consults": 0,
+            "masons": 0,
+            "sidekicks": 0
+          }
+        },
+        {
+          "agentId": "agent_0000000000000002",
+          "avatar": {
+            "fingerprint": "7e979f241829d1e4bbf22b7fbdb419d4",
+            "type": "creature.classic"
+          },
+          "displayName": "Identity only",
+          "labels": [],
+          "role": "assistant",
+          "tag": "fixture"
+        },
+        {
+          "agentId": "agent_0000000000000003",
+          "displayName": "Project",
+          "labels": [],
+          "project": {
+            "canonicalRoot": "/Users/example/fleet-fixture/entorhinal/target/module-agent-reads/2547-0/project-team",
+            "id": "project-team",
+            "name": "project-team",
+            "roots": [
+              "/projects/team"
+            ]
+          },
+          "role": "hiree",
+          "tag": "fixture",
+          "workspace": {
+            "id": "moved-workspace",
+            "name": "moved-workspace"
+          },
+          "activity": "busy",
+          "activityAtMs": 12000,
+          "board": {
+            "lanes": [
+              {
+                "active": 1,
+                "blocked": 3,
+                "done": 1,
+                "laneId": "ln_11111111",
+                "onUser": 2,
+                "pending": 1,
+                "title": "Ship Fleet"
+              }
+            ],
+            "statusState": "focused",
+            "statusText": "Working the fleet wire",
+            "truncated": false,
+            "updatedAtMs": 5000
+          },
+          "latestActivityMs": 6000,
+          "pendingAskCount": 1,
+          "residence": {
+            "harness": "opencode",
+            "session": "session-current",
+            "state": "active"
+          },
+          "unreadNoticeCount": 0,
+          "waitingModulesKnown": false,
+          "work": {
+            "campaigns": 0,
+            "consults": 1,
+            "masons": 1,
+            "sidekicks": 2
+          }
+        },
+        {
+          "agentId": "agent_0000000000000004",
+          "displayName": "Session",
+          "labels": [],
+          "role": "assistant",
+          "tag": "fixture",
+          "activity": "idle",
+          "activityAtMs": 11500,
+          "board": {
+            "lanes": [],
+            "truncated": false
+          },
+          "latestActivityMs": 7000,
+          "pendingAskCount": 1,
+          "residence": {
+            "harness": "opencode",
+            "session": "session-unscoped",
+            "state": "active"
+          },
+          "unreadNoticeCount": 0,
+          "waitingModulesKnown": false,
+          "work": {
+            "campaigns": 0,
+            "consults": 0,
+            "masons": 0,
+            "sidekicks": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "core-failure-cold",
+      "side": "core",
+      "failedRead": {
+        "code": "registry_not_activated",
+        "message": "agent registry replica not ready: awaiting_import"
+      },
+      "identityReply": {
+        "agents": [
+          {
+            "agentId": "agent_0000000000000001",
+            "avatar": {
+              "fingerprint": "b4c04a5d931e65a48e022b8943678d55",
+              "type": "creature.classic",
+              "version": 2
+            },
+            "displayName": "Dormant",
+            "labels": [],
+            "role": "assistant",
+            "tag": "fixture"
+          },
+          {
+            "agentId": "agent_0000000000000002",
+            "avatar": {
+              "fingerprint": "7e979f241829d1e4bbf22b7fbdb419d4",
+              "type": "creature.classic"
+            },
+            "displayName": "Identity only",
+            "labels": [],
+            "role": "assistant",
+            "tag": "fixture"
+          },
+          {
+            "agentId": "agent_0000000000000003",
+            "displayName": "Project",
+            "labels": [],
+            "project": {
+              "canonicalRoot": "/Users/example/fleet-fixture/entorhinal/target/module-agent-reads/2547-0/project-team",
+              "id": "project-team",
+              "name": "project-team"
+            },
+            "role": "hiree",
+            "tag": "fixture",
+            "workspace": {
+              "id": "moved-workspace",
+              "name": "moved-workspace"
+            }
+          },
+          {
+            "agentId": "agent_0000000000000004",
+            "displayName": "Session",
+            "labels": [],
+            "role": "assistant",
+            "tag": "fixture"
+          }
+        ],
+        "generation": 8,
+        "incarnation": "0123456789abcdef",
+        "token": "0123456789abcdef:8",
+        "unchanged": false
+      },
+      "coreReply": null,
+      "expectedError": {
+        "name": "Error",
+        "message": "registry_not_activated: agent registry replica not ready: awaiting_import"
+      }
+    }
+  ]
+}

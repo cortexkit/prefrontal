@@ -1,0 +1,1 @@
+{"method":"session.notice","params":{"asker":{"scope_epoch":3,"scope_ref":"22222222222222222222222222222222"},"elicitation_id":"acc_1","fields":{"answered_by":"user","outcome":"allow_scope"},"head":{"scope_epoch":7,"scope_ref":"11111111111111111111111111111111"},"purpose":"settled"}}

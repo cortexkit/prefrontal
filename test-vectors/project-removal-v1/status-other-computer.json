@@ -1,0 +1,22 @@
+{
+  "frame": "response",
+  "reply": {
+    "result": {
+      "computer": "11111111111111111111111111111111",
+      "groups": [],
+      "receipt": "known",
+      "removal_id": "02020202020202020202020202020202"
+    }
+  },
+  "request": {
+    "method": "project.removal_status",
+    "params": {
+      "removal_id": "02020202020202020202020202020202"
+    }
+  },
+  "route": {
+    "harness": "ck-desktop",
+    "principal": "direct",
+    "surface": "management"
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "input": {
+    "agent": "SampleMissing",
+    "message": "A sample send to nobody.",
+    "urgency": "medium"
+  },
+  "record": {
+    "durationMs": 0,
+    "outcome": "error",
+    "reason": "refused"
+  }
+}

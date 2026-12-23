@@ -1,0 +1,38 @@
+{
+  "request_body": {
+    "op": "page.collect",
+    "params": {
+      "harness": "test-harness",
+      "session": "page-session",
+      "entry": "../outside.html",
+      "limits": {
+        "entry_max_bytes": 2097152,
+        "max_files": 64,
+        "max_file_bytes": 8388608,
+        "max_total_bytes": 20971520,
+        "import_depth": 1,
+        "deadline_ms": 5000
+      }
+    }
+  },
+  "frame": {
+    "type": "Response",
+    "channel": 12,
+    "epoch": 1,
+    "corr": 1012,
+    "flags": 0,
+    "flags_binary": false,
+    "body_len": 180,
+    "body_json": {
+      "op": "page.collect",
+      "status": "error",
+      "data": {
+        "code": "entry_unreadable",
+        "message": "the page cannot be read under this session's read policy (denied)",
+        "detail": {
+          "reason": "denied"
+        }
+      }
+    }
+  }
+}

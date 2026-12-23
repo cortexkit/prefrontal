@@ -1,0 +1,94 @@
+{
+  "reply": {
+    "result": {
+      "hub": {
+        "state": "not_set_up"
+      },
+      "pending": [
+        {
+          "eventId": "ev:19:<pending-room-id>:32:0123456789abcdef0123456789abcdef:1:l:1:2",
+          "kind": "channel",
+          "roomId": "<pending-room-id>",
+          "sendId": "hub-state-create",
+          "state": "sending",
+          "title": "Hub move plan",
+          "waiting": "not_set_up"
+        }
+      ],
+      "rooms": [
+        {
+          "canAck": true,
+          "canPost": true,
+          "headSeq": 1,
+          "memberCount": 1,
+          "mentionCount": 0,
+          "room": {
+            "adjournDeadlineAnchorAt": null,
+            "adjournDeadlineMs": 1800000,
+            "agendaJson": null,
+            "createdAt": 1800000000000,
+            "createdBy": {
+              "harness": "opencode",
+              "sessionId": "hub-state-host"
+            },
+            "entryGraceMs": 600000,
+            "isPrimary": false,
+            "joinPolicy": "invite_only",
+            "maxMeetingLifetimeMs": 7200000,
+            "meetingStartedAt": null,
+            "minQuorum": 1,
+            "mode": "channel",
+            "roomId": "rm_local_hub_state",
+            "stageTimeoutMs": 300000,
+            "startDeadlineAt": 1800001800000,
+            "startPolicy": "start_without",
+            "startingAt": null,
+            "state": "active",
+            "stateChangedAt": 1800000000000,
+            "title": "Release check",
+            "updatedAt": 1800000000000
+          },
+          "unreadCount": 0
+        },
+        {
+          "canAck": true,
+          "canPost": true,
+          "headSeq": 1,
+          "memberCount": 1,
+          "mentionCount": 0,
+          "room": {
+            "adjournDeadlineAnchorAt": null,
+            "adjournDeadlineMs": 1800000,
+            "agendaJson": null,
+            "createdAt": 1800000000000,
+            "createdBy": {
+              "harness": "opencode",
+              "sessionId": "hub-state-host"
+            },
+            "entryGraceMs": 600000,
+            "isPrimary": false,
+            "joinPolicy": "invite_only",
+            "maxMeetingLifetimeMs": 7200000,
+            "meetingStartedAt": null,
+            "minQuorum": 1,
+            "mode": "channel",
+            "roomId": "rm_shared_release",
+            "stageTimeoutMs": 300000,
+            "startDeadlineAt": 1800001800000,
+            "startPolicy": "start_without",
+            "startingAt": null,
+            "state": "active",
+            "stateChangedAt": 1800000000000,
+            "title": "Release check",
+            "updatedAt": 1800000000000
+          },
+          "unreadCount": 0
+        }
+      ]
+    }
+  },
+  "request": {
+    "method": "rooms.list_for_user",
+    "params": {}
+  }
+}

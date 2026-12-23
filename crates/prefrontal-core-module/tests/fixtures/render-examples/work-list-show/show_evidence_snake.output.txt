@@ -1,0 +1,8 @@
+wi_show ·  · unknown
+file fence: none (any path in the checkout)
+EVIDENCE
+1. control: changed one character
+   expected_red: byte_pin
+   captured_output: test byte_pin ... FAILED
+   applied_evidence: src/a.rs | 1 + then empty
+   outcome: reddened

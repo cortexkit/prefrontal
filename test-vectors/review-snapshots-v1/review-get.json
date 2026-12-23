@@ -1,0 +1,108 @@
+{
+  "reply": {
+    "agentId": "<head-agent-id>",
+    "askId": null,
+    "createdAtMs": "<served-at>",
+    "id": "<review-id>",
+    "notes": [],
+    "openedBy": {
+      "kind": "user"
+    },
+    "rounds": [
+      {
+        "createdAtMs": "<served-at>",
+        "delivery": null,
+        "hasSnapshot": true,
+        "number": 1,
+        "sendId": "open-snapshot",
+        "sender": {
+          "kind": "user"
+        },
+        "snapshot": {
+          "artifactId": "<snapshot-artifact-1>",
+          "sha256": "d2725e79a450c49dd540b513b0ef9065b20c27edeeea273280494edbcd84ad88",
+          "sizeBytes": 51,
+          "state": "stored"
+        },
+        "version": "d2725e79a450c49dd540b513b0ef9065b20c27edeeea273280494edbcd84ad88"
+      },
+      {
+        "createdAtMs": "<served-at>",
+        "delivery": null,
+        "hasSnapshot": true,
+        "number": 2,
+        "sendId": "same-version",
+        "sender": {
+          "kind": "user"
+        },
+        "snapshot": {
+          "artifactId": "<snapshot-artifact-1>",
+          "sha256": "d2725e79a450c49dd540b513b0ef9065b20c27edeeea273280494edbcd84ad88",
+          "sizeBytes": 51,
+          "state": "stored"
+        },
+        "version": "d2725e79a450c49dd540b513b0ef9065b20c27edeeea273280494edbcd84ad88"
+      },
+      {
+        "createdAtMs": "<served-at>",
+        "delivery": null,
+        "hasSnapshot": true,
+        "number": 3,
+        "sendId": "revised",
+        "sender": {
+          "kind": "user"
+        },
+        "snapshot": {
+          "artifactId": "<snapshot-artifact-2>",
+          "sha256": "ab10d762e6b32a27e192a82f9a58bfa21740feb5d86d71dbed70745131205832",
+          "sizeBytes": 46,
+          "state": "stored"
+        },
+        "version": "ab10d762e6b32a27e192a82f9a58bfa21740feb5d86d71dbed70745131205832"
+      },
+      {
+        "createdAtMs": "<served-at>",
+        "delivery": null,
+        "hasSnapshot": false,
+        "number": 4,
+        "sendId": "oversized",
+        "sender": {
+          "kind": "user"
+        },
+        "snapshot": {
+          "sizeBytes": 20971521,
+          "state": "too_large"
+        },
+        "version": "c443bedc371a412937057335440b956ef28441394e67a3743cf66cc7072d8573"
+      },
+      {
+        "createdAtMs": "<served-at>",
+        "delivery": null,
+        "hasSnapshot": false,
+        "number": 5,
+        "sendId": "missing",
+        "sender": {
+          "kind": "user"
+        },
+        "snapshot": {
+          "reason": "file_unreadable",
+          "state": "unavailable"
+        },
+        "version": "82d0cf20313a1403e7dfb77cede36b4e0b74eb648918d505f252cc6bc456429e"
+      }
+    ],
+    "subject": {
+      "computer": "<computer>",
+      "kind": "file",
+      "path": "<document-path>",
+      "sha256": "82d0cf20313a1403e7dfb77cede36b4e0b74eb648918d505f252cc6bc456429e"
+    },
+    "updatedAtMs": "<served-at>"
+  },
+  "request": {
+    "method": "review.get",
+    "params": {
+      "review": "<review-id>"
+    }
+  }
+}

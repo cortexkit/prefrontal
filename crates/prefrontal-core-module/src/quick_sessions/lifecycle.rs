@@ -1,0 +1,217 @@
+use super::*;
+
+impl Service {
+    pub(super) fn list(&self, params: Value, port: &dyn SessionPort) -> Reply {
+        use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct List {
+            project_id: Option<String>,
+            limit: Option<u32>,
+            cursor: Option<String>,
+        }
+        let input: List = serde_json::from_value(params).map_err(|_| refusal("invalid_params"))?;
+        let limit = input.limit.unwrap_or(50);
+        if !(1..=200).contains(&limit) {
+            return Err(refusal("invalid_params"));
+        }
+        let before = input
+            .cursor
+            .as_deref()
+            .map(|cursor| {
+                let bytes = URL_SAFE_NO_PAD
+                    .decode(cursor)
+                    .map_err(|_| refusal("invalid_cursor"))?;
+                let (project, ms, id): (Option<String>, i64, String) =
+                    serde_json::from_slice(&bytes).map_err(|_| refusal("invalid_cursor"))?;
+                if project != input.project_id || !id.starts_with("qs_") {
+                    return Err(refusal("invalid_cursor"));
+                }
+                Ok((ms, id))
+            })
+            .transpose()?;
+        let rows = self
+            .store
+            .list_quick_sessions(
+                input.project_id.as_deref(),
+                before.as_ref().map(|(ms, id)| (*ms, id.as_str())),
+                limit + 1,
+            )
+            .map_err(store_error)?;
+        let computer = port.computer()?;
+        let sessions = rows
+            .iter()
+            .take(limit as usize)
+            .map(|row| session_value(row, &computer))
+            .collect::<Vec<_>>();
+        let mut reply = json!({"sessions":sessions});
+        if rows.len() > limit as usize {
+            let last = &rows[limit as usize - 1];
+            let cursor = json!([input.project_id, last.created_at_ms, last.id]);
+            reply["next_cursor"] = json!(URL_SAFE_NO_PAD.encode(cursor.to_string()));
+        }
+        Ok(reply)
+    }
+
+    pub(super) async fn delete(&self, params: Value, port: &dyn SessionPort) -> Reply {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Delete {
+            #[serde(rename = "request_key")]
+            _request_key: String,
+            id: String,
+        }
+        let key = request_key(&params)?.to_owned();
+        let _request = self.lock("request", &key).await;
+        if let Some(reply) = self.claim(&key, DELETE, &params)? {
+            return reply;
+        }
+        let input: Delete = match serde_json::from_value(params) {
+            Ok(input) => input,
+            Err(_) => return self.save(&key, Err(refusal("invalid_params"))),
+        };
+        self.finish_delete(&key, &input.id, port).await
+    }
+
+    pub(super) async fn finish_delete(&self, key: &str, id: &str, port: &dyn SessionPort) -> Reply {
+        let _session = self.lock("session", id).await;
+        let deleted = Ok(json!({"deleted":true}));
+        let Some(row) = self.store.quick_session(id).map_err(store_error)? else {
+            return self.save(key, deleted);
+        };
+        self.store
+            .begin_quick_session_delete(key, id)
+            .map_err(store_error)?;
+        let step = self
+            .store
+            .quick_session_delete_step(id)
+            .map_err(store_error)?;
+        if step != Some(DeleteStep::ReleaseRunner) {
+            return self.save(key, deleted);
+        }
+        retry_delete(id, DeleteStep::ReleaseRunner, || port.release_runner(&row)).await;
+        self.changed(id, true, || {
+            self.store
+                .mark_quick_session_runner_released(key, id, &encoded_reply(&deleted))
+        })?;
+        deleted
+    }
+
+    pub(super) async fn cleanup_delete(&self, id: &str, port: &dyn SessionPort) {
+        let Ok(_guard) = self.lock_handle("cleanup", id).try_lock_owned() else {
+            return;
+        };
+        if let Err(error) = self.cleanup(id, port).await {
+            tracing::warn!(session_id = %id, code = %error.code, "quick session cleanup deferred until recovery");
+        }
+    }
+
+    async fn cleanup(&self, id: &str, port: &dyn SessionPort) -> Result<(), ErrorBody> {
+        let Some(row) = self.store.quick_session(id).map_err(store_error)? else {
+            return Ok(());
+        };
+        match self
+            .store
+            .quick_session_delete_step(id)
+            .map_err(store_error)?
+        {
+            Some(DeleteStep::EraseContext) => {
+                retry_delete(id, DeleteStep::EraseContext, || port.erase_context(&row)).await;
+                self.store
+                    .mark_quick_session_context_done(id)
+                    .map_err(store_error)?;
+            }
+            Some(DeleteStep::ReleaseScope) => {}
+            _ => return Ok(()),
+        }
+        self.store
+            .retire_quick_session_scope(id)
+            .map_err(store_error)?;
+        retry_delete(id, DeleteStep::ReleaseScope, || port.release_scope()).await;
+        self.store
+            .finish_quick_session_delete(id)
+            .map_err(store_error)
+    }
+}
+
+async fn retry_delete<F: std::future::Future<Output = Result<(), ErrorBody>>>(
+    id: &str,
+    step: DeleteStep,
+    mut perform: impl FnMut() -> F,
+) {
+    let mut delay = Duration::from_millis(250);
+    loop {
+        match perform().await {
+            Ok(()) => return,
+            Err(error) if step == DeleteStep::EraseContext && error.code == "not_a_session" => {
+                // This provider will not erase the chat. The runner has
+                // already released it, so do not restore the app's row.
+                tracing::warn!(session_id = %id, "context provider refused chat.erase: not_a_session");
+                return;
+            }
+            Err(error) => {
+                tracing::debug!(session_id = %id, code = %error.code, ?step, "quick session delete deferred");
+                tokio::time::sleep(delay).await;
+                delay = (delay * 2).min(Duration::from_secs(30));
+            }
+        }
+    }
+}
+
+pub(crate) fn resume_deletes(state: &CoreState) {
+    state
+        ._background_tasks
+        .quick_session_delete_recovery
+        .get_or_init(|| {
+            let service = Arc::clone(service(state));
+            let manager = state.manager.clone();
+            tokio::spawn(async move {
+                let pending = match service.store.pending_quick_session_deletes() {
+                    Ok(pending) => pending,
+                    Err(error) => {
+                        store_error(error);
+                        return;
+                    }
+                };
+                let mut tasks = tokio::task::JoinSet::new();
+                for (key, id, step) in pending {
+                    let service = Arc::clone(&service);
+                    let manager = manager.clone();
+                    tasks.spawn(async move {
+                        let port = QuickRuntime(&manager);
+                        if step == DeleteStep::ReleaseRunner {
+                            let _request = service.lock("request", &key).await;
+                            if service.finish_delete(&key, &id, &port).await.is_err() {
+                                return;
+                            }
+                        }
+                        service.cleanup_delete(&id, &port).await;
+                        if let Some(catalog) = manager.persona.catalog_consumer() {
+                            catalog.reclaim_install_material().await;
+                        }
+                    });
+                }
+                while tasks.join_next().await.is_some() {}
+            })
+        });
+}
+
+/// Finish a quick session whose runner chat a project removal already
+/// released: the same context erase and scope release `session.delete` runs
+/// after its runner step.
+pub(in crate::app_operation) fn cleanup_after_removal(
+    quick: Arc<Service>,
+    manager: Arc<crate::ManagerRuntime>,
+    id: String,
+) {
+    tokio::spawn(async move {
+        let live = QuickRuntime(&manager);
+        let port: &dyn SessionPort = &live;
+        #[cfg(test)]
+        let port = quick.fixture.get().map_or(port, |fixture| fixture.as_ref());
+        quick.cleanup_delete(&id, port).await;
+        if let Some(catalog) = manager.persona.catalog_consumer() {
+            catalog.reclaim_install_material().await;
+        }
+    });
+}

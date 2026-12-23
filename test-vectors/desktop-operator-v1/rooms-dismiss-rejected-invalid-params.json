@@ -1,0 +1,20 @@
+{
+  "frame": "error",
+  "reply": {
+    "code": "invalid_params",
+    "message": "rooms.dismiss_rejected needs roomId and sendId, both non-empty strings."
+  },
+  "request": {
+    "method": "rooms.dismiss_rejected",
+    "params": {
+      "roomId": "rm_shared_release",
+      "sendId": 7
+    }
+  },
+  "route": {
+    "harness": "ck-desktop",
+    "principal": "direct",
+    "scope": null,
+    "session": "ckdesk-install"
+  }
+}

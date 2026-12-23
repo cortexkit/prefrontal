@@ -1,0 +1,28 @@
+{
+  "frame": "response",
+  "reply": {
+    "result": {
+      "computer": "11111111111111111111111111111111",
+      "created_at_ms": 1800000000000,
+      "expires_at_ms": 1802592000000,
+      "groups": [],
+      "held": {
+        "quick_sessions": 0,
+        "worker_chats": 0
+      },
+      "review_digest": "67c479558db8886cb33cbf974c9ed8194469b4c0761bc51f39daa23f3bc78604",
+      "review_id": "00000000000000000000000000000002"
+    }
+  },
+  "request": {
+    "method": "project.removal_review",
+    "params": {
+      "project_id": "pj-empty-example"
+    }
+  },
+  "route": {
+    "harness": "ck-desktop",
+    "principal": "direct",
+    "surface": "management"
+  }
+}

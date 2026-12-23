@@ -1,0 +1,1889 @@
+{
+  "catalog.get — cache lifetimes anthropic/claude-opus-5-5": {
+    "request": {
+      "arguments": {
+        "model_id": "claude-opus-5-5",
+        "provider_id": "anthropic"
+      },
+      "name": "catalog.get"
+    },
+    "response": {
+      "catalog_version": 0,
+      "fact_overrides": [
+        {
+          "established_at_ms": 1795392000000,
+          "established_by": "fusiform",
+          "fact_key": "capability.allowed_fallback_models",
+          "model": "anthropic/claude-opus-5-5",
+          "model_id": "claude-opus-5-5",
+          "notes": "Vendor order is preserved. Only this exact anthropic row is covered: the list names no reseller, alias or undated id, and it describes the Claude API, so it is not projected onto alias routes. Read the list again at each review.",
+          "provider_id": "anthropic",
+          "quote": "Docs: \"Each entry must be one of the requested model's permitted targets. With the beta header set, that list is published as `allowed_fallback_models` on the model's entry in the Models API.\" Models API: an invented reply to GET /v1/models?limit=100 with anthropic-beta server-side-fallback-2026-07-01 lists, for this model, allowed_fallback_models = [\"claude-opus-4-8\", \"claude-opus-5\"].",
+          "reason": "models.dev publishes no fallback-target field. Anthropic publishes each model's permitted fallback targets in its Models API; an empty list is the vendor stating that no target is permitted, which is different from not knowing.",
+          "replaces": null,
+          "review_by_ms": 1800576000000,
+          "source_ref": "https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback (accessed 2026-11-23)",
+          "value": [
+            "claude-opus-4-8",
+            "claude-opus-5"
+          ]
+        },
+        {
+          "established_at_ms": 1795392000000,
+          "established_by": "fusiform",
+          "fact_key": "capability.effort_change_cache",
+          "model": "anthropic/claude-opus-5-5",
+          "model_id": "claude-opus-5-5",
+          "notes": "true obliges the runner to send the change as a per-message output_config with the mid-conversation-output-config-2026-07-01 beta and keep the top-level effort at the conversation's baseline. Only this first-party row is covered.",
+          "provider_id": "anthropic",
+          "quote": "\"Prefer per-message effort over changing the top-level value between requests. A per-message change leaves everything before it unchanged, so the cached prefix still matches. A top-level change can invalidate all or part of the cache.\" The Availability table lists per-message effort on the Claude API for Claude Opus 5.5.",
+          "reason": "models.dev publishes no such field. Anthropic documents per-message effort for this model, which changes effort without invalidating the cached prefix.",
+          "replaces": null,
+          "review_by_ms": 1800576000000,
+          "source_ref": "https://platform.claude.com/docs/en/build-with-claude/effort-per-message (accessed 2026-11-23)",
+          "value": true
+        },
+        {
+          "established_at_ms": 1793404800000,
+          "established_by": "fusiform",
+          "fact_key": "capability.mid_conversation_system",
+          "model": "anthropic/claude-opus-5-5",
+          "model_id": "claude-opus-5-5",
+          "notes": "Covers only persistent role: \"system\" messages inside messages, not the beta turn-scoped clear_at variant. Applies only to this anthropic row when it exists, never to resellers, Bedrock, Vertex or Code Assist aliases.",
+          "provider_id": "anthropic",
+          "quote": "\"This feature is available on Claude Fable 5.1, Claude Mythos 5.1, Claude Fable 5, Claude Mythos 5, Claude Opus 5.5, Claude Opus 4.8, Claude Opus 5, Claude Sonnet 5.5, and Claude Haiku 5.5.\" \"No beta header is required for mid-conversation system messages.\"",
+          "reason": "models.dev publishes no mid-conversation system message field. Anthropic explicitly lists Claude Opus 5.5 as supporting persistent system messages inside messages without a beta header.",
+          "replaces": null,
+          "review_by_ms": 1798588800000,
+          "source_ref": "https://platform.claude.com/docs/en/build-with-claude/mid-conversation-system-messages (accessed 2026-10-31)",
+          "value": true
+        },
+        {
+          "established_at_ms": 1796083200000,
+          "established_by": "fusiform",
+          "fact_key": "capability.preserved_reasoning",
+          "model": "anthropic/claude-opus-5-5",
+          "model_id": "claude-opus-5-5",
+          "notes": "With prefix_mismatch_behavior unset, the prefix-checks page lists a possible 400 error for this model: when no error is returned, the failing blocks reach the model as reasoning about content that has since changed, so a reader treats them as lost either way. Keeping earlier-turn reasoning in context without this check is a different property and is not served here. Only this first-party row is covered.",
+          "provider_id": "anthropic",
+          "quote": "\"On models with preserved thinking, each request that sends thinking blocks back gets a prefix check. If your code changes `system`, `tools`, or an earlier message, every thinking block that already follows the change fails the prefix check. Then the request can get a 400 error.\" \"The models with preserved thinking are Claude Fable 5.2, Claude Mythos 5.2, Claude Fable 5.1, Claude Mythos 5.1, Claude Opus 5.5, Claude Sonnet 5.5, and Claude Haiku 5.5.\"",
+          "reason": "models.dev publishes no such field. Anthropic names Claude Opus 5.5 among its models with preserved thinking, whose thinking blocks are bound to the conversation before them by a prefix check.",
+          "replaces": null,
+          "review_by_ms": 1801267200000,
+          "source_ref": "https://platform.claude.com/docs/en/build-with-claude/thinking (accessed 2026-12-01)",
+          "value": true
+        },
+        {
+          "established_at_ms": 1794960000000,
+          "established_by": "fusiform",
+          "fact_key": "capability.reasoning_default",
+          "model": "anthropic/claude-opus-5-5",
+          "model_id": "claude-opus-5-5",
+          "notes": "Served only on this first-party row: resellers and alias routes reaching the model another way may apply a different default.",
+          "provider_id": "anthropic",
+          "quote": "\"Claude Opus 5.5 supports all five effort levels, and `medium` is the default.\" \"With no value, the model's default level applies.\"",
+          "reason": "models.dev publishes no default reasoning effort. Anthropic documents the effort level the Claude API applies to this model when a request omits output_config.effort, so a runner can send it explicitly.",
+          "replaces": null,
+          "review_by_ms": 1800144000000,
+          "source_ref": "https://docs.anthropic.com/en/docs/build-with-claude/effort (accessed 2026-11-18)",
+          "value": {
+            "type": "effort",
+            "value": "medium"
+          }
+        },
+        {
+          "established_at_ms": 1792972800000,
+          "established_by": "fusiform",
+          "fact_key": "capability.server_side_fallback",
+          "model": "anthropic/claude-opus-5-5",
+          "model_id": "claude-opus-5-5",
+          "notes": "https://github.com/cortexkit/anthropic-auth/blob/a9b4c35b1ed5aef217d29e6dc699d60589b0c9e2/packages/core/src/model-capabilities.ts marks id 'claude-opus-5-5' serverSideFallback: true. The page names no dated snapshot ids. Server-side fallback is in beta on the Claude API and on Claude Models on Google Cloud (Anthropic managed), so the fact is not projected onto alias routes that reach the model another way. Invented example: a request to claude-opus-5-5 with fallbacks set to default and the server-side-fallback-2026-07-01 beta is declined partway through its reply, and claude-opus-4-8 finishes the reply. The caller sees one HTTP 200 response and reads from it which model wrote the end.",
+          "provider_id": "anthropic",
+          "quote": "\"Claude Fable 5.1, Claude Fable 5, Claude Opus 5.5, Claude Opus 5, Claude Sonnet 5.5, and Claude Haiku 5.5 include safety classifiers that can decline a request.\" \"Set the `fallbacks` parameter to the string `\"default\"` and send the `server-side-fallback-2026-07-01` beta header. The API then applies the requested model's server-defined default routing, which selects a recommended fallback model based on the refusal category the classifier reports, so refused requests are served without you maintaining a model list as recommendations change.\" \"Claude Haiku 5.5 has no server-side fallback: with `fallbacks: \"default\"`, a declined request stays declined, and a list of fallback models returns a 400 error.\"",
+          "reason": "models.dev publishes no server-side fallback field. Anthropic's page names six models with safety classifiers, Claude Opus 5.5 among them, states the fallback generally for the Claude API, and excludes only Haiku 5.5. anthropic-auth's model table (a9b4c35) also marks this model true. This is a reading of the page's structure, not a sentence naming Claude Opus 5.5.",
+          "replaces": null,
+          "review_by_ms": 1798156800000,
+          "source_ref": "https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback (accessed 2026-10-26); https://github.com/cortexkit/anthropic-auth/blob/a9b4c35b1ed5aef217d29e6dc699d60589b0c9e2/packages/core/src/model-capabilities.ts",
+          "value": true
+        },
+        {
+          "established_at_ms": 1795564800000,
+          "established_by": "fusiform",
+          "fact_key": "rate.reasoning",
+          "model": "anthropic/claude-opus-5-5",
+          "model_id": "*",
+          "provider_id": "anthropic",
+          "quote": "Thinking tokens are billed as output tokens once, when they are generated.",
+          "reason": "Claude bills generated thinking tokens at the output price.",
+          "replaces": null,
+          "review_by_ms": 1800748800000,
+          "source_ref": "https://platform.claude.com/docs/en/build-with-claude/context-windows (accessed 2026-11-25)",
+          "value": {
+            "key": "rate.output",
+            "state": "billed_as"
+          }
+        }
+      ],
+      "models": {
+        "anthropic/claude-opus-5-5": {
+          "capability.allowed_fallback_models": [
+            "claude-opus-4-8",
+            "claude-opus-5"
+          ],
+          "capability.attachment": true,
+          "capability.cache_lifetimes": [
+            "5m",
+            "1h"
+          ],
+          "capability.effort_change_cache": true,
+          "capability.input_modalities": [
+            "image",
+            "pdf",
+            "text"
+          ],
+          "capability.mid_conversation_system": true,
+          "capability.output_modalities": [
+            "text"
+          ],
+          "capability.preserved_reasoning": true,
+          "capability.reasoning": true,
+          "capability.reasoning_default": {
+            "type": "effort",
+            "value": "medium"
+          },
+          "capability.reasoning_options": [
+            {
+              "type": "effort",
+              "values": [
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max"
+              ]
+            }
+          ],
+          "capability.server_side_fallback": true,
+          "capability.structured_output": true,
+          "capability.temperature": false,
+          "capability.tool_call": true,
+          "existence": "present",
+          "limit.context": 1000000,
+          "limit.document_pages": 600,
+          "limit.image_bytes": 7500000,
+          "limit.image_long_edge_px": 8000,
+          "limit.image_long_edge_px.above_images.20": 3000,
+          "limit.images_per_request": 600,
+          "limit.output": 128000,
+          "model.canonical_id": "anthropic/claude-opus-5-5",
+          "model.family": "claude-opus",
+          "model.lineage": "claude",
+          "model.name": "Claude Opus 5.5",
+          "model.open_weights": false,
+          "model.status": null,
+          "model.type": "chat",
+          "provider.name": "Anthropic",
+          "quality.elo": 2315,
+          "quality.eq": 2273,
+          "rate.cache_read": {
+            "currency": "USD",
+            "exponent": 9,
+            "state": "priced",
+            "unit_provenance": {
+              "kind": "assumed_by_policy",
+              "policy": "models-dev-usd-v1"
+            },
+            "units": 200000000
+          },
+          "rate.cache_read.mode.fast": {
+            "currency": "USD",
+            "exponent": 9,
+            "state": "priced",
+            "unit_provenance": {
+              "kind": "assumed_by_policy",
+              "policy": "models-dev-usd-v1"
+            },
+            "units": 400000000
+          },
+          "rate.cache_write": {
+            "currency": "USD",
+            "exponent": 9,
+            "state": "priced",
+            "unit_provenance": {
+              "kind": "assumed_by_policy",
+              "policy": "models-dev-usd-v1"
+            },
+            "units": 5000000000
+          },
+          "rate.cache_write.mode.fast": {
+            "currency": "USD",
+            "exponent": 9,
+            "state": "priced",
+            "unit_provenance": {
+              "kind": "assumed_by_policy",
+              "policy": "models-dev-usd-v1"
+            },
+            "units": 10000000000
+          },
+          "rate.cache_write.ttl.1h": {
+            "currency": "USD",
+            "exponent": 9,
+            "state": "priced",
+            "unit_provenance": {
+              "kind": "assumed_by_policy",
+              "policy": "models-dev-usd-v1"
+            },
+            "units": 8000000000
+          },
+          "rate.cache_write.ttl.5m": {
+            "currency": "USD",
+            "exponent": 9,
+            "state": "priced",
+            "unit_provenance": {
+              "kind": "assumed_by_policy",
+              "policy": "models-dev-usd-v1"
+            },
+            "units": 5000000000
+          },
+          "rate.input": {
+            "currency": "USD",
+            "exponent": 9,
+            "state": "priced",
+            "unit_provenance": {
+              "kind": "assumed_by_policy",
+              "policy": "models-dev-usd-v1"
+            },
+            "units": 4000000000
+          },
+          "rate.input.mode.fast": {
+            "currency": "USD",
+            "exponent": 9,
+            "state": "priced",
+            "unit_provenance": {
+              "kind": "assumed_by_policy",
+              "policy": "models-dev-usd-v1"
+            },
+            "units": 8000000000
+          },
+          "rate.output": {
+            "currency": "USD",
+            "exponent": 9,
+            "state": "priced",
+            "unit_provenance": {
+              "kind": "assumed_by_policy",
+              "policy": "models-dev-usd-v1"
+            },
+            "units": 20000000000
+          },
+          "rate.output.mode.fast": {
+            "currency": "USD",
+            "exponent": 9,
+            "state": "priced",
+            "unit_provenance": {
+              "kind": "assumed_by_policy",
+              "policy": "models-dev-usd-v1"
+            },
+            "units": 40000000000
+          },
+          "rate.reasoning": {
+            "key": "rate.output",
+            "state": "billed_as"
+          },
+          "wire.api": {
+            "from": "model",
+            "value": "https://api.anthropic.com/v1"
+          },
+          "wire.family": "anthropic.messages",
+          "wire.npm": {
+            "from": "model",
+            "value": "@ai-sdk/anthropic"
+          }
+        }
+      },
+      "quality_scores": {
+        "graded_at_ms": 1794404263242,
+        "graded_by": "operator"
+      },
+      "resolved_at_ms": -1,
+      "source": "models.dev"
+    }
+  },
+  "catalog.get — cache lifetimes openai/gpt-6.1-sol": {
+    "request": {
+      "arguments": {
+        "model_id": "gpt-6.1-sol",
+        "provider_id": "openai"
+      },
+      "name": "catalog.get"
+    },
+    "response": {
+      "catalog_version": 0,
+      "fact_overrides": [
+        {
+          "established_at_ms": 1795392000000,
+          "established_by": "fusiform",
+          "fact_key": "capability.effort_change_cache",
+          "model": "openai/gpt-6.1-sol",
+          "model_id": "gpt-6.1-sol",
+          "notes": "true obliges the runner to send the change as a configuration_update item and keep the request-level effort at the conversation's baseline. Invented example for gpt-6.2-sol, gpt-6.1-sol and gpt-6-luna: a conversation that sends the item keeps its cache, and one that changes the request-level value loses it. Only this first-party row is covered.",
+          "provider_id": "openai",
+          "quote": "\"Use `configuration_update` to increase reasoning effort for difficult work or reduce it for routine follow-ups. Add the update between responses while leaving the request-level `reasoning.effort` unchanged. This preserves the original prompt prefix for prompt caching.\" \"On supported GPT-6 and later models, you can update reasoning effort and response format in standard, single-agent mode.\"",
+          "reason": "models.dev publishes no such field. OpenAI documents an in-conversation effort change that keeps the cached prompt prefix on GPT-6 and later models.",
+          "replaces": null,
+          "review_by_ms": 1800576000000,
+          "source_ref": "https://developers.openai.com/api/docs/guides/reasoning (accessed 2026-11-23)",
+          "value": true
+        },
+        {
+          "established_at_ms": 1796083200000,
+          "established_by": "fusiform",
+          "fact_key": "capability.preserved_reasoning",
+          "model": "openai/gpt-6.1-sol",
+          "model_id": "gpt-6.1-sol",
+          "notes": "\"Starting with 6.2\" and \"On GPT-6.2 and later\" bound the behaviour, so the earlier models do not remove reasoning on a prefix change. Keeping earlier-turn reasoning in context without this check is a different property and is not served here. Only this first-party row is covered.",
+          "provider_id": "openai",
+          "quote": "\"The API removes reasoning items if you switch model families, downgrade to a less capable model, or switch organizations or users mid-conversation as one of our safeguards against distillation. Starting with 6.2, reasoning items with a `safety_identifier` change or a modified conversation history (the prefix) will also be removed.\" `prefix_mismatch`: \"On GPT-6.2 and later, you insert or edit content before the reasoning item. For example, rewriting an earlier tool result changes the prefix. Deleting whole items without editing the remaining items, or appending new items after the reasoning item, does not by itself trigger this reason.\"",
+          "reason": "models.dev publishes no such field. OpenAI documents removing reasoning items after an edit to the earlier conversation only starting with GPT-6.2, and GPT-6.1 Sol predates it.",
+          "replaces": null,
+          "review_by_ms": 1801267200000,
+          "source_ref": "https://developers.openai.com/api/docs/guides/reasoning (accessed 2026-12-01)",
+          "value": false
+        },
+        {
+          "established_at_ms": 1794960000000,
+          "established_by": "fusiform",
+          "fact_key": "capability.reasoning_default",
+          "model": "openai/gpt-6.1-sol",
+          "model_id": "gpt-6.1-sol",
+          "notes": "Served only on this first-party row: resellers and alias routes reaching the model another way may apply a different default.",
+          "provider_id": "openai",
+          "quote": "Reasoning guide: \"GPT-6.1 Sol, GPT-6 Sol, and GPT-6 Luna also default to `medium` reasoning effort.\"",
+          "reason": "models.dev publishes no default reasoning effort. OpenAI documents the effort its API applies to this model when a request omits reasoning.effort, so a runner can send it explicitly.",
+          "replaces": null,
+          "review_by_ms": 1800144000000,
+          "source_ref": "https://platform.openai.com/docs/guides/reasoning?api-mode=responses (accessed 2026-11-18)",
+          "value": {
+            "type": "effort",
+            "value": "medium"
+          }
+        },
+        {
+          "established_at_ms": 1795564800000,
+          "established_by": "fusiform",
+          "fact_key": "rate.reasoning",
+          "model": "openai/gpt-6.1-sol",
+          "model_id": "*",
+          "provider_id": "openai",
+          "quote": "While reasoning tokens are not visible via the API, they still occupy space in the model's context window and are billed as output tokens.",
+          "reason": "OpenAI bills generated reasoning tokens at the output price.",
+          "replaces": null,
+          "review_by_ms": 1800748800000,
+          "source_ref": "https://developers.openai.com/api/docs/guides/reasoning (accessed 2026-11-25)",
+          "value": {
+            "key": "rate.output",
+            "state": "billed_as"
+          }
+        }
+      ],
+      "login_methods": [
+        {
+          "auth_methods": [
+            "apikey",
+            "chatgpt"
+          ],
+          "model": "openai/gpt-6.1-sol",
+          "review_by_ms": 1799712000000,
+          "source_ref": "https://developers.openai.com/codex/models"
+        }
+      ],
+      "models": {
+        "openai/gpt-6.1-sol": {
+          "capability.attachment": true,
+          "capability.cache_lifetimes": [
+            "30m",
+            "12h"
+          ],
+          "capability.effort_change_cache": true,
+          "capability.input_modalities": [
+            "image",
+            "pdf",
+            "text"
+          ],
+          "capability.output_modalities": [
+            "text"
+          ],
+          "capability.preserved_reasoning": false,
+          "capability.reasoning": true,
+          "capability.reasoning_default": {
+            "type": "effort",
+            "value": "medium"
+          },
+          "capability.reasoning_options": [
+            {
+              "type": "effort",
+              "values": [
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max"
+              ]
+            }
+          ],
+          "capability.structured_output": true,
+          "capability.temperature": false,
+          "capability.tool_call": true,
+          "existence": "present",
+          "limit.context": 1050000,
+          "limit.document_bytes": 50000000,
+          "limit.images_per_request": 1500,
+          "limit.output": 128000,
+          "model.canonical_id": "openai/gpt-6.1-sol",
+          "model.family": "gpt-sol",
+          "model.lineage": "gpt",
+          "model.name": "GPT-6.1 Sol",
+          "model.open_weights": false,
+          "model.status": null,
+          "model.type": "chat",
+          "provider.name": "OpenAI",
+          "quality.elo": 1931,
+          "quality.eq": 1660,
+          "rate.cache_read": {
+            "currency": "USD",
+            "exponent": 9,
+            "state": "priced",
+            "unit_provenance": {
+              "kind": "assumed_by_policy",
+              "policy": "models-dev-usd-v1"
+            },
+            "units": 100000000
+          },
+          "rate.cache_read.above_context.272000": {
+            "currency": "USD",
+            "exponent": 9,
+            "state": "priced",
+            "unit_provenance": {
+              "kind": "assumed_by_policy",
+              "policy": "models-dev-usd-v1"
+            },
+            "units": 200000000
+          },
+          "rate.cache_read.mode.fast": {
+            "currency": "USD",
+            "exponent": 9,
+            "state": "priced",
+            "unit_provenance": {
+              "kind": "assumed_by_policy",
+              "policy": "models-dev-usd-v1"
+            },
+            "units": 200000000
+          },
+          "rate.cache_read.mode.flex": {
+            "currency": "USD",
+            "exponent": 9,
+            "state": "priced",
+            "unit_provenance": {
+              "kind": "assumed_by_policy",
+              "policy": "models-dev-usd-v1"
+            },
+            "units": 50000000
+          },
+          "rate.cache_read.mode.ultrafast": {
+            "currency": "USD",
+            "exponent": 9,
+            "state": "priced",
+            "unit_provenance": {
+              "kind": "assumed_by_policy",
+              "policy": "models-dev-usd-v1"
+            },
+            "units": 600000000
+          },
+          "rate.cache_write": {
+            "currency": "USD",
+            "exponent": 9,
+            "state": "priced",
+            "unit_provenance": {
+              "kind": "assumed_by_policy",
+              "policy": "models-dev-usd-v1"
+            },
+            "units": 2500000000
+          },
+          "rate.cache_write.above_context.272000": {
+            "currency": "USD",
+            "exponent": 9,
+            "state": "priced",
+            "unit_provenance": {
+              "kind": "assumed_by_policy",
+              "policy": "models-dev-usd-v1"
+            },
+            "units": 5000000000
+          },
+          "rate.cache_write.above_context.272000.ttl.12h": {
+            "currency": "USD",
+            "exponent": 9,
+            "state": "priced",
+            "unit_provenance": {
+              "kind": "assumed_by_policy",
+              "policy": "models-dev-usd-v1"
+            },
+            "units": 10000000000
+          },
+          "rate.cache_write.above_context.272000.ttl.30m": {
+            "currency": "USD",
+            "exponent": 9,
+            "state": "priced",
+            "unit_provenance": {
+              "kind": "assumed_by_policy",
+              "policy": "models-dev-usd-v1"
+            },
+            "units": 5000000000
+          },
+          "rate.cache_write.mode.fast": {
+            "currency": "USD",
+            "exponent": 9,
+            "state": "priced",
+            "unit_provenance": {
+              "kind": "assumed_by_policy",
+              "policy": "models-dev-usd-v1"
+            },
+            "units": 5000000000
+          },
+          "rate.cache_write.mode.flex": {
+            "currency": "USD",
+            "exponent": 9,
+            "state": "priced",
+            "unit_provenance": {
+              "kind": "assumed_by_policy",
+              "policy": "models-dev-usd-v1"
+            },
+            "units": 1250000000
+          },
+          "rate.cache_write.mode.ultrafast": {
+            "currency": "USD",
+            "exponent": 9,
+            "state": "priced",
+            "unit_provenance": {
+              "kind": "assumed_by_policy",
+              "policy": "models-dev-usd-v1"
+            },
+            "units": 15000000000
+          },
+          "rate.cache_write.ttl.12h": {
+            "currency": "USD",
+            "exponent": 9,
+            "state": "priced",
+            "unit_provenance": {
+              "kind": "assumed_by_policy",
+              "policy": "models-dev-usd-v1"
+            },
+            "units": 5000000000
+          },
+          "rate.cache_write.ttl.30m": {
+            "currency": "USD",
+            "exponent": 9,
+            "state": "priced",
+            "unit_provenance": {
+              "kind": "assumed_by_policy",
+              "policy": "models-dev-usd-v1"
+            },
+            "units": 2500000000
+          },
+          "rate.input": {
+            "currency": "USD",
+            "exponent": 9,
+            "state": "priced",
+            "unit_provenance": {
+              "kind": "assumed_by_policy",
+              "policy": "models-dev-usd-v1"
+            },
+            "units": 2000000000
+          },
+          "rate.input.above_context.272000": {
+            "currency": "USD",
+            "exponent": 9,
+            "state": "priced",
+            "unit_provenance": {
+              "kind": "assumed_by_policy",
+              "policy": "models-dev-usd-v1"
+            },
+            "units": 4000000000
+          },
+          "rate.input.mode.fast": {
+            "currency": "USD",
+            "exponent": 9,
+            "state": "priced",
+            "unit_provenance": {
+              "kind": "assumed_by_policy",
+              "policy": "models-dev-usd-v1"
+            },
+            "units": 4000000000
+          },
+          "rate.input.mode.flex": {
+            "currency": "USD",
+            "exponent": 9,
+            "state": "priced",
+            "unit_provenance": {
+              "kind": "assumed_by_policy",
+              "policy": "models-dev-usd-v1"
+            },
+            "units": 1000000000
+          },
+          "rate.input.mode.ultrafast": {
+            "currency": "USD",
+            "exponent": 9,
+            "state": "priced",
+            "unit_provenance": {
+              "kind": "assumed_by_policy",
+              "policy": "models-dev-usd-v1"
+            },
+            "units": 12000000000
+          },
+          "rate.output": {
+            "currency": "USD",
+            "exponent": 9,
+            "state": "priced",
+            "unit_provenance": {
+              "kind": "assumed_by_policy",
+              "policy": "models-dev-usd-v1"
+            },
+            "units": 10000000000
+          },
+          "rate.output.above_context.272000": {
+            "currency": "USD",
+            "exponent": 9,
+            "state": "priced",
+            "unit_provenance": {
+              "kind": "assumed_by_policy",
+              "policy": "models-dev-usd-v1"
+            },
+            "units": 15000000000
+          },
+          "rate.output.mode.fast": {
+            "currency": "USD",
+            "exponent": 9,
+            "state": "priced",
+            "unit_provenance": {
+              "kind": "assumed_by_policy",
+              "policy": "models-dev-usd-v1"
+            },
+            "units": 20000000000
+          },
+          "rate.output.mode.flex": {
+            "currency": "USD",
+            "exponent": 9,
+            "state": "priced",
+            "unit_provenance": {
+              "kind": "assumed_by_policy",
+              "policy": "models-dev-usd-v1"
+            },
+            "units": 5000000000
+          },
+          "rate.output.mode.ultrafast": {
+            "currency": "USD",
+            "exponent": 9,
+            "state": "priced",
+            "unit_provenance": {
+              "kind": "assumed_by_policy",
+              "policy": "models-dev-usd-v1"
+            },
+            "units": 60000000000
+          },
+          "rate.reasoning": {
+            "key": "rate.output",
+            "state": "billed_as"
+          },
+          "wire.api": {
+            "from": "model",
+            "value": "https://api.openai.com/v1"
+          },
+          "wire.family": "openai.responses",
+          "wire.npm": {
+            "from": "model",
+            "value": "@ai-sdk/openai"
+          }
+        }
+      },
+      "quality_scores": {
+        "graded_at_ms": 1794404263242,
+        "graded_by": "operator"
+      },
+      "resolved_at_ms": -1,
+      "source": "models.dev"
+    }
+  },
+  "catalog.get — preserved reasoning absent google/gemini-4-carbon": {
+    "request": {
+      "arguments": {
+        "fact_prefixes": [
+          "capability.preserved_reasoning",
+          "capability.reasoning"
+        ],
+        "model_id": "gemini-4-carbon",
+        "provider_id": "google"
+      },
+      "name": "catalog.get"
+    },
+    "response": {
+      "catalog_version": 0,
+      "fact_overrides": [
+        {
+          "established_at_ms": 1794960000000,
+          "established_by": "fusiform",
+          "fact_key": "capability.reasoning_default",
+          "model": "google/gemini-4-carbon",
+          "model_id": "gemini-4-carbon",
+          "notes": "Served only on this first-party row: resellers and alias routes reaching the model another way may apply a different default.",
+          "provider_id": "google",
+          "quote": "What's new in Gemini 4 Carbon: \"`medium` (default)  Balanced  Recommended for most tasks, including complex code and agentic use cases.\" The thinking guide's Default Thinking table lists `gemini-4-carbon` as \"On (medium)\".",
+          "reason": "models.dev publishes no default reasoning effort. Google documents the thinking_level the Gemini API applies to this model when a request omits it, so a runner can send it explicitly.",
+          "replaces": null,
+          "review_by_ms": 1800144000000,
+          "source_ref": "https://ai.google.dev/gemini-api/docs/whats-new-gemini-4-carbon (accessed 2026-11-18); https://ai.google.dev/gemini-api/docs/thinking (accessed 2026-11-18)",
+          "value": {
+            "type": "effort",
+            "value": "medium"
+          }
+        }
+      ],
+      "models": {
+        "google/gemini-4-carbon": {
+          "capability.reasoning": true,
+          "capability.reasoning_default": {
+            "type": "effort",
+            "value": "medium"
+          },
+          "capability.reasoning_options": [
+            {
+              "type": "effort",
+              "values": [
+                "low",
+                "medium",
+                "high"
+              ]
+            }
+          ]
+        }
+      },
+      "resolved_at_ms": -1,
+      "source": "models.dev"
+    }
+  },
+  "catalog.get — preserved reasoning false anthropic/claude-opus-5": {
+    "request": {
+      "arguments": {
+        "fact_prefixes": [
+          "capability.preserved_reasoning",
+          "capability.reasoning"
+        ],
+        "model_id": "claude-opus-5",
+        "provider_id": "anthropic"
+      },
+      "name": "catalog.get"
+    },
+    "response": {
+      "catalog_version": 0,
+      "fact_overrides": [
+        {
+          "established_at_ms": 1796083200000,
+          "established_by": "fusiform",
+          "fact_key": "capability.preserved_reasoning",
+          "model": "anthropic/claude-opus-5",
+          "model_id": "claude-opus-5",
+          "notes": "Deprecated Claude rows are left absent. Keeping earlier-turn reasoning in context without this check is a different property and is not served here. Only this first-party row is covered.",
+          "provider_id": "anthropic",
+          "quote": "\"It checks thinking blocks that a model with preserved thinking produced, on requests to one of those models. On the Claude API, other models, such as Claude Opus 5, don’t run it, and it doesn’t cover their blocks.\" The thinking page's list is exhaustive: \"The models with preserved thinking are Claude Fable 5.2, Claude Mythos 5.2, Claude Fable 5.1, Claude Mythos 5.1, Claude Opus 5.5, Claude Sonnet 5.5, and Claude Haiku 5.5.\"",
+          "reason": "models.dev publishes no such field. Claude Opus 5 is not on Anthropic's exhaustive list of models with preserved thinking, and Anthropic says models outside it do not run the prefix check on the Claude API.",
+          "replaces": null,
+          "review_by_ms": 1801267200000,
+          "source_ref": "https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks (accessed 2026-12-01)",
+          "value": false
+        },
+        {
+          "established_at_ms": 1794960000000,
+          "established_by": "fusiform",
+          "fact_key": "capability.reasoning_default",
+          "model": "anthropic/claude-opus-5",
+          "model_id": "claude-opus-5",
+          "notes": "Served only on this first-party row: resellers and alias routes reaching the model another way may apply a different default.",
+          "provider_id": "anthropic",
+          "quote": "\"Claude Opus 5 supports all five effort levels. Start with `high`, the default.\" \"With no value, the model's default level applies.\"",
+          "reason": "models.dev publishes no default reasoning effort. Anthropic documents the effort level the Claude API applies to this model when a request omits output_config.effort, so a runner can send it explicitly.",
+          "replaces": null,
+          "review_by_ms": 1800144000000,
+          "source_ref": "https://docs.anthropic.com/en/docs/build-with-claude/effort (accessed 2026-11-18)",
+          "value": {
+            "type": "effort",
+            "value": "high"
+          }
+        }
+      ],
+      "models": {
+        "anthropic/claude-opus-5": {
+          "capability.preserved_reasoning": false,
+          "capability.reasoning": true,
+          "capability.reasoning_default": {
+            "type": "effort",
+            "value": "high"
+          },
+          "capability.reasoning_options": [
+            {
+              "type": "toggle"
+            },
+            {
+              "type": "effort",
+              "values": [
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max"
+              ]
+            }
+          ]
+        }
+      },
+      "resolved_at_ms": -1,
+      "source": "models.dev"
+    }
+  },
+  "catalog.get — preserved reasoning true anthropic/claude-opus-5-5": {
+    "request": {
+      "arguments": {
+        "fact_prefixes": [
+          "capability.preserved_reasoning",
+          "capability.reasoning"
+        ],
+        "model_id": "claude-opus-5-5",
+        "provider_id": "anthropic"
+      },
+      "name": "catalog.get"
+    },
+    "response": {
+      "catalog_version": 0,
+      "fact_overrides": [
+        {
+          "established_at_ms": 1796083200000,
+          "established_by": "fusiform",
+          "fact_key": "capability.preserved_reasoning",
+          "model": "anthropic/claude-opus-5-5",
+          "model_id": "claude-opus-5-5",
+          "notes": "With prefix_mismatch_behavior unset, the prefix-checks page lists a possible 400 error for this model: when no error is returned, the failing blocks reach the model as reasoning about content that has since changed, so a reader treats them as lost either way. Keeping earlier-turn reasoning in context without this check is a different property and is not served here. Only this first-party row is covered.",
+          "provider_id": "anthropic",
+          "quote": "\"On models with preserved thinking, each request that sends thinking blocks back gets a prefix check. If your code changes `system`, `tools`, or an earlier message, every thinking block that already follows the change fails the prefix check. Then the request can get a 400 error.\" \"The models with preserved thinking are Claude Fable 5.2, Claude Mythos 5.2, Claude Fable 5.1, Claude Mythos 5.1, Claude Opus 5.5, Claude Sonnet 5.5, and Claude Haiku 5.5.\"",
+          "reason": "models.dev publishes no such field. Anthropic names Claude Opus 5.5 among its models with preserved thinking, whose thinking blocks are bound to the conversation before them by a prefix check.",
+          "replaces": null,
+          "review_by_ms": 1801267200000,
+          "source_ref": "https://platform.claude.com/docs/en/build-with-claude/thinking (accessed 2026-12-01)",
+          "value": true
+        },
+        {
+          "established_at_ms": 1794960000000,
+          "established_by": "fusiform",
+          "fact_key": "capability.reasoning_default",
+          "model": "anthropic/claude-opus-5-5",
+          "model_id": "claude-opus-5-5",
+          "notes": "Served only on this first-party row: resellers and alias routes reaching the model another way may apply a different default.",
+          "provider_id": "anthropic",
+          "quote": "\"Claude Opus 5.5 supports all five effort levels, and `medium` is the default.\" \"With no value, the model's default level applies.\"",
+          "reason": "models.dev publishes no default reasoning effort. Anthropic documents the effort level the Claude API applies to this model when a request omits output_config.effort, so a runner can send it explicitly.",
+          "replaces": null,
+          "review_by_ms": 1800144000000,
+          "source_ref": "https://docs.anthropic.com/en/docs/build-with-claude/effort (accessed 2026-11-18)",
+          "value": {
+            "type": "effort",
+            "value": "medium"
+          }
+        }
+      ],
+      "models": {
+        "anthropic/claude-opus-5-5": {
+          "capability.preserved_reasoning": true,
+          "capability.reasoning": true,
+          "capability.reasoning_default": {
+            "type": "effort",
+            "value": "medium"
+          },
+          "capability.reasoning_options": [
+            {
+              "type": "effort",
+              "values": [
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max"
+              ]
+            }
+          ]
+        }
+      },
+      "resolved_at_ms": -1,
+      "source": "models.dev"
+    }
+  },
+  "catalog.get — provider default endpoint": {
+    "request": {
+      "arguments": {
+        "model_id": "gpt-6.1-sol",
+        "provider_id": "openai"
+      },
+      "name": "catalog.get"
+    },
+    "response": {
+      "catalog_version": 0,
+      "fact_overrides": [
+        {
+          "established_at_ms": 1795392000000,
+          "established_by": "fusiform",
+          "fact_key": "capability.effort_change_cache",
+          "model": "openai/gpt-6.1-sol",
+          "model_id": "gpt-6.1-sol",
+          "notes": "true obliges the runner to send the change as a configuration_update item and keep the request-level effort at the conversation's baseline. Invented example for gpt-6.2-sol, gpt-6.1-sol and gpt-6-luna: a conversation that sends the item keeps its cache, and one that changes the request-level value loses it. Only this first-party row is covered.",
+          "provider_id": "openai",
+          "quote": "\"Use `configuration_update` to increase reasoning effort for difficult work or reduce it for routine follow-ups. Add the update between responses while leaving the request-level `reasoning.effort` unchanged. This preserves the original prompt prefix for prompt caching.\" \"On supported GPT-6 and later models, you can update reasoning effort and response format in standard, single-agent mode.\"",
+          "reason": "models.dev publishes no such field. OpenAI documents an in-conversation effort change that keeps the cached prompt prefix on GPT-6 and later models.",
+          "replaces": null,
+          "review_by_ms": 1800576000000,
+          "source_ref": "https://developers.openai.com/api/docs/guides/reasoning (accessed 2026-11-23)",
+          "value": true
+        },
+        {
+          "established_at_ms": 1796083200000,
+          "established_by": "fusiform",
+          "fact_key": "capability.preserved_reasoning",
+          "model": "openai/gpt-6.1-sol",
+          "model_id": "gpt-6.1-sol",
+          "notes": "\"Starting with 6.2\" and \"On GPT-6.2 and later\" bound the behaviour, so the earlier models do not remove reasoning on a prefix change. Keeping earlier-turn reasoning in context without this check is a different property and is not served here. Only this first-party row is covered.",
+          "provider_id": "openai",
+          "quote": "\"The API removes reasoning items if you switch model families, downgrade to a less capable model, or switch organizations or users mid-conversation as one of our safeguards against distillation. Starting with 6.2, reasoning items with a `safety_identifier` change or a modified conversation history (the prefix) will also be removed.\" `prefix_mismatch`: \"On GPT-6.2 and later, you insert or edit content before the reasoning item. For example, rewriting an earlier tool result changes the prefix. Deleting whole items without editing the remaining items, or appending new items after the reasoning item, does not by itself trigger this reason.\"",
+          "reason": "models.dev publishes no such field. OpenAI documents removing reasoning items after an edit to the earlier conversation only starting with GPT-6.2, and GPT-6.1 Sol predates it.",
+          "replaces": null,
+          "review_by_ms": 1801267200000,
+          "source_ref": "https://developers.openai.com/api/docs/guides/reasoning (accessed 2026-12-01)",
+          "value": false
+        },
+        {
+          "established_at_ms": 1794960000000,
+          "established_by": "fusiform",
+          "fact_key": "capability.reasoning_default",
+          "model": "openai/gpt-6.1-sol",
+          "model_id": "gpt-6.1-sol",
+          "notes": "Served only on this first-party row: resellers and alias routes reaching the model another way may apply a different default.",
+          "provider_id": "openai",
+          "quote": "Reasoning guide: \"GPT-6.1 Sol, GPT-6 Sol, and GPT-6 Luna also default to `medium` reasoning effort.\"",
+          "reason": "models.dev publishes no default reasoning effort. OpenAI documents the effort its API applies to this model when a request omits reasoning.effort, so a runner can send it explicitly.",
+          "replaces": null,
+          "review_by_ms": 1800144000000,
+          "source_ref": "https://platform.openai.com/docs/guides/reasoning?api-mode=responses (accessed 2026-11-18)",
+          "value": {
+            "type": "effort",
+            "value": "medium"
+          }
+        },
+        {
+          "established_at_ms": 1795564800000,
+          "established_by": "fusiform",
+          "fact_key": "rate.reasoning",
+          "model": "openai/gpt-6.1-sol",
+          "model_id": "*",
+          "provider_id": "openai",
+          "quote": "While reasoning tokens are not visible via the API, they still occupy space in the model's context window and are billed as output tokens.",
+          "reason": "OpenAI bills generated reasoning tokens at the output price.",
+          "replaces": null,
+          "review_by_ms": 1800748800000,
+          "source_ref": "https://developers.openai.com/api/docs/guides/reasoning (accessed 2026-11-25)",
+          "value": {
+            "key": "rate.output",
+            "state": "billed_as"
+          }
+        }
+      ],
+      "login_methods": [
+        {
+          "auth_methods": [
+            "apikey",
+            "chatgpt"
+          ],
+          "model": "openai/gpt-6.1-sol",
+          "review_by_ms": 1799712000000,
+          "source_ref": "https://developers.openai.com/codex/models"
+        }
+      ],
+      "models": {
+        "openai/gpt-6.1-sol": {
+          "capability.attachment": true,
+          "capability.cache_lifetimes": [
+            "30m",
+            "12h"
+          ],
+          "capability.effort_change_cache": true,
+          "capability.input_modalities": [
+            "image",
+            "pdf",
+            "text"
+          ],
+          "capability.output_modalities": [
+            "text"
+          ],
+          "capability.preserved_reasoning": false,
+          "capability.reasoning": true,
+          "capability.reasoning_default": {
+            "type": "effort",
+            "value": "medium"
+          },
+          "capability.reasoning_options": [
+            {
+              "type": "effort",
+              "values": [
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max"
+              ]
+            }
+          ],
+          "capability.structured_output": true,
+          "capability.temperature": false,
+          "capability.tool_call": true,
+          "existence": "present",
+          "limit.context": 1050000,
+          "limit.document_bytes": 50000000,
+          "limit.images_per_request": 1500,
+          "limit.output": 128000,
+          "model.canonical_id": "openai/gpt-6.1-sol",
+          "model.family": "gpt-sol",
+          "model.lineage": "gpt",
+          "model.name": "GPT-6.1 Sol",
+          "model.open_weights": false,
+          "model.status": null,
+          "model.type": "chat",
+          "provider.name": "OpenAI",
+          "quality.elo": 1931,
+          "quality.eq": 1660,
+          "rate.cache_read": {
+            "currency": "USD",
+            "exponent": 9,
+            "state": "priced",
+            "unit_provenance": {
+              "kind": "assumed_by_policy",
+              "policy": "models-dev-usd-v1"
+            },
+            "units": 100000000
+          },
+          "rate.cache_read.above_context.272000": {
+            "currency": "USD",
+            "exponent": 9,
+            "state": "priced",
+            "unit_provenance": {
+              "kind": "assumed_by_policy",
+              "policy": "models-dev-usd-v1"
+            },
+            "units": 200000000
+          },
+          "rate.cache_read.mode.fast": {
+            "currency": "USD",
+            "exponent": 9,
+            "state": "priced",
+            "unit_provenance": {
+              "kind": "assumed_by_policy",
+              "policy": "models-dev-usd-v1"
+            },
+            "units": 200000000
+          },
+          "rate.cache_read.mode.flex": {
+            "currency": "USD",
+            "exponent": 9,
+            "state": "priced",
+            "unit_provenance": {
+              "kind": "assumed_by_policy",
+              "policy": "models-dev-usd-v1"
+            },
+            "units": 50000000
+          },
+          "rate.cache_read.mode.ultrafast": {
+            "currency": "USD",
+            "exponent": 9,
+            "state": "priced",
+            "unit_provenance": {
+              "kind": "assumed_by_policy",
+              "policy": "models-dev-usd-v1"
+            },
+            "units": 600000000
+          },
+          "rate.cache_write": {
+            "currency": "USD",
+            "exponent": 9,
+            "state": "priced",
+            "unit_provenance": {
+              "kind": "assumed_by_policy",
+              "policy": "models-dev-usd-v1"
+            },
+            "units": 2500000000
+          },
+          "rate.cache_write.above_context.272000": {
+            "currency": "USD",
+            "exponent": 9,
+            "state": "priced",
+            "unit_provenance": {
+              "kind": "assumed_by_policy",
+              "policy": "models-dev-usd-v1"
+            },
+            "units": 5000000000
+          },
+          "rate.cache_write.above_context.272000.ttl.12h": {
+            "currency": "USD",
+            "exponent": 9,
+            "state": "priced",
+            "unit_provenance": {
+              "kind": "assumed_by_policy",
+              "policy": "models-dev-usd-v1"
+            },
+            "units": 10000000000
+          },
+          "rate.cache_write.above_context.272000.ttl.30m": {
+            "currency": "USD",
+            "exponent": 9,
+            "state": "priced",
+            "unit_provenance": {
+              "kind": "assumed_by_policy",
+              "policy": "models-dev-usd-v1"
+            },
+            "units": 5000000000
+          },
+          "rate.cache_write.mode.fast": {
+            "currency": "USD",
+            "exponent": 9,
+            "state": "priced",
+            "unit_provenance": {
+              "kind": "assumed_by_policy",
+              "policy": "models-dev-usd-v1"
+            },
+            "units": 5000000000
+          },
+          "rate.cache_write.mode.flex": {
+            "currency": "USD",
+            "exponent": 9,
+            "state": "priced",
+            "unit_provenance": {
+              "kind": "assumed_by_policy",
+              "policy": "models-dev-usd-v1"
+            },
+            "units": 1250000000
+          },
+          "rate.cache_write.mode.ultrafast": {
+            "currency": "USD",
+            "exponent": 9,
+            "state": "priced",
+            "unit_provenance": {
+              "kind": "assumed_by_policy",
+              "policy": "models-dev-usd-v1"
+            },
+            "units": 15000000000
+          },
+          "rate.cache_write.ttl.12h": {
+            "currency": "USD",
+            "exponent": 9,
+            "state": "priced",
+            "unit_provenance": {
+              "kind": "assumed_by_policy",
+              "policy": "models-dev-usd-v1"
+            },
+            "units": 5000000000
+          },
+          "rate.cache_write.ttl.30m": {
+            "currency": "USD",
+            "exponent": 9,
+            "state": "priced",
+            "unit_provenance": {
+              "kind": "assumed_by_policy",
+              "policy": "models-dev-usd-v1"
+            },
+            "units": 2500000000
+          },
+          "rate.input": {
+            "currency": "USD",
+            "exponent": 9,
+            "state": "priced",
+            "unit_provenance": {
+              "kind": "assumed_by_policy",
+              "policy": "models-dev-usd-v1"
+            },
+            "units": 2000000000
+          },
+          "rate.input.above_context.272000": {
+            "currency": "USD",
+            "exponent": 9,
+            "state": "priced",
+            "unit_provenance": {
+              "kind": "assumed_by_policy",
+              "policy": "models-dev-usd-v1"
+            },
+            "units": 4000000000
+          },
+          "rate.input.mode.fast": {
+            "currency": "USD",
+            "exponent": 9,
+            "state": "priced",
+            "unit_provenance": {
+              "kind": "assumed_by_policy",
+              "policy": "models-dev-usd-v1"
+            },
+            "units": 4000000000
+          },
+          "rate.input.mode.flex": {
+            "currency": "USD",
+            "exponent": 9,
+            "state": "priced",
+            "unit_provenance": {
+              "kind": "assumed_by_policy",
+              "policy": "models-dev-usd-v1"
+            },
+            "units": 1000000000
+          },
+          "rate.input.mode.ultrafast": {
+            "currency": "USD",
+            "exponent": 9,
+            "state": "priced",
+            "unit_provenance": {
+              "kind": "assumed_by_policy",
+              "policy": "models-dev-usd-v1"
+            },
+            "units": 12000000000
+          },
+          "rate.output": {
+            "currency": "USD",
+            "exponent": 9,
+            "state": "priced",
+            "unit_provenance": {
+              "kind": "assumed_by_policy",
+              "policy": "models-dev-usd-v1"
+            },
+            "units": 10000000000
+          },
+          "rate.output.above_context.272000": {
+            "currency": "USD",
+            "exponent": 9,
+            "state": "priced",
+            "unit_provenance": {
+              "kind": "assumed_by_policy",
+              "policy": "models-dev-usd-v1"
+            },
+            "units": 15000000000
+          },
+          "rate.output.mode.fast": {
+            "currency": "USD",
+            "exponent": 9,
+            "state": "priced",
+            "unit_provenance": {
+              "kind": "assumed_by_policy",
+              "policy": "models-dev-usd-v1"
+            },
+            "units": 20000000000
+          },
+          "rate.output.mode.flex": {
+            "currency": "USD",
+            "exponent": 9,
+            "state": "priced",
+            "unit_provenance": {
+              "kind": "assumed_by_policy",
+              "policy": "models-dev-usd-v1"
+            },
+            "units": 5000000000
+          },
+          "rate.output.mode.ultrafast": {
+            "currency": "USD",
+            "exponent": 9,
+            "state": "priced",
+            "unit_provenance": {
+              "kind": "assumed_by_policy",
+              "policy": "models-dev-usd-v1"
+            },
+            "units": 60000000000
+          },
+          "rate.reasoning": {
+            "key": "rate.output",
+            "state": "billed_as"
+          },
+          "wire.api": {
+            "from": "curated",
+            "value": "https://api.openai.com/v1"
+          },
+          "wire.family": "openai.responses",
+          "wire.npm": {
+            "from": "model",
+            "value": "@ai-sdk/openai"
+          }
+        }
+      },
+      "quality_scores": {
+        "graded_at_ms": 1794404263242,
+        "graded_by": "operator"
+      },
+      "resolved_at_ms": -1,
+      "source": "models.dev",
+      "wire_corrections": [
+        {
+          "established_at_ms": 1792713600000,
+          "established_by": "fusiform",
+          "field": "wire.api",
+          "model": "gpt-6.1-sol",
+          "provider": "openai",
+          "review_by_ms": 1797897600000,
+          "source_ref": {
+            "commit": "accessed 2026-10-23",
+            "file": "https://platform.openai.com/docs/api-reference/responses/create?lang=csharp#example",
+            "repo": "https://platform.openai.com"
+          },
+          "withheld": false
+        }
+      ]
+    }
+  },
+  "catalog.get — sourced server-side fallback addition": {
+    "request": {
+      "arguments": {
+        "fact_prefixes": [
+          "capability."
+        ],
+        "model_id": "claude-opus-5-5",
+        "provider_id": "anthropic"
+      },
+      "name": "catalog.get"
+    },
+    "response": {
+      "catalog_version": 0,
+      "fact_overrides": [
+        {
+          "established_at_ms": 1795392000000,
+          "established_by": "fusiform",
+          "fact_key": "capability.allowed_fallback_models",
+          "model": "anthropic/claude-opus-5-5",
+          "model_id": "claude-opus-5-5",
+          "notes": "Vendor order is preserved. Only this exact anthropic row is covered: the list names no reseller, alias or undated id, and it describes the Claude API, so it is not projected onto alias routes. Read the list again at each review.",
+          "provider_id": "anthropic",
+          "quote": "Docs: \"Each entry must be one of the requested model's permitted targets. With the beta header set, that list is published as `allowed_fallback_models` on the model's entry in the Models API.\" Models API: an invented reply to GET /v1/models?limit=100 with anthropic-beta server-side-fallback-2026-07-01 lists, for this model, allowed_fallback_models = [\"claude-opus-4-8\", \"claude-opus-5\"].",
+          "reason": "models.dev publishes no fallback-target field. Anthropic publishes each model's permitted fallback targets in its Models API; an empty list is the vendor stating that no target is permitted, which is different from not knowing.",
+          "replaces": null,
+          "review_by_ms": 1800576000000,
+          "source_ref": "https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback (accessed 2026-11-23)",
+          "value": [
+            "claude-opus-4-8",
+            "claude-opus-5"
+          ]
+        },
+        {
+          "established_at_ms": 1795392000000,
+          "established_by": "fusiform",
+          "fact_key": "capability.effort_change_cache",
+          "model": "anthropic/claude-opus-5-5",
+          "model_id": "claude-opus-5-5",
+          "notes": "true obliges the runner to send the change as a per-message output_config with the mid-conversation-output-config-2026-07-01 beta and keep the top-level effort at the conversation's baseline. Only this first-party row is covered.",
+          "provider_id": "anthropic",
+          "quote": "\"Prefer per-message effort over changing the top-level value between requests. A per-message change leaves everything before it unchanged, so the cached prefix still matches. A top-level change can invalidate all or part of the cache.\" The Availability table lists per-message effort on the Claude API for Claude Opus 5.5.",
+          "reason": "models.dev publishes no such field. Anthropic documents per-message effort for this model, which changes effort without invalidating the cached prefix.",
+          "replaces": null,
+          "review_by_ms": 1800576000000,
+          "source_ref": "https://platform.claude.com/docs/en/build-with-claude/effort-per-message (accessed 2026-11-23)",
+          "value": true
+        },
+        {
+          "established_at_ms": 1793404800000,
+          "established_by": "fusiform",
+          "fact_key": "capability.mid_conversation_system",
+          "model": "anthropic/claude-opus-5-5",
+          "model_id": "claude-opus-5-5",
+          "notes": "Covers only persistent role: \"system\" messages inside messages, not the beta turn-scoped clear_at variant. Applies only to this anthropic row when it exists, never to resellers, Bedrock, Vertex or Code Assist aliases.",
+          "provider_id": "anthropic",
+          "quote": "\"This feature is available on Claude Fable 5.1, Claude Mythos 5.1, Claude Fable 5, Claude Mythos 5, Claude Opus 5.5, Claude Opus 4.8, Claude Opus 5, Claude Sonnet 5.5, and Claude Haiku 5.5.\" \"No beta header is required for mid-conversation system messages.\"",
+          "reason": "models.dev publishes no mid-conversation system message field. Anthropic explicitly lists Claude Opus 5.5 as supporting persistent system messages inside messages without a beta header.",
+          "replaces": null,
+          "review_by_ms": 1798588800000,
+          "source_ref": "https://platform.claude.com/docs/en/build-with-claude/mid-conversation-system-messages (accessed 2026-10-31)",
+          "value": true
+        },
+        {
+          "established_at_ms": 1796083200000,
+          "established_by": "fusiform",
+          "fact_key": "capability.preserved_reasoning",
+          "model": "anthropic/claude-opus-5-5",
+          "model_id": "claude-opus-5-5",
+          "notes": "With prefix_mismatch_behavior unset, the prefix-checks page lists a possible 400 error for this model: when no error is returned, the failing blocks reach the model as reasoning about content that has since changed, so a reader treats them as lost either way. Keeping earlier-turn reasoning in context without this check is a different property and is not served here. Only this first-party row is covered.",
+          "provider_id": "anthropic",
+          "quote": "\"On models with preserved thinking, each request that sends thinking blocks back gets a prefix check. If your code changes `system`, `tools`, or an earlier message, every thinking block that already follows the change fails the prefix check. Then the request can get a 400 error.\" \"The models with preserved thinking are Claude Fable 5.2, Claude Mythos 5.2, Claude Fable 5.1, Claude Mythos 5.1, Claude Opus 5.5, Claude Sonnet 5.5, and Claude Haiku 5.5.\"",
+          "reason": "models.dev publishes no such field. Anthropic names Claude Opus 5.5 among its models with preserved thinking, whose thinking blocks are bound to the conversation before them by a prefix check.",
+          "replaces": null,
+          "review_by_ms": 1801267200000,
+          "source_ref": "https://platform.claude.com/docs/en/build-with-claude/thinking (accessed 2026-12-01)",
+          "value": true
+        },
+        {
+          "established_at_ms": 1794960000000,
+          "established_by": "fusiform",
+          "fact_key": "capability.reasoning_default",
+          "model": "anthropic/claude-opus-5-5",
+          "model_id": "claude-opus-5-5",
+          "notes": "Served only on this first-party row: resellers and alias routes reaching the model another way may apply a different default.",
+          "provider_id": "anthropic",
+          "quote": "\"Claude Opus 5.5 supports all five effort levels, and `medium` is the default.\" \"With no value, the model's default level applies.\"",
+          "reason": "models.dev publishes no default reasoning effort. Anthropic documents the effort level the Claude API applies to this model when a request omits output_config.effort, so a runner can send it explicitly.",
+          "replaces": null,
+          "review_by_ms": 1800144000000,
+          "source_ref": "https://docs.anthropic.com/en/docs/build-with-claude/effort (accessed 2026-11-18)",
+          "value": {
+            "type": "effort",
+            "value": "medium"
+          }
+        },
+        {
+          "established_at_ms": 1792972800000,
+          "established_by": "fusiform",
+          "fact_key": "capability.server_side_fallback",
+          "model": "anthropic/claude-opus-5-5",
+          "model_id": "claude-opus-5-5",
+          "notes": "https://github.com/cortexkit/anthropic-auth/blob/a9b4c35b1ed5aef217d29e6dc699d60589b0c9e2/packages/core/src/model-capabilities.ts marks id 'claude-opus-5-5' serverSideFallback: true. The page names no dated snapshot ids. Server-side fallback is in beta on the Claude API and on Claude Models on Google Cloud (Anthropic managed), so the fact is not projected onto alias routes that reach the model another way. Invented example: a request to claude-opus-5-5 with fallbacks set to default and the server-side-fallback-2026-07-01 beta is declined partway through its reply, and claude-opus-4-8 finishes the reply. The caller sees one HTTP 200 response and reads from it which model wrote the end.",
+          "provider_id": "anthropic",
+          "quote": "\"Claude Fable 5.1, Claude Fable 5, Claude Opus 5.5, Claude Opus 5, Claude Sonnet 5.5, and Claude Haiku 5.5 include safety classifiers that can decline a request.\" \"Set the `fallbacks` parameter to the string `\"default\"` and send the `server-side-fallback-2026-07-01` beta header. The API then applies the requested model's server-defined default routing, which selects a recommended fallback model based on the refusal category the classifier reports, so refused requests are served without you maintaining a model list as recommendations change.\" \"Claude Haiku 5.5 has no server-side fallback: with `fallbacks: \"default\"`, a declined request stays declined, and a list of fallback models returns a 400 error.\"",
+          "reason": "models.dev publishes no server-side fallback field. Anthropic's page names six models with safety classifiers, Claude Opus 5.5 among them, states the fallback generally for the Claude API, and excludes only Haiku 5.5. anthropic-auth's model table (a9b4c35) also marks this model true. This is a reading of the page's structure, not a sentence naming Claude Opus 5.5.",
+          "replaces": null,
+          "review_by_ms": 1798156800000,
+          "source_ref": "https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback (accessed 2026-10-26); https://github.com/cortexkit/anthropic-auth/blob/a9b4c35b1ed5aef217d29e6dc699d60589b0c9e2/packages/core/src/model-capabilities.ts",
+          "value": true
+        }
+      ],
+      "models": {
+        "anthropic/claude-opus-5-5": {
+          "capability.allowed_fallback_models": [
+            "claude-opus-4-8",
+            "claude-opus-5"
+          ],
+          "capability.attachment": true,
+          "capability.cache_lifetimes": [
+            "5m",
+            "1h"
+          ],
+          "capability.effort_change_cache": true,
+          "capability.input_modalities": [
+            "image",
+            "pdf",
+            "text"
+          ],
+          "capability.mid_conversation_system": true,
+          "capability.output_modalities": [
+            "text"
+          ],
+          "capability.preserved_reasoning": true,
+          "capability.reasoning": true,
+          "capability.reasoning_default": {
+            "type": "effort",
+            "value": "medium"
+          },
+          "capability.reasoning_options": [
+            {
+              "type": "effort",
+              "values": [
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max"
+              ]
+            }
+          ],
+          "capability.server_side_fallback": true,
+          "capability.structured_output": true,
+          "capability.temperature": false,
+          "capability.tool_call": true
+        }
+      },
+      "resolved_at_ms": -1,
+      "source": "models.dev"
+    }
+  },
+  "catalog.status": {
+    "request": {
+      "arguments": {
+        "polls": 3
+      },
+      "name": "catalog.status"
+    },
+    "response": {
+      "bus_last_error": null,
+      "bus_publish_failures": 0,
+      "bus_published_version": null,
+      "catalog_version": 0,
+      "era_count": 482,
+      "failures": {
+        "ever": 1,
+        "last_at_ms": 2000,
+        "last_class": "http_status",
+        "polls_back": 1
+      },
+      "history_begins_at_ms": 1000,
+      "model_count": 20,
+      "models_priced": 14,
+      "rates_version": 0,
+      "recent_polls": [
+        {
+          "detail": "upstream returned 503",
+          "duration_ms": 87,
+          "failure_class": "http_status",
+          "observation_id": 3,
+          "observed_at_ms": 2000,
+          "outcome": "failed"
+        },
+        {
+          "changes": {
+            "eras": 2,
+            "facts_changed": 1,
+            "models_arrived": 0,
+            "models_withdrawn": 1
+          },
+          "duration_ms": 210,
+          "observation_id": 2,
+          "observed_at_ms": 1500,
+          "outcome": "changed"
+        },
+        {
+          "duration_ms": 12,
+          "observation_id": 1,
+          "observed_at_ms": 1000,
+          "outcome": "seeded"
+        }
+      ],
+      "served_facts": [
+        "model.mode_of",
+        "route.mode_wire_ids",
+        "route.mode_labels",
+        "quality.decommissioned",
+        "quality.elo",
+        "quality.eq",
+        "quality.graded_effort",
+        "quality.elo.effort.<effort>",
+        "quality.eq.effort.<effort>",
+        "workload.reason.effort_default",
+        "workload.reason.effort_minimum",
+        "workload.code.effort_default",
+        "workload.code.effort_minimum",
+        "workload.synthesize.effort_default",
+        "workload.synthesize.effort_minimum",
+        "workload.lookup.effort_default",
+        "workload.lookup.effort_minimum",
+        "workload.quick.effort_default",
+        "workload.quick.effort_minimum",
+        "workload.<name>.excluded",
+        "quality.grade.transcription",
+        "quality.grade.speech",
+        "quality.grade.image",
+        "quality.grade.video",
+        "quality.grade.search",
+        "quality.grade.decision",
+        "model.name",
+        "model.lineage",
+        "provider.name",
+        "route.reasoning_wire_ids",
+        "route.reasoning_default",
+        "successor",
+        "wire.family",
+        "wire.npm",
+        "wire.api",
+        "wire.shape",
+        "existence",
+        "limit.audio_tokens_per_second",
+        "limit.images_per_request",
+        "limit.image_bytes",
+        "limit.image_long_edge_px",
+        "limit.image_long_edge_px.above_images.<n>",
+        "limit.document_pages",
+        "limit.document_bytes",
+        "limit.output_audio_tokens_per_second",
+        "limit.output_duration_ms",
+        "limit.output_video_tokens_per_second.resolution.360p",
+        "limit.output_video_tokens_per_second.resolution.720p",
+        "limit.output_video_tokens_per_second.resolution.1080p",
+        "limit.output_video_tokens_per_second.resolution.4k",
+        "limit.context",
+        "limit.temperature_min",
+        "limit.temperature_max",
+        "limit.output",
+        "capability.reasoning",
+        "capability.reasoning_options",
+        "capability.cache_lifetimes",
+        "capability.structured_output",
+        "capability.temperature",
+        "capability.tool_call",
+        "capability.server_side_fallback",
+        "capability.allowed_fallback_models",
+        "capability.effort_change_cache",
+        "capability.preserved_reasoning",
+        "route.refusal_fallback.bio",
+        "route.refusal_fallback.cyber",
+        "capability.mid_conversation_system",
+        "capability.reasoning_default",
+        "capability.attachment",
+        "capability.input_modalities",
+        "capability.output_modalities",
+        "capability.aspect_ratios",
+        "capability.output_audio",
+        "model.family",
+        "model.open_weights",
+        "model.canonical_id",
+        "model.status",
+        "model.type",
+        "model.kind",
+        "rate.input",
+        "rate.output",
+        "rate.cache_read",
+        "rate.cache_write",
+        "rate.reasoning",
+        "rate.input_audio",
+        "rate.cached_input_audio",
+        "rate.output_audio",
+        "rate.input_image",
+        "rate.output_image",
+        "rate.output_video"
+      ],
+      "source": "models.dev"
+    }
+  },
+  "catalog.status — previous models.dev database archived": {
+    "request": {
+      "arguments": {
+        "polls": 0
+      },
+      "name": "catalog.status"
+    },
+    "response": {
+      "bus_last_error": null,
+      "bus_publish_failures": 0,
+      "bus_published_version": null,
+      "catalog_version": 2000,
+      "era_count": 0,
+      "legacy_store_moved_to": "store.models-dev-20231114T221320Z.db",
+      "model_count": 0,
+      "models_priced": 0,
+      "rates_version": 2000,
+      "recent_polls": [],
+      "served_facts": [
+        "model.mode_of",
+        "route.mode_wire_ids",
+        "route.mode_labels",
+        "quality.decommissioned",
+        "quality.elo",
+        "quality.eq",
+        "quality.graded_effort",
+        "quality.elo.effort.<effort>",
+        "quality.eq.effort.<effort>",
+        "workload.reason.effort_default",
+        "workload.reason.effort_minimum",
+        "workload.code.effort_default",
+        "workload.code.effort_minimum",
+        "workload.synthesize.effort_default",
+        "workload.synthesize.effort_minimum",
+        "workload.lookup.effort_default",
+        "workload.lookup.effort_minimum",
+        "workload.quick.effort_default",
+        "workload.quick.effort_minimum",
+        "workload.<name>.excluded",
+        "quality.grade.transcription",
+        "quality.grade.speech",
+        "quality.grade.image",
+        "quality.grade.video",
+        "quality.grade.search",
+        "quality.grade.decision",
+        "model.name",
+        "model.lineage",
+        "provider.name",
+        "route.reasoning_wire_ids",
+        "route.reasoning_default",
+        "successor",
+        "wire.family",
+        "wire.npm",
+        "wire.api",
+        "wire.shape",
+        "existence",
+        "limit.audio_tokens_per_second",
+        "limit.images_per_request",
+        "limit.image_bytes",
+        "limit.image_long_edge_px",
+        "limit.image_long_edge_px.above_images.<n>",
+        "limit.document_pages",
+        "limit.document_bytes",
+        "limit.output_audio_tokens_per_second",
+        "limit.output_duration_ms",
+        "limit.output_video_tokens_per_second.resolution.360p",
+        "limit.output_video_tokens_per_second.resolution.720p",
+        "limit.output_video_tokens_per_second.resolution.1080p",
+        "limit.output_video_tokens_per_second.resolution.4k",
+        "limit.context",
+        "limit.temperature_min",
+        "limit.temperature_max",
+        "limit.output",
+        "capability.reasoning",
+        "capability.reasoning_options",
+        "capability.cache_lifetimes",
+        "capability.structured_output",
+        "capability.temperature",
+        "capability.tool_call",
+        "capability.server_side_fallback",
+        "capability.allowed_fallback_models",
+        "capability.effort_change_cache",
+        "capability.preserved_reasoning",
+        "route.refusal_fallback.bio",
+        "route.refusal_fallback.cyber",
+        "capability.mid_conversation_system",
+        "capability.reasoning_default",
+        "capability.attachment",
+        "capability.input_modalities",
+        "capability.output_modalities",
+        "capability.aspect_ratios",
+        "capability.output_audio",
+        "model.family",
+        "model.open_weights",
+        "model.canonical_id",
+        "model.status",
+        "model.type",
+        "model.kind",
+        "rate.input",
+        "rate.output",
+        "rate.cache_read",
+        "rate.cache_write",
+        "rate.reasoning",
+        "rate.input_audio",
+        "rate.cached_input_audio",
+        "rate.output_audio",
+        "rate.input_image",
+        "rate.output_image",
+        "rate.output_video"
+      ],
+      "source": "models.dev",
+      "store": {
+        "applied_at_ms": 2000,
+        "curation_hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "release": 1,
+        "state_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "url": "https://models.example/"
+      }
+    }
+  },
+  "catalog.status — signed store release": {
+    "request": {
+      "arguments": {
+        "polls": 0
+      },
+      "name": "catalog.status"
+    },
+    "response": {
+      "bus_last_error": null,
+      "bus_publish_failures": 0,
+      "bus_published_version": null,
+      "catalog_version": 2000,
+      "era_count": 0,
+      "model_count": 0,
+      "models_priced": 0,
+      "rates_version": 2000,
+      "recent_polls": [],
+      "served_facts": [
+        "model.mode_of",
+        "route.mode_wire_ids",
+        "route.mode_labels",
+        "quality.decommissioned",
+        "quality.elo",
+        "quality.eq",
+        "quality.graded_effort",
+        "quality.elo.effort.<effort>",
+        "quality.eq.effort.<effort>",
+        "workload.reason.effort_default",
+        "workload.reason.effort_minimum",
+        "workload.code.effort_default",
+        "workload.code.effort_minimum",
+        "workload.synthesize.effort_default",
+        "workload.synthesize.effort_minimum",
+        "workload.lookup.effort_default",
+        "workload.lookup.effort_minimum",
+        "workload.quick.effort_default",
+        "workload.quick.effort_minimum",
+        "workload.<name>.excluded",
+        "quality.grade.transcription",
+        "quality.grade.speech",
+        "quality.grade.image",
+        "quality.grade.video",
+        "quality.grade.search",
+        "quality.grade.decision",
+        "model.name",
+        "model.lineage",
+        "provider.name",
+        "route.reasoning_wire_ids",
+        "route.reasoning_default",
+        "successor",
+        "wire.family",
+        "wire.npm",
+        "wire.api",
+        "wire.shape",
+        "existence",
+        "limit.audio_tokens_per_second",
+        "limit.images_per_request",
+        "limit.image_bytes",
+        "limit.image_long_edge_px",
+        "limit.image_long_edge_px.above_images.<n>",
+        "limit.document_pages",
+        "limit.document_bytes",
+        "limit.output_audio_tokens_per_second",
+        "limit.output_duration_ms",
+        "limit.output_video_tokens_per_second.resolution.360p",
+        "limit.output_video_tokens_per_second.resolution.720p",
+        "limit.output_video_tokens_per_second.resolution.1080p",
+        "limit.output_video_tokens_per_second.resolution.4k",
+        "limit.context",
+        "limit.temperature_min",
+        "limit.temperature_max",
+        "limit.output",
+        "capability.reasoning",
+        "capability.reasoning_options",
+        "capability.cache_lifetimes",
+        "capability.structured_output",
+        "capability.temperature",
+        "capability.tool_call",
+        "capability.server_side_fallback",
+        "capability.allowed_fallback_models",
+        "capability.effort_change_cache",
+        "capability.preserved_reasoning",
+        "route.refusal_fallback.bio",
+        "route.refusal_fallback.cyber",
+        "capability.mid_conversation_system",
+        "capability.reasoning_default",
+        "capability.attachment",
+        "capability.input_modalities",
+        "capability.output_modalities",
+        "capability.aspect_ratios",
+        "capability.output_audio",
+        "model.family",
+        "model.open_weights",
+        "model.canonical_id",
+        "model.status",
+        "model.type",
+        "model.kind",
+        "rate.input",
+        "rate.output",
+        "rate.cache_read",
+        "rate.cache_write",
+        "rate.reasoning",
+        "rate.input_audio",
+        "rate.cached_input_audio",
+        "rate.output_audio",
+        "rate.input_image",
+        "rate.output_image",
+        "rate.output_video"
+      ],
+      "source": "models.dev",
+      "store": {
+        "applied_at_ms": 2000,
+        "curation_hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "last_error": "published head unavailable",
+        "release": 1,
+        "state_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "url": "https://models.example/"
+      }
+    }
+  }
+}

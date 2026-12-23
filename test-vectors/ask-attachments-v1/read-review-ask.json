@@ -1,0 +1,40 @@
+{
+  "reply": {
+    "result": {
+      "answerKind": "single",
+      "answerPhotos": true,
+      "askedAt": 1000,
+      "askerAgentID": "<asking-agent>",
+      "askerSessionID": "<asking-session>",
+      "blocking": false,
+      "defaultDecision": "revise",
+      "deliver": "phone",
+      "materialDamage": false,
+      "options": [
+        {
+          "label": "approve"
+        },
+        {
+          "label": "revise"
+        }
+      ],
+      "purpose": "general",
+      "question": "Is the reviewed file ready to approve?",
+      "recipientKind": "user",
+      "renudgeAttempts": 0,
+      "requestID": "<review-ask>",
+      "review": "rv_photo_vector",
+      "silencePolicy": {
+        "effectiveAutonomy": 0.0,
+        "mode": "block"
+      },
+      "urgency": "normal"
+    }
+  },
+  "request": {
+    "method": "ask.get",
+    "params": {
+      "requestID": "<review-ask>"
+    }
+  }
+}

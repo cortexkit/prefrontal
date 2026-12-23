@@ -1,0 +1,467 @@
+use std::sync::Arc;
+
+use prefrontal_base::agent_hire::{
+    catalog, folder, parse_placement,
+    persona::{self, Resolved, Selection},
+    HireCheckFailure, HIERARCHY_UNAVAILABLE,
+};
+use prefrontal_base::head_directory::HeadDirectory;
+use prefrontal_base::runner_head::ModelRef;
+use prefrontal_core::ask::types::{AskOption, RecordAskInput};
+use prefrontal_core_store::agent_configuration::ConfigurationChange;
+use prefrontal_core_store::hire_request::{
+    HireDecisionAction, HirePlacement, INVALID_START_FOLDER, START_FOLDER_MESSAGE,
+};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use subc_protocol::ErrorBody;
+
+use crate::{codemode_head_runtime::ProgramReply, CoreState, RouteContext};
+
+#[derive(Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+enum Input {
+    List,
+    Propose {
+        name: String,
+        tag: String,
+        placement: Value,
+        #[serde(default, deserialize_with = "persona::selection_or_default")]
+        persona: Selection,
+        configuration: Option<Vec<ConfigurationChange>>,
+        purpose: String,
+        harness: Option<String>,
+        model: Option<ModelRef>,
+        reason: String,
+        start_folder: Option<String>,
+    },
+    Retire {
+        agent_id: String,
+        reason: String,
+    },
+}
+
+fn refusal(code: &str) -> ErrorBody {
+    let message = match code {
+        "placement_not_allowed" => "That hire isn't allowed. Propose a project hire into a project you lead, or into a project of the workspace you head, with placement {\"project_id\": \"<project id>\", \"hire\": true}. Only a workspace head may propose another workspace head. Hired Fonsos and probe heads can't use hire.".to_owned(),
+        "invalid_supervisor" => "A workspace head you propose must report to you, in the workspace you head: placement {\"role\": \"workspace_head\", \"workspace_id\": \"<your workspace id>\", \"reports_to\": \"<your agent id>\"}.".to_owned(),
+        HIERARCHY_UNAVAILABLE => "Entorhinal on this computer can't record that one head reports to another yet, so a workspace head can't be hired under you. Propose it after Entorhinal is updated.".to_owned(),
+        "not_supervisor" => "You can propose retiring only a Fonso you supervise. hire(action=\"list\") shows them.".to_owned(),
+        "invalid_params" => "These arguments don't fit hire. propose needs name, tag, placement, purpose and reason; persona may be left out for the default, and harness and model may be left out only while you run on a harness yourself. retire needs agent_id and reason.".to_owned(),
+        "store_error" => "Prefrontal couldn't read or write the hire records. Try again in a minute.".to_owned(),
+        "hire_persona_attachment_mismatch" => "The persona file attached to the card doesn't match the checked persona, so no hire was proposed. Propose it again.".into(),
+        INVALID_START_FOLDER => START_FOLDER_MESSAGE.into(),
+        other => format!("hire couldn't run from this chat ({other})."),
+    };
+    ErrorBody::new(code, message)
+}
+
+fn storage(error: impl std::fmt::Display) -> ErrorBody {
+    tracing::warn!(%error, "could not read or write hire decision state");
+    refusal("store_error")
+}
+
+pub(crate) async fn execute(
+    state: &Arc<CoreState>,
+    route: &RouteContext,
+    args: &Value,
+    now: i64,
+) -> Result<ProgramReply, ErrorBody> {
+    let head = state
+        .store
+        .resolve_head(&route.session)
+        .map_err(|error| refusal(error.code()))?;
+    if !state
+        .store
+        .hire_tool_allowed(&head.agent_id)
+        .map_err(storage)?
+        || state
+            .store
+            .runner_head_is_probe(&head.agent_id)
+            .map_err(storage)?
+    {
+        return Err(refusal("placement_not_allowed"));
+    }
+    let input =
+        serde_json::from_value::<Input>(args.clone()).map_err(|_| refusal("invalid_params"))?;
+    let (action, reason, context, attachment) = match input {
+        Input::List => {
+            let hires = state
+                .store
+                .hire_decision_list(&head.agent_id)
+                .map_err(storage)?;
+            let text = list_text(&hires);
+            return Ok(ProgramReply::rendered(text, json!({"hires": hires})));
+        }
+        Input::Propose {
+            name,
+            tag,
+            placement,
+            persona,
+            configuration,
+            purpose,
+            harness,
+            model,
+            reason,
+            start_folder,
+        } => {
+            let Some((target, reports_to)) = parse_placement(&placement) else {
+                return Err(refusal("placement_not_allowed"));
+            };
+            match &target {
+                HirePlacement::WorkspaceHead(workspace)
+                    if reports_to == Some(head.agent_id.as_str()) =>
+                {
+                    if !state
+                        .store
+                        .is_live_workspace_head_in(&head.agent_id, workspace)
+                        .map_err(storage)?
+                    {
+                        return Err(refusal("invalid_supervisor"));
+                    }
+                    if !state
+                        .manager
+                        .assertion_identity_relay()
+                        .supervisor_advertised()
+                        .await
+                    {
+                        return Err(refusal(HIERARCHY_UNAVAILABLE));
+                    }
+                }
+                HirePlacement::Hiree(project)
+                    if state
+                        .store
+                        .hire_proposal_placement_allowed(&head.agent_id, project)
+                        .map_err(storage)? => {}
+                _ => return Err(refusal("placement_not_allowed")),
+            };
+            let start_folder = folder::for_proposal(
+                &state.store,
+                &head.agent_id,
+                &target,
+                start_folder.as_deref(),
+            )
+            .map_err(|error| {
+                refusal(match error {
+                    HireCheckFailure::Refused(code) => code,
+                    HireCheckFailure::Unavailable => "store_error",
+                })
+            })?;
+            let binding = if harness.is_none() || model.is_none() {
+                Some(
+                    state
+                        .store
+                        .runner_head_binding(&head.agent_id)
+                        .map_err(storage)?
+                        .ok_or_else(|| refusal("invalid_params"))?,
+                )
+            } else {
+                None
+            };
+            let harness = harness.or_else(|| binding.as_ref().map(|b| b.harness.clone()));
+            let model = model
+                .map(|model| json!(model))
+                .or_else(|| binding.map(|b| b.model));
+            let installed = state.manager.installed_packages();
+            let selected = persona::resolve(&state.store, &persona, None, &installed)?;
+            if let Resolved::Local { package, .. } = &selected {
+                prefrontal_base::persona::private::verify_dependencies(package, &installed)?;
+            }
+            let mut params = json!({"name":name,"tag":tag,"placement":placement,"persona":persona,
+                "purpose":purpose,"harness":harness,"model":model});
+            if let Some(folder) = start_folder {
+                params["start_folder"] = folder.into();
+            }
+            let mut catalog_sections = String::new();
+            let mut configuration = configuration;
+            let workspace_pin = match (&target, &selected) {
+                (_, Resolved::Catalog(package)) if matches!(persona, Selection::Reference(_)) => {
+                    installed.persona_pin(&package.package).cloned()
+                }
+                (HirePlacement::WorkspaceHead(_), Resolved::Catalog(package)) => {
+                    let installed =
+                        catalog::fresh_install(state.manager.persona.catalog_consumer()).await?;
+                    match catalog::workspace_persona(&installed, package) {
+                        Ok(pin) => Some(pin.clone()),
+                        Err(error) if error.code == catalog::WORKSPACE_PERSONA_NOT_INSTALLED => {
+                            None
+                        }
+                        Err(error) => return Err(error),
+                    }
+                }
+                _ => None,
+            };
+            let (persona_label, attachment) = match (selected, workspace_pin) {
+                (Resolved::Catalog(_), Some(pin)) => {
+                    match persona {
+                        Selection::Package(_) => params["persona"]["version"] = json!(pin.version),
+                        Selection::Reference(_) => {
+                            params["persona"] = json!(pin.name);
+                            params["installed_persona_version"] = json!(pin.version);
+                        }
+                        Selection::Compose(_) => unreachable!("composed persona is local"),
+                    }
+                    (
+                        format!("{} {} from the catalog", pin.name, pin.version),
+                        None,
+                    )
+                }
+                (Resolved::Catalog(package), None) => {
+                    let relay = state.manager.assertion_identity_relay();
+                    let key = format!(
+                        "hire-proposal:{}",
+                        prefrontal_base::llm_runner_consumer::service_items::mint_uuid_like()
+                    );
+                    let prepared =
+                        catalog::prepare(relay.as_ref(), &package, &target, &key, &head.agent_id)
+                            .await?;
+                    params["persona"]["version"] = json!(prepared.version());
+                    let label = match prepared {
+                        catalog::Prepared::Review(review) => {
+                            if configuration
+                                .as_ref()
+                                .is_some_and(|changes| !changes.is_empty())
+                            {
+                                return Err(ErrorBody::new(
+                                    "hire_catalog_configuration_not_supported",
+                                    "This persona's catalog install needs approval, so the hire can't change its configuration. Propose it as it is; its configuration can change after it starts.",
+                                ));
+                            }
+                            configuration = None;
+                            params["catalog_review"] = review.frozen();
+                            catalog_sections = review.sections;
+                            format!("{} from the catalog", review.subject_label)
+                        }
+                        catalog::Prepared::Already(already) => {
+                            params["catalog_already"] = already.frozen();
+                            format!(
+                                "{} {} from the catalog",
+                                already.persona.name, already.persona.version
+                            )
+                        }
+                    };
+                    (label, None)
+                }
+                (
+                    Resolved::Local {
+                        version, package, ..
+                    },
+                    _,
+                ) => {
+                    // Keep the requested selector so approval resolves a name-only choice again.
+                    params["persona_digest"] = json!(version.digest);
+                    if matches!(persona, Selection::Compose(_)) {
+                        params["persona"]["compose"]["extends"] = package.body["extends"].clone();
+                        let title = format!("{}.md", package.name.trim_start_matches("local:"));
+                        let artifact = super::store_file_artifact(state, route, package.prompt.as_bytes(), &title, "text/markdown", None)
+                            .await.map_err(|error| {
+                                tracing::warn!(code = %error.code, "could not save the persona attachment");
+                                let mut refusal = refusal("hire_persona_attachment_mismatch");
+                                refusal.detail = Some(json!({"artifact_code": error.code}));
+                                refusal
+                            })?;
+                        let id = artifact["artifact_id"]
+                            .as_str()
+                            .ok_or_else(|| refusal("hire_persona_attachment_mismatch"))?;
+                        let digest =
+                            prefrontal_core_store::local_persona::digest(package.prompt.as_bytes());
+                        let proposer = state
+                            .store
+                            .get_agent_row(&head.agent_id)
+                            .map_err(storage)?
+                            .map_or_else(|| head.agent_id.clone(), |agent| agent.name);
+                        (format!("new persona {}, written by {proposer}. Its text is the attached Markdown file", package.title), Some((id.to_owned(), digest)))
+                    } else {
+                        (
+                            format!("local persona {} ({})", package.title, version.digest),
+                            None,
+                        )
+                    }
+                }
+            };
+            let mut context = hire_context(&params, &persona_label, &catalog_sections);
+            append_hire_computer(&mut context, &state.store, &head.agent_id);
+            append_start_folder(&mut context, &params);
+            if let Some(configuration) = configuration {
+                params["configuration"] = json!(configuration);
+                context.push_str(&format!(
+                    "\nChanges from the persona's defaults: {}",
+                    params["configuration"]
+                ));
+            }
+            (
+                HireDecisionAction::Hire { params },
+                reason,
+                context,
+                attachment,
+            )
+        }
+        Input::Retire { agent_id, reason } => {
+            let context = format!("Agent id: {agent_id}.");
+            (
+                HireDecisionAction::Retire { agent_id },
+                reason,
+                context,
+                None,
+            )
+        }
+    };
+    let question = match &action {
+        HireDecisionAction::Hire { params } if params["placement"]["role"] == "workspace_head" => {
+            format!(
+                "Hire a new workspace head named {}?",
+                params["name"].as_str().unwrap_or_default()
+            )
+        }
+        HireDecisionAction::Hire { params } => format!(
+            "Hire a new Fonso named {}?",
+            params["name"].as_str().unwrap_or_default()
+        ),
+        HireDecisionAction::Retire { agent_id } => {
+            let name = state
+                .store
+                .with_agent_registry_read(|read| read.resolve_agent(agent_id))
+                .ok()
+                .and_then(Result::ok)
+                .and_then(|agent| match agent {
+                    prefrontal_core_store::agent_registry::ResolveAgent::Live(row) => {
+                        Some(row.name)
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| agent_id.clone());
+            format!("Retire the hired Fonso {name}?")
+        }
+    };
+    let options = ["Approve", "Decline"]
+        .into_iter()
+        .map(|label| AskOption {
+            label: label.into(),
+            description: None,
+            tradeoff: None,
+            recommended: None,
+        })
+        .collect::<Vec<_>>();
+    let ask: RecordAskInput = serde_json::from_value(json!({
+        "recipientKind":"user", "askerSessionID":route.session, "question":question,
+        "context":context, "whyItMatters":reason, "options":options, "askedAt":now,
+    }))
+    .map_err(storage)?;
+    let request = state
+        .store
+        .record_hire_decision_with_artifact(
+            &head.agent_id,
+            &ask,
+            &action,
+            attachment
+                .as_ref()
+                .map(|(id, digest)| (id.as_str(), digest.as_str())),
+        )
+        .map_err(storage)?
+        .map_err(refusal)?;
+    let result = json!({"ok":true,"requestID":request.request_id,"request":request});
+    crate::maybe_push_ask_transition(state, "ask.record", &json!({}), &result);
+    let text = format!(
+        "Filed the approval card \"{question}\" ({}). Nothing happens before the person answers; their answer reaches you as a notice.",
+        request.request_id
+    );
+    Ok(ProgramReply::rendered(text, result))
+}
+
+/// One line per Alfonso the head proposed or supervises, so the model reads
+/// sentences rather than a JSON dump.
+fn list_text(hires: &[Value]) -> String {
+    if hires.is_empty() {
+        return "You have proposed no hires and supervise no hired Fonsos.".to_owned();
+    }
+    hires
+        .iter()
+        .map(|hire| {
+            let field = |name: &str| hire[name].as_str().filter(|value| !value.is_empty());
+            let mut line = format!(
+                "- {} ({}): {}",
+                field("name").unwrap_or("unnamed"),
+                field("agent_id").unwrap_or("not started"),
+                field("state").unwrap_or("unknown").replace('_', " ")
+            );
+            if let Some(code) = field("code") {
+                line.push_str(&format!(", last result {code}"));
+            }
+            if let Some(ask) = field("ask_id") {
+                line.push_str(&format!(", card {ask}"));
+            }
+            line
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+pub(crate) fn append_hire_computer(
+    context: &mut String,
+    store: &prefrontal_core_store::AlfonsoCoreStore,
+    proposer: &str,
+) {
+    match store.entorhinal_residence(proposer) {
+        Ok(Some(claim)) => {
+            if let Some(name) = claim.local_computer_name() {
+                context.push_str(&format!(
+                    "\nThe new Fonso lives on {name}, the computer of the Fonso that proposes it."
+                ));
+            }
+        }
+        Ok(None) => (),
+        Err(error) => tracing::warn!(%error, "could not read the hire proposer's computer"),
+    }
+}
+
+pub(crate) fn append_start_folder(context: &mut String, params: &Value) {
+    if let Some(folder) = params["start_folder"].as_str() {
+        context.push_str(&format!("\nStarts in the folder {folder}."));
+    }
+}
+
+/// The ask's context for a person deciding on a hire, one fact per sentence.
+fn hire_context(params: &Value, persona: &str, catalog_sections: &str) -> String {
+    let text = |field: &str| params[field].as_str().unwrap_or_default().to_owned();
+    let model = match params.get("model") {
+        Some(Value::Object(model)) => [
+            model.get("provider"),
+            model.get("model"),
+            model.get("variant"),
+        ]
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect::<Vec<_>>()
+        .join("/"),
+        _ => String::new(),
+    };
+    if !catalog_sections.is_empty() {
+        return format!(
+            "Purpose: {} Tag: {}.\nPersona: {}.\n{}\nHarness: {}. Model: {}.",
+            text("purpose"),
+            text("tag"),
+            persona,
+            catalog_sections,
+            text("harness"),
+            model
+        );
+    }
+    format!(
+        "Purpose: {} Tag: {}. Persona: {}. Harness: {}. Model: {}.",
+        text("purpose"),
+        text("tag"),
+        persona,
+        text("harness"),
+        model
+    )
+}
+
+#[cfg(test)]
+#[test]
+fn hire_card_context_uses_the_display_title_instead_of_the_package_id() {
+    let params = json!({"persona":"@example/persona"});
+    let context = hire_context(&params, "Example Alfonso", "");
+    assert!(context.contains("Persona: Example Alfonso."), "{context}");
+    assert!(!context.contains("@example/persona"), "{context}");
+}

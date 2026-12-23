@@ -1,0 +1,21 @@
+[
+  {
+    "at_ms": 1900000235000,
+    "pause_reason": "spend_limit",
+    "run_id": "example-run",
+    "seq": 7,
+    "session_ref": "32db1a5342168526c10b5dedf01c1760",
+    "spend_limit": {
+      "card_id": "example-card",
+      "limit": {
+        "id": "example-project",
+        "limit_nanos": 200000000,
+        "period": "day",
+        "resets_at_ms": 1900000300000,
+        "scope": "project",
+        "spent_nanos": 199000000
+      }
+    },
+    "v": 1
+  }
+]

@@ -1,0 +1,14 @@
+run_status.request_invalid_openai.json is a byte-for-byte copy of Broca's
+run.status producer golden for an OpenAI request-shape refusal.
+
+Producer: CortexKit/broca commit e26e6d3f (ships in 0.3.251), which added the
+optional top-level auth_selection; first pinned from 0.3.219, commit 6b28fe5c
+Source: crates/broca-wire/tests/golden/run_status.request_invalid_openai.json
+SHA-256: cb03a7ce9d9fa35ff201b6efc4ce3824ab1bdd18da3594bd5c130c8878a86f25
+
+The reply carries class permanent, provider_code request_invalid, and diagnostic
+provider_subcode invalid_json_schema. Request-shape errors are request failures,
+not evidence that the selected provider route is unhealthy.
+
+SHA256SUMS pins the producer bytes; tests also assert the published digest before
+passing these bytes through core's run.status decoder.

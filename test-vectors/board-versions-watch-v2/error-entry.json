@@ -1,0 +1,18 @@
+{
+  "boards": [
+    {
+      "agentId": "ag_missing",
+      "error": {
+        "code": "not_found",
+        "message": "This agent has no board: only a head has one, and no head by this id is known here."
+      }
+    }
+  ],
+  "cursor": {
+    "incarnation": "00000000000000000000000000000000",
+    "scope": "c0a351b4c7e24ececa79857dc9b37bfee5258184b7691592d69d6de3c8435040",
+    "seq": 10
+  },
+  "full": true,
+  "kind": "changes"
+}

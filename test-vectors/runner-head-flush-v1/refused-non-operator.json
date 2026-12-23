@@ -1,0 +1,13 @@
+{
+  "operator": false,
+  "reply": {
+    "code": "operator_required",
+    "message": "Only the operator can flush a head's pending plan changes."
+  },
+  "request": {
+    "method": "runner_head.flush",
+    "params": {
+      "agent_id": "agent_00000011"
+    }
+  }
+}

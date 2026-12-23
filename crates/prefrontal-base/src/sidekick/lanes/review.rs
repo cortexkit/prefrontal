@@ -1,0 +1,138 @@
+//! The tool-free reviewer's reply contract.
+
+mod target;
+pub(super) use target::{inventory, resolve, RangeCommits, Target};
+pub use target::{is_revision, pin_revision, PinnedRevision};
+
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+use crate::changed_text::{CapturedFile, ReviewTarget};
+use crate::structured_output::OneshotContract;
+
+use super::Flag;
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Reply {
+    pub flags: Vec<Flag>,
+    #[serde(default)]
+    pub notes: Vec<String>,
+}
+
+pub(super) fn unique_quote_location<'a>(
+    quote: &str,
+    files: impl Iterator<Item = (&'a str, &'a [ReviewTarget])>,
+) -> Option<(&'a str, usize)> {
+    if quote.trim().is_empty() {
+        return None;
+    }
+    let multiline = quote.split_once('\n');
+    let mut found = None;
+    for (path, targets) in files {
+        for target in targets {
+            let mut start = 0;
+            for (index, line) in target.text.split_inclusive('\n').enumerate() {
+                let matches = match multiline {
+                    Some((first, _)) => line
+                        .strip_suffix('\n')
+                        .and_then(|line| line.strip_suffix(first))
+                        .is_some_and(|prefix| {
+                            target.text[start + prefix.len()..].starts_with(quote)
+                        }),
+                    None => line.contains(quote),
+                };
+                if matches && found.replace((path, target.start + index)).is_some() {
+                    return None;
+                }
+                start += line.len();
+            }
+        }
+    }
+    found
+}
+
+/// Distinguish a quote of retained, unchanged source from a bad anchor that
+/// still needs the caller's attention.
+pub(super) fn quotes_unchanged_context(file: &CapturedFile, flag: &Flag) -> bool {
+    let quote = flag.quote.trim();
+    if quote.is_empty() {
+        return false;
+    }
+    file.hunks.iter().any(|hunk| {
+        (hunk.start..=hunk.end).contains(&flag.line)
+            && quote.lines().enumerate().all(|(offset, quoted)| {
+                let Some(line) = flag.line.checked_add(offset) else {
+                    return false;
+                };
+                line <= hunk.end
+                    && hunk.changed_lines.binary_search(&line).is_err()
+                    && file.line(line).is_some_and(|source| {
+                        let source = String::from_utf8_lossy(source);
+                        let quoted = quoted.trim_start();
+                        if quoted.is_empty() {
+                            source.trim().is_empty()
+                        } else {
+                            source.contains(quoted)
+                        }
+                    })
+            })
+    })
+}
+
+pub const CONTRACT: OneshotContract =
+    OneshotContract::new("sidekick.reviewer", "sidekick_review", schema, reply_parses);
+
+fn reply_parses(text: &str) -> bool {
+    serde_json::from_str::<Reply>(text).is_ok()
+}
+
+fn schema() -> Value {
+    json!({
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["flags"],
+        "properties": {
+            "flags": {"type": "array", "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["path", "line", "quote", "reason"],
+                "properties": {
+                    "path": {"type": "string"},
+                    "line": {"type": "integer", "minimum": 0},
+                    "quote": {"type": "string"},
+                    "reason": {"type": "string"},
+                    "suggestion": {"type": "string"}
+                }
+            }},
+            "notes": {"type": "array", "items": {"type": "string"}}
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reviewer_requires_flags_and_refuses_unknown_members() {
+        for text in [
+            "{}",
+            r#"{"unknown": []}"#,
+            r#"{"flags": [], "job": "review"}"#,
+            r#"{"flags": null}"#,
+            r#"{"flags": [{"path":"a.rs","line":1,"quote":"a","reason":"b","extra":true}]}"#,
+        ] {
+            assert!(!CONTRACT.reply_parses(text), "{text}");
+        }
+        assert!(CONTRACT.reply_parses(r#"{"flags":[]}"#));
+        assert!(CONTRACT.reply_parses(r#"{"flags":[],"notes":["Context"]}"#));
+        assert_eq!(CONTRACT.send_member()["mode"], "final_text");
+        let schema = CONTRACT.schema();
+        assert_eq!(schema["required"], json!(["flags"]));
+        assert_eq!(schema["additionalProperties"], false);
+        let flag = &schema["properties"]["flags"]["items"];
+        assert_eq!(flag["additionalProperties"], false);
+        assert_eq!(flag["required"], json!(["path", "line", "quote", "reason"]));
+    }
+}

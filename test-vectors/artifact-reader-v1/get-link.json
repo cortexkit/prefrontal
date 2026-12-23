@@ -1,0 +1,16 @@
+{
+  "reply": "{\"result\":{\"artifact_id\":\"art_0000000000000002\",\"byte_count\":null,\"created_at\":1700000000000,\"kind\":\"link\",\"mime\":\"text/uri-list\",\"owner_agent_id\":\"agent_0000000000000001\",\"project_id\":\"phone-reader-project\",\"sealed\":true,\"title\":\"reference\",\"url\":\"https://example.test/reference\"}}",
+  "request": {
+    "method": "artifact.get",
+    "params": {
+      "artifact_id": "art_0000000000000002"
+    },
+    "route": {
+      "harness": "fed-phone:artifact-reader-fixture",
+      "operator": true,
+      "principal": "reserved:callosum",
+      "project_id": "phone-reader-project",
+      "session": "ses_artifact_reader_phone"
+    }
+  }
+}

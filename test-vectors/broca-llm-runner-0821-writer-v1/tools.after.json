@@ -1,0 +1,1 @@
+{"code":"invalid_params","message":"tools are frozen by the session's creating send","detail":{"field":"tools"}}

@@ -1,0 +1,15 @@
+{
+  "caller": "operator",
+  "request": {
+    "method": "review.list_for_user",
+    "params": {
+      "projectId": "missing"
+    }
+  },
+  "reply": {
+    "result": {
+      "reviews": [],
+      "nextCursor": null
+    }
+  }
+}

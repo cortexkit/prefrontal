@@ -1,0 +1,65 @@
+{
+  "agentId": "agent_vector_head",
+  "blocks": [
+    {
+      "blockId": "ln_rotten_wait_vector",
+      "digest": {
+        "title": "fixture placeholder"
+      },
+      "kind": "lane",
+      "lane": "lanes",
+      "lastSeq": 3,
+      "props": {
+        "items": [
+          {
+            "changed_at_ms": 1700000000003,
+            "eta_ms": 1700010799000,
+            "eta_source": "wait",
+            "id": "wait-rotten",
+            "state": "blocked",
+            "text": "Wait on a terminal ref after an idle transition",
+            "wait": {
+              "last_idle_transition_ms": 1700000000001,
+              "on": "user",
+              "ref": "ask:ask_vector_rotten",
+              "ref_state": "terminal",
+              "ref_terminal_at_ms": 1700000000000,
+              "rotten": true,
+              "since_ms": 1700000000000
+            }
+          },
+          {
+            "changed_at_ms": 1700000000003,
+            "eta_ms": 1700010799000,
+            "eta_source": "wait",
+            "id": "wait-not-rotten",
+            "state": "blocked",
+            "text": "Wait on a terminal ref before an idle transition",
+            "wait": {
+              "last_idle_transition_ms": 1700000000001,
+              "on": "user",
+              "ref": "ask:ask_vector_not_rotten",
+              "ref_state": "terminal",
+              "ref_terminal_at_ms": 1700000000002,
+              "since_ms": 1700000000000
+            }
+          }
+        ],
+        "status": "waiting",
+        "title": "Terminal ref waits"
+      },
+      "retired": false,
+      "rev": 1,
+      "revisionLineage": [
+        {
+          "retired": false,
+          "rev": 1,
+          "seq": 3,
+          "supersedes": null
+        }
+      ],
+      "updatedAtMs": 1700000000003
+    }
+  ],
+  "missing": []
+}

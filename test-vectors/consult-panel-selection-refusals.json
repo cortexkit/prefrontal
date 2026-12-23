@@ -1,0 +1,26 @@
+{
+  "requested": 5,
+  "panel": [
+    {"routeKey": "anthropic/claude-opus-5-5", "promptParams": {}, "family": "claude"},
+    {"routeKey": "openai/gpt-6-astra", "promptParams": {}, "family": "gpt"}
+  ],
+  "cases": [
+    {
+      "name": "diversity",
+      "shortfall": {"code": "diversity_unmeetable"},
+      "reviewShortfall": "Reviewed by 0 of 5 planned models. No model ran: routing found only 2 of the 5 planned models from different model families, so it refused the panel. anthropic/claude-opus-5-5 was chosen but never ran. openai/gpt-6-astra was chosen but never ran. 3 planned seats could not be filled with an available model.",
+      "partitionReviewShortfall": "Reviewed in 0 of 1 part. No planned seat gave a verdict. No model ran: routing found only 2 of the 5 planned models from different model families, so it refused the panel. anthropic/claude-opus-5-5 was chosen but never ran. openai/gpt-6-astra was chosen but never ran. 3 planned seats could not be filled with an available model.",
+      "refusalNotice": "Failure: panel_unavailable\nPanel: 2/5 seats filled\nVerdict: none banked"
+    },
+    {
+      "name": "quota",
+      "shortfall": {
+        "code": "size_reduced",
+        "causes": [{"model": "xai/grok", "reason": "quota_exhausted"}]
+      },
+      "reviewShortfall": "Reviewed by 0 of 5 planned models. No model ran: routing could seat only 2 of the 5 planned models, fewer than this panel needs. anthropic/claude-opus-5-5 was chosen but never ran. openai/gpt-6-astra was chosen but never ran. 3 planned seats could not be filled with an available model.",
+      "partitionReviewShortfall": "Reviewed in 0 of 1 part. No planned seat gave a verdict. No model ran: routing could seat only 2 of the 5 planned models, fewer than this panel needs. anthropic/claude-opus-5-5 was chosen but never ran. openai/gpt-6-astra was chosen but never ran. 3 planned seats could not be filled with an available model.",
+      "refusalNotice": "Failure: panel_unavailable\nPanel: 2/5 seats filled\nRouting checks walled models again: unknown (they may still be walled then)\nWalled models:\n- xai/grok: quota_exhausted (reset unknown)\nVerdict: none banked"
+    }
+  ]
+}

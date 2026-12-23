@@ -1,0 +1,7 @@
+DEGRADED ROLE
+wi_show ·  · running for 1h
+file fence: none (any path in the checkout)
+routing: iq unknown · eq unknown · unknown · also adequate: unknown · policy unknown
+worker bg_show
+no commit yet · last file change: none since launch
+now: idle since 2027-01-15T07:58:30Z

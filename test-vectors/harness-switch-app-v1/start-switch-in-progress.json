@@ -1,0 +1,23 @@
+{
+  "consumers": [
+    "desktop",
+    "phone"
+  ],
+  "replies": [
+    {
+      "code": "switch_in_progress",
+      "message": "A move to another harness is already running for this Fonso."
+    }
+  ],
+  "request": {
+    "method": "agent.switch_harness",
+    "params": {
+      "agentId": "switch-app-head",
+      "harness": "broca",
+      "model": {
+        "model": "claude",
+        "provider": "anthropic"
+      }
+    }
+  }
+}

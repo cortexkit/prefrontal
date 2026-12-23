@@ -1,0 +1,12 @@
+{
+  "items": [
+    {
+      "agent_id": "ag_owner",
+      "blocks": [],
+      "delivered_at_ms": 5000,
+      "delivery": "unknown",
+      "item_id": "wi_owner",
+      "title": "Owner's delivery"
+    }
+  ]
+}

@@ -1,0 +1,191 @@
+```json
+{
+  "roots": [
+    {
+      "name": "example",
+      "uri": "https://example.invalid/library",
+      "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  ],
+  "units": [
+    {
+      "type": "interpretation",
+      "id": "i1",
+      "text": "Trace how the example library sorts, displays and exports its reading list."
+    },
+    {
+      "type": "file_snippet",
+      "root": "example",
+      "id": "s1",
+      "path": "src/list.ts",
+      "startLine": 1,
+      "endLine": 10,
+      "language": "typescript",
+      "complete": true
+    },
+    {
+      "type": "file_snippet",
+      "root": "example",
+      "id": "s2",
+      "path": "src/title.ts",
+      "startLine": 2,
+      "endLine": 11,
+      "language": "typescript",
+      "complete": true
+    },
+    {
+      "type": "file_snippet",
+      "root": "example",
+      "id": "s3",
+      "path": "src/author.ts",
+      "startLine": 3,
+      "endLine": 12,
+      "language": "typescript",
+      "complete": true
+    },
+    {
+      "type": "file_snippet",
+      "root": "example",
+      "id": "s4",
+      "path": "src/year.ts",
+      "startLine": 4,
+      "endLine": 13,
+      "language": "typescript",
+      "complete": true
+    },
+    {
+      "type": "file_snippet",
+      "root": "example",
+      "id": "s5",
+      "path": "src/compare.ts",
+      "startLine": 5,
+      "endLine": 14,
+      "language": "typescript",
+      "complete": true
+    },
+    {
+      "type": "file_snippet",
+      "root": "example",
+      "id": "s6",
+      "path": "src/filters.ts",
+      "startLine": 6,
+      "endLine": 15,
+      "language": "typescript",
+      "complete": true
+    },
+    {
+      "type": "file_snippet",
+      "root": "example",
+      "id": "s7",
+      "path": "src/search.ts",
+      "startLine": 7,
+      "endLine": 16,
+      "language": "typescript",
+      "complete": true
+    },
+    {
+      "type": "file_snippet",
+      "root": "example",
+      "id": "s8",
+      "path": "src/render.ts",
+      "startLine": 8,
+      "endLine": 17,
+      "language": "typescript",
+      "complete": true
+    },
+    {
+      "type": "file_snippet",
+      "root": "example",
+      "id": "s9",
+      "path": "src/export.ts",
+      "startLine": 9,
+      "endLine": 18,
+      "language": "typescript",
+      "complete": true
+    },
+    {
+      "type": "file_snippet",
+      "root": "example",
+      "id": "s10",
+      "path": "src/csv.ts",
+      "startLine": 10,
+      "endLine": 19,
+      "language": "typescript",
+      "complete": true
+    },
+    {
+      "type": "file_snippet",
+      "root": "example",
+      "id": "s11",
+      "path": "src/main.ts",
+      "startLine": 11,
+      "endLine": 20,
+      "language": "typescript",
+      "complete": true
+    },
+    {
+      "type": "omission",
+      "id": "o1",
+      "reason": "budget",
+      "path": "tests/export.test.ts"
+    },
+    {
+      "type": "answer",
+      "id": "a1",
+      "question": "q1",
+      "citations": [
+        "s1",
+        "s2",
+        "s3",
+        "s4"
+      ],
+      "text": "The list includes the title, author and publication year."
+    },
+    {
+      "type": "answer",
+      "id": "a2",
+      "question": "q2",
+      "citations": [
+        "s2",
+        "s3",
+        "s4",
+        "s5"
+      ],
+      "text": "Sorting compares the title, then the author, then the year."
+    },
+    {
+      "type": "answer",
+      "id": "a3",
+      "question": "q3",
+      "citations": [
+        "s1",
+        "s6",
+        "s7",
+        "s8"
+      ],
+      "text": "Search filters the list before rendering it."
+    },
+    {
+      "type": "answer",
+      "id": "a4",
+      "question": "q4",
+      "citations": [
+        "s6",
+        "s9",
+        "s10",
+        "s11"
+      ],
+      "text": "The export command writes the filtered list as CSV."
+    },
+    {
+      "type": "answer",
+      "id": "a5",
+      "question": "q5",
+      "citations": [
+        "s8"
+      ],
+      "text": "The renderer displays one row per book."
+    }
+  ]
+}
+```

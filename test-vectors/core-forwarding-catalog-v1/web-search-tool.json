@@ -1,0 +1,50 @@
+{
+  "capabilities": [
+    "plexus:web.search/v1"
+  ],
+  "description": "Search the public web. Returns numbered results with title, url, the published date when known, and a short excerpt. Use include_domains to restrict to sites (bare hostnames such as example.com) and recency to limit results to recently published pages.",
+  "input_schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "additionalProperties": false,
+    "properties": {
+      "include_domains": {
+        "description": "Only return results from these sites, as bare hostnames (example.com, not https://example.com/).",
+        "items": {
+          "type": "string"
+        },
+        "maxItems": 20,
+        "type": "array"
+      },
+      "max_results": {
+        "description": "How many results to return (default 8).",
+        "maximum": 20,
+        "minimum": 1,
+        "type": "integer"
+      },
+      "query": {
+        "description": "What to search for.",
+        "maxLength": 500,
+        "minLength": 1,
+        "type": "string"
+      },
+      "recency": {
+        "description": "Only return pages published within this period.",
+        "enum": [
+          "day",
+          "week",
+          "month",
+          "year"
+        ],
+        "type": "string"
+      }
+    },
+    "required": [
+      "query"
+    ],
+    "type": "object"
+  },
+  "name": "web_search",
+  "result_format": "tool-result/v1",
+  "schema_digest": "9c6179e29664abe50038a65ecaf48cdd29f97f2b55c5f3f3a8a19ea5c86fcd51",
+  "semantics": 1
+}

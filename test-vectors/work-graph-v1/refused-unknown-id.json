@@ -1,0 +1,16 @@
+{
+  "reply": {
+    "code": "work_not_found",
+    "message": "no consult or campaign has that id"
+  },
+  "request": {
+    "method": "work.graph",
+    "params": {
+      "id": "ct_missing"
+    }
+  },
+  "route": {
+    "harness": "fed-phone:graph",
+    "principal": "reserved:callosum"
+  }
+}

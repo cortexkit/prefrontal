@@ -1,0 +1,54 @@
+{
+  "answer": {
+    "result": {
+      "list": {
+        "bytes": 4616,
+        "id": "0c6fa74381224caca1a323bc48df0fe5",
+        "messages": 7,
+        "sha256": "6e44f1c3bac7ebdc388db05aef4ff6708a1b4d7e0888ef2f64aeb4194cc73c54"
+      },
+      "session_id_new": "switch-to-opencode2-chat",
+      "session_ref_new": "9c86a33c7671b0250a5e37f0ad058790"
+    }
+  },
+  "request": {
+    "method": "harness_move.import",
+    "params": {
+      "model": {
+        "model": "probe",
+        "provider": "probe"
+      },
+      "move_id": "switch-to-opencode2",
+      "package": {
+        "bytes": 793,
+        "package_id": "pkg_68966e6d506746c5a957fd4e0ed70ca3",
+        "runner_module": "thalamus-harness",
+        "sha256": "9923d1c099220d003b75a7d7134152ce013629e5144a78f674f0fda5967361b3"
+      },
+      "request_key": "switch-to-opencode2/import",
+      "sealed": {
+        "parts": [
+          {
+            "first": 1,
+            "incarnation": "de20e18a2a2b107a8faef98f286cff1a",
+            "locator": "p1.025670ce80f83a57.281d761f7c6812d4cc61de17b383c0561a7c81d20c7f319705748279a319425b",
+            "position": "s1.73",
+            "store": "thalamus-harness",
+            "tag_before": 0,
+            "through": {
+              "mid": "02ea99b78b181ad77b8fd27756941a0365c7811863319bb3956f3778f621391f",
+              "ordinal": 32,
+              "tag_checkpoint": 33
+            }
+          }
+        ]
+      },
+      "session_name": "switch-to-opencode2-chat",
+      "to": "opencode2"
+    }
+  },
+  "route": {
+    "harness": "opencode2",
+    "session": "switch-to-opencode2-chat"
+  }
+}

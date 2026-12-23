@@ -1,0 +1,34 @@
+{
+  "reply": {
+    "result": {
+      "answer": "We settled it in chat.",
+      "answerKind": "free_form",
+      "answerPhotos": true,
+      "askedAt": 1000,
+      "askerAgentID": "<asking-agent>",
+      "askerSessionID": "<asking-session>",
+      "blocking": false,
+      "canceledAt": 2000,
+      "deliver": "phone",
+      "materialDamage": false,
+      "purpose": "general",
+      "question": "Should I retry the build?",
+      "recipientKind": "user",
+      "renudgeAttempts": 0,
+      "requestID": "ask-dismissed",
+      "resolution": "dismissed",
+      "resolutionAtMs": 2000,
+      "silencePolicy": {
+        "effectiveAutonomy": 0.0,
+        "mode": "block"
+      },
+      "urgency": "normal"
+    }
+  },
+  "request": {
+    "method": "ask.get",
+    "params": {
+      "requestID": "ask-dismissed"
+    }
+  }
+}

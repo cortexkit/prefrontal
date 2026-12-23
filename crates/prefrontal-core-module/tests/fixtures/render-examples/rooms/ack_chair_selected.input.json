@@ -1,0 +1,248 @@
+{
+  "operation": "wait",
+  "now_ms": 0,
+  "local_offset_minutes": 0,
+  "budget_ms": 5,
+  "view": {
+    "snapshot": {
+      "room": {
+        "roomId": "rm_demo",
+        "mode": "meeting",
+        "joinPolicy": "invite_only",
+        "title": "Design sync",
+        "createdBy": {
+          "harness": "opencode",
+          "sessionId": "chair"
+        },
+        "state": "active",
+        "agendaJson": "Review the module boundary.",
+        "minQuorum": 2,
+        "startDeadlineAt": 30000,
+        "entryGraceMs": 10000,
+        "stageTimeoutMs": 5000,
+        "adjournDeadlineMs": 20000,
+        "maxMeetingLifetimeMs": 60000,
+        "startPolicy": "start_without",
+        "createdAt": 0,
+        "updatedAt": 0,
+        "stateChangedAt": 0,
+        "startingAt": null,
+        "meetingStartedAt": 1000,
+        "adjournDeadlineAnchorAt": 1000
+      },
+      "members": [
+        {
+          "roomId": "rm_demo",
+          "identity": {
+            "harness": "opencode",
+            "sessionId": "chair"
+          },
+          "agentId": "agent_chair",
+          "displayName": "Chair",
+          "role": "chair",
+          "rsvp": "accepted",
+          "ackCursor": 5,
+          "signalWatermark": 5,
+          "servedSeq": 5,
+          "mutedUntil": null,
+          "lastRoute": null,
+          "createdAt": 0,
+          "updatedAt": 0
+        },
+        {
+          "roomId": "rm_demo",
+          "identity": {
+            "harness": "opencode",
+            "sessionId": "peer"
+          },
+          "agentId": "agent_peer",
+          "displayName": "Peer",
+          "role": "member",
+          "rsvp": "accepted",
+          "ackCursor": 0,
+          "signalWatermark": 0,
+          "servedSeq": 0,
+          "mutedUntil": null,
+          "lastRoute": null,
+          "createdAt": 0,
+          "updatedAt": 0
+        }
+      ],
+      "callerMember": {
+        "roomId": "rm_demo",
+        "identity": {
+          "harness": "opencode",
+          "sessionId": "chair"
+        },
+        "agentId": "agent_chair",
+        "displayName": "Chair",
+        "role": "chair",
+        "rsvp": "accepted",
+        "ackCursor": 5,
+        "signalWatermark": 5,
+        "servedSeq": 5,
+        "mutedUntil": null,
+        "lastRoute": null,
+        "createdAt": 0,
+        "updatedAt": 0
+      },
+      "enteredMembers": [
+        {
+          "harness": "opencode",
+          "sessionId": "chair"
+        }
+      ],
+      "headSeq": 0,
+      "board": [],
+      "stage": null,
+      "leaseGeneration": 0,
+      "openPoll": null,
+      "raiseQueue": [],
+      "minutes": null,
+      "unservedAtAdjourn": []
+    },
+    "member": {
+      "roomId": "rm_demo",
+      "identity": {
+        "harness": "opencode",
+        "sessionId": "chair"
+      },
+      "agentId": "agent_chair",
+      "displayName": "Chair",
+      "role": "chair",
+      "rsvp": "accepted",
+      "ackCursor": 5,
+      "signalWatermark": 5,
+      "servedSeq": 5,
+      "mutedUntil": null,
+      "lastRoute": null,
+      "createdAt": 0,
+      "updatedAt": 0
+    },
+    "events": [],
+    "more_available": false,
+    "served_seq": 5,
+    "immediate": true,
+    "meeting_wait": false
+  },
+  "plan": {
+    "snapshot": {
+      "room": {
+        "roomId": "rm_demo",
+        "mode": "meeting",
+        "joinPolicy": "invite_only",
+        "title": "Design sync",
+        "createdBy": {
+          "harness": "opencode",
+          "sessionId": "chair"
+        },
+        "state": "active",
+        "agendaJson": "Review the module boundary.",
+        "minQuorum": 2,
+        "startDeadlineAt": 30000,
+        "entryGraceMs": 10000,
+        "stageTimeoutMs": 5000,
+        "adjournDeadlineMs": 20000,
+        "maxMeetingLifetimeMs": 60000,
+        "startPolicy": "start_without",
+        "createdAt": 0,
+        "updatedAt": 0,
+        "stateChangedAt": 0,
+        "startingAt": null,
+        "meetingStartedAt": 1000,
+        "adjournDeadlineAnchorAt": 1000
+      },
+      "members": [
+        {
+          "roomId": "rm_demo",
+          "identity": {
+            "harness": "opencode",
+            "sessionId": "chair"
+          },
+          "agentId": "agent_chair",
+          "displayName": "Chair",
+          "role": "chair",
+          "rsvp": "accepted",
+          "ackCursor": 2,
+          "signalWatermark": 1,
+          "servedSeq": 5,
+          "mutedUntil": null,
+          "lastRoute": null,
+          "createdAt": 0,
+          "updatedAt": 0
+        },
+        {
+          "roomId": "rm_demo",
+          "identity": {
+            "harness": "opencode",
+            "sessionId": "peer"
+          },
+          "agentId": "agent_peer",
+          "displayName": "Peer",
+          "role": "member",
+          "rsvp": "accepted",
+          "ackCursor": 0,
+          "signalWatermark": 0,
+          "servedSeq": 0,
+          "mutedUntil": null,
+          "lastRoute": null,
+          "createdAt": 0,
+          "updatedAt": 0
+        }
+      ],
+      "callerMember": {
+        "roomId": "rm_demo",
+        "identity": {
+          "harness": "opencode",
+          "sessionId": "chair"
+        },
+        "agentId": "agent_chair",
+        "displayName": "Chair",
+        "role": "chair",
+        "rsvp": "accepted",
+        "ackCursor": 2,
+        "signalWatermark": 1,
+        "servedSeq": 5,
+        "mutedUntil": null,
+        "lastRoute": null,
+        "createdAt": 0,
+        "updatedAt": 0
+      },
+      "enteredMembers": [
+        {
+          "harness": "opencode",
+          "sessionId": "chair"
+        }
+      ],
+      "headSeq": 0,
+      "board": [],
+      "stage": null,
+      "leaseGeneration": 0,
+      "openPoll": null,
+      "raiseQueue": [],
+      "minutes": null,
+      "unservedAtAdjourn": []
+    },
+    "member": {
+      "roomId": "rm_demo",
+      "identity": {
+        "harness": "opencode",
+        "sessionId": "chair"
+      },
+      "agentId": "agent_chair",
+      "displayName": "Chair",
+      "role": "chair",
+      "rsvp": "accepted",
+      "ackCursor": 2,
+      "signalWatermark": 1,
+      "servedSeq": 5,
+      "mutedUntil": null,
+      "lastRoute": null,
+      "createdAt": 0,
+      "updatedAt": 0
+    },
+    "ack_through": 5,
+    "attempted_live_auto_enter": true,
+    "has_waited": false
+  }
+}

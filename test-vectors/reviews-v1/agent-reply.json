@@ -1,0 +1,83 @@
+{
+  "reply": {
+    "arguments": {
+      "action": "reply",
+      "note": "n2",
+      "review": "<review-1>",
+      "text": "Three is the minimum we need."
+    },
+    "result": {
+      "note": {
+        "anchor": {
+          "end": 22,
+          "endLine": 5,
+          "exact": "three phases",
+          "prefix": "in ",
+          "start": 10,
+          "startLine": 3,
+          "suffix": "."
+        },
+        "attachments": [],
+        "author": {
+          "kind": "user"
+        },
+        "clientNoteId": "c2",
+        "createdAtMs": "<served-at>",
+        "id": "n2",
+        "kind": "question",
+        "reason": null,
+        "replacement": null,
+        "replies": [
+          {
+            "author": {
+              "id": "<head-agent-id>",
+              "kind": "agent"
+            },
+            "createdAtMs": "<served-at>",
+            "id": "r1",
+            "text": "Three is the minimum we need."
+          }
+        ],
+        "round": 1,
+        "severity": null,
+        "state": "open",
+        "stateAtMs": null,
+        "stateBy": null,
+        "text": "Why three?"
+      },
+      "review": "<review-1>"
+    },
+    "text": "note:\n  anchor:\n    end: 22\n    endLine: 5\n    exact: three phases\n    prefix: in \n    start: 10\n    startLine: 3\n    suffix: .\n  attachments:\n  author:\n    kind: user\n  clientNoteId: c2\n  createdAtMs: <served-at>\n  id: n2\n  kind: question\n  reason: null\n  replacement: null\n  replies:\n    [1]\n      author:\n        id: <head-agent-id>\n        kind: agent\n      createdAtMs: <served-at>\n      id: r1\n      text: Three is the minimum we need.\n  round: 1\n  severity: null\n  state: open\n  stateAtMs: null\n  stateBy: null\n  text: Why three?\nreview: <review-1>\n",
+    "tool": "review"
+  },
+  "watch": {
+    "reply": {
+      "cursor": "<review-1>:2",
+      "events": [
+        {
+          "atMs": "<served-at>",
+          "body": {
+            "author": {
+              "id": "<head-agent-id>",
+              "kind": "agent"
+            },
+            "createdAtMs": "<served-at>",
+            "note": "n2",
+            "reply": "r1",
+            "text": "Three is the minimum we need."
+          },
+          "kind": "reply"
+        }
+      ],
+      "more": false,
+      "review": "<review-1>"
+    },
+    "request": {
+      "method": "review.watch",
+      "params": {
+        "cursor": "<review-1>:1",
+        "review": "<review-1>"
+      }
+    }
+  }
+}

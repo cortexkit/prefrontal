@@ -1,0 +1,146 @@
+{
+  "consumers": [
+    "desktop"
+  ],
+  "replies": [
+    {
+      "import": {
+        "endedAtMs": 1800000000001,
+        "importId": "import-0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+        "rows": [
+          {
+            "kind": "project",
+            "projectId": "pj-ada",
+            "rowId": "row-09090909090909090909090909090909",
+            "state": "done",
+            "step": "knowledge",
+            "steps": [
+              {
+                "name": "knowledge",
+                "state": "done"
+              }
+            ]
+          },
+          {
+            "agentId": "agent_hire_3",
+            "chat": {
+              "harness": "pi",
+              "session": "different-chat"
+            },
+            "kind": "chat",
+            "name": "Bob",
+            "projectId": "pj-ada",
+            "role": "hire",
+            "rowId": "row-07070707070707070707070707070707",
+            "state": "done",
+            "step": "adopt",
+            "steps": [
+              {
+                "name": "check",
+                "state": "done"
+              },
+              {
+                "name": "prepare",
+                "state": "done"
+              },
+              {
+                "name": "create",
+                "state": "done"
+              },
+              {
+                "name": "scope",
+                "state": "done"
+              },
+              {
+                "name": "install",
+                "state": "done"
+              },
+              {
+                "name": "code_history",
+                "state": "done"
+              },
+              {
+                "name": "history",
+                "state": "done"
+              },
+              {
+                "name": "first_view",
+                "state": "done"
+              },
+              {
+                "name": "adopt",
+                "state": "done"
+              }
+            ],
+            "supervisorAgentId": "agent_imported",
+            "tag": "ADA",
+            "waitingOn": null
+          },
+          {
+            "agentId": "agent_hire_4",
+            "chat": {
+              "harness": "pi",
+              "session": "another-chat"
+            },
+            "kind": "chat",
+            "name": "Carol",
+            "projectId": "pj-ada",
+            "role": "hire",
+            "rowId": "row-08080808080808080808080808080808",
+            "state": "done",
+            "step": "adopt",
+            "steps": [
+              {
+                "name": "check",
+                "state": "done"
+              },
+              {
+                "name": "prepare",
+                "state": "done"
+              },
+              {
+                "name": "create",
+                "state": "done"
+              },
+              {
+                "name": "scope",
+                "state": "done"
+              },
+              {
+                "name": "install",
+                "state": "done"
+              },
+              {
+                "name": "code_history",
+                "state": "done"
+              },
+              {
+                "name": "history",
+                "state": "done"
+              },
+              {
+                "name": "first_view",
+                "state": "done"
+              },
+              {
+                "name": "adopt",
+                "state": "done"
+              }
+            ],
+            "supervisorAgentId": "agent_imported",
+            "tag": "ADA",
+            "waitingOn": null
+          }
+        ],
+        "startedAtMs": 1800000000001,
+        "state": "done"
+      }
+    }
+  ],
+  "request": {
+    "method": "import.status",
+    "params": {
+      "importId": "import-0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a"
+    }
+  }
+}

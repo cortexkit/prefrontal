@@ -1,0 +1,9 @@
+{
+  "eventId": "ev:19:<pending-room-id>:32:0123456789abcdef0123456789abcdef:1:l:1:2",
+  "kind": "channel",
+  "roomId": "<pending-room-id>",
+  "sendId": "hub-state-create",
+  "state": "sending",
+  "title": "Hub move plan",
+  "waiting": "not_set_up"
+}

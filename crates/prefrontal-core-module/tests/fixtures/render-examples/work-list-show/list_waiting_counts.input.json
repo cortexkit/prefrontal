@@ -1,0 +1,43 @@
+{
+  "now_ms": 1800000000000,
+  "value": {
+    "waiting_on_you": [
+      {
+        "backgroundTaskId": "bg_1",
+        "delivery": "unmerged",
+        "kind": "delivered",
+        "workItemId": "wi_1"
+      },
+      {
+        "backgroundTaskId": "bg_2",
+        "delivery": "error",
+        "kind": "delivered",
+        "workItemId": "wi_2"
+      },
+      {
+        "backgroundTaskId": "bg_3",
+        "delivery": "merged",
+        "kind": "delivered",
+        "workItemId": "wi_3"
+      },
+      {
+        "backgroundTaskId": "bg_4",
+        "delivery": "none",
+        "kind": "delivered",
+        "workItemId": "wi_4"
+      },
+      {
+        "backgroundTaskId": "bg_5",
+        "delivery": "unknown",
+        "kind": "delivered",
+        "workItemId": "wi_5"
+      },
+      {
+        "backgroundTaskId": "bg_6",
+        "delivery": "future",
+        "kind": "delivered",
+        "workItemId": "wi_6"
+      }
+    ]
+  }
+}

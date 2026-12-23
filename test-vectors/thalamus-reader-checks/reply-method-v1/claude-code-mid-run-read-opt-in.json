@@ -1,0 +1,194 @@
+{
+  "head": {
+    "session": "e64aa76bf68e4d15",
+    "sub_index": 0,
+    "wal_seq": 7
+  },
+  "history_version": 1,
+  "incarnation": "inc_01fde1d5fe0949e39ac519ef0c216002",
+  "messages": [
+    {
+      "message": {
+        "content": [
+          {
+            "text": "Please summarize this.",
+            "type": "text"
+          }
+        ],
+        "role": "user"
+      },
+      "mid": "reader-user",
+      "ordinal": 1,
+      "role": "user",
+      "run": {
+        "episode": "1",
+        "final": false,
+        "run_id": "say-run"
+      },
+      "time": null,
+      "tool_calls": [],
+      "written_at": 1000
+    },
+    {
+      "message": {
+        "content": [
+          {
+            "text": "I am checking the report.",
+            "type": "text"
+          }
+        ],
+        "role": "assistant"
+      },
+      "mid": "reader-say",
+      "ordinal": 2,
+      "reply_method": "say",
+      "role": "assistant",
+      "run": {
+        "episode": "1",
+        "final": false,
+        "run_id": "say-run"
+      },
+      "time": null,
+      "tool_calls": [],
+      "written_at": 1000
+    },
+    {
+      "delivered_as": {
+        "mode": "steer"
+      },
+      "message": {
+        "content": [
+          {
+            "text": "Focus on the results.",
+            "type": "text"
+          }
+        ],
+        "role": "user"
+      },
+      "mid": "reader-steer",
+      "ordinal": 3,
+      "role": "user",
+      "run": {
+        "episode": "1",
+        "final": false,
+        "run_id": "say-run"
+      },
+      "time": null,
+      "tool_calls": [],
+      "written_at": 1000
+    },
+    {
+      "message": {
+        "content": [
+          {
+            "content": "Read result.",
+            "tool_use_id": "call-1",
+            "type": "tool_result"
+          }
+        ],
+        "role": "user"
+      },
+      "mid": "reader-tool",
+      "ordinal": 4,
+      "role": "user",
+      "run": {
+        "episode": "1",
+        "final": true,
+        "run_id": "say-run"
+      },
+      "time": null,
+      "tool_calls": [],
+      "written_at": 1000
+    },
+    {
+      "message": {
+        "content": [
+          {
+            "text": "The results are ready.",
+            "type": "text"
+          }
+        ],
+        "role": "assistant"
+      },
+      "mid": "reader-text",
+      "ordinal": 5,
+      "reply_method": "text",
+      "role": "assistant",
+      "run": {
+        "episode": "1",
+        "final": false,
+        "run_id": "text-run"
+      },
+      "time": null,
+      "tool_calls": [],
+      "written_at": 1000
+    },
+    {
+      "message": {
+        "content": [
+          {
+            "text": "An earlier unstamped answer.",
+            "type": "text"
+          }
+        ],
+        "role": "assistant"
+      },
+      "mid": "reader-old",
+      "ordinal": 6,
+      "role": "assistant",
+      "run": {
+        "episode": "1",
+        "final": true,
+        "run_id": "old-run"
+      },
+      "time": null,
+      "tool_calls": [],
+      "written_at": 1000
+    },
+    {
+      "message": {
+        "content": [
+          {
+            "text": "Under the replacement method.",
+            "type": "text"
+          }
+        ],
+        "role": "assistant"
+      },
+      "mid": "claude-after-apply",
+      "ordinal": 7,
+      "reply_method": "say",
+      "role": "assistant",
+      "run": {
+        "episode": "1",
+        "final": false,
+        "run_id": "text-run"
+      },
+      "time": null,
+      "tool_calls": [],
+      "written_at": 1000
+    },
+    {
+      "message": {
+        "content": [
+          {
+            "text": "Method now unknown.",
+            "type": "text"
+          }
+        ],
+        "role": "assistant"
+      },
+      "mid": "claude-after-clear",
+      "ordinal": 8,
+      "role": "assistant",
+      "run": {
+        "episode": "1",
+        "final": true,
+        "run_id": "text-run"
+      },
+      "time": null,
+      "tool_calls": [],
+      "written_at": 1000
+    }
+  ]
+}

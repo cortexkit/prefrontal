@@ -1,0 +1,67 @@
+{
+  "caller": "operator",
+  "request": {
+    "method": "review.list_for_user",
+    "params": {
+      "projectId": "project-a"
+    }
+  },
+  "reply": {
+    "result": {
+      "reviews": [
+        {
+          "agentId": "agent_aaaaaaaa",
+          "agentName": "Ada",
+          "projectId": "project-a",
+          "projectRoot": "/projects/a",
+          "id": "rev_03",
+          "subject": {
+            "kind": "diff",
+            "repository": "/projects/a",
+            "base": "1234567890",
+            "head": "abcdef1234"
+          },
+          "askId": null,
+          "createdAtMs": 200,
+          "updatedAtMs": 200,
+          "rounds": 0,
+          "notes": 0,
+          "openNotes": 0,
+          "title": "a 1234567..abcdef1",
+          "agentReplies": 0,
+          "lastAgentReplyAtMs": null,
+          "projectRoots": [
+            "/projects/a",
+            "/projects/a-extra"
+          ]
+        },
+        {
+          "agentId": "agent_aaaaaaaa",
+          "agentName": "Ada",
+          "projectId": "project-a",
+          "projectRoot": "/projects/a",
+          "id": "rev_01",
+          "subject": {
+            "kind": "artifact",
+            "artifact": "art_0000000000000001",
+            "mime": "text/html"
+          },
+          "askId": null,
+          "createdAtMs": 100,
+          "updatedAtMs": 100,
+          "rounds": 0,
+          "notes": 0,
+          "openNotes": 0,
+          "title": "Document 1",
+          "agentReplies": 0,
+          "lastAgentReplyAtMs": null,
+          "projectRoots": [
+            "/projects/a",
+            "/projects/a-extra"
+          ]
+        }
+      ],
+      "nextCursor": null
+    }
+  }
+}

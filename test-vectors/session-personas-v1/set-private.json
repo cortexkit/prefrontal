@@ -1,0 +1,45 @@
+{
+  "frame": "response",
+  "reply": {
+    "result": {
+      "slots": [
+        {
+          "description": "Private quick-session persona.",
+          "persona": "local:persona-private-session@5a2415f826c53a0bd2474d05f515444ade545b7e633701b05832d16ba5fc64fb",
+          "state": "ready",
+          "title": "Z private helper",
+          "version": "5a2415f826c53a0bd2474d05f515444ade545b7e633701b05832d16ba5fc64fb"
+        },
+        {
+          "description": "A quick-session persona for tests.",
+          "persona": "@cortexkit/persona-session-code-web",
+          "state": "ready",
+          "title": "@cortexkit/persona-session-code-web",
+          "version": "1.0.0"
+        },
+        {
+          "description": "A quick-session persona for tests.",
+          "persona": "@cortexkit/persona-session-code",
+          "state": "ready",
+          "title": "@cortexkit/persona-session-code",
+          "version": "1.0.0"
+        }
+      ]
+    }
+  },
+  "request": {
+    "method": "session.set_personas",
+    "params": {
+      "personas": [
+        "local:persona-private-session@5a2415f826c53a0bd2474d05f515444ade545b7e633701b05832d16ba5fc64fb",
+        "@cortexkit/persona-session-code-web",
+        "@cortexkit/persona-session-code"
+      ]
+    }
+  },
+  "route": {
+    "harness": "fed-app:example",
+    "principal": "reserved:callosum",
+    "surface": "management"
+  }
+}

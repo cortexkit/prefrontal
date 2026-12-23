@@ -1,0 +1,23 @@
+{
+  "consumers": [
+    "desktop",
+    "phone"
+  ],
+  "replies": [
+    {
+      "code": "switch_notice_required",
+      "message": "The app has to show first what this move changes. Update the app, then start the move again."
+    }
+  ],
+  "request": {
+    "method": "agent.switch_harness",
+    "params": {
+      "agentId": "switch-app-head",
+      "harness": "claude-code",
+      "model": {
+        "model": "claude",
+        "provider": "anthropic"
+      }
+    }
+  }
+}

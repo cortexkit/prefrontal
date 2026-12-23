@@ -1,0 +1,1 @@
+{"action":"piggyback","agent":"SYNAPSE","agent_id":"ag_synapse","call_position":0,"claim":null,"code_hash":"0078bbf5dd9ece5fb1b16043d644b1a43b0b2b0c539a29f466c5ff3d89c04fd9","created_at":1777593600000,"due_at":1777593600000,"flow_id":"agent-flow","flow_install_id":"install-agent-flow","flow_version":1,"item":{"body":"Synthetic digest.","title":"Example"},"run_id":"digest"}

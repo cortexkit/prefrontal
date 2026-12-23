@@ -1,0 +1,7 @@
+# CI reads the channel here through scripts/ci/read-tool-versions.sh.
+# scripts/tests/test_ci_workflows.py checks it against tests/docker/versions.env.
+# Compiler versions lay out async poll frames differently, so testing on one
+# version and shipping another lets stack-budget regressions through.
+[toolchain]
+channel = "1.100.0"
+components = ["rustfmt", "clippy"]

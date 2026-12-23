@@ -1,0 +1,76 @@
+use super::{BrocaStatusObservation, ManagerRuntime};
+use crate::llm_runner_consumer::{LlmRunnerLineageRunState, LlmRunnerStatusSnapshot};
+use prefrontal_core::manager::ManagerTaskRecord;
+use serde_json::Value;
+use std::sync::Arc;
+
+impl ManagerRuntime {
+    pub(crate) fn remember_broca_status(
+        &self,
+        task: &ManagerTaskRecord,
+        snapshot: &LlmRunnerStatusSnapshot,
+        now: i64,
+    ) {
+        let Some(session_id) = task.session_id.as_ref() else {
+            return;
+        };
+        if let (Some(run_id), Some(state), Some(usage)) = (
+            snapshot.run_id.as_deref(),
+            snapshot.state,
+            snapshot.usage.as_ref(),
+        ) {
+            crate::llm_runner_consumer::spawn_broca_run_generation(
+                Arc::clone(&self.core_ctx.route_cooldown_recorder),
+                task,
+                run_id,
+                state,
+                usage,
+                now,
+            );
+        }
+        let run = self.work.worker_reads.run_state(task);
+        if snapshot.matches_current_run(&run) {
+            // An unrecognized or missing state is not evidence that a pause cleared.
+            if !matches!(
+                snapshot.state,
+                None | Some(
+                    LlmRunnerLineageRunState::Unknown | LlmRunnerLineageRunState::Unrecognized
+                )
+            ) {
+                self.work.remember_spend_limit_pause(
+                    task,
+                    snapshot.is_spend_limit_pause(),
+                    snapshot.run_id.as_deref().or_else(|| run.current_run_id()),
+                    snapshot.spend_limit.as_ref(),
+                    now,
+                );
+            }
+            let label = snapshot.account_limit_label().map(Value::String);
+            let previous = task
+                .progress_json
+                .as_deref()
+                .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+                .and_then(|progress| progress.get("account_limit_pause").cloned());
+            if previous != label {
+                let _ = self.work.persist_progress_key(
+                    &task.background_task_id,
+                    "account_limit_pause",
+                    label,
+                    now,
+                );
+            }
+        }
+        self.broca_run_status
+            .lock()
+            .expect("Broca status cache poisoned")
+            .insert(
+                session_id.clone(),
+                BrocaStatusObservation {
+                    task_id: task.background_task_id.clone(),
+                    started_at: task.started_at.unwrap_or(task.time_created),
+                    observed_at: now,
+                    snapshot: snapshot.clone(),
+                },
+            );
+    }
+}

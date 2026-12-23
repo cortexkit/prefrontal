@@ -1,0 +1,23 @@
+{
+  "frame": "response",
+  "reply": {
+    "result": {
+      "id": "ask-keep",
+      "kept_for_later": {
+        "at_ms": 1800000000000,
+        "note": "Wait for QA."
+      }
+    }
+  },
+  "request": {
+    "method": "ask.keep_for_later",
+    "params": {
+      "id": "ask-keep",
+      "note": "Wait for QA."
+    }
+  },
+  "route": {
+    "harness": "fed-app:1010101010101010",
+    "principal": "reserved:callosum"
+  }
+}

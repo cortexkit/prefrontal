@@ -1,0 +1,56 @@
+{
+  "samples": [
+    {
+      "name": "head-pending",
+      "text": "<system-reminder>\nInbox: 1 notice (1 wake).\n\n## spend_limit_reached\nThe daily overall spend limit of $11.00 is reached ($9.00 spent). Paid work that would cross it is paused while an approval card waits for the person. It continues on its own if they allow it, or when the limit resets at 2026-01-02 00:00 UTC.\n</system-reminder>"
+    },
+    {
+      "method": "notice.list",
+      "name": "app-refused",
+      "params": {},
+      "result": {
+        "mutes": [],
+        "nextCursor": null,
+        "notices": [
+          {
+            "attachments": null,
+            "body": "The daily overall spend limit of $10.00 is reached ($9.00 spent). Paid work that would cross it is refused until it resets at 2026-01-02 00:00 UTC. You can raise the limit in the spend limit settings.",
+            "createdAt": 1767268808000,
+            "id": 1,
+            "key": "spend-limit:17bb55671482822e3ce0915239e40150eda2a9449cf08b5ddb50d3d3222a657f",
+            "muted": false,
+            "prefixLabel": "spend limits reached",
+            "rateLimited": "none",
+            "readAt": null,
+            "requestedSeverity": "attention",
+            "resolution": null,
+            "resolvedAt": null,
+            "senderId": "system",
+            "senderKind": "system",
+            "senderName": "system",
+            "severity": "attention",
+            "state": "unread",
+            "title": "Spend limit reached",
+            "updatedAt": 1767268808000
+          }
+        ]
+      }
+    },
+    {
+      "name": "phone-push-refused",
+      "payload": {
+        "body": "The daily overall spend limit of $10.00 is reached ($9.00 spent). Paid work that would cross it is refused until it resets at 2026-01-02 00:00 UTC. You can raise the limit in the spend limit settings.",
+        "eventAtMs": 1767268808000,
+        "kind": "notice",
+        "noticeId": 1,
+        "sender": {
+          "id": "system",
+          "kind": "system",
+          "name": "Alfonso"
+        },
+        "severity": "attention",
+        "title": "Spend limit reached"
+      }
+    }
+  ]
+}

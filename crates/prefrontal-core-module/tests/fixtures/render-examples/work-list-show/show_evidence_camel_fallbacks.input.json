@@ -1,0 +1,18 @@
+{
+  "now_ms": 1800000000000,
+  "value": {
+    "delivery": {
+      "mutationEvidence": [
+        {
+          "appliedEvidence": "src/b.ts | 1 + then empty",
+          "capturedOutput": "test renderer_deleted ... FAILED",
+          "control": "restored local renderer",
+          "expectedRed": "renderer_deleted",
+          "outcome": "undefended"
+        },
+        {}
+      ]
+    },
+    "id": "wi_show"
+  }
+}

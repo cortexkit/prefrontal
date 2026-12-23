@@ -1,0 +1,172 @@
+[package]
+name = "prefrontal-core-module"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+build = "build.rs"
+description = "The Prefrontal module: coordinates Alfonso agents and the work, questions, notices, boards and rooms they share, under the CortexKit daemon."
+
+# Oldest core release this module supports. The release packager copies it into
+# `release-manifest.json` as `requires_core`, so setup refuses an older core.
+# 0.25.12 will be the first public core that accepts settings marked with a safety
+# level; older ones refuse the settings this module declares.
+[package.metadata.release]
+requires_core = "0.25.12"
+
+[lib]
+name = "prefrontal_core_module"
+path = "src/lib.rs"
+
+[features]
+heap-profile = ["prefrontal-base/heap-profile", "dep:tikv-jemallocator", "dep:tikv-jemalloc-ctl", "dep:jemalloc_pprof"]
+# Integration tests compile the library as a dependency, without cfg(test).
+test-support = [
+    "prefrontal-base/test-support",
+    "prefrontal-campaign/test-support",
+    "prefrontal-core-store/test-support",
+]
+# fault-seams enables the writable identity schema for migration tests. A binary
+# built with it may serve only stores and connection files under test scratch.
+fault-seams = ["prefrontal-base/fault-seams", "prefrontal-core-store/fault-seams"]
+
+[[bin]]
+name = "ck-prefrontal"
+path = "src/main.rs"
+
+[[bin]]
+name = "heap-profile-smoke"
+path = "src/bin/heap_profile_smoke.rs"
+required-features = ["heap-profile"]
+test = false
+
+[[test]]
+name = "role_check"
+path = "tests/role_check/main.rs"
+
+[[test]]
+name = "role_pinning"
+path = "tests/role_pinning/main.rs"
+
+[[test]]
+name = "role_migration_spec"
+path = "tests/role_migration_spec/main.rs"
+
+[build-dependencies]
+sha2 = { workspace = true }
+
+[dependencies]
+cortexkit-role-agent-data = "=0.4.2"
+cortexkit-doctor = { workspace = true }
+fs2 = "0.4"
+tempfile = { workspace = true }
+prefrontal-base = { path = "../prefrontal-base" }
+prefrontal-campaign = { path = "../prefrontal-campaign" }
+tikv-jemallocator = { version = "0.7", features = ["profiling"], optional = true }
+tikv-jemalloc-ctl = { version = "0.7", features = ["stats"], optional = true }
+# Online symbolization also handles macOS, where Linux process mappings are absent.
+jemalloc_pprof = { version = "0.9", features = ["symbolize"], optional = true }
+cortexkit-presence = { workspace = true }
+cortexkit-role-agent-inbox = { workspace = true }
+cortexkit-role-budget = { workspace = true }
+async-nats = { workspace = true, default-features = false, features = ["jetstream", "kv", "nkeys", "nuid", "ring", "server_2_10"] }
+cortexkit-bus-naming = { workspace = true }
+cortexkit-bus-trait = { workspace = true }
+cortexkit-bus-client = { workspace = true }
+cortexkit-bus-nats = { workspace = true }
+async-trait = { workspace = true }
+ck-prefrontal-harness = { path = "../ck-prefrontal-harness" }
+cortexkit-claustrum-client = { workspace = true }
+prefrontal-core = { path = "../prefrontal-core" }
+prefrontal-process = { path = "../prefrontal-process" }
+prefrontal-core-store = { path = "../prefrontal-core-store" }
+cortexkit-cow = { path = "../cortexkit-cow" }
+arc-swap = { workspace = true }
+libc = { workspace = true }
+glob = "0.3"
+futures-util = { workspace = true }
+cortexkit-store-types = { workspace = true }
+cortexkit-store = { workspace = true }
+cortexkit-paths = { workspace = true }
+cortexkit-project-identity = { workspace = true }
+cortexkit-agent-identity = { workspace = true }
+cortexkit-push-seal = { workspace = true }
+image = { workspace = true }
+cortexkit-persona = "=0.2.1"
+minijinja = { workspace = true }
+semver = { workspace = true }
+base64 = { workspace = true }
+blake3 = { workspace = true }
+chrono = { workspace = true }
+chrono-tz = { workspace = true }
+reqwest = { workspace = true }
+rustls = { workspace = true }
+regex = "1"
+rand_core = { workspace = true }
+subc-protocol = { workspace = true }
+subc-transport = { workspace = true }
+subc-client-rs = { workspace = true }
+subc-control = { workspace = true }
+subc-os = { workspace = true }
+subc-jsonc = { workspace = true }
+cortexkit-role-tool-provider = { workspace = true }
+cortexkit-role-tool-display = { workspace = true }
+cortexkit-role-llm-runner = { workspace = true }
+cortexkit-role-compaction = { workspace = true }
+cortexkit-role-step-transform-provider = { workspace = true }
+# The routing/v1 contract: core declares its routing consumers in its manifest's
+# role_declarations slot with this crate's typed, validated ConsumerDeclarations.
+cortexkit-role-routing = { workspace = true }
+serde = { workspace = true }
+# raw_value: the Pi transcript index probes records without building a JSON tree.
+serde_json = { workspace = true, features = ["raw_value"] }
+serde_jcs = "0.2"
+# Flow sink refusals name the path to the field serde rejected.
+serde_path_to_error = "0.1"
+# One-shot JSON contracts send a JSON Schema generated from the type their reply decodes into.
+schemars = { workspace = true }
+# Program calls validate the same JSON Schemas the head host publishes.
+jsonschema = { version = "=0.58.6", default-features = false }
+sha2 = { workspace = true }
+zeroize = "1"
+tokio = { workspace = true }
+tracing = { workspace = true }
+toml = { version = "1.1.6", default-features = false, features = ["std", "parse", "serde"] }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = [
+    'cfg(compile_fail_probe_attachments)',
+    'cfg(compile_fail_probe_campaign)',
+    'cfg(compile_fail_probe_consult)',
+    'cfg(compile_fail_probe_gather_evidence)',
+    'cfg(compile_fail_probe_spec)',
+    'cfg(compile_fail_probe_wake_external_events)',
+] }
+
+[dev-dependencies]
+prefrontal-base = { path = "../prefrontal-base", features = ["test-support"] }
+prefrontal-campaign = { path = "../prefrontal-campaign", features = ["test-support"] }
+cortexkit-role-routing = { workspace = true, features = ["test-vectors"] }
+cortexkit-role-tool-display = { workspace = true, features = ["test-vectors"] }
+cortexkit-role-llm-runner = { workspace = true, features = ["test-vectors"] }
+cortexkit-role-llm-runner-conformance = { workspace = true }
+cortexkit-role-step-transform-provider = { workspace = true, features = ["test-vectors"] }
+subc-daemon = { workspace = true }
+subc-client-rs = { workspace = true, features = ["test-support"] }
+prefrontal-core-module = { path = ".", features = ["fault-seams", "test-support"] }
+cortexkit-bus-inmemory = { workspace = true }
+prefrontal-bus-rig = { path = "../prefrontal-bus-rig" }
+syn = { version = "2", features = ["full", "visit"] }
+quote = "1"
+proc-macro2 = { version = "1", features = ["span-locations"] }
+prefrontal-test-support = { path = "../prefrontal-test-support", features = ["test-support"] }
+prefrontal-core-store = { path = "../prefrontal-core-store", features = ["fault-seams", "test-support"] }
+tokio = { workspace = true, features = ["macros", "rt", "time", "test-util"] }
+ed25519-dalek = { workspace = true }
+rusqlite = { workspace = true }
+cortexkit-role-tool-provider-conformance = { workspace = true }
+cortexkit-doctor-conformance = { workspace = true }
+cortexkit-log-manifest = { workspace = true }
+# The shared held-reply/v1 vector bytes pin core's held-reply recognition.
+cortexkit-role-tool-provider = { workspace = true, features = ["test-vectors"] }
+cortexkit-role-harness = { workspace = true }

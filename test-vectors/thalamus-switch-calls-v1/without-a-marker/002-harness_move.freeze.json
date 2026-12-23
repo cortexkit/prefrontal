@@ -1,0 +1,50 @@
+{
+  "answer": {
+    "result": {
+      "idle": true,
+      "queued": 0,
+      "sealed": {
+        "fits": false,
+        "parts": [
+          {
+            "first": 1,
+            "incarnation": "de20e18a2a2b107a8faef98f286cff1a",
+            "locator": "p1.025670ce80f83a57.281d761f7c6812d4cc61de17b383c0561a7c81d20c7f319705748279a319425b",
+            "position": "s1.55",
+            "store": "thalamus-harness",
+            "tag_before": 0,
+            "through": {
+              "mid": "msg_19e70448822000rder0000000034",
+              "ordinal": 25,
+              "tag_checkpoint": 25
+            }
+          }
+        ]
+      },
+      "through": {
+        "mid": "msg_2a1e2915a001a52oP66EpyE20b",
+        "source_entry": 32
+      }
+    }
+  },
+  "request": {
+    "method": "harness_move.freeze",
+    "params": {
+      "move_id": "switch-to-claude-code",
+      "request_key": "switch-to-claude-code/freeze",
+      "sealed": {
+        "to": {
+          "harness": "claude-code",
+          "model": {
+            "model": "claude-haiku-5-5",
+            "provider": "anthropic"
+          }
+        }
+      }
+    }
+  },
+  "route": {
+    "harness": "opencode2",
+    "session": "ses_harness_move_border"
+  }
+}

@@ -1,0 +1,58 @@
+{
+  "reply": {
+    "result": {
+      "activeCounts": {},
+      "closedAsks": [],
+      "paused": [],
+      "pausedCounts": {},
+      "pendingPlanChanges": 0,
+      "persona": {
+        "id": "@cortexkit/persona-swe-head",
+        "source": {
+          "kind": "catalog",
+          "package": "@cortexkit/persona-swe-head",
+          "version": "1.2.3"
+        },
+        "title": "SWE head"
+      },
+      "project": {
+        "id": "project-reef",
+        "roots": [
+          "/work/hire-app/project"
+        ],
+        "working_root": "/work/hire-app/project"
+      },
+      "purpose": "Triage new GitHub issues for this project.",
+      "reports": [],
+      "reports_to": {
+        "agent_id": "agent_00000002",
+        "name": "parent"
+      },
+      "runnerHeadModel": {
+        "model": "claude-opus-4-7",
+        "provider": "anthropic",
+        "service_tier": "standard"
+      },
+      "runnerModule": "thalamus-harness",
+      "running": [],
+      "runningCounts": {},
+      "start_folder": "/work/hire-app/project",
+      "statusHistory": [],
+      "timeline": {
+        "events": []
+      },
+      "work": [],
+      "workCounts": {}
+    }
+  },
+  "request": {
+    "method": "agent.details",
+    "params": {
+      "agentId": "agent_00000005"
+    }
+  },
+  "route": {
+    "harness": "fed-phone:details",
+    "principal": "reserved:callosum"
+  }
+}

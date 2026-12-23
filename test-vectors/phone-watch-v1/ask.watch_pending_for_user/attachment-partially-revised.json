@@ -1,0 +1,84 @@
+{
+  "asOf": {
+    "incarnation": "00000000000000000000000000000000",
+    "seq": 8
+  },
+  "changed": [
+    {
+      "row": {
+        "answerKind": "free_form",
+        "answerPhotos": true,
+        "askedAt": 1700000000000,
+        "askerSessionID": "ses_a",
+        "attachments": [
+          {
+            "artifactId": "art_0000000000000002",
+            "attachedAtMs": 1700000000000,
+            "byteCount": 10,
+            "earlier": [
+              {
+                "artifactId": "art_0000000000000001",
+                "attachedAtMs": 1700000000000,
+                "byteCount": 10,
+                "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              }
+            ],
+            "kind": "file",
+            "mime": "text/markdown",
+            "sealed": true,
+            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "sourcePath": "/project/design.md",
+            "title": "design.md"
+          },
+          {
+            "artifactId": "art_0000000000000004",
+            "attachedAtMs": 1700000000000,
+            "byteCount": 10,
+            "kind": "file",
+            "mime": "text/markdown",
+            "sealed": true,
+            "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "sourcePath": "/project/other.md",
+            "title": "design.md"
+          }
+        ],
+        "blocking": false,
+        "deliver": "phone",
+        "materialDamage": false,
+        "purpose": "general",
+        "question": "Proceed with ask-lineage?",
+        "recipientKind": "user",
+        "requestID": "ask-lineage",
+        "revision": 3,
+        "revisions": [
+          {
+            "question": "Proceed with ask-lineage?",
+            "revision": 1,
+            "supersededAtMs": 1700000000000
+          },
+          {
+            "question": "Proceed with ask-lineage?",
+            "revision": 2,
+            "supersededAtMs": 1700000000000
+          }
+        ],
+        "silencePolicy": {
+          "effectiveAutonomy": 0.0,
+          "mode": "block"
+        },
+        "updatedAtMs": 1700000000000,
+        "urgency": "normal"
+      },
+      "version": 8
+    }
+  ],
+  "cursor": {
+    "incarnation": "00000000000000000000000000000000",
+    "scope": "d4f8a19006b3369200f466bddcb2886af542f55d9998489ac21326b0651d9ed5",
+    "seq": 7
+  },
+  "ids": [
+    "ask-lineage"
+  ],
+  "kind": "changes"
+}

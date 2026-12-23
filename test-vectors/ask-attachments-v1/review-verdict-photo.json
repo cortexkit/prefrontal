@@ -1,0 +1,94 @@
+{
+  "reply": {
+    "result": {
+      "alreadyAnswered": false,
+      "clientNoteIds": {
+        "c1": "n1"
+      },
+      "ok": true,
+      "request": {
+        "answer": "revise",
+        "answerArtifactIds": [
+          "<review-artifact>"
+        ],
+        "answerAttachments": [
+          {
+            "artifactId": "<review-artifact>",
+            "byteCount": 25,
+            "kind": "file",
+            "mime": "image/png",
+            "sealed": true,
+            "title": "margin.png"
+          }
+        ],
+        "answerKind": "single",
+        "answerPhotos": true,
+        "answeredAt": 3000,
+        "answeredAtMs": 3000,
+        "askedAt": 1000,
+        "askerAgentID": "<asking-agent>",
+        "askerSessionID": "<asking-session>",
+        "attachments": [
+          {
+            "artifactId": "<review-artifact>",
+            "attachedAtMs": 1000,
+            "byteCount": 25,
+            "kind": "file",
+            "mime": "image/png",
+            "sealed": true,
+            "sha256": "298296bb0742451c06cfe41e349702e1f433c70ba39cb621b0d630668434d94f",
+            "title": "margin.png"
+          }
+        ],
+        "blocking": false,
+        "defaultDecision": "revise",
+        "deliver": "phone",
+        "materialDamage": false,
+        "options": [
+          {
+            "label": "approve"
+          },
+          {
+            "label": "revise"
+          }
+        ],
+        "purpose": "general",
+        "question": "Is the reviewed file ready to approve?",
+        "recipientKind": "user",
+        "renudgeAttempts": 0,
+        "requestID": "<review-ask>",
+        "review": "rv_photo_vector",
+        "silencePolicy": {
+          "effectiveAutonomy": 0.0,
+          "mode": "block"
+        },
+        "urgency": "normal"
+      },
+      "review": "rv_photo_vector",
+      "reviewRound": 2
+    }
+  },
+  "request": {
+    "method": "ask.persist_answer",
+    "params": {
+      "answer": "revise",
+      "answeredAt": 3000,
+      "attachments": [
+        {
+          "attachment_id": "<review-photo>",
+          "filename": "margin.png"
+        }
+      ],
+      "requestID": "<review-ask>",
+      "reviewRound": {
+        "notes": [
+          {
+            "clientNoteId": "c1",
+            "kind": "comment",
+            "text": "The photo shows the wrong margin."
+          }
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "vectors": [
+    {
+      "bytes": "Room posts\n#fleet-notices: 2 new posts (PINE, WILLOW; seq 1-3), none address you",
+      "name": "digest-none-addressed"
+    },
+    {
+      "bytes": "Room posts\n#fleet-notices: 2 new posts (PINE; seq 8-11), 1 address you",
+      "name": "digest-addressed"
+    },
+    {
+      "bytes": "<system-reminder>\n<channel-notice room=\"room-fleet-notices\" unread=\"4\" mention=\"false\">\n#fleet-notices: 1 new posts (PINE; seq 6-6), 1 address you\n  [#6] PINE: Please review the rollout.\n</channel-notice>\n</system-reminder>",
+      "name": "addressed-root"
+    },
+    {
+      "bytes": "<system-reminder>\n<channel-notice room=\"room-fleet-notices\" unread=\"2\" mention=\"true\" thread=\"7\">\n#fleet-notices: 1 new posts (WILLOW; seq 8-8), 1 address you\n  [#8 reply to #7] WILLOW: @PINE can you confirm?\n</channel-notice>\n</system-reminder>",
+      "name": "addressed-thread"
+    },
+    {
+      "bytes": "<system-reminder>\n<channel-notice room=\"room-fleet-notices\" unread=\"5\" mention=\"false\" thread=\"7\">\n#fleet-notices: 3 new posts (WILLOW, LAKE, MC; seq 8-10), 3 address you\n  [#8 reply to #7] WILLOW: confirmed on engram\n  [#9 reply to #7] LAKE: confirmed on subc\n  [#10 reply to #9] MC: not seen here\n</channel-notice>\n</system-reminder>",
+      "name": "addressed-thread-grouped"
+    }
+  ],
+  "version": 1
+}

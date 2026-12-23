@@ -1,0 +1,1 @@
+{"agent_id":"agent_1234","delivery_id":"handoff_sample_v1","family":"peer","gen":2,"item":{"attention":"wake","created_at_ms":10000,"kind":"peer_message","text":"Hello from A"},"sender":{"agent_id":"core","name":"Alice"},"v":1}

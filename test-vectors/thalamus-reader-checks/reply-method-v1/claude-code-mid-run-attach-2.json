@@ -1,0 +1,102 @@
+{
+  "frames": [
+    {
+      "event": {
+        "type": "display_reset"
+      },
+      "kind": "display",
+      "seq": 1
+    },
+    {
+      "event": {
+        "delta": "Under the replacement method.",
+        "message_id": "",
+        "mid": "claude-after-apply",
+        "part": "0",
+        "type": "text_delta"
+      },
+      "kind": "display",
+      "seq": 2
+    },
+    {
+      "cursor": {
+        "session": "e64aa76bf68e4d15",
+        "sub_index": 0,
+        "wal_seq": 6
+      },
+      "event": {
+        "mid": "claude-after-clear",
+        "type": "message_started"
+      },
+      "kind": "control",
+      "seq": 3
+    },
+    {
+      "event": {
+        "delta": "Method now unknown.",
+        "message_id": "",
+        "mid": "claude-after-clear",
+        "part": "0",
+        "type": "text_delta"
+      },
+      "kind": "display",
+      "seq": 4
+    }
+  ],
+  "head": {
+    "first_ordinal": 1,
+    "head": {
+      "session": "e64aa76bf68e4d15",
+      "sub_index": 1,
+      "wal_seq": 5
+    },
+    "history_version": 1,
+    "host": "unknown",
+    "incarnation": "inc_01fde1d5fe0949e39ac519ef0c216002",
+    "input": {
+      "attachments": "unknown"
+    },
+    "last_ordinal": 7,
+    "last_run_state": {
+      "run_id": "text-run",
+      "state": "active"
+    },
+    "model": {
+      "model": "claude-opus-5",
+      "provider": "anthropic"
+    },
+    "retention_policy": {
+      "archive_after_days": 0,
+      "backup": false,
+      "keep": "forever",
+      "request_dumps": false
+    },
+    "retention_state": {
+      "source": "runner"
+    },
+    "sender": {
+      "interrupt": true,
+      "modes": [
+        "tool_result",
+        "turn_system",
+        "steer",
+        "idle_start"
+      ],
+      "owner": true
+    },
+    "updated_at": 1000000,
+    "usage": {
+      "by_model": [
+        {
+          "model": "",
+          "provider": "",
+          "steps": 4,
+          "unreported_steps": 4
+        }
+      ],
+      "since": "say-run",
+      "steps": 4,
+      "unreported_steps": 4
+    }
+  }
+}

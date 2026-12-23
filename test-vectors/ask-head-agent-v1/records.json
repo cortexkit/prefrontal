@@ -1,0 +1,89 @@
+{
+  "get": {
+    "head_without_residence": {
+      "answerKind": "free_form",
+      "answerPhotos": true,
+      "askedAt": 1001,
+      "askerAgentID": "agent_head_vector",
+      "askerSessionID": "ses_parent",
+      "blocking": false,
+      "deliver": "phone",
+      "materialDamage": false,
+      "purpose": "general",
+      "question": "Should I proceed?",
+      "recipientKind": "user",
+      "renudgeAttempts": 0,
+      "requestID": "ask_head_agent_head_v1",
+      "silencePolicy": {
+        "effectiveAutonomy": 0.0,
+        "mode": "block"
+      },
+      "urgency": "normal"
+    },
+    "worker": {
+      "answerKind": "free_form",
+      "answerPhotos": true,
+      "askedAt": 1000,
+      "askerAgentID": "agent_head_vector",
+      "askerSessionID": "ses_broca_child",
+      "blocking": false,
+      "deliver": "phone",
+      "headAgentId": "agent_head_vector",
+      "materialDamage": false,
+      "purpose": "general",
+      "question": "Which route should the worker take?",
+      "recipientKind": "user",
+      "renudgeAttempts": 0,
+      "requestID": "ask_head_agent_worker_v1",
+      "silencePolicy": {
+        "effectiveAutonomy": 0.0,
+        "mode": "block"
+      },
+      "urgency": "normal"
+    }
+  },
+  "list_pending_for_user": [
+    {
+      "answerKind": "free_form",
+      "answerPhotos": true,
+      "askedAt": 1000,
+      "askerAgentID": "agent_head_vector",
+      "askerSessionID": "ses_broca_child",
+      "blocking": false,
+      "deliver": "phone",
+      "headAgentId": "agent_head_vector",
+      "materialDamage": false,
+      "purpose": "general",
+      "question": "Which route should the worker take?",
+      "recipientKind": "user",
+      "renudgeAttempts": 0,
+      "requestID": "ask_head_agent_worker_v1",
+      "silencePolicy": {
+        "effectiveAutonomy": 0.0,
+        "mode": "block"
+      },
+      "urgency": "normal"
+    },
+    {
+      "answerKind": "free_form",
+      "answerPhotos": true,
+      "askedAt": 1001,
+      "askerAgentID": "agent_head_vector",
+      "askerSessionID": "ses_parent",
+      "blocking": false,
+      "deliver": "phone",
+      "materialDamage": false,
+      "purpose": "general",
+      "question": "Should I proceed?",
+      "recipientKind": "user",
+      "renudgeAttempts": 0,
+      "requestID": "ask_head_agent_head_v1",
+      "silencePolicy": {
+        "effectiveAutonomy": 0.0,
+        "mode": "block"
+      },
+      "urgency": "normal"
+    }
+  ],
+  "tag": "ask-head-agent-v1"
+}

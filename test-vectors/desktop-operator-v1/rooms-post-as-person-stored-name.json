@@ -1,0 +1,24 @@
+{
+  "frame": "response",
+  "reply": {
+    "result": {
+      "eventId": "local-ev:18:rm_desktop_channel:1:5",
+      "roomId": "rm_desktop_channel",
+      "state": "committed"
+    }
+  },
+  "request": {
+    "method": "rooms.post",
+    "params": {
+      "roomId": "rm_desktop_channel",
+      "sendId": "desk-post-stored-name",
+      "text": "From Robin Example on the desktop"
+    }
+  },
+  "route": {
+    "harness": "ck-desktop",
+    "principal": "direct",
+    "scope": null,
+    "session": "ckdesk-install"
+  }
+}

@@ -1,0 +1,569 @@
+{
+  "list": {
+    "reply": {
+      "mutes": [],
+      "nextCursor": null,
+      "notices": [
+        {
+          "attachments": null,
+          "body": "Review is ready again",
+          "createdAt": 1700000000000,
+          "id": 1,
+          "key": "release:review",
+          "message": {
+            "callKey": "say-update",
+            "deliver": "none",
+            "harness": "harness-example",
+            "runner": "runner-example",
+            "sessionId": "session-example"
+          },
+          "muted": false,
+          "rateLimited": "none",
+          "readAt": null,
+          "requestedSeverity": "attention",
+          "resolution": "Review is complete",
+          "resolvedAt": 1700000000000,
+          "senderId": "release-head",
+          "senderKind": "agent",
+          "senderName": "release-head",
+          "severity": "attention",
+          "state": "resolved",
+          "title": "Review is ready again",
+          "updatedAt": 1700000000000
+        },
+        {
+          "attachments": null,
+          "body": "Report is saved",
+          "createdAt": 1700000000000,
+          "id": 3,
+          "key": null,
+          "message": {
+            "callKey": "say-info",
+            "deliver": "none",
+            "harness": "harness-example",
+            "runner": "runner-example",
+            "sessionId": "session-example"
+          },
+          "muted": false,
+          "rateLimited": "none",
+          "readAt": null,
+          "requestedSeverity": "info",
+          "resolution": null,
+          "resolvedAt": null,
+          "senderId": "release-head",
+          "senderKind": "agent",
+          "senderName": "release-head",
+          "severity": "info",
+          "state": "unread",
+          "title": "Report is saved",
+          "updatedAt": 1700000000000
+        },
+        {
+          "attachments": null,
+          "body": "Build needs input",
+          "createdAt": 1700000000000,
+          "id": 2,
+          "key": null,
+          "message": {
+            "callKey": "say-phone",
+            "deliver": "phone",
+            "harness": "harness-example",
+            "runner": "runner-example",
+            "sessionId": "session-example"
+          },
+          "muted": false,
+          "rateLimited": "none",
+          "readAt": null,
+          "requestedSeverity": "attention",
+          "resolution": null,
+          "resolvedAt": null,
+          "senderId": "release-head",
+          "senderKind": "agent",
+          "senderName": "release-head",
+          "severity": "attention",
+          "state": "unread",
+          "title": "Build needs input",
+          "updatedAt": 1700000000000
+        }
+      ]
+    },
+    "request": {
+      "method": "notice.list",
+      "params": {}
+    }
+  },
+  "watch": {
+    "changes": [
+      {
+        "asOf": {
+          "incarnation": "00000000000000000000000000000000",
+          "seq": null
+        },
+        "changed": [
+          {
+            "row": {
+              "mutes": [],
+              "nextCursor": null,
+              "notices": [
+                {
+                  "attachments": null,
+                  "body": "Review is ready",
+                  "createdAt": 1700000000000,
+                  "id": 1,
+                  "key": "release:review",
+                  "message": {
+                    "callKey": "say-desktop",
+                    "deliver": "desktop",
+                    "harness": "harness-example",
+                    "runner": "runner-example",
+                    "sessionId": "session-example"
+                  },
+                  "muted": false,
+                  "rateLimited": "none",
+                  "readAt": null,
+                  "requestedSeverity": "attention",
+                  "resolution": null,
+                  "resolvedAt": null,
+                  "senderId": "release-head",
+                  "senderKind": "agent",
+                  "senderName": "release-head",
+                  "severity": "attention",
+                  "state": "unread",
+                  "title": "Review is ready",
+                  "updatedAt": 1700000000000
+                }
+              ]
+            },
+            "version": null
+          }
+        ],
+        "cursor": {
+          "incarnation": "00000000000000000000000000000000",
+          "scope": null,
+          "seq": null
+        },
+        "ids": [
+          "notices"
+        ],
+        "kind": "changes"
+      },
+      {
+        "asOf": {
+          "incarnation": "00000000000000000000000000000000",
+          "seq": null
+        },
+        "changed": [
+          {
+            "row": {
+              "mutes": [],
+              "nextCursor": null,
+              "notices": [
+                {
+                  "attachments": null,
+                  "body": "Build needs input",
+                  "createdAt": 1700000000000,
+                  "id": 2,
+                  "key": null,
+                  "message": {
+                    "callKey": "say-phone",
+                    "deliver": "phone",
+                    "harness": "harness-example",
+                    "runner": "runner-example",
+                    "sessionId": "session-example"
+                  },
+                  "muted": false,
+                  "rateLimited": "none",
+                  "readAt": null,
+                  "requestedSeverity": "attention",
+                  "resolution": null,
+                  "resolvedAt": null,
+                  "senderId": "release-head",
+                  "senderKind": "agent",
+                  "senderName": "release-head",
+                  "severity": "attention",
+                  "state": "unread",
+                  "title": "Build needs input",
+                  "updatedAt": 1700000000000
+                },
+                {
+                  "attachments": null,
+                  "body": "Review is ready",
+                  "createdAt": 1700000000000,
+                  "id": 1,
+                  "key": "release:review",
+                  "message": {
+                    "callKey": "say-desktop",
+                    "deliver": "desktop",
+                    "harness": "harness-example",
+                    "runner": "runner-example",
+                    "sessionId": "session-example"
+                  },
+                  "muted": false,
+                  "rateLimited": "none",
+                  "readAt": null,
+                  "requestedSeverity": "attention",
+                  "resolution": null,
+                  "resolvedAt": null,
+                  "senderId": "release-head",
+                  "senderKind": "agent",
+                  "senderName": "release-head",
+                  "severity": "attention",
+                  "state": "unread",
+                  "title": "Review is ready",
+                  "updatedAt": 1700000000000
+                }
+              ]
+            },
+            "version": null
+          }
+        ],
+        "cursor": {
+          "incarnation": "00000000000000000000000000000000",
+          "scope": null,
+          "seq": null
+        },
+        "ids": [
+          "notices"
+        ],
+        "kind": "changes"
+      },
+      {
+        "asOf": {
+          "incarnation": "00000000000000000000000000000000",
+          "seq": null
+        },
+        "changed": [
+          {
+            "row": {
+              "mutes": [],
+              "nextCursor": null,
+              "notices": [
+                {
+                  "attachments": null,
+                  "body": "Report is saved",
+                  "createdAt": 1700000000000,
+                  "id": 3,
+                  "key": null,
+                  "message": {
+                    "callKey": "say-info",
+                    "deliver": "none",
+                    "harness": "harness-example",
+                    "runner": "runner-example",
+                    "sessionId": "session-example"
+                  },
+                  "muted": false,
+                  "rateLimited": "none",
+                  "readAt": null,
+                  "requestedSeverity": "info",
+                  "resolution": null,
+                  "resolvedAt": null,
+                  "senderId": "release-head",
+                  "senderKind": "agent",
+                  "senderName": "release-head",
+                  "severity": "info",
+                  "state": "unread",
+                  "title": "Report is saved",
+                  "updatedAt": 1700000000000
+                },
+                {
+                  "attachments": null,
+                  "body": "Build needs input",
+                  "createdAt": 1700000000000,
+                  "id": 2,
+                  "key": null,
+                  "message": {
+                    "callKey": "say-phone",
+                    "deliver": "phone",
+                    "harness": "harness-example",
+                    "runner": "runner-example",
+                    "sessionId": "session-example"
+                  },
+                  "muted": false,
+                  "rateLimited": "none",
+                  "readAt": null,
+                  "requestedSeverity": "attention",
+                  "resolution": null,
+                  "resolvedAt": null,
+                  "senderId": "release-head",
+                  "senderKind": "agent",
+                  "senderName": "release-head",
+                  "severity": "attention",
+                  "state": "unread",
+                  "title": "Build needs input",
+                  "updatedAt": 1700000000000
+                },
+                {
+                  "attachments": null,
+                  "body": "Review is ready",
+                  "createdAt": 1700000000000,
+                  "id": 1,
+                  "key": "release:review",
+                  "message": {
+                    "callKey": "say-desktop",
+                    "deliver": "desktop",
+                    "harness": "harness-example",
+                    "runner": "runner-example",
+                    "sessionId": "session-example"
+                  },
+                  "muted": false,
+                  "rateLimited": "none",
+                  "readAt": null,
+                  "requestedSeverity": "attention",
+                  "resolution": null,
+                  "resolvedAt": null,
+                  "senderId": "release-head",
+                  "senderKind": "agent",
+                  "senderName": "release-head",
+                  "severity": "attention",
+                  "state": "unread",
+                  "title": "Review is ready",
+                  "updatedAt": 1700000000000
+                }
+              ]
+            },
+            "version": null
+          }
+        ],
+        "cursor": {
+          "incarnation": "00000000000000000000000000000000",
+          "scope": null,
+          "seq": null
+        },
+        "ids": [
+          "notices"
+        ],
+        "kind": "changes"
+      },
+      {
+        "asOf": {
+          "incarnation": "00000000000000000000000000000000",
+          "seq": null
+        },
+        "changed": [
+          {
+            "row": {
+              "mutes": [],
+              "nextCursor": null,
+              "notices": [
+                {
+                  "attachments": null,
+                  "body": "Review is ready again",
+                  "createdAt": 1700000000000,
+                  "id": 1,
+                  "key": "release:review",
+                  "message": {
+                    "callKey": "say-update",
+                    "deliver": "none",
+                    "harness": "harness-example",
+                    "runner": "runner-example",
+                    "sessionId": "session-example"
+                  },
+                  "muted": false,
+                  "rateLimited": "none",
+                  "readAt": null,
+                  "requestedSeverity": "attention",
+                  "resolution": null,
+                  "resolvedAt": null,
+                  "senderId": "release-head",
+                  "senderKind": "agent",
+                  "senderName": "release-head",
+                  "severity": "attention",
+                  "state": "unread",
+                  "title": "Review is ready again",
+                  "updatedAt": 1700000000000
+                },
+                {
+                  "attachments": null,
+                  "body": "Report is saved",
+                  "createdAt": 1700000000000,
+                  "id": 3,
+                  "key": null,
+                  "message": {
+                    "callKey": "say-info",
+                    "deliver": "none",
+                    "harness": "harness-example",
+                    "runner": "runner-example",
+                    "sessionId": "session-example"
+                  },
+                  "muted": false,
+                  "rateLimited": "none",
+                  "readAt": null,
+                  "requestedSeverity": "info",
+                  "resolution": null,
+                  "resolvedAt": null,
+                  "senderId": "release-head",
+                  "senderKind": "agent",
+                  "senderName": "release-head",
+                  "severity": "info",
+                  "state": "unread",
+                  "title": "Report is saved",
+                  "updatedAt": 1700000000000
+                },
+                {
+                  "attachments": null,
+                  "body": "Build needs input",
+                  "createdAt": 1700000000000,
+                  "id": 2,
+                  "key": null,
+                  "message": {
+                    "callKey": "say-phone",
+                    "deliver": "phone",
+                    "harness": "harness-example",
+                    "runner": "runner-example",
+                    "sessionId": "session-example"
+                  },
+                  "muted": false,
+                  "rateLimited": "none",
+                  "readAt": null,
+                  "requestedSeverity": "attention",
+                  "resolution": null,
+                  "resolvedAt": null,
+                  "senderId": "release-head",
+                  "senderKind": "agent",
+                  "senderName": "release-head",
+                  "severity": "attention",
+                  "state": "unread",
+                  "title": "Build needs input",
+                  "updatedAt": 1700000000000
+                }
+              ]
+            },
+            "version": null
+          }
+        ],
+        "cursor": {
+          "incarnation": "00000000000000000000000000000000",
+          "scope": null,
+          "seq": null
+        },
+        "ids": [
+          "notices"
+        ],
+        "kind": "changes"
+      },
+      {
+        "asOf": {
+          "incarnation": "00000000000000000000000000000000",
+          "seq": null
+        },
+        "changed": [
+          {
+            "row": {
+              "mutes": [],
+              "nextCursor": null,
+              "notices": [
+                {
+                  "attachments": null,
+                  "body": "Review is ready again",
+                  "createdAt": 1700000000000,
+                  "id": 1,
+                  "key": "release:review",
+                  "message": {
+                    "callKey": "say-update",
+                    "deliver": "none",
+                    "harness": "harness-example",
+                    "runner": "runner-example",
+                    "sessionId": "session-example"
+                  },
+                  "muted": false,
+                  "rateLimited": "none",
+                  "readAt": null,
+                  "requestedSeverity": "attention",
+                  "resolution": "Review is complete",
+                  "resolvedAt": 1700000000000,
+                  "senderId": "release-head",
+                  "senderKind": "agent",
+                  "senderName": "release-head",
+                  "severity": "attention",
+                  "state": "resolved",
+                  "title": "Review is ready again",
+                  "updatedAt": 1700000000000
+                },
+                {
+                  "attachments": null,
+                  "body": "Report is saved",
+                  "createdAt": 1700000000000,
+                  "id": 3,
+                  "key": null,
+                  "message": {
+                    "callKey": "say-info",
+                    "deliver": "none",
+                    "harness": "harness-example",
+                    "runner": "runner-example",
+                    "sessionId": "session-example"
+                  },
+                  "muted": false,
+                  "rateLimited": "none",
+                  "readAt": null,
+                  "requestedSeverity": "info",
+                  "resolution": null,
+                  "resolvedAt": null,
+                  "senderId": "release-head",
+                  "senderKind": "agent",
+                  "senderName": "release-head",
+                  "severity": "info",
+                  "state": "unread",
+                  "title": "Report is saved",
+                  "updatedAt": 1700000000000
+                },
+                {
+                  "attachments": null,
+                  "body": "Build needs input",
+                  "createdAt": 1700000000000,
+                  "id": 2,
+                  "key": null,
+                  "message": {
+                    "callKey": "say-phone",
+                    "deliver": "phone",
+                    "harness": "harness-example",
+                    "runner": "runner-example",
+                    "sessionId": "session-example"
+                  },
+                  "muted": false,
+                  "rateLimited": "none",
+                  "readAt": null,
+                  "requestedSeverity": "attention",
+                  "resolution": null,
+                  "resolvedAt": null,
+                  "senderId": "release-head",
+                  "senderKind": "agent",
+                  "senderName": "release-head",
+                  "severity": "attention",
+                  "state": "unread",
+                  "title": "Build needs input",
+                  "updatedAt": 1700000000000
+                }
+              ]
+            },
+            "version": null
+          }
+        ],
+        "cursor": {
+          "incarnation": "00000000000000000000000000000000",
+          "scope": null,
+          "seq": null
+        },
+        "ids": [
+          "notices"
+        ],
+        "kind": "changes"
+      }
+    ],
+    "reply": {
+      "asOf": {
+        "incarnation": "00000000000000000000000000000000",
+        "seq": null
+      },
+      "cursor": {
+        "incarnation": "00000000000000000000000000000000",
+        "scope": null,
+        "seq": null
+      },
+      "kind": "resync"
+    },
+    "request": {
+      "method": "notice.watch",
+      "params": {}
+    }
+  }
+}

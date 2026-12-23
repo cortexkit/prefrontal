@@ -1,0 +1,25 @@
+{
+  "content": [
+    {
+      "text": "## 1. review\n\nComment review of the staged changes in <linked-worktree>: 1 file reviewed, nothing flagged.\nNo findings.",
+      "type": "text"
+    }
+  ],
+  "isError": false,
+  "structuredContent": {
+    "usage": {
+      "models": [
+        {
+          "cache_read": 7,
+          "cache_write": 2,
+          "fresh_input": 13,
+          "model": "fixture-reader",
+          "output": 5,
+          "provider": "fixture-provider",
+          "runs": 1,
+          "unreported": false
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,69 @@
+{
+  "args": {
+    "verb": "update",
+    "ops": [
+      {
+        "op": "lane",
+        "lane": {
+          "title": "release",
+          "status": "working",
+          "items": []
+        }
+      }
+    ]
+  },
+  "reply": {
+    "update": {
+      "results": [
+        {
+          "index": 0,
+          "op": "lane",
+          "result": {
+            "seq": 10
+          }
+        }
+      ],
+      "refused_count": 0,
+      "staleness": {
+        "stale_lanes": [
+          {
+            "id": "ln_old",
+            "title": "restart base",
+            "age_ms": 18000000,
+            "open_items": 1
+          },
+          {
+            "id": "",
+            "title": "pi harness",
+            "age_ms": 172800000,
+            "open_items": 2
+          }
+        ],
+        "terminal_waits": [
+          {
+            "lane_id": "ln_review",
+            "lane": "review rounds",
+            "item": "clear review",
+            "ref": "pm:pm_done",
+            "finished_ago_ms": 32400000
+          },
+          {
+            "lane_id": "",
+            "lane": "operator",
+            "item": "answer",
+            "ref": "ask:ask_done",
+            "finished_ago_ms": null
+          }
+        ],
+        "done_only_lanes": [
+          {
+            "id": "ln_docs",
+            "title": "documentation",
+            "age_ms": 18000000
+          }
+        ]
+      }
+    }
+  },
+  "now_ms": 4102444800000
+}

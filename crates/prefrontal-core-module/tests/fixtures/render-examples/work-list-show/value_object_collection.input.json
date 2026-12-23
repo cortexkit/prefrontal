@@ -1,0 +1,13 @@
+{
+  "label": "work items",
+  "value": {
+    "cursor": "next",
+    "items": [
+      {
+        "id": "wi_1",
+        "ready": true,
+        "title": "First"
+      }
+    ]
+  }
+}

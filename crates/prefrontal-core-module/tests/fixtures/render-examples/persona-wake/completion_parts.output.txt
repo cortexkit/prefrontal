@@ -1,0 +1,1 @@
+{"composed_text":["Work wi_sk_bg_research_1 — execution bg_research_1 failed (zombie_start)."],"no_reply":false,"parts":[{"text":"Background task bg_research_1 failed (zombie_start).","type":"text"}],"source_agent":"explore","source_task_id":"bg_research_1","target_session_id":"ses_parent","transport":"in_process"}

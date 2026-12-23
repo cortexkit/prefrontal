@@ -1,0 +1,42 @@
+use super::*;
+
+pub(super) fn staged_address(row: &ImportRow) -> Option<(&str, &str)> {
+    if row.record_committed || row.failure.as_ref().is_some_and(|f| !f.retryable) {
+        return None;
+    }
+    row.binding
+        .as_ref()
+        .and_then(|b| Some((b.harness.as_str(), b.native_session.as_deref()?)))
+}
+
+/// Before record commits, the import's staged session is the head's scope.
+/// After it, the live runner binding supplies the scope only while the head's
+/// residence names no session; the record step names the binding's session
+/// in the residence, and from then on the scope follows the residence as for
+/// any head. The record step doesn't write a Pi residence, whose address
+/// needs a plugin registration, so a Pi import keeps its binding as the scope.
+pub(crate) fn import_scope(
+    c: &Connection,
+    agent_id: &str,
+) -> rusqlite::Result<Option<(String, String)>> {
+    c.query_row(
+        "SELECT harness, native_session FROM (
+            SELECT CASE WHEN r.recorded_plan_identity IS NULL THEN json_extract(r.binding_json,'$.harness') ELSE b.harness END AS harness,
+                   CASE WHEN r.recorded_plan_identity IS NULL THEN json_extract(r.binding_json,'$.native_session') ELSE b.native_session END AS native_session
+              FROM import_run_row r JOIN agent a USING (agent_id)
+              LEFT JOIN runner_head_binding b ON b.agent_id=r.agent_id AND b.harness=a.residence_harness
+             WHERE r.agent_id=?1 AND a.residence_state='live'
+               AND (r.recorded_plan_identity IS NULL
+                    OR COALESCE(json_extract(a.residence_address_json,'$.session'),
+                                json_extract(a.residence_address_json,'$.lineage')) IS NULL)
+               AND (r.recorded_plan_identity IS NOT NULL
+                    OR NOT COALESCE(r.state='failed' AND json_extract(r.failure_json,'$.retryable')=0, 0))
+          ) WHERE native_session IS NOT NULL",
+        [agent_id],
+        |r| {
+            let harness: String = r.get(0)?;
+            let session: String = r.get(1)?;
+            Ok((harness.clone(), format!("{harness}:{session}")))
+        },
+    ).optional()
+}

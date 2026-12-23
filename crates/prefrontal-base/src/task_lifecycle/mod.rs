@@ -1,0 +1,101 @@
+//! Physical owner for ManagerRuntime's task-lifecycle behavior family.
+
+pub mod brief_validation;
+pub mod broca_provider_retry;
+pub mod broca_resume;
+mod checkout_state;
+mod closed_execution_reclaim;
+#[cfg(any(test, feature = "test-support"))]
+#[path = "closeout_ordering_tests.rs"]
+pub mod closeout_ordering;
+pub mod coding_worker_admission;
+pub mod execution_facts;
+mod first_send_plan;
+pub mod launch_admission;
+pub(crate) mod mason_role;
+mod pinned_quota;
+mod recovery;
+pub mod retry_queue;
+mod run_overlay;
+mod runner_control_overlays;
+pub mod runner_wait;
+mod runtime;
+pub mod settlement_timing;
+pub mod show_read;
+mod worker_catalog_drive;
+mod worker_catalog_stop;
+pub mod worker_plan_admission;
+pub use crate::state_token;
+pub mod work_attachments;
+pub mod work_list;
+pub mod work_list_git;
+pub mod worker_read;
+pub mod worker_visibility;
+mod worktree_include_notice;
+
+pub use recovery::{DeliveryBackfillScope, TaskLifecycle, TaskLifecycleRecoverySeam};
+mod diagnostics_task;
+pub(crate) use diagnostics_task::decode_run_state;
+#[cfg(any(test, feature = "test-support"))]
+pub use diagnostics_task::RUN_STATE_PARSES;
+pub use diagnostics_task::{diagnostics_task_record, parse_llm_runner_run_state};
+pub use runtime::task_lifecycle_methods;
+
+#[path = "../quota_wait_notice.rs"]
+pub mod quota_wait_notice;
+#[path = "delivery_items.rs"]
+pub mod work_delivery_items;
+#[path = "launch_items.rs"]
+pub mod work_launch_items;
+pub mod work_params;
+#[path = "ports.rs"]
+pub mod work_ports;
+#[path = "prompt_items.rs"]
+pub mod work_prompt_items;
+#[path = "recovery_items.rs"]
+pub mod work_recovery_items;
+#[path = "service.rs"]
+pub mod work_service;
+#[path = "service_cancel.rs"]
+pub mod work_service_cancel;
+#[path = "service_commit_map_restamp.rs"]
+mod work_service_commit_map_restamp;
+#[path = "service_completion.rs"]
+pub mod work_service_completion;
+#[path = "service_launch.rs"]
+pub mod work_service_launch;
+#[path = "service_prompt_recovery.rs"]
+pub mod work_service_prompt_recovery;
+#[path = "service_prompts.rs"]
+pub mod work_service_prompts;
+#[path = "service_queries.rs"]
+pub mod work_service_queries;
+#[path = "service_queue.rs"]
+pub mod work_service_queue;
+#[path = "service_recovery_passes.rs"]
+pub mod work_service_recovery_passes;
+#[path = "service_runner_recovery.rs"]
+pub mod work_service_runner_recovery;
+#[path = "service_session_events.rs"]
+pub mod work_service_session_events;
+#[path = "service_session_recovery.rs"]
+pub mod work_service_session_recovery;
+#[path = "service_session_setup.rs"]
+pub mod work_service_session_setup;
+#[path = "service_settlement.rs"]
+pub mod work_service_settlement;
+#[path = "service_show.rs"]
+pub mod work_service_show;
+#[path = "service_status_poll.rs"]
+pub mod work_service_status_poll;
+#[path = "service_worker_terminal.rs"]
+pub mod work_service_worker_terminal;
+#[path = "session_items.rs"]
+pub mod work_session_items;
+#[path = "settlement_items.rs"]
+pub mod work_settlement_items;
+mod work_show_columns;
+#[cfg(any(test, feature = "test-support"))]
+pub mod work_test_support;
+#[path = "../working_set.rs"]
+pub mod working_set;

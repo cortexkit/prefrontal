@@ -1,0 +1,1 @@
+{"code":"invalid_params","message":"tools are frozen by the session's fetch plan","detail":{"field":"tools"}}

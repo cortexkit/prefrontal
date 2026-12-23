@@ -1,0 +1,5 @@
+# Producer: Broca (CortexKit/broca) tag v0.3.214, commit 639c84ee975bc6ecf9f99741dc3f566f699f2033, crates/broca-wire/tests/golden/
+# llm-runner-v1.structured-output.json: CortexKit/commons commit 39f14753 (cortexkit-role-llm-runner 0.2.5), test-vectors/llm-runner-v1/structured-output.json
+92747284943eb112e701a208b717d25bc4eeacafa61056a4f827379305711834  run_status.structured_output_failed.json
+1ae12d6329d7e502323219110044c4a73e5e1fff0d2fb184fb5166578f68b72c  run_status.structured_output_submit.json
+94914f5ad09cf9ea97a45d44e4414fe2f40571469c08e887c42d32b9380dcb7a  llm-runner-v1.structured-output.json

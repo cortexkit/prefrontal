@@ -1,0 +1,16 @@
+{
+  "reply": "{\"result\":{\"entries\":[{\"kind\":\"folder\",\"modifiedMs\":1700000000123,\"name\":\"archive\"}],\"path\":\"$FIXTURE_ROOT/field-notes\",\"total\":4,\"truncated\":true}}",
+  "request": {
+    "method": "operator.dir_list",
+    "params": {
+      "limit": 1,
+      "path": "$FIXTURE_ROOT/field-notes"
+    },
+    "route": {
+      "harness": "fed-phone:operator-file-fixture",
+      "operator": true,
+      "principal": "reserved:callosum",
+      "session": "ckios-operator-file-fixture"
+    }
+  }
+}

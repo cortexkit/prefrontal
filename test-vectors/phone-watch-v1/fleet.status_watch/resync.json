@@ -1,0 +1,33 @@
+{
+  "agents": [
+    {
+      "activity": "unknown",
+      "agentId": "agent_0000000000000001",
+      "board": {
+        "lanes": [],
+        "truncated": false
+      },
+      "pendingAskCount": 0,
+      "project": {
+        "id": "pj-caller"
+      },
+      "residence": {
+        "harness": "opencode",
+        "session": "ses_caller",
+        "state": "active"
+      },
+      "unreadNoticeCount": 0,
+      "waitingModulesKnown": false,
+      "work": {
+        "campaigns": 0,
+        "consults": 0,
+        "masons": 0,
+        "sidekicks": 0
+      }
+    }
+  ],
+  "cursor": "00000000000000000000000000000000:1",
+  "final": true,
+  "kind": "resync",
+  "unreadNoticeCount": 0
+}

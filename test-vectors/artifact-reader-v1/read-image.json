@@ -1,0 +1,17 @@
+{
+  "reply": "{\"result\":{\"artifact_id\":\"art_0000000000000004\",\"byte_count\":70,\"cacheable\":true,\"content_b64\":\"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z/D/PwAG/gL+DHWJ3gAAAABJRU5ErkJggg==\",\"digest\":\"e51d846a85d3cc071e6a0964d55e795949999b39ebcce08de33c8e1ed5ac64e9\",\"next_offset\":70,\"offset\":0,\"sealed\":true}}",
+  "request": {
+    "method": "artifact.read",
+    "params": {
+      "artifact_id": "art_0000000000000004",
+      "offset": 0
+    },
+    "route": {
+      "harness": "fed-phone:artifact-reader-fixture",
+      "operator": true,
+      "principal": "reserved:callosum",
+      "project_id": "phone-reader-project",
+      "session": "ses_artifact_reader_phone"
+    }
+  }
+}

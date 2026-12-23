@@ -1,0 +1,65 @@
+{
+  "format": "ck-ability/1",
+  "name": "@cortexkit/ability-mail-drafts",
+  "namespace": "mail_drafts",
+  "version": "1.0.0",
+  "title": "Apple Mail commands",
+  "operations": [
+    {
+      "name": "create_draft",
+      "title": "Create a draft email in Mail",
+      "summary": "Saves an unsent draft in Apple Mail.",
+      "acts": true,
+      "input": {
+        "type": "object",
+        "properties": {
+          "from": {"type": "string", "maxLength": 254},
+          "to": {"type": "array", "minItems": 1, "maxItems": 50, "items": {"type": "string", "maxLength": 254}},
+          "subject": {"type": "string", "minLength": 1, "maxLength": 200},
+          "body": {"type": "string", "minLength": 1, "x-maxUtf8Bytes": 65536}
+        },
+        "required": ["to", "subject", "body"],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {"status": {"type": "string", "enum": ["created", "uncertain"]}},
+        "required": ["status"],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "send",
+      "title": "Send an email in Mail",
+      "summary": "Asks Apple Mail to send a message.",
+      "acts": true,
+      "input": {
+        "type": "object",
+        "properties": {
+          "from": {"type": "string", "maxLength": 254},
+          "to": {"type": "array", "minItems": 1, "maxItems": 50, "items": {"type": "string", "maxLength": 254}},
+          "subject": {"type": "string", "minLength": 1, "maxLength": 200},
+          "body": {"type": "string", "minLength": 1, "x-maxUtf8Bytes": 65536}
+        },
+        "required": ["to", "subject", "body"],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {"status": {"type": "string", "enum": ["sent", "uncertain"]}},
+        "required": ["status"],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "reach": {
+    "apps": [],
+    "sites": [],
+    "stores": [],
+    "app_commands": [
+      {"platform": "macos", "app": "com.apple.mail", "command": "create_draft", "operation": "create_draft", "outside": true},
+      {"platform": "macos", "app": "com.apple.mail", "command": "send", "operation": "send", "outside": true}
+    ]
+  },
+  "platforms": ["macos"]
+}

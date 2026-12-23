@@ -1,0 +1,263 @@
+{
+  "reply": {
+    "result": {
+      "activeCounts": {
+        "mason": 3,
+        "sidekick": 1
+      },
+      "closedAsks": [],
+      "paused": [],
+      "pausedCounts": {},
+      "running": [
+        {
+          "id": "sk_d_live",
+          "kind": "sidekick",
+          "startedAtMs": 3000,
+          "status": "running",
+          "title": "Read the design note"
+        },
+        {
+          "executions": [
+            {
+              "harness": "opencode",
+              "rawSession": "session-bg_d_running_2",
+              "runIds": [],
+              "runner": "opencode",
+              "session": "session-bg_d_running_2"
+            }
+          ],
+          "id": "wi_bg_d_running_2",
+          "kind": "mason",
+          "model": "fixture/worker",
+          "pausedTotalMs": 0,
+          "prompt": "Wire the details page",
+          "startedAtMs": 302,
+          "status": "running",
+          "title": "Wire the details page"
+        },
+        {
+          "executions": [
+            {
+              "harness": "opencode",
+              "rawSession": "session-bg_d_running_1",
+              "runIds": [],
+              "runner": "opencode",
+              "session": "session-bg_d_running_1"
+            }
+          ],
+          "id": "wi_bg_d_running_1",
+          "kind": "mason",
+          "model": "fixture/worker",
+          "pausedTotalMs": 0,
+          "prompt": "Rewrite the store query",
+          "startedAtMs": 301,
+          "status": "running",
+          "title": "Rewrite the store query"
+        },
+        {
+          "executions": [
+            {
+              "harness": "opencode",
+              "rawSession": "session-bg_d_running_0",
+              "runIds": [],
+              "runner": "opencode",
+              "session": "session-bg_d_running_0"
+            }
+          ],
+          "id": "wi_bg_d_running_0",
+          "kind": "mason",
+          "model": "fixture/worker",
+          "pausedTotalMs": 0,
+          "prompt": "Port the retry tests",
+          "startedAtMs": 300,
+          "status": "running",
+          "title": "Port the retry tests"
+        }
+      ],
+      "runningCounts": {
+        "mason": 3,
+        "sidekick": 1
+      },
+      "statusHistory": [],
+      "timeline": {
+        "events": []
+      },
+      "work": [
+        {
+          "id": "sk_d_live",
+          "kind": "sidekick",
+          "startedAtMs": 3000,
+          "status": "running",
+          "title": "Read the design note"
+        },
+        {
+          "endedAtMs": 2019,
+          "id": "sk_d_short_19",
+          "kind": "sidekick",
+          "startedAtMs": 1019,
+          "status": "answered",
+          "title": "Review a comment"
+        },
+        {
+          "endedAtMs": 2018,
+          "id": "sk_d_short_18",
+          "kind": "sidekick",
+          "startedAtMs": 1018,
+          "status": "answered",
+          "title": "Review a comment"
+        },
+        {
+          "endedAtMs": 2017,
+          "id": "sk_d_short_17",
+          "kind": "sidekick",
+          "startedAtMs": 1017,
+          "status": "answered",
+          "title": "Review a comment"
+        },
+        {
+          "endedAtMs": 2016,
+          "id": "sk_d_short_16",
+          "kind": "sidekick",
+          "startedAtMs": 1016,
+          "status": "answered",
+          "title": "Review a comment"
+        },
+        {
+          "endedAtMs": 2015,
+          "id": "sk_d_short_15",
+          "kind": "sidekick",
+          "startedAtMs": 1015,
+          "status": "answered",
+          "title": "Review a comment"
+        },
+        {
+          "endedAtMs": 2014,
+          "id": "sk_d_short_14",
+          "kind": "sidekick",
+          "startedAtMs": 1014,
+          "status": "answered",
+          "title": "Review a comment"
+        },
+        {
+          "endedAtMs": 2013,
+          "id": "sk_d_short_13",
+          "kind": "sidekick",
+          "startedAtMs": 1013,
+          "status": "answered",
+          "title": "Review a comment"
+        },
+        {
+          "endedAtMs": 2012,
+          "id": "sk_d_short_12",
+          "kind": "sidekick",
+          "startedAtMs": 1012,
+          "status": "answered",
+          "title": "Review a comment"
+        },
+        {
+          "endedAtMs": 2011,
+          "id": "sk_d_short_11",
+          "kind": "sidekick",
+          "startedAtMs": 1011,
+          "status": "answered",
+          "title": "Review a comment"
+        },
+        {
+          "endedAtMs": 2010,
+          "id": "sk_d_short_10",
+          "kind": "sidekick",
+          "startedAtMs": 1010,
+          "status": "answered",
+          "title": "Review a comment"
+        },
+        {
+          "endedAtMs": 2009,
+          "id": "sk_d_short_09",
+          "kind": "sidekick",
+          "startedAtMs": 1009,
+          "status": "answered",
+          "title": "Review a comment"
+        },
+        {
+          "endedAtMs": 2008,
+          "id": "sk_d_short_08",
+          "kind": "sidekick",
+          "startedAtMs": 1008,
+          "status": "answered",
+          "title": "Review a comment"
+        },
+        {
+          "endedAtMs": 2007,
+          "id": "sk_d_short_07",
+          "kind": "sidekick",
+          "startedAtMs": 1007,
+          "status": "answered",
+          "title": "Review a comment"
+        },
+        {
+          "endedAtMs": 2006,
+          "id": "sk_d_short_06",
+          "kind": "sidekick",
+          "startedAtMs": 1006,
+          "status": "answered",
+          "title": "Review a comment"
+        },
+        {
+          "endedAtMs": 2005,
+          "id": "sk_d_short_05",
+          "kind": "sidekick",
+          "startedAtMs": 1005,
+          "status": "answered",
+          "title": "Review a comment"
+        },
+        {
+          "endedAtMs": 2004,
+          "id": "sk_d_short_04",
+          "kind": "sidekick",
+          "startedAtMs": 1004,
+          "status": "answered",
+          "title": "Review a comment"
+        },
+        {
+          "endedAtMs": 2003,
+          "id": "sk_d_short_03",
+          "kind": "sidekick",
+          "startedAtMs": 1003,
+          "status": "answered",
+          "title": "Review a comment"
+        },
+        {
+          "endedAtMs": 2002,
+          "id": "sk_d_short_02",
+          "kind": "sidekick",
+          "startedAtMs": 1002,
+          "status": "answered",
+          "title": "Review a comment"
+        },
+        {
+          "endedAtMs": 2001,
+          "id": "sk_d_short_01",
+          "kind": "sidekick",
+          "startedAtMs": 1001,
+          "status": "answered",
+          "title": "Review a comment"
+        }
+      ],
+      "workCounts": {
+        "mason": 3,
+        "sidekick": 21
+      },
+      "workCursor": "WzEsImFnZW50X2RkZGRkZGRkIiwid29yayIsMTAwMSwic2lkZWtpY2siLCJza19kX3Nob3J0XzAxIl0"
+    }
+  },
+  "request": {
+    "method": "agent.details",
+    "params": {
+      "agentId": "agent_dddddddd"
+    }
+  },
+  "route": {
+    "harness": "fed-phone:details",
+    "principal": "reserved:callosum"
+  }
+}

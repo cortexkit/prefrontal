@@ -1,0 +1,150 @@
+use super::{observation_port::HeadReading, RunnerHeadSubscription};
+use cortexkit_role_llm_runner::read::HeadMeta;
+use prefrontal_base::llm_runner_consumer::{run_state_has_ended, LlmRunnerLineageRunState};
+use prefrontal_base::subscription_hub::SubscriptionRetries;
+use prefrontal_core_store::runner_head::RunnerHeadObservation;
+use serde::{de::value::StrDeserializer, Deserialize};
+
+impl RunnerHeadSubscription {
+    /// The head can already report a run whose first frame is queued behind
+    /// older frames. Once its first frame arrives, stream order takes over.
+    pub(super) fn reconciled_active_run_pending(&self, frame_run: Option<&str>) -> bool {
+        let mut pending = self
+            .reconciled_active_run
+            .lock()
+            .expect("runner head active run poisoned");
+        if frame_run.is_some() && pending.as_deref() == frame_run {
+            *pending = None;
+        }
+        pending.is_some()
+    }
+
+    pub(super) async fn reconcile_activity(&self) -> Result<RunnerHeadObservation, String> {
+        let head = self.port.head().await?;
+        let busy = head_busy(&head.meta);
+        self.observe_activity_head(head, busy).await
+    }
+
+    pub(super) async fn reconcile_conflicting_start(
+        &self,
+    ) -> Result<RunnerHeadObservation, String> {
+        // A different run's start might be stale or might be a newer start
+        // published before the reconciled run's delayed finish. The head read
+        // happens after the start was published and can distinguish the two.
+        let mut retries = SubscriptionRetries::default();
+        loop {
+            if let Ok(head) = self.port.head().await {
+                let busy = head_busy(&head.meta);
+                if busy.is_some()
+                    && head
+                        .meta
+                        .last_run_state
+                        .as_ref()
+                        .is_some_and(|run| !run.run_id.is_empty())
+                {
+                    return self.observe_activity_head(head, busy).await;
+                }
+            }
+            // A live subscription has no resume cursor until its first accepted
+            // control. Reopening it now could drop the held start and later frames.
+            tokio::time::sleep(retries.next_head_read_delay()).await;
+            if !self.eligible.load(std::sync::atomic::Ordering::Acquire)
+                || self.runtime.strong_count() == 0
+            {
+                return Err(
+                    "the head's runner subscription ended while its activity was being reconciled"
+                        .into(),
+                );
+            }
+        }
+    }
+
+    async fn observe_activity_head(
+        &self,
+        HeadReading {
+            meta: head,
+            position,
+        }: HeadReading,
+        busy: Option<bool>,
+    ) -> Result<RunnerHeadObservation, String> {
+        let runtime = self.runtime()?;
+        let mut reading = self
+            .observation
+            .lock()
+            .expect("runner head observation poisoned")
+            .latest
+            .clone();
+        let active = head.last_run_state.as_ref().filter(|_| busy == Some(true));
+        let terminal = head.last_run_state.as_ref().filter(|_| busy == Some(false));
+        let current_run = active.map(|run| run.run_id.clone());
+        if let Some(run) = &current_run {
+            self.observe_catalog_start(&mut reading, run, crate::clock::now_ms())
+                .await?;
+            self.retire_account_wait(&mut reading, run)?;
+            reading.latest_started_run = Some(run.clone());
+        } else if let Some(run) = terminal {
+            let error = head
+                .last_run_error
+                .as_ref()
+                .map(serde_json::to_value)
+                .transpose()
+                .map_err(|error| error.to_string())?;
+            let now = crate::clock::now_ms();
+            self.observe_catalog_start(&mut reading, &run.run_id, now)
+                .await?;
+            self.retire_account_wait(&mut reading, &run.run_id)?;
+            reading.latest_started_run = Some(run.run_id.clone());
+            self.observe_head_turn_end(
+                &mut reading,
+                &run.run_id,
+                &run.state,
+                error.as_ref(),
+                position,
+                now,
+            )
+            .await?;
+        }
+        if reading.current_run != current_run
+            || reading.busy != busy
+            || reading.observed_at_ms.is_none()
+        {
+            reading.observed_at_ms = busy.map(|_| crate::clock::now_ms());
+        }
+        reading.busy = busy;
+        if busy == Some(false) && reading.current_run.is_some() {
+            reading.last_turn_end_ms = reading.observed_at_ms;
+        }
+        reading.current_run = current_run.clone();
+        // Keep the stream's reading in sync with the durable head read.
+        self.save_observation(reading.clone(), true)?;
+        *self
+            .reconciled_active_run
+            .lock()
+            .expect("runner head active run poisoned") = current_run;
+        // A queued terminal run's start is stale, but its finish still needs effects.
+        *self
+            .reconciled_terminal_run
+            .lock()
+            .expect("runner head terminal run poisoned") = terminal.map(|run| run.run_id.clone());
+        if let (Some(busy), Some(at)) = (reading.busy, reading.observed_at_ms) {
+            runtime.observe_runner_head_activity(&self.binding.native_session, busy, at);
+        }
+        Ok(reading)
+    }
+}
+
+pub(super) fn head_busy(head: &HeadMeta) -> Option<bool> {
+    let Some(run) = &head.last_run_state else {
+        return Some(false);
+    };
+    let state = LlmRunnerLineageRunState::deserialize(
+        StrDeserializer::<serde::de::value::Error>::new(&run.state),
+    )
+    .ok();
+    match state {
+        // A paused run remains current even after its scheduled retry time.
+        Some(LlmRunnerLineageRunState::Active | LlmRunnerLineageRunState::Paused) => Some(true),
+        state if run_state_has_ended(state) => Some(false),
+        _ => None,
+    }
+}

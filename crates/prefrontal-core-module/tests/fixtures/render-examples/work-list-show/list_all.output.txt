@@ -1,0 +1,7 @@
+all: 2 items updated in last 24h
+
+ALL: ITEMS UPDATED IN LAST 24H
+wi_all_1  in_progress  task
+  A title deliberately longer than one hundred and ten characters so the list renderer exercises its establishe…
+wi_all_2  open
+  Fallback identifier

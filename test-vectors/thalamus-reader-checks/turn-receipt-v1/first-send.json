@@ -1,0 +1,202 @@
+{
+  "about": "A first send that admits the session (no delivery).",
+  "steps": [
+    {
+      "method": "session.send",
+      "params": {
+        "model": {
+          "model": "claude-opus-5",
+          "provider": "anthropic"
+        },
+        "prompt": "start a turn",
+        "send_id": "starter"
+      },
+      "reply": {
+        "baseline": {
+          "accepted_generation": 0,
+          "applied_generation": 0,
+          "items": [],
+          "rungs": {
+            "system_text": [
+              "on_prefix_rebuild",
+              "on_system_rebuild",
+              "on_history_rebuild",
+              "on_next_view",
+              "immediately"
+            ],
+            "tools": [
+              "on_prefix_rebuild",
+              "on_system_rebuild",
+              "on_history_rebuild",
+              "on_next_view",
+              "immediately"
+            ]
+          },
+          "tool_names": []
+        },
+        "run_id": "run_6c0d1f4651960a4f3f5d4ea5",
+        "state": "pending",
+        "submission_id": "[\"prefrontal-core\",\"starter\"]"
+      },
+      "step": "send"
+    },
+    {
+      "method": "session.send_status",
+      "params": {
+        "send_id": "starter"
+      },
+      "reply": {
+        "baseline": {
+          "accepted_generation": 0,
+          "applied_generation": 0,
+          "items": [],
+          "rungs": {
+            "system_text": [
+              "on_prefix_rebuild",
+              "on_system_rebuild",
+              "on_history_rebuild",
+              "on_next_view",
+              "immediately"
+            ],
+            "tools": [
+              "on_prefix_rebuild",
+              "on_system_rebuild",
+              "on_history_rebuild",
+              "on_next_view",
+              "immediately"
+            ]
+          },
+          "tool_names": []
+        },
+        "delivered": {
+          "as": "turn",
+          "ref": "run_6c0d1f4651960a4f3f5d4ea5"
+        },
+        "run_id": "run_6c0d1f4651960a4f3f5d4ea5",
+        "state": "active"
+      },
+      "step": "send_status_started"
+    },
+    {
+      "method": "session.send",
+      "params": {
+        "model": {
+          "model": "claude-opus-5",
+          "provider": "anthropic"
+        },
+        "prompt": "start a turn",
+        "send_id": "starter"
+      },
+      "reply": {
+        "baseline": {
+          "accepted_generation": 0,
+          "applied_generation": 0,
+          "items": [],
+          "rungs": {
+            "system_text": [
+              "on_prefix_rebuild",
+              "on_system_rebuild",
+              "on_history_rebuild",
+              "on_next_view",
+              "immediately"
+            ],
+            "tools": [
+              "on_prefix_rebuild",
+              "on_system_rebuild",
+              "on_history_rebuild",
+              "on_next_view",
+              "immediately"
+            ]
+          },
+          "tool_names": []
+        },
+        "delivered": {
+          "as": "turn",
+          "ref": "run_6c0d1f4651960a4f3f5d4ea5"
+        },
+        "run_id": "run_6c0d1f4651960a4f3f5d4ea5",
+        "state": "active"
+      },
+      "step": "send_repeated_started"
+    },
+    {
+      "method": "session.send_status",
+      "params": {
+        "send_id": "starter"
+      },
+      "reply": {
+        "baseline": {
+          "accepted_generation": 0,
+          "applied_generation": 0,
+          "items": [],
+          "rungs": {
+            "system_text": [
+              "on_prefix_rebuild",
+              "on_system_rebuild",
+              "on_history_rebuild",
+              "on_next_view",
+              "immediately"
+            ],
+            "tools": [
+              "on_prefix_rebuild",
+              "on_system_rebuild",
+              "on_history_rebuild",
+              "on_next_view",
+              "immediately"
+            ]
+          },
+          "tool_names": []
+        },
+        "delivered": {
+          "as": "turn",
+          "ref": "run_6c0d1f4651960a4f3f5d4ea5"
+        },
+        "run_id": "run_6c0d1f4651960a4f3f5d4ea5",
+        "state": "finished"
+      },
+      "step": "send_status_ended"
+    },
+    {
+      "method": "session.send",
+      "params": {
+        "model": {
+          "model": "claude-opus-5",
+          "provider": "anthropic"
+        },
+        "prompt": "start a turn",
+        "send_id": "starter"
+      },
+      "reply": {
+        "baseline": {
+          "accepted_generation": 0,
+          "applied_generation": 0,
+          "items": [],
+          "rungs": {
+            "system_text": [
+              "on_prefix_rebuild",
+              "on_system_rebuild",
+              "on_history_rebuild",
+              "on_next_view",
+              "immediately"
+            ],
+            "tools": [
+              "on_prefix_rebuild",
+              "on_system_rebuild",
+              "on_history_rebuild",
+              "on_next_view",
+              "immediately"
+            ]
+          },
+          "tool_names": []
+        },
+        "delivered": {
+          "as": "turn",
+          "ref": "run_6c0d1f4651960a4f3f5d4ea5"
+        },
+        "run_id": "run_6c0d1f4651960a4f3f5d4ea5",
+        "state": "finished"
+      },
+      "step": "send_repeated_ended"
+    }
+  ]
+}

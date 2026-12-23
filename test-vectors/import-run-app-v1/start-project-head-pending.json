@@ -1,0 +1,46 @@
+{
+  "consumers": [
+    "desktop"
+  ],
+  "replies": [
+    {
+      "code": "project_head_pending",
+      "detail": {
+        "importId": "import-04040404040404040404040404040404",
+        "projectId": "pj-ada",
+        "rowId": "row-02020202020202020202020202020202"
+      },
+      "message": "A Fonso is already being set up for one of the chosen projects."
+    }
+  ],
+  "request": {
+    "method": "import.start",
+    "params": {
+      "projects": [
+        {
+          "head": {
+            "avatar": {
+              "type": "creature.classic",
+              "version": 2
+            },
+            "chat": {
+              "harness": "pi",
+              "session": "chat-049"
+            },
+            "folder": "/import-sample/nested",
+            "model": {
+              "model": "claude",
+              "provider": "anthropic",
+              "variant": "fast"
+            },
+            "name": "Taken",
+            "tag": "ADA"
+          },
+          "hires": [],
+          "projectId": "pj-ada"
+        }
+      ],
+      "requestKey": "new-request"
+    }
+  }
+}

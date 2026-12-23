@@ -1,0 +1,19 @@
+{
+  "reply": {
+    "code": "invalid_request",
+    "message": "unknown work kind: athena"
+  },
+  "request": {
+    "method": "agent.details",
+    "params": {
+      "agentId": "agent_aaaaaaaa",
+      "kinds": [
+        "athena"
+      ]
+    }
+  },
+  "route": {
+    "harness": "fed-phone:details",
+    "principal": "reserved:callosum"
+  }
+}

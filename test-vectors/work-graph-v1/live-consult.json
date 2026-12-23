@@ -1,0 +1,111 @@
+{
+  "reply": {
+    "result": {
+      "id": "ct_wg_live",
+      "kind": "consult",
+      "nodes": [
+        {
+          "endedAtMs": 1800000000100,
+          "id": "attempt:ct_wg_live:classify:-1::1:0",
+          "kind": "classify",
+          "label": "Classify",
+          "model": "openai/gpt-6-luna",
+          "parents": [],
+          "session": null,
+          "startedAtMs": 1800000000015,
+          "state": "done"
+        },
+        {
+          "endedAtMs": 1800000000290,
+          "id": "attempt:ct_wg_live:gather:-1::1:0",
+          "kind": "gather",
+          "label": "Gather",
+          "model": "anthropic/claude-opus-5-5",
+          "parents": [
+            "attempt:ct_wg_live:classify:-1::1:0"
+          ],
+          "session": {
+            "harness": "broca",
+            "runner": "broca",
+            "session": "alfonso:consult-ct_wg_live-gather--1--1-0"
+          },
+          "startedAtMs": 1800000000205,
+          "state": "done"
+        },
+        {
+          "endedAtMs": 1800000000490,
+          "id": "attempt:ct_wg_live:fanout:0:slot0-anthropic-claude-opus-5-5:1:0",
+          "kind": "seat",
+          "label": "Seat 1",
+          "model": "anthropic/claude-opus-5-5",
+          "parents": [
+            "attempt:ct_wg_live:gather:-1::1:0"
+          ],
+          "session": {
+            "harness": "broca",
+            "runner": "broca",
+            "session": "alfonso:consult-ct_wg_live-fanout-0-slot0-anthropic-claude-opus-5-5-1-0"
+          },
+          "startedAtMs": 1800000000405,
+          "state": "done",
+          "variant": "xhigh"
+        },
+        {
+          "id": "attempt:ct_wg_live:fanout:0:slot1-openai-gpt-6-astra:1:0",
+          "kind": "seat",
+          "label": "Seat 2",
+          "model": "openai/gpt-6-astra",
+          "parents": [
+            "attempt:ct_wg_live:gather:-1::1:0"
+          ],
+          "session": {
+            "harness": "broca",
+            "runner": "broca",
+            "session": "alfonso:consult-ct_wg_live-fanout-0-slot1-openai-gpt-6-astra-1-0"
+          },
+          "startedAtMs": 1800000000415,
+          "state": "running",
+          "variant": "high"
+        },
+        {
+          "detail": "failed: provider refused",
+          "endedAtMs": 1800000000510,
+          "id": "attempt:ct_wg_live:fanout:0:slot2-xai-grok-4-7:1:0",
+          "kind": "seat",
+          "label": "Seat 3",
+          "model": "xai/grok-4.7",
+          "parents": [
+            "attempt:ct_wg_live:gather:-1::1:0"
+          ],
+          "session": null,
+          "startedAtMs": 1800000000425,
+          "state": "failed"
+        },
+        {
+          "id": "attempt:ct_wg_live:fanout:0:slot2-xai-grok-4-7:2:0",
+          "kind": "seat",
+          "label": "Seat 3 · attempt 2",
+          "model": "xai/grok-4.7",
+          "parents": [
+            "attempt:ct_wg_live:gather:-1::1:0"
+          ],
+          "session": null,
+          "state": "pending"
+        }
+      ],
+      "state": "running",
+      "title": "Is the new cache invalidation safe under concurrent writers?",
+      "version": "fa1db6fe06572ee2a74cef8e"
+    }
+  },
+  "request": {
+    "method": "work.graph",
+    "params": {
+      "id": "ct_wg_live"
+    }
+  },
+  "route": {
+    "harness": "fed-phone:graph",
+    "principal": "reserved:callosum"
+  }
+}

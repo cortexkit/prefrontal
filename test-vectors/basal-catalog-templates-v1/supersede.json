@@ -1,0 +1,15 @@
+{
+  "request": {
+    "method": "package.supersede",
+    "params": {
+      "by": "cortexkit--flow-remind-at",
+      "package": "remind-at"
+    }
+  },
+  "response": {
+    "result": {
+      "by": "cortexkit--flow-remind-at",
+      "package": "remind-at"
+    }
+  }
+}

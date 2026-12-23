@@ -1,0 +1,18 @@
+{
+  "now_ms": 1800000000000,
+  "outcome": "result",
+  "reply": {
+    "attachment_id": "att_0000000000000002",
+    "chunk_bytes": 47613,
+    "expires_at": 1800086400000,
+    "max_bytes": 20971520
+  },
+  "request": {
+    "method": "attachment.begin",
+    "params": {
+      "mime": "text/plain",
+      "sha256": "3f969d41cecf5599b7d1dc72869fad7aedfaf18d345ee1413df0ecea0dec4f71",
+      "size": 5
+    }
+  }
+}

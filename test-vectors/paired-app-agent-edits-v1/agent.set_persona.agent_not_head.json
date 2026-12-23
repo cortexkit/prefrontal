@@ -1,0 +1,19 @@
+{
+  "frame": "error",
+  "reply": {
+    "code": "agent_not_head",
+    "message": "That agent isn't a head, and only heads take a persona. Nothing changed."
+  },
+  "request": {
+    "method": "agent.set_persona",
+    "params": {
+      "agent_id": "agent_0000000000000002",
+      "persona": "swe-head"
+    }
+  },
+  "route": {
+    "class": "app",
+    "harness": "fed-app:1010101010101010",
+    "principal": "reserved:callosum"
+  }
+}

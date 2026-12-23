@@ -1,0 +1,1 @@
+{"tag":"worker_notice","write":{"body":{"items":[{"at":1700000000123,"excerpt":"The example report is ready to read","kind":"notice","refs":{"family":"worker_notice","title":"Worker notice"}}]},"kind":"wake","runner":{"kind":"reserved","module_id":"thalamus-pi"},"send_id":"inbox-send_0000000000000001","session":"native_session"}}

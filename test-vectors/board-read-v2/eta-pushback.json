@@ -1,0 +1,74 @@
+{
+  "boards": [
+    {
+      "agent_id": "ag_board_sample",
+      "board": {
+        "agentId": "ag_board_sample",
+        "blocks": [
+          {
+            "blockId": "status.main",
+            "digest": {
+              "title": "Signed off"
+            },
+            "kind": "status",
+            "lane": "status",
+            "props": {
+              "text": "Signed off"
+            },
+            "rev": 3,
+            "updatedAtMs": 1700000000003
+          }
+        ],
+        "health": {
+          "kind": "health",
+          "props": {
+            "rung2Counters": {
+              "turnFinalQuestionsWithoutAsk": 1
+            },
+            "rung3Counters": {
+              "nudges": 0,
+              "staleChipShown": false
+            },
+            "statusTruncations": 0
+          }
+        },
+        "laneBlocks": [
+          {
+            "id": "ln_0000000000000001",
+            "items": [
+              {
+                "changed_at_ms": 1700000000003,
+                "content_changed_at_ms": 1700000000003,
+                "id": "it_0000000000000001",
+                "state": "done",
+                "text": "Run sample checks"
+              },
+              {
+                "changed_at_ms": 1700000000007,
+                "content_changed_at_ms": 1700000000003,
+                "eta_ms": 1700001800000,
+                "eta_pushback_count": 2,
+                "eta_source": "manual",
+                "id": "it_0000000000000002",
+                "state": "active",
+                "text": "Review release notes"
+              }
+            ],
+            "status": "In progress",
+            "title": "Release checks",
+            "updated_at_ms": 1700000000007
+          }
+        ],
+        "servedBlocks": 1,
+        "servedSeq": 8,
+        "totalBlocks": 1,
+        "version": "bv2-11b2addbf08a31e4a32d404c6d66cbfc",
+        "vocabulary": "board-wire-v1"
+      },
+      "name": "ag_board_sample"
+    }
+  ],
+  "next_cursor": null,
+  "page_cap": 16,
+  "seq": 11
+}

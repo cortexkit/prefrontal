@@ -1,0 +1,108 @@
+{
+  "canAck": false,
+  "canPost": false,
+  "events": [
+    {
+      "actionable": false,
+      "author": {
+        "harness": "opencode",
+        "kind": "member",
+        "sessionId": "ses_room_host"
+      },
+      "body": {
+        "createFingerprint": "{\"adjournDeadlineMs\":1800000,\"agendaJson\":null,\"chairDisplayName\":\"Host\",\"entryGraceMs\":600000,\"invitees\":[],\"joinPolicy\":\"invite_only\",\"maxMeetingLifetimeMs\":7200000,\"minQuorum\":1,\"mode\":\"meeting\",\"stageTimeoutMs\":300000,\"startDeadlineMs\":1800000,\"startPolicy\":\"start_without\",\"title\":\"Operator room\"}",
+        "implicitChairAccept": true,
+        "rsvp": "accepted"
+      },
+      "createdAt": 1800000000000,
+      "eventId": "local-ev:26:rm_operator_vector_meeting:1:1",
+      "kind": "rsvp",
+      "roomId": "rm_operator_vector_meeting",
+      "seq": 1
+    },
+    {
+      "actionable": true,
+      "author": {
+        "kind": "system"
+      },
+      "body": {
+        "reason": "rsvps_resolved"
+      },
+      "createdAt": 1800000000000,
+      "eventId": "local-ev:26:rm_operator_vector_meeting:1:2",
+      "kind": "starting",
+      "roomId": "rm_operator_vector_meeting",
+      "seq": 2
+    },
+    {
+      "actionable": true,
+      "author": {
+        "kind": "system"
+      },
+      "body": {
+        "reason": "rsvps_resolved"
+      },
+      "createdAt": 1800000000000,
+      "eventId": "local-ev:26:rm_operator_vector_meeting:1:3",
+      "kind": "meeting_started",
+      "roomId": "rm_operator_vector_meeting",
+      "seq": 3
+    }
+  ],
+  "servedSeq": 3,
+  "snapshot": {
+    "board": [],
+    "enteredMembers": [],
+    "headSeq": 3,
+    "leaseGeneration": 0,
+    "members": [
+      {
+        "ackCursor": 0,
+        "createdAt": 1800000000000,
+        "displayName": "Host",
+        "identity": {
+          "harness": "opencode",
+          "sessionId": "ses_room_host"
+        },
+        "lastRoute": null,
+        "role": "chair",
+        "roomId": "rm_operator_vector_meeting",
+        "rsvp": "accepted",
+        "servedSeq": 0,
+        "signalWatermark": 0,
+        "updatedAt": 1800000000000
+      }
+    ],
+    "minutes": null,
+    "openPoll": null,
+    "raiseQueue": [],
+    "room": {
+      "adjournDeadlineAnchorAt": 1800000000000,
+      "adjournDeadlineMs": 1800000,
+      "agendaJson": null,
+      "createdAt": 1800000000000,
+      "createdBy": {
+        "harness": "opencode",
+        "sessionId": "ses_room_host"
+      },
+      "entryGraceMs": 600000,
+      "isPrimary": false,
+      "joinPolicy": "invite_only",
+      "maxMeetingLifetimeMs": 7200000,
+      "meetingStartedAt": 1800000000000,
+      "minQuorum": 1,
+      "mode": "meeting",
+      "roomId": "rm_operator_vector_meeting",
+      "stageTimeoutMs": 300000,
+      "startDeadlineAt": 1800001800000,
+      "startPolicy": "start_without",
+      "startingAt": 1800000000000,
+      "state": "active",
+      "stateChangedAt": 1800000000000,
+      "title": "Operator room",
+      "updatedAt": 1800000000000
+    },
+    "stage": null,
+    "unservedAtAdjourn": []
+  }
+}

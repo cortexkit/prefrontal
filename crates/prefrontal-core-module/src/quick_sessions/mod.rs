@@ -1,0 +1,482 @@
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex, Weak},
+    time::Duration,
+};
+
+use prefrontal_base::{catalog_consumer::CatalogConsumer, llm_runner_consumer::session_retention};
+use prefrontal_base::{persona::quick_session, runner_head::ModelRef};
+use prefrontal_core_store::{
+    quick_sessions::{DeleteStep, RequestState, SessionChange, StoredSession},
+    AlfonsoCoreStore, CoreStoreError,
+};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use subc_client_rs::{HandlerOutcome, RequestCtx};
+use subc_protocol::{
+    manifest::{ManagementOperation, ManagementOperationKind},
+    ErrorBody,
+};
+
+use crate::{error_body_outcome, operator_app_authority, result_outcome, CoreState, RouteContext};
+
+pub(super) mod live;
+mod personas;
+mod plan;
+mod text;
+mod watch;
+use live::QuickRuntime;
+pub(crate) use text::serve_catalog;
+
+const OPEN: &str = "session.open";
+const LIST: &str = "session.list";
+pub(crate) const WATCH: &str = "session.watch";
+const DELETE: &str = "session.delete";
+const PERSONAS: &str = "session.personas";
+const SET_PERSONAS: &str = "session.set_personas";
+
+pub(super) fn handles(method: &str) -> bool {
+    matches!(
+        method,
+        OPEN | LIST | WATCH | DELETE | PERSONAS | SET_PERSONAS
+    )
+}
+
+pub(super) fn operations() -> impl Iterator<Item = ManagementOperation> {
+    [
+        (OPEN, ManagementOperationKind::Mutate),
+        (LIST, ManagementOperationKind::Query),
+        (WATCH, ManagementOperationKind::Query),
+        (DELETE, ManagementOperationKind::Mutate),
+        (PERSONAS, ManagementOperationKind::Query),
+        (SET_PERSONAS, ManagementOperationKind::Mutate),
+    ]
+    .into_iter()
+    .map(|(name, kind)| ManagementOperation {
+        name: name.into(),
+        kind,
+        description: None,
+    })
+}
+
+pub(super) async fn serve(
+    handler: &crate::CoreHandler,
+    ctx: RequestCtx,
+    state: Arc<CoreState>,
+    route: Option<&RouteContext>,
+    method: &str,
+    params: Value,
+    connection: u64,
+) -> HandlerOutcome {
+    // The person manages quick sessions from any of their devices: this
+    // computer's desktop app, a paired app or the paired phone.
+    let allowed = operator_app_authority::operator_app(route.filter(|route| route.scope.is_none()));
+    if !allowed {
+        return error_body_outcome(refusal("operator_carrier_required"));
+    }
+    if let Some(refusal) = crate::breaker_method_gate(state.breaker.as_ref(), method) {
+        return refusal;
+    }
+    let quick = service(&state);
+    if method == WATCH {
+        return watch::serve(handler, quick, ctx, connection, params).await;
+    }
+    let live = QuickRuntime(&state.manager);
+    let port: &dyn SessionPort = &live;
+    #[cfg(test)]
+    let port = quick.fixture.get().map_or(port, |fixture| fixture.as_ref());
+    let reply = match method {
+        LIST => quick.list(params, port),
+        PERSONAS => quick.personas(params, state.manager.persona.catalog_consumer()),
+        SET_PERSONAS => quick.set_personas(params, state.manager.persona.catalog_consumer()),
+        OPEN | DELETE => {
+            // A disconnected app can recover the answer or find the opened
+            // chat in a list. Do not cancel a mutation with the app's route.
+            let opening = method == OPEN;
+            let quick = Arc::clone(quick);
+            let manager = state.manager.clone();
+            tokio::spawn(async move {
+                let live = QuickRuntime(&manager);
+                let port: &dyn SessionPort = &live;
+                #[cfg(test)]
+                let port = quick.fixture.get().map_or(port, |fixture| fixture.as_ref());
+                if opening {
+                    quick
+                        .open(params, port, manager.persona.catalog_consumer())
+                        .await
+                } else {
+                    let id = params["id"].as_str().map(str::to_owned);
+                    let reply = quick.delete(params, port).await;
+                    if let Some(id) = id.filter(|_| reply.is_ok()) {
+                        tokio::spawn(async move {
+                            let live = QuickRuntime(&manager);
+                            let port: &dyn SessionPort = &live;
+                            #[cfg(test)]
+                            let port = quick.fixture.get().map_or(port, |fixture| fixture.as_ref());
+                            quick.cleanup_delete(&id, port).await;
+                            if let Some(catalog) = manager.persona.catalog_consumer() {
+                                catalog.reclaim_install_material().await;
+                            }
+                        });
+                    }
+                    reply
+                }
+            })
+            .await
+            .unwrap_or_else(|_| Err(refusal("session_store_unavailable")))
+        }
+        _ => unreachable!("quick session operation"),
+    };
+    match reply {
+        Ok(body) => result_outcome(body),
+        Err(error) => error_body_outcome(error),
+    }
+}
+
+pub(super) fn service(state: &CoreState) -> &Arc<Service> {
+    state
+        ._background_tasks
+        .quick_sessions
+        .get_or_init(|| Arc::new(Service::new(Arc::clone(&state.store))))
+}
+
+fn refusal(code: &str) -> ErrorBody {
+    let meaning = match code {
+        "project_not_found" => "This project isn't registered on this computer.",
+        "folder_not_approved" => {
+            "That folder isn't one of this project's approved folders on this computer."
+        }
+        "session_needs_folder" => "A quick session works in a folder, and this project has none. Choose a project that has a folder.",
+        "persona_unavailable" => "This kind of session can't start: its persona or a tool it needs isn't available on this computer.",
+        "persona_not_installed" => "That persona isn't installed on this computer. Install it from the Catalog, or pick another.",
+        "session_persona_archive_missing" => "This session's persona files are no longer on this computer, so it can't continue. Start a new quick session.",
+        "host_unavailable" => {
+            "The chosen runner can't host a quick session right now."
+        }
+        "model_unavailable" => "The chosen model isn't offered for this runner.",
+        "request_key_reused" => {
+            "This request key was already used for a different request. Use a new key."
+        }
+        "operator_carrier_required" => {
+            "Quick sessions are managed from the Alfonso apps: this computer's desktop app, a paired app or your phone."
+        }
+        "session_parts_unsupported" => {
+            "A session's first message must be text. Send attachments in the next message."
+        }
+        "not_a_session" => "Magic Context doesn't treat this chat as a quick session, so it erased nothing.",
+        "chat_live" => "The released chat is still finishing its work. Its deletion completes on its own.",
+        "invalid_cursor" => "This list cursor isn't valid. Read the list again from the start.",
+        "invalid_params" => "The request has missing or invalid fields.",
+        "watch_capacity" => "Too many session watches are open. Close one and try again.",
+        "session_watch_lagged" => "This watch fell behind. Reconnect it and read the session list again.",
+        "scope_not_owned" => "This route doesn't hold this quick session's scope.",
+        _ => "Prefrontal couldn't finish this quick-session request. Try again.",
+    };
+    ErrorBody::new(code, meaning)
+}
+
+fn store_error(error: CoreStoreError) -> ErrorBody {
+    tracing::warn!(%error, "quick session store operation failed");
+    refusal("session_store_unavailable")
+}
+
+type Reply = Result<Value, ErrorBody>;
+
+pub(crate) struct Service {
+    store: Arc<AlfonsoCoreStore>,
+    mutation: Mutex<()>,
+    keys: Mutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>,
+    changes: tokio::sync::broadcast::Sender<SessionChange>,
+    #[cfg(test)]
+    fixture: std::sync::OnceLock<Arc<dyn SessionPort>>,
+}
+
+impl Service {
+    pub(crate) fn new(store: Arc<AlfonsoCoreStore>) -> Self {
+        Self {
+            store,
+            mutation: Mutex::new(()),
+            keys: Mutex::default(),
+            changes: tokio::sync::broadcast::channel(128).0,
+            #[cfg(test)]
+            fixture: std::sync::OnceLock::new(),
+        }
+    }
+
+    fn lock_handle(&self, namespace: &str, key: &str) -> Arc<tokio::sync::Mutex<()>> {
+        let mut keys = self.keys.lock().expect("quick session locks poisoned");
+        keys.retain(|_, lock| lock.strong_count() > 0);
+        let slot = keys.entry(format!("{namespace}:{key}")).or_default();
+        slot.upgrade().unwrap_or_else(|| {
+            let lock = Arc::new(tokio::sync::Mutex::new(()));
+            *slot = Arc::downgrade(&lock);
+            lock
+        })
+    }
+
+    pub(in crate::app_operation) async fn lock(
+        &self,
+        namespace: &str,
+        key: &str,
+    ) -> tokio::sync::OwnedMutexGuard<()> {
+        self.lock_handle(namespace, key).lock_owned().await
+    }
+
+    fn claim(&self, key: &str, method: &str, params: &Value) -> Result<Option<Reply>, ErrorBody> {
+        let digest = prefrontal_base::fetch_plan::plan::jcs_digest(params)
+            .map_err(|_| refusal("invalid_params"))?;
+        match self
+            .store
+            .claim_quick_session_request(key, method, &digest)
+            .map_err(store_error)?
+        {
+            RequestState::Pending => Ok(None),
+            RequestState::Replay(reply) => serde_json::from_str(&reply)
+                .map(Some)
+                .map_err(|_| refusal("session_store_unavailable")),
+            RequestState::Reused => Err(refusal("request_key_reused")),
+        }
+    }
+
+    fn save(&self, key: &str, reply: Reply) -> Reply {
+        self.store
+            .save_quick_session_reply(key, &encoded_reply(&reply))
+            .map_err(store_error)?;
+        reply
+    }
+
+    async fn open(
+        &self,
+        params: Value,
+        port: &dyn SessionPort,
+        catalog: Option<&CatalogConsumer>,
+    ) -> Reply {
+        let key = request_key(&params)?.to_owned();
+        let _request = self.lock("request", &key).await;
+        if let Some(reply) = self.claim(&key, OPEN, &params)? {
+            return reply;
+        }
+        if params["message"].get("parts").is_some() {
+            return self.save(&key, Err(refusal("session_parts_unsupported")));
+        }
+        let request: Open = match serde_json::from_value(params) {
+            Ok(request) => request,
+            Err(_) => return self.save(&key, Err(refusal("invalid_params"))),
+        };
+        if request.message.text.trim().is_empty()
+            || request.message.client_message_id.trim().is_empty()
+        {
+            return self.save(&key, Err(refusal("invalid_params")));
+        }
+        let mut row = match self
+            .store
+            .pending_quick_session_open(&key)
+            .map_err(store_error)?
+        {
+            Some(pending) => pending,
+            None => {
+                let mut row = match port.resolve_open(&key, &request).await {
+                    Ok(row) => row,
+                    Err(error) => return self.save(&key, Err(error)),
+                };
+                if let Err(error) = quick_session::reserve(catalog, &self.store, &mut row) {
+                    return self.save(&key, Err(error));
+                }
+                row
+            }
+        };
+        let computer = port.computer()?;
+        let send = match self
+            .store
+            .saved_quick_session_first_send(&row.id)
+            .map_err(store_error)?
+        {
+            Some(bytes) => serde_json::from_str::<Value>(&bytes)
+                .map_err(|_| refusal("session_store_unavailable"))?,
+            None => {
+                let plan = match port.prepare(&row).await {
+                    Ok(plan) => plan,
+                    Err(error) => return self.abandon_open(&key, error),
+                };
+                let send = first_send(&row, &request.message, plan);
+                let frozen = self
+                    .store
+                    .quick_session_first_send(&row.id, &send.to_string())
+                    .map_err(store_error)?;
+                serde_json::from_str(&frozen).map_err(|_| refusal("session_store_unavailable"))?
+            }
+        };
+        row.context_provider = Some(
+            send["plan"]["compaction_item"]["provider"]
+                .as_str()
+                .ok_or_else(|| refusal("persona_unavailable"))?
+                .into(),
+        );
+        let mut result = port.send(&row, send.clone()).await;
+        if matches!(result, Err(FirstSendError::BackupUnsupported)) {
+            if let Some(retry) = session_retention::without_backup(&send) {
+                // The refusal happened before the write. Freeze the downgraded
+                // request before dispatch in case its reply is lost.
+                self.store
+                    .replace_quick_session_first_send(&row.id, &retry.to_string())
+                    .map_err(store_error)?;
+                result = port.send(&row, retry).await;
+            }
+        }
+        match result {
+            Ok(_) => {}
+            // A refusal is final; a lost reply instead keeps the exact request
+            // for the next open to replay with the same runner send id.
+            Err(FirstSendError::Refused(error)) => return self.abandon_open(&key, error),
+            Err(FirstSendError::BackupUnsupported) => {
+                return self.abandon_open(&key, refusal("host_unavailable"))
+            }
+            Err(FirstSendError::Uncertain) => return Err(refusal("session_store_unavailable")),
+        }
+        let reply = Ok(json!({"session": session_value(&row, &computer)}));
+        self.changed(&row.id, false, || {
+            self.store
+                .finish_quick_session_open(&key, &row, &encoded_reply(&reply), port.now_ms())
+        })?;
+        reply
+    }
+
+    fn abandon_open(&self, key: &str, error: ErrorBody) -> Reply {
+        let reply = Err(error);
+        self.store
+            .abandon_quick_session_open(key, &encoded_reply(&reply))
+            .map_err(store_error)?;
+        prefrontal_base::scope_owner::scope_set_changed();
+        reply
+    }
+
+    pub(in crate::app_operation) fn changed(
+        &self,
+        id: &str,
+        deleted: bool,
+        commit: impl FnOnce() -> Result<Option<i64>, CoreStoreError>,
+    ) -> Result<(), ErrorBody> {
+        let _guard = self
+            .mutation
+            .lock()
+            .expect("quick session publication lock poisoned");
+        if let Some(version) = commit().map_err(store_error)? {
+            let _ = self.changes.send(SessionChange {
+                version,
+                id: id.into(),
+                deleted,
+            });
+        }
+        Ok(())
+    }
+}
+
+fn request_key(params: &Value) -> Result<&str, ErrorBody> {
+    params["request_key"]
+        .as_str()
+        .filter(|key| !key.trim().is_empty() && key.len() <= 256)
+        .ok_or_else(|| refusal("invalid_params"))
+}
+
+fn encoded_reply(reply: &Reply) -> String {
+    serde_json::to_string(reply).expect("quick session reply serializes")
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Open {
+    #[serde(rename = "request_key")]
+    _request_key: String,
+    project_id: String,
+    folder: Option<String>,
+    persona: String,
+    model: ModelRef,
+    host: Host,
+    title: Option<String>,
+    message: Message,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Host {
+    runner: String,
+    harness: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Message {
+    text: String,
+    client_message_id: String,
+}
+
+enum FirstSendError {
+    Refused(ErrorBody),
+    Uncertain,
+    BackupUnsupported,
+}
+
+#[subc_client_rs::async_trait]
+trait SessionPort: Send + Sync {
+    fn now_ms(&self) -> i64 {
+        prefrontal_base::clock::now_ms()
+    }
+    fn computer(&self) -> Result<Value, ErrorBody>;
+    async fn resolve_open(&self, key: &str, request: &Open) -> Result<StoredSession, ErrorBody>;
+    async fn prepare(&self, row: &StoredSession) -> Result<Value, ErrorBody>;
+    async fn send(&self, row: &StoredSession, params: Value) -> Result<Value, FirstSendError>;
+    async fn release_runner(&self, row: &StoredSession) -> Result<(), ErrorBody>;
+    async fn erase_context(&self, row: &StoredSession) -> Result<(), ErrorBody>;
+    async fn release_scope(&self) -> Result<(), ErrorBody>;
+}
+
+fn first_send(row: &StoredSession, message: &Message, plan: Value) -> Value {
+    let mut params = json!({
+        "send_id": format!("quick-session-{}", blake3::hash(row.open_request_key.as_bytes()).to_hex()),
+        "client_message_id": message.client_message_id,
+        "prompt": message.text,
+        "plan": plan,
+        (session_retention::POLICY_FIELD): session_retention::head_policy(),
+    });
+    if row.runner == "broca" {
+        params["session_class"] = json!("head");
+    }
+    params
+}
+
+/// The stored model in the same shape `agent.hire` takes and returns:
+/// `{provider, model, variant?, service_tier?}`. The store holds the
+/// validated parts; unknown tier spellings fall back to no tier, which runs
+/// as standard.
+pub(super) fn row_model(row: &StoredSession) -> ModelRef {
+    ModelRef {
+        provider: row.model_provider.clone(),
+        model: row.model_id.clone(),
+        variant: row.model_variant.clone(),
+        service_tier: row
+            .model_service_tier
+            .as_deref()
+            .and_then(|tier| serde_json::from_value(json!(tier)).ok()),
+    }
+}
+
+fn session_value(row: &StoredSession, computer: &Value) -> Value {
+    let mut value = json!({
+        "id": row.id, "project_id": row.project_id, "folder": row.folder, "persona": row.persona,
+        "persona_version": row.persona_version, "persona_incarnation": row.persona_incarnation,
+        "model": serde_json::to_value(row_model(row)).expect("quick session model serializes"),
+        "runner": row.runner, "harness": row.harness, "session": row.session,
+        "computer": computer, "created_at_ms": row.created_at_ms,
+        "open_request_key": row.open_request_key,
+    });
+    if let Some(title) = &row.title {
+        value["title"] = json!(title);
+    }
+    value
+}
+
+mod lifecycle;
+pub(in crate::app_operation) use lifecycle::cleanup_after_removal;
+pub(crate) use lifecycle::resume_deletes;
+#[cfg(test)]
+mod tests;

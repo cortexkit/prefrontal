@@ -1,0 +1,34 @@
+{
+  "generated_at_ms": 1700000000000,
+  "items": [
+    {
+      "work_id": "wi_running",
+      "title": "Port the timeline cursor",
+      "kind": "standalone",
+      "state": "running",
+      "started_at_ms": 1699999900000,
+      "last_activity_ms": 1699999990000
+    },
+    {
+      "work_id": "wi_slice",
+      "title": "Slice one",
+      "kind": "slice",
+      "campaign_id": "ct_demo",
+      "state": "delivered_unsettled",
+      "started_at_ms": 1699999800000,
+      "last_activity_ms": 1699999950000,
+      "delivered_at_ms": 1699999950000
+    },
+    {
+      "work_id": "wi_ended",
+      "title": "Retire the legacy importer",
+      "kind": "standalone",
+      "state": "ended",
+      "started_at_ms": 1699999700000,
+      "last_activity_ms": 1699999750000,
+      "ended_reason": "cancelled",
+      "ended_at_ms": 1699999760000
+    }
+  ],
+  "truncated": false
+}

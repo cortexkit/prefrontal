@@ -1,0 +1,2 @@
+[glyph_blocked] (ln_glyph_blocked) Shipping the module renderer. (upd 5m)
+  ⏸ blocked item [it_glyph_blocked]

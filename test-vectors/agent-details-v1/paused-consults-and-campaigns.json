@@ -1,0 +1,240 @@
+{
+  "reply": {
+    "result": {
+      "activeCounts": {
+        "consult": 1,
+        "mason": 2,
+        "spec_campaign": 1
+      },
+      "asksCursor": "WzEsImFnZW50X2FhYWFhYWFhIiwiYXNrcyIsNjAwLCIiLCJhc2tfdGV4dCJd",
+      "closedAsks": [
+        {
+          "answer": "Use the smaller design",
+          "askId": "ask_text",
+          "closedAtMs": 600,
+          "outcome": "answered",
+          "question": "Which design?"
+        }
+      ],
+      "paused": [
+        {
+          "activity": "idle 472222h 14m, run ended (completed)",
+          "brocaRunEnded": {
+            "runId": "activity-ended",
+            "sinceMs": 600,
+            "state": "completed"
+          },
+          "executions": [
+            {
+              "harness": "broca",
+              "rawSession": "bg_broca_first",
+              "runIds": [
+                "run-sid-first-1",
+                "run-sid-first-2"
+              ],
+              "runner": "broca",
+              "session": "alfonso:bg_broca_first"
+            },
+            {
+              "harness": "broca",
+              "rawSession": "session-bg_broca",
+              "runIds": [
+                "activity-ended"
+              ],
+              "runner": "broca",
+              "session": "alfonso:session-bg_broca"
+            }
+          ],
+          "id": "wi_bg_broca",
+          "kind": "mason",
+          "model": "fixture/accounts/fireworks/models/deepseek-v3",
+          "pausedAtMs": 700,
+          "pausedReason": "Review the routing switch before continuing",
+          "pausedTotalMs": 1700000099325,
+          "prompt": "Fix retry handling in the provider client. Keep the public API unchanged.",
+          "runState": {
+            "sinceMs": 700,
+            "state": "paused"
+          },
+          "session": {
+            "harness": "broca",
+            "runner": "broca",
+            "session": "alfonso:session-bg_broca"
+          },
+          "startedAtMs": 300,
+          "status": "paused",
+          "title": "Fix retry handling",
+          "variant": "high"
+        },
+        {
+          "executions": [
+            {
+              "harness": "broca",
+              "rawSession": "consult-athena-classify",
+              "runIds": [
+                "run-sid-consult-classify"
+              ],
+              "runner": "broca",
+              "session": "alfonso:consult-athena-classify"
+            },
+            {
+              "harness": "broca",
+              "rawSession": "consult-athena-seat-1",
+              "runIds": [
+                "run-sid-consult-seat"
+              ],
+              "runner": "broca",
+              "session": "alfonso:consult-athena-seat-1"
+            },
+            {
+              "harness": "broca",
+              "rawSession": "consult-athena-seat-2",
+              "runIds": [],
+              "runner": "broca",
+              "session": "alfonso:consult-athena-seat-2"
+            }
+          ],
+          "id": "ct_athena",
+          "kind": "consult",
+          "pausedAtMs": 700,
+          "pausedReason": "Waiting for the routing fix",
+          "prompt": "Design review of the rich UI design note (docs/example-design.md). Focus on the phone layout.",
+          "startedAtMs": 150,
+          "status": "paused",
+          "title": "Design review of the rich UI design note…"
+        },
+        {
+          "id": "ct_spec",
+          "kind": "spec_campaign",
+          "pausedAtMs": 700,
+          "pausedReason": "Waiting for the routing fix",
+          "prompt": "draft: /fixture/specs/example.md",
+          "startedAtMs": 100,
+          "status": "paused",
+          "title": "Example library refire"
+        }
+      ],
+      "pausedCounts": {
+        "consult": 1,
+        "mason": 1,
+        "spec_campaign": 1
+      },
+      "project": {
+        "id": "agent_aaaaaaaa"
+      },
+      "reports": [],
+      "running": [
+        {
+          "executions": [
+            {
+              "harness": "opencode",
+              "rawSession": "session-bg_native",
+              "runIds": [],
+              "runner": "opencode",
+              "session": "session-bg_native"
+            }
+          ],
+          "id": "wi_bg_native",
+          "kind": "mason",
+          "model": "fixture/worker",
+          "pausedTotalMs": 0,
+          "prompt": "Repository worktree: /fixture/worktrees/bg_native\nPort the timeline cursor tests to the shared scratch root. Keep the test names.",
+          "startedAtMs": 200,
+          "status": "running",
+          "title": "Port the timeline cursor tests to the shared scratch root."
+        }
+      ],
+      "runningCounts": {
+        "mason": 1
+      },
+      "statusHistory": [
+        {
+          "atMs": 1699999999800,
+          "state": "working",
+          "text": "Starting the next release"
+        }
+      ],
+      "timeline": {
+        "events": [
+          {
+            "atMs": 1699999999800,
+            "id": "b11.0",
+            "kind": "status",
+            "state": "working",
+            "text": "Starting the next release"
+          }
+        ],
+        "nextCursor": "WzEsImFnZW50X2FhYWFhYWFhIiwidGltZWxpbmUiLDExLCJib2FyZCIsIjAiXQ"
+      },
+      "work": [
+        {
+          "activity": "idle 472222h 14m, run ended (completed)",
+          "brocaRunEnded": {
+            "runId": "activity-ended",
+            "sinceMs": 600,
+            "state": "completed"
+          },
+          "executions": [
+            {
+              "harness": "broca",
+              "rawSession": "bg_broca_first",
+              "runIds": [
+                "run-sid-first-1",
+                "run-sid-first-2"
+              ],
+              "runner": "broca",
+              "session": "alfonso:bg_broca_first"
+            },
+            {
+              "harness": "broca",
+              "rawSession": "session-bg_broca",
+              "runIds": [
+                "activity-ended"
+              ],
+              "runner": "broca",
+              "session": "alfonso:session-bg_broca"
+            }
+          ],
+          "id": "wi_bg_broca",
+          "kind": "mason",
+          "model": "fixture/accounts/fireworks/models/deepseek-v3",
+          "pausedAtMs": 700,
+          "pausedReason": "Review the routing switch before continuing",
+          "pausedTotalMs": 1700000099325,
+          "prompt": "Fix retry handling in the provider client. Keep the public API unchanged.",
+          "runState": {
+            "sinceMs": 700,
+            "state": "paused"
+          },
+          "session": {
+            "harness": "broca",
+            "runner": "broca",
+            "session": "alfonso:session-bg_broca"
+          },
+          "startedAtMs": 300,
+          "status": "paused",
+          "title": "Fix retry handling",
+          "variant": "high"
+        }
+      ],
+      "workCounts": {
+        "consult": 1,
+        "mason": 2,
+        "sidekick": 1,
+        "spec_campaign": 1
+      },
+      "workCursor": "WzEsImFnZW50X2FhYWFhYWFhIiwid29yayIsMzAwLCJtYXNvbiIsIndpX2JnX2Jyb2NhIl0"
+    }
+  },
+  "request": {
+    "method": "agent.details",
+    "params": {
+      "agentId": "agent_aaaaaaaa",
+      "limit": 1
+    }
+  },
+  "route": {
+    "harness": "fed-phone:details",
+    "principal": "reserved:callosum"
+  }
+}

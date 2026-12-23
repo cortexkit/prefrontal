@@ -1,0 +1,17 @@
+{
+  "reply": {
+    "code": "persona_not_ready",
+    "message": "The default persona, @cortexkit/persona-swe-head, isn't installed on this computer. Install it from the catalog first."
+  },
+  "request": {
+    "method": "agent.set_persona",
+    "params": {
+      "agent_id": "agent_aaaaaaaa",
+      "persona": null
+    }
+  },
+  "route": {
+    "harness": "alfonso-desktop",
+    "principal": "direct"
+  }
+}

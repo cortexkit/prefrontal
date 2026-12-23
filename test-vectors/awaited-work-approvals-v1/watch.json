@@ -1,0 +1,248 @@
+{
+  "frames": [
+    {
+      "rows": [],
+      "seq": 1
+    },
+    {
+      "rows": [
+        {
+          "agentId": "agent-a",
+          "cardId": "head-card",
+          "chat": {
+            "harness": "opencode",
+            "session": "main-a"
+          },
+          "from": {
+            "kind": "head"
+          },
+          "job": {
+            "key": "z-head",
+            "module": "media-a"
+          },
+          "label": "Make an image ［media］",
+          "openedAtMs": 1700000000000
+        }
+      ],
+      "seq": 2
+    },
+    {
+      "rows": [
+        {
+          "agentId": "agent-a",
+          "cardId": "new-head-card",
+          "chat": {
+            "harness": "opencode",
+            "session": "main-a"
+          },
+          "from": {
+            "kind": "head"
+          },
+          "job": {
+            "key": "z-head",
+            "module": "media-a"
+          },
+          "label": "Make an image ［media］",
+          "openedAtMs": 1700000000000
+        }
+      ],
+      "seq": 3
+    },
+    {
+      "rows": [],
+      "seq": 4
+    },
+    {
+      "rows": [
+        {
+          "agentId": "agent-a",
+          "cardId": "head-card",
+          "chat": {
+            "harness": "opencode",
+            "session": "main-a"
+          },
+          "from": {
+            "kind": "head"
+          },
+          "job": {
+            "key": "z-second-head",
+            "module": "media-a"
+          },
+          "label": "Make an image ［media］",
+          "openedAtMs": 1700000000004
+        }
+      ],
+      "seq": 5
+    },
+    {
+      "rows": [
+        {
+          "agentId": "agent-a",
+          "cardId": "worker-card",
+          "chat": {
+            "harness": "opencode",
+            "session": "main-a"
+          },
+          "from": {
+            "kind": "worker",
+            "taskId": "task-a",
+            "workItemId": "work-a"
+          },
+          "job": {
+            "key": "a-worker",
+            "module": "media-a"
+          },
+          "label": "Make an image ［media］",
+          "openedAtMs": 1700000000004
+        },
+        {
+          "agentId": "agent-a",
+          "cardId": "head-card",
+          "chat": {
+            "harness": "opencode",
+            "session": "main-a"
+          },
+          "from": {
+            "kind": "head"
+          },
+          "job": {
+            "key": "z-second-head",
+            "module": "media-a"
+          },
+          "label": "Make an image ［media］",
+          "openedAtMs": 1700000000004
+        }
+      ],
+      "seq": 6
+    },
+    {
+      "rows": [
+        {
+          "agentId": "agent-a",
+          "cardId": "worker-card",
+          "chat": {
+            "harness": "opencode",
+            "session": "main-a"
+          },
+          "from": {
+            "kind": "worker",
+            "taskId": "task-a",
+            "workItemId": "work-a"
+          },
+          "job": {
+            "key": "a-worker",
+            "module": "media-a"
+          },
+          "label": "Make an image ［media］",
+          "openedAtMs": 1700000000004
+        }
+      ],
+      "seq": 7
+    },
+    {
+      "rows": [
+        {
+          "agentId": "agent-a",
+          "cardId": "worker-card",
+          "chat": {
+            "harness": "broca",
+            "session": "main-b"
+          },
+          "from": {
+            "kind": "worker",
+            "taskId": "task-a",
+            "workItemId": "work-a"
+          },
+          "job": {
+            "key": "a-worker",
+            "module": "media-a"
+          },
+          "label": "Make an image ［media］",
+          "openedAtMs": 1700000000004
+        }
+      ],
+      "seq": 8
+    },
+    {
+      "rows": [
+        {
+          "agentId": "agent-a",
+          "cardId": "worker-card",
+          "from": {
+            "kind": "worker",
+            "taskId": "task-a",
+            "workItemId": "work-a"
+          },
+          "job": {
+            "key": "a-worker",
+            "module": "media-a"
+          },
+          "label": "Make an image ［media］",
+          "openedAtMs": 1700000000004
+        }
+      ],
+      "seq": 9
+    },
+    {
+      "rows": [
+        {
+          "agentId": "agent-a",
+          "cardId": "worker-card",
+          "from": {
+            "kind": "worker",
+            "taskId": "task-a",
+            "workItemId": "work-a"
+          },
+          "job": {
+            "key": "a-worker",
+            "module": "media-a"
+          },
+          "label": "Make an image ［media］",
+          "openedAtMs": 1700000000004
+        },
+        {
+          "agentId": "agent-a",
+          "cardId": "unlinked-card",
+          "from": {
+            "kind": "worker",
+            "taskId": "task-unlinked"
+          },
+          "job": {
+            "key": "a-unlinked",
+            "module": "media-b"
+          },
+          "label": "Make an image ［media］",
+          "openedAtMs": 1700000000004
+        }
+      ],
+      "seq": 10
+    },
+    {
+      "rows": [
+        {
+          "agentId": "agent-a",
+          "cardId": "unlinked-card",
+          "from": {
+            "kind": "worker",
+            "taskId": "task-unlinked"
+          },
+          "job": {
+            "key": "a-unlinked",
+            "module": "media-b"
+          },
+          "label": "Make an image ［media］",
+          "openedAtMs": 1700000000004
+        }
+      ],
+      "seq": 11
+    },
+    {
+      "rows": [],
+      "seq": 12
+    }
+  ],
+  "request": {
+    "method": "awaited_work.approvals_watch",
+    "params": {}
+  }
+}

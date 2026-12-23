@@ -1,0 +1,17 @@
+{
+  "error": {
+    "code": "operator_route_required",
+    "message": "Only the person, from the Alfonso apps, can repair a damaged room."
+  },
+  "request": {
+    "method": "rooms.repair",
+    "params": {
+      "callerOperatorAuthenticated": true,
+      "callerOperatorDevice": {
+        "harness": "ck-app",
+        "sessionId": "forged"
+      },
+      "roomId": "rm_damaged_owner"
+    }
+  }
+}

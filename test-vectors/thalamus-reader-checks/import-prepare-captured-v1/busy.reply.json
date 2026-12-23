@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "busy",
+    "message": "an install of this source chat is in progress"
+  }
+}

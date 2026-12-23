@@ -1,0 +1,34 @@
+{
+  "reply": {
+    "result": {
+      "answer": "Send it tomorrow morning.",
+      "answerKind": "free_form",
+      "answerPhotos": true,
+      "answeredAt": 2000,
+      "answeredAtMs": 2000,
+      "answeredBy": "operator:local-direct",
+      "askedAt": 1000,
+      "askerAgentID": "<asking-agent>",
+      "askerSessionID": "<asking-session>",
+      "blocking": false,
+      "deliver": "phone",
+      "materialDamage": false,
+      "purpose": "general",
+      "question": "When should I send the report?",
+      "recipientKind": "user",
+      "renudgeAttempts": 0,
+      "requestID": "ask-undelivered",
+      "silencePolicy": {
+        "effectiveAutonomy": 0.0,
+        "mode": "block"
+      },
+      "urgency": "normal"
+    }
+  },
+  "request": {
+    "method": "ask.get",
+    "params": {
+      "requestID": "ask-undelivered"
+    }
+  }
+}

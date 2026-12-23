@@ -1,0 +1,54 @@
+{
+  "baseline": {
+    "baseline": {
+      "accepted_generation": 0,
+      "applied_generation": 0,
+      "composition_digest": "71123be82fc28590862052ad9ed242490ce6557f52853a897cba329835b6ff16",
+      "items": [
+        {
+          "item": "tools",
+          "item_digest": "cb58a3c48f087e4f007b89b06da183e001e0c576f84add120d577d4ce104ef40",
+          "provider": "aft"
+        }
+      ],
+      "rungs": {
+        "system_text": [
+          "on_prefix_rebuild",
+          "on_system_rebuild",
+          "on_history_rebuild",
+          "immediately"
+        ],
+        "tools": [
+          "on_prefix_rebuild",
+          "on_system_rebuild",
+          "on_history_rebuild",
+          "immediately"
+        ]
+      },
+      "tool_names": [
+        "read"
+      ],
+      "user_commands": [
+        {
+          "argument_hint": "value",
+          "description": "Example status",
+          "name": "probe-status",
+          "provider": "aft"
+        }
+      ]
+    },
+    "state": "ready"
+  },
+  "invocation_reply": {
+    "call_key": "uc_876e5be971f439be2f58a80f3189c023",
+    "reply": {
+      "state": "done",
+      "text": "PI_PRIVATE_COMMAND_REPLY"
+    }
+  },
+  "status": {
+    "progress": [],
+    "state": "done",
+    "text": "PI_PRIVATE_COMMAND_REPLY"
+  }
+}

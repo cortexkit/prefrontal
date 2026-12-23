@@ -1,0 +1,20 @@
+{
+  "consumers": [
+    "desktop"
+  ],
+  "replies": [
+    {
+      "code": "row_not_failed",
+      "message": "That row hasn't stopped, so there's nothing to try again."
+    }
+  ],
+  "request": {
+    "method": "import.retry",
+    "params": {
+      "importId": "import-04040404040404040404040404040404",
+      "name": "unallowed",
+      "rowId": "row-02020202020202020202020202020202",
+      "tag": "unallowed"
+    }
+  }
+}

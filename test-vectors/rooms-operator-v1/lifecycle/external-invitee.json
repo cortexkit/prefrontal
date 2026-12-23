@@ -1,0 +1,20 @@
+{
+  "error": {
+    "code": "operator_cannot_invite_external",
+    "message": "Only registered agents can be added to a room from the app. Name the agent, not a session."
+  },
+  "request": {
+    "method": "rooms.create",
+    "params": {
+      "invitees": [
+        {
+          "external": {
+            "session_id": "worker"
+          }
+        }
+      ],
+      "sendId": "create-external",
+      "title": "Refused"
+    }
+  }
+}

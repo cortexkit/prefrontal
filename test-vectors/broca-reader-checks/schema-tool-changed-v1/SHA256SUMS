@@ -1,0 +1,8 @@
+b0c7d091dc05ed583bcfe5edee529ccb96cb3fd8d29700fb69da5ebe274c8942  schema-change.live.schema-digest-a.frame.json
+73d1753924420bd2d153c315d6b6fcb702740df185bff8dc4fea09e05d6b22b4  schema-change.live.schema-digest-b.frame.json
+c9ab01414dca0a9832df6a38f0fb349685e9faf728b16b055ba5ed126dddd6aa  schema-change.live.schema-equal-digests.frame.json
+4f441b9c4c432b0af89af157cfe831abe0aa1850697045bdf18bb0f9d35fcbd5  schema-change.live.schema-full-pin.frame.json
+20cfa38f2a334cda95ea7150bf8b405c7bd70213bd77ae91966239e172b1467f  schema-change.replay.schema-digest-a.frame.json
+dcfde216fadc54d8806b9146be398b70b90543debd37a9fc442584326b8a0bd3  schema-change.replay.schema-digest-b.frame.json
+cfdffb10ae8ff67fb7e3699067eebf9f2428df6d5f43ca0f6b606bea274b52ba  schema-change.replay.schema-equal-digests.frame.json
+9ab614b8dfadc58404f1ec108a7302fece45886074f7ead5d5333a364d9c07ae  schema-change.replay.schema-full-pin.frame.json

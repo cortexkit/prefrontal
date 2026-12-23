@@ -1,0 +1,12 @@
+# Source revision of Broca (the ck-broca worker engine) for real-daemon acceptance.
+# Built with cargo build --locked from archived sources. The companion files
+# llm-runner-commons.rev and llm-runner-subconscious.rev select repository archives
+# for older engines' path dependencies. Refresh all three from one release snapshot.
+# The ck-subc daemon is built separately from its sibling checkout, not selected here.
+# Broca v0.4.221 (tag v0.4.221) is the current release. Since the previous pin
+# (v0.3.200, 2ad3b1a6) it adds `history_version` to session.read replies, which core
+# now requires, and declares the current runner capabilities, including
+# structured_output, which core requires to host a Mason.
+# v0.4.221 has no path dependencies on commons or subconscious (registry deps only),
+# so the companion files only need to name commits that exist.
+abcf595a0a87e232cbdc8625dacb8b5b59afaeb0

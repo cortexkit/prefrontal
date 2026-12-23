@@ -1,0 +1,53 @@
+{
+  "reply": {
+    "result": {
+      "executions": [
+        {
+          "executionId": null,
+          "harness": "broca",
+          "rawSession": "consult-athena-classify",
+          "runIds": [
+            "run-sid-consult-classify"
+          ],
+          "runner": "broca",
+          "session": "alfonso:consult-athena-classify"
+        },
+        {
+          "executionId": null,
+          "harness": "broca",
+          "rawSession": "consult-athena-seat-1",
+          "runIds": [
+            "run-sid-consult-seat"
+          ],
+          "runner": "broca",
+          "session": "alfonso:consult-athena-seat-1"
+        },
+        {
+          "executionId": null,
+          "harness": "broca",
+          "rawSession": "consult-athena-seat-2",
+          "runIds": [],
+          "runner": "broca",
+          "session": "alfonso:consult-athena-seat-2"
+        }
+      ],
+      "id": "ct_athena",
+      "kind": "consult",
+      "ownerAgentId": "agent_aaaaaaaa",
+      "prompt": "Design review of the rich UI design note (docs/example-design.md). Focus on the phone layout.",
+      "startedAtMs": 150,
+      "status": "classify",
+      "title": "Design review of the rich UI design note…"
+    }
+  },
+  "request": {
+    "method": "work.row",
+    "params": {
+      "id": "ct_athena"
+    }
+  },
+  "route": {
+    "harness": "fed-phone:details",
+    "principal": "reserved:callosum"
+  }
+}

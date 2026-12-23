@@ -1,0 +1,11 @@
+[package]
+name = "profile-core-demangle"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Keep the on-demand helper independent of core's large dependency graph.
+[workspace]
+
+[dependencies]
+rustc-demangle = "=0.1.26"

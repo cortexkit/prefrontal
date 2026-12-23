@@ -1,0 +1,15 @@
+{
+  "reply": "{\"error\":{\"code\":\"path_denied\",\"message\":\"path is protected\"}}",
+  "request": {
+    "method": "operator.dir_list",
+    "params": {
+      "path": "$FIXTURE_ROOT/field-notes/discard.pem"
+    },
+    "route": {
+      "harness": "fed-phone:operator-file-fixture",
+      "operator": true,
+      "principal": "reserved:callosum",
+      "session": "ckios-operator-file-fixture"
+    }
+  }
+}

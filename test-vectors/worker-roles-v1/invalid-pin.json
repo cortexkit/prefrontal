@@ -1,0 +1,29 @@
+{
+  "request": {},
+  "result": {
+    "contracts": [
+      {
+        "contract": "prefrontal/worker.swe@1",
+        "reason": "catalog_role_invalid",
+        "role": {
+          "package": "@example/invalid-mason",
+          "version": "1.0.0"
+        },
+        "source": "computer",
+        "state": "invalid"
+      },
+      {
+        "contract": "prefrontal/reader@1",
+        "role": "builtin",
+        "source": "builtin",
+        "state": "ok"
+      },
+      {
+        "contract": "prefrontal/panelist@1",
+        "role": "builtin",
+        "source": "builtin",
+        "state": "ok"
+      }
+    ]
+  }
+}

@@ -1,0 +1,5 @@
+{
+  "request": {"method":"fleet.workspace_read","params":{"agent_id":"agent_workspace_peer","view":"asks"}},
+  "frame": "response",
+  "reply": {"result":{"asks":[{"ask_id":"ask_open","question":"Ready?","created_at":8,"state":"open"}]}}
+}

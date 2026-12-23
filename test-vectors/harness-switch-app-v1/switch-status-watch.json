@@ -1,0 +1,210 @@
+{
+  "consumers": [
+    "desktop",
+    "phone"
+  ],
+  "replies": [
+    {
+      "kind": "resync",
+      "switch": null
+    },
+    {
+      "kind": "changes",
+      "switch": {
+        "agentId": "switch-app-head",
+        "cancellable": true,
+        "endedAtMs": null,
+        "from": {
+          "harness": "opencode2",
+          "model": {
+            "model": "claude",
+            "provider": "anthropic"
+          }
+        },
+        "startedAtMs": 1700000000000,
+        "state": "running",
+        "step": "hold",
+        "steps": [
+          {
+            "name": "hold",
+            "state": "pending"
+          },
+          {
+            "name": "wrap_up",
+            "state": "pending"
+          },
+          {
+            "name": "translate",
+            "state": "pending"
+          },
+          {
+            "name": "check",
+            "state": "pending"
+          },
+          {
+            "name": "code_history",
+            "state": "pending"
+          },
+          {
+            "name": "move_memory",
+            "state": "pending"
+          },
+          {
+            "name": "first_view",
+            "state": "pending"
+          },
+          {
+            "name": "start",
+            "state": "pending"
+          }
+        ],
+        "switchId": "00000000000000000000000000000001",
+        "to": {
+          "harness": "claude-code",
+          "model": {
+            "model": "claude",
+            "provider": "anthropic"
+          }
+        }
+      }
+    },
+    {
+      "kind": "changes",
+      "switch": {
+        "agentId": "switch-app-head",
+        "cancellable": true,
+        "endedAtMs": null,
+        "from": {
+          "harness": "opencode2",
+          "model": {
+            "model": "claude",
+            "provider": "anthropic"
+          }
+        },
+        "startedAtMs": 1700000000000,
+        "state": "running",
+        "step": "wrap_up",
+        "steps": [
+          {
+            "name": "hold",
+            "state": "done"
+          },
+          {
+            "name": "wrap_up",
+            "state": "running"
+          },
+          {
+            "name": "translate",
+            "state": "pending"
+          },
+          {
+            "name": "check",
+            "state": "pending"
+          },
+          {
+            "name": "code_history",
+            "state": "pending"
+          },
+          {
+            "name": "move_memory",
+            "state": "pending"
+          },
+          {
+            "name": "first_view",
+            "state": "pending"
+          },
+          {
+            "name": "start",
+            "state": "pending"
+          }
+        ],
+        "switchId": "00000000000000000000000000000001",
+        "to": {
+          "harness": "claude-code",
+          "model": {
+            "model": "claude",
+            "provider": "anthropic"
+          }
+        }
+      }
+    },
+    {
+      "kind": "changes",
+      "switch": {
+        "agentId": "switch-app-head",
+        "cancellable": true,
+        "endedAtMs": null,
+        "from": {
+          "harness": "opencode2",
+          "model": {
+            "model": "claude",
+            "provider": "anthropic"
+          }
+        },
+        "startedAtMs": 1700000000000,
+        "state": "running",
+        "step": "wrap_up",
+        "steps": [
+          {
+            "name": "hold",
+            "state": "done"
+          },
+          {
+            "name": "wrap_up",
+            "progress": {
+              "on": "account",
+              "state": "waiting",
+              "until_ms": 1700000060000,
+              "wrapup": {
+                "done_messages": 8,
+                "runs_done": 1,
+                "started_ms": 1700000000001,
+                "total_messages": 20
+              }
+            },
+            "state": "waiting",
+            "untilMs": 1700000060000
+          },
+          {
+            "name": "translate",
+            "state": "pending"
+          },
+          {
+            "name": "check",
+            "state": "pending"
+          },
+          {
+            "name": "code_history",
+            "state": "pending"
+          },
+          {
+            "name": "move_memory",
+            "state": "pending"
+          },
+          {
+            "name": "first_view",
+            "state": "pending"
+          },
+          {
+            "name": "start",
+            "state": "pending"
+          }
+        ],
+        "switchId": "00000000000000000000000000000001",
+        "to": {
+          "harness": "claude-code",
+          "model": {
+            "model": "claude",
+            "provider": "anthropic"
+          }
+        }
+      }
+    }
+  ],
+  "request": {
+    "method": "agent.switch_status_watch",
+    "params": {
+      "agentId": "switch-app-head"
+    }
+  }
+}

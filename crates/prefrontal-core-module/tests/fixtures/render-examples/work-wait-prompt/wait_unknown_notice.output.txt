@@ -1,0 +1,2 @@
+No Fonso background tasks found for the provided task_ids. background_wait only accepts Fonso background task IDs (bg_...).
+provided: unknown_fixture

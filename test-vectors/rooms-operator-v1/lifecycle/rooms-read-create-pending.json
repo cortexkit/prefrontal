@@ -1,0 +1,13 @@
+{
+  "error": {
+    "code": "not_found",
+    "message": "room <rejected-room-id> not found"
+  },
+  "request": {
+    "method": "rooms.read_for_user",
+    "params": {
+      "roomId": "<rejected-room-id>",
+      "sinceSeq": 0
+    }
+  }
+}

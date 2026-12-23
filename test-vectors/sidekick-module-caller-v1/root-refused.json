@@ -1,0 +1,15 @@
+{
+  "content": [
+    {
+      "text": "root_not_admitted: Task 1: Refused (root_not_admitted): This root isn't a registered checkout of the session's project, or a linked worktree of one.",
+      "type": "text"
+    }
+  ],
+  "errorCode": "root_not_admitted",
+  "isError": true,
+  "structuredContent": {
+    "usage": {
+      "models": []
+    }
+  }
+}

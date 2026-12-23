@@ -1,0 +1,10 @@
+{
+  "askId": "ask_pointer_only",
+  "agentId": "agent-ada",
+  "agentName": "Ada",
+  "eventAtMs": 2000,
+  "excerpt": "The launch is ready. Checks passed.",
+  "kind": "thread_update",
+  "machineId": "machine-from-hello",
+  "question": "Should the operator approve the launch?"
+}

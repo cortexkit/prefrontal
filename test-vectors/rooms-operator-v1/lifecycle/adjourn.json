@@ -1,0 +1,14 @@
+{
+  "reply": {
+    "eventId": "<hub-event-6>",
+    "roomId": "rm_foreign_lifecycle",
+    "state": "committed"
+  },
+  "request": {
+    "method": "rooms.adjourn",
+    "params": {
+      "roomId": "rm_foreign_lifecycle",
+      "sendId": "adjourn-phone-1"
+    }
+  }
+}

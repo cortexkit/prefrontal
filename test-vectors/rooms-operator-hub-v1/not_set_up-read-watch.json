@@ -1,0 +1,30 @@
+{
+  "notice": {
+    "canAck": true,
+    "canPost": true,
+    "events": [],
+    "hub": {
+      "state": "not_set_up"
+    },
+    "kind": "changes",
+    "pending": [
+      {
+        "createdAt": 1800000000000,
+        "eventId": "<pending-post-event-id>",
+        "kind": "post",
+        "sendId": "hub-state-post",
+        "state": "sending",
+        "text": "Posting while the hub is away.",
+        "waiting": "not_set_up"
+      }
+    ],
+    "servedSeq": 1
+  },
+  "request": {
+    "method": "rooms.posts_watch",
+    "params": {
+      "roomId": "rm_shared_release",
+      "sinceSeq": 0
+    }
+  }
+}

@@ -1,0 +1,11 @@
+# Repository-relative path<TAB>enclosing function<TAB>reference count<TAB>reason.
+# Raw current_exe is reserved for production/path inspection and the safe helper.
+crates/prefrontal-test-support/src/test_daemon.rs	current_test_exe	1	The safe helper resolves the running program before optionally staging it.
+crates/prefrontal-build-slot/src/main.rs	run	1	Production launcher locates its adjacent .root and .cache configuration; it never self-spawns.
+crates/prefrontal-build-slot/tests/it/native.rs	fixture_command	1	The fixture re-executes its own test binary because it must run on Windows before prefrontal-test-support builds there.
+crates/prefrontal-core-store/src/lib.rs	test_template_path	1	Fingerprints the executable's metadata for a database template cache; it never executes the path.
+crates/prefrontal-process/tests/it/child_tree.rs	fixture	1	The fixture re-executes its own test binary because it must run on Windows before prefrontal-test-support builds there.
+crates/prefrontal-process/tests/it/child_tree/windows.rs	run_async_tree	1	The fixture re-executes its own test binary because it must run on Windows before prefrontal-test-support builds there.
+crates/prefrontal-process/src/macos.rs	marker	1	Test-only lookup creates a marker beside the binary; the path is not executed.
+crates/prefrontal-base/src/worktree_runtime/reclaim_retry.rs	core_build	1	Production core hashes its own binary to tell builds apart for cleanup retry records; it never executes the path.
+crates/prefrontal-test-support/build_support/fake_tool_shim.rs	run	1	The Windows fake-tool shim finds its own sidecar files next to itself; it never re-executes a test program.

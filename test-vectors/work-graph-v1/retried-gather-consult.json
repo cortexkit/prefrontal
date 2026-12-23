@@ -1,0 +1,129 @@
+{
+  "reply": {
+    "result": {
+      "id": "ct_wg_retried_gather",
+      "kind": "consult",
+      "nodes": [
+        {
+          "endedAtMs": 1800000060100,
+          "id": "attempt:ct_wg_retried_gather:classify:-1::1:0",
+          "kind": "classify",
+          "label": "Classify",
+          "model": "openai/gpt-6-luna",
+          "parents": [],
+          "session": null,
+          "startedAtMs": 1800000060015,
+          "state": "done"
+        },
+        {
+          "detail": "retried: provider timeout",
+          "endedAtMs": 1800000060290,
+          "id": "attempt:ct_wg_retried_gather:gather:-1::1:0",
+          "kind": "gather",
+          "label": "Gather",
+          "model": "anthropic/claude-opus-5-5",
+          "parents": [
+            "attempt:ct_wg_retried_gather:classify:-1::1:0"
+          ],
+          "replaced": {
+            "code": "provider_timeout"
+          },
+          "session": null,
+          "startedAtMs": 1800000060205,
+          "state": "failed"
+        },
+        {
+          "detail": "retried: provider timeout",
+          "endedAtMs": 1800000060490,
+          "id": "attempt:ct_wg_retried_gather:gather:-1::2:0",
+          "kind": "gather",
+          "label": "Gather · attempt 2",
+          "model": "anthropic/claude-opus-5-5",
+          "parents": [
+            "attempt:ct_wg_retried_gather:classify:-1::1:0"
+          ],
+          "replaced": {
+            "code": "provider_timeout"
+          },
+          "session": null,
+          "startedAtMs": 1800000060405,
+          "state": "failed"
+        },
+        {
+          "endedAtMs": 1800000060690,
+          "id": "attempt:ct_wg_retried_gather:gather:-1::3:0",
+          "kind": "gather",
+          "label": "Gather · attempt 3",
+          "model": "anthropic/claude-opus-5-5",
+          "parents": [
+            "attempt:ct_wg_retried_gather:classify:-1::1:0"
+          ],
+          "session": {
+            "harness": "broca",
+            "runner": "broca",
+            "session": "alfonso:consult-ct_wg_retried_gather-gather--1--3-0"
+          },
+          "startedAtMs": 1800000060605,
+          "state": "done"
+        },
+        {
+          "endedAtMs": 1800000061090,
+          "id": "attempt:ct_wg_retried_gather:fanout:0:slot0-openai-gpt-6-astra:1:0",
+          "kind": "seat",
+          "label": "Seat 1",
+          "model": "openai/gpt-6-astra",
+          "parents": [
+            "attempt:ct_wg_retried_gather:gather:-1::3:0"
+          ],
+          "session": {
+            "harness": "broca",
+            "runner": "broca",
+            "session": "alfonso:consult-ct_wg_retried_gather-fanout-0-slot0-openai-gpt-6-astra-1-0"
+          },
+          "startedAtMs": 1800000061005,
+          "state": "done"
+        },
+        {
+          "endedAtMs": 1800000061100,
+          "id": "attempt:ct_wg_retried_gather:fanout:0:slot1-anthropic-claude-opus-5-5:1:0",
+          "kind": "seat",
+          "label": "Seat 2",
+          "model": "anthropic/claude-opus-5-5",
+          "parents": [
+            "attempt:ct_wg_retried_gather:gather:-1::3:0"
+          ],
+          "session": null,
+          "startedAtMs": 1800000061015,
+          "state": "done"
+        },
+        {
+          "endedAtMs": 1800000062090,
+          "id": "attempt:ct_wg_retried_gather:synthesize:-1:aggregator:1:0",
+          "kind": "synthesis",
+          "label": "Synthesis",
+          "model": "openai/gpt-6-luna",
+          "parents": [
+            "attempt:ct_wg_retried_gather:fanout:0:slot0-openai-gpt-6-astra:1:0",
+            "attempt:ct_wg_retried_gather:fanout:0:slot1-anthropic-claude-opus-5-5:1:0"
+          ],
+          "session": null,
+          "startedAtMs": 1800000062005,
+          "state": "done"
+        }
+      ],
+      "state": "done",
+      "title": "Design review of the rich UI design note",
+      "version": "e13e9738d27c90dc36a8f15c"
+    }
+  },
+  "request": {
+    "method": "work.graph",
+    "params": {
+      "id": "ct_wg_retried_gather"
+    }
+  },
+  "route": {
+    "harness": "fed-phone:graph",
+    "principal": "reserved:callosum"
+  }
+}

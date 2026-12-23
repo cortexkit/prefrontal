@@ -1,0 +1,66 @@
+{
+  "caller": "operator",
+  "request": {
+    "method": "artifact.list_for_user",
+    "params": {
+      "limit": 2,
+      "cursor": "eyJ2ZXJzaW9uIjoxLCJtZXRob2QiOiJhcnRpZmFjdC5saXN0X2Zvcl91c2VyIiwiZmlsdGVyIjp7IndvcmtzcGFjZUlkIjpudWxsLCJwcm9qZWN0SWQiOm51bGwsImFnZW50SWQiOm51bGx9LCJiZWZvcmUiOnsiY3JlYXRlZF9hdCI6MjAwLCJpZCI6ImFydF8wMDAwMDAwMDAwMDAwMDAyIn19"
+    }
+  },
+  "reply": {
+    "result": {
+      "items": [
+        {
+          "agentId": "agent_cccccccc",
+          "agentName": "Cy",
+          "projectId": null,
+          "projectRoot": null,
+          "artifact_id": "art_0000000000000004",
+          "title": "Document 4",
+          "mime": "text/html",
+          "byte_count": null,
+          "sealed": true,
+          "kind": "link",
+          "owner_agent_id": "agent_cccccccc",
+          "project_id": null,
+          "created_at": 150,
+          "url": "https://example.com/document",
+          "projectRoots": [],
+          "origin": "published",
+          "copies": [
+            {
+              "artifactId": "art_0000000000000004"
+            }
+          ]
+        },
+        {
+          "agentId": "agent_aaaaaaaa",
+          "agentName": "Ada",
+          "projectId": "project-a",
+          "projectRoot": "/projects/a",
+          "artifact_id": "art_0000000000000001",
+          "title": "Document 1",
+          "mime": "text/html",
+          "byte_count": null,
+          "sealed": true,
+          "kind": "link",
+          "owner_agent_id": "agent_aaaaaaaa",
+          "project_id": "project-a",
+          "created_at": 100,
+          "url": "https://example.com/document",
+          "projectRoots": [
+            "/projects/a",
+            "/projects/a-extra"
+          ],
+          "origin": "published",
+          "copies": [
+            {
+              "artifactId": "art_0000000000000001"
+            }
+          ]
+        }
+      ],
+      "nextCursor": null
+    }
+  }
+}

@@ -1,0 +1,70 @@
+{
+  "reply": {
+    "result": {
+      "executions": [
+        {
+          "executionId": "bg_broca_first",
+          "harness": "broca",
+          "rawSession": "bg_broca_first",
+          "runIds": [
+            "run-sid-first-1",
+            "run-sid-first-2"
+          ],
+          "runner": "broca",
+          "session": "alfonso:bg_broca_first"
+        },
+        {
+          "executionId": "bg_broca",
+          "harness": "broca",
+          "rawSession": "session-bg_broca",
+          "runIds": [
+            "activity-live"
+          ],
+          "runner": "broca",
+          "session": "alfonso:session-bg_broca"
+        }
+      ],
+      "id": "wi_bg_broca",
+      "kind": "mason",
+      "model": "fixture/worker",
+      "ownerAgentId": "agent_aaaaaaaa",
+      "pausedReason": "paused at a spend limit; resumes when the limit is raised, its card is approved, or the period resets",
+      "pausedTotalMs": 0,
+      "prompt": "Fix retry handling in the provider client. Keep the public API unchanged.",
+      "runState": {
+        "sinceMs": 750,
+        "state": "paused",
+        "waitingOn": "spend_limit"
+      },
+      "session": {
+        "harness": "broca",
+        "runner": "broca",
+        "session": "alfonso:session-bg_broca"
+      },
+      "spendLimit": {
+        "card_id": "example-card",
+        "limit": {
+          "id": "example-project",
+          "limit_nanos": 200000000,
+          "period": "day",
+          "resets_at_ms": 1900000300000,
+          "scope": "project",
+          "spent_nanos": 199000000
+        }
+      },
+      "startedAtMs": 300,
+      "status": "running",
+      "title": "Fix retry handling"
+    }
+  },
+  "request": {
+    "method": "work.row",
+    "params": {
+      "id": "wi_bg_broca"
+    }
+  },
+  "route": {
+    "harness": "ckdesk",
+    "principal": "direct"
+  }
+}

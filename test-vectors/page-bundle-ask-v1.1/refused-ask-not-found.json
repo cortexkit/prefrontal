@@ -1,0 +1,17 @@
+{
+  "reply": {
+    "code": "ask_not_found",
+    "detail": {
+      "ask": "ask-never-filed"
+    },
+    "message": "page.bundle: core has no such ask"
+  },
+  "request": {
+    "method": "page.bundle",
+    "params": {
+      "artifact": "0",
+      "ask": "ask-never-filed"
+    }
+  },
+  "tag": "page-bundle-vectors-v1.1"
+}

@@ -1,0 +1,19 @@
+{
+  "error": {
+    "code": "invalid_request",
+    "message": "rooms.create does not take memberCap"
+  },
+  "request": {
+    "method": "rooms.create",
+    "params": {
+      "invitees": [
+        {
+          "agent": "Scout"
+        }
+      ],
+      "memberCap": 1,
+      "sendId": "create-full",
+      "title": "Full"
+    }
+  }
+}

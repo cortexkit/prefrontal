@@ -1,0 +1,35 @@
+{
+  "frame": "response",
+  "reply": {
+    "result": {
+      "folders": [
+        {
+          "name": "Alpha",
+          "path": "C:\\Projects\\Alpha"
+        }
+      ],
+      "name": "Projects",
+      "next_cursor": "QWxwaGE",
+      "parents": [
+        {
+          "name": "Example Local Disk",
+          "path": "C:\\"
+        }
+      ],
+      "path": "C:\\Projects",
+      "total": 2
+    }
+  },
+  "request": {
+    "method": "folder.browse",
+    "params": {
+      "limit": 1,
+      "path": "C:\\Projects"
+    }
+  },
+  "route": {
+    "harness": "fed-app:example",
+    "principal": "reserved:callosum",
+    "surface": "management"
+  }
+}

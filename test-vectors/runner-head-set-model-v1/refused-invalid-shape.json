@@ -1,0 +1,20 @@
+{
+  "operator": true,
+  "reply": {
+    "code": "invalid_params",
+    "message": "Send agent_id and model: {provider, model, variant?, service_tier?}, with no other fields. service_tier is standard, fast or ultrafast."
+  },
+  "request": {
+    "method": "runner_head.set_model",
+    "params": {
+      "agent_id": "agent_00000011",
+      "model": {
+        "extra": true,
+        "model": "claude-opus-5-5",
+        "provider": "anthropic",
+        "service_tier": "fast",
+        "variant": "medium"
+      }
+    }
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "request": {
+    "op": "page.read",
+    "params": {
+      "snapshot": "dabed2844d2bd7fa918e1ecc65253a93",
+      "path": "img/logo mark.png",
+      "offset": 0,
+      "length": 1048576,
+      "harness": "test-harness",
+      "session": "page-session"
+    }
+  },
+  "reply": {
+    "frame_flags_binary": true,
+    "body_len": 9,
+    "body_base64": "iVBORyBsb2dv"
+  }
+}

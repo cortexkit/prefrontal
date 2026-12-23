@@ -1,0 +1,12 @@
+{
+  "method": "import.install",
+  "params": {
+    "import_id": "media-direct",
+    "request_key": "media-direct",
+    "source": {
+      "harness": "opencode2",
+      "session": "ses_00000000000000000000000000000001"
+    },
+    "tag_floor": 100
+  }
+}

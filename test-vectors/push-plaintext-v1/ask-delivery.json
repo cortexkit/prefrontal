@@ -1,0 +1,8 @@
+{
+  "askId": "ask_pointer_only",
+  "agentId": "agent-ada",
+  "agentName": "Ada",
+  "eventAtMs": 1000,
+  "kind": "delivery",
+  "machineId": "machine-from-hello"
+}

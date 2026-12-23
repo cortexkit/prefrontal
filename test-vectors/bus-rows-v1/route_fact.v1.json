@@ -1,0 +1,9 @@
+{
+  "body": "{\"op\":\"route.report\",\"params\":{\"decision_id\":\"decision_sample\",\"outcome\":\"completed\"}}",
+  "headers": {
+    "Ck-Content-Digest": "46d6d767d188beb77f2c3f38f5c483502d1951e1c181e800265de2a0ba71725e",
+    "Ck-Kind": "route_fact.v1",
+    "Nats-Msg-Id": "route:1e44d61fcc31c84d38a0554929d166aa4e871e543cb301f18d1917b5bcceccf2"
+  },
+  "subject": "ck.box_test.event.prefrontal.route_fact.v1"
+}

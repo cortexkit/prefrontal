@@ -1,0 +1,19 @@
+{
+  "operator": true,
+  "reply": {
+    "code": "runner_head_not_runner_head",
+    "message": "This head isn't running on a runner yet, so its model can't be changed here."
+  },
+  "request": {
+    "method": "runner_head.set_model",
+    "params": {
+      "agent_id": "agent_00000022",
+      "model": {
+        "model": "claude-opus-5-5",
+        "provider": "anthropic",
+        "service_tier": "fast",
+        "variant": "medium"
+      }
+    }
+  }
+}

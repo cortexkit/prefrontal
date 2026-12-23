@@ -1,0 +1,21 @@
+{
+  "reply": {
+    "code": "invalid_request",
+    "message": "cursor belongs to another kinds filter"
+  },
+  "request": {
+    "method": "agent.details",
+    "params": {
+      "agentId": "agent_aaaaaaaa",
+      "kinds": [
+        "consult"
+      ],
+      "limit": 1,
+      "workCursor": "WzEsImFnZW50X2FhYWFhYWFhIiwid29yayIsMzAwLCJtYXNvbiIsIndpX2JnX2Jyb2NhIixbIm1hc29uIl1d"
+    }
+  },
+  "route": {
+    "harness": "fed-phone:details",
+    "principal": "reserved:callosum"
+  }
+}

@@ -1,0 +1,1 @@
+{"frame":"error","reply":{"code":"operator_required","message":"DND controls require the user's route"},"request":{"method":"dnd.clear","params":{"scope":{"kind":"fleet"}}}}

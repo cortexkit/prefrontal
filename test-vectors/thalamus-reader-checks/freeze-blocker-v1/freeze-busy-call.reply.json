@@ -1,0 +1,13 @@
+{
+  "result": {
+    "blocker": {
+      "call_id": "call_running",
+      "code": "tool_call_in_flight",
+      "run_id": "run_590d19b1d805a137cb8b3fe4",
+      "text": "the session has a held or in-flight tool call",
+      "tool": "peer_send"
+    },
+    "busy": true,
+    "frozen": true
+  }
+}

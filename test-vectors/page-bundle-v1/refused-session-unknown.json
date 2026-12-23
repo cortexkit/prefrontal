@@ -1,0 +1,19 @@
+{
+  "provider_frames": [],
+  "reply": {
+    "code": "session_unknown",
+    "message": "core knows no session opencode:ses-never-seen"
+  },
+  "request": {
+    "method": "page.bundle",
+    "params": {
+      "harness": "opencode",
+      "path": "site/index.html",
+      "session": "ses-never-seen"
+    }
+  },
+  "route": {
+    "harness": "fed-phone:pages",
+    "principal": "reserved:callosum"
+  }
+}

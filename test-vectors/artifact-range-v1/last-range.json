@@ -1,0 +1,21 @@
+{
+  "body": {
+    "file": "last-range.bin",
+    "sha256": "f4d285f47a1e4959a445ea6528e5df3efab041fa15aad94db1e2600b3f395518",
+    "size": 37
+  },
+  "frame": {
+    "binary": true,
+    "flags": 3,
+    "type": "response"
+  },
+  "request": {
+    "method": "artifact.read_range",
+    "params": {
+      "index": 0,
+      "length": 1048576,
+      "offset": 1048576,
+      "requestID": "ask_range_sealed"
+    }
+  }
+}

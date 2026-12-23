@@ -1,0 +1,599 @@
+{
+  "head-persona": {
+    "answer": {
+      "catalog_digest": "3645a066689328b15fc46ec427238db156df4d36e6fa9f08b3681202aef78bbf",
+      "composition_digest": "e5d6c646c78f48fe16b1e3f3d1ee8a656f7bbd5447ba6b8b02a4837d44c4d3a7",
+      "generation": "@GENERATION@",
+      "system_text": {
+        "composition_digest": "e5d6c646c78f48fe16b1e3f3d1ee8a656f7bbd5447ba6b8b02a4837d44c4d3a7",
+        "item_digest": "14e9d9c9ff0bb81de420c92ae6f9251d682d685ce2773962cb4d89571a40d9ed",
+        "preflight_digest": "faeb3f4325348315dc89e35104598a8b78b0685930d2bb44c94f777fab6e1ea8",
+        "text": "You are Ada, the operator's head agent.\n\nSession tools: bash, bash_status, browser_use, computer_use, ctx_memory, ctx_note, ctx_search, edit, read.",
+        "tool_names": [
+          "sidekick"
+        ]
+      },
+      "tools": [
+        {
+          "capabilities": [
+            "prefrontal:sidekick.research/v1"
+          ],
+          "description": "Read-only research in up to six parallel tasks; the answers come back in task order. Each task is one kind. explore answers a question with citations: {explore: \"How are retries bounded?\"}. map returns the code excerpts needed to make a change: {map: \"The retry path in the worker loop\"}. review checks the comments and prose in a change: {review: \"uncommitted\"}. A review names staged, uncommitted, one commit, or a range A..B, meaning the commits after A up to B; files narrows it to repository-relative paths. Every task reads the current checkout; to read a sibling repository instead, set root to that checkout's absolute path. Sidekick cannot edit, run builds or tests, inspect live state, or judge correctness. A call has 30 minutes for all its tasks, and a map task returns about 10,000 tokens of excerpts by default. A task that asks for every place across a large codebase may end without an answer, so split it by directory or file. A call waits up to 100 seconds; after that it replies with a requestId, and the answers arrive later in one notice. Pass background: true to get the requestId at once.",
+          "input_schema": {
+            "additionalProperties": false,
+            "properties": {
+              "background": {
+                "type": "boolean"
+              },
+              "tasks": {
+                "items": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "files": {
+                          "items": {
+                            "minLength": 1,
+                            "pattern": "\\S",
+                            "type": "string"
+                          },
+                          "minItems": 1,
+                          "type": "array"
+                        },
+                        "review": {
+                          "minLength": 1,
+                          "pattern": "\\S",
+                          "type": "string"
+                        },
+                        "root": {
+                          "minLength": 1,
+                          "pattern": "^/",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "review"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "map": {
+                          "minLength": 1,
+                          "pattern": "\\S",
+                          "type": "string"
+                        },
+                        "root": {
+                          "minLength": 1,
+                          "pattern": "^/",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "map"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "explore": {
+                          "minLength": 1,
+                          "pattern": "\\S",
+                          "type": "string"
+                        },
+                        "root": {
+                          "minLength": 1,
+                          "pattern": "^/",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "explore"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                },
+                "maxItems": 6,
+                "minItems": 1,
+                "type": "array"
+              },
+              "title": {
+                "description": "Optional short label for this request, shown in the apps (at most 80 characters). Without it, the first task supplies the title.",
+                "maxLength": 80,
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "tasks"
+            ],
+            "type": "object"
+          },
+          "name": "sidekick",
+          "reply": {
+            "max_ms": 120000
+          },
+          "schema_digest": "8c7cb0d028c249a7638459bbc3ff1c52fed757fbee35c2312e027a4123a9a360",
+          "semantics": 1,
+          "version": "1.0.0"
+        }
+      ]
+    },
+    "digest_only_answer": {
+      "catalog_digest": "3645a066689328b15fc46ec427238db156df4d36e6fa9f08b3681202aef78bbf",
+      "generation": "@GENERATION@"
+    },
+    "request": {
+      "composition": {
+        "providers": [
+          {
+            "provider": "aft",
+            "tools": [
+              {
+                "capabilities": [
+                  "shell.exec/v1"
+                ],
+                "name": "bash"
+              },
+              {
+                "capabilities": [
+                  "shell.exec/v1"
+                ],
+                "name": "bash_status"
+              },
+              {
+                "capabilities": [
+                  "code.edit/v1"
+                ],
+                "name": "edit"
+              },
+              {
+                "capabilities": [
+                  "code.read/v1"
+                ],
+                "name": "read"
+              }
+            ]
+          },
+          {
+            "provider": "magic-context",
+            "tools": [
+              {
+                "capabilities": [
+                  "magic-context:memory.write/v1"
+                ],
+                "name": "ctx_memory"
+              },
+              {
+                "capabilities": [
+                  "magic-context:notes/v1"
+                ],
+                "name": "ctx_note"
+              },
+              {
+                "capabilities": [
+                  "magic-context:archive.search/v1"
+                ],
+                "name": "ctx_search"
+              }
+            ]
+          },
+          {
+            "provider": "prefrontal-core",
+            "tools": [
+              {
+                "capabilities": [
+                  "browser.use/v1",
+                  "cerebellum:browser.use/v1"
+                ],
+                "name": "browser_use"
+              },
+              {
+                "capabilities": [
+                  "cerebellum:computer.use/v1",
+                  "computer.use/v1"
+                ],
+                "name": "computer_use"
+              }
+            ]
+          }
+        ],
+        "step_transform_items": []
+      },
+      "params": {
+        "exclude": [
+          "web_search"
+        ]
+      },
+      "preset": "head",
+      "system_text": {
+        "params": {
+          "model": {
+            "id": "claude-opus-5",
+            "provider": "anthropic",
+            "variant": "max"
+          }
+        },
+        "preset": "head"
+      }
+    },
+    "resolved": {
+      "preset": "head",
+      "source": {
+        "agent_id": "agent_ada",
+        "model": {
+          "id": "claude-opus-5",
+          "provider": "anthropic",
+          "variant": "max"
+        },
+        "revision": "persona-r1"
+      },
+      "text": "You are Ada, the operator's head agent.\n\nSession tools: bash, bash_status, browser_use, computer_use, ctx_memory, ctx_note, ctx_search, edit, read."
+    },
+    "scope": {
+      "agent_id": "agent_ada",
+      "carrier": {
+        "kind": "reserved",
+        "module_id": "broca"
+      },
+      "kind": "head",
+      "ref": "0123456789abcdef0123456789abcdef",
+      "scope_epoch": 3
+    }
+  },
+  "worker-role": {
+    "answer": {
+      "catalog_digest": "221dd0637831809af932a2de6e93f327a4e83d30c29e80ccd86fe6b4b9acab59",
+      "composition_digest": "c39930d6b85fdc167adf31d66ce8f5b00adc1dc697eb8428d70ce76e0ecd1788",
+      "generation": "@GENERATION@",
+      "system_text": {
+        "composition_digest": "c39930d6b85fdc167adf31d66ce8f5b00adc1dc697eb8428d70ce76e0ecd1788",
+        "item_digest": "c95f01729a6d353e5df2043ef99de428aaec11491633dbb6e185781fa67c6cf4",
+        "preflight_digest": "97817766b119e1a0c2e5bba23bb33dac56b3a005040d19acdb5ea75efa8633f6",
+        "text": "You are a mason: implement the brief and commit.\n\nSession tools: ask, bash, edit, knowhow, notify, read, sidekick, write.",
+        "tool_names": [
+          "ask",
+          "knowhow",
+          "notify",
+          "sidekick"
+        ]
+      },
+      "tools": [
+        {
+          "capabilities": [
+            "prefrontal:parent.ask/v1"
+          ],
+          "description": "Ask your task-giver (the parent session) a blocking question when you hit a decision you cannot resolve yourself. Holds the call until the answer arrives and returns the answer text. If the bounded wait ends first, the result says still waiting: your ask stays open, so end your turn, and the answer arrives as your next message. Do not ask again. Continue only guided by that answer. Never use ask to report something that needs no answer; use notify, which doesn't stop you.",
+          "input_schema": {
+            "additionalProperties": false,
+            "properties": {
+              "context": {
+                "description": "Background the parent needs to answer well.",
+                "type": "string"
+              },
+              "options": {
+                "description": "Concrete answer choices, if the decision is a pick.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "question": {
+                "description": "The question for the parent session.",
+                "type": "string"
+              },
+              "urgency": {
+                "enum": [
+                  "low",
+                  "normal",
+                  "high"
+                ],
+                "type": "string"
+              },
+              "why_it_matters": {
+                "description": "What changes depending on the answer.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "question"
+            ],
+            "type": "object"
+          },
+          "name": "ask",
+          "reply": {
+            "max_ms": 120000
+          },
+          "schema_digest": "a7196294faa662ecca5ed170ab5645ac11a1d6c4ff1da24b00c75daaa72ea7c6",
+          "semantics": 1,
+          "version": "1.0.0"
+        },
+        {
+          "capabilities": [
+            "prefrontal:notify/v1"
+          ],
+          "description": "Tell your head something it should know but doesn't need to answer, such as a commit hash or a measurement, and keep working. Your head gets it as a notice; you never wait for a reply. Use ask instead when you need an answer before you can go on: ask stops you until your head answers.\n\nseverity decides when your head sees it: info arrives with your head's next delivery; attention reaches your head while it works, and starts a turn if it is idle; urgent reaches your head at its next step, even in the middle of a turn. Use urgent only when your head must act at once, for example when you find that something running will break.\n\nGive a notice a key when it reports a state that changes, such as test progress: sending the same key again replaces your earlier notice if your head hasn't seen it yet. resolve with the key withdraws a notice your head hasn't seen.\n\nPast 3 urgent notices in an hour, more urgent ones arrive as attention; past 20 notices in a day, more arrive as info. The reply says when that happened.\n\nActions: send (title; optional severity, info when left out, body, key), resolve (key).",
+          "input_schema": {
+            "additionalProperties": false,
+            "properties": {
+              "action": {
+                "description": "send a notice, or resolve (withdraw) one your head hasn't seen.",
+                "enum": [
+                  "send",
+                  "resolve"
+                ],
+                "type": "string"
+              },
+              "body": {
+                "description": "send: optional detail under the title.",
+                "type": "string"
+              },
+              "key": {
+                "description": "send: a later send with the same key replaces this notice if your head hasn't seen it. resolve: the notice to withdraw.",
+                "type": "string"
+              },
+              "severity": {
+                "description": "send: when your head sees it; info when left out.",
+                "enum": [
+                  "info",
+                  "attention",
+                  "urgent"
+                ],
+                "type": "string"
+              },
+              "title": {
+                "description": "send: the headline your head sees. Required for send.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "action"
+            ],
+            "type": "object"
+          },
+          "name": "notify",
+          "schema_digest": "1d08e815266e8bef3f57091601d2f5086c41b98cc259ed88cce88c6a0ff2c1ca",
+          "semantics": 1,
+          "version": "1.0.0"
+        },
+        {
+          "capabilities": [
+            "prefrontal:knowhow.read/v1"
+          ],
+          "description": "Retrieve curated how-to skills. Search with query to get ranked ids, then fetch one full skill with id. Supply exactly one of query or id.",
+          "input_schema": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "offset": {
+                "description": "Byte offset to continue from, copied from the previous page's continuation.",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "query": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "name": "knowhow",
+          "schema_digest": "c12c051216e596e67d09db8e81c9ad6306fb60fa6dd3982484edc79127697b39",
+          "semantics": 1,
+          "version": "1.1.0"
+        },
+        {
+          "capabilities": [
+            "prefrontal:sidekick.research/v1"
+          ],
+          "description": "Read-only research in up to six parallel tasks; the answers come back in task order. Each task is one kind. explore answers a question with citations: {explore: \"How are retries bounded?\"}. map returns the code excerpts needed to make a change: {map: \"The retry path in the worker loop\"}. review checks the comments and prose in a change: {review: \"uncommitted\"}. A review names staged, uncommitted, one commit, or a range A..B, meaning the commits after A up to B; files narrows it to repository-relative paths. Every task reads the current checkout; to read a sibling repository instead, set root to that checkout's absolute path. Sidekick cannot edit, run builds or tests, inspect live state, or judge correctness. A call has 30 minutes for all its tasks, and a map task returns about 10,000 tokens of excerpts by default. A task that asks for every place across a large codebase may end without an answer, so split it by directory or file. A call waits up to 100 seconds; after that it replies with a requestId, and the answers arrive later in one notice. Pass background: true to get the requestId at once.",
+          "input_schema": {
+            "additionalProperties": false,
+            "properties": {
+              "background": {
+                "type": "boolean"
+              },
+              "tasks": {
+                "items": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "files": {
+                          "items": {
+                            "minLength": 1,
+                            "pattern": "\\S",
+                            "type": "string"
+                          },
+                          "minItems": 1,
+                          "type": "array"
+                        },
+                        "review": {
+                          "minLength": 1,
+                          "pattern": "\\S",
+                          "type": "string"
+                        },
+                        "root": {
+                          "minLength": 1,
+                          "pattern": "^/",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "review"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "map": {
+                          "minLength": 1,
+                          "pattern": "\\S",
+                          "type": "string"
+                        },
+                        "root": {
+                          "minLength": 1,
+                          "pattern": "^/",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "map"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "explore": {
+                          "minLength": 1,
+                          "pattern": "\\S",
+                          "type": "string"
+                        },
+                        "root": {
+                          "minLength": 1,
+                          "pattern": "^/",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "explore"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                },
+                "maxItems": 6,
+                "minItems": 1,
+                "type": "array"
+              },
+              "title": {
+                "description": "Optional short label for this request, shown in the apps (at most 80 characters). Without it, the first task supplies the title.",
+                "maxLength": 80,
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "tasks"
+            ],
+            "type": "object"
+          },
+          "name": "sidekick",
+          "reply": {
+            "max_ms": 120000
+          },
+          "schema_digest": "8c7cb0d028c249a7638459bbc3ff1c52fed757fbee35c2312e027a4123a9a360",
+          "semantics": 1,
+          "version": "1.0.0"
+        }
+      ]
+    },
+    "digest_only_answer": {
+      "catalog_digest": "221dd0637831809af932a2de6e93f327a4e83d30c29e80ccd86fe6b4b9acab59",
+      "generation": "@GENERATION@"
+    },
+    "request": {
+      "composition": {
+        "providers": [
+          {
+            "provider": "aft",
+            "tools": [
+              {
+                "capabilities": [
+                  "shell.exec/v1"
+                ],
+                "name": "bash"
+              },
+              {
+                "capabilities": [
+                  "code.edit/v1"
+                ],
+                "name": "edit"
+              },
+              {
+                "capabilities": [
+                  "code.read/v1"
+                ],
+                "name": "read"
+              },
+              {
+                "capabilities": [
+                  "code.edit/v1"
+                ],
+                "name": "write"
+              }
+            ]
+          },
+          {
+            "provider": "prefrontal-core",
+            "tools": [
+              {
+                "capabilities": [
+                  "prefrontal-core:parent.ask/v1"
+                ],
+                "name": "ask"
+              },
+              {
+                "capabilities": [
+                  "prefrontal-core:knowhow.read/v1"
+                ],
+                "name": "knowhow"
+              },
+              {
+                "capabilities": [
+                  "prefrontal-core:notify/v1"
+                ],
+                "name": "notify"
+              },
+              {
+                "capabilities": [
+                  "prefrontal-core:sidekick.research/v1"
+                ],
+                "name": "sidekick"
+              }
+            ]
+          }
+        ],
+        "step_transform_items": []
+      },
+      "params": {
+        "exclude": [
+          "web_search"
+        ]
+      },
+      "preset": "worker",
+      "system_text": {
+        "params": {
+          "role": "mason"
+        },
+        "preset": "worker"
+      }
+    },
+    "resolved": {
+      "preset": "worker",
+      "source": {
+        "revision": "role-r1",
+        "role": "mason"
+      },
+      "text": "You are a mason: implement the brief and commit.\n\nSession tools: ask, bash, edit, knowhow, notify, read, sidekick, write."
+    },
+    "scope": {
+      "agent_id": null,
+      "carrier": {
+        "kind": "reserved",
+        "module_id": "broca"
+      },
+      "kind": "worker",
+      "ref": "fedcba9876543210fedcba9876543210",
+      "scope_epoch": 1
+    }
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "code": "invalid_params",
+  "detail": {
+    "field": "plan.turn_end_word"
+  },
+  "message": "invalid or unsupported parameter plan.turn_end_word"
+}

@@ -1,0 +1,43 @@
+{
+  "reply": {
+    "result": {
+      "timeline": {
+        "events": [
+          {
+            "atMs": 1700000000003,
+            "change": "state",
+            "from": "active",
+            "id": "b3.0",
+            "itemId": "it_0000000000000001",
+            "itemText": "Run sample checks",
+            "kind": "item",
+            "laneId": "ln_0000000000000001",
+            "laneTitle": "Release checks",
+            "to": "done"
+          },
+          {
+            "atMs": 1700000000003,
+            "change": "state",
+            "from": "pending",
+            "id": "b3.1",
+            "itemId": "it_0000000000000002",
+            "itemText": "Review release notes",
+            "kind": "item",
+            "laneId": "ln_0000000000000001",
+            "laneTitle": "Release checks",
+            "to": "active"
+          }
+        ],
+        "nextCursor": "WzEsImFnX2JvYXJkX3NhbXBsZSIsInRpbWVsaW5lIiwzLCJib2FyZCIsIjEiXQ"
+      }
+    }
+  },
+  "request": {
+    "method": "agent.details",
+    "params": {
+      "agentId": "ag_board_sample",
+      "limit": 2,
+      "timelineCursor": "WzEsImFnX2JvYXJkX3NhbXBsZSIsInRpbWVsaW5lIiwzLCIiLCIxIl0"
+    }
+  }
+}

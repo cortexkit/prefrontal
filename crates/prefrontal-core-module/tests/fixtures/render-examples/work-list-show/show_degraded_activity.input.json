@@ -1,0 +1,22 @@
+{
+  "now_ms": 1800000000000,
+  "value": {
+    "degraded_role_header": "DEGRADED ROLE",
+    "executions": [
+      {
+        "backgroundTaskId": "bg_show",
+        "lastActivity": {
+          "atMs": 1799999910000
+        },
+        "lastToolCall": {
+          "name": "bash"
+        },
+        "launchedAtMs": 1799996400000,
+        "productivity": "no_edits_since_launch",
+        "state": "running"
+      }
+    ],
+    "id": "wi_show",
+    "degradedNotice": "DEGRADED ROLE"
+  }
+}

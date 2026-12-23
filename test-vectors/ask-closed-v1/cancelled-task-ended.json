@@ -1,0 +1,34 @@
+{
+  "reply": {
+    "result": {
+      "answerKind": "free_form",
+      "answerPhotos": true,
+      "askedAt": 1000,
+      "askerAgentID": "<asking-agent>",
+      "askerSessionID": "<asking-session>",
+      "blocking": false,
+      "canceledAt": 2000,
+      "deliver": "phone",
+      "materialDamage": false,
+      "purpose": "general",
+      "question": "Which draft should I finish?",
+      "recipientKind": "user",
+      "renudgeAttempts": 0,
+      "requestID": "ask-task-ended",
+      "resolution": "execution_completed",
+      "resolutionAtMs": 2000,
+      "silencePolicy": {
+        "effectiveAutonomy": 0.0,
+        "mode": "block"
+      },
+      "taskID": "bg_closed_vector",
+      "urgency": "normal"
+    }
+  },
+  "request": {
+    "method": "ask.get",
+    "params": {
+      "requestID": "ask-task-ended"
+    }
+  }
+}

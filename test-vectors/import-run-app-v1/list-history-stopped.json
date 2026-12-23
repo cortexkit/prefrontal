@@ -1,0 +1,97 @@
+{
+  "consumers": [
+    "desktop"
+  ],
+  "replies": [
+    {
+      "imports": [
+        {
+          "endedAtMs": 1800000000001,
+          "importId": "import-04040404040404040404040404040404",
+          "rows": [
+            {
+              "kind": "project",
+              "projectId": "pj-ada",
+              "rowId": "row-03030303030303030303030303030303",
+              "state": "done",
+              "step": "knowledge",
+              "steps": [
+                {
+                  "name": "knowledge",
+                  "state": "done"
+                }
+              ]
+            },
+            {
+              "agentId": "agent_imported",
+              "chat": {
+                "harness": "pi",
+                "session": "chat-049"
+              },
+              "kind": "chat",
+              "name": "Ada",
+              "projectId": "pj-ada",
+              "role": "head",
+              "rowId": "row-02020202020202020202020202020202",
+              "state": "failed",
+              "step": "history",
+              "steps": [
+                {
+                  "name": "check",
+                  "state": "done"
+                },
+                {
+                  "name": "prepare",
+                  "state": "done"
+                },
+                {
+                  "name": "create",
+                  "state": "done"
+                },
+                {
+                  "name": "scope",
+                  "state": "done"
+                },
+                {
+                  "name": "install",
+                  "state": "done"
+                },
+                {
+                  "name": "code_history",
+                  "state": "done"
+                },
+                {
+                  "name": "history",
+                  "state": "failed"
+                },
+                {
+                  "name": "first_view",
+                  "state": "pending"
+                },
+                {
+                  "name": "adopt",
+                  "state": "pending"
+                }
+              ],
+              "stopped": {
+                "code": "invalid_params",
+                "detail": null,
+                "message": "The import stopped while copying this chat's summaries. The Fonso stays, and Try again continues from this step without creating another Fonso.",
+                "retryable": true
+              },
+              "supervisorAgentId": null,
+              "tag": "ADA",
+              "waitingOn": null
+            }
+          ],
+          "startedAtMs": 1800000000001,
+          "state": "stopped"
+        }
+      ]
+    }
+  ],
+  "request": {
+    "method": "import.list",
+    "params": {}
+  }
+}

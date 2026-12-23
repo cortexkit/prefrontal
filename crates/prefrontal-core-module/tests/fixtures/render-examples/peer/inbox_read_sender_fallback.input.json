@@ -1,0 +1,13 @@
+{
+  "operation": "inbox_read",
+  "message": {
+    "id": "pm_read",
+    "fromName": "External",
+    "fromSessionID": "ses_external",
+    "body": "full body\nwith second line",
+    "urgency": "high",
+    "createdAt": 60000
+  },
+  "marked_read": true,
+  "now_ms": 180000
+}

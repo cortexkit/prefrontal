@@ -1,0 +1,76 @@
+    #[test]
+    fn export_fleet_contract_vectors() {
+        let f = Fixture::new(false);
+        f.project("project-team", Some("moved-workspace"));
+        let path = f.root.join("core-fleet.db");
+        let source = rusqlite::Connection::open(&path).unwrap();
+        for migration in [
+            include_str!("../../entorhinal-core/tests/fixtures/core-agent-migrations/076_agent_registry.sql"),
+            include_str!("../../entorhinal-core/tests/fixtures/core-agent-migrations/080_agent_github_identity.sql"),
+            include_str!("../../entorhinal-core/tests/fixtures/core-agent-migrations/082_wake_delivery.sql"),
+            include_str!("../../entorhinal-core/tests/fixtures/core-agent-migrations/109_agent_generation.sql"),
+            include_str!("../../entorhinal-core/tests/fixtures/core-agent-migrations/112_agent_avatar.sql"),
+            include_str!("../../entorhinal-core/tests/fixtures/core-agent-migrations/126_agent_labels.sql"),
+        ] {
+            source.execute_batch(migration).unwrap();
+        }
+        for (id, name, role, project) in [
+            ("agent_0000000000000001", "Dormant", "assistant", None),
+            ("agent_0000000000000002", "Identity only", "assistant", None),
+            ("agent_0000000000000003", "Project", "hiree", Some("project-team")),
+            ("agent_0000000000000004", "Session", "assistant", None),
+        ] {
+            source.execute("INSERT INTO agent(agent_id,name,tag,role,project_id,created_at_ms,updated_at_ms) VALUES (?1,?2,'fixture',?3,?4,100,100)", rusqlite::params![id,name,role,project]).unwrap();
+            source.execute("INSERT INTO agent_name_claim(agent_id,namespace_kind,namespace_key,normalized_name,display_name,claimed_at_ms) VALUES (?1,'assistant','global',?2,?3,100)", rusqlite::params![id,name.to_lowercase(),name]).unwrap();
+        }
+        drop(source);
+        let imported = f.ok("agent.import", json!({"snapshot_path":path,"request_key":"fleet-contract-import"}));
+        assert_eq!(imported["agents_imported"], 4);
+        let with_version = "agent_0000000000000001";
+        let without_version = "agent_0000000000000002";
+        f.ok("agent.set_avatar", json!({
+            "agentId":with_version,"genome":"a".repeat(2048),"type":"creature.classic",
+            "version":2,"seedOnly":false,"request_key":"fleet-avatar-with-version"
+        }));
+        f.ok("agent.set_avatar", json!({
+            "agentId":without_version,"genome":"b".repeat(2048),"type":"creature.classic",
+            "seedOnly":false,"request_key":"fleet-avatar-without-version"
+        }));
+        let full = f.ok("agent.fleet_identity", json!({}));
+        assert_eq!(full["agents"].as_array().unwrap().len(), 4);
+        assert!(full["agents"][0].get("avatar").is_some());
+        assert!(full["agents"][1]["avatar"].get("version").is_none());
+        assert!(full["agents"][2].get("avatar").is_none());
+        let unchanged = f.ok("agent.fleet_identity", json!({"token":full["token"]}));
+        assert_eq!(unchanged["unchanged"], true);
+        assert!(unchanged.get("agents").is_none());
+        let list = f.ok("agent.list", json!({"limit":200}));
+        let invalid = f.fail("agent.fleet_identity", json!({"unexpected":true}), "invalid_request");
+        let avatar_read = f.ok("agent.avatar_read", json!({"agentIds":[with_version,without_version]}));
+        let avatar_read_some_missing = f.ok("agent.avatar_read", json!({
+            "agentIds":[with_version,"agent_0000000000000003","agent_0000000000000099",without_version]
+        }));
+        let too_many_avatar_ids = (0..65).map(|index| format!("agent_{index:016x}")).collect::<Vec<_>>();
+        let avatar_read_invalid_size = f.fail(
+            "agent.avatar_read",
+            json!({"agentIds":too_many_avatar_ids}),
+            "invalid_request",
+        );
+        drop(f.handler.store.lock().unwrap().take());
+        let unavailable = wire_error(f.outcome(OPERATOR, "agent.fleet_identity", json!({})));
+        assert_eq!(unavailable.code, "storage_unavailable");
+        println!("ENTORHINAL_VECTOR_JSON={}", serde_json::to_string(&json!({
+            "module":"entorhinal", "op":"agent.fleet_identity", "agents_imported":4,
+            "full":{"request":{},"result":full},
+            "unchanged":{"request":{"token":unchanged["token"]},"result":unchanged},
+            "agent_list":{"op":"agent.list","request":{"limit":200},"result":list},
+            "invalid_request":{"request":{"unexpected":true},"error":{"code":invalid.code,"message":invalid.message}},
+            "unavailable":{"request":{},"error":{"code":unavailable.code,"message":unavailable.message}},
+            "avatar_read":{
+                "op":"agent.avatar_read",
+                "all_present":{"request":{"agentIds":[with_version,without_version]},"result":avatar_read},
+                "some_missing":{"request":{"agentIds":[with_version,"agent_0000000000000003","agent_0000000000000099",without_version]},"result":avatar_read_some_missing},
+                "invalid_size":{"request":{"agentIds":too_many_avatar_ids},"error":{"code":avatar_read_invalid_size.code,"message":avatar_read_invalid_size.message}}
+            }
+        })).unwrap());
+    }

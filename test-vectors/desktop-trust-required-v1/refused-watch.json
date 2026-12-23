@@ -1,0 +1,19 @@
+{
+  "frame": "error",
+  "reply": {
+    "code": "operator_carrier_required",
+    "message": "work.graph is admitted only for the desktop app the daemon trusts; trust this build with `ck app trust`"
+  },
+  "request": {
+    "method": "work.graph_watch",
+    "params": {
+      "id": "ct_trust"
+    }
+  },
+  "route": {
+    "harness": "ck-desktop",
+    "principal": "direct",
+    "scope": null,
+    "session": "ckdesk-install"
+  }
+}

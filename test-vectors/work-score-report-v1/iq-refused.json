@@ -1,0 +1,20 @@
+{
+  "reply": {
+    "code": "invalid_request",
+    "message": "iq_min must not exceed iq_max."
+  },
+  "request": {
+    "method": "work.score_report",
+    "params": {
+      "from_ms": 100,
+      "iq_max": 60,
+      "iq_min": 80,
+      "split_effort": false,
+      "to_ms": 300
+    }
+  },
+  "route": {
+    "harness": "ck-desktop",
+    "principal": "direct"
+  }
+}

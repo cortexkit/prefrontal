@@ -1,0 +1,89 @@
+{
+  "agentId": "agent_project_04",
+  "details": {
+    "activeCounts": {},
+    "closedAsks": [],
+    "computer": {
+      "id": "fedcba9876543210fedcba9876543210",
+      "name": "vm-scratch"
+    },
+    "paused": [],
+    "pausedCounts": {},
+    "reports": [],
+    "running": [],
+    "runningCounts": {},
+    "seat": "workspace_head",
+    "statusHistory": [],
+    "timeline": {
+      "events": []
+    },
+    "work": [],
+    "workCounts": {},
+    "workspace": {
+      "id": "ws-project-information",
+      "name": null
+    }
+  },
+  "fleet": {
+    "activity": "unknown",
+    "agentId": "agent_project_04",
+    "board": {
+      "lanes": [],
+      "truncated": false
+    },
+    "computer": {
+      "id": "fedcba9876543210fedcba9876543210",
+      "name": "vm-scratch"
+    },
+    "pendingAskCount": 0,
+    "residence": {
+      "harness": "broca",
+      "session": "ses_project_04",
+      "state": "active"
+    },
+    "seat": "workspace_head",
+    "unreadNoticeCount": 0,
+    "waitingModulesKnown": false,
+    "work": {
+      "campaigns": 0,
+      "consults": 0,
+      "masons": 0,
+      "sidekicks": 0
+    },
+    "workspace": {
+      "id": "ws-project-information",
+      "name": null
+    }
+  },
+  "watch": {
+    "activity": "unknown",
+    "agentId": "agent_project_04",
+    "board": {
+      "lanes": [],
+      "truncated": false
+    },
+    "computer": {
+      "id": "fedcba9876543210fedcba9876543210",
+      "name": "vm-scratch"
+    },
+    "pendingAskCount": 0,
+    "residence": {
+      "harness": "broca",
+      "session": "ses_project_04",
+      "state": "active"
+    },
+    "seat": "workspace_head",
+    "unreadNoticeCount": 0,
+    "waitingModulesKnown": false,
+    "work": {
+      "campaigns": 0,
+      "consults": 0,
+      "masons": 0,
+      "sidekicks": 0
+    },
+    "workspace": {
+      "id": "ws-project-information",
+      "name": null
+    }
+  }
+}

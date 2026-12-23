@@ -1,0 +1,24 @@
+{
+  "version": 3,
+  "skills": {
+    "review-notes": {
+      "source": "vercel-labs/agent-skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/vercel-labs/agent-skills.git",
+      "skillPath": "skills/review-notes/SKILL.md",
+      "skillFolderHash": "2ee68e420d0ae15dcc3a9ae519c032184bee43ad",
+      "commit": "688eeaf64cf5bad7596f8e39448900022a3efb72",
+      "installedAt": "2026-11-26T14:37:05.001Z",
+      "updatedAt": "2026-12-01T10:28:05.002Z"
+    },
+    "older-install": {
+      "source": "vercel-labs/agent-skills",
+      "sourceType": "github",
+      "sourceUrl": "https://github.com/vercel-labs/agent-skills.git",
+      "skillPath": "skills/older-install/SKILL.md",
+      "skillFolderHash": "2ee68e420d0ae15dcc3a9ae519c032184bee43ad",
+      "installedAt": "2026-07-26T10:10:00.001Z",
+      "updatedAt": "2026-07-26T10:10:00.001Z"
+    }
+  }
+}

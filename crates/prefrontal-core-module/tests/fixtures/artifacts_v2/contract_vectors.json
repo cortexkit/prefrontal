@@ -1,0 +1,67 @@
+{
+  "_provenance": "constructed by hand from the artifact store contract, not recorded",
+  "create_refusals": [
+    {
+      "name": "inline decoded size mismatch",
+      "params": {
+        "kind": "file",
+        "title": "x",
+        "mime": "text/plain",
+        "bytes_b64": "eA==",
+        "size": 2
+      },
+      "code": "artifact_size_mismatch"
+    },
+    {
+      "name": "file URL arm",
+      "params": {
+        "kind": "file",
+        "title": "x",
+        "mime": "text/plain",
+        "url": "https://example.test"
+      },
+      "code": "artifact_file_url"
+    },
+    {
+      "name": "link byte arm",
+      "params": {
+        "kind": "link",
+        "title": "x",
+        "mime": "text/uri-list",
+        "url": "https://example.test",
+        "bytes_b64": "eA=="
+      },
+      "code": "artifact_link_bytes"
+    },
+    {
+      "name": "link size arm",
+      "params": {
+        "kind": "link",
+        "title": "x",
+        "mime": "text/uri-list",
+        "url": "https://example.test",
+        "size": 1
+      },
+      "code": "artifact_link_size"
+    },
+    {
+      "name": "link missing URL arm",
+      "params": {
+        "kind": "link",
+        "title": "x",
+        "mime": "text/uri-list"
+      },
+      "code": "artifact_link_url_required"
+    },
+    {
+      "name": "link URL scheme arm",
+      "params": {
+        "kind": "link",
+        "title": "x",
+        "mime": "text/uri-list",
+        "url": "file:///tmp/x"
+      },
+      "code": "artifact_link_url_invalid"
+    }
+  ]
+}

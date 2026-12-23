@@ -1,0 +1,10 @@
+{
+  "collapse_id": "acc_012345678901234567890123456789012345678901.a033b79e34025474",
+  "plaintext": {
+    "elicitationId": "acc_012345678901234567890123456789012345678901",
+    "eventAtMs": 1700000000001,
+    "kind": "retraction",
+    "machineId": "machine-from-hello",
+    "notificationId": "acc_012345678901234567890123456789012345678901.a033b79e34025474"
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "ask_get_excerpt": {
+    "attachments": [
+      {
+        "artifactId": "<link-artifact>",
+        "kind": "link",
+        "mime": "text/html",
+        "sealed": true,
+        "title": "linked.html",
+        "url": "https://example.com/page"
+      }
+    ],
+    "requestID": "<ask:refused-entry-not-byte-backed>"
+  },
+  "reply": {
+    "code": "artifact_not_byte_backed",
+    "message": "artifact <link-artifact> is a link and has no readable bytes"
+  },
+  "request": {
+    "method": "page.bundle",
+    "params": {
+      "artifact": "<link-artifact>",
+      "ask": "<ask:refused-entry-not-byte-backed>"
+    }
+  },
+  "tag": "page-bundle-vectors-v1.1"
+}

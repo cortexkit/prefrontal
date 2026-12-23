@@ -1,0 +1,26 @@
+[package]
+name = "prefrontal-bus-rig"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "Acceptance rig for the prefrontal NATS message plane"
+
+[dependencies]
+async-nats = { workspace = true, default-features = false, features = ["jetstream", "kv", "nkeys", "nuid", "ring", "server_2_10"] }
+bytes = "1"
+cortexkit-bus-naming = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+prefrontal-test-support = { path = "../prefrontal-test-support" }
+futures-util = { workspace = true }
+nats-jwt-rs = "0.1.1"
+nkeys = "0.4"
+cortexkit-bus-nats = { workspace = true }
+cortexkit-bus-trait = { workspace = true }
+subc-protocol = { workspace = true }
+subc-transport = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["macros", "net", "process", "rt-multi-thread", "sync", "time"] }

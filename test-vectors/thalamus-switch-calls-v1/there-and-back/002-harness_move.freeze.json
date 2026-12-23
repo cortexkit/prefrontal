@@ -1,0 +1,32 @@
+{
+  "answer": {
+    "result": {
+      "idle": false,
+      "queued": 0,
+      "sealing": {
+        "done": 0,
+        "total": 22
+      }
+    }
+  },
+  "request": {
+    "method": "harness_move.freeze",
+    "params": {
+      "move_id": "switch-to-claude-code",
+      "request_key": "switch-to-claude-code/freeze",
+      "sealed": {
+        "to": {
+          "harness": "claude-code",
+          "model": {
+            "model": "claude-haiku-5-5",
+            "provider": "anthropic"
+          }
+        }
+      }
+    }
+  },
+  "route": {
+    "harness": "opencode2",
+    "session": "ses_harness_move_border"
+  }
+}

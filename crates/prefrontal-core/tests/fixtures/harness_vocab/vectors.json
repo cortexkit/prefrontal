@@ -1,0 +1,240 @@
+{
+  "_comment": "These harness.v1 vectors pin type-level serialization. Artifact lifecycle vectors are constructed from artifact-store-design-base because no earlier live producer shape existed; Producer-real operation vectors for other families are added with their operations.",
+  "vectors": [
+    {
+      "enum": "canonical_ingress_event",
+      "variant": "session_status",
+      "wire": "{\"type\":\"session_status\",\"session_id\":\"session-1\",\"status\":{\"state\":\"idle\"}}"
+    },
+    {
+      "enum": "canonical_ingress_event",
+      "variant": "session_activity",
+      "wire": "{\"type\":\"session_activity\",\"session_id\":\"session-1\"}"
+    },
+    {
+      "enum": "canonical_ingress_event",
+      "variant": "session_compacted",
+      "wire": "{\"type\":\"session_compacted\",\"session_id\":\"session-1\"}"
+    },
+    {
+      "enum": "canonical_ingress_event",
+      "variant": "session_error",
+      "wire": "{\"type\":\"session_error\",\"session_id\":\"session-1\",\"name\":\"ProviderError\",\"message\":\"capacity unavailable\"}"
+    },
+    {
+      "enum": "canonical_ingress_event",
+      "variant": "tool_call",
+      "wire": "{\"type\":\"tool_call\",\"session_id\":\"session-1\",\"name\":\"bash\",\"input\":{\"command\":\"pwd\"},\"message_id\":\"message-1\",\"part_id\":\"part-1\"}"
+    },
+    {
+      "enum": "canonical_ingress_event",
+      "variant": "todo_updated",
+      "wire": "{\"type\":\"todo_updated\",\"session_id\":\"session-1\"}"
+    },
+    {
+      "enum": "canonical_ingress_event",
+      "variant": "session_deleted",
+      "wire": "{\"type\":\"session_deleted\",\"session_id\":\"session-1\"}"
+    },
+    {
+      "enum": "public_event",
+      "variant": "turn_started",
+      "wire": "{\"kind\":\"turn_started\"}"
+    },
+    {
+      "enum": "public_event",
+      "variant": "turn_ended",
+      "wire": "{\"kind\":\"turn_ended\",\"payload\":{\"outcome\":{\"kind\":\"completed\",\"stop\":\"natural\"}}}"
+    },
+    {
+      "enum": "public_event",
+      "variant": "session_ended",
+      "wire": "{\"kind\":\"session_ended\",\"payload\":{\"kind\":\"aborted\"}}"
+    },
+    {
+      "enum": "public_event",
+      "variant": "compaction_marker",
+      "wire": "{\"kind\":\"compaction_marker\"}"
+    },
+    {
+      "enum": "public_event",
+      "variant": "turn_error",
+      "wire": "{\"kind\":\"turn_error\",\"payload\":{\"name\":\"ProviderError\",\"message\":\"capacity unavailable\"}}"
+    },
+    {
+      "enum": "public_event",
+      "variant": "part_delta",
+      "wire": "{\"kind\":\"part_delta\",\"payload\":{\"message_id\":\"message-1\",\"part_id\":\"part-1\",\"field\":\"text\",\"delta\":\"hello\"}}"
+    },
+    {
+      "enum": "public_event",
+      "variant": "resync_marker",
+      "wire": "{\"kind\":\"resync_marker\",\"payload\":{\"from_generation\":7,\"to_generation\":8}}"
+    },
+    {
+      "enum": "public_event",
+      "variant": "artifact_created",
+      "wire": "{\"kind\":\"artifact_created\",\"payload\":{\"artifactId\":\"art_0123456789abcdef\",\"title\":\"proof.pdf\",\"mime\":\"application/pdf\",\"byteCount\":42,\"sealed\":true}}"
+    },
+    {
+      "enum": "public_event",
+      "variant": "artifact_sealed",
+      "wire": "{\"kind\":\"artifact_sealed\",\"payload\":{\"artifactId\":\"art_0123456789abcdef\",\"title\":\"proof.pdf\",\"mime\":\"application/pdf\",\"byteCount\":42,\"sealed\":true}}"
+    },
+    {
+      "enum": "turn_outcome",
+      "variant": "completed",
+      "wire": "{\"kind\":\"completed\",\"stop\":\"length\"}"
+    },
+    {
+      "enum": "turn_outcome",
+      "variant": "aborted",
+      "wire": "{\"kind\":\"aborted\",\"by\":\"caller\"}"
+    },
+    {
+      "enum": "turn_outcome",
+      "variant": "failed",
+      "wire": "{\"kind\":\"failed\",\"class\":\"provider_capacity\"}"
+    },
+    {
+      "enum": "turn_outcome",
+      "variant": "undetermined",
+      "wire": "{\"kind\":\"undetermined\",\"reason\":\"source_lost\"}"
+    },
+    {
+      "enum": "completed_stop",
+      "variant": "natural",
+      "wire": "\"natural\""
+    },
+    {
+      "enum": "completed_stop",
+      "variant": "length",
+      "wire": "\"length\""
+    },
+    {
+      "enum": "abort_actor",
+      "variant": "caller",
+      "wire": "\"caller\""
+    },
+    {
+      "enum": "failure_class",
+      "variant": "provider_capacity",
+      "wire": "\"provider_capacity\""
+    },
+    {
+      "enum": "failure_class",
+      "variant": "provider_quota",
+      "wire": "\"provider_quota\""
+    },
+    {
+      "enum": "failure_class",
+      "variant": "auth",
+      "wire": "\"auth\""
+    },
+    {
+      "enum": "failure_class",
+      "variant": "transport",
+      "wire": "\"transport\""
+    },
+    {
+      "enum": "failure_class",
+      "variant": "harness",
+      "wire": "\"harness\""
+    },
+    {
+      "enum": "failure_class",
+      "variant": "substrate_unavailable",
+      "wire": "\"substrate_unavailable\""
+    },
+    {
+      "enum": "failure_class",
+      "variant": "unknown",
+      "wire": "\"unknown\""
+    },
+    {
+      "enum": "undetermined_reason",
+      "variant": "source_lost",
+      "wire": "\"source_lost\""
+    },
+    {
+      "enum": "undetermined_reason",
+      "variant": "harness_gap",
+      "wire": "\"harness_gap\""
+    },
+    {
+      "enum": "undetermined_reason",
+      "variant": "mapping_unversioned",
+      "wire": "\"mapping_unversioned\""
+    },
+    {
+      "enum": "session_end_kind",
+      "variant": "aborted",
+      "wire": "\"aborted\""
+    },
+    {
+      "enum": "session_end_kind",
+      "variant": "deleted",
+      "wire": "\"deleted\""
+    },
+    {
+      "enum": "session_end_kind",
+      "variant": "crashed",
+      "wire": "\"crashed\""
+    },
+    {
+      "enum": "control_verb",
+      "variant": "abort",
+      "wire": "\"abort\""
+    },
+    {
+      "enum": "control_verb",
+      "variant": "model_switch",
+      "wire": "\"model_switch\""
+    },
+    {
+      "enum": "control_verb",
+      "variant": "enqueue",
+      "wire": "\"enqueue\""
+    },
+    {
+      "enum": "control_verb",
+      "variant": "steer",
+      "wire": "\"steer\""
+    },
+    {
+      "enum": "control_verb",
+      "variant": "prompt",
+      "wire": "\"prompt\""
+    },
+    {
+      "enum": "emulation_strategy",
+      "variant": "abort_resend_with_context",
+      "wire": "\"abort_resend_with_context\""
+    },
+    {
+      "enum": "emulation_strategy",
+      "variant": "enqueue_next_turn",
+      "wire": "\"enqueue_next_turn\""
+    },
+    {
+      "enum": "control_support",
+      "variant": "native",
+      "wire": "{\"kind\":\"native\"}"
+    },
+    {
+      "enum": "control_support",
+      "variant": "emulated",
+      "wire": "{\"kind\":\"emulated\",\"strategy\":\"abort_resend_with_context\"}"
+    },
+    {
+      "enum": "control_support",
+      "variant": "unsupported",
+      "wire": "{\"kind\":\"unsupported\"}"
+    },
+    {
+      "enum": "capability_report",
+      "variant": "all_v1_controls",
+      "wire": "{\"session_id\":\"session-1\",\"controls\":{\"abort\":{\"kind\":\"native\"},\"model_switch\":{\"kind\":\"native\"},\"enqueue\":{\"kind\":\"native\"},\"steer\":{\"kind\":\"emulated\",\"strategy\":\"enqueue_next_turn\"},\"prompt\":{\"kind\":\"native\"}},\"part_delta\":{\"kind\":\"unsupported\"}}"
+    }
+  ]
+}

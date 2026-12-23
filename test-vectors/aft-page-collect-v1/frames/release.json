@@ -1,0 +1,27 @@
+{
+  "request_body": {
+    "op": "page.release",
+    "params": {
+      "snapshot": "dabed2844d2bd7fa918e1ecc65253a93",
+      "harness": "test-harness",
+      "session": "page-session"
+    }
+  },
+  "frame": {
+    "type": "Response",
+    "channel": 12,
+    "epoch": 1,
+    "corr": 1008,
+    "flags": 0,
+    "flags_binary": false,
+    "body_len": 106,
+    "body_json": {
+      "op": "page.release",
+      "status": "ok",
+      "data": {
+        "snapshot": "dabed2844d2bd7fa918e1ecc65253a93",
+        "released": true
+      }
+    }
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "ask_get_excerpt": {
+    "attachments": [
+      {
+        "byteCount": 32,
+        "index": 0,
+        "mime": "text/html",
+        "title": "report.html"
+      }
+    ],
+    "requestID": "<ask:refused-session-unknown>"
+  },
+  "reply": {
+    "code": "session_unknown",
+    "detail": {
+      "ask": "ses-unknown"
+    },
+    "message": "page.bundle: no live session ses-unknown for the asker"
+  },
+  "request": {
+    "method": "page.bundle",
+    "params": {
+      "artifact": "0",
+      "ask": "<ask:refused-session-unknown>"
+    }
+  },
+  "tag": "page-bundle-vectors-v1.1"
+}

@@ -1,0 +1,199 @@
+{
+  "head": {
+    "session": "17873e2c558cc6ea",
+    "sub_index": 4,
+    "wal_seq": 2
+  },
+  "history_version": 1,
+  "incarnation": "inc_96a55e4cfa2547539057c90fcd129f99",
+  "messages": [
+    {
+      "message": {
+        "id": "reader-user",
+        "message": {
+          "content": [
+            {
+              "text": "Please summarize this.",
+              "type": "text"
+            }
+          ],
+          "role": "user",
+          "timestamp": 1000
+        },
+        "timestamp": "2026-01-01T00:00:00.001Z",
+        "type": "message"
+      },
+      "mid": "reader-user",
+      "ordinal": 1,
+      "role": "user",
+      "run": {
+        "episode": "1",
+        "final": false,
+        "run_id": "say-run"
+      },
+      "time": {
+        "created": 1767225600001
+      },
+      "tool_calls": [],
+      "written_at": 1000
+    },
+    {
+      "message": {
+        "id": "reader-say",
+        "message": {
+          "content": [
+            {
+              "text": "I am checking the report.",
+              "type": "text"
+            }
+          ],
+          "role": "assistant",
+          "timestamp": 1000
+        },
+        "timestamp": "2026-01-01T00:00:00.001Z",
+        "type": "message"
+      },
+      "mid": "reader-say",
+      "ordinal": 2,
+      "reply_method": "say",
+      "role": "assistant",
+      "run": {
+        "episode": "1",
+        "final": false,
+        "run_id": "say-run"
+      },
+      "time": {
+        "created": 1767225600001
+      },
+      "tool_calls": [],
+      "written_at": 1000
+    },
+    {
+      "delivered_as": {
+        "mode": "steer"
+      },
+      "message": {
+        "id": "reader-steer",
+        "message": {
+          "content": [
+            {
+              "text": "Focus on the results.",
+              "type": "text"
+            }
+          ],
+          "role": "user",
+          "timestamp": 1000
+        },
+        "timestamp": "2026-01-01T00:00:00.001Z",
+        "type": "message"
+      },
+      "mid": "reader-steer",
+      "ordinal": 3,
+      "role": "user",
+      "run": {
+        "episode": "1",
+        "final": false,
+        "run_id": "say-run"
+      },
+      "time": {
+        "created": 1767225600001
+      },
+      "tool_calls": [],
+      "written_at": 1000
+    },
+    {
+      "message": {
+        "id": "reader-tool",
+        "message": {
+          "content": [
+            {
+              "text": "Read result.",
+              "type": "text"
+            }
+          ],
+          "isError": false,
+          "role": "toolResult",
+          "timestamp": 1000,
+          "toolCallId": "call-1",
+          "toolName": "read"
+        },
+        "timestamp": "2026-01-01T00:00:00.001Z",
+        "type": "message"
+      },
+      "mid": "reader-tool",
+      "ordinal": 4,
+      "role": "toolResult",
+      "run": {
+        "episode": "1",
+        "final": true,
+        "run_id": "say-run"
+      },
+      "time": {
+        "created": 1767225600001
+      },
+      "tool_calls": [],
+      "written_at": 1000
+    },
+    {
+      "message": {
+        "id": "reader-text",
+        "message": {
+          "content": [
+            {
+              "text": "The results are ready.",
+              "type": "text"
+            }
+          ],
+          "role": "assistant",
+          "timestamp": 1000
+        },
+        "timestamp": "2026-01-01T00:00:00.001Z",
+        "type": "message"
+      },
+      "mid": "reader-text",
+      "ordinal": 5,
+      "reply_method": "text",
+      "role": "assistant",
+      "run": {
+        "episode": "1",
+        "final": false,
+        "run_id": "text-run"
+      },
+      "time": {
+        "created": 1767225600001
+      },
+      "tool_calls": [],
+      "written_at": 1000
+    },
+    {
+      "message": {
+        "id": "reader-old",
+        "message": {
+          "content": [
+            {
+              "text": "An earlier unstamped answer.",
+              "type": "text"
+            }
+          ],
+          "role": "assistant",
+          "timestamp": 1000
+        },
+        "timestamp": "2026-01-01T00:00:00.001Z",
+        "type": "message"
+      },
+      "mid": "reader-old",
+      "ordinal": 6,
+      "role": "assistant",
+      "run": {
+        "episode": "1",
+        "final": true,
+        "run_id": "old-run"
+      },
+      "time": {
+        "created": 1767225600001
+      },
+      "tool_calls": [],
+      "written_at": 1000
+    }
+  ]
+}

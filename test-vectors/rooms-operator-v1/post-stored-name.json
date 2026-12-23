@@ -1,0 +1,16 @@
+{
+  "rendered_text": "board:\nMEMBER\tREACTION\tHAND\tSTAGE\nses_room_host [chair]\t-\t-\t-\nRobin [human]\t-\t-\t-\nraise_queue: empty\nopen_poll: none",
+  "reply": {
+    "eventId": "local-ev:30:rm_operator_vector_stored_name:1:4",
+    "roomId": "rm_operator_vector_stored_name",
+    "state": "committed"
+  },
+  "request": {
+    "method": "rooms.post",
+    "params": {
+      "roomId": "rm_operator_vector_stored_name",
+      "sendId": "stored-name-post",
+      "text": "From Robin"
+    }
+  }
+}

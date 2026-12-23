@@ -1,0 +1,1 @@
+{"frame":"error","reply":{"code":"unknown_head","message":"agent_id must name a live head"},"request":{"method":"dnd.set","params":{"scope":{"agent_id":"missing","kind":"agent"},"until_ms":1700000060000}}}

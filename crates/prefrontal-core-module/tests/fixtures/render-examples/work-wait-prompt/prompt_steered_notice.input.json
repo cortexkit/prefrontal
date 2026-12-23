@@ -1,0 +1,8 @@
+{
+  "operation": "prompt",
+  "view": "prompted",
+  "task_id": "bg_prompt",
+  "action": "steered",
+  "status": "running",
+  "has_session": true
+}

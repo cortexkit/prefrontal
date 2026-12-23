@@ -1,0 +1,17 @@
+{
+  "request": {
+    "method": "session.release",
+    "params": {
+      "expect": null
+    }
+  },
+  "response": {
+    "refusal": {
+      "code": "invalid_params",
+      "detail": {
+        "field": "expect"
+      },
+      "message": "invalid or unsupported parameter expect"
+    }
+  }
+}

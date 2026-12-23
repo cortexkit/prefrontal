@@ -1,0 +1,17 @@
+{
+  "request": {
+    "method": "flow.instance.remove",
+    "params": {
+      "agent_id": "agent_0123456789abcdef",
+      "generation": 5,
+      "package": "example--flow-watch"
+    }
+  },
+  "response": {
+    "result": {
+      "flow_id": "example--flow-watch_fa0c99df808d3088",
+      "generation": 5,
+      "removed": true
+    }
+  }
+}

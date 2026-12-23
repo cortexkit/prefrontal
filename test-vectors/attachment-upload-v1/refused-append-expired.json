@@ -1,0 +1,16 @@
+{
+  "now_ms": 1800086400000,
+  "outcome": "error",
+  "reply": {
+    "code": "attachment_expired",
+    "message": "attachment att_0000000000000004 has expired"
+  },
+  "request": {
+    "method": "attachment.append",
+    "params": {
+      "attachment_id": "att_0000000000000004",
+      "bytes_b64": "bGF0ZXI=",
+      "offset": 0
+    }
+  }
+}

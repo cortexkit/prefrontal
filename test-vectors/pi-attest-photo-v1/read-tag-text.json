@@ -1,0 +1,45 @@
+{
+  "entry": {
+    "client_message_id": "app-photo-attest-1",
+    "created_at": 1795018288380,
+    "delivered_as": {
+      "mode": "idle_start"
+    },
+    "message": {
+      "id": "aaa4ac54",
+      "message": {
+        "content": [
+          {
+            "text": "Here is a photo of the blue horizon.",
+            "type": "text"
+          },
+          {
+            "text": "[media not shown: kind=image mime=image/png bytes=457 sha256=dd91f61b9369 reason=not_requested]",
+            "type": "text"
+          }
+        ],
+        "role": "user",
+        "timestamp": 1795018288380
+      },
+      "parentId": "aadcea10",
+      "timestamp": "2026-11-18T16:11:28.381Z",
+      "type": "message"
+    },
+    "mid": "aaa4ac54",
+    "ordinal": 4,
+    "role": "user",
+    "run": {
+      "episode": "1",
+      "final": false,
+      "run_id": "run_dfcabf6960f2532a2cda3329"
+    },
+    "send_id": "attest-photo",
+    "sender": "occipital",
+    "time": {
+      "created": 1795018288381
+    },
+    "tool_calls": [],
+    "written_at": 1795018288381
+  },
+  "part": 0
+}

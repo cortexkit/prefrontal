@@ -1,0 +1,34 @@
+{
+  "items": [
+    {
+      "id": "held-wait",
+      "kind": "call",
+      "label": "Waiting room_wait call",
+      "outcome": "stopped"
+    },
+    {
+      "id": "ct_campaign",
+      "kind": "campaign",
+      "label": "Spec campaign",
+      "outcome": "paused"
+    },
+    {
+      "id": "ct_consult",
+      "kind": "consult",
+      "label": "Athena consult",
+      "outcome": "paused"
+    },
+    {
+      "id": "sk_stopped",
+      "kind": "sidekick",
+      "label": "Sidekick research",
+      "outcome": "stopped"
+    },
+    {
+      "id": "bg_pause",
+      "kind": "worker",
+      "label": "Worker",
+      "outcome": "paused"
+    }
+  ]
+}

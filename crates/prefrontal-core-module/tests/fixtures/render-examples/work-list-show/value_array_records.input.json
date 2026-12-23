@@ -1,0 +1,19 @@
+{
+  "label": "records",
+  "value": [
+    {
+      "id": "wi_1",
+      "status": "open",
+      "title": "First",
+      "zeta": 1
+    },
+    {
+      "id": "wi_2",
+      "status": "done",
+      "title": "Second",
+      "zeta": {
+        "nested": true
+      }
+    }
+  ]
+}

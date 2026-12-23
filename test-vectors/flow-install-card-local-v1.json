@@ -1,0 +1,120 @@
+{
+  "argsDigest": "06df4956ad7171952f8d2198e15606b3b41e95737af17ba61523ae905c11fcb8",
+  "createdAtMs": 1,
+  "default": "decline",
+  "elicitationId": "el_fixture",
+  "expiresAtMs": 60001,
+  "expiresInMs": 60000,
+  "facts": [
+    {
+      "label": "Code hash",
+      "value": "06df4956ad7171952f8d2198e15606b3b41e95737af17ba61523ae905c11fcb8"
+    },
+    {
+      "label": "Flow",
+      "value": "flow-x"
+    },
+    {
+      "label": "Version",
+      "value": "1"
+    },
+    {
+      "label": "Purpose",
+      "value": "Manifest purpose"
+    },
+    {
+      "label": "Runs",
+      "value": "On cron schedule 0 * * * * (Europe/Madrid); a missed run catches up once"
+    },
+    {
+      "label": "Runs on",
+      "value": "machine:manifest"
+    },
+    {
+      "label": "Sends digests to",
+      "value": "ALF, delivered with its next turn, may break through quiet hours"
+    },
+    {
+      "label": "Can set status for",
+      "value": "ALF"
+    },
+    {
+      "label": "Can claim",
+      "value": "ALF, when it is idle"
+    },
+    {
+      "label": "Can read",
+      "value": "Facts for ALF; private text is not granted"
+    },
+    {
+      "label": "Can call",
+      "value": "reader/read (reads), writer/send (changes data), absent/mystery (kind unknown)"
+    },
+    {
+      "label": "Token limit",
+      "value": "1234 tokens per day"
+    },
+    {
+      "label": "Output limit",
+      "value": "42 tokens per reply"
+    },
+    {
+      "label": "Author",
+      "value": "unverified local caller"
+    },
+    {
+      "label": "Dry run tokens",
+      "value": "7 output tokens"
+    }
+  ],
+  "flowInstall": {
+    "author": {
+      "local": true
+    },
+    "code_hash": "06df4956ad7171952f8d2198e15606b3b41e95737af17ba61523ae905c11fcb8",
+    "dry_run_summary": {
+      "partial": true
+    },
+    "flow_id": "flow-x",
+    "manifest_json": "{\"claims\":[{\"agent\":\"ALF\",\"source_kind\":\"idleness\"}],\"facts\":{\"targets\":[\"ALF\"],\"text\":false},\"id\":\"flow-x\",\"llm\":{\"max_output\":42,\"token_cap\":{\"tokens\":1234,\"window\":\"1d\"}},\"ops\":[{\"module\":\"reader\",\"op\":\"read\"},{\"module\":\"writer\",\"op\":\"send\"},{\"module\":\"absent\",\"op\":\"mystery\"}],\"placement\":\"machine:manifest\",\"purpose\":\"Manifest purpose\",\"sinks\":[{\"agent\":\"ALF\",\"break_through\":true,\"digest_max\":\"piggyback\"}],\"status\":[\"ALF\"],\"trigger\":{\"schedule\":{\"cron\":\"0 * * * *\",\"missed\":\"once\",\"tz\":\"Europe/Madrid\"}},\"version\":1}",
+    "placement": "machine:manifest",
+    "script": "return 1;",
+    "token_usage": {
+      "output": 7
+    },
+    "version": 1,
+    "warnings": []
+  },
+  "kind": "flow_install",
+  "lateExecution": "notify_only",
+  "materialDamage": false,
+  "onExpiry": "deny",
+  "options": [
+    {
+      "effect": "grant",
+      "id": "approve",
+      "label": "Approve"
+    },
+    {
+      "effect": "decline",
+      "id": "decline",
+      "label": "Decline"
+    }
+  ],
+  "preview": {
+    "label": "Summary",
+    "text": "Manifest purpose\n\nRuns on cron schedule 0 * * * * (Europe/Madrid); a missed run catches up once. Approving lets it send digests, set status, claim idle time, read facts and call operations."
+  },
+  "prompt": "Install the flow flow-x (version 1)?",
+  "sessionRef": "ses_head",
+  "state": "pending",
+  "subject": {
+    "label": "unverified local caller"
+  },
+  "target": {
+    "kind": "flow",
+    "label": "flow-x v1"
+  },
+  "title": "Install flow flow-x v1",
+  "urgency": "normal"
+}

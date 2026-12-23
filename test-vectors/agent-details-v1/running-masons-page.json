@@ -1,0 +1,156 @@
+{
+  "reply": {
+    "result": {
+      "activeCounts": {
+        "mason": 3,
+        "sidekick": 1
+      },
+      "closedAsks": [],
+      "paused": [],
+      "pausedCounts": {},
+      "running": [
+        {
+          "executions": [
+            {
+              "harness": "opencode",
+              "rawSession": "session-bg_d_running_2",
+              "runIds": [],
+              "runner": "opencode",
+              "session": "session-bg_d_running_2"
+            }
+          ],
+          "id": "wi_bg_d_running_2",
+          "kind": "mason",
+          "model": "fixture/worker",
+          "pausedTotalMs": 0,
+          "prompt": "Wire the details page",
+          "startedAtMs": 302,
+          "status": "running",
+          "title": "Wire the details page"
+        },
+        {
+          "executions": [
+            {
+              "harness": "opencode",
+              "rawSession": "session-bg_d_running_1",
+              "runIds": [],
+              "runner": "opencode",
+              "session": "session-bg_d_running_1"
+            }
+          ],
+          "id": "wi_bg_d_running_1",
+          "kind": "mason",
+          "model": "fixture/worker",
+          "pausedTotalMs": 0,
+          "prompt": "Rewrite the store query",
+          "startedAtMs": 301,
+          "status": "running",
+          "title": "Rewrite the store query"
+        },
+        {
+          "executions": [
+            {
+              "harness": "opencode",
+              "rawSession": "session-bg_d_running_0",
+              "runIds": [],
+              "runner": "opencode",
+              "session": "session-bg_d_running_0"
+            }
+          ],
+          "id": "wi_bg_d_running_0",
+          "kind": "mason",
+          "model": "fixture/worker",
+          "pausedTotalMs": 0,
+          "prompt": "Port the retry tests",
+          "startedAtMs": 300,
+          "status": "running",
+          "title": "Port the retry tests"
+        }
+      ],
+      "runningCounts": {
+        "mason": 3,
+        "sidekick": 1
+      },
+      "statusHistory": [],
+      "timeline": {
+        "events": []
+      },
+      "work": [
+        {
+          "executions": [
+            {
+              "harness": "opencode",
+              "rawSession": "session-bg_d_running_2",
+              "runIds": [],
+              "runner": "opencode",
+              "session": "session-bg_d_running_2"
+            }
+          ],
+          "id": "wi_bg_d_running_2",
+          "kind": "mason",
+          "model": "fixture/worker",
+          "pausedTotalMs": 0,
+          "prompt": "Wire the details page",
+          "startedAtMs": 302,
+          "status": "running",
+          "title": "Wire the details page"
+        },
+        {
+          "executions": [
+            {
+              "harness": "opencode",
+              "rawSession": "session-bg_d_running_1",
+              "runIds": [],
+              "runner": "opencode",
+              "session": "session-bg_d_running_1"
+            }
+          ],
+          "id": "wi_bg_d_running_1",
+          "kind": "mason",
+          "model": "fixture/worker",
+          "pausedTotalMs": 0,
+          "prompt": "Rewrite the store query",
+          "startedAtMs": 301,
+          "status": "running",
+          "title": "Rewrite the store query"
+        },
+        {
+          "executions": [
+            {
+              "harness": "opencode",
+              "rawSession": "session-bg_d_running_0",
+              "runIds": [],
+              "runner": "opencode",
+              "session": "session-bg_d_running_0"
+            }
+          ],
+          "id": "wi_bg_d_running_0",
+          "kind": "mason",
+          "model": "fixture/worker",
+          "pausedTotalMs": 0,
+          "prompt": "Port the retry tests",
+          "startedAtMs": 300,
+          "status": "running",
+          "title": "Port the retry tests"
+        }
+      ],
+      "workCounts": {
+        "mason": 3,
+        "sidekick": 21
+      }
+    }
+  },
+  "request": {
+    "method": "agent.details",
+    "params": {
+      "agentId": "agent_dddddddd",
+      "kinds": [
+        "mason"
+      ]
+    }
+  },
+  "route": {
+    "harness": "fed-phone:details",
+    "principal": "reserved:callosum"
+  }
+}

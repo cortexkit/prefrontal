@@ -1,0 +1,19 @@
+{
+  "consumers": [
+    "desktop"
+  ],
+  "replies": [
+    {
+      "code": "next_view_unsupported",
+      "message": "This runner can't apply a plan at the next context reduction right now, so the plan stays waiting. Use Apply now, or let it apply by itself when its wait ends."
+    }
+  ],
+  "request": {
+    "method": "runner_head.flush",
+    "params": {
+      "agent_id": "agent_00000011",
+      "pending_generation": 1,
+      "when": "next_view"
+    }
+  }
+}

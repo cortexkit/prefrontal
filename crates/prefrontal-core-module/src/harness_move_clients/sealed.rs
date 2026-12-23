@@ -1,0 +1,442 @@
+//! The calls of a switch that leaves a chat's closed messages in sealed parts.
+//!
+//! Every runner module takes the same calls, so none is named here: the chat or
+//! the binding says which module a call goes to.
+
+use async_trait::async_trait;
+use cortexkit_role_llm_runner::{
+    capabilities::SEALED_HISTORY,
+    describe::check_describe,
+    errors,
+    harness_move::{Model, FORMAT},
+    ops,
+    sealed::{
+        ExportAnswer, ExportRequest, FreezeAnswer, FreezeDestination, FreezeRequest,
+        FreezeSealedRequest, ImportAnswer, ImportPackage, ImportRequest as WireImport, LeaveAnswer,
+        LeaveRequest, SealedParts,
+    },
+};
+use prefrontal_base::{
+    harness_move::sealed::{stored_parts, wire_parts},
+    runner_head::declares_group,
+};
+use prefrontal_core_store::runner_head::switch_harness::app::FreezeBlocker;
+
+use super::*;
+use crate::llm_runner_consumer::refusal_rule;
+
+const OP_INSTALL_VIEW: &str = "session.install_view";
+const OP_DESCRIBE: &str = "role.describe";
+
+impl Clients {
+    /// Call a chat on its own route. The old chat and a session that is dropped
+    /// answer there without the head's scope, which may have moved on already.
+    async fn sealed_call(
+        &self,
+        chat: &Chat,
+        method: &'static str,
+        params: Value,
+    ) -> CallResult<WireReply> {
+        self.call(
+            &chat.runner,
+            BindIdentity::new(&chat.harness, &chat.session),
+            method,
+            params,
+        )
+        .await
+        .inspect(|reply| log_refusal(&chat.runner, method, reply))
+    }
+
+    /// Call the new session on the route of its staged binding.
+    async fn sealed_staged_call(
+        &self,
+        move_id: &str,
+        chat: &Chat,
+        method: &'static str,
+        params: Value,
+    ) -> CallResult<WireReply> {
+        self.call_staged(move_id, chat, method, params)
+            .await
+            .inspect(|reply| log_refusal(&chat.runner, method, reply))
+    }
+}
+
+#[async_trait]
+impl SealedRunner for Clients {
+    async fn sealed_stores(&self, runner: &str, harness: &str) -> CallResult<Option<SealedStores>> {
+        // The bind's harness selects the description, also without a session.
+        let reply = self
+            .call(
+                runner,
+                BindIdentity::new(harness, "prefrontal-switch-describe"),
+                OP_DESCRIBE,
+                json!({}),
+            )
+            .await?;
+        decode_stores(reply)
+    }
+
+    async fn freeze_sealed(
+        &self,
+        source: &RunnerHeadBinding,
+        request: &SealedFreezeRequest,
+    ) -> CallResult<Answer<SealedFreeze, Refused>> {
+        let params = freeze_params(request)?;
+        decode_freeze(
+            self.sealed_call(&source.into(), ops::HARNESS_MOVE_FREEZE, params)
+                .await?,
+        )
+    }
+
+    async fn export_sealed(
+        &self,
+        source: &RunnerHeadBinding,
+        request: &SealedExportRequest,
+    ) -> CallResult<Answer<MovePackage, Refused>> {
+        let params = export_params(request)?;
+        decode_export(
+            &source.runner_module,
+            self.sealed_call(&source.into(), ops::HARNESS_MOVE_EXPORT, params)
+                .await?,
+        )
+    }
+
+    async fn import_sealed(
+        &self,
+        request: &SealedImportRequest,
+    ) -> CallResult<Answer<SealedImport, Refused>> {
+        let destination = Chat {
+            harness: request.to.harness.clone(),
+            session: request.session_name.clone(),
+            runner: request.runner.clone(),
+        };
+        let params = import_params(request)?;
+        decode_import(
+            self.sealed_staged_call(
+                &request.move_id,
+                &destination,
+                ops::HARNESS_MOVE_IMPORT,
+                params,
+            )
+            .await?,
+        )
+    }
+
+    async fn abort_sealed(
+        &self,
+        chat: &Chat,
+        request: &SealedMoveCall,
+    ) -> CallResult<Answer<(), Refused>> {
+        decode_abort(
+            self.sealed_call(chat, ops::HARNESS_MOVE_ABORT, value(request)?)
+                .await?,
+        )
+    }
+
+    async fn install_sealed_view(
+        &self,
+        switch_id: &str,
+        destination: &Chat,
+        request: &InstallViewRequest,
+    ) -> CallResult<Answer<(), Refused>> {
+        decode_install_view(
+            self.sealed_staged_call(switch_id, destination, OP_INSTALL_VIEW, value(request)?)
+                .await?,
+        )
+    }
+
+    async fn release_package(
+        &self,
+        source: &RunnerHeadBinding,
+        package_id: &str,
+    ) -> CallResult<Answer<(), Refused>> {
+        decode_abort(
+            self.sealed_call(
+                &source.into(),
+                ops::HARNESS_MOVE_RELEASE_PACKAGE,
+                json!({ "package_id": package_id }),
+            )
+            .await?,
+        )
+    }
+
+    async fn leave(
+        &self,
+        source: &RunnerHeadBinding,
+        request: &SealedMoveCall,
+    ) -> CallResult<Answer<(), Refused>> {
+        decode_leave(
+            self.sealed_call(
+                &source.into(),
+                ops::SEALED_HISTORY_LEAVE,
+                leave_params(request)?,
+            )
+            .await?,
+        )
+    }
+}
+
+/// `None` for a runner that doesn't declare the group. One that declares it but
+/// describes itself wrongly is an error and never "no": the switch would copy a
+/// long chat, or refuse one that depends on its parts, because of a defect.
+pub(super) fn decode_stores(reply: WireReply) -> CallResult<Option<SealedStores>> {
+    let describe = reply.result()?;
+    let declared =
+        declares_group(&describe, SEALED_HISTORY) || !describe["sealed_history"].is_null();
+    if !declared {
+        return Ok(None);
+    }
+    let describe = check_describe(&describe).map_err(|problems| {
+        tracing::warn!(
+            ?problems,
+            "a runner that seals history describes itself wrongly"
+        );
+        CallFailure::UnreadableReply
+    })?;
+    Ok(describe.sealed_history.map(|member| SealedStores {
+        store: member.store,
+        reads: member.reads,
+    }))
+}
+
+/// The contract's requests name a model by provider and model only. The chosen
+/// variant is part of the plan that the new session is started with.
+fn wire_model(model: &Value) -> CallResult<Model> {
+    Ok(Model::new(
+        text(&model["provider"])?.into(),
+        text(&model["model"])?.into(),
+    ))
+}
+
+pub(super) fn freeze_params(request: &SealedFreezeRequest) -> CallResult<Value> {
+    let mut freeze = FreezeRequest::new(&request.move_id, &request.request_key);
+    freeze.sealed = Some(FreezeSealedRequest::new(
+        FreezeDestination::new(&request.to.harness, wire_model(&request.to.model)?),
+        request.input_limit,
+    ));
+    value(freeze)
+}
+
+pub(super) fn export_params(request: &SealedExportRequest) -> CallResult<Value> {
+    let mut export = ExportRequest::new(
+        request.move_id.clone(),
+        request.through_mid.clone(),
+        request.reader.clone(),
+        request.request_key.clone(),
+    );
+    export.sealed = true;
+    value(export)
+}
+
+pub(super) fn import_params(request: &SealedImportRequest) -> CallResult<Value> {
+    let package = &request.package;
+    let mut import = WireImport::new(
+        ImportPackage::new(
+            package.runner_module.clone(),
+            package.package_id.clone(),
+            package.bytes,
+            package.sha256.clone(),
+        ),
+        request.move_id.clone(),
+        request.to.harness.clone(),
+        wire_model(&request.to.model)?,
+        request.request_key.clone(),
+    );
+    import.session_name = Some(request.session_name.clone());
+    import.sealed = Some(SealedParts::new(wire_parts(&request.parts)));
+    value(import)
+}
+
+pub(super) fn leave_params(request: &SealedMoveCall) -> CallResult<Value> {
+    value(LeaveRequest::new(&request.move_id, &request.request_key))
+}
+
+pub(super) fn decode_freeze(reply: WireReply) -> CallResult<Answer<SealedFreeze, Refused>> {
+    const FINAL: &[&str] = &[
+        errors::SEALED_HISTORY_REQUIRED,
+        errors::SEALED_HISTORY_UNAVAILABLE,
+    ];
+    answer(reply, FINAL, |result| {
+        let freeze: FreezeAnswer = parse(result)?;
+        match (freeze.idle, freeze.sealing, freeze.sealed) {
+            (false, Some(sealing), _) => Ok(SealedFreeze::Sealing {
+                done: sealing.done,
+                total: sealing.total,
+            }),
+            (false, None, _) => Ok(SealedFreeze::Busy(freeze.paused.map(paused_blocker))),
+            (true, None, None) => Ok(SealedFreeze::Frozen(None)),
+            (true, None, Some(sealed)) => {
+                let through = freeze.through.ok_or(CallFailure::UnreadableReply)?;
+                Ok(SealedFreeze::Frozen(Some(SealedHistory {
+                    parts: stored_parts(sealed.parts),
+                    fits: sealed.fits,
+                    through: NewestMessage {
+                        mid: through.mid,
+                        source_entry: through.source_entry,
+                    },
+                })))
+            }
+            // Still sealing means not frozen, so it can't be idle as well.
+            (true, Some(_), _) => Err(CallFailure::UnreadableReply),
+        }
+    })
+}
+
+/// A paused run never ends by itself while its chat is frozen, so the person
+/// has to see what it waits for.
+fn paused_blocker(reason: String) -> FreezeBlocker {
+    let text = match reason.as_str() {
+        "account_limit" => "The Fonso's turn waits until its model account has quota again. The move goes on after that.".into(),
+        "spend_limit" => "The Fonso's turn waits for your answer about a spend limit. The move goes on after that.".into(),
+        "auth_required" | "account_changed" => "The Fonso's turn waits until you sign in to its model account again. The move goes on after that.".into(),
+        _ => format!("The Fonso's turn is paused ({reason}). The move goes on when the turn does."),
+    };
+    FreezeBlocker {
+        text,
+        code: reason,
+        run_id: None,
+        tool: None,
+        call_id: None,
+        since_ms: None,
+    }
+}
+
+pub(super) fn decode_export(
+    runner_module: &str,
+    reply: WireReply,
+) -> CallResult<Answer<MovePackage, Refused>> {
+    const FINAL: &[&str] = &[
+        errors::SEALED_HISTORY_REQUIRED,
+        errors::HARNESS_MOVE_SOURCE_ADVANCED,
+        errors::HARNESS_MOVE_ENTRY_UNNUMBERED,
+    ];
+    answer(reply, FINAL, |result| {
+        let export: ExportAnswer = parse(result)?;
+        if export.format != FORMAT || export.package_id.is_empty() || !is_sha256(&export.sha256) {
+            return Err(CallFailure::UnreadableReply);
+        }
+        Ok(MovePackage {
+            runner_module: runner_module.into(),
+            package_id: export.package_id,
+            bytes: export.bytes,
+            sha256: export.sha256,
+        })
+    })
+}
+
+pub(super) fn decode_import(reply: WireReply) -> CallResult<Answer<SealedImport, Refused>> {
+    const FINAL: &[&str] = &[
+        // More than a day passed since the export, or the runner lost the
+        // package. Nothing is committed yet, so stopping is safe and the person
+        // can start the switch again.
+        errors::HARNESS_MOVE_PACKAGE_GONE,
+        errors::HARNESS_MOVE_PACKAGE_INVALID,
+        errors::SEALED_PART_UNREADABLE,
+        errors::HARNESS_MOVE_NUMBERING_DIFFERS,
+        errors::MESSAGE_ID_REPEATED,
+    ];
+    answer(reply, FINAL, |result| {
+        let import: ImportAnswer = parse(result)?;
+        if import.session_id_new.is_empty() || import.session_ref_new.is_empty() {
+            return Err(CallFailure::UnreadableReply);
+        }
+        Ok(SealedImport {
+            session_id_new: import.session_id_new,
+            session_ref_new: import.session_ref_new,
+            list: move_list(value(import.list)?)?,
+        })
+    })
+}
+
+/// A final refusal of the abort stops at once: repeating the call can't thaw the
+/// chat, and somebody has to look at it. The answer to dropping a package has
+/// the same form and is read here too.
+pub(super) fn decode_abort(reply: WireReply) -> CallResult<Answer<(), Refused>> {
+    undo_answer(reply, |result| {
+        result
+            .is_object()
+            .then_some(())
+            .ok_or(CallFailure::UnreadableReply)
+    })
+}
+
+pub(super) fn decode_leave(reply: WireReply) -> CallResult<Answer<(), Refused>> {
+    undo_answer(reply, |result| parse::<LeaveAnswer>(result).map(drop))
+}
+
+pub(super) fn decode_install_view(reply: WireReply) -> CallResult<Answer<(), Refused>> {
+    const FINAL: &[&str] = &[
+        "install_view_refused",
+        "tag_checkpoint_mismatch",
+        "cut_before_move",
+    ];
+    answer(reply, FINAL, model_runner::installed_view)
+}
+
+/// Read the answer of a call that moves the switch forward.
+///
+/// A refusal is one of three. The contract says the same request may succeed
+/// later: that is a transport failure under the owner's code, which the driver
+/// repeats. The contract names the refusal for this call and it is final: it is
+/// a `Refused`, which also tells the cleanup that the call did nothing. Any other
+/// code stops the switch, and proves nothing about what the call did.
+fn answer<T>(
+    reply: WireReply,
+    finals: &[&str],
+    accepted: impl FnOnce(Value) -> CallResult<T>,
+) -> CallResult<Answer<T, Refused>> {
+    const EVERY_CALL: &[&str] = &[
+        errors::INVALID_PARAMS,
+        errors::HARNESS_MOVE_NOT_PERMITTED,
+        errors::HARNESS_MOVE_KEY_REUSED,
+        errors::HARNESS_MOVE_UNSUPPORTED,
+    ];
+    match later(&reply)? {
+        Some(failure) => Err(failure),
+        None => reply.answer_with_refusal(accepted, |code| {
+            EVERY_CALL.contains(&code) || finals.contains(&code)
+        }),
+    }
+}
+
+/// Like [`answer`], for the calls that end or undo something. None of their
+/// refusals may pass for done, so every final one stops the switch.
+fn undo_answer(
+    reply: WireReply,
+    accepted: impl FnOnce(Value) -> CallResult<()>,
+) -> CallResult<Answer<(), Refused>> {
+    match later(&reply)? {
+        Some(failure) => Err(failure),
+        None => reply.answer_with_refusal(accepted, |_| false),
+    }
+}
+
+/// The failure of a refused call that the same request may still pass later.
+fn later(reply: &WireReply) -> CallResult<Option<CallFailure>> {
+    let WireReply::Error(error) = reply else {
+        return Ok(None);
+    };
+    let Refused { code, message } = refusal_body(error)?;
+    // The daemon answers for a module it can't reach. The call may have got
+    // through before that.
+    let unreachable = refusal_rule::daemon_route_refusal("", &code);
+    let refused = errors::is_retryable_with_detail(&code, error.get("detail"));
+    Ok((unreachable || refused).then_some(CallFailure::Transport {
+        code: if unreachable {
+            "route_open_refused"
+        } else {
+            "refused_for_now"
+        },
+        owner_code: Some(code),
+        message,
+        before_dispatch: !unreachable,
+    }))
+}
+
+/// The switch keeps a refusal's code and message. The detail says what exactly
+/// was wrong, for example which rule a package broke, so keep it in the log.
+fn log_refusal(module: &str, method: &str, reply: &WireReply) {
+    if let WireReply::Error(error) = reply {
+        tracing::warn!(module, method, %error, "a runner refused a call of a sealed switch");
+    }
+}

@@ -1,0 +1,20 @@
+{
+  "format": 1,
+  "id": "github-commit-ci",
+  "version": 1,
+  "purpose": "Wake the creating agent once when one GitHub workflow finishes for one commit, and resolve a board wait on that run.",
+  "trigger": {
+    "events": [
+      { "module": "plexus", "name": "github_ci_run_completed", "version": 2, "match": { "repo": "$params.repo" } }
+    ]
+  },
+  "sinks": [{ "agent": "$self", "digest_max": "wake" }, { "kind": "wait" }],
+  "ops": [{ "module": "plexus", "op": "events_get" }],
+  "params": {
+    "note": { "type": "string", "max_bytes": 1024 },
+    "repo": { "type": "string", "max_bytes": 200 },
+    "head_sha": { "type": "string", "max_bytes": 40 },
+    "workflow_path": { "type": "string", "max_bytes": 200 }
+  },
+  "template": { "max_per_agent": 100, "max_lifetime": "365d" }
+}

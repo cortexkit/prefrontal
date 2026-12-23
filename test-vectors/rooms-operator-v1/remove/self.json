@@ -1,0 +1,18 @@
+{
+  "error": {
+    "code": "forbidden",
+    "message": "You can't remove yourself from a room from the app."
+  },
+  "request": {
+    "method": "rooms.remove",
+    "params": {
+      "member": {
+        "identity": {
+          "harness": "ck-operator",
+          "sessionId": "operator"
+        }
+      },
+      "roomId": "rm_operator_remove_vector"
+    }
+  }
+}

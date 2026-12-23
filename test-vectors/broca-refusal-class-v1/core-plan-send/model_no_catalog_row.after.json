@@ -1,0 +1,1 @@
+{"code":"open_failed","message":"open failed: run resolution failed: catalog has no served model 'google/antigravity-gemini-4-carbon' (unknown provider/model, or the provider is pending — not yet catalog-served; pass a base_url to reach it as an openai-compatible endpoint)","detail":{"class":"permanent"}}

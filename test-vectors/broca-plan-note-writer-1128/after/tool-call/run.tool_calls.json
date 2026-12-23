@@ -1,0 +1,1 @@
+{"result":{"run_id":"run-sid-Example000000000000008","calls":[{"tool_call_id":"sample-lookup","call_key":"704e3cf9dcb70acfeb37b6bd9eb2694c:24","name":"lookup","args":{},"outcome":"succeeded","result_bytes":90,"dispatched_to":"work-module","ordinal":4,"position":0,"result_ordinal":5}]}}

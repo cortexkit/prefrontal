@@ -1,0 +1,23 @@
+{
+  "frame": {
+    "binary": false,
+    "flags": 2,
+    "type": "response"
+  },
+  "reply": {
+    "result": {
+      "artifactId": "<unsealed-artifact>",
+      "mime": "video/mp4",
+      "sealed": false,
+      "size": 13,
+      "title": "growing.bin"
+    }
+  },
+  "request": {
+    "method": "artifact.stat",
+    "params": {
+      "index": 0,
+      "requestID": "ask_range_unsealed"
+    }
+  }
+}

@@ -1,0 +1,97 @@
+{
+  "agentMessages": [
+    "<system-reminder>\nInbox: 1 notice (1 wake).\n\n## Reviews\nThe user marked note n3 of review <review-1> won't fix: The spelling is a quoted name.\n</system-reminder>",
+    "<system-reminder>\nInbox: 1 notice (1 wake).\n\n## Reviews\nThe user reopened note n3 of review <review-1>.\n</system-reminder>"
+  ],
+  "cleared": {
+    "reply": {
+      "note": {
+        "anchor": {
+          "end": 33,
+          "endLine": 7,
+          "exact": "teh",
+          "prefix": "",
+          "start": 30,
+          "startLine": 7,
+          "suffix": ""
+        },
+        "attachments": [],
+        "author": {
+          "kind": "user"
+        },
+        "clientNoteId": "c3",
+        "createdAtMs": "<served-at>",
+        "id": "n3",
+        "kind": "change",
+        "reason": null,
+        "replacement": "the",
+        "replies": [],
+        "round": 1,
+        "severity": null,
+        "state": "open",
+        "stateAtMs": "<served-at>",
+        "stateBy": {
+          "kind": "user"
+        },
+        "text": ""
+      },
+      "replayed": false,
+      "review": "<review-1>"
+    },
+    "request": {
+      "method": "review.set_state",
+      "params": {
+        "note": "n3",
+        "review": "<review-1>",
+        "sendId": "send-state-2",
+        "state": "open"
+      }
+    }
+  },
+  "set": {
+    "reply": {
+      "note": {
+        "anchor": {
+          "end": 33,
+          "endLine": 7,
+          "exact": "teh",
+          "prefix": "",
+          "start": 30,
+          "startLine": 7,
+          "suffix": ""
+        },
+        "attachments": [],
+        "author": {
+          "kind": "user"
+        },
+        "clientNoteId": "c3",
+        "createdAtMs": "<served-at>",
+        "id": "n3",
+        "kind": "change",
+        "reason": "The spelling is a quoted name.",
+        "replacement": "the",
+        "replies": [],
+        "round": 1,
+        "severity": null,
+        "state": "wont_fix",
+        "stateAtMs": "<served-at>",
+        "stateBy": {
+          "kind": "user"
+        },
+        "text": ""
+      },
+      "replayed": false,
+      "review": "<review-1>"
+    },
+    "request": {
+      "method": "review.set_state",
+      "params": {
+        "note": "n3",
+        "reason": "The spelling is a quoted name.",
+        "review": "<review-1>",
+        "sendId": "send-state-1",
+        "state": "wont_fix"
+      }
+    }
+  }
+}

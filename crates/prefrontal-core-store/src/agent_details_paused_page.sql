@@ -1,0 +1,3 @@
+SELECT * FROM work
+WHERE paused_at IS NOT NULL
+ORDER BY sort_at DESC,kind DESC,id DESC LIMIT ?5;

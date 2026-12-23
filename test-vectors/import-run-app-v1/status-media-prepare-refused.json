@@ -1,0 +1,101 @@
+{
+  "consumers": [
+    "desktop"
+  ],
+  "replies": [
+    {
+      "import": {
+        "endedAtMs": 1800000000001,
+        "importId": "import-04040404040404040404040404040404",
+        "rows": [
+          {
+            "kind": "project",
+            "projectId": "pj-ada",
+            "rowId": "row-03030303030303030303030303030303",
+            "state": "done",
+            "step": "knowledge",
+            "steps": [
+              {
+                "name": "knowledge",
+                "state": "done"
+              }
+            ]
+          },
+          {
+            "agentId": null,
+            "chat": {
+              "harness": "opencode2",
+              "session": "ses_00000000000000000000000000000001"
+            },
+            "kind": "chat",
+            "name": "Ada",
+            "projectId": "pj-ada",
+            "role": "head",
+            "rowId": "row-02020202020202020202020202020202",
+            "state": "failed",
+            "step": "prepare",
+            "steps": [
+              {
+                "name": "check",
+                "state": "done"
+              },
+              {
+                "name": "prepare",
+                "state": "failed"
+              },
+              {
+                "name": "create",
+                "state": "pending"
+              },
+              {
+                "name": "scope",
+                "state": "pending"
+              },
+              {
+                "name": "install",
+                "state": "pending"
+              },
+              {
+                "name": "code_history",
+                "state": "pending"
+              },
+              {
+                "name": "history",
+                "state": "pending"
+              },
+              {
+                "name": "first_view",
+                "state": "pending"
+              },
+              {
+                "name": "adopt",
+                "state": "pending"
+              }
+            ],
+            "stopped": {
+              "code": "unsupported",
+              "detail": {
+                "code": "opencode_media_blob",
+                "entry": "msg_media",
+                "owner_message": "the source chat cannot be imported"
+              },
+              "message": "The import stopped (unsupported) before a Fonso was created. Nothing was created for this chat, and Try again checks it again.",
+              "retryable": true
+            },
+            "supervisorAgentId": null,
+            "tag": "ADA",
+            "waitingOn": null
+          }
+        ],
+        "startedAtMs": 1800000000001,
+        "state": "stopped"
+      }
+    }
+  ],
+  "request": {
+    "method": "import.status",
+    "params": {
+      "importId": "import-04040404040404040404040404040404"
+    }
+  }
+}

@@ -1,0 +1,16 @@
+room rm_demo · Design sync · meeting · active
+you: Chair · role=chair · rsvp=accepted · ack_cursor=0 · signal_watermark=0
+agenda:
+  Review the module boundary.
+served_seq: 0
+transcript: none
+board:
+MEMBER	REACTION	HAND	STAGE
+Chair [chair]	-	-	holding g2
+Peer	-	-	-
+raise_queue: empty
+open_poll: none
+stage: Chair holds generation 2 since 1970-01-01T00:00:02.000Z (grant #4)
+next_deadline: stage_timeout at 1970-01-01T00:00:07.000Z
+terminal: no
+mechanics: see room tool help

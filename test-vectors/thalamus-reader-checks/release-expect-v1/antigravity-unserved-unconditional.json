@@ -1,0 +1,15 @@
+{
+  "request": {
+    "method": "session.release",
+    "params": {}
+  },
+  "response": {
+    "refusal": {
+      "code": "invalid_params",
+      "detail": {
+        "field": "method"
+      },
+      "message": "invalid or unsupported parameter method"
+    }
+  }
+}

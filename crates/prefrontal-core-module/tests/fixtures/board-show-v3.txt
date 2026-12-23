@@ -1,0 +1,20 @@
+LANES (3 live, oldest update 6m)
+[release] (ln_11111111) Shipping Board V3. (upd 3m)
+  · queued follow-up [6f64d7c7] (pending)
+  ▶ implement store [19176882]
+  ⏸ read operator answer [d2893b6f] wait: user ask:ask_0123abcd 10m (ANSWERED 2h ago)
+  ⏸ seal fixture [bd68fba7] wait: external artifact:art_0123abcd 10m
+  ✓ 1 done
+  attached: wi_terminal (done)
+[delegations] (ln_22222222) Waiting on module work. (upd 5m)
+  ⏸ collect panel result [69050d1a] wait: external consult:ct_0123abcd 10m (DONE 6m ago)
+  ⏸ settle worker [3fab3295] wait: ci work:wi_0123abcd 10m
+  ⏸ receive peer delta [7731a6c1] wait: MOSS peer:agent_moss 10m
+  attached: ct_active (fanout)
+[wire edges] (ln_33333333) Showing pending and unknown distinctly. (upd 6m)
+  ⏸ read peer message [35f1a9bc] wait: MOSS pm:pm_0123abcd 10m (DONE 8m ago)
+  ⏸ resolve absent target [b62d9cba] wait: external work:wi_absent 10m (unresolved)
+[?] malformed lane ln_bad00000
+board(show, lane="<lane id>") lists a lane's done items and follow-ups.
+STATUS: -
+ASKS: 0 open   WORK: 0 running, 0 awaiting settle

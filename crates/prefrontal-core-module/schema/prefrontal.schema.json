@@ -1,0 +1,1112 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Agent coordination",
+  "description": "Settings for Fonsos, workers and project tools.",
+  "type": "object",
+  "unevaluatedProperties": false,
+  "properties": {
+    "plans": {
+      "type": "object",
+      "title": "Tool and instruction changes",
+      "description": "A waiting change can apply early if the prompt cache is already being rebuilt.",
+      "x-ck-level": "advanced",
+      "x-ck-layers": [
+        "user"
+      ],
+      "x-ck-apply": "live",
+      "unevaluatedProperties": false,
+      "properties": {
+        "apply_at_next_view": {
+          "type": "boolean",
+          "title": "Apply during context reduction",
+          "description": "After the delay, apply the change the next time the conversation is shortened. Turn this off to wait for a cache rebuild instead.",
+          "x-ck-level": "advanced",
+          "x-ck-layers": [
+            "user"
+          ],
+          "x-ck-apply": "live",
+          "x-ck-required": false,
+          "default": true,
+          "x-ck-order": 10
+        },
+        "apply_at_next_view_after_hours": {
+          "type": "number",
+          "minimum": 0,
+          "title": "Delay before applying (hours)",
+          "description": "Use 0 to apply at the next reduction. The delay alone never triggers a reduction.",
+          "x-ck-level": "advanced",
+          "x-ck-layers": [
+            "user"
+          ],
+          "x-ck-apply": "live",
+          "x-ck-required": false,
+          "default": 6,
+          "x-ck-order": 20,
+          "x-ck-shown-when": {
+            "setting": "/plans/apply_at_next_view",
+            "equals": true
+          }
+        }
+      },
+      "x-ck-order": 30
+    },
+    "$schema": {
+      "type": "string",
+      "title": "Schema URI",
+      "description": "Editor schema URI.",
+      "x-ck-level": "expert",
+      "x-ck-layers": [
+        "user"
+      ],
+      "x-ck-apply": "live",
+      "x-ck-required": false,
+      "x-ck-hidden": true
+    },
+    "athena": {
+      "type": "object",
+      "title": "Spec campaigns",
+      "description": "Set the most verification a new campaign can require.",
+      "x-ck-level": "advanced",
+      "x-ck-layers": [
+        "user",
+        "workspace",
+        "project"
+      ],
+      "x-ck-apply": "live",
+      "unevaluatedProperties": false,
+      "properties": {
+        "rigor": {
+          "type": "object",
+          "title": "Verification",
+          "description": "A campaign can use fewer checks than this limit.",
+          "x-ck-level": "advanced",
+          "x-ck-layers": [
+            "user",
+            "workspace",
+            "project"
+          ],
+          "x-ck-apply": "live",
+          "default": {
+            "user_ceiling": "r2"
+          },
+          "unevaluatedProperties": false,
+          "properties": {
+            "user_ceiling": {
+              "type": "string",
+              "title": "Maximum verification",
+              "description": "Check each part after it is merged, or also review the complete result before closing the campaign.",
+              "x-ck-level": "advanced",
+              "x-ck-layers": [
+                "user",
+                "workspace",
+                "project"
+              ],
+              "x-ck-apply": "live",
+              "default": "r2",
+              "x-ck-order": 10,
+              "oneOf": [
+                {
+                  "const": "r1",
+                  "title": "No extra checks"
+                },
+                {
+                  "const": "r2",
+                  "title": "Check each part"
+                },
+                {
+                  "const": "r3",
+                  "title": "Check each part and the complete result"
+                }
+              ]
+            }
+          },
+          "x-ck-order": 10
+        }
+      },
+      "x-ck-order": 60
+    },
+    "autonomy": {
+      "type": "object",
+      "title": "Questions",
+      "description": "Choose when a Fonso must wait for your answer.",
+      "x-ck-level": "simple",
+      "x-ck-layers": [
+        "user",
+        "workspace",
+        "project"
+      ],
+      "x-ck-apply": "live",
+      "unevaluatedProperties": false,
+      "properties": {
+        "level": {
+          "type": "number",
+          "title": "If you don’t answer",
+          "description": "At 0, the Fonso always waits. Higher values let it use the default sooner for decisions that are easy to undo. Actions marked as potentially damaging always wait for your answer.",
+          "x-ck-level": "simple",
+          "x-ck-layers": [
+            "user",
+            "workspace",
+            "project"
+          ],
+          "x-ck-apply": "live",
+          "x-ck-required": false,
+          "x-ck-order": 10,
+          "default": 0,
+          "minimum": 0,
+          "maximum": 1
+        }
+      },
+      "x-ck-order": 10
+    },
+    "cache": {
+      "type": "object",
+      "title": "Prompt cache",
+      "description": "Warming can make the next reply faster but may use extra quota. Coding workers normally warm only during tool calls.",
+      "x-ck-level": "advanced",
+      "x-ck-layers": [
+        "user",
+        "workspace",
+        "project"
+      ],
+      "x-ck-apply": "live",
+      "unevaluatedProperties": false,
+      "properties": {
+        "keep_warm": {
+          "type": "string",
+          "title": "Keep conversations ready between messages",
+          "description": "Automatic lets the runner decide when to refresh a Fonso’s cache. The model provider controls how long cached text lasts.",
+          "x-ck-level": "advanced",
+          "x-ck-layers": [
+            "user",
+            "workspace",
+            "project"
+          ],
+          "x-ck-apply": "live",
+          "x-ck-required": false,
+          "x-ck-order": 10,
+          "default": "auto",
+          "oneOf": [
+            {
+              "const": "auto",
+              "title": "Automatic"
+            },
+            {
+              "const": "always",
+              "title": "Always"
+            },
+            {
+              "const": "hours",
+              "title": "Scheduled hours"
+            },
+            {
+              "const": "off",
+              "title": "Off"
+            }
+          ]
+        },
+        "hours": {
+          "type": "object",
+          "title": "Daily schedule",
+          "description": "The schedule can cross midnight. Enter both times and a time zone.",
+          "x-ck-level": "advanced",
+          "x-ck-layers": [
+            "user",
+            "workspace",
+            "project"
+          ],
+          "x-ck-apply": "live",
+          "required": [
+            "from",
+            "to",
+            "tz"
+          ],
+          "x-ck-required": false,
+          "unevaluatedProperties": false,
+          "properties": {
+            "from": {
+              "type": "string",
+              "title": "Start time",
+              "description": "Use a 24-hour time, for example 09:00.",
+              "x-ck-level": "advanced",
+              "x-ck-layers": [
+                "user",
+                "workspace",
+                "project"
+              ],
+              "x-ck-apply": "live",
+              "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+              "x-ck-required": false,
+              "x-ck-order": 10
+            },
+            "to": {
+              "type": "string",
+              "title": "End time",
+              "description": "Warming stops at this time, for example 18:00.",
+              "x-ck-level": "advanced",
+              "x-ck-layers": [
+                "user",
+                "workspace",
+                "project"
+              ],
+              "x-ck-apply": "live",
+              "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+              "x-ck-required": false,
+              "x-ck-order": 20
+            },
+            "tz": {
+              "type": "string",
+              "title": "Time zone",
+              "description": "Use a region and city, for example Europe/Madrid.",
+              "x-ck-level": "advanced",
+              "x-ck-layers": [
+                "user",
+                "workspace",
+                "project"
+              ],
+              "x-ck-apply": "live",
+              "minLength": 1,
+              "x-ck-required": false,
+              "x-ck-order": 30
+            }
+          },
+          "x-ck-order": 20,
+          "x-ck-shown-when": {
+            "setting": "/cache/keep_warm",
+            "equals": "hours"
+          }
+        }
+      },
+      "x-ck-order": 70
+    },
+    "attachments": {
+      "type": "object",
+      "title": "Phone uploads",
+      "description": "Limit the size of each file uploaded from a phone.",
+      "x-ck-level": "advanced",
+      "x-ck-layers": [
+        "user"
+      ],
+      "x-ck-apply": "live",
+      "unevaluatedProperties": false,
+      "properties": {
+        "max_mb": {
+          "type": "number",
+          "title": "Maximum phone upload (MB)",
+          "description": "Files over this size cannot be uploaded from your phone.",
+          "x-ck-level": "advanced",
+          "x-ck-layers": [
+            "user"
+          ],
+          "x-ck-apply": "live",
+          "exclusiveMinimum": 0,
+          "x-ck-required": false,
+          "x-ck-order": 10,
+          "default": 20
+        }
+      },
+      "x-ck-order": 110
+    },
+    "artifacts": {
+      "type": "object",
+      "title": "Files from Fonsos",
+      "description": "Limit the size of files a Fonso can share with you.",
+      "x-ck-level": "advanced",
+      "x-ck-layers": [
+        "user"
+      ],
+      "x-ck-apply": "live",
+      "unevaluatedProperties": false,
+      "properties": {
+        "max_mb": {
+          "type": "number",
+          "title": "Maximum shared file size (MB)",
+          "description": "Applies to each file or picture a Fonso shares.",
+          "x-ck-level": "advanced",
+          "x-ck-layers": [
+            "user"
+          ],
+          "x-ck-apply": "live",
+          "exclusiveMinimum": 0,
+          "x-ck-required": false,
+          "x-ck-order": 10,
+          "default": 1024
+        }
+      },
+      "x-ck-order": 120
+    },
+    "worktrees": {
+      "type": "object",
+      "title": "Worker checkouts",
+      "description": "Each coding worker gets a separate copy of the repository.",
+      "x-ck-level": "advanced",
+      "x-ck-layers": [
+        "user",
+        "workspace",
+        "project"
+      ],
+      "x-ck-apply": "live",
+      "unevaluatedProperties": false,
+      "properties": {
+        "root": {
+          "type": "string",
+          "title": "Checkout folder",
+          "description": "Leave blank to use the default data folder on this computer.",
+          "x-ck-level": "advanced",
+          "x-ck-layers": [
+            "user"
+          ],
+          "x-ck-apply": "live",
+          "minLength": 1,
+          "x-ck-required": false,
+          "x-ck-order": 10
+        },
+        "review_grace_hours": {
+          "type": "number",
+          "title": "Keep finished checkouts for review (hours)",
+          "description": "How long to keep a worker’s checkout after it delivers the work.",
+          "x-ck-level": "expert",
+          "x-ck-layers": [
+            "user"
+          ],
+          "x-ck-apply": "live",
+          "minimum": 0,
+          "x-ck-required": false,
+          "x-ck-order": 50,
+          "default": 12
+        },
+        "prepare": {
+          "type": "array",
+          "title": "Setup commands",
+          "description": "Run these commands before work starts. Reset to detect setup automatically. An empty list skips setup.",
+          "x-ck-level": "expert",
+          "x-ck-layers": [
+            "user",
+            "workspace",
+            "project"
+          ],
+          "x-ck-apply": "live",
+          "x-ck-required": false,
+          "items": {
+            "type": "string",
+            "title": "Command",
+            "description": "A command to run in the new checkout.",
+            "x-ck-layers": [
+              "user",
+              "workspace",
+              "project"
+            ],
+            "x-ck-apply": "live",
+            "minLength": 1,
+            "pattern": "[^\\s\\uFEFF]",
+            "x-ck-required": false
+          },
+          "x-ck-order": 30
+        },
+        "pool": {
+          "type": "object",
+          "title": "Advance preparation",
+          "description": "Spare checkouts let workers start sooner but use more disk space.",
+          "x-ck-level": "expert",
+          "x-ck-layers": [
+            "user"
+          ],
+          "x-ck-apply": "live",
+          "unevaluatedProperties": false,
+          "properties": {
+            "size": {
+              "type": "integer",
+              "title": "Checkouts to keep ready",
+              "description": "Use 0 to prepare checkouts only when needed.",
+              "x-ck-level": "expert",
+              "x-ck-layers": [
+                "user"
+              ],
+              "x-ck-apply": "live",
+              "minimum": 0,
+              "maximum": 9007199254740991,
+              "x-ck-required": false,
+              "x-ck-order": 10,
+              "default": 0
+            }
+          },
+          "x-ck-order": 40
+        },
+        "hydrate": {
+          "type": "object",
+          "title": "Dependencies",
+          "description": "The project’s .worktreeinclude file can specify additional files to copy.",
+          "x-ck-level": "expert",
+          "x-ck-layers": [
+            "user",
+            "workspace",
+            "project"
+          ],
+          "x-ck-apply": "live",
+          "unevaluatedProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "title": "Copy local dependencies",
+              "description": "Reuse installed dependencies from the original checkout so workers can skip installing them again.",
+              "x-ck-level": "expert",
+              "x-ck-layers": [
+                "user",
+                "workspace",
+                "project"
+              ],
+              "x-ck-apply": "live",
+              "x-ck-required": false,
+              "x-ck-order": 10,
+              "default": true
+            }
+          },
+          "x-ck-order": 20
+        },
+        "cleanup": {
+          "type": "object",
+          "title": "Disk space",
+          "description": "Choose when to free space used by worker checkouts.",
+          "x-ck-level": "expert",
+          "x-ck-layers": [
+            "user"
+          ],
+          "x-ck-apply": "live",
+          "unevaluatedProperties": false,
+          "properties": {
+            "inactive_minutes": {
+              "type": "number",
+              "title": "Remove inactive checkouts after (minutes)",
+              "description": "Applies to stopped workers that delivered nothing. The branch is kept. Use 0 to disable this timer.",
+              "x-ck-level": "expert",
+              "x-ck-layers": [
+                "user"
+              ],
+              "x-ck-apply": "live",
+              "minimum": 0,
+              "x-ck-required": false,
+              "x-ck-order": 10,
+              "default": 60
+            },
+            "build_output": {
+              "type": "object",
+              "title": "Generated files",
+              "description": "Resuming work may require a new build or dependency install.",
+              "x-ck-level": "expert",
+              "x-ck-layers": [
+                "user"
+              ],
+              "x-ck-apply": "live",
+              "unevaluatedProperties": false,
+              "properties": {
+                "enabled": {
+                  "type": "boolean",
+                  "title": "Delete finished workers’ build output",
+                  "description": "Free space by deleting generated folders such as target and node_modules.",
+                  "x-ck-level": "expert",
+                  "x-ck-layers": [
+                    "user"
+                  ],
+                  "x-ck-apply": "live",
+                  "x-ck-required": false,
+                  "x-ck-order": 10,
+                  "default": true
+                }
+              },
+              "x-ck-order": 20
+            }
+          },
+          "x-ck-order": 60
+        }
+      },
+      "x-ck-order": 50
+    },
+    "release_branches": {
+      "type": "array",
+      "title": "Release branches",
+      "description": "Count work merged into these branches as shipped, in addition to the default branch.",
+      "x-ck-level": "advanced",
+      "x-ck-layers": [
+        "project"
+      ],
+      "x-ck-apply": "live",
+      "x-ck-required": false,
+      "items": {
+        "type": "string",
+        "title": "Branch name",
+        "description": "A local branch name, without wildcards.",
+        "x-ck-layers": [
+          "project"
+        ],
+        "x-ck-apply": "live",
+        "minLength": 1,
+        "pattern": "^[^*?\\[]+$",
+        "x-ck-required": false
+      },
+      "x-ck-order": 140
+    },
+    "knowhow": {
+      "type": "object",
+      "title": "Skill search",
+      "description": "Fonsos can find skills by matching words and meaning.",
+      "x-ck-level": "advanced",
+      "x-ck-layers": [
+        "user",
+        "project"
+      ],
+      "x-ck-apply": "live",
+      "unevaluatedProperties": false,
+      "properties": {
+        "provider": {
+          "type": "string",
+          "title": "Search by meaning",
+          "description": "Synapse searches on this computer. If you choose an external service, it receives search terms and skill text. Off uses word matching only.",
+          "x-ck-level": "advanced",
+          "oneOf": [
+            {
+              "const": "synapse",
+              "title": "Local AI Engine (Synapse)",
+              "x-ck-requires": [
+                "local-embed-rerank/v1"
+              ]
+            },
+            {
+              "const": "openai-compatible",
+              "title": "OpenAI-compatible endpoint"
+            },
+            {
+              "const": "off",
+              "title": "Off"
+            }
+          ],
+          "default": "synapse",
+          "x-ck-layers": [
+            "user"
+          ],
+          "x-ck-apply": "live",
+          "x-ck-required": false,
+          "x-ck-order": 10
+        },
+        "endpoint": {
+          "type": "string",
+          "title": "Embeddings URL",
+          "description": "The address of the service that creates embeddings.",
+          "x-ck-level": "expert",
+          "x-ck-shown-when": {
+            "setting": "/knowhow/provider",
+            "equals": "openai-compatible"
+          },
+          "pattern": "^https?://[^\\s/?#@]+(?:[/?][^\\s#]*)?$",
+          "x-ck-layers": [
+            "user"
+          ],
+          "x-ck-apply": "live",
+          "x-ck-required": false,
+          "x-ck-order": 30
+        },
+        "model": {
+          "type": "string",
+          "title": "Embedding model",
+          "description": "The model name accepted by the service.",
+          "x-ck-level": "expert",
+          "x-ck-shown-when": {
+            "setting": "/knowhow/provider",
+            "equals": "openai-compatible"
+          },
+          "pattern": "\\S",
+          "x-ck-layers": [
+            "user"
+          ],
+          "x-ck-apply": "live",
+          "x-ck-required": false,
+          "x-ck-order": 40
+        },
+        "api_key": {
+          "type": "object",
+          "title": "API key",
+          "description": "Choose the credential for the service from the vault.",
+          "x-ck-level": "expert",
+          "x-ck-shown-when": {
+            "setting": "/knowhow/provider",
+            "equals": "openai-compatible"
+          },
+          "x-ck-kind": "credential_ref",
+          "x-ck-layers": [
+            "user"
+          ],
+          "x-ck-apply": "live",
+          "x-ck-required": false,
+          "x-ck-order": 50
+        },
+        "max_input_tokens": {
+          "type": "integer",
+          "title": "Maximum input per request (tokens)",
+          "description": "Longer skill text is shortened to fit this limit.",
+          "x-ck-level": "expert",
+          "x-ck-shown-when": {
+            "setting": "/knowhow/provider",
+            "equals": "openai-compatible"
+          },
+          "minimum": 1,
+          "maximum": 9007199254740991,
+          "x-ck-layers": [
+            "user"
+          ],
+          "x-ck-apply": "live",
+          "x-ck-required": false,
+          "x-ck-order": 60
+        },
+        "semantic_ranking": {
+          "type": "boolean",
+          "title": "Use meaning-based search",
+          "description": "Turn off to keep this project’s searches and skill text out of the embedding service.",
+          "x-ck-level": "advanced",
+          "default": true,
+          "x-ck-layers": [
+            "project"
+          ],
+          "x-ck-apply": "live",
+          "x-ck-bound": "lower_only",
+          "x-ck-ordering": [
+            false,
+            true
+          ],
+          "x-ck-required": false,
+          "x-ck-order": 20
+        }
+      },
+      "x-ck-order": 80
+    },
+    "remote_tools": {
+      "type": "object",
+      "title": "Paired computers",
+      "description": "Controls access to tools on other computers, separately from build servers.",
+      "x-ck-level": "advanced",
+      "x-ck-layers": [
+        "user",
+        "project"
+      ],
+      "x-ck-apply": "live",
+      "unevaluatedProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "title": "Use tools on paired computers",
+          "description": "Allow Fonsos to use tools shared by your other paired computers.",
+          "x-ck-level": "advanced",
+          "default": false,
+          "x-ck-layers": [
+            "user",
+            "project"
+          ],
+          "x-ck-apply": "live",
+          "x-ck-bound": "lower_only",
+          "x-ck-ordering": [
+            false,
+            true
+          ],
+          "x-ck-required": false,
+          "x-ck-order": 10
+        }
+      },
+      "x-ck-order": 90
+    },
+    "remote_exec": {
+      "type": "object",
+      "title": "Remote builds for workers",
+      "description": "These settings apply to delegated workers, not commands a Fonso runs directly.",
+      "x-ck-level": "advanced",
+      "x-ck-layers": [
+        "user",
+        "workspace",
+        "project"
+      ],
+      "x-ck-apply": "live",
+      "x-ck-required": false,
+      "unevaluatedProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "title": "Allow remote builds and tests",
+          "description": "Off unless you allow workers to send a copy of the project to a build server. A workspace or project can turn this off, but cannot grant permission.",
+          "x-ck-level": "advanced",
+          "x-ck-layers": [
+            "user",
+            "workspace",
+            "project"
+          ],
+          "x-ck-apply": "live",
+          "x-ck-bound": "lower_only",
+          "x-ck-ordering": [
+            false,
+            true
+          ],
+          "x-ck-required": false,
+          "x-ck-order": 10
+        },
+        "default_demand": {
+          "type": "string",
+          "title": "Default server requirements",
+          "description": "Optional. Use these requirements when a worker requests a remote build without specifying them. For example, linux requests a Linux server.",
+          "x-ck-level": "advanced",
+          "x-ck-layers": [
+            "user",
+            "workspace",
+            "project"
+          ],
+          "x-ck-apply": "live",
+          "minLength": 1,
+          "x-ck-required": false,
+          "x-ck-order": 20,
+          "x-ck-shown-when": {
+            "setting": "/remote_exec/enabled",
+            "equals": true
+          }
+        }
+      },
+      "x-ck-order": 100
+    },
+    "workers": {
+      "type": "object",
+      "title": "Workers",
+      "description": "A Fonso can assign parts of a task to temporary workers.",
+      "x-ck-level": "simple",
+      "x-ck-layers": [
+        "user",
+        "workspace",
+        "project"
+      ],
+      "x-ck-apply": "live",
+      "unevaluatedProperties": false,
+      "properties": {
+        "max_depth": {
+          "type": "integer",
+          "title": "Delegation levels",
+          "description": "At 1, only the Fonso can start workers. At 2, those workers can also start workers.",
+          "x-ck-level": "advanced",
+          "x-ck-layers": [
+            "user"
+          ],
+          "x-ck-apply": "live",
+          "minimum": 1,
+          "maximum": 9007199254740991,
+          "x-ck-required": false,
+          "x-ck-order": 20,
+          "default": 3
+        },
+        "stall": {
+          "type": "object",
+          "title": "Progress notices",
+          "description": "These notices alert the Fonso without stopping the worker.",
+          "x-ck-level": "advanced",
+          "x-ck-layers": [
+            "user",
+            "workspace",
+            "project"
+          ],
+          "x-ck-apply": "live",
+          "unevaluatedProperties": false,
+          "properties": {
+            "tool_call_minutes": {
+              "type": "integer",
+              "title": "Long tool call (minutes)",
+              "description": "Notify the Fonso when one tool call takes longer than this.",
+              "x-ck-level": "advanced",
+              "x-ck-layers": [
+                "user",
+                "workspace",
+                "project"
+              ],
+              "x-ck-apply": "live",
+              "minimum": 1,
+              "maximum": 10080,
+              "default": 30,
+              "x-ck-order": 10
+            },
+            "no_progress_minutes": {
+              "type": "integer",
+              "title": "No progress (minutes)",
+              "description": "Notify the Fonso if the worker shows no activity or file changes for this long.",
+              "x-ck-level": "advanced",
+              "x-ck-layers": [
+                "user",
+                "workspace",
+                "project"
+              ],
+              "x-ck-apply": "live",
+              "minimum": 1,
+              "maximum": 10080,
+              "default": 120,
+              "x-ck-order": 20
+            },
+            "renotify_minutes": {
+              "type": "integer",
+              "title": "Repeat after (minutes)",
+              "description": "Minimum time between notices about the same delay.",
+              "x-ck-level": "advanced",
+              "x-ck-layers": [
+                "user",
+                "workspace",
+                "project"
+              ],
+              "x-ck-apply": "live",
+              "minimum": 1,
+              "maximum": 10080,
+              "default": 120,
+              "x-ck-order": 30
+            }
+          },
+          "x-ck-order": 40
+        },
+        "max_running": {
+          "type": "integer",
+          "title": "Concurrent workers per project",
+          "description": "Leave blank for no limit. When the limit is reached, new workers wait.",
+          "x-ck-level": "simple",
+          "x-ck-layers": [
+            "user",
+            "workspace",
+            "project"
+          ],
+          "x-ck-apply": "live",
+          "maximum": 4294967295,
+          "exclusiveMinimum": 0,
+          "x-ck-required": false,
+          "x-ck-order": 10
+        },
+        "compaction": {
+          "type": "boolean",
+          "title": "Use Magic Context for coding workers",
+          "description": "On supported runners, coding workers can shorten long conversations and retrieve earlier details. This does not give them long-term memory.",
+          "x-ck-level": "advanced",
+          "x-ck-layers": [
+            "user",
+            "workspace",
+            "project"
+          ],
+          "x-ck-apply": "live",
+          "x-ck-required": false,
+          "x-ck-order": 30,
+          "default": true
+        },
+        "build_jobs": {
+          "type": "integer",
+          "title": "Local Rust compiler slots",
+          "description": "Development only. Limits concurrent Rust compilations across worker checkouts. Zero or no value disables the limit.",
+          "x-ck-hidden": true,
+          "x-ck-level": "advanced",
+          "x-ck-layers": [
+            "user"
+          ],
+          "x-ck-apply": "live",
+          "minimum": 0,
+          "maximum": 1024,
+          "x-ck-required": false
+        },
+        "test_threads": {
+          "type": "integer",
+          "title": "Local Rust test threads per worker",
+          "description": "Development only. Limits Rust tests to at most 256 threads per worker. Zero or no value uses two thirds of the compiler slots, or leaves the test runner unchanged if there is no slot limit.",
+          "x-ck-hidden": true,
+          "x-ck-level": "advanced",
+          "x-ck-layers": [
+            "user"
+          ],
+          "x-ck-apply": "live",
+          "minimum": 0,
+          "maximum": 1024,
+          "x-ck-required": false
+        }
+      },
+      "x-ck-order": 40
+    },
+    "session_retention": {
+      "type": "object",
+      "title": "Worker chat history",
+      "description": "Choose how long to keep finished chats. Use 0 to discard them when work ends.",
+      "x-ck-level": "simple",
+      "x-ck-layers": [
+        "user",
+        "workspace",
+        "project"
+      ],
+      "x-ck-apply": "live",
+      "unevaluatedProperties": false,
+      "properties": {
+        "masons": {
+          "type": "integer",
+          "title": "Coding workers (days)",
+          "description": "Chats with workers that edit a checkout.",
+          "x-ck-level": "simple",
+          "x-ck-layers": [
+            "user",
+            "workspace",
+            "project"
+          ],
+          "x-ck-apply": "live",
+          "minimum": 0,
+          "maximum": 3650,
+          "default": 30,
+          "x-ck-required": false,
+          "x-ck-order": 10
+        },
+        "athena": {
+          "type": "integer",
+          "title": "Reviews and spec campaigns (days)",
+          "description": "Includes chats used to gather evidence for a review.",
+          "x-ck-level": "simple",
+          "x-ck-layers": [
+            "user",
+            "workspace",
+            "project"
+          ],
+          "x-ck-apply": "live",
+          "minimum": 0,
+          "maximum": 3650,
+          "default": 30,
+          "x-ck-required": false,
+          "x-ck-order": 20
+        },
+        "sidekicks": {
+          "type": "integer",
+          "title": "Sidekicks (days)",
+          "description": "Chats used for read-only research and comment reviews.",
+          "x-ck-level": "simple",
+          "x-ck-layers": [
+            "user",
+            "workspace",
+            "project"
+          ],
+          "x-ck-apply": "live",
+          "minimum": 0,
+          "maximum": 3650,
+          "default": 30,
+          "x-ck-required": false,
+          "x-ck-order": 30
+        }
+      },
+      "x-ck-order": 130
+    },
+    "notices": {
+      "type": "object",
+      "title": "Reminders",
+      "description": "Manage reminders about open questions and delayed work.",
+      "x-ck-level": "simple",
+      "x-ck-layers": [
+        "user",
+        "workspace",
+        "project"
+      ],
+      "x-ck-apply": "live",
+      "unevaluatedProperties": false,
+      "properties": {
+        "decision_wait_minutes": {
+          "type": "integer",
+          "title": "Unanswered question reminder (minutes)",
+          "description": "How long to wait before reminding you. This does not set a deadline for your answer.",
+          "x-ck-level": "advanced",
+          "x-ck-layers": [
+            "user"
+          ],
+          "x-ck-apply": "live",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "default": 180,
+          "x-ck-order": 10
+        },
+        "quiet_hours": {
+          "type": "object",
+          "title": "Quiet hours",
+          "description": "Hold routine reminders until the end of this period. Leave both times blank for no quiet hours.",
+          "x-ck-level": "simple",
+          "x-ck-layers": [
+            "user",
+            "workspace",
+            "project"
+          ],
+          "x-ck-apply": "live",
+          "required": [
+            "start",
+            "end"
+          ],
+          "x-ck-required": false,
+          "unevaluatedProperties": false,
+          "properties": {
+            "start": {
+              "type": "string",
+              "title": "Start time",
+              "description": "Use this computer’s local time, for example 22:00.",
+              "x-ck-level": "simple",
+              "x-ck-layers": [
+                "user",
+                "workspace",
+                "project"
+              ],
+              "x-ck-apply": "live",
+              "pattern": "^\\d{2}:\\d{2}$",
+              "x-ck-required": false,
+              "x-ck-order": 10
+            },
+            "end": {
+              "type": "string",
+              "title": "End time",
+              "description": "The period can end the next day, for example at 07:00.",
+              "x-ck-level": "simple",
+              "x-ck-layers": [
+                "user",
+                "workspace",
+                "project"
+              ],
+              "x-ck-apply": "live",
+              "pattern": "^\\d{2}:\\d{2}$",
+              "x-ck-required": false,
+              "x-ck-order": 20
+            }
+          },
+          "x-ck-order": 20
+        }
+      },
+      "x-ck-order": 20
+    },
+    "phone_push": {
+      "type": "object",
+      "title": "Phone push",
+      "description": "Phone push.",
+      "x-ck-level": "expert",
+      "x-ck-layers": [
+        "user"
+      ],
+      "x-ck-apply": "live",
+      "x-ck-required": false,
+      "unevaluatedProperties": false,
+      "properties": {
+        "sender_keys": {
+          "type": "array",
+          "title": "Push signing keys",
+          "description": "Vault keys that sign notifications to your phone. The first key signs; the others stay while phones switch to it. Change this only to replace a key.",
+          "x-ck-level": "expert",
+          "x-ck-layers": [
+            "user"
+          ],
+          "x-ck-apply": "live",
+          "minItems": 1,
+          "default": [
+            "kem:mac-push:1"
+          ],
+          "items": {
+            "type": "string",
+            "title": "Vault key name",
+            "description": "Sender keys entry.",
+            "x-ck-layers": [
+              "user"
+            ],
+            "x-ck-apply": "live",
+            "pattern": "^kem:[A-Za-z0-9_.:-]+$",
+            "x-ck-required": false
+          },
+          "x-ck-hidden": true
+        }
+      },
+      "x-ck-hidden": true
+    }
+  }
+}

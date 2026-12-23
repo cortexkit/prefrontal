@@ -1,0 +1,12 @@
+{
+  "error": {
+    "code": "room_repair_in_progress",
+    "message": "This room's copy is already being rebuilt; wait for its notice."
+  },
+  "request": {
+    "method": "rooms.repair",
+    "params": {
+      "roomId": "rm_damaged_copy"
+    }
+  }
+}

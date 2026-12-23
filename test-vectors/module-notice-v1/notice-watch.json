@@ -1,0 +1,176 @@
+{
+  "changes": [
+    {
+      "asOf": {
+        "incarnation": "00000000000000000000000000000000",
+        "seq": 5
+      },
+      "changed": [
+        {
+          "row": {
+            "mutes": [],
+            "nextCursor": null,
+            "notices": [
+              {
+                "attachments": null,
+                "body": null,
+                "createdAt": 1700000000000,
+                "id": 1,
+                "key": "consent-key:phone",
+                "muted": false,
+                "rateLimited": "none",
+                "readAt": null,
+                "requestedSeverity": "attention",
+                "resolution": null,
+                "resolvedAt": null,
+                "senderId": "reserved:callosum",
+                "senderKind": "module",
+                "senderName": "Connected Devices",
+                "severity": "attention",
+                "state": "unread",
+                "title": "Test iPhone registered a new approval key",
+                "updatedAt": 1700000000000
+              }
+            ]
+          },
+          "version": 5
+        }
+      ],
+      "cursor": {
+        "incarnation": "00000000000000000000000000000000",
+        "scope": "c9c87959885460fef4f49648ffb4073374c91b0c705c753e7d122eb317d887d8",
+        "seq": 4
+      },
+      "ids": [
+        "notices"
+      ],
+      "kind": "changes"
+    },
+    {
+      "asOf": {
+        "incarnation": "00000000000000000000000000000000",
+        "seq": 6
+      },
+      "changed": [
+        {
+          "row": {
+            "mutes": [
+              {
+                "muteId": 1,
+                "prefix": null,
+                "senderId": "reserved:callosum",
+                "senderKind": "module",
+                "senderName": "Connected Devices",
+                "until": null
+              }
+            ],
+            "nextCursor": null,
+            "notices": [
+              {
+                "attachments": null,
+                "body": null,
+                "createdAt": 1700000000000,
+                "id": 1,
+                "key": "consent-key:phone",
+                "muted": true,
+                "rateLimited": "none",
+                "readAt": null,
+                "requestedSeverity": "attention",
+                "resolution": null,
+                "resolvedAt": null,
+                "senderId": "reserved:callosum",
+                "senderKind": "module",
+                "senderName": "Connected Devices",
+                "severity": "attention",
+                "state": "unread",
+                "title": "Test iPhone registered a new approval key",
+                "updatedAt": 1700000000000
+              }
+            ]
+          },
+          "version": 6
+        }
+      ],
+      "cursor": {
+        "incarnation": "00000000000000000000000000000000",
+        "scope": "c9c87959885460fef4f49648ffb4073374c91b0c705c753e7d122eb317d887d8",
+        "seq": 5
+      },
+      "ids": [
+        "notices"
+      ],
+      "kind": "changes"
+    },
+    {
+      "asOf": {
+        "incarnation": "00000000000000000000000000000000",
+        "seq": 7
+      },
+      "changed": [
+        {
+          "row": {
+            "mutes": [
+              {
+                "muteId": 1,
+                "prefix": null,
+                "senderId": "reserved:callosum",
+                "senderKind": "module",
+                "senderName": "Connected Devices",
+                "until": null
+              }
+            ],
+            "nextCursor": null,
+            "notices": [
+              {
+                "attachments": null,
+                "body": null,
+                "createdAt": 1700000000000,
+                "id": 1,
+                "key": "consent-key:phone",
+                "muted": true,
+                "rateLimited": "none",
+                "readAt": null,
+                "requestedSeverity": "attention",
+                "resolution": null,
+                "resolvedAt": 1700000000000,
+                "senderId": "reserved:callosum",
+                "senderKind": "module",
+                "senderName": "Connected Devices",
+                "severity": "attention",
+                "state": "resolved",
+                "title": "Test iPhone registered a new approval key",
+                "updatedAt": 1700000000000
+              }
+            ]
+          },
+          "version": 7
+        }
+      ],
+      "cursor": {
+        "incarnation": "00000000000000000000000000000000",
+        "scope": "c9c87959885460fef4f49648ffb4073374c91b0c705c753e7d122eb317d887d8",
+        "seq": 6
+      },
+      "ids": [
+        "notices"
+      ],
+      "kind": "changes"
+    }
+  ],
+  "reply": {
+    "asOf": {
+      "incarnation": "00000000000000000000000000000000",
+      "seq": 1
+    },
+    "cursor": {
+      "incarnation": "00000000000000000000000000000000",
+      "scope": "c9c87959885460fef4f49648ffb4073374c91b0c705c753e7d122eb317d887d8",
+      "seq": 0
+    },
+    "kind": "resync"
+  },
+  "request": {
+    "method": "notice.watch",
+    "params": {}
+  }
+}

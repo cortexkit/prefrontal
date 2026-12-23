@@ -1,0 +1,34 @@
+{
+  "frame": "response",
+  "reply": {
+    "result": {
+      "code": "invalid_answers",
+      "errors": [
+        {
+          "question_id": "pick",
+          "reason": "own_answer_too_long"
+        }
+      ],
+      "ok": false
+    }
+  },
+  "request": {
+    "method": "ask.persist_answer",
+    "params": {
+      "answeredAt": 2000,
+      "answers": {
+        "pick": {
+          "own": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        }
+      },
+      "expectedRevision": 1,
+      "requestID": "ask-desk-form-single-own"
+    }
+  },
+  "route": {
+    "harness": "ck-desktop",
+    "principal": "direct",
+    "scope": null,
+    "session": "ckdesk-install"
+  }
+}

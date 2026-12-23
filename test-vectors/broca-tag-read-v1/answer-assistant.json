@@ -1,0 +1,1 @@
+{"result":{"entry":{"completed_at":1,"message":{"content":[{"text":"Done.","type":"text"}],"origin":{"model_id":"m","provider_module_id":"stub"},"role":"assistant"},"mid":"gbb05462659600d15.6","ordinal":2,"part_keys":["m1#0"],"role":"assistant","run":{"episode":"r1","final":true,"run_id":"r1"},"written_at":1},"part":0}}

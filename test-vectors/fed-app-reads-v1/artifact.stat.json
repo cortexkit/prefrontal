@@ -1,0 +1,23 @@
+{
+  "frame": "response",
+  "reply": {
+    "result": {
+      "artifactId": "<artifact-id>",
+      "mime": "text/html",
+      "sealed": true,
+      "sha256": "98851e65fcb53a9220d4dcf11a538a91450bda6711219d4366f928c341cac558",
+      "size": 37,
+      "title": "release.html"
+    }
+  },
+  "request": {
+    "method": "artifact.stat",
+    "params": {
+      "artifactId": "<artifact-id>"
+    }
+  },
+  "route": {
+    "harness": "fed-app:1010101010101010",
+    "principal": "reserved:callosum"
+  }
+}

@@ -1,0 +1,463 @@
+{
+  "task_id": "bg_00000000000003e9",
+  "time_created": 1700000000000,
+  "started_at": 1700000002775,
+  "runs": [
+    {
+      "run_id": "run-sid-Example0000000000003ec",
+      "send_id": "initial-prompt-bg_00000000000003e9",
+      "ended_at": 1700000017358,
+      "admission": {
+        "mode": "submit_tool",
+        "name": "mason_result",
+        "enforcement": "enforced",
+        "delivery": "strict",
+        "profile": "openai_strict",
+        "schema_sha256": "76014d8db973e49dc21fd12acb7a34903a200b87be8f0fafede6c75893cbbd1a",
+        "schema_jcs_bytes": 1452
+      },
+      "provider_tool_count": 31,
+      "provider_declares_submit_result": false,
+      "status": {
+        "state": "completed",
+        "final_step_finish_reason": "stop",
+        "undelivered_steers": [],
+        "usage": {
+          "input_tokens": 19710,
+          "cached_input_tokens": 37376,
+          "cache_write_tokens": 0,
+          "output_tokens": 608,
+          "reasoning_tokens": 240
+        },
+        "retries_used": 0,
+        "structured_output": {
+          "mode": "submit_tool",
+          "enforcement": "enforced",
+          "validation": "passed",
+          "value": {
+            "artifacts": {
+              "branch": "alfonso/task/bg_00000000000003e9-example-worker-submits-result",
+              "worktree_path": "/Users/example/projects/example-worktree"
+            },
+            "changed_files": [],
+            "commit_sha": "0000000000000000000000000000000000000001",
+            "confidence": 100,
+            "least_confident": [],
+            "mutation_evidence": [],
+            "notes": [
+              "Used the submit_result tool as the result-declaration mechanism; no repository changes or commit were made."
+            ],
+            "status": "completed",
+            "verified": [
+              "The example repository was clean at the expected revision.",
+              "Step 2: Read `docs/README.md` - passed; first heading is `# prefrontal documentation`."
+            ]
+          },
+          "skipped_siblings": []
+        }
+      },
+      "last_step_tools": [
+        "submit_result"
+      ]
+    },
+    {
+      "run_id": "run-sid-Example0000000000003eb",
+      "send_id": "contract-nudge-bg_00000000000003e9-1700000019861",
+      "ended_at": 1700000027845,
+      "admission": {
+        "mode": "submit_tool",
+        "name": "mason_result",
+        "enforcement": "enforced",
+        "delivery": "strict",
+        "profile": "openai_strict",
+        "schema_sha256": "76014d8db973e49dc21fd12acb7a34903a200b87be8f0fafede6c75893cbbd1a",
+        "schema_jcs_bytes": 1452
+      },
+      "provider_tool_count": 31,
+      "provider_declares_submit_result": false,
+      "status": {
+        "state": "completed",
+        "final_step_finish_reason": "stop",
+        "undelivered_steers": [],
+        "usage": {
+          "input_tokens": 936,
+          "cached_input_tokens": 19200,
+          "cache_write_tokens": 0,
+          "output_tokens": 501,
+          "reasoning_tokens": 478
+        },
+        "retries_used": 0,
+        "structured_output": {
+          "mode": "submit_tool",
+          "enforcement": "enforced",
+          "validation": "absent",
+          "skipped_siblings": []
+        }
+      }
+    },
+    {
+      "run_id": "run-sid-Example0000000000003ea",
+      "ended_at": 1700000117061,
+      "status": {
+        "state": "completed",
+        "structured_output": {
+          "mode": "submit_tool",
+          "enforcement": "enforced",
+          "validation": "absent",
+          "skipped_siblings": []
+        }
+      }
+    },
+    {
+      "run_id": "run-sid-Example0000000000003e8",
+      "ended_at": 1700000172061,
+      "status": {
+        "state": "completed",
+        "structured_output": {
+          "mode": "submit_tool",
+          "enforcement": "enforced",
+          "validation": "absent",
+          "skipped_siblings": []
+        }
+      }
+    },
+    {
+      "run_id": "run-sid-Example0000000000003e9",
+      "ended_at": 1700000349061,
+      "status": {
+        "state": "completed",
+        "structured_output": {
+          "mode": "submit_tool",
+          "enforcement": "enforced",
+          "validation": "absent",
+          "skipped_siblings": []
+        }
+      }
+    }
+  ],
+  "initial_plan": {
+    "composition_digest": "00ffdeea01014848c2bae0a55db869a6bd9f64d70889e0de9e46de7e1fbd398b",
+    "identity": "ccbce3d1dbf906ba51c422bb0f38324257ad0be17b0cf1cec38c7b1c30da0f2c",
+    "plan": {
+      "composition": {
+        "providers": [
+          {
+            "provider": "aft",
+            "tools": [
+              {
+                "capabilities": [
+                  "code.edit/v1"
+                ],
+                "name": "apply_patch"
+              },
+              {
+                "capabilities": [
+                  "aft:code.ast_grep/v1"
+                ],
+                "name": "ast_replace"
+              },
+              {
+                "capabilities": [
+                  "aft:code.ast_grep/v1"
+                ],
+                "name": "ast_search"
+              },
+              {
+                "capabilities": [
+                  "shell.exec/v1"
+                ],
+                "name": "bash"
+              },
+              {
+                "capabilities": [
+                  "shell.exec/v1"
+                ],
+                "name": "bash_kill"
+              },
+              {
+                "capabilities": [
+                  "shell.exec/v1"
+                ],
+                "name": "bash_status"
+              },
+              {
+                "capabilities": [
+                  "shell.exec/v1"
+                ],
+                "name": "bash_watch"
+              },
+              {
+                "capabilities": [
+                  "shell.exec/v1"
+                ],
+                "name": "bash_write"
+              },
+              {
+                "capabilities": [
+                  "code.callgraph/v1"
+                ],
+                "name": "callgraph"
+              },
+              {
+                "capabilities": [
+                  "aft:git.conflicts/v1"
+                ],
+                "name": "conflicts"
+              },
+              {
+                "capabilities": [
+                  "code.files/v1"
+                ],
+                "name": "delete"
+              },
+              {
+                "capabilities": [
+                  "code.edit/v1"
+                ],
+                "name": "edit"
+              },
+              {
+                "capabilities": [
+                  "code.search/v1"
+                ],
+                "name": "glob"
+              },
+              {
+                "capabilities": [
+                  "code.search/v1"
+                ],
+                "name": "grep"
+              },
+              {
+                "capabilities": [
+                  "aft:code.imports/v1"
+                ],
+                "name": "import"
+              },
+              {
+                "capabilities": [
+                  "code.diagnostics/v1"
+                ],
+                "name": "inspect"
+              },
+              {
+                "capabilities": [
+                  "code.files/v1"
+                ],
+                "name": "move"
+              },
+              {
+                "capabilities": [
+                  "code.outline/v1"
+                ],
+                "name": "outline"
+              },
+              {
+                "capabilities": [
+                  "code.read/v1"
+                ],
+                "name": "read"
+              },
+              {
+                "capabilities": [
+                  "aft:safety/v1"
+                ],
+                "name": "safety"
+              },
+              {
+                "capabilities": [
+                  "code.search/v1"
+                ],
+                "name": "search"
+              },
+              {
+                "capabilities": [],
+                "name": "status"
+              },
+              {
+                "capabilities": [
+                  "code.edit/v1"
+                ],
+                "name": "write"
+              },
+              {
+                "capabilities": [
+                  "code.outline/v1"
+                ],
+                "name": "zoom"
+              }
+            ]
+          },
+          {
+            "provider": "plexus",
+            "tools": [
+              {
+                "capabilities": [
+                  "code.search.public/v1",
+                  "plexus:code.search/v1"
+                ],
+                "name": "code_search"
+              },
+              {
+                "capabilities": [
+                  "plexus:web.search/v1",
+                  "web.search/v1"
+                ],
+                "name": "web_search"
+              }
+            ]
+          },
+          {
+            "provider": "prefrontal-core",
+            "tools": [
+              {
+                "capabilities": [
+                  "prefrontal-core:parent.ask/v1"
+                ],
+                "name": "ask"
+              },
+              {
+                "capabilities": [
+                  "browser.use/v1",
+                  "cerebellum:browser.use/v1"
+                ],
+                "name": "browser_use"
+              },
+              {
+                "capabilities": [
+                  "cerebellum:computer.use/v1",
+                  "computer.use/v1"
+                ],
+                "name": "computer_use"
+              },
+              {
+                "capabilities": [
+                  "prefrontal-core:knowhow.read/v1"
+                ],
+                "name": "knowhow"
+              },
+              {
+                "capabilities": [
+                  "prefrontal-core:sidekick.research/v1"
+                ],
+                "name": "sidekick"
+              }
+            ]
+          }
+        ],
+        "step_transform_items": []
+      },
+      "composition_digest": "00ffdeea01014848c2bae0a55db869a6bd9f64d70889e0de9e46de7e1fbd398b",
+      "step_transform_items": [],
+      "system_text_items": [
+        {
+          "params": {
+            "role": "mason"
+          },
+          "preset": "worker",
+          "provider": "prefrontal-core"
+        },
+        {
+          "params": {},
+          "preset": "worker",
+          "provider": "aft"
+        }
+      ],
+      "tool_items": [
+        {
+          "params": {
+            "behavior": "autonomous",
+            "remote_exec": {
+              "enabled": true
+            },
+            "scope": "all",
+            "siblings": [],
+            "tool_descs": "full"
+          },
+          "preset": "worker",
+          "provider": "aft"
+        },
+        {
+          "params": {
+            "exclude": [
+              "web_search"
+            ]
+          },
+          "preset": "worker",
+          "provider": "prefrontal-core"
+        },
+        {
+          "optional": true,
+          "params": {
+            "capabilities": [
+              "code.search.public/v1",
+              "web.search/v1"
+            ]
+          },
+          "preset": "worker",
+          "provider": "plexus"
+        }
+      ]
+    }
+  },
+  "baseline": {
+    "accepted_generation": 0,
+    "applied_generation": 0,
+    "cache": {
+      "ttl_ms": 1800000,
+      "ttl_options_ms": [
+        1800000
+      ],
+      "warm": "supported"
+    },
+    "composition_digest": "00ffdeea01014848c2bae0a55db869a6bd9f64d70889e0de9e46de7e1fbd398b",
+    "items": [
+      {
+        "item_digest": "986a768bec86b78387d6fc2afe2d6be87d4a89d5758bd4e7dc4ae290bdcad298",
+        "provider": "aft"
+      },
+      {
+        "item_digest": "sha256:d712d3400105416db2db94d83714109c29799bb78f662b6702ee7e62bdb8974d",
+        "provider": "plexus"
+      },
+      {
+        "item_digest": "1659a9b5150212b59567a87ce7459aa12648e5e13d28b3caebdd4c83315da8ee",
+        "provider": "prefrontal-core"
+      }
+    ],
+    "tool_names": [
+      "status",
+      "bash",
+      "read",
+      "write",
+      "edit",
+      "apply_patch",
+      "grep",
+      "glob",
+      "search",
+      "outline",
+      "zoom",
+      "inspect",
+      "callgraph",
+      "conflicts",
+      "ast_search",
+      "ast_replace",
+      "delete",
+      "move",
+      "import",
+      "safety",
+      "bash_status",
+      "bash_watch",
+      "bash_kill",
+      "bash_write",
+      "browser_use",
+      "computer_use",
+      "ask",
+      "knowhow",
+      "sidekick",
+      "web_search",
+      "code_search"
+    ]
+  },
+  "bind_root": "/Users/example/projects/example-worktree"
+}

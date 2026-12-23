@@ -1,0 +1,22 @@
+{
+  "module_principal": "speech-bias",
+  "operator_route": null,
+  "reply": {
+    "result": {
+      "ended": 1,
+      "refresh": {
+        "applies_from_next_run": true,
+        "generation": 4,
+        "outcome": "accepted",
+        "policy": "on_prefix_rebuild"
+      }
+    }
+  },
+  "request": {
+    "method": "head_reader.end",
+    "params": {
+      "agent_id": "head-reader-test",
+      "purpose": "voice_front"
+    }
+  }
+}

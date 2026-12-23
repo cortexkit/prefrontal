@@ -1,0 +1,2 @@
+[terminal_answered] (ln_terminal_answered) Shipping the module renderer. (upd 5m)
+  ⏸ terminal_answered wait [it_terminal_answered] wait: Nora ask:ask_1 10m (ANSWERED 2h ago)

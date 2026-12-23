@@ -1,0 +1,54 @@
+{
+  "fixture": "ask-artifact-pointer-wire-v1",
+  "producer": "prefrontal-core-store ask_wire_projection (ask.get, ask list/board projections, ask.append_context attachments)",
+  "rules": [
+    "every artifact pointer in an ask's attachments carries kind: \"file\" or \"link\"; kind is the only field a reader needs to choose between artifact.read and opening a URL",
+    "a file pointer carries byteCount (raw byte length) and never url; its bytes are fetched with ask.attachment_content or artifact.read",
+    "a link pointer carries url and never byteCount (a link has no bytes; absent, not null, not 0); artifact.read on a link refuses with artifact_not_byte_backed",
+    "absent means the producer never emits the key - no nulls",
+    "wire is the exact serializer output (keys sorted); reply is the same object written out for reading. The test asserts wire byte for byte and reply equal to it"
+  ],
+  "cases": [
+    {
+      "name": "ask with one link pointer and one file pointer",
+      "op": "ask.get",
+      "wire": "{\"answerKind\":\"free_form\",\"answerPhotos\":true,\"askedAt\":1000,\"askerSessionID\":\"ses_head\",\"attachments\":[{\"artifactId\":\"art_0123456789abcdef\",\"kind\":\"link\",\"mime\":\"text/uri-list\",\"sealed\":true,\"title\":\"284\",\"url\":\"https://example.test/pull/284\"},{\"artifactId\":\"art_fedcba9876543210\",\"attachedAtMs\":1000,\"byteCount\":42,\"kind\":\"file\",\"mime\":\"application/pdf\",\"sealed\":true,\"title\":\"proof.pdf\"}],\"blocking\":false,\"deliver\":\"phone\",\"materialDamage\":false,\"ownerInstanceID\":\"inst_1\",\"purpose\":\"general\",\"question\":\"Merge the linked pull request?\",\"recipientKind\":\"user\",\"renudgeAttempts\":0,\"requestID\":\"ask_pointer_kinds\",\"urgency\":\"normal\"}",
+      "reply": {
+        "answerKind": "free_form",
+        "answerPhotos": true,
+        "askedAt": 1000,
+        "askerSessionID": "ses_head",
+        "attachments": [
+          {
+            "artifactId": "art_0123456789abcdef",
+            "kind": "link",
+            "mime": "text/uri-list",
+            "sealed": true,
+            "title": "284",
+            "url": "https://example.test/pull/284"
+          },
+          {
+            "artifactId": "art_fedcba9876543210",
+            "attachedAtMs": 1000,
+            "byteCount": 42,
+            "kind": "file",
+            "mime": "application/pdf",
+            "sealed": true,
+            "title": "proof.pdf"
+          }
+        ],
+        "blocking": false,
+        "deliver": "phone",
+        "materialDamage": false,
+        "ownerInstanceID": "inst_1",
+        "purpose": "general",
+        "question": "Merge the linked pull request?",
+        "recipientKind": "user",
+        "renudgeAttempts": 0,
+        "requestID": "ask_pointer_kinds",
+        "urgency": "normal"
+      },
+      "note": "the link comes first, as in the reported ask whose first attachment was a link a phone mistook for a file"
+    }
+  ]
+}

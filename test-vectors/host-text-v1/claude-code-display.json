@@ -1,0 +1,13 @@
+{
+  "parts": [
+    {
+      "host": true,
+      "host_code": "safety_stop_note",
+      "part": "0",
+      "text": "SAFETY_STOP_NOTE written by the host.",
+      "type": "text"
+    }
+  ],
+  "role": "user",
+  "text": "SAFETY_STOP_NOTE written by the host."
+}

@@ -1,0 +1,18 @@
+{
+  "reply": {
+    "result": {
+      "messages": []
+    }
+  },
+  "request": {
+    "method": "peer.thread",
+    "params": {
+      "agent_a": "agent_a",
+      "agent_b": "agent_unknown"
+    }
+  },
+  "route": {
+    "harness": "ck-desktop",
+    "principal": "direct"
+  }
+}

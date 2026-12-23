@@ -1,0 +1,30 @@
+{
+  "format": 1,
+  "id": "watch-git",
+  "version": 5,
+  "title": "Watch a Git repository",
+  "purpose": "Wake the creating agent once when a Git ref exists or a new commit subject matches text.",
+  "explanation": "Checks one Git repository under ~/Work at the interval the creating agent chose, using only Git reads. It wakes that agent once with its note when a ref exists, or when a new commit whose subject contains the given text lands, as asked. The first check records the current commit, so older history never counts. It then marks the agent's board wait on this watch as met, and ends. If the history is rewritten, can't be read, or grows by more than 500 commits between checks, it wakes the agent to say the watch stopped, and ends. It changes nothing in the repository or on any board.",
+  "changes": "Adds a title, this description of what the template does, an icon, and wording the apps use to name each copy and its settings. How it runs doesn't change: the script, trigger and permissions are the same.",
+  "display": {
+    "icon": "git-commit-horizontal",
+    "name": [
+      "{repo} on {ref}: {condition} with “{pattern}”",
+      "{repo} on {ref}: {condition}",
+      "{repo}: {condition} with “{pattern}”",
+      "{repo}: {condition}"
+    ]
+  },
+  "trigger": { "schedule": { "interval": "$params.every" } },
+  "sinks": [{ "agent": "$self", "digest_max": "wake" }, { "kind": "wait" }],
+  "git": { "read": ["$params.repo"] },
+  "params": {
+    "note": { "type": "string", "max_bytes": 4096, "title": "Note" },
+    "repo": { "type": "repo", "under": ["~/Work"], "title": "Repository" },
+    "condition": { "type": "enum", "values": ["ref_exists", "commit_matching"], "title": "Wake when", "labels": { "ref_exists": "ref exists", "commit_matching": "new commit" } },
+    "ref": { "type": "string", "max_bytes": 256, "title": "Ref" },
+    "pattern": { "type": "string", "max_bytes": 256, "title": "Commit subject contains" },
+    "every": { "type": "duration", "min": "5m", "max": "1d", "title": "Check every" }
+  },
+  "template": { "max_per_agent": 100, "max_lifetime": "365d" }
+}

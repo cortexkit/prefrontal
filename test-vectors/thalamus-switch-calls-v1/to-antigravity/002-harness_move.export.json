@@ -1,0 +1,29 @@
+{
+  "answer": {
+    "result": {
+      "bytes": 712,
+      "entries": 0,
+      "format": "harness-move/v1",
+      "media": {
+        "bytes": 0,
+        "count": 0
+      },
+      "package_id": "pkg_59bb0be210e14de491606eeef96db2f3",
+      "sha256": "a0412ac13e91d3aba1c08f736cf5254a8d387f2457f040828e3f07cec0e43f06"
+    }
+  },
+  "request": {
+    "method": "harness_move.export",
+    "params": {
+      "move_id": "switch-to-antigravity",
+      "reader": "thalamus-harness",
+      "request_key": "switch-to-antigravity/export",
+      "sealed": true,
+      "through_mid": "msg_2a1e25a3c001BjFfahZa0DXweX"
+    }
+  },
+  "route": {
+    "harness": "opencode2",
+    "session": "ses_harness_move_border"
+  }
+}

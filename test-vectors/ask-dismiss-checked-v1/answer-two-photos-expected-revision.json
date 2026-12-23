@@ -1,0 +1,90 @@
+{
+  "reply": {
+    "result": {
+      "alreadyAnswered": false,
+      "ok": true,
+      "request": {
+        "answer": "Here are the photos.",
+        "answerArtifactIds": [
+          "<artifact-1>",
+          "<artifact-2>"
+        ],
+        "answerAttachments": [
+          {
+            "artifactId": "<artifact-1>",
+            "byteCount": 16,
+            "kind": "file",
+            "mime": "image/png",
+            "sealed": true,
+            "title": "first.png"
+          },
+          {
+            "artifactId": "<artifact-2>",
+            "byteCount": 14,
+            "kind": "file",
+            "mime": "image/jpeg",
+            "sealed": true,
+            "title": "second.jpg"
+          }
+        ],
+        "answerKind": "free_form",
+        "answerPhotos": true,
+        "answeredAt": 2000,
+        "answeredAtMs": 2000,
+        "askedAt": 1000,
+        "askerAgentID": "<asking-agent>",
+        "askerSessionID": "<asking-session>",
+        "attachments": [
+          {
+            "artifactId": "<artifact-1>",
+            "attachedAtMs": 1000,
+            "byteCount": 16,
+            "kind": "file",
+            "mime": "image/png",
+            "sealed": true,
+            "sha256": "a1577e932318bf5666cdd1b78dacdf94348bf9bf9fce1a1d32a55bfeff0db93e",
+            "title": "first.png"
+          },
+          {
+            "artifactId": "<artifact-2>",
+            "attachedAtMs": 1000,
+            "byteCount": 14,
+            "kind": "file",
+            "mime": "image/jpeg",
+            "sealed": true,
+            "sha256": "f3c0ca6ffb3615fabb79ed1ffe6e0f51613cb07637f72b510ff1122b888a0a93",
+            "title": "second.jpg"
+          }
+        ],
+        "blocking": false,
+        "deliver": "phone",
+        "materialDamage": false,
+        "purpose": "general",
+        "question": "Does the label print correctly?",
+        "recipientKind": "user",
+        "renudgeAttempts": 0,
+        "requestID": "ask-photos",
+        "urgency": "normal"
+      }
+    }
+  },
+  "request": {
+    "method": "ask.persist_answer",
+    "params": {
+      "answer": "Here are the photos.",
+      "answeredAt": 2000,
+      "attachments": [
+        {
+          "attachment_id": "<photo-1>",
+          "filename": "first.png"
+        },
+        {
+          "attachment_id": "<photo-2>",
+          "filename": "second.jpg"
+        }
+      ],
+      "expectedRevision": 1,
+      "requestID": "ask-photos"
+    }
+  }
+}

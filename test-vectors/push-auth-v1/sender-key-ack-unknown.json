@@ -1,0 +1,20 @@
+{
+  "error": {
+    "code": "unknown_sender_key",
+    "detail": {
+      "servedKeyIds": [
+        "d19bf3f082782c87"
+      ],
+      "unknownKeyIds": [
+        "19bd195f8fa9ecb9"
+      ]
+    },
+    "message": "this computer does not serve sender key 19bd195f8fa9ecb9; it serves d19bf3f082782c87"
+  },
+  "method": "push.sender_key_ack",
+  "params": {
+    "keyIds": [
+      "19bd195f8fa9ecb9"
+    ]
+  }
+}

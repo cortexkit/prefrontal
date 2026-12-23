@@ -1,0 +1,82 @@
+{
+  "consumers": [
+    "desktop",
+    "phone"
+  ],
+  "reply": {
+    "result": {
+      "mutes": [],
+      "nextCursor": null,
+      "notices": [
+        {
+          "attachments": [
+            {
+              "url": "https://example.com/ci-fixture/actions/runs/1"
+            },
+            {
+              "artifact_id": "art_0000006789abcdef"
+            },
+            {
+              "path": "/Users/example/Work/report.md"
+            },
+            {
+              "mime": "text/html",
+              "title": "Page",
+              "url": "https://example.com/page"
+            },
+            {
+              "path": "/Users/example/Work/notes.md",
+              "title": "Notes"
+            },
+            {
+              "artifact_id": "art_0000009876543210"
+            }
+          ],
+          "body": null,
+          "createdAt": 10,
+          "id": 1,
+          "key": "fixture:attachments",
+          "muted": false,
+          "rateLimited": "none",
+          "readAt": null,
+          "requestedSeverity": "attention",
+          "resolution": null,
+          "resolvedAt": null,
+          "senderId": "head",
+          "senderKind": "agent",
+          "senderName": "head",
+          "severity": "attention",
+          "state": "unread",
+          "title": "fixture",
+          "updatedAt": 10
+        }
+      ]
+    }
+  },
+  "request": {
+    "method": "notice.list",
+    "params": {}
+  },
+  "stored_attachments": [
+    "https://example.com/ci-fixture/actions/runs/1",
+    "art_0000006789abcdef",
+    "/Users/example/Work/report.md",
+    {
+      "mime": "text/html",
+      "title": "Page",
+      "url": "https://example.com/page"
+    },
+    {
+      "path": "/Users/example/Work/notes.md",
+      "title": "Notes"
+    },
+    {
+      "artifact_id": "art_0000009876543210"
+    },
+    {
+      "title": "no locator"
+    },
+    "",
+    7
+  ]
+}

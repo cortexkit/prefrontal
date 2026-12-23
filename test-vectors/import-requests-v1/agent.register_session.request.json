@@ -1,0 +1,12 @@
+{
+  "method": "agent.register_session",
+  "params": {
+    "agent_id": "agent-example",
+    "harness": "opencode2",
+    "project_root": "/projects/example",
+    "ref": "ses_00000000000000000000000000000042",
+    "ref_kind": "opencode2-session",
+    "runner": "thalamus-harness",
+    "session_id": "ses_00000000000000000000000000000042"
+  }
+}

@@ -1,0 +1,423 @@
+use super::{
+    catalog_turn::{full_stop_status, provider_code},
+    ManagerRuntime, RunnerHeadSubscription,
+};
+use crate::llm_runner_consumer::{
+    LlmRunnerLineageRunState as RunState, LlmRunnerRunResultWithAwaits,
+};
+use prefrontal_core_store::runner_head::{
+    RunnerHeadObservation, RunnerHeadTurnEnd, RunnerHeadTurnPosition,
+};
+use prefrontal_core_store::user_notice::UserNoticeContent;
+use serde_json::{Map, Value};
+
+pub(super) fn wal_position(
+    fields: &Map<String, Value>,
+    incarnation: &str,
+) -> Option<RunnerHeadTurnPosition> {
+    if incarnation.is_empty() {
+        return None;
+    }
+    let (wal_seq, sub_index) = wal_coordinates(fields)?;
+    Some(RunnerHeadTurnPosition {
+        incarnation: incarnation.to_owned(),
+        wal_seq,
+        sub_index,
+    })
+}
+
+fn wal_coordinates(fields: &Map<String, Value>) -> Option<(u64, u64)> {
+    Some((
+        fields.get("wal_seq")?.as_u64()?,
+        fields.get("sub_index")?.as_u64()?,
+    ))
+}
+
+fn stream_position(cursor: Option<&Map<String, Value>>) -> Option<RunnerHeadTurnPosition> {
+    let cursor = cursor?;
+    wal_position(cursor, cursor.get("incarnation")?.as_str()?)
+}
+
+fn at_or_before(
+    candidate: Option<&RunnerHeadTurnPosition>,
+    frontier: Option<&RunnerHeadTurnPosition>,
+) -> Option<bool> {
+    let (candidate, frontier) = (candidate?, frontier?);
+    (candidate.incarnation == frontier.incarnation).then_some(
+        (candidate.wal_seq, candidate.sub_index) <= (frontier.wal_seq, frontier.sub_index),
+    )
+}
+
+fn counts_as_failure(state: &str, error: Option<&Value>) -> bool {
+    match state {
+        "context_ceiling" => true,
+        "error" => !error
+            .and_then(|error| error["provider_code"].as_str())
+            .is_some_and(cortexkit_role_llm_runner::errors::is_wait),
+        _ => false,
+    }
+}
+
+fn failure_notice() -> UserNoticeContent {
+    UserNoticeContent {
+        severity: "attention".into(),
+        key: None,
+        title: "{name} can't answer: its last turns ended in an error".into(),
+        body: Some("{count} turns in a row have failed since {since} UTC. The last error: {code}: {message}. Messages to {name} wait until a turn succeeds.".into()),
+        attachments: None,
+    }
+}
+
+pub(super) fn covered_stream_turn(
+    reading: &RunnerHeadObservation,
+    run: &str,
+    cursor: Option<&Map<String, Value>>,
+) -> bool {
+    reading.turn_end.as_ref().is_some_and(|last| {
+        last.run_id == run
+            || cursor
+                .zip(last.position.as_ref())
+                .is_some_and(|(cursor, frontier)| {
+                    cursor.get("incarnation").and_then(Value::as_str)
+                        == Some(frontier.incarnation.as_str())
+                        && wal_coordinates(cursor).is_some_and(|position| {
+                            position <= (frontier.wal_seq, frontier.sub_index)
+                        })
+                })
+    })
+}
+
+pub(super) fn needs_reconciled_answer_stamp(reading: &RunnerHeadObservation, run: &str) -> bool {
+    reading
+        .turn_end
+        .as_ref()
+        .is_some_and(|last| last.run_id == run && last.completed_from_head)
+}
+
+pub(super) fn matches_recorded_turn(reading: &RunnerHeadObservation, run: &str) -> bool {
+    reading
+        .turn_end
+        .as_ref()
+        .is_some_and(|last| last.run_id == run)
+}
+
+impl RunnerHeadSubscription {
+    pub(super) async fn observe_head_turn_end(
+        &self,
+        reading: &mut RunnerHeadObservation,
+        run: &str,
+        state: &str,
+        error: Option<&Value>,
+        position: Option<RunnerHeadTurnPosition>,
+        now: i64,
+    ) -> Result<(), String> {
+        let runtime = self.runtime()?;
+        let enabled = runtime.catalog_policy.as_ref();
+        let typed_stop =
+            enabled.is_some_and(|policy| policy.observes_run_code(provider_code(error)));
+        let full = if state == "error"
+            && enabled.is_some()
+            && (typed_stop || provider_code(error).is_none())
+        {
+            let full = self.catalog_head_full_status(run).await?;
+            if !typed_stop && full.as_ref().and_then(|status| status.state) != Some(RunState::Error)
+            {
+                // The short head may be ahead of the typed error. Do not count
+                // or acknowledge this turn end until the full record is readable.
+                return Ok(());
+            }
+            full
+        } else {
+            None
+        };
+        let error = if typed_stop {
+            error
+        } else if let Some(full) = &full {
+            full.error.as_ref()
+        } else {
+            error
+        };
+        let facts = enabled.zip(full.as_ref()).and_then(|(policy, status)| {
+            full_stop_status(policy, &self.binding.native_session, run, status)
+        });
+        let catalog = self
+            .observe_catalog_end(reading, run, state, error, facts.as_ref(), now)
+            .await?;
+        if matches_recorded_turn(reading, run) {
+            // A later read can add an account-wait code to the same failed
+            // run. The inbox schedules at most one follow-up prompt per run.
+            if !catalog && state == "error" && !needs_reconciled_answer_stamp(reading, run) {
+                self.account_wait_ended(reading, run, state, error, now)?;
+                if !counts_as_failure(state, error) {
+                    self.withdraw_wait_failure(run, now)?;
+                }
+            }
+            return Ok(());
+        }
+        if reading.turn_end.as_ref().is_some_and(|last| {
+            at_or_before(position.as_ref(), last.position.as_ref()) == Some(true)
+        }) {
+            return Ok(());
+        }
+        if !catalog {
+            self.account_wait_ended(reading, run, state, error, now)?;
+            self.observe_turn_end(run, state, error, None, now)?;
+        }
+        reading.turn_end = Some(RunnerHeadTurnEnd {
+            run_id: run.to_owned(),
+            completed_from_head: state == "completed",
+            position,
+        });
+        Ok(())
+    }
+
+    pub(super) async fn apply_stream_turn_end(
+        &self,
+        runtime: &ManagerRuntime,
+        reading: &mut RunnerHeadObservation,
+        run: &str,
+        full_result: &LlmRunnerRunResultWithAwaits,
+        cursor: Option<&Map<String, Value>>,
+        now: i64,
+    ) -> Result<(), String> {
+        let result = &full_result.result;
+        let state = match result.state {
+            RunState::Error => "error",
+            RunState::Completed => "completed",
+            RunState::ContextCeiling => "context_ceiling",
+            _ => "stopped",
+        };
+        let position = stream_position(cursor);
+        let mut facts = None;
+        if let Some(policy) = runtime.catalog_policy.as_ref().filter(|policy| {
+            state == "error" && policy.observes_run_code(provider_code(result.error.as_ref()))
+        }) {
+            facts = if full_result.awaits.is_some() {
+                policy.full_run_result(&self.binding.native_session, run, full_result)
+            } else {
+                self.catalog_head_full_status(run)
+                    .await?
+                    .as_ref()
+                    .and_then(|status| {
+                        full_stop_status(policy, &self.binding.native_session, run, status)
+                    })
+            };
+        }
+        if self
+            .observe_catalog_end(
+                reading,
+                run,
+                state,
+                result.error.as_ref(),
+                facts.as_ref(),
+                now,
+            )
+            .await?
+        {
+            if !reading.turn_end.as_ref().is_some_and(|last| {
+                at_or_before(position.as_ref(), last.position.as_ref()) == Some(true)
+            }) {
+                reading.turn_end = Some(RunnerHeadTurnEnd {
+                    run_id: run.to_owned(),
+                    completed_from_head: false,
+                    position,
+                });
+            }
+            return Ok(());
+        }
+        if needs_reconciled_answer_stamp(reading, run) {
+            // session.head already reset the failure streak and handled the
+            // account-wait state, but only run.result carries the final answer.
+            return self.stamp_final_answer(runtime, reading, run, result, now);
+        }
+        let failure = counts_as_failure(state, result.error.as_ref());
+        let unordered_after_head_success = reading.turn_end.as_ref().is_some_and(|last| {
+            last.completed_from_head
+                && at_or_before(position.as_ref(), last.position.as_ref()).is_none()
+        });
+        if failure && unordered_after_head_success && !self.is_window_canary()? {
+            // A head read can overtake queued finishes. Without coordinates,
+            // count the failure only if a fresh head still names it as terminal.
+            let head = self.port.head().await?;
+            if !head.meta.last_run_state.as_ref().is_some_and(|last| {
+                last.run_id == run
+                    && cortexkit_role_llm_runner::run::RunState::parse(&last.state).is_terminal()
+            }) {
+                return Ok(());
+            }
+        }
+        self.account_wait_ended(
+            reading,
+            run,
+            if state == "error" {
+                "error"
+            } else {
+                "completed"
+            },
+            result.error.as_ref(),
+            now,
+        )?;
+        self.observe_turn_end(
+            run,
+            state,
+            result.error.as_ref(),
+            result.context_ceiling.as_ref(),
+            now,
+        )?;
+        self.stamp_final_answer(runtime, reading, run, result, now)?;
+        // A non-failure without comparable coordinates got no head check.
+        // Don't let it erase the evidence that later queued failures need.
+        if !unordered_after_head_success || failure {
+            reading.turn_end = Some(RunnerHeadTurnEnd {
+                run_id: run.to_owned(),
+                completed_from_head: false,
+                position,
+            });
+        }
+        Ok(())
+    }
+
+    pub(super) fn observe_turn_end(
+        &self,
+        run: &str,
+        state: &str,
+        error: Option<&Value>,
+        ceiling: Option<&cortexkit_role_llm_runner::errors::ContextCeilingDetail>,
+        now: i64,
+    ) -> Result<(), String> {
+        if self.is_window_canary()? {
+            return Ok(());
+        }
+        let code = error.and_then(|error| error["provider_code"].as_str());
+        // Auth pauses are nonterminal and belong to the runner. Cancellation and
+        // other stopped runs are not evidence that the agent can answer again.
+        // A context ceiling is: every later turn stops the same way until the
+        // session's context is cut, so it counts as a failed turn.
+        if state != "completed" && !counts_as_failure(state, error) {
+            if state == "error" {
+                // A wait. A head read may have counted this run
+                // before its code arrived.
+                self.withdraw_wait_failure(run, now)?;
+            }
+            return Ok(());
+        }
+        let ceiling_message = (state == "context_ceiling").then(|| match ceiling {
+            Some(detail) => format!(
+                "the next request was about {} tokens, over the {}-token window ({})",
+                detail.size, detail.window, detail.cause
+            ),
+            None => "the next request would not fit the model's window".to_owned(),
+        });
+        let failure = match state {
+            "error" => Some((
+                code.unwrap_or("unknown"),
+                error
+                    .and_then(|error| error["message"].as_str())
+                    .unwrap_or("unknown"),
+            )),
+            "context_ceiling" => Some((
+                "context_ceiling",
+                ceiling_message.as_deref().unwrap_or_default(),
+            )),
+            _ => None,
+        };
+        self.store
+            .observe_runner_head_turn_end(
+                &self.binding,
+                run,
+                failure,
+                now,
+                &failure_notice(),
+                "{name} answers again.",
+            )
+            .map_err(|error| error.to_string())
+    }
+
+    /// Take `run` back out of the failure streak: its error was a
+    /// wait, which the streak leaves out, but a head read without the code
+    /// may have counted it already.
+    fn withdraw_wait_failure(&self, run: &str, now: i64) -> Result<(), String> {
+        if self.is_window_canary()? {
+            return Ok(());
+        }
+        self.store
+            .withdraw_runner_head_turn_failure(
+                &self.binding,
+                run,
+                now,
+                &failure_notice(),
+                // The resolution shown when an alert closes because its last counted
+                // turn turned out to be a wait (for an account or for routing capacity),
+                // not a failure.
+                "{name}'s last turn was waiting for model capacity to free up, not failing.",
+            )
+            .map_err(|error| error.to_string())
+    }
+
+    pub(super) fn is_window_canary(&self) -> Result<bool, String> {
+        self.store
+            .runner_head_is_canary(&self.binding.agent_id)
+            .map_err(|error| error.to_string())
+    }
+
+    pub(super) fn stamp_final_answer(
+        &self,
+        runtime: &crate::manager_runtime::ManagerRuntime,
+        reading: &mut prefrontal_core_store::runner_head::RunnerHeadObservation,
+        run: &str,
+        result: &crate::llm_runner_consumer::LlmRunnerRunResult,
+        now: i64,
+    ) -> Result<(), String> {
+        let owner = prefrontal_core::rooms::types::RoomIdentity::new(
+            &self.binding.harness,
+            &self.binding.native_session,
+        );
+        if self.is_window_canary()?
+            || !runtime
+                .store
+                .board_caller_is_primary(&owner)
+                .map_err(|e| e.to_string())?
+        {
+            return Ok(());
+        }
+        if !reading.primary_registered {
+            reading.primary_registered = runtime
+                .store
+                .register_board_owner(&owner, now)
+                .map_err(|e| e.to_string())?;
+        }
+        if let Some(message) = &result.final_message {
+            #[cfg(test)]
+            self.turn_complete_stamps
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let decision = runtime
+                .status_line_holder()
+                .stamp_json(
+                    serde_json::json!({
+                        "action": "turn_complete", "session_id": self.binding.native_session,
+                        "message_id": run, "part_id": "final", "text": message.text,
+                    }),
+                    now as u64,
+                )
+                .map_err(|e| e.message)?;
+            if decision["record_question_leak"] == true {
+                runtime
+                    .store
+                    .board_owner_counters(
+                        &owner,
+                        &prefrontal_core::rooms::types::BoardEnforcementCountersInput {
+                            turn_final_questions_without_ask: 1,
+                            rung3_nudges: 0,
+                            send_id: format!(
+                                "runner-question:{}:{}",
+                                self.binding.native_session, run
+                            ),
+                            now: Some(now),
+                        },
+                    )
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+        Ok(())
+    }
+}

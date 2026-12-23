@@ -1,0 +1,138 @@
+{
+  "changed": {
+    "body": {
+      "items": [
+        {
+          "agentId": "agent_aaaaaaaa",
+          "agentName": "agent_aaaaaaaa",
+          "artifact_id": "art_0000000000000001",
+          "byte_count": null,
+          "copies": [
+            {
+              "artifactId": "art_0000000000000001"
+            }
+          ],
+          "created_at": 100,
+          "kind": "link",
+          "mime": "text/html",
+          "origin": "published",
+          "owner_agent_id": "agent_aaaaaaaa",
+          "projectId": "watch-project",
+          "projectRoot": "/fixture/project",
+          "projectRoots": [
+            "/fixture/project"
+          ],
+          "project_id": "watch-project",
+          "sealed": true,
+          "title": "Document revision 21",
+          "url": "https://example.com/document"
+        }
+      ],
+      "nextCursor": null
+    },
+    "digest": "c988629bef65b18b3fd344b18ac87f9953a4865c1a5e6d1096cf7fedfb084bba",
+    "frame": "snapshot"
+  },
+  "changedRead": {
+    "items": [
+      {
+        "agentId": "agent_aaaaaaaa",
+        "agentName": "agent_aaaaaaaa",
+        "artifact_id": "art_0000000000000001",
+        "byte_count": null,
+        "copies": [
+          {
+            "artifactId": "art_0000000000000001"
+          }
+        ],
+        "created_at": 100,
+        "kind": "link",
+        "mime": "text/html",
+        "origin": "published",
+        "owner_agent_id": "agent_aaaaaaaa",
+        "projectId": "watch-project",
+        "projectRoot": "/fixture/project",
+        "projectRoots": [
+          "/fixture/project"
+        ],
+        "project_id": "watch-project",
+        "sealed": true,
+        "title": "Document revision 21",
+        "url": "https://example.com/document"
+      }
+    ],
+    "nextCursor": null
+  },
+  "read": {
+    "items": [
+      {
+        "agentId": "agent_aaaaaaaa",
+        "agentName": "agent_aaaaaaaa",
+        "artifact_id": "art_0000000000000001",
+        "byte_count": null,
+        "copies": [
+          {
+            "artifactId": "art_0000000000000001"
+          }
+        ],
+        "created_at": 100,
+        "kind": "link",
+        "mime": "text/html",
+        "origin": "published",
+        "owner_agent_id": "agent_aaaaaaaa",
+        "projectId": "watch-project",
+        "projectRoot": "/fixture/project",
+        "projectRoots": [
+          "/fixture/project"
+        ],
+        "project_id": "watch-project",
+        "sealed": true,
+        "title": "First document",
+        "url": "https://example.com/document"
+      }
+    ],
+    "nextCursor": null
+  },
+  "request": {
+    "method": "artifact.list_for_user_watch",
+    "params": {
+      "agentId": "agent_aaaaaaaa",
+      "projectId": "watch-project",
+      "workspaceId": "watch-workspace"
+    }
+  },
+  "snapshot": {
+    "body": {
+      "items": [
+        {
+          "agentId": "agent_aaaaaaaa",
+          "agentName": "agent_aaaaaaaa",
+          "artifact_id": "art_0000000000000001",
+          "byte_count": null,
+          "copies": [
+            {
+              "artifactId": "art_0000000000000001"
+            }
+          ],
+          "created_at": 100,
+          "kind": "link",
+          "mime": "text/html",
+          "origin": "published",
+          "owner_agent_id": "agent_aaaaaaaa",
+          "projectId": "watch-project",
+          "projectRoot": "/fixture/project",
+          "projectRoots": [
+            "/fixture/project"
+          ],
+          "project_id": "watch-project",
+          "sealed": true,
+          "title": "First document",
+          "url": "https://example.com/document"
+        }
+      ],
+      "nextCursor": null
+    },
+    "digest": "b47afbdfde4796f7c7f37597767fb90750ef28832fb5e2cd7622e0a0e557edf0",
+    "frame": "snapshot"
+  }
+}

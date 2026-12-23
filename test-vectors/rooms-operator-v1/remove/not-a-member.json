@@ -1,0 +1,15 @@
+{
+  "error": {
+    "code": "unknown_member",
+    "message": "<scout-agent-id> is not a member of rm_operator_remove_vector"
+  },
+  "request": {
+    "method": "rooms.remove",
+    "params": {
+      "member": {
+        "agent": "Scout"
+      },
+      "roomId": "rm_operator_remove_vector"
+    }
+  }
+}

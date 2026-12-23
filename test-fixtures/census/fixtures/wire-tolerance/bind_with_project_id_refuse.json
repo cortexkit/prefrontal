@@ -1,0 +1,17 @@
+{
+  "schema": "directory-to-project-wire-tolerance-v1",
+  "id": "wire-tol-bind-with-project-id-refuse",
+  "kind": "bind",
+  "description": "Any bind carrying project_id is refused before bind-kind classification, stamping, path inspection, publication, or mutation.",
+  "request": {
+    "routeIdentityVersion": "project-id-v1",
+    "routeProjectRoot": "/abs/project",
+    "project_id": "pj-implicit1-deadbeefdeadbeef"
+  },
+  "expected": {
+    "outcome": "bind_wire_shape_invalid",
+    "stamps": false,
+    "publishes": false,
+    "mutates": false
+  }
+}

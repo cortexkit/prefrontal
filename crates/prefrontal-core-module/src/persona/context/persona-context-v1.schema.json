@@ -1,0 +1,159 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "persona-context/v1",
+  "title": "CortexKit persona context v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["agent", "model", "harness", "tools", "mcp", "demand", "config", "env"],
+  "properties": {
+    "user": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "address_as": { "type": "string" },
+        "pronouns": { "type": "string" },
+        "computer_savviness": { "type": "integer", "minimum": 1, "maximum": 3 },
+        "verbosity": { "enum": ["concise", "balanced", "verbose"] },
+        "time_zone": { "type": "string", "minLength": 1 },
+        "effective_expertise": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["text", "from"],
+          "properties": {
+            "text": { "type": "string" },
+            "from": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["kind", "id"],
+              "properties": {
+                "kind": { "enum": ["workspace", "project"] },
+                "id": { "type": "string" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "agent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "agent_id", "project", "workspace", "role"],
+      "properties": {
+        "name": { "type": ["string", "null"], "minLength": 1, "x-maxUtf8Bytes": 128 },
+        "agent_id": { "$ref": "#/$defs/nullableIdentifier" },
+        "project": { "$ref": "#/$defs/nullableIdentifier" },
+        "workspace": { "$ref": "#/$defs/nullableIdentifier" },
+        "role": { "$ref": "#/$defs/identifier" }
+      }
+    },
+    "model": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["provider", "id", "variant"],
+      "properties": {
+        "provider": { "$ref": "#/$defs/identifier" },
+        "id": { "$ref": "#/$defs/provider_token" },
+        "family": { "$ref": "#/$defs/identifier" },
+        "variant": { "$ref": "#/$defs/identifier" }
+      }
+    },
+    "harness": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "capabilities"],
+      "properties": {
+        "id": { "$ref": "#/$defs/identifier" },
+        "capabilities": {
+          "type": "object",
+          "required": ["steer_native", "enqueue_native"],
+          "propertyNames": { "$ref": "#/$defs/identifier" },
+          "additionalProperties": { "type": "boolean" }
+        }
+      }
+    },
+    "tools": { "$ref": "#/$defs/booleanMap" },
+    "mcp": { "$ref": "#/$defs/booleanMap" },
+    "modules": { "$ref": "#/$defs/booleanMap" },
+    "demand": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["iq", "eq"],
+      "properties": {
+        "iq": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "eq": { "type": "integer", "minimum": 0, "maximum": 100 }
+      }
+    },
+    "config": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tools", "board", "athena", "status_line", "substrates"],
+      "properties": {
+        "tools": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["mode"],
+          "properties": { "mode": { "enum": ["work", "play", "unknown"] } }
+        },
+        "board": { "$ref": "#/$defs/enabled" },
+        "athena": { "$ref": "#/$defs/enabled" },
+        "status_line": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["gh"],
+          "properties": { "gh": { "type": "boolean" } }
+        },
+        "substrates": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["default", "workloads"],
+          "properties": {
+            "default": { "$ref": "#/$defs/identifier" },
+            "workloads": {
+              "type": "object",
+              "propertyNames": { "$ref": "#/$defs/identifier" },
+              "additionalProperties": { "$ref": "#/$defs/identifier" }
+            }
+          }
+        }
+      }
+    },
+    "env": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["os", "timezone", "locale"],
+      "properties": {
+        "os": { "enum": ["darwin", "linux", "windows", "unknown"] },
+        "timezone": { "type": "string", "minLength": 1 },
+        "locale": { "type": "string", "pattern": "^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*$" }
+      }
+    }
+  },
+  "$defs": {
+    "provider_token": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "x-maxUtf8Bytes": 256,
+      "pattern": "^[^\\u0000-\\u0020\\u007f-\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]+(?![\\s\\S])"
+    },
+    "identifier": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$" },
+    "nullableIdentifier": {
+      "oneOf": [
+        { "$ref": "#/$defs/identifier" },
+        { "type": "null" }
+      ]
+    },
+    "booleanMap": {
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/identifier" },
+      "additionalProperties": { "type": "boolean" }
+    },
+    "enabled": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled"],
+      "properties": { "enabled": { "type": "boolean" } }
+    }
+  }
+}

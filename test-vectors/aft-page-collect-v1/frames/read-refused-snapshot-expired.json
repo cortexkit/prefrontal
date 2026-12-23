@@ -1,0 +1,31 @@
+{
+  "request_body": {
+    "op": "page.read",
+    "params": {
+      "snapshot": "00000000000000000000000000000000",
+      "path": "app.js",
+      "offset": 0,
+      "length": 16,
+      "harness": "test-harness",
+      "session": "page-session"
+    }
+  },
+  "frame": {
+    "type": "Response",
+    "channel": 12,
+    "epoch": 1,
+    "corr": 1007,
+    "flags": 0,
+    "flags_binary": false,
+    "body_len": 131,
+    "body_json": {
+      "op": "page.read",
+      "status": "error",
+      "data": {
+        "code": "snapshot_expired",
+        "message": "the snapshot expired or was released",
+        "detail": {}
+      }
+    }
+  }
+}

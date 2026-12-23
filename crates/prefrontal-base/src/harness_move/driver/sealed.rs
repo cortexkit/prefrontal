@@ -1,0 +1,615 @@
+//! The steps only a switch with sealed history has. Everything else it shares
+//! with a copy switch: draining the inbox, the summary, Magic Context's check
+//! and run, and the start of the destination.
+
+use prefrontal_core_store::runner_head::switch_harness::SwitchHistory;
+use serde_json::json;
+
+use super::{
+    super::{ports::*, sealed::check_list},
+    forward::{destination_chat, destination_name},
+    *,
+};
+
+const POLL: Duration = Duration::from_secs(2);
+const SEAL_STALLED: &str = "The move stopped: saving the chat's older messages made no progress for an hour. Nothing moved, and the Fonso kept working where it is. Try the move again later.";
+const MISMATCH: &str = "The move stopped: the list of this chat's saved older messages doesn't match the one from its last move. Nothing moved, so no message is lost, and the Fonso stays where it is. Another try won't help until the cause is fixed.";
+const UNAVAILABLE: &str = "The move stopped: the harness this Fonso runs on can't save the chat's older messages for the new harness. Nothing moved, and the Fonso stays where it is.";
+
+/// The limit sent with every freeze of one switch. It is saved because a repeat
+/// under the same request key must carry the same content, while the limit a
+/// later read would find can differ.
+#[derive(serde::Deserialize, Serialize)]
+struct InputLimit {
+    tokens: Option<u64>,
+}
+
+pub(super) fn is_sealed(row: &HarnessSwitch) -> bool {
+    row.history == SwitchHistory::Sealed
+}
+
+fn sealed_history(row: &HarnessSwitch) -> Result<&SealedHistory, CoreStoreError> {
+    row.sealed
+        .as_ref()
+        .ok_or_else(|| inconsistent("sealed history from the freeze"))
+}
+
+/// Turn a refusal into the failure that stops a forward step under its code.
+fn accepted<T>(answer: CallResult<Answer<T, Refused>>) -> CallResult<T> {
+    match answer? {
+        Answer::Accepted(value) => Ok(value),
+        Answer::Refused(Refused { code, message }) => {
+            Err(CallFailure::OwnerRefused { code, message })
+        }
+    }
+}
+
+pub(super) fn sealed_import(row: &HarnessSwitch) -> Result<SealedImport, CoreStoreError> {
+    reply(row, SwitchCall::Import)?.ok_or_else(|| inconsistent("sealed import"))
+}
+
+impl Driver<'_> {
+    fn request_key(&self, call: SwitchCall) -> String {
+        format!("{}:{}", self.id, call.as_str())
+    }
+
+    fn move_call(&self, call: SwitchCall) -> SealedMoveCall {
+        SealedMoveCall {
+            move_id: self.id.into(),
+            request_key: self.request_key(call),
+        }
+    }
+
+    fn source_runner(&self, row: &HarnessSwitch) -> &dyn SealedRunner {
+        self.shared.sealed_runner(&row.source.runner_module)
+    }
+
+    pub(super) fn destination_runner(&self, row: &HarnessSwitch) -> &dyn SealedRunner {
+        self.shared
+            .sealed_runner(runner_module(&row.target_harness))
+    }
+
+    fn target(row: &HarnessSwitch) -> SealedTarget {
+        SealedTarget {
+            harness: row.target_harness.clone(),
+            model: row.target_model.clone(),
+        }
+    }
+
+    fn stop_sealed(
+        &self,
+        step: SwitchStep,
+        code: SwitchStopCode,
+        message: &str,
+        detail: Value,
+    ) -> Result<(), CoreStoreError> {
+        self.store().begin_sealed_switch_abort(
+            self.id,
+            step,
+            code,
+            message,
+            &detail,
+            self.now(),
+        )?;
+        Ok(())
+    }
+
+    fn mismatch(&self, step: SwitchStep, reason: &str) -> Result<(), CoreStoreError> {
+        self.stop_sealed(
+            step,
+            SwitchStopCode::SealedHistoryMismatch,
+            MISMATCH,
+            json!({"reason": reason}),
+        )
+    }
+
+    /// Poll the freeze while the source seals. The first answer that says the
+    /// chat is frozen moves the row to `hold`, which goes on polling.
+    pub(super) async fn seal(&self, row: &HarnessSwitch) -> Result<(), CoreStoreError> {
+        self.freeze_sealed(row).await.map(|_| ())
+    }
+
+    async fn freeze_request(
+        &self,
+        row: &HarnessSwitch,
+    ) -> Result<Option<SealedFreezeRequest>, CoreStoreError> {
+        let call = SwitchCall::InputLimit;
+        let limit = match reply::<InputLimit>(row, call)? {
+            Some(limit) => limit,
+            None => {
+                if !self.prepare(Path::Forward, call)? {
+                    return Ok(None);
+                }
+                let limit = InputLimit {
+                    tokens: self
+                        .shared
+                        .start
+                        .input_limit(&row.target_harness, &row.target_model)
+                        .await,
+                };
+                self.save(call, &limit)?;
+                limit
+            }
+        };
+        Ok(Some(self.freeze_request_with(row, limit)))
+    }
+
+    fn freeze_request_with(&self, row: &HarnessSwitch, limit: InputLimit) -> SealedFreezeRequest {
+        SealedFreezeRequest {
+            move_id: self.id.into(),
+            request_key: self.request_key(SwitchCall::Freeze),
+            to: Self::target(row),
+            input_limit: limit.tokens,
+        }
+    }
+
+    /// Whether the chat is frozen and idle now. `false` leaves the switch to the
+    /// next look at its row.
+    pub(super) async fn freeze_sealed(&self, row: &HarnessSwitch) -> Result<bool, CoreStoreError> {
+        let call = SwitchCall::Freeze;
+        if matches!(
+            reply(row, call)?,
+            Some(FreezeReceipt::Frozen | FreezeReceipt::Unsealed)
+        ) {
+            return Ok(true);
+        }
+        let Some(request) = self.freeze_request(row).await? else {
+            return Ok(false);
+        };
+        let sealing = progress(row).step == SwitchStep::Seal;
+        let mut backoff = Backoff::default();
+        while self.prepare(Path::Forward, call)? {
+            let result = self
+                .await_rpc(self.source_runner(row).freeze_sealed(&row.source, &request))
+                .await;
+            if let Ok(Answer::Refused(refusal)) = &result {
+                if refusal.code == SEALED_HISTORY_UNAVAILABLE {
+                    self.owner_recovered(call)?;
+                    self.save(call, &false)?;
+                    self.stop_sealed(
+                        progress(row).step,
+                        SwitchStopCode::SealedHistoryUnavailable,
+                        UNAVAILABLE,
+                        owner::refusal_detail(row, call, refusal),
+                    )?;
+                    return Ok(false);
+                }
+            }
+            let delay = match self.owner_answer(Path::Forward, call, accepted(result))? {
+                Owner::Answer(answer) => {
+                    self.record_freeze(&answer)?;
+                    match answer {
+                        SealedFreeze::Frozen(_) => return Ok(true),
+                        SealedFreeze::Busy(_) if sealing => return Ok(false),
+                        SealedFreeze::Busy(_) => self.hold_waiting()?,
+                        SealedFreeze::Sealing { .. } => {
+                            if self.seal_stalled()? {
+                                return Ok(false);
+                            }
+                        }
+                    }
+                    backoff = Backoff::default();
+                    POLL
+                }
+                Owner::Retry => backoff.next(),
+                Owner::Stop => break,
+            };
+            if !self.owner_pause(call, delay).await? {
+                break;
+            }
+        }
+        Ok(false)
+    }
+
+    fn record_freeze(&self, answer: &SealedFreeze) -> Result<(), CoreStoreError> {
+        let reply = match answer {
+            SealedFreeze::Sealing { done, total } => SealedFreezeReply::Sealing {
+                done: *done,
+                total: *total,
+            },
+            SealedFreeze::Busy(blocker) => SealedFreezeReply::Busy(blocker.as_ref()),
+            SealedFreeze::Frozen(sealed) => SealedFreezeReply::Frozen(sealed.as_ref()),
+        };
+        self.store()
+            .record_sealed_freeze_reply(self.id, reply, self.now())?;
+        Ok(())
+    }
+
+    /// Judged only after an answer, so that the first one after a restart can
+    /// still show what the source sealed meanwhile.
+    fn seal_stalled(&self) -> Result<bool, CoreStoreError> {
+        let Some(row) = self.row()? else {
+            return Ok(true);
+        };
+        if progress(&row)
+            .seal_stall_deadline_ms
+            .is_none_or(|deadline| deadline > self.now())
+        {
+            return Ok(false);
+        }
+        self.stop_sealed(
+            SwitchStep::Seal,
+            SwitchStopCode::SealStalled,
+            SEAL_STALLED,
+            json!({"reason": "no_progress"}),
+        )?;
+        Ok(true)
+    }
+
+    /// The chat is frozen and the inbox is drained: check what the source
+    /// answered before anything is written elsewhere.
+    pub(super) async fn after_sealed_freeze(&self) -> Result<(), CoreStoreError> {
+        // A cancel can win while the last freeze is under way. The row then has
+        // the answer for its cleanup, but not the list of parts.
+        if !self.active(Path::Forward)? {
+            return Ok(());
+        }
+        let Some(row) = self.row()? else {
+            return Ok(());
+        };
+        if reply(&row, SwitchCall::Freeze)? == Some(FreezeReceipt::Unsealed) {
+            return self.continue_as_copy(&row).await;
+        }
+        let sealed = sealed_history(&row)?;
+        let saved = self
+            .store()
+            .runner_head_sealed_parts(&row.source.agent_id)?;
+        if let Err(reason) = check_list(saved.as_deref(), &sealed.parts) {
+            return self.mismatch(SwitchStep::Hold, reason);
+        }
+        if sealed.fits {
+            self.store()
+                .skip_sealed_switch_summary(self.id, self.now())?;
+            Ok(())
+        } else {
+            self.advance(SwitchStep::Hold, SwitchStep::WrapUp)
+        }
+    }
+
+    /// The source can't seal this chat. Thaw it and start over as a copy, unless
+    /// a copy would lose older messages or no runner can copy between the two.
+    async fn continue_as_copy(&self, row: &HarnessSwitch) -> Result<(), CoreStoreError> {
+        if !self.store().sealed_switch_can_become_copy(self.id)? {
+            return self.stop_sealed(
+                SwitchStep::Hold,
+                SwitchStopCode::SealedHistoryUnavailable,
+                UNAVAILABLE,
+                json!({"reason": "source_cannot_seal"}),
+            );
+        }
+        let call = SwitchCall::AbortSource;
+        if reply::<bool>(row, call)? != Some(true) {
+            let (chat, request) = (Chat::from(&row.source), self.move_call(call));
+            let mut backoff = Backoff::default();
+            loop {
+                if !self.prepare(Path::Forward, call)? {
+                    return Ok(());
+                }
+                let result = self
+                    .await_rpc(self.source_runner(row).abort_sealed(&chat, &request))
+                    .await;
+                match self.owner_answer(Path::Forward, call, accepted(result))? {
+                    Owner::Answer(()) => {
+                        self.save(call, &true)?;
+                        break;
+                    }
+                    Owner::Retry => {
+                        if !self.owner_pause(call, backoff.next()).await? {
+                            return Ok(());
+                        }
+                    }
+                    Owner::Stop => return Ok(()),
+                }
+            }
+        }
+        if self
+            .store()
+            .restart_sealed_switch_as_copy(self.id, self.now())?
+        {
+            // The copy freezes and may abort anew. What was learned about the
+            // sealed calls of the same names says nothing about those.
+            self.forget_owner_calls();
+        }
+        Ok(())
+    }
+
+    pub(super) async fn export(&self, row: &HarnessSwitch) -> Result<(), CoreStoreError> {
+        let call = SwitchCall::Export;
+        if reply::<MovePackage>(row, call)?.is_none() {
+            let request = self.export_request(row)?;
+            let mut backoff = Backoff::default();
+            loop {
+                if !self.prepare(Path::Forward, call)? {
+                    return Ok(());
+                }
+                let result = self
+                    .await_rpc(self.source_runner(row).export_sealed(&row.source, &request))
+                    .await;
+                match self.owner_answer(Path::Forward, call, accepted(result))? {
+                    Owner::Answer(package) => {
+                        self.save(call, &package)?;
+                        break;
+                    }
+                    Owner::Retry => {
+                        if !self.owner_pause(call, backoff.next()).await? {
+                            return Ok(());
+                        }
+                    }
+                    Owner::Stop => return Ok(()),
+                }
+            }
+        }
+        self.advance(SwitchStep::Export, SwitchStep::Import)
+    }
+
+    fn export_request(&self, row: &HarnessSwitch) -> Result<SealedExportRequest, CoreStoreError> {
+        Ok(SealedExportRequest {
+            move_id: self.id.into(),
+            request_key: self.request_key(SwitchCall::Export),
+            through_mid: sealed_history(row)?.through.mid.clone(),
+            reader: runner_module(&row.target_harness).into(),
+        })
+    }
+
+    pub(super) async fn import_sealed(&self, row: &HarnessSwitch) -> Result<(), CoreStoreError> {
+        // The import runs on the new head's own route, which exists only once
+        // the destination is staged.
+        if !row.scope_staged && !self.stage_destination(row, SwitchStep::Import)? {
+            return Ok(());
+        }
+        let call = SwitchCall::Import;
+        if reply::<SealedImport>(row, call)?.is_none() {
+            let request = self.import_request(row)?;
+            let mut backoff = Backoff::default();
+            loop {
+                if !self.prepare(Path::Forward, call)? {
+                    return Ok(());
+                }
+                let result = self
+                    .await_rpc(self.destination_runner(row).import_sealed(&request))
+                    .await;
+                match self.owner_answer(Path::Forward, call, accepted(result))? {
+                    Owner::Answer(import) => {
+                        self.save(call, &import)?;
+                        break;
+                    }
+                    Owner::Retry => {
+                        if !self.owner_pause(call, backoff.next()).await? {
+                            return Ok(());
+                        }
+                    }
+                    Owner::Stop => return Ok(()),
+                }
+            }
+        }
+        self.advance(SwitchStep::Import, SwitchStep::Check)
+    }
+
+    fn import_request(&self, row: &HarnessSwitch) -> Result<SealedImportRequest, CoreStoreError> {
+        let package =
+            reply(row, SwitchCall::Export)?.ok_or_else(|| inconsistent("sealed export"))?;
+        Ok(SealedImportRequest {
+            move_id: self.id.into(),
+            request_key: self.request_key(SwitchCall::Import),
+            runner: runner_module(&row.target_harness).into(),
+            to: Self::target(row),
+            // Saved when the hold began, so a repeat asks for the same one.
+            session_name: destination_name(row)?.into(),
+            package,
+            parts: sealed_history(row)?.parts.clone(),
+        })
+    }
+
+    /// Ask the source once to drop the package, so that it doesn't keep a second
+    /// copy of the messages in use. The switch never depends on it: the source
+    /// drops every package by itself after a day.
+    async fn release_package(&self, row: &HarnessSwitch) {
+        let Ok(Some(package)) = reply::<MovePackage>(row, SwitchCall::Export) else {
+            return;
+        };
+        let released = self
+            .source_runner(row)
+            .release_package(&row.source, &package.package_id)
+            .await;
+        if released != Ok(Answer::Accepted(())) {
+            tracing::warn!(
+                switch_id = self.id,
+                module = row.source.runner_module,
+                package_id = package.package_id,
+                ?released,
+                "the old runner didn't drop the package of a finished move"
+            );
+        }
+    }
+
+    /// Close the old session, then finish. Until it is closed the inbox hold
+    /// stays, as it does for the release of a copied chat's source.
+    pub(super) async fn leave(&self, row: &HarnessSwitch) -> Result<(), CoreStoreError> {
+        let call = SwitchCall::Leave;
+        let request = self.move_call(call);
+        let mut left = reply::<bool>(row, call)? == Some(true);
+        if !left {
+            self.release_package(row).await;
+        }
+        let mut backoff = Backoff::default();
+        loop {
+            if left {
+                if self
+                    .store()
+                    .finish_runner_head_switch(self.id, self.now())?
+                {
+                    return Ok(());
+                }
+            } else {
+                match self
+                    .post_rpc(call, self.source_runner(row).leave(&row.source, &request))
+                    .await?
+                {
+                    Owner::Answer(Answer::Accepted(())) => {
+                        self.save(call, &true)?;
+                        left = true;
+                        continue;
+                    }
+                    Owner::Answer(Answer::Refused(refusal)) => {
+                        self.record_retry_refusal(row, call, &refusal)?;
+                    }
+                    Owner::Retry => {}
+                    Owner::Stop => return Ok(()),
+                }
+            }
+            if !self.post_pause(backoff.next()).await? {
+                return Ok(());
+            }
+        }
+    }
+
+    pub(super) async fn abort_sealed(&self, row: &HarnessSwitch) -> Result<(), CoreStoreError> {
+        // A lost reply can hide an applied call. Repeat each one until it is
+        // answered, so that nothing is undone before it was done.
+        if unsettled(row, SwitchCall::Freeze) {
+            let limit = reply(row, SwitchCall::InputLimit)?
+                .ok_or_else(|| inconsistent("input limit of the freeze"))?;
+            let request = self.freeze_request_with(row, limit);
+            if !self
+                .settle(
+                    SwitchCall::Freeze,
+                    || self.source_runner(row).freeze_sealed(&row.source, &request),
+                    |answer| self.record_freeze(&answer),
+                )
+                .await?
+            {
+                return Ok(());
+            }
+        }
+        if unsettled(row, SwitchCall::Export) {
+            let request = self.export_request(row)?;
+            let call = SwitchCall::Export;
+            if !self
+                .settle(
+                    call,
+                    || self.source_runner(row).export_sealed(&row.source, &request),
+                    |package| self.save(call, &package),
+                )
+                .await?
+            {
+                return Ok(());
+            }
+        }
+        if unsettled(row, SwitchCall::Import) {
+            let request = self.import_request(row)?;
+            let call = SwitchCall::Import;
+            if !self
+                .settle(
+                    call,
+                    || self.destination_runner(row).import_sealed(&request),
+                    |import| self.save(call, &import),
+                )
+                .await?
+            {
+                return Ok(());
+            }
+        }
+
+        let Some(row) = &self.row()? else {
+            return Ok(());
+        };
+        let app = progress(row);
+        if app.attempted_calls.contains(&SwitchCall::Import)
+            && !app.call_replies.contains_key(&SwitchCall::AbortDestination)
+        {
+            // A refused import staged nothing. The abort is then a no-op.
+            let call = SwitchCall::AbortDestination;
+            let request = self.move_call(call);
+            if !self
+                .undo(row, call, &destination_chat(row)?, &request)
+                .await?
+            {
+                return Ok(());
+            }
+        }
+        // While the last answer was "still sealing" the chat was never frozen,
+        // so there is nothing to thaw.
+        if app.attempted_calls.contains(&SwitchCall::Freeze)
+            && app.call_replies.get(&SwitchCall::Freeze) != Some(&json!(FreezeReceipt::Sealing))
+            && reply::<bool>(row, SwitchCall::AbortSource)? != Some(true)
+        {
+            let call = SwitchCall::AbortSource;
+            let request = self.move_call(call);
+            if !self
+                .undo(row, call, &Chat::from(&row.source), &request)
+                .await?
+            {
+                return Ok(());
+            }
+        }
+        if self.active(Path::Abort)? {
+            self.store().abort_runner_head_switch(self.id, self.now())?;
+        }
+        Ok(())
+    }
+
+    async fn undo(
+        &self,
+        row: &HarnessSwitch,
+        call: SwitchCall,
+        chat: &Chat,
+        request: &SealedMoveCall,
+    ) -> Result<bool, CoreStoreError> {
+        self.confirm(row, call, || async {
+            Ok(
+                match self
+                    .shared
+                    .sealed_runner(&chat.runner)
+                    .abort_sealed(chat, request)
+                    .await?
+                {
+                    Answer::Accepted(()) => Answer::Accepted(true),
+                    Answer::Refused(refusal) => Answer::Refused(refusal),
+                },
+            )
+        })
+        .await
+    }
+
+    /// Repeat a forward call during cleanup until it is answered. A refusal
+    /// settles it too: a refused call changed nothing.
+    async fn settle<T, F: Future<Output = CallResult<Answer<T, Refused>>>>(
+        &self,
+        call: SwitchCall,
+        mut request: impl FnMut() -> F,
+        save: impl Fn(T) -> Result<(), CoreStoreError>,
+    ) -> Result<bool, CoreStoreError> {
+        let mut backoff = Backoff::default();
+        while self.prepare(Path::Abort, call)? {
+            let result = self.await_rpc(request()).await;
+            match self.owner_answer(Path::Abort, call, result)? {
+                Owner::Answer(Answer::Accepted(answer)) => {
+                    save(answer)?;
+                    return self.active(Path::Abort);
+                }
+                Owner::Answer(Answer::Refused(_)) => {
+                    self.save(call, &false)?;
+                    return self.active(Path::Abort);
+                }
+                Owner::Retry => {}
+                Owner::Stop => break,
+            }
+            if !self.pause(Path::Abort, backoff.next()).await? {
+                break;
+            }
+        }
+        Ok(false)
+    }
+
+    pub(super) fn sealed_move_request(row: &HarnessSwitch) -> Result<MoveRequest, CoreStoreError> {
+        Ok(MoveRequest {
+            switch_id: row.id.clone(),
+            source: Chat::from(&row.source),
+            destination: destination_chat(row)?,
+            list: MoveListRef {
+                served_by: ListOwner::Destination,
+                list: sealed_import(row)?.list,
+            },
+        })
+    }
+}

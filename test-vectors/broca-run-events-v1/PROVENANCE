@@ -1,0 +1,25 @@
+The bus_event.*.json files are byte-for-byte copies of Broca's run lifecycle
+event goldens.
+
+Producer: CortexKit/broca 0.3.230 (v0.3.228-4-gc4232cca), commit
+c4232cca2bd49d00de081490bbcc64346c72e1ac ("project durable run events and
+retain claim-check bodies"); checkout HEAD when copied was
+8d290b4d38b07e2b3623bd46102160da810f57ee, with these files unchanged since
+c4232cca.
+Source: crates/broca-wire/tests/golden/bus_event.{started,paused,
+ended.completed,ended.interrupted,steer_consumed,progress}.json and
+bus_event.get.reply.json
+Encoder: crates/broca-protocol/src/run_events.rs (RunEvent::jcs)
+Publisher: crates/broca-store/src/bus_events.rs
+
+Each body is the RFC 8785 (JCS) encoding of one run event. Broca never puts a
+body on the bus: a message carries the subject
+ck.{acct}.event.broca.run.{started,paused,ended,steer_consumed,progress}.v1,
+the message id sha256(JCS([epoch, run_id, seq, subject, observation])) where
+observation is at_ms for run.progress and null otherwise, the digest SHA-256 of
+the body, and the headers kind, run_id, session_ref, epoch and seq. A body is
+fetched with run.event.get {event_key}; bus_event.get.reply.json is that reply.
+
+SHA256SUMS pins the producer bytes. Core's tests check those digests, then
+derive each event's bus headers and message id from the golden body the way
+Broca's publisher does and pass them through core's run event consumer.

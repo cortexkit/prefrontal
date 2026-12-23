@@ -1,0 +1,6 @@
+{
+  "arguments": {
+    "request_id": "sample-repeat"
+  },
+  "name": "tool.stop_session"
+}

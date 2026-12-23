@@ -1,0 +1,9 @@
+{
+  "delivery": "queue",
+  "model": {
+    "model": "fake",
+    "provider": "fake"
+  },
+  "prompt": "Synthetic head inbox message B",
+  "send_id": "inbox-send_sample_b"
+}

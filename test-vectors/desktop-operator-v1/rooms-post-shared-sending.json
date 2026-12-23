@@ -1,0 +1,24 @@
+{
+  "frame": "response",
+  "reply": {
+    "result": {
+      "eventId": "ev:17:rm_shared_release:32:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:1:l:1:2",
+      "roomId": "rm_shared_release",
+      "state": "sending"
+    }
+  },
+  "request": {
+    "method": "rooms.post",
+    "params": {
+      "roomId": "rm_shared_release",
+      "sendId": "desk-offline",
+      "text": "From desktop while offline"
+    }
+  },
+  "route": {
+    "harness": "ck-desktop",
+    "principal": "direct",
+    "scope": null,
+    "session": "ckdesk-install"
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "reply": {
+    "eventId": "ev:19:<shared-room-id>:32:0123456789abcdef0123456789abcdef:1:l:2:17",
+    "roomId": "<shared-room-id>",
+    "state": "committed"
+  },
+  "request": {
+    "method": "rooms.leave",
+    "params": {
+      "roomId": "<shared-room-id>",
+      "sendId": "committed-leave"
+    }
+  }
+}

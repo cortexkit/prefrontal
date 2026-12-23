@@ -1,0 +1,10 @@
+{
+  "error": {
+    "code": "unsupported",
+    "message": "the source chat cannot be imported",
+    "detail": {
+      "code": "unproven_version",
+      "entry": null
+    }
+  }
+}

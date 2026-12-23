@@ -1,0 +1,60 @@
+{
+  "args": {
+    "verb": "show",
+    "lane": "terminal_settled"
+  },
+  "reply": {
+    "state": {
+      "roomId": "rm_board_ses_corpus",
+      "sessionId": "ses_corpus",
+      "vocabulary": "board-wire-v1",
+      "servedSeq": 17,
+      "lanes": [
+        "asks",
+        "status",
+        "artifacts",
+        "work"
+      ],
+      "laneBlocks": [
+        {
+          "kind": "lane",
+          "lane": {
+            "id": "ln_terminal_settled",
+            "title": "terminal_settled",
+            "status": "Shipping the module renderer.",
+            "updated_at_ms": 4102444500000,
+            "items": [
+              {
+                "id": "it_terminal_settled",
+                "text": "terminal_settled wait",
+                "state": "blocked",
+                "wait": {
+                  "on": "agt_waiter",
+                  "display_name": "Nora",
+                  "since_ms": 4102444200000,
+                  "ref": "work:wi_1",
+                  "ref_state": "terminal",
+                  "ref_terminal_at_ms": 4102444440000
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "blocks": [],
+      "health": {
+        "kind": "health",
+        "props": {
+          "rung2Counters": {
+            "turnFinalQuestionsWithoutAsk": 0
+          },
+          "rung3Counters": {
+            "nudges": 0,
+            "staleChipShown": false
+          }
+        }
+      }
+    }
+  },
+  "now_ms": 4102444800000
+}

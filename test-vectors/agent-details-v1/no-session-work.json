@@ -1,0 +1,87 @@
+{
+  "reply": {
+    "result": {
+      "activeCounts": {
+        "mason": 1
+      },
+      "closedAsks": [
+        {
+          "answer": "Secret",
+          "askId": "ask_foreign",
+          "closedAtMs": 900,
+          "outcome": "answered",
+          "question": "Which design?"
+        }
+      ],
+      "paused": [],
+      "pausedCounts": {},
+      "project": {
+        "id": "agent_bbbbbbbb"
+      },
+      "reports": [],
+      "running": [
+        {
+          "executions": [
+            {
+              "harness": "opencode",
+              "rawSession": "session-bg_foreign",
+              "runIds": [],
+              "runner": "opencode",
+              "session": "session-bg_foreign"
+            }
+          ],
+          "id": "wi_bg_foreign",
+          "kind": "mason",
+          "model": "fixture/worker",
+          "pausedTotalMs": 0,
+          "prompt": "bg_foreign",
+          "startedAtMs": 400,
+          "status": "running",
+          "title": "bg_foreign"
+        }
+      ],
+      "runningCounts": {
+        "mason": 1
+      },
+      "statusHistory": [],
+      "timeline": {
+        "events": []
+      },
+      "work": [
+        {
+          "executions": [
+            {
+              "harness": "opencode",
+              "rawSession": "session-bg_foreign",
+              "runIds": [],
+              "runner": "opencode",
+              "session": "session-bg_foreign"
+            }
+          ],
+          "id": "wi_bg_foreign",
+          "kind": "mason",
+          "model": "fixture/worker",
+          "pausedTotalMs": 0,
+          "prompt": "bg_foreign",
+          "startedAtMs": 400,
+          "status": "running",
+          "title": "bg_foreign"
+        }
+      ],
+      "workCounts": {
+        "mason": 1
+      }
+    }
+  },
+  "request": {
+    "method": "agent.details",
+    "params": {
+      "agentId": "agent_bbbbbbbb",
+      "limit": 1
+    }
+  },
+  "route": {
+    "harness": "fed-phone:details",
+    "principal": "reserved:callosum"
+  }
+}

@@ -1,0 +1,211 @@
+{
+  "app_too_large": {
+    "error": {
+      "code": "too_large",
+      "detail": {
+        "field": "text",
+        "limit": 8192
+      },
+      "message": "text is 8193 bytes; the limit is 8192 bytes. Nothing was saved."
+    },
+    "request": {
+      "method": "review.respond",
+      "params": {
+        "note": "n1",
+        "review": "<review-1>",
+        "sendId": "send-big",
+        "text": "<8193 bytes>"
+      }
+    }
+  },
+  "diff_range_unknown": {
+    "arguments": {
+      "action": "request",
+      "subject": {
+        "base": "no-such-ref",
+        "files": [],
+        "head": "HEAD",
+        "kind": "diff"
+      },
+      "text": "Check"
+    },
+    "error": {
+      "code": "diff_range_unknown",
+      "detail": null,
+      "message": "no-such-ref..HEAD isn't a commit range in this repository, so no review was filed."
+    },
+    "tool": "review"
+  },
+  "file_unreadable": {
+    "arguments": {
+      "action": "request",
+      "subject": {
+        "kind": "file",
+        "path": "<project-root>/missing.md"
+      },
+      "text": "Check"
+    },
+    "error": {
+      "code": "file_unreadable",
+      "detail": null,
+      "message": "<project-root>/missing.md can't be read, so no review was filed."
+    },
+    "tool": "review"
+  },
+  "invalid_default": {
+    "arguments": {
+      "action": "request",
+      "default_decision": "Maybe",
+      "options": [
+        "Yes",
+        "No"
+      ],
+      "subject": {
+        "kind": "file",
+        "path": "<project-root>/design.md"
+      },
+      "text": "Check"
+    },
+    "error": {
+      "code": "invalid_default",
+      "detail": null,
+      "message": "default_decision must be one of options. Nothing was filed."
+    },
+    "tool": "review"
+  },
+  "invalid_state": {
+    "arguments": {
+      "action": "reply",
+      "note": "n1",
+      "review": "<review-1>",
+      "state": "closed"
+    },
+    "error": {
+      "code": "invalid_state",
+      "detail": null,
+      "message": "state must be done, wont_fix or open. Nothing was saved."
+    },
+    "tool": "review"
+  },
+  "invalid_subject": {
+    "arguments": {
+      "action": "request",
+      "subject": {
+        "kind": "file",
+        "path": "plan.md"
+      },
+      "text": "Check"
+    },
+    "error": {
+      "code": "invalid_subject",
+      "detail": null,
+      "message": "subject must be {\"kind\": \"file\", \"path\"} or {\"kind\": \"diff\", \"base\", \"head\", \"files\"}, with absolute paths. Nothing was filed."
+    },
+    "tool": "review"
+  },
+  "not_party": {
+    "arguments": {
+      "action": "read",
+      "review": "<review-1>"
+    },
+    "caller": "another head",
+    "outcome": {
+      "error": {
+        "code": "not_party",
+        "detail": null,
+        "message": "You aren't part of review <review-1>, so nothing was read or changed."
+      }
+    },
+    "tool": "review"
+  },
+  "note_not_found": {
+    "arguments": {
+      "action": "reply",
+      "note": "n99",
+      "review": "<review-1>",
+      "text": "?"
+    },
+    "error": {
+      "code": "note_not_found",
+      "detail": null,
+      "message": "Review <review-1> has no note n99."
+    },
+    "tool": "review"
+  },
+  "operator_route_required": {
+    "outcome": {
+      "error": {
+        "code": "operator_route_required",
+        "message": "review.get is served only to the user's own devices"
+      }
+    },
+    "request": {
+      "method": "review.get",
+      "params": {
+        "review": "<review-1>"
+      }
+    },
+    "route": "a head's own route"
+  },
+  "reason_required": {
+    "arguments": {
+      "action": "reply",
+      "note": "n1",
+      "review": "<review-1>",
+      "state": "wont_fix"
+    },
+    "error": {
+      "code": "reason_required",
+      "detail": null,
+      "message": "A wont_fix mark needs a reason: say why this note won't be fixed. Nothing was saved."
+    },
+    "tool": "review"
+  },
+  "review_not_found": {
+    "arguments": {
+      "action": "read",
+      "review": "rv_none"
+    },
+    "error": {
+      "code": "review_not_found",
+      "detail": null,
+      "message": "No review rv_none exists."
+    },
+    "tool": "review"
+  },
+  "send_id_conflict": {
+    "error": {
+      "code": "send_id_conflict",
+      "detail": {
+        "operation": "review.set_state"
+      },
+      "message": "This sendId was already used for a different review.set_state request. Nothing was saved."
+    },
+    "request": {
+      "method": "review.respond",
+      "params": {
+        "note": "n1",
+        "review": "<review-1>",
+        "sendId": "send-state-1",
+        "text": "Different text."
+      }
+    }
+  },
+  "too_large": {
+    "arguments": {
+      "action": "reply",
+      "note": "n1",
+      "review": "<review-1>",
+      "text": "<8193 bytes>"
+    },
+    "error": {
+      "code": "too_large",
+      "detail": {
+        "field": "text",
+        "limit": 8192
+      },
+      "message": "text is 8193 bytes; the limit is 8192 bytes. Nothing was saved."
+    },
+    "tool": "review"
+  }
+}

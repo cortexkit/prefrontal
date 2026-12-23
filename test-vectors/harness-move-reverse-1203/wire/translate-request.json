@@ -1,0 +1,12 @@
+{
+  "method": "harness_move.translate",
+  "params": {
+    "model": {
+      "model": "probe",
+      "provider": "probe"
+    },
+    "session_ref": "3aa609f3ac1432148c52a5c695c991b4",
+    "through_mid": "msg_standin_0001",
+    "to": "opencode2"
+  }
+}

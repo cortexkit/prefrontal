@@ -1,0 +1,8 @@
+# Working files that git ignores. A backup tool that reads this file may include them.
+.cortexkit/internal-docs/
+.cortexkit/scripts/
+.cortexkit/prefrontal/plans/
+.cortexkit/prefrontal/prompts/
+.cortexkit/prefrontal/drafts/
+.cortexkit/prefrontal/specimens/
+.cortexkit/prefrontal/audit/

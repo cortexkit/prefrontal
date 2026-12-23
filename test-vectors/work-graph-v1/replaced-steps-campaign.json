@@ -1,0 +1,140 @@
+{
+  "reply": {
+    "result": {
+      "id": "ct_wg_replaced_steps",
+      "kind": "campaign",
+      "nodes": [
+        {
+          "detail": "retried: the runner restarted and cut the run",
+          "endedAtMs": 1800000080190,
+          "id": "attempt:ct_wg_replaced_steps:gather:-1::1:0",
+          "kind": "gather",
+          "label": "Gather",
+          "model": "openai/gpt-6-astra",
+          "parents": [],
+          "replaced": {
+            "code": "cancel_grace_interrupted_run_superseded"
+          },
+          "session": null,
+          "startedAtMs": 1800000080105,
+          "state": "failed"
+        },
+        {
+          "detail": "retried: the run ended without an answer",
+          "endedAtMs": 1800000080390,
+          "id": "attempt:ct_wg_replaced_steps:gather:-1::1:1",
+          "kind": "gather",
+          "label": "Gather · attempt 2",
+          "model": "openai/gpt-6-astra",
+          "parents": [],
+          "replaced": {
+            "code": "cancel_grace_terminal_without_result_superseded"
+          },
+          "session": null,
+          "startedAtMs": 1800000080305,
+          "state": "failed"
+        },
+        {
+          "detail": "retried: the runner lost the run",
+          "endedAtMs": 1800000080590,
+          "id": "attempt:ct_wg_replaced_steps:gather:-1::1:2",
+          "kind": "gather",
+          "label": "Gather · attempt 3",
+          "model": "openai/gpt-6-astra",
+          "parents": [],
+          "replaced": {
+            "code": "cancel_grace_missing_run_superseded"
+          },
+          "session": null,
+          "startedAtMs": 1800000080505,
+          "state": "failed"
+        },
+        {
+          "detail": "retried: the run didn't stop when it was cancelled",
+          "endedAtMs": 1800000080790,
+          "id": "attempt:ct_wg_replaced_steps:gather:-1::1:3",
+          "kind": "gather",
+          "label": "Gather · attempt 4",
+          "model": "openai/gpt-6-astra",
+          "parents": [],
+          "replaced": {
+            "code": "cancel_grace_active_run_superseded"
+          },
+          "session": null,
+          "startedAtMs": 1800000080705,
+          "state": "failed"
+        },
+        {
+          "detail": "retried: the runner couldn't report on the run",
+          "endedAtMs": 1800000080990,
+          "id": "attempt:ct_wg_replaced_steps:gather:-1::1:4",
+          "kind": "gather",
+          "label": "Gather · attempt 5",
+          "model": "openai/gpt-6-astra",
+          "parents": [],
+          "replaced": {
+            "code": "cancel_grace_unqueryable_run_superseded"
+          },
+          "session": null,
+          "startedAtMs": 1800000080905,
+          "state": "failed"
+        },
+        {
+          "detail": "retried: stopped at its deadline while still writing",
+          "endedAtMs": 1800000081190,
+          "id": "attempt:ct_wg_replaced_steps:gather:-1::1:5",
+          "kind": "gather",
+          "label": "Gather · attempt 6",
+          "model": "openai/gpt-6-astra",
+          "parents": [],
+          "replaced": {
+            "cause": "cancelled_at_deadline_while_generating",
+            "code": "cancel_grace_active_run_superseded"
+          },
+          "session": null,
+          "startedAtMs": 1800000081105,
+          "state": "failed"
+        },
+        {
+          "detail": "retried: cancel grace future reason superseded",
+          "endedAtMs": 1800000081390,
+          "id": "attempt:ct_wg_replaced_steps:gather:-1::1:6",
+          "kind": "gather",
+          "label": "Gather · attempt 7",
+          "model": "openai/gpt-6-astra",
+          "parents": [],
+          "replaced": {
+            "code": "cancel_grace_future_reason_superseded"
+          },
+          "session": null,
+          "startedAtMs": 1800000081305,
+          "state": "failed"
+        },
+        {
+          "endedAtMs": 1800000081590,
+          "id": "attempt:ct_wg_replaced_steps:gather:-1::1:7",
+          "kind": "gather",
+          "label": "Gather · attempt 8",
+          "model": "openai/gpt-6-astra",
+          "parents": [],
+          "session": null,
+          "startedAtMs": 1800000081505,
+          "state": "done"
+        }
+      ],
+      "state": "done",
+      "title": "Recover replaced campaign steps",
+      "version": "8fb5592ab487b490e69779f0"
+    }
+  },
+  "request": {
+    "method": "work.graph",
+    "params": {
+      "id": "ct_wg_replaced_steps"
+    }
+  },
+  "route": {
+    "harness": "fed-phone:graph",
+    "principal": "reserved:callosum"
+  }
+}

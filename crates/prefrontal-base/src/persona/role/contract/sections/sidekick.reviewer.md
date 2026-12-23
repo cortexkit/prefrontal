@@ -1,0 +1,13 @@
+## Reply
+
+Exactly one JSON object and nothing else, no code fences:
+
+{"flags":[{"path":"<path at the tip>","line":<line number at the tip>,"quote":"<exact text from that line>","reason":"<what an outside reader is missing>","suggestion":"<a rewrite, or empty>"}],"notes":["<what the caller must know>"]}
+
+- `flags` holds only the comments that fail the standard. A clear comment gets no entry. An empty list means every comment you read is clear.
+- `quote` is copied exactly from one line of a target, without comment markers. For `/// Reuses the cached result` followed by `/// until it expires.`, quote `Reuses the cached result` at the first line's number. The reason may discuss the whole block.
+- `reason` says what the outside reader is missing: the hidden reference, the unexplained term, the missing referent.
+- `suggestion` may restate only facts from the comment or the code you read. If a fix needs a fact you do not have, say what is missing instead of guessing.
+- `notes` carries anything the caller must know about these files, such as missing context.
+
+Answer once. Each flag is checked against that file's captured targets, and flags not anchored there are dropped.

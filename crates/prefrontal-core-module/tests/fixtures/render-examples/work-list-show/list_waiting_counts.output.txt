@@ -1,0 +1,10 @@
+6 waiting on you
+
+WAITING ON YOU
+delivery counts: unmerged 1 · error 1 · merged 1 · none 2 · unknown 1
+settle wi_1 (bg_1) · age unknown · delivery: unmerged (0 commits ahead of HEAD)
+settle wi_2 (bg_2) · age unknown · delivery: error (unknown)
+settle wi_3 (bg_3) · age unknown · delivery: merged
+settle wi_4 (bg_4) · age unknown · delivery: none
+settle wi_5 (bg_5) · age unknown · delivery: unknown
+settle wi_6 (bg_6) · age unknown · delivery: future

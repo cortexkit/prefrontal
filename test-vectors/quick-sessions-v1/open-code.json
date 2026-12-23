@@ -1,0 +1,53 @@
+{
+  "frame": "response",
+  "reply": {
+    "result": {
+      "session": {
+        "computer": {
+          "id": "example-computer",
+          "name": "Example Computer"
+        },
+        "created_at_ms": 1800000000000,
+        "folder": "/Projects/Example",
+        "harness": "broca",
+        "id": "qs_code",
+        "model": {
+          "model": "example-model",
+          "provider": "example"
+        },
+        "open_request_key": "open-code",
+        "persona": "@cortexkit/persona-session-code",
+        "persona_incarnation": "41414141414141414141414141414141",
+        "persona_version": "1.0.0",
+        "project_id": "proj_example",
+        "runner": "broca",
+        "session": "quick-session-code"
+      }
+    }
+  },
+  "request": {
+    "method": "session.open",
+    "params": {
+      "host": {
+        "harness": "broca",
+        "runner": "broca"
+      },
+      "message": {
+        "client_message_id": "message-example",
+        "text": "Hello"
+      },
+      "model": {
+        "model": "example-model",
+        "provider": "example"
+      },
+      "persona": "@cortexkit/persona-session-code",
+      "project_id": "proj_example",
+      "request_key": "open-code"
+    }
+  },
+  "route": {
+    "harness": "fed-app:example",
+    "principal": "reserved:callosum",
+    "surface": "management"
+  }
+}

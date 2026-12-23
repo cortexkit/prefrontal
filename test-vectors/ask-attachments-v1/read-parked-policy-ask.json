@@ -1,0 +1,43 @@
+{
+  "reply": {
+    "result": {
+      "answerKind": "single",
+      "answerPhotos": false,
+      "askedAt": 1000,
+      "askerAgentID": "<asking-agent>",
+      "askerSessionID": "<asking-session>",
+      "blocking": false,
+      "context": "An attended action in policy domain 'approval' is waiting at gate 'photo-vector' for subject agent '<asking-agent>'. Reply with allow or deny. Your answer will become the agent-scoped policy decision for this gate.",
+      "deliver": "phone",
+      "materialDamage": false,
+      "options": [
+        {
+          "description": "Allow this action at the policy gate.",
+          "label": "allow"
+        },
+        {
+          "description": "Deny this action at the policy gate.",
+          "label": "deny"
+        }
+      ],
+      "purpose": "general",
+      "question": "Allow the policy action?",
+      "recipientKind": "user",
+      "renudgeAttempts": 0,
+      "requestID": "<policy-ask>",
+      "scope": "policy gate photo-vector",
+      "silencePolicy": {
+        "effectiveAutonomy": 0.0,
+        "mode": "block"
+      },
+      "urgency": "normal",
+      "whyItMatters": "This answer controls the parked action. It remains open until an unambiguous decision is supplied."
+    }
+  },
+  "request": {
+    "method": "ask.get",
+    "params": {
+      "requestID": "<policy-ask>"
+    }
+  }
+}

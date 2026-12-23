@@ -1,0 +1,31 @@
+{
+  "error": {
+    "code": "param_missing",
+    "detail": {
+      "bound": {
+        "max_bytes": 200,
+        "type": "string"
+      },
+      "param": "project_id",
+      "params": [
+        {
+          "max_bytes": 200,
+          "name": "project_id",
+          "type": "string"
+        }
+      ]
+    },
+    "message": "required parameter `project_id` is missing for docs-proposals. docs-proposals takes: project_id (text, up to 200 bytes). All parameters are required."
+  },
+  "name": "param_missing",
+  "request": {
+    "method": "flow.instantiate",
+    "params": {
+      "agent_id": "agent_0000000000000001",
+      "expires_in": "30d",
+      "params": {},
+      "template": "docs-proposals",
+      "version": 1
+    }
+  }
+}

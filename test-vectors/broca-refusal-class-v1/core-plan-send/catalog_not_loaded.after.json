@@ -1,0 +1,1 @@
+{"code":"transient","message":"transient admission failure: model catalog unavailable: no in-memory fusiform catalog and no last-known-good catalog is configured","detail":{"class":"transient"}}

@@ -1,0 +1,44 @@
+{
+  "consumers": [
+    "desktop"
+  ],
+  "replies": [
+    {
+      "code": "import_in_progress",
+      "detail": {
+        "importId": "import-04040404040404040404040404040404"
+      },
+      "message": "An import is already running. Wait for it to finish, then try again."
+    }
+  ],
+  "request": {
+    "method": "import.start",
+    "params": {
+      "projects": [
+        {
+          "head": {
+            "avatar": {
+              "type": "creature.classic",
+              "version": 2
+            },
+            "chat": {
+              "harness": "pi",
+              "session": "chat-049"
+            },
+            "folder": "/import-sample/nested",
+            "model": {
+              "model": "claude",
+              "provider": "anthropic",
+              "variant": "fast"
+            },
+            "name": "Ada",
+            "tag": "ADA"
+          },
+          "hires": [],
+          "projectId": "pj-other"
+        }
+      ],
+      "requestKey": "another-start"
+    }
+  }
+}

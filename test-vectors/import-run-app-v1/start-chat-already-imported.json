@@ -1,0 +1,50 @@
+{
+  "consumers": [
+    "desktop"
+  ],
+  "replies": [
+    {
+      "code": "chat_already_imported",
+      "detail": {
+        "agentId": "agent_imported",
+        "chat": {
+          "harness": "pi",
+          "session": "chat-049"
+        },
+        "importId": "import-04040404040404040404040404040404",
+        "rowId": "row-02020202020202020202020202020202"
+      },
+      "message": "One of the chosen chats was already imported."
+    }
+  ],
+  "request": {
+    "method": "import.start",
+    "params": {
+      "projects": [
+        {
+          "head": {
+            "avatar": {
+              "type": "creature.classic",
+              "version": 2
+            },
+            "chat": {
+              "harness": "pi",
+              "session": "chat-049"
+            },
+            "folder": "/import-sample/nested",
+            "model": {
+              "model": "claude",
+              "provider": "anthropic",
+              "variant": "fast"
+            },
+            "name": "Ada",
+            "tag": "ADA"
+          },
+          "hires": [],
+          "projectId": "pj-other"
+        }
+      ],
+      "requestKey": "another-start"
+    }
+  }
+}

@@ -1,0 +1,62 @@
+# Quick sessions, v1
+
+These samples cover the owning computer's quick-session operations, the
+agentless daemon scope, and the attribution fact the Spending Tracker reads.
+The recorder uses the serving handlers with fixture providers in place of the
+daemon and runners; it does not open a chat or change a live store.
+
+- `open-chat.json`, `open-code.json`, and `open-code-web.json` open the three
+  starter catalog personas. Any installed, supported session persona may be
+  opened, not just the choices returned by `session.personas`.
+- `open-folder.json` opens the code persona in a project with two approved
+  roots, naming the second root explicitly in `folder`.
+- `open-private.json` opens a private persona using its exact
+  `local:persona-<slug>@<digest>` selector.
+- `refusals.json` shows the named open refusals.
+- `list.json` shows a snapshot of the computer's sessions, including the row
+  from `open-code.json` for a catalog-persona example.
+- `list-final-page.json` shows the final page of the same list, which carries
+  no `next_cursor` key.
+- `list-private.json` shows the same private session row returned by
+  `open-private.json`.
+- `watch.json` shows a change, a reconnect, and a deletion.
+- `delete.json` shows the deletion reply.
+- `attribution.json` shows the spending attribution read.
+- `scope-stamp.json` shows the head scope without an agent.
+
+Every watch starts with `{version, changed: []}`. Subscribe first, then list
+the owning computer's sessions. If a previously known row is missing from that
+successful list, it was deleted; its id cannot be used again. An unreachable
+computer or a failed list says nothing about deletions. The watch takes no
+cursor and does not replay deletion notifications.
+
+`session.list` orders by creation time, newest first. Prefrontal does not count
+later sends; the apps use activity read from Chat Views to sort their display.
+
+Open requires a host, a model and a text first message. The model is the
+hire wire form `{provider, model, variant?, service_tier?}`, validated
+against `route.head_choices` the way `agent.hire` checks it; a model id may
+contain slashes. The first send to the chosen runner includes the message and
+the session plan. The apps send later messages directly through Chat Views,
+the chat carrier. The reply and list return the same
+model object and both include the original `open_request_key`, requested persona
+selector (`persona`), `persona_version`, and `persona_incarnation`. Each session
+keeps its persona's prompt and capability chain from open even after the
+package changes or is removed. If frozen material is missing when Prefrontal
+serves the prompt, it refuses with `session_persona_archive_missing`.
+
+Once the runner confirms release, the delete reply succeeds and the row drops
+from lists and is announced on watches. Saved context may still be erased in
+the background, including after a restart. Prefrontal calls the provider that
+was selected when the chat opened, even if its replacement is available.
+
+Verify or, with the environment variable set, record the samples again:
+
+```sh
+cargo nextest run --locked -p prefrontal-core-module --bin ck-prefrontal -E 'test(/quick_sessions/)'
+UPDATE_QUICK_SESSION_VECTORS=1 cargo nextest run --locked -p prefrontal-core-module --bin ck-prefrontal -E 'test(=app_operation::quick_sessions::tests::quick_sessions_vectors_match_serving_handlers)'
+```
+
+When recording against a read-only checkout, set `QUICK_SESSION_VECTOR_OUT`
+to an absolute writable output directory. The recorder writes into its
+`quick-sessions-v1` subfolder.

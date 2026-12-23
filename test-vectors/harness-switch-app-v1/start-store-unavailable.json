@@ -1,0 +1,26 @@
+{
+  "consumers": [
+    "desktop",
+    "phone"
+  ],
+  "replies": [
+    {
+      "code": "store_unavailable",
+      "detail": {
+        "retryable": true
+      },
+      "message": "Prefrontal couldn't read its records just now. Try again in a moment."
+    }
+  ],
+  "request": {
+    "method": "agent.switch_harness",
+    "params": {
+      "agentId": "switch-app-head",
+      "harness": "claude-code",
+      "model": {
+        "model": "claude",
+        "provider": "anthropic"
+      }
+    }
+  }
+}

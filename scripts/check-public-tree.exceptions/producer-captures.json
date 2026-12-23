@@ -1,0 +1,752 @@
+[
+  {
+    "path": "test-vectors/ck-catalog-v1/app-commands-v2/README.md",
+    "category": "host",
+    "sha256": "31c375167d770a302e085f890ef807d6e3015ea5af27e732518de6460b78426f",
+    "reason": "Cerebellum's pinned README wraps the prose 'host effect class' at the start of a line; it is not an SSH Host directive or a hostname."
+  },
+  {
+    "path": "test-vectors/ck-catalog-v1/defaults/defaults-v2.json",
+    "category": "host",
+    "sha256": "74706c6d5310150132c033d01b580dcf23e332930dc65983b62a277ce4c0f5a7",
+    "reason": "Registry root-set vectors: the registry origin is part of the signed synthetic v2 defaults statements."
+  },
+  {
+    "path": "test-vectors/ck-catalog-v1/defaults/display-text.json",
+    "category": "host",
+    "sha256": "1a76b792ca4bf921262b0cf3707e0dc4d06a13258eed16495d3f93827e013352",
+    "reason": "Registry root-set vectors: the registry origin is part of the signed synthetic v2 display-text statements."
+  },
+  {
+    "path": "test-vectors/ck-catalog-v1/defaults/reference.test.ts",
+    "category": "host",
+    "sha256": "1e770337091b457b578feaa9583982ac501040cafedc98ef92553dbaef594a87",
+    "reason": "Registry root-set vectors: the defaults test pins the registry origin and public test root independently of the response."
+  },
+  {
+    "path": "test-vectors/ck-catalog-v1/generate.test.ts",
+    "category": "host",
+    "sha256": "23a0b0dc87778d7592a73de0881e869d76df252b28f06ef09bc5b06c1d96add9",
+    "reason": "Registry root-set vectors: the genesis test checks the registry origin bound into the signed synthetic statement."
+  },
+  {
+    "path": "test-vectors/ck-catalog-v1/generate.ts",
+    "category": "host",
+    "sha256": "0854e77f94bba4d7e6ed8430924df7d47e873534421775e8d2c5164356e4f083",
+    "reason": "Registry root-set vectors: the generator binds the registry origin into statements signed only with throwaway test keys."
+  },
+  {
+    "path": "test-vectors/ck-catalog-v1/statements.json",
+    "category": "host",
+    "sha256": "4a891bf81ae3ff968439a335779fef5cc07ece5ebaa39cf4bc95b390cbdb4748",
+    "reason": "Registry root-set vectors: the registry origin is part of the signed synthetic online key statements."
+  },
+  {
+    "path": "test-vectors/ck-catalog-v1/status.json",
+    "category": "host",
+    "sha256": "8de064d7d6fd5e43bfe9f89b1fc3c149bf457aa857036b914679f0fbf0437d37",
+    "reason": "Registry root-set vectors: status verification cases include synthetic online key statements bound to the registry origin."
+  },
+  {
+    "path": "test-vectors/cerebellum-tool-catalog-v1/browser-and-computer-direct.json",
+    "category": "host",
+    "sha256": "00a2e3ef85aa67d43d2175b4baf3c8c4fefa1d7f8e64ae8e60dda037c6a5a518",
+    "reason": "Cerebellum tag tool-catalog-vectors-2 records exact catalog wire bytes, including IANA example hosts in the browser tool guide."
+  },
+  {
+    "path": "test-vectors/cerebellum-tool-catalog-v1/browser-direct.json",
+    "category": "host",
+    "sha256": "72056bdc03c3a3b85e0cafc98505972cdbd7bccfaa2145621b849988fac7899b",
+    "reason": "Cerebellum tag tool-catalog-vectors-2 records exact catalog wire bytes, including IANA example hosts in the browser tool guide."
+  },
+  {
+    "path": "crates/prefrontal-core-module/tests/fixtures/render-examples/peer/send_id_after_minute_boundary.input.json",
+    "category": "execution-id",
+    "sha256": "4168149fa38d54d1c774250f4fdd5acc325854849d16c26d5a1e30ca89fa89f0",
+    "reason": "Peer send ID is SHA-256 over the synthetic ses_main sender, RIDGE target, land once text, medium urgency, and fixed minute bucket 2 or 3; the exact fixture pins that derivation."
+  },
+  {
+    "path": "crates/prefrontal-core-module/tests/fixtures/render-examples/peer/send_id_after_minute_boundary.output.txt",
+    "category": "execution-id",
+    "sha256": "e78376766cf7eb6f48583cb683fc64a1022e89b1fad4d1037a2604051f682896",
+    "reason": "Peer send ID is SHA-256 over the synthetic ses_main sender, RIDGE target, land once text, medium urgency, and fixed minute bucket 2 or 3; the exact fixture pins that derivation."
+  },
+  {
+    "path": "crates/prefrontal-core-module/tests/fixtures/render-examples/peer/send_id_after_minute_boundary.state_after.json",
+    "category": "execution-id",
+    "sha256": "d8e4be089a2040436ebcb969589a98e6b687d2356c76b38ed3860d401ea9c31a",
+    "reason": "Peer send ID is SHA-256 over the synthetic ses_main sender, RIDGE target, land once text, medium urgency, and fixed minute bucket 2 or 3; the exact fixture pins that derivation."
+  },
+  {
+    "path": "crates/prefrontal-core-module/tests/fixtures/render-examples/peer/send_id_at_minute_boundary.input.json",
+    "category": "execution-id",
+    "sha256": "216ad1ab5047e79419659a4f45289ad63f3f32da375ff5a19b5c58127c14892c",
+    "reason": "Peer send ID is SHA-256 over the synthetic ses_main sender, RIDGE target, land once text, medium urgency, and fixed minute bucket 2 or 3; the exact fixture pins that derivation."
+  },
+  {
+    "path": "crates/prefrontal-core-module/tests/fixtures/render-examples/peer/send_id_at_minute_boundary.output.txt",
+    "category": "execution-id",
+    "sha256": "e78376766cf7eb6f48583cb683fc64a1022e89b1fad4d1037a2604051f682896",
+    "reason": "Peer send ID is SHA-256 over the synthetic ses_main sender, RIDGE target, land once text, medium urgency, and fixed minute bucket 2 or 3; the exact fixture pins that derivation."
+  },
+  {
+    "path": "crates/prefrontal-core-module/tests/fixtures/render-examples/peer/send_id_at_minute_boundary.state_after.json",
+    "category": "execution-id",
+    "sha256": "d8e4be089a2040436ebcb969589a98e6b687d2356c76b38ed3860d401ea9c31a",
+    "reason": "Peer send ID is SHA-256 over the synthetic ses_main sender, RIDGE target, land once text, medium urgency, and fixed minute bucket 2 or 3; the exact fixture pins that derivation."
+  },
+  {
+    "path": "crates/prefrontal-core-module/tests/fixtures/render-examples/peer/send_id_before_minute_boundary.input.json",
+    "category": "execution-id",
+    "sha256": "f6cf1d4190e8b648b9f223c99e6ada991a5bc74c7c82b605732be425c9df769e",
+    "reason": "Peer send ID is SHA-256 over the synthetic ses_main sender, RIDGE target, land once text, medium urgency, and fixed minute bucket 2 or 3; the exact fixture pins that derivation."
+  },
+  {
+    "path": "crates/prefrontal-core-module/tests/fixtures/render-examples/peer/send_id_before_minute_boundary.output.txt",
+    "category": "execution-id",
+    "sha256": "cda9eedd108a2b556267fb7cca6e05349b5139a7cc818aafa626bc64a6c3635b",
+    "reason": "Peer send ID is SHA-256 over the synthetic ses_main sender, RIDGE target, land once text, medium urgency, and fixed minute bucket 2 or 3; the exact fixture pins that derivation."
+  },
+  {
+    "path": "crates/prefrontal-core-module/tests/fixtures/render-examples/peer/send_id_before_minute_boundary.state_after.json",
+    "category": "execution-id",
+    "sha256": "33adac7b20ff4cf78729404a325d983a3991814b3f8b78f5cf1dfe9af0ffd72c",
+    "reason": "Peer send ID is SHA-256 over the synthetic ses_main sender, RIDGE target, land once text, medium urgency, and fixed minute bucket 2 or 3; the exact fixture pins that derivation."
+  },
+  {
+    "path": "test-vectors/broca-0.7-v1/run.event.get.json",
+    "category": "execution-id",
+    "sha256": "b811e4c86c62b0f62bc5200ec0f471bf7b7136365077addd3fe8df31a89a3895",
+    "reason": "Broca 0.7 serve-loop capture from synthetic temporary sessions with no live provider or store; the generated run ID is part of the exact claim-check bytes."
+  },
+  {
+    "path": "test-vectors/broca-0.7-v1/run.event.json",
+    "category": "execution-id",
+    "sha256": "11aed3e735464672ef27003a8b737f972d56dd6392ad2184d8e6c2280879a12a",
+    "reason": "Broca 0.7 serve-loop capture from synthetic temporary sessions with no live provider or store; the generated run ID is part of the exact claim-check bytes."
+  },
+  {
+    "path": "test-vectors/broca-0.7-v1/session.head.completed.json",
+    "category": "execution-id",
+    "sha256": "1087ed11c22fce71f33ced1ec26a0219a67a779ff2d99bd3d7259dc427e7900a",
+    "reason": "Broca 0.7 serve-loop capture from synthetic temporary sessions with no live provider or store; the generated run ID is part of the exact claim-check bytes."
+  },
+  {
+    "path": "test-vectors/broca-contract-0085-v1/after/runner-photo-only.send.jsonl",
+    "category": "execution-id",
+    "sha256": "e66e053af78299de3d970fe7a7484a23c8d11dd51939c9ac5054c74662c6bb83",
+    "reason": "Broca 0.8.5 before/after producer capture using scripted model providers and synthetic sessions; the generated run ID must match the published wire bytes."
+  },
+  {
+    "path": "test-vectors/broca-contract-0085-v1/after/runner-photo-only.stored-message.jsonl",
+    "category": "execution-id",
+    "sha256": "ae2ecb1f1876eb4c8eba468b8dfc83d0f2bb28d858438c98eda706c2a70e8e1f",
+    "reason": "Broca 0.8.5 before/after producer capture using scripted model providers and synthetic sessions; the generated run ID must match the published wire bytes."
+  },
+  {
+    "path": "test-vectors/broca-contract-0085-v1/after/runner-session.head.known-limits.jsonl",
+    "category": "execution-id",
+    "sha256": "0be635ddd6648563cde87213fb007a220cfdec82fb6dcabe2a3b3d5a195dd75c",
+    "reason": "Broca 0.8.5 before/after producer capture using scripted model providers and synthetic sessions; the generated run ID must match the published wire bytes."
+  },
+  {
+    "path": "test-vectors/broca-contract-0085-v1/after/runner-session.head.unknown-limits.jsonl",
+    "category": "execution-id",
+    "sha256": "7dc68777c77856a7d1f700ea7e3e2cd242bf466a126348083bc08de27246c179",
+    "reason": "Broca 0.8.5 before/after producer capture using scripted model providers and synthetic sessions; the generated run ID must match the published wire bytes."
+  },
+  {
+    "path": "test-vectors/broca-contract-0085-v1/before/runner-photo-only.stored-message.jsonl",
+    "category": "execution-id",
+    "sha256": "862ba2b7963ec77511cce5bf52c1b6977c4b4739b37e61bce058400b05619fb8",
+    "reason": "Broca 0.8.5 before/after producer capture using scripted model providers and synthetic sessions; the generated run ID must match the published wire bytes."
+  },
+  {
+    "path": "test-vectors/broca-contract-0085-v1/before/runner-session.head.known-limits.jsonl",
+    "category": "execution-id",
+    "sha256": "c68bc01dacdfa25259cb58fd224185cc40d7f0271719f598c674b5ef1449c3d3",
+    "reason": "Broca 0.8.5 before/after producer capture using scripted model providers and synthetic sessions; the generated run ID must match the published wire bytes."
+  },
+  {
+    "path": "test-vectors/broca-contract-0085-v1/before/runner-session.head.unknown-limits.jsonl",
+    "category": "execution-id",
+    "sha256": "11c7cb32dcee534f197438b9cdd8046b6c066063a896270fb514da2d40466b6e",
+    "reason": "Broca 0.8.5 before/after producer capture using scripted model providers and synthetic sessions; the generated run ID must match the published wire bytes."
+  },
+  {
+    "path": "test-vectors/broca-llm-runner-0821-writer-v1/marks-default-read.after.json",
+    "category": "execution-id",
+    "sha256": "f2e543d7c2af706415e9934c9837cdbb98b271d35716b96b237306939c800485",
+    "reason": "Broca 0.8.21 producer capture from its temporary SQLite and WAL rig with a scripted model/tool plane; the generated run ID must match the published wire bytes."
+  },
+  {
+    "path": "test-vectors/broca-llm-runner-0821-writer-v1/marks-default-read.json",
+    "category": "execution-id",
+    "sha256": "f2e543d7c2af706415e9934c9837cdbb98b271d35716b96b237306939c800485",
+    "reason": "Broca 0.8.21 producer capture from its temporary SQLite and WAL rig with a scripted model/tool plane; the generated run ID must match the published wire bytes."
+  },
+  {
+    "path": "test-vectors/broca-llm-runner-0821-writer-v1/marks-history-raw.after.json",
+    "category": "execution-id",
+    "sha256": "3d85e74f24a6366585353bd27c1b05e7c5a69c3c6de8d7b0484a83b18d5d6971",
+    "reason": "Broca 0.8.21 producer capture from its temporary SQLite and WAL rig with a scripted model/tool plane; the generated run ID must match the published wire bytes."
+  },
+  {
+    "path": "test-vectors/broca-llm-runner-0821-writer-v1/marks-history-raw.json",
+    "category": "execution-id",
+    "sha256": "3d85e74f24a6366585353bd27c1b05e7c5a69c3c6de8d7b0484a83b18d5d6971",
+    "reason": "Broca 0.8.21 producer capture from its temporary SQLite and WAL rig with a scripted model/tool plane; the generated run ID must match the published wire bytes."
+  },
+  {
+    "path": "test-vectors/broca-llm-runner-0821-writer-v1/marks-read.after.json",
+    "category": "execution-id",
+    "sha256": "ff3f5d1e1e0c561214848106351eab997a46d8834dd4d5d4f9dd404244c8ff19",
+    "reason": "Broca 0.8.21 producer capture from its temporary SQLite and WAL rig with a scripted model/tool plane; the generated run ID must match the published wire bytes."
+  },
+  {
+    "path": "test-vectors/broca-llm-runner-0821-writer-v1/marks-read.json",
+    "category": "execution-id",
+    "sha256": "ff3f5d1e1e0c561214848106351eab997a46d8834dd4d5d4f9dd404244c8ff19",
+    "reason": "Broca 0.8.21 producer capture from its temporary SQLite and WAL rig with a scripted model/tool plane; the generated run ID must match the published wire bytes."
+  },
+  {
+    "path": "test-vectors/broca-llm-runner-0821-writer-v1/marks-send.after.json",
+    "category": "execution-id",
+    "sha256": "e1893aa7da440513a0eb208c607778d7589e2b5af7f866e4dfe83e2a44c1370e",
+    "reason": "Broca 0.8.21 producer capture from its temporary SQLite and WAL rig with a scripted model/tool plane; the generated run ID must match the published wire bytes."
+  },
+  {
+    "path": "test-vectors/broca-llm-runner-0821-writer-v1/marks-send.json",
+    "category": "execution-id",
+    "sha256": "e1893aa7da440513a0eb208c607778d7589e2b5af7f866e4dfe83e2a44c1370e",
+    "reason": "Broca 0.8.21 producer capture from its temporary SQLite and WAL rig with a scripted model/tool plane; the generated run ID must match the published wire bytes."
+  },
+  {
+    "path": "test-vectors/broca-llm-runner-0821-writer-v1/notice-read.after.json",
+    "category": "execution-id",
+    "sha256": "60dc740e34d639227d757ddccc182b0409b9f1c7a0babc877eaa0400e62549cd",
+    "reason": "Broca 0.8.21 producer capture from its temporary SQLite and WAL rig with a scripted model/tool plane; the generated run ID must match the published wire bytes."
+  },
+  {
+    "path": "test-vectors/broca-llm-runner-0821-writer-v1/notice-read.json",
+    "category": "execution-id",
+    "sha256": "60dc740e34d639227d757ddccc182b0409b9f1c7a0babc877eaa0400e62549cd",
+    "reason": "Broca 0.8.21 producer capture from its temporary SQLite and WAL rig with a scripted model/tool plane; the generated run ID must match the published wire bytes."
+  },
+  {
+    "path": "test-vectors/broca-llm-runner-0821-writer-v1/notice-send.after.json",
+    "category": "execution-id",
+    "sha256": "974de965c8828ca0630d97b3042620d54d761e8729e565ac4947f39160acab5f",
+    "reason": "Broca 0.8.21 producer capture from its temporary SQLite and WAL rig with a scripted model/tool plane; the generated run ID must match the published wire bytes."
+  },
+  {
+    "path": "test-vectors/broca-llm-runner-0821-writer-v1/notice-send.json",
+    "category": "execution-id",
+    "sha256": "974de965c8828ca0630d97b3042620d54d761e8729e565ac4947f39160acab5f",
+    "reason": "Broca 0.8.21 producer capture from its temporary SQLite and WAL rig with a scripted model/tool plane; the generated run ID must match the published wire bytes."
+  },
+  {
+    "path": "test-vectors/broca-llm-runner-0821-writer-v1/owner-head-flow.after.json",
+    "category": "execution-id",
+    "sha256": "2cde501c62a7a35ab06358236ebecf4edc5c22dccc0279849165d8b1962968f7",
+    "reason": "Broca 0.8.21 producer capture from its temporary SQLite and WAL rig with a scripted model/tool plane; the generated run ID must match the published wire bytes."
+  },
+  {
+    "path": "test-vectors/broca-llm-runner-0821-writer-v1/owner-head-flow.before.json",
+    "category": "execution-id",
+    "sha256": "7a929fabd61a1891f3613e403350576a8d53212c81f21b3861def19ef2623200",
+    "reason": "Broca 0.8.21 producer capture from its temporary SQLite and WAL rig with a scripted model/tool plane; the generated run ID must match the published wire bytes."
+  },
+  {
+    "path": "test-vectors/broca-llm-runner-0821-writer-v1/owner-head-flow.old-message.json",
+    "category": "execution-id",
+    "sha256": "7006af7b337b19c5b06768b34bb9f203ac84021f32db32290be2b887837cb124",
+    "reason": "Broca 0.8.21 producer capture from its temporary SQLite and WAL rig with a scripted model/tool plane; the generated run ID must match the published wire bytes."
+  },
+  {
+    "path": "test-vectors/broca-llm-runner-0821-writer-v1/owner-head-run.after.json",
+    "category": "execution-id",
+    "sha256": "d08b18d8ac940ec813b630aaf7e4d5bef66836c2ca071f779d231b82e2ac22fe",
+    "reason": "Broca 0.8.21 producer capture from its temporary SQLite and WAL rig with a scripted model/tool plane; the generated run ID must match the published wire bytes."
+  },
+  {
+    "path": "test-vectors/broca-llm-runner-0821-writer-v1/owner-head-run.old-message.json",
+    "category": "execution-id",
+    "sha256": "7648d6911cb44ee0ba053b0e735b05ea51307dbd81537749393c960061d2bca4",
+    "reason": "Broca 0.8.21 producer capture from its temporary SQLite and WAL rig with a scripted model/tool plane; the generated run ID must match the published wire bytes."
+  },
+  {
+    "path": "test-vectors/broca-llm-runner-0821-writer-v1/photo-media-refs.after.json",
+    "category": "execution-id",
+    "sha256": "8f0956b4354e6571fb739c2225ae613c2399c587633e49a1c2ba0449b32ee3f5",
+    "reason": "Broca 0.8.21 producer capture from its temporary SQLite and WAL rig with a scripted model/tool plane; the generated run ID must match the published wire bytes."
+  },
+  {
+    "path": "test-vectors/broca-llm-runner-0821-writer-v1/photo-media-refs.before.json",
+    "category": "execution-id",
+    "sha256": "02be27c28a311394e0c9f91724fc118e7a83c0f4471115852f3131ab02e90f4e",
+    "reason": "Broca 0.8.21 producer capture from its temporary SQLite and WAL rig with a scripted model/tool plane; the generated run ID must match the published wire bytes."
+  },
+  {
+    "path": "test-vectors/broca-llm-runner-0821-writer-v1/runner-0821-photo-media-refs.jsonl",
+    "category": "execution-id",
+    "sha256": "aba668680437cb3d03e6d72585bc399815e25eb649b979e5a55e1b36f4ba7cae",
+    "reason": "Broca 0.8.21 producer capture from its temporary SQLite and WAL rig with a scripted model/tool plane; the generated run ID must match the published wire bytes."
+  },
+  {
+    "path": "test-vectors/broca-llm-runner-0821-writer-v1/runner-0821-tool-result-inline.jsonl",
+    "category": "execution-id",
+    "sha256": "d82970839c6eef4adf13b02b30ff25dc09b21e8b7ed1be3ba289d8fa8ee7c8ee",
+    "reason": "Broca 0.8.21 producer capture from its temporary SQLite and WAL rig with a scripted model/tool plane; the generated run ID must match the published wire bytes."
+  },
+  {
+    "path": "test-vectors/broca-llm-runner-0821-writer-v1/runner-0821-tool-result-media-refs.jsonl",
+    "category": "execution-id",
+    "sha256": "d82970839c6eef4adf13b02b30ff25dc09b21e8b7ed1be3ba289d8fa8ee7c8ee",
+    "reason": "Broca 0.8.21 producer capture from its temporary SQLite and WAL rig with a scripted model/tool plane; the generated run ID must match the published wire bytes."
+  },
+  {
+    "path": "test-vectors/broca-llm-runner-0821-writer-v1/tools.before.json",
+    "category": "execution-id",
+    "sha256": "3bf1cf2532f6636f5fd1334f0e14498aafcef372f2409c44a8b27914ddd9971e",
+    "reason": "Broca 0.8.21 producer capture from its temporary SQLite and WAL rig with a scripted model/tool plane; the generated run ID must match the published wire bytes."
+  },
+  {
+    "path": "test-vectors/broca-llm-runner-0821-writer-v1/undeclared-keep.before.json",
+    "category": "execution-id",
+    "sha256": "b4fa53cd64c2d376bc53a7bd77bc27dba32c40fc806f030cba9a87a151c41379",
+    "reason": "Broca 0.8.21 producer capture from its temporary SQLite and WAL rig with a scripted model/tool plane; the generated run ID must match the published wire bytes."
+  },
+  {
+    "path": "test-vectors/broca-llm-runner-0821-writer-v1/undeclared-plan.senders[0].yields.before.json",
+    "category": "execution-id",
+    "sha256": "89e95b59844f888c996130687bd8781c6708b925a656b2fb7beaca720b2eb6da",
+    "reason": "Broca 0.8.21 producer capture from its temporary SQLite and WAL rig with a scripted model/tool plane; the generated run ID must match the published wire bytes."
+  },
+  {
+    "path": "test-vectors/broca-llm-runner-0821-writer-v1/undeclared-yield.before.json",
+    "category": "execution-id",
+    "sha256": "c4efb0d3288b73f7050b04b81e0af2a7ee34f5bbd7f88873ea997257afc6684f",
+    "reason": "Broca 0.8.21 producer capture from its temporary SQLite and WAL rig with a scripted model/tool plane; the generated run ID must match the published wire bytes."
+  },
+  {
+    "path": "test-vectors/broca-llm-runner-0821-writer-v1/unmarked-send.json",
+    "category": "execution-id",
+    "sha256": "a21571faa1195c122a161d7366663b697f9dd9654e3f4502ca9cdaf0fc737722",
+    "reason": "Broca 0.8.21 producer capture from its temporary SQLite and WAL rig with a scripted model/tool plane; the generated run ID must match the published wire bytes."
+  },
+  {
+    "path": "test-vectors/broca-run-awaits-v1/account-limit.after.run.result.json",
+    "category": "account-id",
+    "sha256": "9a8f16dc08db05a6315fc5eac2ceb721eeb69ea1720ae84e74a94be90d9ecd1b",
+    "reason": "Published Broca serializer bytes from stub-provider tests with fixture account labels; changing the labels would break the producer checksum."
+  },
+  {
+    "path": "test-vectors/broca-run-awaits-v1/account-limit.after.run.status.json",
+    "category": "account-id",
+    "sha256": "931a694d0e0b3d1453d0bde219cba79995484a4e76de2c10c88ce4a8410c3f6f",
+    "reason": "Published Broca serializer bytes from stub-provider tests with fixture account labels; changing the labels would break the producer checksum."
+  },
+  {
+    "path": "test-vectors/broca-run-awaits-v1/account-limit.after.subscribe.paused.json",
+    "category": "account-id",
+    "sha256": "6c9d68f6c113130c3e1091c2c51b66c62ee15e1c7efb4168d334caddfd764986",
+    "reason": "Published Broca serializer bytes from stub-provider tests with fixture account labels; changing the labels would break the producer checksum."
+  },
+  {
+    "path": "test-vectors/broca-run-awaits-v1/account-limit.before.run.result.json",
+    "category": "account-id",
+    "sha256": "29e516a2f90b230a85e08e1157adabf79a0e35878d7745f0b898c7d7a02522ee",
+    "reason": "Published Broca serializer bytes from stub-provider tests with fixture account labels; changing the labels would break the producer checksum."
+  },
+  {
+    "path": "test-vectors/broca-run-awaits-v1/account-limit.before.run.status.json",
+    "category": "account-id",
+    "sha256": "d03239a130c6bc65500d06149ae2828a4e5c9e038fa13c38469c7144488fa653",
+    "reason": "Published Broca serializer bytes from stub-provider tests with fixture account labels; changing the labels would break the producer checksum."
+  },
+  {
+    "path": "test-vectors/broca-run-awaits-v1/account-limit.before.subscribe.paused.json",
+    "category": "account-id",
+    "sha256": "14be7ba4dac629ee9112e3bb130ebbdffb0fb5659dc0c385f60ff93cd18d0b85",
+    "reason": "Published Broca serializer bytes from stub-provider tests with fixture account labels; changing the labels would break the producer checksum."
+  },
+  {
+    "path": "test-vectors/broca-run-awaits-v1/auth-default-email.after.run.result.json",
+    "category": "account-id",
+    "sha256": "f5fef6b981f3e8ac161cd12726bd73f70c258538117890a5b9ce1c163f9fba91",
+    "reason": "Published Broca serializer bytes from stub-provider tests with fixture account labels; changing the labels would break the producer checksum."
+  },
+  {
+    "path": "test-vectors/broca-run-awaits-v1/auth-default-email.after.run.status.json",
+    "category": "account-id",
+    "sha256": "441925f2ae56f33755bba4e7d1174da2c57dba560ba30a394b073d3a2c382582",
+    "reason": "Published Broca serializer bytes from stub-provider tests with fixture account labels; changing the labels would break the producer checksum."
+  },
+  {
+    "path": "test-vectors/broca-run-awaits-v1/auth-default-email.after.subscribe.paused.json",
+    "category": "account-id",
+    "sha256": "30ce3b4a4899a86a0d17c02b40c8a2037f1082a5045761fdaa4de24ff9890ff8",
+    "reason": "Published Broca serializer bytes from stub-provider tests with fixture account labels; changing the labels would break the producer checksum."
+  },
+  {
+    "path": "test-vectors/broca-run-awaits-v1/auth-required.after.run.result.json",
+    "category": "account-id",
+    "sha256": "f7daf0fa5284a8949e4a2e0aaa79b3493975558de1b49fa2787e92861af11a33",
+    "reason": "Published Broca serializer bytes from stub-provider tests with fixture account labels; changing the labels would break the producer checksum."
+  },
+  {
+    "path": "test-vectors/broca-run-awaits-v1/auth-required.after.run.status.json",
+    "category": "account-id",
+    "sha256": "de9bc3478054703da652278c4e8751b2c4a3cff3959eb765dfbdf2e5226eefce",
+    "reason": "Published Broca serializer bytes from stub-provider tests with fixture account labels; changing the labels would break the producer checksum."
+  },
+  {
+    "path": "test-vectors/broca-run-awaits-v1/auth-required.after.subscribe.paused.json",
+    "category": "account-id",
+    "sha256": "dd17c5802597b1545c39b7ffa04f4f09a43082c251968644bc360020bc19e4c6",
+    "reason": "Published Broca serializer bytes from stub-provider tests with fixture account labels; changing the labels would break the producer checksum."
+  },
+  {
+    "path": "test-vectors/broca-run-awaits-v1/auth-required.before.run.result.json",
+    "category": "account-id",
+    "sha256": "f7daf0fa5284a8949e4a2e0aaa79b3493975558de1b49fa2787e92861af11a33",
+    "reason": "Published Broca serializer bytes from stub-provider tests with fixture account labels; changing the labels would break the producer checksum."
+  },
+  {
+    "path": "test-vectors/broca-run-awaits-v1/auth-required.before.run.status.json",
+    "category": "account-id",
+    "sha256": "d8c35dee9e12d71ae29c3384b96be8e18d8093b4216d92ff7dceb661f5eec640",
+    "reason": "Published Broca serializer bytes from stub-provider tests with fixture account labels; changing the labels would break the producer checksum."
+  },
+  {
+    "path": "test-vectors/broca-run-awaits-v1/auth-required.before.subscribe.paused.json",
+    "category": "account-id",
+    "sha256": "e3e846200f9e0215b9149221f89a85c2848f509d762761af54c7eb54efe693ce",
+    "reason": "Published Broca serializer bytes from stub-provider tests with fixture account labels; changing the labels would break the producer checksum."
+  },
+  {
+    "path": "test-vectors/harness-move-reverse-1203/wire/translate-reply.json",
+    "category": "execution-id",
+    "sha256": "de67380d8c33cf570ad689388becbce3a992b49d1ded821c952acf0bc23894cc",
+    "reason": "Published Thalamus harness_move.translate reply from a synthetic loopback-model rehearsal; the new OpenCode session id is synthetic and retained so the records can be compared, and changing it would break the producer checksum."
+  },
+  {
+    "path": "test-vectors/catalog-hire-v1/hire.json",
+    "category": "execution-id",
+    "sha256": "4ddfefb9635e9d129fb91b557443500881f6152a831f936aa954ad1e22f86a18",
+    "reason": "Entorhinal records these catalog-hire samples from its real handlers with synthetic agent ids (agent_5f…); prefrontal pins the producer's exact bytes."
+  },
+  {
+    "path": "test-vectors/catalog-hire-v1/refusals.json",
+    "category": "execution-id",
+    "sha256": "e9b04b0ae493dc928e4306582a67f2ac2ee9383a0bf79d318178e65d2c26d48b",
+    "reason": "Entorhinal records these catalog-hire samples from its real handlers with synthetic agent ids (agent_5f…); prefrontal pins the producer's exact bytes."
+  },
+  {
+    "path": "test-vectors/catalog-hire-v1/app-approval.json",
+    "category": "execution-id",
+    "sha256": "132228a991e73a4fd1b7f56f6eaf6228181c549ca214584235d4b2eb1db7c4fd",
+    "reason": "Entorhinal records these catalog-hire samples from its real handlers with synthetic agent ids (agent_5f…); prefrontal pins the producer's exact bytes."
+  },
+  {
+    "path": "test-vectors/ento-catalog-0-1-142/hire.json",
+    "category": "execution-id",
+    "sha256": "5039784f19c1b40c4cb0a3d35501712ce71d2469dec5d4df9ec5e06854a9d9bc",
+    "reason": "Entorhinal records these catalog review v2 samples from its real handlers with synthetic agent ids (agent_5f…); prefrontal pins the producer's exact bytes."
+  },
+  {
+    "path": "test-vectors/hire-persona-v1/samples.json",
+    "category": "execution-id",
+    "sha256": "d7bf6fc74c9c55be597931f7cecbae63ebac34c4fe71d0cca6e27adec109dd25",
+    "reason": "The catalog-hire samples replay Entorhinal's published catalog-hire vectors, which use its synthetic agent ids (agent_5f…); prefrontal keeps those ids so the two sample sets line up."
+  },
+  {
+    "path": "test-vectors/broca-spend-limit-writer-v1/with-card.run_status.json",
+    "category": "account-id",
+    "sha256": "1d6a194f0c5ea6c96e4a845fcf8591b9b65c357ad1c18f750cc2c416a0218b85",
+    "reason": "Published Model Runner writer bytes from scripted-budget tests with a fixture account label; changing the label would break the byte-identical producer pin."
+  },
+  {
+    "path": "test-vectors/broca-on-next-view-v1/send.status.admitting.after.reply.json",
+    "category": "execution-id",
+    "sha256": "238004861c0a8d07b0e4564ad2a8d2dcff5bc11875d710e1ee867ffa42cd4f9c",
+    "reason": "Model Runner's on_next_view writer capture, pinned byte for byte against its SHA256SUMS; the ids are the runner's test-run ids."
+  },
+  {
+    "path": "test-vectors/broca-on-next-view-v1/send.status.admitting.before.reply.json",
+    "category": "execution-id",
+    "sha256": "89751c7abd288654fadbfd129d2aaf20b466afac010d9210749b50f489435fdb",
+    "reason": "Model Runner's on_next_view writer capture, pinned byte for byte against its SHA256SUMS; the ids are the runner's test-run ids."
+  },
+  {
+    "path": "test-vectors/broca-head-fallback-v1/session-head-idle-passed.json",
+    "category": "execution-id",
+    "sha256": "d91adb4fc21b101c49af747111ac1c624eba2a1d09be0f04b4098c4b6cd21680",
+    "reason": "Model Runner's head_fallback test-rig capture with synthetic ids, pinned byte for byte against its SHA256SUMS."
+  },
+  {
+    "path": "test-vectors/broca-head-fallback-v1/session-head-idle.json",
+    "category": "execution-id",
+    "sha256": "3d15d715d02ee93830962ed478dda62a0e06d5afdf3c126863bf5f7f5cf4761d",
+    "reason": "Model Runner's head_fallback test-rig capture with synthetic ids, pinned byte for byte against its SHA256SUMS."
+  },
+  {
+    "path": "test-vectors/broca-head-fallback-v1/session-head-used-up.json",
+    "category": "execution-id",
+    "sha256": "a29af703ddf6ca5675c0093db08161e7354a5c69b62f22e94deae619b0c4dc08",
+    "reason": "Model Runner's head_fallback test-rig capture with synthetic ids, pinned byte for byte against its SHA256SUMS."
+  },
+  {
+    "path": "test-vectors/broca-head-fallback-v1/session-read-display-facts.json",
+    "category": "execution-id",
+    "sha256": "74725312576669fb1a102303239fc8dbccdaad48603fe17c69dd12d318a41d58",
+    "reason": "Model Runner's head_fallback test-rig capture with synthetic ids, pinned byte for byte against its SHA256SUMS."
+  },
+  {
+    "path": "test-vectors/send-not-delivered-v4/README.md",
+    "category": "host",
+    "sha256": "981c0db5e991667639ce5425abc0042444aad8ca9f955369a599945137711935",
+    "reason": "English sentence wraps so a line starts with the word host; no hostname"
+  },
+  {
+    "path": "test-vectors/ento-catalog-review-v2.4/hire-person-workspace.json",
+    "category": "execution-id",
+    "sha256": "a3be11778353bfa056496624ab85281c6302f74590aff63d6e9c6056a54e6e87",
+    "reason": "Entorhinal's published catalog-review vectors (tag catalog-review-v2.4), kept byte for byte; they use its synthetic agent ids and the example and public MCP server hosts of its plugin samples."
+  },
+  {
+    "path": "test-vectors/ento-catalog-review-v2.4/hire-person.json",
+    "category": "execution-id",
+    "sha256": "2d10f4cb68646adf1e914d45e9ecff4cad00a22aaa8c0dc02a783e286351b895",
+    "reason": "Entorhinal's published catalog-review vectors (tag catalog-review-v2.4), kept byte for byte; they use its synthetic agent ids and the example and public MCP server hosts of its plugin samples."
+  },
+  {
+    "path": "test-vectors/ento-catalog-review-v2.4/hire.json",
+    "category": "execution-id",
+    "sha256": "5039784f19c1b40c4cb0a3d35501712ce71d2469dec5d4df9ec5e06854a9d9bc",
+    "reason": "Entorhinal's published catalog-review vectors (tag catalog-review-v2.4), kept byte for byte; they use its synthetic agent ids and the example and public MCP server hosts of its plugin samples."
+  },
+  {
+    "path": "test-vectors/hire-app-v1/samples.json",
+    "category": "execution-id",
+    "sha256": "2787c8ceb47def9bd175f78429bdfd399e77ade18c76c120b34d659bf4705b8f",
+    "reason": "The catalog-hire samples replay Entorhinal's published catalog-review vectors, which use its synthetic agent ids (agent_5f…); prefrontal keeps those ids so the two sample sets line up."
+  },
+  {
+    "path": "test-vectors/chat-deliver-v1/chat-deliver.json",
+    "category": "account-id",
+    "sha256": "5138bf0fd24350d247fc8591fa3368404ef3fdb216d9dd9ad948b7f6c9f2f7c7",
+    "reason": "chat.deliver samples: the sender's linked account id is the synthetic placeholder 01KYEXAMPLE."
+  },
+  {
+    "path": "test-vectors/chat-deliver-v1/wake-record.json",
+    "category": "account-id",
+    "sha256": "12bd15546e8d37618e67ec67d5351bd705c9194344f0cbf3d9c09994cd69c4cb",
+    "reason": "chat.deliver samples: the sender's linked account id is the synthetic placeholder 01KYEXAMPLE."
+  },
+  {
+    "path": "test-vectors/entorhinal-reader-checks/dependency-updates-pretag/catalog-review-v2-dependency-updates-pretag/hire-person-workspace.json",
+    "category": "execution-id",
+    "sha256": "a3be11778353bfa056496624ab85281c6302f74590aff63d6e9c6056a54e6e87",
+    "reason": "Entorhinal's catalog review recorder uses synthetic agent ids for the hire tests; the reader pins the producer's exact bytes."
+  },
+  {
+    "path": "test-vectors/entorhinal-reader-checks/dependency-updates-pretag/catalog-review-v2-dependency-updates-pretag/hire-person.json",
+    "category": "execution-id",
+    "sha256": "2d10f4cb68646adf1e914d45e9ecff4cad00a22aaa8c0dc02a783e286351b895",
+    "reason": "Entorhinal's catalog review recorder uses synthetic agent ids for the hire tests; the reader pins the producer's exact bytes."
+  },
+  {
+    "path": "test-vectors/entorhinal-reader-checks/dependency-updates-pretag/catalog-review-v2-dependency-updates-pretag/hire.json",
+    "category": "execution-id",
+    "sha256": "83caf1f4c495e6dff38cfa2b9a2b411ca4d55adcae5fb6c053999348ef4a4734",
+    "reason": "Entorhinal's catalog review recorder uses synthetic agent ids for the hire tests; the reader pins the producer's exact bytes."
+  },
+  {
+    "path": "test-vectors/thalamus-reader-checks/import-prepare-captured-v1/install.reply.json",
+    "category": "execution-id",
+    "sha256": "67547ae7805ea2d62ba241e3523a72d7a84b7b1b79e78b9e6fcaa2ed089f4b67",
+    "reason": "Thalamus's import dispatcher test generates the session id from a synthetic journal and fixed clock in a disposable store; the reply is pinned byte for byte."
+  },
+  {
+    "path": "test-vectors/thalamus-reader-checks/import-prepare-v1/install.reply.json",
+    "category": "execution-id",
+    "sha256": "483f9c3f7d78fc4d95bdc975bda531c17646523450049dc3a095c361a70da369",
+    "reason": "Thalamus's import preparation design example uses an illustrative session id; the example is pinned byte for byte."
+  },
+  {
+    "path": "test-vectors/thalamus-reader-checks/reply-method-v1/claude-to-model-runner-native-export-legacy.json",
+    "category": "execution-id",
+    "sha256": "21f196173f99b4a1a3a8cabd59a94f27f03367ff2cdc410d6b24209db2ffa946",
+    "reason": "Thalamus's native-export test generates a session id from a synthetic Claude Code journal; the reader pins the capture with its temporary directory replaced by a synthetic path."
+  },
+  {
+    "path": "test-vectors/thalamus-reader-checks/reply-method-v1/claude-to-model-runner-native-export.json",
+    "category": "execution-id",
+    "sha256": "b499b6a94068701d9a6606667ccb20a7102d4273046724e820c550ca42307dcb",
+    "reason": "Thalamus's native-export test generates a session id from a synthetic Claude Code journal; the reader pins the capture with its temporary directory replaced by a synthetic path."
+  },
+  {
+    "path": "test-vectors/thalamus-reader-checks/reply-method-v1/claude-to-opencode2-move-list-legacy.json",
+    "category": "execution-id",
+    "sha256": "e9552620abbbd5eeeb0f010dd5f1aa59720fff4b0d93e5926280b7529106905d",
+    "reason": "Thalamus's move test generates an OpenCode session id while importing a synthetic Claude Code journal; the move list is pinned byte for byte."
+  },
+  {
+    "path": "test-vectors/thalamus-reader-checks/reply-method-v1/claude-to-opencode2-move-list.json",
+    "category": "execution-id",
+    "sha256": "a3070907cba48cd677ce841782ea1f39a237c08e40cddc96831c55b6f4cc265c",
+    "reason": "Thalamus's move test generates an OpenCode session id while importing a synthetic Claude Code journal; the move list is pinned byte for byte."
+  },
+  {
+    "path": "test-vectors/ento-catalog-review-incomplete-v1/hire-person-workspace.json",
+    "category": "execution-id",
+    "sha256": "a3be11778353bfa056496624ab85281c6302f74590aff63d6e9c6056a54e6e87",
+    "reason": "Entorhinal's pre-tag catalog-review vectors for the incomplete member (entorhinal 8dea10c9), kept byte for byte; they use its synthetic agent ids."
+  },
+  {
+    "path": "test-vectors/ento-catalog-review-incomplete-v1/hire-person.json",
+    "category": "execution-id",
+    "sha256": "2d10f4cb68646adf1e914d45e9ecff4cad00a22aaa8c0dc02a783e286351b895",
+    "reason": "Entorhinal's pre-tag catalog-review vectors for the incomplete member (entorhinal 8dea10c9), kept byte for byte; they use its synthetic agent ids."
+  },
+  {
+    "path": "test-vectors/ento-catalog-review-incomplete-v1/hire.json",
+    "category": "execution-id",
+    "sha256": "83caf1f4c495e6dff38cfa2b9a2b411ca4d55adcae5fb6c053999348ef4a4734",
+    "reason": "Entorhinal's pre-tag catalog-review vectors for the incomplete member (entorhinal 8dea10c9), kept byte for byte; they use its synthetic agent ids."
+  },
+  {
+    "path": "test-vectors/fusiform-served-1070-v1/cases.json",
+    "category": "host",
+    "sha256": "e63232d21d4c986f4fc5613cbbba9bb3a6d3b7db6eb640f565bc58c8b12dd744",
+    "reason": "Model Catalog's served golden (release 1070) cites the public pricing pages it was curated from (DeepSeek's API docs, Ollama, gov.cn holiday notices and their web.archive.org copies) in its source_ref fields; the capture's bytes are pinned, so the citations stay."
+  },
+  {
+    "path": "test-vectors/broca-call-outcomes-v1/finished/session.head.1-all-running.reply.json",
+    "category": "execution-id",
+    "sha256": "4db534d1f53edc3265a19e04da5d3d88a5caa1e254e43888c0e4566c6ccd7b4d",
+    "reason": "Recorded from Model Runner's in-process serve loop with a synthetic session; the runner made the run ids for the recording."
+  },
+  {
+    "path": "test-vectors/broca-call-outcomes-v1/finished/session.head.2-read-finished.reply.json",
+    "category": "execution-id",
+    "sha256": "1d170375146c2ef5f2af364f22b0da7021ab63136a227cbc715a529ab740194f",
+    "reason": "Recorded from Model Runner's in-process serve loop with a synthetic session; the runner made the run ids for the recording."
+  },
+  {
+    "path": "test-vectors/broca-call-outcomes-v1/finished/session.head.3-say-failed.reply.json",
+    "category": "execution-id",
+    "sha256": "bb7fd3661047fbab4d9d33b803974f41ecd53c0a9d50351aada615f43cc60d1f",
+    "reason": "Recorded from Model Runner's in-process serve loop with a synthetic session; the runner made the run ids for the recording."
+  },
+  {
+    "path": "test-vectors/broca-call-outcomes-v1/finished/session.head.4-bash-finished.reply.json",
+    "category": "execution-id",
+    "sha256": "84e8020760ad5817257b39df1384225be3b8d1431eb139794fc8c0f1aab08809",
+    "reason": "Recorded from Model Runner's in-process serve loop with a synthetic session; the runner made the run ids for the recording."
+  },
+  {
+    "path": "test-vectors/broca-call-outcomes-v1/finished/session.head.5-turn-ended.reply.json",
+    "category": "execution-id",
+    "sha256": "51be9cb5ba8f93476f363e615cc4c7a23243daff491211ee6985cfe19678faf4",
+    "reason": "Recorded from Model Runner's in-process serve loop with a synthetic session; the runner made the run ids for the recording."
+  },
+  {
+    "path": "test-vectors/broca-call-outcomes-v1/finished/session.head.after_restart.reply.json",
+    "category": "execution-id",
+    "sha256": "51be9cb5ba8f93476f363e615cc4c7a23243daff491211ee6985cfe19678faf4",
+    "reason": "Recorded from Model Runner's in-process serve loop with a synthetic session; the runner made the run ids for the recording."
+  },
+  {
+    "path": "test-vectors/broca-call-outcomes-v1/finished/session.read.1-all-running.reply.json",
+    "category": "execution-id",
+    "sha256": "dc8f3a8427d28f7a4a0c2e6a6296c77d106cb540c8fe9973c1b5bc7381cbe1ff",
+    "reason": "Recorded from Model Runner's in-process serve loop with a synthetic session; the runner made the run ids for the recording."
+  },
+  {
+    "path": "test-vectors/broca-call-outcomes-v1/finished/session.read.2-read-finished.reply.json",
+    "category": "execution-id",
+    "sha256": "c25f6c16bebaa379ba3f1620df3247f1fd35d22a6b0e2ed9b20819d64f60e5c7",
+    "reason": "Recorded from Model Runner's in-process serve loop with a synthetic session; the runner made the run ids for the recording."
+  },
+  {
+    "path": "test-vectors/broca-call-outcomes-v1/finished/session.read.3-say-failed.reply.json",
+    "category": "execution-id",
+    "sha256": "30c872423a4c52369cbea0dd0a6d0d8ab4b5719a9af9f9ba8e09eee010ad505f",
+    "reason": "Recorded from Model Runner's in-process serve loop with a synthetic session; the runner made the run ids for the recording."
+  },
+  {
+    "path": "test-vectors/broca-call-outcomes-v1/finished/session.read.4-bash-finished.reply.json",
+    "category": "execution-id",
+    "sha256": "6fbfbfde314a69f59f57bf45a786c96ec23f6f9aafece9472760b5aeaa7b3320",
+    "reason": "Recorded from Model Runner's in-process serve loop with a synthetic session; the runner made the run ids for the recording."
+  },
+  {
+    "path": "test-vectors/broca-call-outcomes-v1/finished/session.read.5-turn-ended.reply.json",
+    "category": "execution-id",
+    "sha256": "d187f40d19ca7b407ba750be4e78271013a9cf0699cc89828f9fe7ea373a62c7",
+    "reason": "Recorded from Model Runner's in-process serve loop with a synthetic session; the runner made the run ids for the recording."
+  },
+  {
+    "path": "test-vectors/broca-call-outcomes-v1/finished/session.read.after_restart.reply.json",
+    "category": "execution-id",
+    "sha256": "d187f40d19ca7b407ba750be4e78271013a9cf0699cc89828f9fe7ea373a62c7",
+    "reason": "Recorded from Model Runner's in-process serve loop with a synthetic session; the runner made the run ids for the recording."
+  },
+  {
+    "path": "test-vectors/broca-call-outcomes-v1/finished/session.subscribe.frames.jsonl",
+    "category": "execution-id",
+    "sha256": "f6e00864a1720f3a57d4bcc6082f1922e0ab06797550781b5947b7e80d6a16bc",
+    "reason": "Recorded from Model Runner's in-process serve loop with a synthetic session; the runner made the run ids for the recording."
+  },
+  {
+    "path": "test-vectors/broca-call-outcomes-v1/stopped/session.head.1-read-finished.reply.json",
+    "category": "execution-id",
+    "sha256": "51d8a408f73ddccd59af6fb9428cea0e1c22c162c313322ab757661cf0d00792",
+    "reason": "Recorded from Model Runner's in-process serve loop with a synthetic session; the runner made the run ids for the recording."
+  },
+  {
+    "path": "test-vectors/broca-call-outcomes-v1/stopped/session.head.2-turn-stopped.reply.json",
+    "category": "execution-id",
+    "sha256": "898d22c49f1180b9c126cf59f34bb746e357c255dcc6231ff77bcc7822f984f5",
+    "reason": "Recorded from Model Runner's in-process serve loop with a synthetic session; the runner made the run ids for the recording."
+  },
+  {
+    "path": "test-vectors/broca-call-outcomes-v1/stopped/session.head.after_restart.reply.json",
+    "category": "execution-id",
+    "sha256": "898d22c49f1180b9c126cf59f34bb746e357c255dcc6231ff77bcc7822f984f5",
+    "reason": "Recorded from Model Runner's in-process serve loop with a synthetic session; the runner made the run ids for the recording."
+  },
+  {
+    "path": "test-vectors/broca-call-outcomes-v1/stopped/session.read.1-read-finished.reply.json",
+    "category": "execution-id",
+    "sha256": "6f005e7c8aaa63fa45c52ebcbcf127337c0c4f588f096296bde579b9f7146d93",
+    "reason": "Recorded from Model Runner's in-process serve loop with a synthetic session; the runner made the run ids for the recording."
+  },
+  {
+    "path": "test-vectors/broca-call-outcomes-v1/stopped/session.read.2-turn-stopped.reply.json",
+    "category": "execution-id",
+    "sha256": "0ae5702d09e73db8c99c4cf6c2d07bd9b537dfe1a51e50ef9fcd8f2eae7041d8",
+    "reason": "Recorded from Model Runner's in-process serve loop with a synthetic session; the runner made the run ids for the recording."
+  },
+  {
+    "path": "test-vectors/broca-call-outcomes-v1/stopped/session.read.after_restart.reply.json",
+    "category": "execution-id",
+    "sha256": "0ae5702d09e73db8c99c4cf6c2d07bd9b537dfe1a51e50ef9fcd8f2eae7041d8",
+    "reason": "Recorded from Model Runner's in-process serve loop with a synthetic session; the runner made the run ids for the recording."
+  },
+  {
+    "path": "test-vectors/broca-call-outcomes-v1/stopped/session.subscribe.frames.jsonl",
+    "category": "execution-id",
+    "sha256": "0d44e42c8cffb1f4be59df3d9d86a2507d2f2f85fc86a0332433b97ad627f70c",
+    "reason": "Recorded from Model Runner's in-process serve loop with a synthetic session; the runner made the run ids for the recording."
+  },
+  {
+    "path": "test-vectors/ento-catalog-review-v2.19-hire-github-skills/hire-github-skills.json",
+    "category": "execution-id",
+    "sha256": "2e42a7b2980e0c6cde729674100ee68e5fddc0b1417546e24c0c7b9c9b563f99",
+    "reason": "Entorhinal's recorded hire reviews use invented agent ids that begin with 5f and zeros."
+  }
+]

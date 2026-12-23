@@ -1,0 +1,70 @@
+{
+  "history_version": 0,
+  "incarnation": "inc_d57998ecde586a43c60e231033b13711",
+  "messages": [
+    {
+      "mid": "msg_91c6cd6ea33bd6fc21023fef",
+      "ordinal": 1,
+      "row": {
+        "parts": [
+          {
+            "part": "0",
+            "text": "Run the example.",
+            "type": "text"
+          }
+        ],
+        "role": "user",
+        "sender": "prefrontal-core",
+        "text": "Run the example."
+      },
+      "written_at": 1700000000100
+    },
+    {
+      "mid": "msg_9adac823ee17992bf2305030",
+      "ordinal": 2,
+      "row": {
+        "model": "example/reader",
+        "parts": [
+          {
+            "arguments": "{}",
+            "call_key": "msg_9adac823ee17992bf2305030/call_example",
+            "finished_at": 1700000000215,
+            "name": "probe_no_properties",
+            "part": "0",
+            "schema_pin": "tp1:probe_no_properties:87aa36da3876b0f99c5936b8d8d5adf3f23e84186a76a640dc9f2b6434d3632b:1",
+            "started_at": 1700000000205,
+            "tool_call_id": "call_example",
+            "type": "tool_call"
+          },
+          {
+            "content": "{\"code\":\"tool_result_too_large\",\"outcome\":\"provider_error\",\"message\":\"Example result exceeded the previous limit.\"}",
+            "is_error": true,
+            "part": "0",
+            "tool_call_id": "call_example",
+            "type": "tool_result"
+          }
+        ],
+        "role": "assistant",
+        "text": ""
+      },
+      "written_at": 1700000000200
+    },
+    {
+      "mid": "msg_f2c3615c1333180c8cafb406",
+      "ordinal": 3,
+      "row": {
+        "model": "example/reader",
+        "parts": [
+          {
+            "part": "0",
+            "text": "Complete.",
+            "type": "text"
+          }
+        ],
+        "role": "assistant",
+        "text": "Complete."
+      },
+      "written_at": 1700000000300
+    }
+  ]
+}

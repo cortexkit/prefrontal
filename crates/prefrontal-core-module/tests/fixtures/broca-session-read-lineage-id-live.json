@@ -1,0 +1,167 @@
+{
+  "provenance": {
+    "source": "Synthetic Broca session.read envelopes",
+    "presenceNote": "The reply declares its lineage ID.",
+    "absenceNote": "The compatibility reply omits lineage_id rather than serializing null.",
+    "errorPresenceNote": "The error reply serves retry_after_secs as a floating-point value."
+  },
+  "lineageIdPresent": {
+    "messages": [
+      {
+        "ordinal": 0,
+        "mid": "m0",
+        "message": {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "hello"
+            }
+          ]
+        }
+      },
+      {
+        "ordinal": 1,
+        "mid": "m1",
+        "message": {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "world"
+            }
+          ],
+          "origin": {
+            "provider_module_id": "stub",
+            "model_id": "stub-model"
+          }
+        }
+      }
+    ],
+    "head": {
+      "wal_seq": 3,
+      "sub_index": 0
+    },
+    "lineage_id": "00000000-0000-4000-8000-000000000041",
+    "lineage_state": {
+      "last_run_id": "run-stable",
+      "state": "completed",
+      "reason": "completed",
+      "usage": {
+        "input_tokens": 7,
+        "cached_input_tokens": 0,
+        "cache_write_tokens": 0,
+        "output_tokens": 3,
+        "reasoning_tokens": 0
+      }
+    }
+  },
+  "lineageIdAbsent": {
+    "messages": [
+      {
+        "ordinal": 0,
+        "mid": "m0",
+        "message": {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "hello"
+            }
+          ]
+        }
+      },
+      {
+        "ordinal": 1,
+        "mid": "m1",
+        "message": {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "world"
+            }
+          ],
+          "origin": {
+            "provider_module_id": "stub",
+            "model_id": "stub-model"
+          }
+        }
+      }
+    ],
+    "head": {
+      "wal_seq": 3,
+      "sub_index": 0
+    },
+    "lineage_state": {
+      "last_run_id": "run-stable",
+      "state": "completed",
+      "reason": "completed",
+      "usage": {
+        "input_tokens": 7,
+        "cached_input_tokens": 0,
+        "cache_write_tokens": 0,
+        "output_tokens": 3,
+        "reasoning_tokens": 0
+      }
+    }
+  },
+  "errorPresence": {
+    "messages": [
+      {
+        "ordinal": 0,
+        "mid": "m0",
+        "message": {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "hello"
+            }
+          ]
+        }
+      },
+      {
+        "ordinal": 1,
+        "mid": "m1",
+        "message": {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "world"
+            }
+          ],
+          "origin": {
+            "provider_module_id": "stub",
+            "model_id": "stub-model"
+          }
+        }
+      }
+    ],
+    "head": {
+      "wal_seq": 3,
+      "sub_index": 1
+    },
+    "lineage_id": "00000000-0000-4000-8000-000000000041",
+    "lineage_state": {
+      "last_run_id": "run-errored",
+      "state": "error",
+      "reason": "error",
+      "error": {
+        "class": "permanent",
+        "message": "provider rate limited the request",
+        "status": 500,
+        "retry_after_secs": 30.0,
+        "provider_code": "boom_code"
+      },
+      "usage": {
+        "input_tokens": 7,
+        "cached_input_tokens": 0,
+        "cache_write_tokens": 0,
+        "output_tokens": 3,
+        "reasoning_tokens": 0
+      }
+    }
+  }
+}

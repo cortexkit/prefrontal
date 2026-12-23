@@ -1,0 +1,63 @@
+{
+  "provenance": {
+    "shape": "llm-runner/v1 session.read",
+    "session": "alfonso:consult-example-gather-a1",
+    "note": "Synthetic tool error followed by a successful search that reports a partial result."
+  },
+  "response": {
+    "result": {
+      "incarnation": "fixture-window",
+      "history_version": 0,
+      "messages": [
+        {
+          "mid": "m2",
+          "ordinal": 2,
+          "message": {
+            "role": "assistant",
+            "content": [{
+              "type": "tool_call",
+              "name": "search",
+              "input": { "includeTests": false, "path": "", "query": "example-catalog.md", "topK": 10 }
+            }]
+          }
+        },
+        {
+          "mid": "m3",
+          "ordinal": 3,
+          "message": {
+            "role": "tool",
+            "content": [{
+              "type": "tool_result",
+              "content": { "kind": "error", "message": "semantic_search: invalid_request — 'path' must be a non-empty well-formed Unicode string" },
+              "is_error": true
+            }]
+          }
+        },
+        {
+          "mid": "m4",
+          "ordinal": 4,
+          "message": {
+            "role": "assistant",
+            "content": [{
+              "type": "tool_call",
+              "name": "search",
+              "input": { "includeTests": false, "path": ".", "query": "catalog release examples", "topK": 10 }
+            }]
+          }
+        },
+        {
+          "mid": "m5",
+          "ordinal": 5,
+          "message": {
+            "role": "tool",
+            "content": [{
+              "type": "tool_result",
+              "content": { "kind": "text", "text": "The semantic index is still building. One lexical match: docs/catalog.md. Search status: partial/incomplete." },
+              "is_error": false
+            }]
+          }
+        }
+      ]
+    }
+  }
+}

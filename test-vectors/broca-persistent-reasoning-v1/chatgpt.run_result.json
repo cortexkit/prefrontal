@@ -1,0 +1,1 @@
+{"result":{"usage":{"steps":2,"unreported_steps":2,"by_model":[{"provider":"fake","model":"fake","steps":2,"unreported_steps":2}]},"run_id":"run-sid-GOdX0NPiZmxOm0CSq1ZkR4","state":"completed","final_message":{"ordinal":4,"mid":"g3265ea27ec7f10a8.22","text":"Measured; the work took under a second."}}}

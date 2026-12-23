@@ -1,0 +1,36 @@
+{
+  "request": {
+    "method": "catalog_consumer.check",
+    "params": {
+      "packages": [
+        {
+          "archive_sha256": "4e4f4c33cf3b841d79b52be7a73bdcff652a63cc5ed07ffe0d65a601227a7523",
+          "capabilities": [],
+          "has_scripts": false,
+          "kind": "flow",
+          "manifest_sha256": "dbe42917e790dccce435bf271a04544d19a9d9f4063c9f23fff72e268c88c6f0",
+          "name": "@example/flow-watch",
+          "publisher_fingerprint": "0303030303030303030303030303030303030303030303030303030303030303",
+          "range": "=1.0.1",
+          "root": true,
+          "root_certified": false,
+          "trust": "trusted",
+          "version": "1.0.1"
+        }
+      ],
+      "plan_id": "plan:catalog-consumer-fixture"
+    }
+  },
+  "response": {
+    "result": {
+      "ok": false,
+      "refusals": [
+        {
+          "field": "version",
+          "package": "@example/flow-watch",
+          "reason": "this version already has different bytes"
+        }
+      ]
+    }
+  }
+}

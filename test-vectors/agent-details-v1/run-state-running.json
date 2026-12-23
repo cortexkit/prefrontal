@@ -1,0 +1,428 @@
+{
+  "reply": {
+    "result": {
+      "activeCounts": {
+        "consult": 1,
+        "mason": 2,
+        "spec_campaign": 1
+      },
+      "closedAsks": [
+        {
+          "answer": "Use the smaller design",
+          "askId": "ask_text",
+          "closedAtMs": 600,
+          "outcome": "answered",
+          "question": "Which design?"
+        },
+        {
+          "answer": "Ship it",
+          "askId": "ask_answered",
+          "closedAtMs": 600,
+          "outcome": "answered",
+          "question": "Which design?"
+        },
+        {
+          "askId": "ask_dismissed",
+          "closedAtMs": 500,
+          "outcome": "dismissed",
+          "question": "Which design?"
+        },
+        {
+          "askId": "ask_expired",
+          "closedAtMs": 400,
+          "outcome": "expired",
+          "question": "Which design?"
+        }
+      ],
+      "paused": [],
+      "pausedCounts": {},
+      "project": {
+        "id": "agent_aaaaaaaa"
+      },
+      "reports": [],
+      "running": [
+        {
+          "executions": [
+            {
+              "harness": "broca",
+              "rawSession": "bg_broca_first",
+              "runIds": [
+                "run-sid-first-1",
+                "run-sid-first-2"
+              ],
+              "runner": "broca",
+              "session": "alfonso:bg_broca_first"
+            },
+            {
+              "harness": "broca",
+              "rawSession": "session-bg_broca",
+              "runIds": [
+                "activity-live"
+              ],
+              "runner": "broca",
+              "session": "alfonso:session-bg_broca"
+            }
+          ],
+          "id": "wi_bg_broca",
+          "kind": "mason",
+          "model": "fixture/accounts/fireworks/models/deepseek-v3",
+          "pausedTotalMs": 0,
+          "prompt": "Fix retry handling in the provider client. Keep the public API unchanged.",
+          "runState": {
+            "sinceMs": 600,
+            "state": "running"
+          },
+          "session": {
+            "harness": "broca",
+            "runner": "broca",
+            "session": "alfonso:session-bg_broca"
+          },
+          "startedAtMs": 300,
+          "status": "running",
+          "title": "Fix retry handling",
+          "variant": "high"
+        },
+        {
+          "executions": [
+            {
+              "harness": "opencode",
+              "rawSession": "session-bg_native",
+              "runIds": [],
+              "runner": "opencode",
+              "session": "session-bg_native"
+            }
+          ],
+          "id": "wi_bg_native",
+          "kind": "mason",
+          "model": "fixture/worker",
+          "pausedTotalMs": 0,
+          "prompt": "Repository worktree: /fixture/worktrees/bg_native\nPort the timeline cursor tests to the shared scratch root. Keep the test names.",
+          "startedAtMs": 200,
+          "status": "running",
+          "title": "Port the timeline cursor tests to the shared scratch root."
+        },
+        {
+          "executions": [
+            {
+              "harness": "broca",
+              "rawSession": "consult-athena-classify",
+              "runIds": [
+                "run-sid-consult-classify"
+              ],
+              "runner": "broca",
+              "session": "alfonso:consult-athena-classify"
+            },
+            {
+              "harness": "broca",
+              "rawSession": "consult-athena-seat-1",
+              "runIds": [
+                "run-sid-consult-seat"
+              ],
+              "runner": "broca",
+              "session": "alfonso:consult-athena-seat-1"
+            },
+            {
+              "harness": "broca",
+              "rawSession": "consult-athena-seat-2",
+              "runIds": [],
+              "runner": "broca",
+              "session": "alfonso:consult-athena-seat-2"
+            }
+          ],
+          "id": "ct_athena",
+          "kind": "consult",
+          "prompt": "Design review of the rich UI design note (docs/example-design.md). Focus on the phone layout.",
+          "startedAtMs": 150,
+          "status": "classify",
+          "title": "Design review of the rich UI design note…"
+        },
+        {
+          "id": "ct_spec",
+          "kind": "spec_campaign",
+          "prompt": "draft: /fixture/specs/example.md",
+          "startedAtMs": 100,
+          "status": "classify",
+          "title": "Example library refire"
+        }
+      ],
+      "runningCounts": {
+        "consult": 1,
+        "mason": 2,
+        "spec_campaign": 1
+      },
+      "statusHistory": [
+        {
+          "atMs": 1699999999800,
+          "state": "working",
+          "text": "Starting the next release"
+        }
+      ],
+      "timeline": {
+        "events": [
+          {
+            "atMs": 1699999999800,
+            "id": "b11.0",
+            "kind": "status",
+            "state": "working",
+            "text": "Starting the next release"
+          },
+          {
+            "atMs": 1699999999800,
+            "change": "added",
+            "id": "b10.0",
+            "itemCount": 0,
+            "kind": "lane",
+            "laneId": "ln_0000000000000004",
+            "laneTitle": "Next release"
+          },
+          {
+            "atMs": 1699999999700,
+            "change": "retired",
+            "id": "b9.0",
+            "kind": "lane",
+            "laneId": "ln_0000000000000001",
+            "laneTitle": "App delivery"
+          },
+          {
+            "atMs": 1699999999600,
+            "change": "state",
+            "from": "done",
+            "id": "b8.0",
+            "itemId": "it_0000000000000002",
+            "itemText": "Ship the app",
+            "kind": "item",
+            "laneId": "ln_0000000000000001",
+            "laneTitle": "App delivery",
+            "to": "active"
+          },
+          {
+            "atMs": 1699999999500,
+            "change": "removed",
+            "id": "b7.0",
+            "itemId": "it_0000000000000003",
+            "itemText": "Review the app",
+            "kind": "item",
+            "laneId": "ln_0000000000000001",
+            "laneTitle": "App delivery"
+          },
+          {
+            "atMs": 1699999999400,
+            "change": "state",
+            "from": "blocked",
+            "id": "b6.0",
+            "itemId": "it_0000000000000003",
+            "itemText": "Review the app",
+            "kind": "item",
+            "laneId": "ln_0000000000000001",
+            "laneTitle": "App delivery",
+            "to": "blocked",
+            "wait": {
+              "on": "external",
+              "ref": "external:second review"
+            }
+          },
+          {
+            "atMs": 1699999999300,
+            "change": "state",
+            "from": "active",
+            "id": "b5.0",
+            "itemId": "it_0000000000000003",
+            "itemText": "Review the app",
+            "kind": "item",
+            "laneId": "ln_0000000000000001",
+            "laneTitle": "App delivery",
+            "to": "blocked",
+            "wait": {
+              "on": "external",
+              "ref": "external:first review"
+            }
+          },
+          {
+            "atMs": 1699999999200,
+            "change": "state",
+            "from": "active",
+            "id": "b4.0",
+            "itemId": "it_0000000000000002",
+            "itemText": "Ship the app",
+            "kind": "item",
+            "laneId": "ln_0000000000000001",
+            "laneTitle": "App delivery",
+            "to": "done"
+          },
+          {
+            "atMs": 1699999999100,
+            "change": "added",
+            "id": "b3.0",
+            "itemId": "it_0000000000000003",
+            "itemText": "Review the app",
+            "kind": "item",
+            "laneId": "ln_0000000000000001",
+            "laneTitle": "App delivery"
+          },
+          {
+            "atMs": 1699999999000,
+            "change": "added",
+            "id": "b2.0",
+            "itemCount": 1,
+            "kind": "lane",
+            "laneId": "ln_0000000000000001",
+            "laneTitle": "App delivery"
+          },
+          {
+            "atMs": 1684448000000,
+            "id": "b1.0",
+            "kind": "status",
+            "state": "working",
+            "text": "An early status post"
+          }
+        ]
+      },
+      "work": [
+        {
+          "executions": [
+            {
+              "harness": "broca",
+              "rawSession": "bg_broca_first",
+              "runIds": [
+                "run-sid-first-1",
+                "run-sid-first-2"
+              ],
+              "runner": "broca",
+              "session": "alfonso:bg_broca_first"
+            },
+            {
+              "harness": "broca",
+              "rawSession": "session-bg_broca",
+              "runIds": [
+                "activity-live"
+              ],
+              "runner": "broca",
+              "session": "alfonso:session-bg_broca"
+            }
+          ],
+          "id": "wi_bg_broca",
+          "kind": "mason",
+          "model": "fixture/accounts/fireworks/models/deepseek-v3",
+          "pausedTotalMs": 0,
+          "prompt": "Fix retry handling in the provider client. Keep the public API unchanged.",
+          "runState": {
+            "sinceMs": 600,
+            "state": "running"
+          },
+          "session": {
+            "harness": "broca",
+            "runner": "broca",
+            "session": "alfonso:session-bg_broca"
+          },
+          "startedAtMs": 300,
+          "status": "running",
+          "title": "Fix retry handling",
+          "variant": "high"
+        },
+        {
+          "endedAtMs": 350,
+          "executions": [
+            {
+              "harness": "broca",
+              "label": "Repository worktree: /fixture/repo Find the design constraints for the agent pa…",
+              "rawSession": "sidekick-lead",
+              "runIds": [],
+              "runner": "broca",
+              "session": "alfonso:sidekick-lead"
+            }
+          ],
+          "id": "sk_research",
+          "kind": "sidekick",
+          "model": "fixture/reader",
+          "prompt": "Repository worktree: /fixture/repo\nFind the design constraints for the agent page. Cite the files you read.",
+          "session": {
+            "harness": "broca",
+            "runner": "broca",
+            "session": "alfonso:sidekick-lead"
+          },
+          "startedAtMs": 250,
+          "status": "answered",
+          "title": "Find the design constraints for the agent page."
+        },
+        {
+          "executions": [
+            {
+              "harness": "opencode",
+              "rawSession": "session-bg_native",
+              "runIds": [],
+              "runner": "opencode",
+              "session": "session-bg_native"
+            }
+          ],
+          "id": "wi_bg_native",
+          "kind": "mason",
+          "model": "fixture/worker",
+          "pausedTotalMs": 0,
+          "prompt": "Repository worktree: /fixture/worktrees/bg_native\nPort the timeline cursor tests to the shared scratch root. Keep the test names.",
+          "startedAtMs": 200,
+          "status": "running",
+          "title": "Port the timeline cursor tests to the shared scratch root."
+        },
+        {
+          "executions": [
+            {
+              "harness": "broca",
+              "rawSession": "consult-athena-classify",
+              "runIds": [
+                "run-sid-consult-classify"
+              ],
+              "runner": "broca",
+              "session": "alfonso:consult-athena-classify"
+            },
+            {
+              "harness": "broca",
+              "rawSession": "consult-athena-seat-1",
+              "runIds": [
+                "run-sid-consult-seat"
+              ],
+              "runner": "broca",
+              "session": "alfonso:consult-athena-seat-1"
+            },
+            {
+              "harness": "broca",
+              "rawSession": "consult-athena-seat-2",
+              "runIds": [],
+              "runner": "broca",
+              "session": "alfonso:consult-athena-seat-2"
+            }
+          ],
+          "id": "ct_athena",
+          "kind": "consult",
+          "prompt": "Design review of the rich UI design note (docs/example-design.md). Focus on the phone layout.",
+          "startedAtMs": 150,
+          "status": "classify",
+          "title": "Design review of the rich UI design note…"
+        },
+        {
+          "id": "ct_spec",
+          "kind": "spec_campaign",
+          "prompt": "draft: /fixture/specs/example.md",
+          "startedAtMs": 100,
+          "status": "classify",
+          "title": "Example library refire"
+        }
+      ],
+      "workCounts": {
+        "consult": 1,
+        "mason": 2,
+        "sidekick": 1,
+        "spec_campaign": 1
+      }
+    }
+  },
+  "request": {
+    "method": "agent.details",
+    "params": {
+      "agentId": "agent_aaaaaaaa"
+    }
+  },
+  "route": {
+    "harness": "fed-phone:details",
+    "principal": "reserved:callosum"
+  }
+}

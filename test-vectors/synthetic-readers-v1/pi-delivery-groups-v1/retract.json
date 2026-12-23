@@ -1,0 +1,22 @@
+{
+  "already_started": "already_started",
+  "kept_send_status": {
+    "delivered": {
+      "as": "turn",
+      "ref": "run_2d46d3b25dc81210c8d693b2"
+    },
+    "run_id": "run_2d46d3b25dc81210c8d693b2",
+    "state": "active"
+  },
+  "not_pending": "not_pending",
+  "pending_send": {
+    "state": "pending",
+    "submission_id": "[\"prefrontal-core\",\"withdraw\"]"
+  },
+  "retracted": "retracted",
+  "send_retracted": {
+    "code": "send_retracted",
+    "detail": null,
+    "message": "Submission withdrawn."
+  }
+}

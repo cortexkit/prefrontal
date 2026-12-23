@@ -1,0 +1,54 @@
+# Private investigation, audit, research, and design history stays out of Git.
+/reports/
+/plans/
+
+# CortexKit in-project working folder: private by default. The gate enforces the
+# same allowlist in the index so a stray negation cannot expose a tracked file.
+.cortexkit/*
+!.cortexkit/release-notes/
+!.cortexkit/rules/
+!.cortexkit/WORKER.md
+# Top-level module settings; keep this separate so the convention is easy to narrow.
+!.cortexkit/*.jsonc
+# Machine-local restart-gate state: rig stamps, CI evidence, the forced-restart
+# log. The gate refuses a dirty tree, so its own output must not dirty it.
+.cortexkit/state/
+# Private maintainer scripts; carried to the main checkout at settle, never committed.
+.cortexkit/scripts/
+# Magic Context's per-project settings file; machine-local, written by its plugin.
+.cortexkit/magic-context.jsonc
+# A tracked .opencode/ would make OpenCode install its plugin package again in
+# every new worktree before a session can start there.
+.opencode/
+node_modules/
+
+# Build output
+dist/
+
+# Python writes this beside scripts that a test imports.
+__pycache__/
+
+# Per-user configuration
+.env
+.env.local
+
+# Editor and file manager state
+.DS_Store
+.idea/
+.vscode/
+Thumbs.db
+*.swp
+*.swo
+
+# This workspace tracks bun.lock.
+package-lock.json
+yarn.lock
+*.bun-build
+*.log
+npm-debug.log*
+
+# Rust build output
+/target/
+
+# Per-host restart-gate pointer; machine-local, never shared.
+.cortexkit/config/host-restart.env

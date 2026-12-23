@@ -1,0 +1,16 @@
+{
+  "request": {
+    "method": "package.supersede",
+    "params": {
+      "by": "cortexkit--flow-remind-at",
+      "package": "remind-at"
+    }
+  },
+  "response": {
+    "error": {
+      "code": "supersede_target_not_installed",
+      "detail": null,
+      "message": "supersede_target_not_installed"
+    }
+  }
+}

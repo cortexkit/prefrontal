@@ -1,0 +1,13 @@
+wi_show ·  · unknown
+file fence: none (any path in the checkout)
+EVIDENCE
+1. control: restored local renderer
+   expected_red: renderer_deleted
+   captured_output: test renderer_deleted ... FAILED
+   applied_evidence: src/b.ts | 1 + then empty
+   outcome: undefended
+2. control: -
+   expected_red: -
+   captured_output: CLAIMED, NO OUTPUT CAPTURED
+   applied_evidence: -
+   outcome: UNSTATED OUTCOME

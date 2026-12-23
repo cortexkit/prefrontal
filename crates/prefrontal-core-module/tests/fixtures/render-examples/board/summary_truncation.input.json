@@ -1,0 +1,87 @@
+{
+  "args": {
+    "verb": "show"
+  },
+  "reply": {
+    "state": {
+      "roomId": "rm_board_ses_corpus",
+      "sessionId": "ses_corpus",
+      "vocabulary": "board-wire-v1",
+      "servedSeq": 17,
+      "lanes": [
+        "asks",
+        "status",
+        "artifacts",
+        "work"
+      ],
+      "laneBlocks": [],
+      "blocks": [
+        {
+          "blockId": "status.main",
+          "lane": "status",
+          "kind": "status",
+          "rev": 1,
+          "props": {
+            "text": "Reviewing the deliberately pre-truncated digest…"
+          },
+          "digest": {
+            "title": "unused"
+          }
+        },
+        {
+          "blockId": "ask-fallback-identifier-that-is-already-truncated…",
+          "lane": "asks",
+          "kind": "question",
+          "rev": 1,
+          "props": {
+            "status": "pending",
+            "askedAt": 4102441140000
+          },
+          "updatedAtMs": 4102437600000
+        },
+        {
+          "blockId": "ask-closed",
+          "lane": "asks",
+          "kind": "question",
+          "rev": 2,
+          "props": {
+            "status": "answered",
+            "requestId": "closed"
+          },
+          "updatedAtMs": 4102444800000
+        },
+        {
+          "blockId": "work:running",
+          "lane": "work",
+          "kind": "task",
+          "rev": 1,
+          "props": {
+            "status": "in_progress"
+          }
+        },
+        {
+          "blockId": "work:done",
+          "lane": "work",
+          "kind": "task",
+          "rev": 1,
+          "props": {
+            "status": "done"
+          }
+        }
+      ],
+      "health": {
+        "kind": "health",
+        "props": {
+          "rung2Counters": {
+            "turnFinalQuestionsWithoutAsk": 0
+          },
+          "rung3Counters": {
+            "nudges": 0,
+            "staleChipShown": false
+          }
+        }
+      }
+    }
+  },
+  "now_ms": 4102444800000
+}

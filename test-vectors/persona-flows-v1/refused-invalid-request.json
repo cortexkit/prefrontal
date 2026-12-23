@@ -1,0 +1,18 @@
+{
+  "frame": "error",
+  "reply": {
+    "code": "invalid_request",
+    "message": "persona.flows.list takes exactly one field, agent: an agent id or live name"
+  },
+  "request": {
+    "method": "persona.flows.list",
+    "params": {
+      "agent": 42
+    }
+  },
+  "route": {
+    "operator_app": "alfonso-desktop",
+    "principal": "direct",
+    "surface": "management"
+  }
+}

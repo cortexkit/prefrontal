@@ -1,0 +1,82 @@
+{
+  "context_version": "persona-context/v1",
+  "kind": "agent",
+  "target": {
+    "kind": "agent",
+    "role": "alfonso"
+  },
+  "context": {
+    "agent": {
+      "name": null,
+      "agent_id": null,
+      "project": null,
+      "workspace": null,
+      "role": "alfonso"
+    },
+    "model": {
+      "provider": "openrouter",
+      "id": "qwen/qwen3-coder",
+      "family": "qwen",
+      "variant": "default"
+    },
+    "harness": {
+      "id": "pi",
+      "capabilities": {
+        "steer_native": true,
+        "enqueue_native": true
+      }
+    },
+    "tools": {
+      "ask": true,
+      "athena": true,
+      "knowhow": true,
+      "peer_inbox": true,
+      "peer_list": true,
+      "peer_send": true,
+      "read": true,
+      "room": true,
+      "room_wait": true
+    },
+    "mcp": {},
+    "demand": {
+      "iq": 100,
+      "eq": 90
+    },
+    "config": {
+      "tools": {
+        "mode": "unknown"
+      },
+      "board": {
+        "enabled": false
+      },
+      "athena": {
+        "enabled": true
+      },
+      "status_line": {
+        "gh": true
+      },
+      "substrates": {
+        "default": "pi",
+        "workloads": {}
+      }
+    },
+    "env": {
+      "os": "linux",
+      "timezone": "UTC",
+      "locale": "en-US"
+    }
+  },
+  "correlation": {
+    "session_id": "s",
+    "turn_id": "session-start:1"
+  },
+  "delivery": {
+    "environment": {
+      "cwd": "/fixture/worktree",
+      "platform": "linux",
+      "date": "2026-01-01",
+      "timezone": "UTC",
+      "locale": "en-US"
+    }
+  }
+}

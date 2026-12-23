@@ -1,0 +1,27 @@
+{
+  "error": {
+    "code": "persona_conflict",
+    "detail": {
+      "persona": {
+        "approved": true,
+        "card": "none",
+        "grew": [],
+        "reason": "persona_conflict"
+      }
+    },
+    "message": "the persona already pins this version with a different digest or source"
+  },
+  "method": "package.register",
+  "params": {
+    "manifest": "{\"audience\":{\"id\":\"$self\",\"kind\":\"agent\"},\"explanation\":\"Handles a review event for the agent assigned to this package.\",\"id\":\"persona-sample\",\"purpose\":\"Exercise package persona approval.\",\"sinks\":[{\"agent\":\"$audience\",\"digest_max\":\"silent\"}],\"trigger\":{\"events\":[{\"module\":\"plexus\",\"name\":\"pull_request_review\",\"version\":1}]},\"version\":1}",
+    "persona": {
+      "digest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "id": "alfonso",
+      "source": {
+        "kind": "module",
+        "module": "prefrontal"
+      }
+    },
+    "script": "return 1;"
+  }
+}

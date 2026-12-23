@@ -1,0 +1,580 @@
+{
+  "capability": "rich-ui-carrier/v1",
+  "catalog_list": {
+    "modules": [
+      {
+        "capabilities": {
+          "provides": [
+            "rich-ui-carrier/v1"
+          ]
+        },
+        "module_id": "occipital",
+        "nonce_verified": true
+      }
+    ]
+  },
+  "log": [
+    "rich-UI carrier occipital not listed on scope <scope 2> (session bg_over_limit): 17 targets exceed the daemon's limit of 16 per carrier"
+  ],
+  "scopes": [
+    {
+      "carriers": [
+        {
+          "principal": {
+            "kind": "reserved",
+            "module_id": "broca"
+          }
+        },
+        {
+          "principal": {
+            "kind": "reserved",
+            "module_id": "aft"
+          },
+          "targets": [
+            "plexus",
+            "prefrontal",
+            "cingulate",
+            "claustrum",
+            "broca"
+          ]
+        },
+        {
+          "principal": {
+            "kind": "reserved",
+            "module_id": "plexus"
+          },
+          "targets": [
+            "prefrontal",
+            "cingulate",
+            "striatum"
+          ]
+        },
+        {
+          "principal": {
+            "kind": "reserved",
+            "module_id": "cerebellum"
+          },
+          "targets": [
+            "cingulate"
+          ]
+        },
+        {
+          "principal": {
+            "kind": "reserved",
+            "module_id": "colliculus"
+          },
+          "targets": [
+            "striatum",
+            "prefrontal",
+            "cingulate"
+          ]
+        },
+        {
+          "principal": {
+            "kind": "reserved",
+            "module_id": "occipital"
+          },
+          "targets": [
+            "broca",
+            "m00",
+            "m01",
+            "m02",
+            "m03",
+            "m04",
+            "m05",
+            "m06",
+            "m07",
+            "m08",
+            "m09",
+            "m10",
+            "m11",
+            "m12",
+            "m13",
+            "m14"
+          ]
+        }
+      ],
+      "hosting_runner": "broca",
+      "rich_ui_carrier": {
+        "principal": {
+          "kind": "reserved",
+          "module_id": "occipital"
+        },
+        "targets": [
+          "broca",
+          "m00",
+          "m01",
+          "m02",
+          "m03",
+          "m04",
+          "m05",
+          "m06",
+          "m07",
+          "m08",
+          "m09",
+          "m10",
+          "m11",
+          "m12",
+          "m13",
+          "m14"
+        ]
+      },
+      "scope": "<scope 1>",
+      "session": {
+        "harness": "broca",
+        "kind": "worker",
+        "task_id": "bg_at_limit"
+      },
+      "tools": {
+        "plan": {
+          "composition": {
+            "providers": [
+              {
+                "provider": "m00",
+                "tools": [
+                  {
+                    "capabilities": [
+                      "chart/v1",
+                      "tool.view/v1"
+                    ],
+                    "name": "plot"
+                  }
+                ]
+              },
+              {
+                "provider": "m01",
+                "tools": [
+                  {
+                    "capabilities": [
+                      "chart/v1",
+                      "tool.view/v1"
+                    ],
+                    "name": "plot"
+                  }
+                ]
+              },
+              {
+                "provider": "m02",
+                "tools": [
+                  {
+                    "capabilities": [
+                      "chart/v1",
+                      "tool.view/v1"
+                    ],
+                    "name": "plot"
+                  }
+                ]
+              },
+              {
+                "provider": "m03",
+                "tools": [
+                  {
+                    "capabilities": [
+                      "chart/v1",
+                      "tool.view/v1"
+                    ],
+                    "name": "plot"
+                  }
+                ]
+              },
+              {
+                "provider": "m04",
+                "tools": [
+                  {
+                    "capabilities": [
+                      "chart/v1",
+                      "tool.view/v1"
+                    ],
+                    "name": "plot"
+                  }
+                ]
+              },
+              {
+                "provider": "m05",
+                "tools": [
+                  {
+                    "capabilities": [
+                      "chart/v1",
+                      "tool.view/v1"
+                    ],
+                    "name": "plot"
+                  }
+                ]
+              },
+              {
+                "provider": "m06",
+                "tools": [
+                  {
+                    "capabilities": [
+                      "chart/v1",
+                      "tool.view/v1"
+                    ],
+                    "name": "plot"
+                  }
+                ]
+              },
+              {
+                "provider": "m07",
+                "tools": [
+                  {
+                    "capabilities": [
+                      "chart/v1",
+                      "tool.view/v1"
+                    ],
+                    "name": "plot"
+                  }
+                ]
+              },
+              {
+                "provider": "m08",
+                "tools": [
+                  {
+                    "capabilities": [
+                      "chart/v1",
+                      "tool.view/v1"
+                    ],
+                    "name": "plot"
+                  }
+                ]
+              },
+              {
+                "provider": "m09",
+                "tools": [
+                  {
+                    "capabilities": [
+                      "chart/v1",
+                      "tool.view/v1"
+                    ],
+                    "name": "plot"
+                  }
+                ]
+              },
+              {
+                "provider": "m10",
+                "tools": [
+                  {
+                    "capabilities": [
+                      "chart/v1",
+                      "tool.view/v1"
+                    ],
+                    "name": "plot"
+                  }
+                ]
+              },
+              {
+                "provider": "m11",
+                "tools": [
+                  {
+                    "capabilities": [
+                      "chart/v1",
+                      "tool.view/v1"
+                    ],
+                    "name": "plot"
+                  }
+                ]
+              },
+              {
+                "provider": "m12",
+                "tools": [
+                  {
+                    "capabilities": [
+                      "chart/v1",
+                      "tool.view/v1"
+                    ],
+                    "name": "plot"
+                  }
+                ]
+              },
+              {
+                "provider": "m13",
+                "tools": [
+                  {
+                    "capabilities": [
+                      "chart/v1",
+                      "tool.view/v1"
+                    ],
+                    "name": "plot"
+                  }
+                ]
+              },
+              {
+                "provider": "m14",
+                "tools": [
+                  {
+                    "capabilities": [
+                      "chart/v1",
+                      "tool.view/v1"
+                    ],
+                    "name": "plot"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "carriers": [
+        {
+          "principal": {
+            "kind": "reserved",
+            "module_id": "broca"
+          }
+        },
+        {
+          "principal": {
+            "kind": "reserved",
+            "module_id": "aft"
+          },
+          "targets": [
+            "plexus",
+            "prefrontal",
+            "cingulate",
+            "claustrum",
+            "broca"
+          ]
+        },
+        {
+          "principal": {
+            "kind": "reserved",
+            "module_id": "plexus"
+          },
+          "targets": [
+            "prefrontal",
+            "cingulate",
+            "striatum"
+          ]
+        },
+        {
+          "principal": {
+            "kind": "reserved",
+            "module_id": "cerebellum"
+          },
+          "targets": [
+            "cingulate"
+          ]
+        },
+        {
+          "principal": {
+            "kind": "reserved",
+            "module_id": "colliculus"
+          },
+          "targets": [
+            "striatum",
+            "prefrontal",
+            "cingulate"
+          ]
+        }
+      ],
+      "hosting_runner": "broca",
+      "rich_ui_carrier": null,
+      "scope": "<scope 2>",
+      "session": {
+        "harness": "broca",
+        "kind": "worker",
+        "task_id": "bg_over_limit"
+      },
+      "tools": {
+        "plan": {
+          "composition": {
+            "providers": [
+              {
+                "provider": "m00",
+                "tools": [
+                  {
+                    "capabilities": [
+                      "chart/v1",
+                      "tool.view/v1"
+                    ],
+                    "name": "plot"
+                  }
+                ]
+              },
+              {
+                "provider": "m01",
+                "tools": [
+                  {
+                    "capabilities": [
+                      "chart/v1",
+                      "tool.view/v1"
+                    ],
+                    "name": "plot"
+                  }
+                ]
+              },
+              {
+                "provider": "m02",
+                "tools": [
+                  {
+                    "capabilities": [
+                      "chart/v1",
+                      "tool.view/v1"
+                    ],
+                    "name": "plot"
+                  }
+                ]
+              },
+              {
+                "provider": "m03",
+                "tools": [
+                  {
+                    "capabilities": [
+                      "chart/v1",
+                      "tool.view/v1"
+                    ],
+                    "name": "plot"
+                  }
+                ]
+              },
+              {
+                "provider": "m04",
+                "tools": [
+                  {
+                    "capabilities": [
+                      "chart/v1",
+                      "tool.view/v1"
+                    ],
+                    "name": "plot"
+                  }
+                ]
+              },
+              {
+                "provider": "m05",
+                "tools": [
+                  {
+                    "capabilities": [
+                      "chart/v1",
+                      "tool.view/v1"
+                    ],
+                    "name": "plot"
+                  }
+                ]
+              },
+              {
+                "provider": "m06",
+                "tools": [
+                  {
+                    "capabilities": [
+                      "chart/v1",
+                      "tool.view/v1"
+                    ],
+                    "name": "plot"
+                  }
+                ]
+              },
+              {
+                "provider": "m07",
+                "tools": [
+                  {
+                    "capabilities": [
+                      "chart/v1",
+                      "tool.view/v1"
+                    ],
+                    "name": "plot"
+                  }
+                ]
+              },
+              {
+                "provider": "m08",
+                "tools": [
+                  {
+                    "capabilities": [
+                      "chart/v1",
+                      "tool.view/v1"
+                    ],
+                    "name": "plot"
+                  }
+                ]
+              },
+              {
+                "provider": "m09",
+                "tools": [
+                  {
+                    "capabilities": [
+                      "chart/v1",
+                      "tool.view/v1"
+                    ],
+                    "name": "plot"
+                  }
+                ]
+              },
+              {
+                "provider": "m10",
+                "tools": [
+                  {
+                    "capabilities": [
+                      "chart/v1",
+                      "tool.view/v1"
+                    ],
+                    "name": "plot"
+                  }
+                ]
+              },
+              {
+                "provider": "m11",
+                "tools": [
+                  {
+                    "capabilities": [
+                      "chart/v1",
+                      "tool.view/v1"
+                    ],
+                    "name": "plot"
+                  }
+                ]
+              },
+              {
+                "provider": "m12",
+                "tools": [
+                  {
+                    "capabilities": [
+                      "chart/v1",
+                      "tool.view/v1"
+                    ],
+                    "name": "plot"
+                  }
+                ]
+              },
+              {
+                "provider": "m13",
+                "tools": [
+                  {
+                    "capabilities": [
+                      "chart/v1",
+                      "tool.view/v1"
+                    ],
+                    "name": "plot"
+                  }
+                ]
+              },
+              {
+                "provider": "m14",
+                "tools": [
+                  {
+                    "capabilities": [
+                      "chart/v1",
+                      "tool.view/v1"
+                    ],
+                    "name": "plot"
+                  }
+                ]
+              },
+              {
+                "provider": "m15",
+                "tools": [
+                  {
+                    "capabilities": [
+                      "chart/v1",
+                      "tool.view/v1"
+                    ],
+                    "name": "plot"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

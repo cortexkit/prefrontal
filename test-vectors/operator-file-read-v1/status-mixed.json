@@ -1,0 +1,20 @@
+{
+  "reply": "{\"result\":{\"entries\":[{\"mtimeMs\":1700000000000,\"size\":3,\"status\":\"exists\"},{\"status\":\"missing\"},{\"status\":\"not_a_regular_file\"},{\"error\":{\"code\":\"path_not_absolute\",\"message\":\"path must be absolute\"}}]}}",
+  "request": {
+    "method": "operator.file_status",
+    "params": {
+      "paths": [
+        "$FIXTURE_ROOT/small.txt",
+        "$FIXTURE_ROOT/missing",
+        "$FIXTURE_ROOT",
+        "relative.txt"
+      ]
+    },
+    "route": {
+      "harness": "fed-phone:operator-file-fixture",
+      "operator": true,
+      "principal": "reserved:callosum",
+      "session": "ckios-operator-file-fixture"
+    }
+  }
+}

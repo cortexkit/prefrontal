@@ -1,0 +1,23 @@
+{
+  "operator": true,
+  "reply": {
+    "code": "invalid_params",
+    "detail": {
+      "field": "plan.model",
+      "reason": "unsupported_model"
+    },
+    "message": "The head's runner can't run this model, so the head keeps its current model."
+  },
+  "request": {
+    "method": "runner_head.set_model",
+    "params": {
+      "agent_id": "agent_00000011",
+      "model": {
+        "model": "missing-model",
+        "provider": "anthropic",
+        "service_tier": "fast",
+        "variant": "medium"
+      }
+    }
+  }
+}

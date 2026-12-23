@@ -1,0 +1,30 @@
+[package]
+name = "prefrontal-process"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "Child process builders that disclaim macOS TCC responsibility."
+
+[dependencies]
+tokio = { workspace = true, features = ["process"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+tracing = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = [
+    "Wdk_System_SystemInformation",
+    "Win32_Globalization",
+    "Win32_Security",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+] }
+
+[dev-dependencies]
+prefrontal-test-support = { path = "../prefrontal-test-support" }
+tokio = { workspace = true, features = ["process", "rt-multi-thread", "macros", "time"] }

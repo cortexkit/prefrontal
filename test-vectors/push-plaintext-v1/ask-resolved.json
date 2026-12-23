@@ -1,0 +1,6 @@
+{
+  "askId": "ask_pointer_only",
+  "eventAtMs": 3001,
+  "kind": "ask_resolved",
+  "machineId": "machine-from-hello"
+}

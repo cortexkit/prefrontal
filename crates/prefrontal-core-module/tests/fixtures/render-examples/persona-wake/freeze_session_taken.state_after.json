@@ -1,0 +1,10 @@
+{
+  "emitted_effects": [],
+  "frozen_sessions": [
+    "session-freeze-taken"
+  ],
+  "idempotent": true,
+  "retained_sessions": [
+    "session-freeze-taken"
+  ]
+}

@@ -1,0 +1,105 @@
+{
+  "history_version": 1,
+  "incarnation": "inc_96a55e4cfa2547539057c90fcd129f99",
+  "messages": [
+    {
+      "mid": "reader-user",
+      "ordinal": 1,
+      "row": {
+        "parts": [
+          {
+            "part": "0",
+            "text": "Please summarize this.",
+            "type": "text"
+          }
+        ],
+        "role": "user",
+        "text": "Please summarize this."
+      },
+      "written_at": 1000
+    },
+    {
+      "mid": "reader-say",
+      "ordinal": 2,
+      "row": {
+        "parts": [
+          {
+            "part": "0",
+            "text": "I am checking the report.",
+            "type": "text"
+          }
+        ],
+        "reply_method": "say",
+        "role": "assistant",
+        "text": "I am checking the report."
+      },
+      "written_at": 1000
+    },
+    {
+      "mid": "reader-steer",
+      "ordinal": 3,
+      "row": {
+        "parts": [
+          {
+            "part": "0",
+            "text": "Focus on the results.",
+            "type": "text"
+          }
+        ],
+        "role": "user",
+        "text": "Focus on the results."
+      },
+      "written_at": 1000
+    },
+    {
+      "mid": "reader-tool",
+      "ordinal": 4,
+      "row": {
+        "parts": [
+          {
+            "content": "Read result.",
+            "part": "0",
+            "tool_call_id": "call-1",
+            "type": "tool_result"
+          }
+        ],
+        "role": "toolResult",
+        "text": ""
+      },
+      "written_at": 1000
+    },
+    {
+      "mid": "reader-text",
+      "ordinal": 5,
+      "row": {
+        "parts": [
+          {
+            "part": "0",
+            "text": "The results are ready.",
+            "type": "text"
+          }
+        ],
+        "reply_method": "text",
+        "role": "assistant",
+        "text": "The results are ready."
+      },
+      "written_at": 1000
+    },
+    {
+      "mid": "reader-old",
+      "ordinal": 6,
+      "row": {
+        "parts": [
+          {
+            "part": "0",
+            "text": "An earlier unstamped answer.",
+            "type": "text"
+          }
+        ],
+        "role": "assistant",
+        "text": "An earlier unstamped answer."
+      },
+      "written_at": 1000
+    }
+  ]
+}

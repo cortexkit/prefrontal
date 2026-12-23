@@ -1,0 +1,22 @@
+{
+  "frame": {
+    "binary": false,
+    "flags": 2,
+    "type": "error"
+  },
+  "reply": {
+    "code": "range_too_large",
+    "detail": {
+      "maxLength": 1048576
+    },
+    "message": "length exceeds the maximum raw-byte range"
+  },
+  "request": {
+    "method": "artifact.read_range",
+    "params": {
+      "artifactId": "art_0000000000000010",
+      "length": 1048577,
+      "offset": 0
+    }
+  }
+}

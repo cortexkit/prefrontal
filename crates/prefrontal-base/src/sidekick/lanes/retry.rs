@@ -1,0 +1,1066 @@
+//! Route attempts for one task session or review group: which route the next
+//! attempt runs on, and how long it waits first.
+//!
+//! A transient provider failure (an HTTP 429, a 5xx, an Anthropic 529
+//! overload, which Broca classes `transient`) asks the same
+//! route again after a pause: the provider's `retry_after` when it names one,
+//! otherwise 1 s, 4 s, then 16 s. After a route's second failure the next
+//! attempt asks routing for another route, excluding every route tried so far.
+//! Account refusals move to another provider at once. Typed caller and
+//! content failures stop the request: changing models cannot fix caller
+//! errors or turn the reader's own content into a transport failure.
+//! A retryable refusal of a send before the runner started a run (a full
+//! concurrency cap, for example) asks routing once for another model; without
+//! one, the lane waits the time the refusal names and sends again on the same
+//! session, for as long as the request lives.
+//! A dated capacity refusal from route selection delays the next pick without
+//! excluding a model or spending an attempt.
+//! Runner interruptions keep the selected route while the runner is expected back;
+//! they do not spend the provider-failure retry allowance. The slot's
+//! interruptions share one wall-clock budget ([`RUNNER_INTERRUPTION_BUDGET`]).
+//! Once it is spent the slot asks routing once for a route on another runner, and
+//! fails with `runner_unavailable` when there is none.
+
+use std::time::Duration;
+
+use cortexkit_role_routing::errors::{NoRouteReason, Refusal, RefusalCode};
+use serde_json::Value;
+#[cfg(test)]
+use tokio::time::Instant;
+
+use super::reply_declined::ANSWER_DECLINED;
+use super::{
+    InvalidReviewReply, LaneBackend, RouteChoice, RouteExhaustion, RouteSettlement, Slot,
+    StageError, Transient, REPORT_ENTRY_LIMIT, SLOT_ATTEMPTS,
+};
+
+#[cfg(test)]
+mod tests;
+
+#[cfg(test)]
+mod queued_refusal_tests {
+    use super::*;
+    use crate::broca_queued_refusal_samples::sample;
+
+    #[test]
+    fn host_refused_stops_without_runner_retry_or_route_fallback() {
+        let error = StageError {
+            detail: None,
+            code: "host_refused".into(),
+            message: "host_refused".into(),
+            transient: None,
+        };
+        assert!(!error.runner_interruption());
+        assert!(error.caller_or_content_failure());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn queued_refusal_retry_waits_for_hint() {
+        let error = sample("after.run.status.json")["error"].clone();
+        assert!(transient_failure(&error, 1_000).is_some());
+        let mut timed = error.clone();
+        timed["class"] = serde_json::json!("future_routing_class");
+        timed["retry_after_secs"] = serde_json::json!(2.5);
+        let stage = StageError {
+            detail: None,
+            code: "routing_unavailable".into(),
+            message: String::new(),
+            transient: transient_failure(&timed, 1_000),
+        };
+        assert!(!stage.caller_or_content_failure());
+        assert!(
+            stage.transient.is_some(),
+            "a routing retry hint is authoritative"
+        );
+        let route = RouteChoice {
+            runner: None,
+            account_route: None,
+            model: super::super::ResearchModel {
+                provider: "test".into(),
+                model: "test".into(),
+                variant: None,
+            },
+            service_tier: None,
+            family: None,
+            decision_id: None,
+        };
+        let mut plan = RoutePlan::new(Slot {
+            task: 1,
+            lane: super::super::Lane::Explore,
+            group: None,
+        });
+        let start = Instant::now();
+        assert!(plan.failed(&route, &stage).await);
+        assert_eq!(start.elapsed(), Duration::from_millis(2_500));
+    }
+
+    #[test]
+    fn queued_refusal_retry_permanent_selection_does_not_retry() {
+        let mut permanent = sample("after.run.status.json")["error"].clone();
+        permanent["class"] = serde_json::json!("permanent");
+        permanent["provider_code"] = serde_json::json!("account_selection_refused");
+        let stage = StageError {
+            detail: None,
+            code: "account_selection_refused".into(),
+            message: String::new(),
+            transient: transient_failure(&permanent, 1_000),
+        };
+        assert!(stage.transient.is_none());
+        assert!(
+            stage.caller_or_content_failure(),
+            "permanent admission refusal must stop route attempts"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn reader_0854_handover_failure_selects_another_route_without_a_same_route_retry() {
+        for error in crate::llm_runner_consumer::reader_0854_tests::handover_errors() {
+            let status = crate::llm_runner_consumer::decode_run_status_reply_for_test(
+                serde_json::json!({"run_id":"sidekick-run", "state":"error", "error":error}),
+            );
+            let error = status.error.unwrap();
+            let stage = StageError {
+                detail: None,
+                code: error["provider_code"].as_str().unwrap().into(),
+                message: error["message"].as_str().unwrap().into(),
+                transient: transient_failure(&error, 1_000),
+            };
+            assert!(!stage.caller_or_content_failure());
+            assert!(!stage.runner_interruption());
+            let route = RouteChoice {
+                runner: None,
+                account_route: None,
+                model: super::super::ResearchModel {
+                    provider: "test".into(),
+                    model: "test".into(),
+                    variant: None,
+                },
+                service_tier: None,
+                family: None,
+                decision_id: None,
+            };
+            let mut plan = RoutePlan::new(Slot {
+                task: 1,
+                lane: super::super::Lane::Explore,
+                group: None,
+            });
+            let start = Instant::now();
+            assert!(!plan.failed(&route, &stage).await);
+            assert!(plan.again.is_none());
+            assert_eq!(plan.on_route, 1);
+            assert_eq!(start.elapsed(), Duration::ZERO);
+        }
+    }
+}
+
+/// Pauses before asking a route again after a transient failure, in order;
+/// the last one repeats.
+pub const BACKOFF: [Duration; 3] = [
+    Duration::from_secs(1),
+    Duration::from_secs(4),
+    Duration::from_secs(16),
+];
+/// Failures one route may have before routing is asked for another route.
+pub const FAILURES_PER_ROUTE: usize = 2;
+/// A provider asking for a longer pause than this is treated as unavailable
+/// for this call: another route answers sooner than the wait would end.
+pub const MAX_RETRY_AFTER: Duration = Duration::from_secs(60);
+/// How long one slot keeps reopening or resending on a route whose runner is
+/// unreachable or keeps losing its run: the routing-wait limit used elsewhere.
+pub const RUNNER_INTERRUPTION_BUDGET: Duration =
+    Duration::from_millis(crate::routing_wait::MAX_ROUTING_WAIT_MS as u64);
+
+/// These typed codes describe an unusable account, not a bad request or a
+/// content refusal. Waiting cannot top up a balance, grant an entitlement or
+/// authorize an account, so another provider must be tried. Pool resets no
+/// more than 60 seconds away can instead retry after the reported reset.
+fn account_failure(code: &str, detail: Option<&Value>, now_ms: i64) -> Option<AccountFailure> {
+    let code = detail
+        .and_then(|detail| detail.get("routing_code"))
+        .and_then(Value::as_str)
+        .unwrap_or(code);
+    match code {
+        "billing_exhausted"
+        | "insufficient_quota"
+        | "credit_insufficient"
+        | "ENTITLEMENT_ERROR"
+        | "account_not_authorized"
+        | "auth_required" => Some(AccountFailure::Reroute),
+        "account_pool_exhausted" => {
+            let reset = detail.and_then(|detail| {
+                ["reset_at_ms", "resets_at_ms"]
+                    .iter()
+                    .find_map(|key| detail.get(*key).and_then(Value::as_i64))
+                    .or_else(|| {
+                        detail
+                            .get("reset_at")
+                            .and_then(Value::as_str)
+                            .and_then(|at| {
+                                chrono::DateTime::parse_from_rfc3339(at)
+                                    .ok()
+                                    .map(|at| at.timestamp_millis())
+                            })
+                    })
+                    .filter(|at| *at > now_ms && *at - now_ms <= MAX_RETRY_AFTER.as_millis() as i64)
+            });
+            Some(match reset {
+                Some(at) => AccountFailure::ResetAfter(Duration::from_millis((at - now_ms) as u64)),
+                None => AccountFailure::Reroute,
+            })
+        }
+        _ => None,
+    }
+}
+
+enum AccountFailure {
+    Reroute,
+    ResetAfter(Duration),
+}
+
+pub fn account_refusal(code: &str, detail: Option<&Value>, now_ms: i64) -> bool {
+    matches!(
+        account_failure(code, detail, now_ms),
+        Some(AccountFailure::Reroute)
+    )
+}
+
+impl StageError {
+    fn runner_start_deadline_expired(&self) -> bool {
+        self.code == "runner_unavailable"
+            && self
+                .detail
+                .as_ref()
+                .is_some_and(|detail| detail["send_outcome"] == "not_started")
+    }
+
+    /// Keep older error-code values here so persisted receipts replay with the same
+    /// runner-wait policy as freshly observed interruptions.
+    pub fn runner_interruption(&self) -> bool {
+        matches!(
+            self.code.as_str(),
+            "runner_unavailable"
+                | "llm_runner_unavailable"
+                | "runner_consumer_timeout"
+                | "run_missing"
+                | "run_state_unknown"
+                | "send_not_delivered"
+        )
+    }
+
+    pub(super) fn terminal_interruption(&self) -> bool {
+        self.code == "interrupted"
+    }
+
+    /// Typed request and reader outcomes are not route availability failures;
+    /// generic adapter failures keep their existing route fallback.
+    pub(super) fn caller_or_content_failure(&self) -> bool {
+        // A permanent admission decision applies before a model can run;
+        // selecting another research route must not repeat the refused send.
+        if self.code == "account_selection_refused" && self.transient.is_none() {
+            return true;
+        }
+        matches!(
+            self.code.as_str(),
+            "request_invalid"
+                | "host_refused"
+                | "invalid_request"
+                | "provider_refused"
+                | "no_output"
+                | "output_limit"
+                | "unterminated_submit"
+                | "tool_loop"
+                | ANSWER_DECLINED
+                | "max_steps"
+                | "context_ceiling"
+                | "context_ceiling_wait"
+                | "budget_exhausted"
+                | "reply_contract_error"
+        )
+    }
+
+    pub(super) fn account_refusal(&self) -> bool {
+        account_refusal(&self.code, None, 0)
+            && !self.transient.as_ref().is_some_and(|t| t.same_route)
+    }
+}
+
+/// Whether Broca's run error (`run.status.error`) is a transient provider
+/// failure, and what it says about asking the same route again. Broca names
+/// the class; a bare HTTP 429 or 5xx status (529 included) counts too, for
+/// errors that carry only the status.
+pub fn transient_failure(error: &Value, now_ms: i64) -> Option<Transient> {
+    if let Some(reset) = crate::routing_wait::terminal_concurrency_full_reset(error) {
+        return Some(Transient {
+            capacity_reset_at_ms: Some(reset),
+            ..Default::default()
+        });
+    }
+    let code = error
+        .get("provider_code")
+        .or_else(|| error.get("providerCode"))
+        .or_else(|| error.get("code"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    match account_failure(code, Some(error), now_ms) {
+        Some(AccountFailure::Reroute) => return None,
+        Some(AccountFailure::ResetAfter(pause)) => {
+            return Some(Transient {
+                retry_after: Some(pause),
+                same_route: true,
+                ..Default::default()
+            })
+        }
+        None => {}
+    }
+    let class = error.get("class").and_then(Value::as_str).unwrap_or("");
+    let status = ["status", "status_code", "statusCode", "http_status"]
+        .iter()
+        .find_map(|key| error.get(*key).and_then(Value::as_u64));
+    let retry_after = error
+        .get("retry_after_ms")
+        .or_else(|| error.get("retryAfterMs"))
+        .and_then(Value::as_f64)
+        .map(|ms| ms / 1_000.0)
+        .or_else(|| {
+            [
+                "retry_after_secs",
+                "retryAfterSecs",
+                "retry_after_s",
+                "retry_after",
+            ]
+            .iter()
+            .find_map(|key| error.get(*key).and_then(Value::as_f64))
+        })
+        .filter(|secs| secs.is_finite() && *secs > 0.0)
+        .map(Duration::from_secs_f64);
+    let transient = class.eq_ignore_ascii_case("transient")
+        || matches!(status, Some(429) | Some(500..=599))
+        || retry_after.is_some();
+    if !transient {
+        return None;
+    }
+    // A quota wall is classed transient too, but the account refills on the
+    // provider's schedule, not within a short pause.
+    let same_route = crate::llm_runner_consumer::broca_quota_exhaustion(error, now_ms).is_none();
+    Some(Transient {
+        retry_after,
+        same_route,
+        ..Default::default()
+    })
+}
+
+/// What the next attempt does.
+pub(super) enum Next {
+    Run {
+        route: RouteChoice,
+        attempt: usize,
+    },
+    /// No route is left to ask.
+    Exhausted,
+}
+
+/// Timing carried by a temporary route-pick refusal. Routing may quote a
+/// check-in before the provider's reset; use the date routing gave us.
+fn selection_reset(cause: &str, now: i64) -> Option<i64> {
+    let refusal = crate::routing_cooldown::v1_select_refusal(cause)?;
+    let reason = if matches!(
+        refusal.code,
+        RefusalCode::NoRoute | RefusalCode::PinUnavailable
+    ) {
+        refusal.detail.get("reason")?.as_str()?
+    } else {
+        refusal.code.as_str()
+    };
+    if !matches!(
+        reason,
+        "accounts_blocked"
+            | "account_pool_exhausted"
+            | "account_pool_reserve_limited"
+            | crate::routing_wait::CONCURRENCY_FULL
+    ) {
+        return None;
+    }
+    refusal
+        .wait_until_ms()
+        .and_then(|reset| i64::try_from(reset).ok())
+        .or_else(|| refusal.detail.get("reset_at_ms").and_then(Value::as_i64))
+        .or_else(|| refusal.detail.get("resets_at_ms").and_then(Value::as_i64))
+        .filter(|reset| *reset > 0)
+        .or_else(|| {
+            let detail = Value::Object(refusal.detail);
+            let delay = crate::routing_wait::runner_retry_after_ms(&detail)
+                .or_else(|| detail.get("retry_after_ms").and_then(Value::as_i64))?;
+            (delay >= 0).then(|| now.saturating_add(delay))
+        })
+}
+
+/// The adequate routes blocked only by this request's own route exclusions.
+/// Older `no_available_model` refusals may label an excluded route `unavailable`;
+/// a specific routing block or an account refusal still rules that route out.
+fn request_excluded_adequate_routes<'a>(refusal: &'a Refusal, excluded: &[String]) -> Vec<&'a str> {
+    if refusal.code != RefusalCode::NoRoute {
+        return Vec::new();
+    }
+    let no_available_model = refusal.detail.get("reason").and_then(Value::as_str)
+        == Some(NoRouteReason::NoAvailableModel.as_str());
+    fn route_key(entry: &Value) -> Option<&str> {
+        entry
+            .get("routeKey")
+            .or_else(|| entry.get("route"))
+            .and_then(Value::as_str)
+    }
+    let mut adequate = Vec::new();
+    let mut otherwise_blocked = std::collections::HashSet::new();
+    for group in refusal
+        .detail
+        .get("blockingCauses")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let reason = group.get("reason").and_then(Value::as_str);
+        let routes = group
+            .get("adequateRoutes")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .chain(std::iter::once(group))
+            .filter_map(route_key);
+        for key in routes {
+            let own_exclusion = reason == Some("excluded")
+                || (reason == Some("unavailable")
+                    && no_available_model
+                    && excluded.iter().any(|excluded| excluded == key));
+            let provider_excluded = key
+                .split_once('/')
+                .is_some_and(|(provider, _)| excluded.iter().any(|excluded| excluded == provider));
+            if own_exclusion && !provider_excluded {
+                adequate.push(key);
+            } else {
+                otherwise_blocked.insert(key);
+            }
+        }
+    }
+    adequate.retain(|key| !otherwise_blocked.contains(key));
+    adequate
+}
+
+/// With an adequate route blocked only by this request, the reset dates of the
+/// other routes don't tell the caller when a new request can run.
+fn clear_adequate_route_resets(refusal: &mut Refusal) {
+    if let Some(groups) = refusal
+        .detail
+        .get_mut("blockingCauses")
+        .and_then(Value::as_array_mut)
+    {
+        for group in groups {
+            if let Some(routes) = group
+                .get_mut("adequateRoutes")
+                .and_then(Value::as_array_mut)
+            {
+                for route in routes.iter_mut().filter_map(Value::as_object_mut) {
+                    route.remove("resetAtMs");
+                }
+            }
+        }
+    }
+}
+
+/// Where a slot stands on its one failover after its runner-interruption budget
+/// is spent.
+enum RunnerFailover {
+    /// The budget isn't spent.
+    NotNeeded,
+    /// The budget was spent on this runner; the next route is the failover pick.
+    Pending {
+        placement: prefrontal_core::manager::substrate::WorkerPlacement,
+        route: String,
+        cause: String,
+        start_deadline_expired: bool,
+    },
+    /// The failover pick was made; the budget stays spent.
+    Used,
+}
+
+/// The runner a route runs on: its module (Broca unless routing names another)
+/// and harness.
+fn runner_placement(route: &RouteChoice) -> prefrontal_core::manager::substrate::WorkerPlacement {
+    route
+        .runner
+        .as_ref()
+        .map(crate::routing_wire::RunnerModel::placement)
+        .unwrap_or_default()
+}
+
+/// The refusal a slot ends with when its runner stayed unreachable past the
+/// budget and routing had no route on another runner.
+fn runner_unavailable_refusal(
+    route: &str,
+    cause: &str,
+    start_deadline_expired: bool,
+) -> StageError {
+    StageError {
+        detail: None,
+        code: "runner_unavailable".into(),
+        message: if start_deadline_expired {
+            format!("The send on {route} did not start by the runner's deadline, and routing had no route on another runner. Last runner error: {cause}")
+        } else {
+            format!("The runner for {route} stayed unreachable for 30 minutes, and routing had no route on another runner. Last runner error: {cause}")
+        },
+        transient: None,
+    }
+}
+
+/// The attempt state of one slot.
+pub(super) struct RoutePlan {
+    pub(super) slot: Slot,
+    excluded: Vec<String>,
+    prior_exclusions: usize,
+    /// One line per failed attempt, naming its route and error class: the first
+    /// [`REPORT_ENTRY_LIMIT`], with later ones counted in `failures_omitted`.
+    failures: Vec<String>,
+    failures_omitted: usize,
+    last_attempt_failure: Option<String>,
+    incomplete_reply: Option<StageError>,
+    pub(super) last_invalid_review: Option<InvalidReviewReply>,
+    routing_reason: Option<String>,
+    routes: usize,
+    /// Picks include routes whose capacity failure gives the slot back its budget.
+    pub(super) routes_tried: usize,
+    again: Option<RouteChoice>,
+    backstop_replacement: bool,
+    on_route: usize,
+    interruption_replays: std::collections::HashSet<String>,
+    pauses: usize,
+    attempts: usize,
+    /// When routing refused to select a route, the time its refusal named
+    /// for retrying, in Unix milliseconds, if no adequate route was blocked
+    /// only by our own route exclusions.
+    pub(super) routing_retry_at_ms: Option<u64>,
+    /// When a failed attempt's error asked for a pause before the next send
+    /// (the runner's or provider's `retry_after`), the failure's time plus that
+    /// pause, in Unix milliseconds; the latest such time across the slot's
+    /// failures. The refusal names it when the slot runs out of routes.
+    failure_retry_at_ms: Option<u64>,
+    /// Waits already spent on routing's account or concurrency-cap refusals,
+    /// which space out the account rechecks.
+    selection_waits: usize,
+    terminal_admission_budget: Duration,
+    terminal_capacity_reset: Option<i64>,
+    /// When the slot's runner-interruption budget runs out, set by its first
+    /// runner interruption.
+    interruption_deadline: Option<tokio::time::Instant>,
+    runner_failover: RunnerFailover,
+    /// Set when the slot has to stop because its runner stayed unreachable.
+    runner_refusal: Option<StageError>,
+    /// The exclusion keys of the route the slot picked last.
+    last_route_keys: Vec<String>,
+    /// Set once the slot has given its last route back to routing after a
+    /// refusal that blocked the route only because this request excluded it.
+    readmitted_last_route: bool,
+    /// Set once the slot has asked routing for another model after the runner
+    /// refused a send before starting a run.
+    admission_switch_asked: bool,
+}
+
+impl RoutePlan {
+    pub(super) fn new(slot: Slot) -> Self {
+        Self {
+            slot,
+            excluded: Vec::new(),
+            prior_exclusions: 0,
+            failures: Vec::new(),
+            failures_omitted: 0,
+            last_attempt_failure: None,
+            incomplete_reply: None,
+            last_invalid_review: None,
+            routing_reason: None,
+            routes: 0,
+            routes_tried: 0,
+            again: None,
+            backstop_replacement: false,
+            on_route: 0,
+            interruption_replays: Default::default(),
+            pauses: 0,
+            attempts: 0,
+            routing_retry_at_ms: None,
+            failure_retry_at_ms: None,
+            selection_waits: 0,
+            terminal_admission_budget: Duration::from_millis(
+                crate::routing_wait::MAX_ROUTING_WAIT_MS as u64,
+            ),
+            terminal_capacity_reset: None,
+            interruption_deadline: None,
+            runner_failover: RunnerFailover::NotNeeded,
+            runner_refusal: None,
+            last_route_keys: Vec::new(),
+            readmitted_last_route: false,
+            admission_switch_asked: false,
+        }
+    }
+
+    /// The route of the next attempt: the same route when the last failure
+    /// asked for it again, otherwise a new route routing selects without any
+    /// route tried so far.
+    pub(super) async fn next<B: LaneBackend + ?Sized>(&mut self, backend: &B) -> Next {
+        if self.runner_refusal.is_some() {
+            return Next::Exhausted;
+        }
+        if let Some(reset) = self.terminal_capacity_reset.take() {
+            let delay = self.capacity_delay(reset, crate::routing_wait::now_ms());
+            if delay >= self.terminal_admission_budget {
+                self.routing_retry_at_ms = u64::try_from(reset).ok();
+                return Next::Exhausted;
+            }
+            self.terminal_admission_budget -= delay;
+            tokio::time::sleep(delay).await;
+        }
+        let route = match self.again.take() {
+            Some(route) => route,
+            None if matches!(self.runner_failover, RunnerFailover::Pending { .. }) => {
+                match self.failover_route(backend).await {
+                    Some(route) => route,
+                    None => return Next::Exhausted,
+                }
+            }
+            None => loop {
+                if self.routes >= SLOT_ATTEMPTS {
+                    return Next::Exhausted;
+                }
+                match backend.select_route(self.slot, self.excluded.clone()).await {
+                    Ok(route) => {
+                        self.take_route(&route);
+                        break route;
+                    }
+                    Err(cause) => {
+                        let now = crate::routing_wait::now_ms();
+                        if let Some(reset) = selection_reset(&cause, now) {
+                            // This pick didn't start a model. Ask again with the
+                            // same exclusions so a recovered account can take it.
+                            tokio::time::sleep(self.capacity_delay(reset, now)).await;
+                            continue;
+                        }
+                        // Routing's typed refusal rides at the end of the raw error;
+                        // read its retry time from there, never from its wording.
+                        self.routing_retry_at_ms = None;
+                        let cause = match crate::routing_cooldown::v1_select_refusal(&cause) {
+                            Some(mut refusal) => {
+                                let adequate =
+                                    request_excluded_adequate_routes(&refusal, &self.excluded);
+                                if self.readmit_last_route(&adequate).await {
+                                    continue;
+                                }
+                                if adequate.is_empty() {
+                                    self.routing_retry_at_ms = refusal.wait_until_ms();
+                                    cause
+                                } else {
+                                    clear_adequate_route_resets(&mut refusal);
+                                    crate::routing_cooldown::v1_select_refusal_error(&refusal)
+                                }
+                            }
+                            None => cause,
+                        };
+                        // The raw error carries routing's whole refusal, which can list
+                        // hundreds of set-aside routes; the agent reading this answer
+                        // needs only why no model could run.
+                        self.routing_reason =
+                            Some(crate::routing_cooldown::readable_select_error(&cause));
+                        return Next::Exhausted;
+                    }
+                }
+            },
+        };
+        self.attempts += 1;
+        Next::Run {
+            route,
+            attempt: self.attempts,
+        }
+    }
+
+    /// Start using a route routing selected, excluding it from later picks.
+    fn take_route(&mut self, route: &RouteChoice) {
+        self.routes += 1;
+        self.routes_tried += 1;
+        self.on_route = 0;
+        self.prior_exclusions = self.excluded.len();
+        self.last_route_keys = route.exclusion_keys();
+        for key in route.exclusion_keys() {
+            if !self.excluded.contains(&key) {
+                self.excluded.push(key);
+            }
+        }
+    }
+
+    pub(super) fn exclusions(&self) -> Vec<String> {
+        self.excluded.clone()
+    }
+
+    /// Give the last route back after the usual pause if only this request's
+    /// route exclusion blocks it. Do this once per slot: the original failure
+    /// may have passed, but a route that keeps failing must not be readmitted again.
+    async fn readmit_last_route(&mut self, adequate: &[&str]) -> bool {
+        let last = &self.last_route_keys;
+        if self.readmitted_last_route || !last.iter().any(|key| adequate.contains(&key.as_str())) {
+            return false;
+        }
+        self.readmitted_last_route = true;
+        self.excluded.retain(|key| !last.contains(key));
+        let pause = BACKOFF[self.pauses.min(BACKOFF.len() - 1)];
+        self.pauses += 1;
+        tokio::time::sleep(pause).await;
+        true
+    }
+
+    pub(super) fn reroute_to(&mut self, replacement: RouteChoice) {
+        self.take_route(&replacement);
+        self.again = Some(replacement);
+    }
+
+    pub(super) fn is_backstop_replacement(&self) -> bool {
+        self.backstop_replacement
+    }
+
+    pub(super) fn take_backstop_replacement(&mut self, replacement: RouteChoice) {
+        self.backstop_replacement = true;
+        self.reroute_to(replacement);
+    }
+
+    /// Ask for the slot's one replacement after a tool loop or an admission
+    /// refusal. If routing can't replace it, keep the runner's failure.
+    pub(super) async fn reroute_tool_loop<B: LaneBackend + ?Sized>(
+        &mut self,
+        backend: &B,
+        failed_route: &RouteChoice,
+        error: &StageError,
+    ) -> Option<String> {
+        if self.backstop_replacement {
+            return None;
+        }
+        let replacement = backend
+            .select_route(self.slot, self.exclusions())
+            .await
+            .ok()?;
+        if replacement
+            .exclusion_keys()
+            .iter()
+            .any(|key| self.excluded.contains(key))
+            || (replacement.model.provider == failed_route.model.provider
+                && replacement.model.model == failed_route.model.model)
+        {
+            backend.settle_route(&replacement, RouteSettlement::NotReached(error.clone()));
+            return None;
+        }
+        let key = replacement.model.route_key();
+        self.take_backstop_replacement(replacement);
+        Some(key)
+    }
+
+    /// After the runner refused a send before starting a run, ask routing once
+    /// per slot for another model, as long as the slot hasn't used its one
+    /// replacement. True when the replacement was taken: the slot's next
+    /// attempt runs on it in a new session.
+    pub(super) async fn admission_switch<B: LaneBackend + ?Sized>(
+        &mut self,
+        backend: &B,
+        route: &RouteChoice,
+        error: &StageError,
+    ) -> bool {
+        if self.admission_switch_asked {
+            return false;
+        }
+        self.admission_switch_asked = true;
+        self.reroute_tool_loop(backend, route, error)
+            .await
+            .is_some()
+    }
+
+    /// Whether the next attempt already has its route, taken while the last
+    /// attempt was still running.
+    pub(super) fn has_pending_route(&self) -> bool {
+        self.again.is_some()
+    }
+
+    /// How long to wait before sending again on a session whose send the
+    /// runner refused before starting a run: the time the refusal names,
+    /// otherwise the next backoff pause. No cap: the wait lasts as long as
+    /// routing says, and the request's own lifetime bounds it.
+    pub(super) fn admission_pause(&mut self, transient: &Transient) -> Duration {
+        transient.retry_after.unwrap_or_else(|| {
+            let pause = BACKOFF[self.pauses.min(BACKOFF.len() - 1)];
+            self.pauses += 1;
+            pause
+        })
+    }
+
+    /// The slot's one failover after its runner-interruption budget is spent: ask
+    /// routing once, without the routes tried so far. A route on the same runner
+    /// would fail the same way, so it ends the slot like no route at all.
+    async fn failover_route<B: LaneBackend + ?Sized>(
+        &mut self,
+        backend: &B,
+    ) -> Option<RouteChoice> {
+        let RunnerFailover::Pending {
+            placement,
+            route: failing,
+            cause,
+            start_deadline_expired,
+        } = std::mem::replace(&mut self.runner_failover, RunnerFailover::Used)
+        else {
+            return None;
+        };
+        let refusal = runner_unavailable_refusal(&failing, &cause, start_deadline_expired);
+        match backend.select_route(self.slot, self.excluded.clone()).await {
+            Ok(route) if runner_placement(&route) != placement => {
+                self.take_route(&route);
+                Some(route)
+            }
+            Ok(route) => {
+                // Settle the unused pick so routing doesn't wait on its outcome.
+                backend.settle_route(&route, RouteSettlement::NotReached(refusal.clone()));
+                self.runner_refusal = Some(refusal);
+                None
+            }
+            Err(_) => {
+                self.runner_refusal = Some(refusal);
+                None
+            }
+        }
+    }
+
+    /// The next attempt number of a session reopened on the same route after a
+    /// runner interruption. Each reopen counts as an attempt of the slot.
+    pub(super) fn count_reopen(&mut self) -> usize {
+        self.attempts += 1;
+        self.attempts
+    }
+
+    /// A runner interruption on `route`: its runner is unreachable or lost the run.
+    /// Within the slot's [`RUNNER_INTERRUPTION_BUDGET`], wait the next backoff pause
+    /// and answer true, so the same route can be asked again. Once the budget is
+    /// spent, answer false: the slot's next route is its one failover pick, and
+    /// after that the slot fails with `runner_unavailable`.
+    pub(super) async fn runner_pause(&mut self, route: &RouteChoice, error: &StageError) -> bool {
+        let now = tokio::time::Instant::now();
+        let start_deadline_expired = error.runner_start_deadline_expired();
+        let deadline = *self
+            .interruption_deadline
+            .get_or_insert(now + RUNNER_INTERRUPTION_BUDGET);
+        if start_deadline_expired || now >= deadline {
+            let cause = format!("{}: {}", error.code, short_line(&error.message, 350));
+            match self.runner_failover {
+                RunnerFailover::NotNeeded => {
+                    self.runner_failover = RunnerFailover::Pending {
+                        placement: runner_placement(route),
+                        route: route.model.route_key(),
+                        cause,
+                        start_deadline_expired,
+                    };
+                }
+                RunnerFailover::Pending { .. } | RunnerFailover::Used => {
+                    self.runner_refusal = Some(runner_unavailable_refusal(
+                        &route.model.route_key(),
+                        &cause,
+                        start_deadline_expired,
+                    ));
+                }
+            }
+            return false;
+        }
+        let pause = BACKOFF[self.pauses.min(BACKOFF.len() - 1)].min(deadline - now);
+        self.pauses = (self.pauses + 1).min(BACKOFF.len() - 1);
+        tokio::time::sleep(pause).await;
+        true
+    }
+
+    /// The refusal the slot ends with when its runner stayed unreachable.
+    pub(super) fn runner_refusal(&self) -> Option<&StageError> {
+        self.runner_refusal.as_ref()
+    }
+
+    /// One line per failed attempt, for the refusal text, with the attempts past
+    /// the first [`REPORT_ENTRY_LIMIT`] summed up in a last line.
+    pub(super) fn failure_lines(&self) -> Vec<String> {
+        let mut lines = self.failures.clone();
+        if self.failures_omitted > 0 {
+            lines.push(format!(
+                "{} more failed attempts are not listed.",
+                self.failures_omitted
+            ));
+        }
+        lines
+    }
+
+    fn note_failure(&mut self, line: String) {
+        if self.failures.len() < REPORT_ENTRY_LIMIT {
+            self.failures.push(line);
+        } else {
+            self.failures_omitted += 1;
+        }
+    }
+
+    fn capacity_delay(&mut self, reset: i64, now: i64) -> Duration {
+        let retry_at = if reset > now {
+            reset
+        } else {
+            // A stale date can recur while routing catches up. Space out those
+            // probes rather than asking in a tight loop.
+            crate::routing_wait::account_recheck_at(now, i64::MAX, self.selection_waits as i64)
+        };
+        self.selection_waits = self.selection_waits.saturating_add(1);
+        Duration::from_millis(u64::try_from(retry_at.saturating_sub(now)).unwrap_or(0))
+    }
+
+    /// Record a failed attempt on `route`. Returns true when the next attempt
+    /// asks the same route again; the pause before it has then already been
+    /// waited, and the route's settlement belongs to that next attempt.
+    pub(super) async fn failed(&mut self, route: &RouteChoice, error: &StageError) -> bool {
+        self.note_failure(describe(route, error));
+        self.record_attempt_failure(error);
+        if error.terminal_interruption() {
+            if !self.interruption_replays.insert(route.model.route_key()) {
+                return false;
+            }
+            tokio::time::sleep(BACKOFF[0]).await;
+            self.again = Some(route.clone());
+            return true;
+        }
+        if let Some(reset) = error
+            .transient
+            .as_ref()
+            .and_then(|t| t.capacity_reset_at_ms)
+        {
+            // The run ended; settle its decision and select a new one. The same
+            // route is eligible, but the next attempt gets its own send receipt.
+            self.terminal_capacity_reset = Some(reset);
+            self.excluded.truncate(self.prior_exclusions);
+            self.routes -= 1;
+            return false;
+        }
+        if error.runner_interruption() {
+            if !self.runner_pause(route, error).await {
+                return false;
+            }
+            self.again = Some(route.clone());
+            return true;
+        }
+        self.on_route += 1;
+        if error.account_refusal() {
+            // Bare provider ids become routing/v1 exclude_providers, keeping
+            // another model on the same refused account out of this request.
+            if !self.excluded.contains(&route.model.provider) {
+                self.excluded.push(route.model.provider.clone());
+            }
+            return false;
+        }
+        let Some(transient) = error.transient.as_ref().filter(|t| t.same_route) else {
+            return false;
+        };
+        if self.on_route >= FAILURES_PER_ROUTE {
+            return false;
+        }
+        let pause = transient
+            .retry_after
+            .unwrap_or(BACKOFF[self.pauses.min(BACKOFF.len() - 1)]);
+        if pause > MAX_RETRY_AFTER {
+            return false;
+        }
+        self.pauses += 1;
+        tokio::time::sleep(pause).await;
+        self.again = Some(route.clone());
+        true
+    }
+
+    /// Record an attempt whose session never opened. The next attempt asks
+    /// routing for another route.
+    pub(super) fn not_reached(&mut self, route: &RouteChoice, error: &StageError) {
+        self.on_route += 1;
+        self.note_retry_hint(error);
+        self.note_failure(describe(route, error));
+    }
+
+    pub(super) fn record_attempt_failure(&mut self, error: &StageError) {
+        if error.is_incomplete_reply() {
+            self.incomplete_reply = Some(error.clone());
+        }
+        self.note_retry_hint(error);
+        self.last_attempt_failure = Some(format!(
+            "{}: {}",
+            short_line(&error.code, 80),
+            short_line(&error.message, 350),
+        ));
+    }
+
+    pub(super) fn incomplete_reply(&self) -> Option<&StageError> {
+        self.incomplete_reply.as_ref()
+    }
+
+    /// Prefer the incomplete reply that lost the answer, except when the
+    /// replacement failed: its own failure is the reason the slot stopped.
+    pub(super) fn final_failure(&mut self, error: StageError) -> StageError {
+        if self.backstop_replacement {
+            self.record_attempt_failure(&error);
+            return error;
+        }
+        self.incomplete_reply().cloned().unwrap_or(error)
+    }
+
+    /// Whether the slot may still ask routing for another route after the
+    /// current attempt fails. The cut log uses it to say whether the cut
+    /// started a retry on another route.
+    pub(super) fn has_route_attempt_left(&self) -> bool {
+        self.routes < SLOT_ATTEMPTS && self.runner_refusal.is_none()
+    }
+
+    /// Remember when a failed attempt's error said the send may be tried again.
+    fn note_retry_hint(&mut self, error: &StageError) {
+        let Some(pause) = error.transient.as_ref().and_then(|t| t.retry_after) else {
+            return;
+        };
+        let pause_ms = i64::try_from(pause.as_millis()).unwrap_or(i64::MAX);
+        let Ok(at) = u64::try_from(crate::routing_wait::now_ms().saturating_add(pause_ms)) else {
+            return;
+        };
+        self.failure_retry_at_ms = self.failure_retry_at_ms.max(Some(at));
+    }
+
+    /// The time the slot's refusal names for retrying, in Unix milliseconds.
+    fn retry_at_ms(&self) -> Option<u64> {
+        // When routing's time still applies, use the later of it and any
+        // failed attempt's retry hint.
+        self.routing_retry_at_ms.max(self.failure_retry_at_ms)
+    }
+
+    pub(super) fn exhaustion(&self) -> RouteExhaustion {
+        RouteExhaustion {
+            retry_at_ms: self.retry_at_ms(),
+            last_attempt_failure: self.last_attempt_failure.clone(),
+            routing_reason: self.routing_reason.clone(),
+        }
+    }
+
+    pub(super) fn routing_retry(&self) -> Option<(Slot, u64)> {
+        self.retry_at_ms().map(|at| (self.slot, at))
+    }
+}
+
+fn describe(route: &RouteChoice, error: &StageError) -> String {
+    let class = match &error.transient {
+        Some(_) => "transient",
+        None => "non-transient",
+    };
+    format!(
+        "{} failed with a {class} error ({}): {}",
+        route.model.route_key(),
+        short_line(&error.code, 80),
+        short_line(&error.message, 350),
+    )
+}
+
+fn short_line(text: &str, max_bytes: usize) -> String {
+    let mut line =
+        crate::text_bounds::truncate_utf8_bytes(text, max_bytes).replace(['\r', '\n'], " ");
+    if text.len() > max_bytes {
+        line.push('…');
+    }
+    line
+}

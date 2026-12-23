@@ -1,0 +1,5 @@
+PMID	FROM	URGENCY	AGE	STATE	MSG
+pm_1	AFT · agent_id=agent_aft	medium	3m ago	unread	first body
+pm_2	Sidekick · agent_id=agent_sidekick	high	2m ago	read	second body
+showing 1-2 of 5 · next: peer_inbox(action="list", offset=2)
+Authoritative for peer messages accepted after 2026-08-28; system notices, room invites, and wake digests are not listed here.

@@ -1,0 +1,17 @@
+{
+  "reply": "{\"error\":{\"code\":\"artifact_range_invalid\",\"message\":\"offset 35 exceeds available byte_count 34\"}}",
+  "request": {
+    "method": "artifact.read",
+    "params": {
+      "artifact_id": "art_0000000000000003",
+      "offset": 35
+    },
+    "route": {
+      "harness": "fed-phone:artifact-reader-fixture",
+      "operator": true,
+      "principal": "reserved:callosum",
+      "project_id": "phone-reader-project",
+      "session": "ses_artifact_reader_phone"
+    }
+  }
+}

@@ -1,0 +1,1 @@
+ask_fyi · parked as an FYI: proceed now with your default (delete the cache); the user is only being notified. · The user sees this ask in the chat and on the phone, so don't repeat it in your reply. If they answer in chat, close it with ask(action:"dismiss", id:"ask_fyi").

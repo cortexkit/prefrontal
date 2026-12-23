@@ -1,0 +1,194 @@
+{
+  "samples": [
+    {
+      "method": "notice.post",
+      "name": "post-new",
+      "params": {
+        "client_id": "registration-1",
+        "key": "consent-key:phone",
+        "severity": "attention",
+        "title": "Test iPhone registered a new approval key"
+      },
+      "principal": "reserved:callosum",
+      "reply": {
+        "result": {
+          "deliveredSeverity": "attention",
+          "id": 1,
+          "outcome": "created",
+          "rateLimited": "none"
+        }
+      }
+    },
+    {
+      "method": "notice.post",
+      "name": "post-key-update",
+      "params": {
+        "client_id": "registration-2",
+        "key": "consent-key:phone",
+        "severity": "attention",
+        "title": "Test iPhone registered another approval key"
+      },
+      "principal": "reserved:callosum",
+      "reply": {
+        "result": {
+          "deliveredSeverity": "attention",
+          "id": 1,
+          "outcome": "updated",
+          "rateLimited": "none"
+        }
+      }
+    },
+    {
+      "method": "notice.post",
+      "name": "post-client-replay",
+      "params": {
+        "client_id": "registration-1",
+        "key": "consent-key:phone",
+        "severity": "attention",
+        "title": "Test iPhone registered a new approval key"
+      },
+      "principal": "reserved:callosum",
+      "reply": {
+        "result": {
+          "deliveredSeverity": "attention",
+          "id": 1,
+          "outcome": "created",
+          "rateLimited": "none"
+        }
+      }
+    },
+    {
+      "method": "notice.post",
+      "name": "non-allowlisted",
+      "params": {
+        "client_id": "registration-1",
+        "key": "consent-key:phone",
+        "severity": "attention",
+        "title": "Test iPhone registered a new approval key"
+      },
+      "principal": "reserved:basal",
+      "reply": {
+        "error": {
+          "code": "notice.module_principal_refused",
+          "message": "Only modules that core lists for user notices may call notice.post and notice.resolve. Core takes the module from the daemon's route stamp, and this route's module isn't listed. Nothing was sent or changed."
+        }
+      }
+    },
+    {
+      "method": "notice.list",
+      "name": "app-list",
+      "params": {},
+      "result": {
+        "mutes": [],
+        "nextCursor": null,
+        "notices": [
+          {
+            "attachments": null,
+            "body": null,
+            "createdAt": 1700000000000,
+            "id": 1,
+            "key": "consent-key:phone",
+            "muted": false,
+            "rateLimited": "none",
+            "readAt": null,
+            "requestedSeverity": "attention",
+            "resolution": null,
+            "resolvedAt": null,
+            "senderId": "reserved:callosum",
+            "senderKind": "module",
+            "senderName": "Connected Devices",
+            "severity": "attention",
+            "state": "unread",
+            "title": "Test iPhone registered another approval key",
+            "updatedAt": 1700000000000
+          }
+        ]
+      }
+    },
+    {
+      "name": "push-plaintext",
+      "payload": {
+        "eventAtMs": 1700000000000,
+        "kind": "notice",
+        "noticeId": 1,
+        "sender": {
+          "id": "reserved:callosum",
+          "kind": "module",
+          "name": "Connected Devices"
+        },
+        "severity": "attention",
+        "title": "Test iPhone registered another approval key"
+      }
+    },
+    {
+      "method": "notice.mute",
+      "name": "app-mute",
+      "params": {
+        "duration": "forever",
+        "noticeId": 1,
+        "scope": "sender"
+      },
+      "result": {
+        "muteId": 1,
+        "prefix": null,
+        "senderId": "reserved:callosum",
+        "senderKind": "module",
+        "senderName": "Connected Devices",
+        "until": null
+      }
+    },
+    {
+      "method": "notice.list",
+      "name": "app-list-muted",
+      "params": {},
+      "result": {
+        "mutes": [
+          {
+            "muteId": 1,
+            "prefix": null,
+            "senderId": "reserved:callosum",
+            "senderKind": "module",
+            "senderName": "Connected Devices",
+            "until": null
+          }
+        ],
+        "nextCursor": null,
+        "notices": [
+          {
+            "attachments": null,
+            "body": null,
+            "createdAt": 1700000000000,
+            "id": 1,
+            "key": "consent-key:phone",
+            "muted": true,
+            "rateLimited": "none",
+            "readAt": null,
+            "requestedSeverity": "attention",
+            "resolution": null,
+            "resolvedAt": null,
+            "senderId": "reserved:callosum",
+            "senderKind": "module",
+            "senderName": "Connected Devices",
+            "severity": "attention",
+            "state": "unread",
+            "title": "Test iPhone registered another approval key",
+            "updatedAt": 1700000000000
+          }
+        ]
+      }
+    },
+    {
+      "method": "notice.resolve",
+      "name": "resolve",
+      "params": {
+        "key": "consent-key:phone",
+        "resolution": "The new key was confirmed"
+      },
+      "result": {
+        "id": 1,
+        "resolution": "The new key was confirmed",
+        "state": "resolved"
+      }
+    }
+  ]
+}

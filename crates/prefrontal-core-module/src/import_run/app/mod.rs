@@ -1,0 +1,320 @@
+//! Desktop operations for starting, observing and retrying an import.
+
+mod coordinator;
+mod start;
+mod view;
+
+#[cfg(test)]
+mod tests;
+
+use prefrontal_base::import_run::{retry_row, Sources, SystemSources};
+use prefrontal_core_store::import_run::ImportRefusal;
+use prefrontal_core_store::{AlfonsoCoreStore, CoreStoreError};
+use serde::{de::DeserializeOwned, Deserialize};
+use serde_json::{json, Value};
+use subc_client_rs::{HandlerOutcome, RequestCtx};
+use subc_protocol::manifest::{ManagementOperation, ManagementOperationKind, OperationDelivery};
+
+use crate::{CoreHandler, CoreState, DecodedRequest, RouteContext};
+
+pub(super) use coordinator::Wake;
+use view::{row_view, run_view, Watch};
+
+#[derive(Clone, Copy)]
+enum Op {
+    Start,
+    Status,
+    List,
+    Watch,
+    Retry,
+}
+
+pub(super) const START: &str = "import.start";
+pub(super) const STATUS: &str = "import.status";
+pub(super) const LIST: &str = "import.list";
+pub(super) const WATCH: &str = "import.watch";
+pub(super) const RETRY: &str = "import.retry";
+
+const OPS: [(Op, &str, ManagementOperationKind); 5] = [
+    (Op::Start, START, ManagementOperationKind::Mutate),
+    (Op::Status, STATUS, ManagementOperationKind::Query),
+    (Op::List, LIST, ManagementOperationKind::Query),
+    (Op::Watch, WATCH, ManagementOperationKind::Query),
+    (Op::Retry, RETRY, ManagementOperationKind::Mutate),
+];
+
+pub(super) fn operations() -> impl Iterator<Item = ManagementOperation> {
+    OPS.into_iter().map(|(_, name, kind)| ManagementOperation {
+        name: name.into(),
+        kind,
+        description: None,
+    })
+}
+
+pub(super) fn operation_delivery() -> std::collections::BTreeMap<String, OperationDelivery> {
+    let mut delivery = crate::phone_watch::operation_delivery();
+    delivery.insert(WATCH.into(), OperationDelivery::WATCH);
+    delivery
+}
+
+/// Keep the advertised flow operations sourced from the allowlist the gate enforces.
+pub(super) fn flow_operations_declaration() -> Vec<String> {
+    prefrontal_core_module::flow_scope_gate::FLOW_SCOPE_OPS
+        .iter()
+        .chain(prefrontal_core_module::flow_sinks::SCOPED_SINKS)
+        .map(|operation| (*operation).to_string())
+        .collect()
+}
+
+pub(super) struct Request<'a> {
+    op: Op,
+    method: &'static str,
+    params: &'a Value,
+}
+
+impl<'a> Request<'a> {
+    pub(super) fn from_decoded(request: &'a DecodedRequest) -> Option<Self> {
+        let DecodedRequest::Management(Ok(envelope)) = request else {
+            return None;
+        };
+        let (op, method, _) = OPS
+            .into_iter()
+            .find(|(_, method, _)| *method == envelope.method)?;
+        Some(Self {
+            op,
+            method,
+            params: &envelope.params,
+        })
+    }
+
+    pub(super) async fn serve(
+        self,
+        handler: &CoreHandler,
+        state: &CoreState,
+        route: Option<&RouteContext>,
+        ctx: RequestCtx,
+        connection: u64,
+    ) -> HandlerOutcome {
+        if let Err(refusal) = admit(route) {
+            return refusal.outcome();
+        }
+        if let Some(refusal) = crate::breaker_method_gate(state.breaker.as_ref(), self.method) {
+            return refusal;
+        }
+        let ops = Ops {
+            store: &state.store,
+            sources: &SystemSources,
+            kick: &|| {
+                if let Some(wake) = state._background_tasks.import_runs.get() {
+                    wake.signal();
+                }
+            },
+        };
+        let params = self.params.clone();
+        let reply = match self.op {
+            Op::Start => ops.start(params, state.projects_consumer.enumerate()).await,
+            Op::Status => ops.status(params),
+            Op::List => ops.list(params),
+            Op::Retry => ops.retry(params),
+            Op::Watch => {
+                let Ok(mut slot) = handler
+                    .inner
+                    .phone_watches
+                    .open(connection, ctx.route_handle())
+                else {
+                    return Refusal::new("watch_unavailable").outcome();
+                };
+                match ops.watch(params) {
+                    Ok(watch) => return serve_watch(&ctx, watch, &mut slot.ended).await,
+                    Err(error) => Err(error),
+                }
+            }
+        };
+        reply.map_or_else(Refusal::outcome, crate::result_outcome)
+    }
+}
+
+fn admit(route: Option<&RouteContext>) -> Reply<()> {
+    if route.is_some_and(crate::operator_app_authority::operator_desktop) {
+        Ok(())
+    } else {
+        Err(Refusal::new("operator_required"))
+    }
+}
+
+async fn serve_watch(
+    ctx: &RequestCtx,
+    mut watch: Watch,
+    ended: &mut tokio::sync::watch::Receiver<bool>,
+) -> HandlerOutcome {
+    loop {
+        let frame = tokio::select! {
+            biased;
+            _ = ctx.cancelled() => return HandlerOutcome::Streamed,
+            _ = ended.wait_for(|ended| *ended) => return HandlerOutcome::Streamed,
+            frame = watch.next() => frame,
+        };
+        let body = match frame {
+            Ok(Some(frame)) => serde_json::to_vec(&frame).expect("watch frames serialize"),
+            Ok(None) => return HandlerOutcome::Streamed,
+            Err(error) => return error.outcome(),
+        };
+        tokio::select! {
+            biased;
+            _ = ctx.cancelled() => return HandlerOutcome::Streamed,
+            _ = ended.wait_for(|ended| *ended) => return HandlerOutcome::Streamed,
+            sent = ctx.emit(body) => if sent.is_err() { return HandlerOutcome::Streamed; },
+        }
+    }
+}
+
+#[derive(Debug)]
+struct Refusal(&'static str, Value);
+
+impl Refusal {
+    fn new(code: &'static str) -> Self {
+        Self(code, Value::Null)
+    }
+
+    fn invalid() -> Self {
+        Self::new("invalid_params")
+    }
+
+    fn outcome(self) -> HandlerOutcome {
+        let Self(code, detail) = self;
+        let message = message(code).to_owned();
+        if detail.is_null() {
+            crate::error_outcome(code, message)
+        } else {
+            HandlerOutcome::ErrorWithDetail {
+                code: code.into(),
+                message,
+                detail,
+            }
+        }
+    }
+}
+
+type Reply<T> = Result<T, Refusal>;
+
+/// What the person reads when an import call is refused. The code stays the
+/// app's key; this text is what the desktop shows when it has no wording of its
+/// own for the code.
+fn message(code: &str) -> &'static str {
+    match code {
+        "operator_required" => "Only the desktop app on this computer can import chats.",
+        "invalid_params" => "The app sent an import request that couldn't be read, so nothing was started or changed.",
+        "too_many_chats" => "That's more chats than one import can take. Import them in smaller groups.",
+        "projects_unavailable" => "The project list can't be read right now, so nothing was started. Try again in a moment.",
+        "store_unavailable" => "The import's records can't be read or written right now. Try again in a moment.",
+        "request_key_conflict" => "This import was already started with different choices. Open the import screen again.",
+        "import_in_progress" => "An import is already running. Wait for it to finish, then try again.",
+        "project_not_found" => "One of the chosen projects no longer exists.",
+        "project_head_pending" => "A Fonso is already being set up for one of the chosen projects.",
+        "chat_already_imported" => "One of the chosen chats was already imported.",
+        "import_not_found" => "That import no longer exists. Open the import screen again.",
+        "row_not_found" => "That chat isn't part of this import any more. Open the import screen again.",
+        "row_not_failed" => "That row hasn't stopped, so there's nothing to try again.",
+        "row_not_retryable" => "That row stopped for a reason trying again can't fix.",
+        "name_not_allowed" => "A new name can only be given when the chat stopped because its name was taken or not accepted.",
+        "tag_not_allowed" => "A new tag can only be given when the chat stopped because its name or tag was not accepted.",
+        "watch_lagged" => "Updates came faster than they were read. Open the import again to see where it stands.",
+        "watch_unavailable" => "Live updates for this import can't be opened right now. Read its status instead.",
+        _ => "The import call was refused.",
+    }
+}
+
+fn store_error(error: CoreStoreError) -> Refusal {
+    tracing::warn!(%error, "import app store operation failed");
+    Refusal::new("store_unavailable")
+}
+
+fn store_reply<T>(result: Result<Result<T, ImportRefusal>, CoreStoreError>) -> Reply<T> {
+    result
+        .map_err(store_error)?
+        .map_err(|error| Refusal(error.code, error.detail))
+}
+
+fn parse<T: DeserializeOwned>(params: Value) -> Reply<T> {
+    // Structs with no fields also decode from an array in serde's struct encoding.
+    if !params.is_object() {
+        return Err(Refusal::invalid());
+    }
+    serde_json::from_value(params).map_err(|_| Refusal::invalid())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Id {
+    import_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Retry {
+    import_id: String,
+    row_id: String,
+    name: Option<String>,
+    tag: Option<String>,
+}
+
+struct Ops<'a> {
+    store: &'a AlfonsoCoreStore,
+    sources: &'a dyn Sources,
+    kick: &'a (dyn Fn() + Sync),
+}
+
+impl Ops<'_> {
+    fn status(&self, params: Value) -> Reply<Value> {
+        let Id { import_id } = parse(params)?;
+        let run = self
+            .store
+            .import_run(&import_id)
+            .map_err(store_error)?
+            .ok_or_else(|| Refusal::new("import_not_found"))?;
+        Ok(json!({"import": run_view(&run)}))
+    }
+
+    fn list(&self, params: Value) -> Reply<Value> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Empty {}
+        let Empty {} = parse(params)?;
+        let runs = self.store.list_import_runs().map_err(store_error)?;
+        Ok(json!({"imports": runs.iter().map(run_view).collect::<Vec<_>>()}))
+    }
+
+    fn retry(&self, params: Value) -> Reply<Value> {
+        let Retry {
+            import_id,
+            row_id,
+            name,
+            tag,
+        } = parse(params)?;
+        let row = store_reply(retry_row(
+            self.store,
+            &import_id,
+            &row_id,
+            name.as_deref(),
+            tag.as_deref(),
+            self.sources.now_ms(),
+        ))?;
+        (self.kick)();
+        let run = self
+            .store
+            .import_run(&import_id)
+            .map_err(store_error)?
+            .ok_or_else(|| Refusal::new("import_not_found"))?;
+        Ok(json!({"row": row_view(&run.projects, &(&row).into(), false)}))
+    }
+
+    fn watch(&self, params: Value) -> Reply<Watch> {
+        let Id { import_id } = parse(params)?;
+        let (run, subscription) = self
+            .store
+            .watch_import_run(&import_id)
+            .map_err(store_error)?
+            .ok_or_else(|| Refusal::new("import_not_found"))?;
+        Ok(Watch::new(run, subscription))
+    }
+}

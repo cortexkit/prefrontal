@@ -1,0 +1,26 @@
+{
+  "agentId": "ag_live_sample",
+  "blocks": [],
+  "health": {
+    "kind": "health",
+    "props": {
+      "rung2Counters": {
+        "turnFinalQuestionsWithoutAsk": 0
+      },
+      "rung3Counters": {
+        "nudges": 0,
+        "staleChipShown": false
+      },
+      "statusTruncations": 0
+    }
+  },
+  "laneBlocks": [],
+  "lanes": [],
+  "roomId": "",
+  "servedBlocks": 0,
+  "servedSeq": 0,
+  "sessionId": "ses_live_board_sample",
+  "totalBlocks": 0,
+  "version": "bv2-55509be738342c10f53d098c91c92c88",
+  "vocabulary": "board-wire-v1"
+}

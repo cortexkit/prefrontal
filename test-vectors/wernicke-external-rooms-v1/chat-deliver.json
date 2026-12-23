@@ -1,0 +1,55 @@
+{
+  "comment": "chat.deliver requests the real turn pipeline sends for a channel mention and a direct message, with room refs turned on. Room refs are placeholders; see README.md.",
+  "samples": [
+    {
+      "name": "channel_wake",
+      "request": {
+        "method": "chat.deliver",
+        "params": {
+          "agent_id": "agent_fonso00000000000000",
+          "message": "ext:wernicke:sampleroomaaaaaaaaaaaaaaaa.1797000500.000800",
+          "place": {
+            "kind": "channel"
+          },
+          "platform": "slack",
+          "room": {
+            "kind": "channel",
+            "ref": "ext:wernicke:sampleroomaaaaaaaaaaaaaaaa"
+          },
+          "sender": {
+            "account_id": "01KYACCOUNTALICE0000000000"
+          },
+          "sent_at_ms": 1797000500000,
+          "text": "<@U0FONSOBOT> did the deploy go out?",
+          "thread_id": "1797000500.000800",
+          "turn_id": "01M9JS74S09S74JV3GKQJN6AFS"
+        }
+      }
+    },
+    {
+      "name": "direct_wake",
+      "request": {
+        "method": "chat.deliver",
+        "params": {
+          "agent_id": "agent_fonso00000000000000",
+          "message": "ext:wernicke:sampleroomaaaaaaaaaaaaaaab.1797000600.000900",
+          "place": {
+            "kind": "direct"
+          },
+          "platform": "slack",
+          "room": {
+            "kind": "direct",
+            "ref": "ext:wernicke:sampleroomaaaaaaaaaaaaaaab"
+          },
+          "sender": {
+            "account_id": "01KYACCOUNTALICE0000000000"
+          },
+          "sent_at_ms": 1797000600000,
+          "text": "Can you check the build?",
+          "thread_id": "1797000600.000900",
+          "turn_id": "01M9JSA6E03ZE4XGFSS9QT40Y7"
+        }
+      }
+    }
+  ]
+}

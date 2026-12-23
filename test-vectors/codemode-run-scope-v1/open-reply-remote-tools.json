@@ -1,0 +1,47 @@
+{
+  "catalog": [
+    {
+      "module": "aft",
+      "op": "bash",
+      "tool": "bash"
+    },
+    {
+      "module": "aft",
+      "op": "edit",
+      "tool": "edit"
+    },
+    {
+      "module": "basal",
+      "op": "model",
+      "tool": "model"
+    },
+    {
+      "module": "aft",
+      "op": "read",
+      "tool": "read"
+    },
+    {
+      "module": "aft",
+      "op": "write",
+      "tool": "write"
+    }
+  ],
+  "expires_at_ms": 101000,
+  "preset": "head",
+  "scope": {
+    "epoch": 1,
+    "ref": "run:test-run"
+  },
+  "tool_routes": {
+    "aft": {
+      "argument": "machine",
+      "description": "Run this tool on another computer in your fleet: give that computer's name, as the machines tool lists it. Leave it out to run here. Paths resolve against that computer's own checkout of this project. A computer that is away refuses the call at once.",
+      "values": [
+        {
+          "provider": "fed:00000000000000000000000000000001:aft",
+          "value": "Fixture Desktop"
+        }
+      ]
+    }
+  }
+}

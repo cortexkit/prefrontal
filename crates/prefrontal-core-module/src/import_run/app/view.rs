@@ -1,0 +1,173 @@
+use prefrontal_base::import_run::failure_view;
+use prefrontal_core_store::import_run::{
+    FrozenProject, ImportChange, ImportRole, ImportRowSnapshot, ImportRowState, ImportRun,
+    ImportRunState, ImportStep, ImportWatch,
+};
+use serde_json::{json, Value};
+
+use super::{Refusal, Reply};
+
+const LEGACY_CHAT_STEPS: [ImportStep; 8] = [
+    ImportStep::Create,
+    ImportStep::Scope,
+    ImportStep::Check,
+    ImportStep::Install,
+    ImportStep::CodeHistory,
+    ImportStep::History,
+    ImportStep::FirstView,
+    ImportStep::Adopt,
+];
+
+const PREPARED_CHAT_STEPS: [ImportStep; 9] = [
+    ImportStep::Check,
+    ImportStep::Prepare,
+    ImportStep::Create,
+    ImportStep::Scope,
+    ImportStep::Install,
+    ImportStep::CodeHistory,
+    ImportStep::History,
+    ImportStep::FirstView,
+    ImportStep::Adopt,
+];
+
+pub(super) fn row_view(
+    projects: &[FrozenProject],
+    row: &ImportRowSnapshot,
+    blocked_by_head: bool,
+) -> Value {
+    let names: &[ImportStep] = match row.role {
+        None => &[ImportStep::Knowledge],
+        Some(_) if row.uses_prepare => &PREPARED_CHAT_STEPS,
+        Some(_) => &LEGACY_CHAT_STEPS,
+    };
+    let current = names
+        .iter()
+        .position(|step| *step == row.step)
+        .expect("import row has a known step for its kind");
+    let steps = names
+        .iter()
+        .enumerate()
+        .map(|(index, step)| {
+            use std::cmp::Ordering::*;
+            let state = match index.cmp(&current) {
+                Less => ImportRowState::Done,
+                Equal => row.state,
+                Greater
+                    if row.step == ImportStep::Prepare
+                        && row.agent_id.is_some()
+                        && matches!(step, ImportStep::Create | ImportStep::Scope) =>
+                {
+                    ImportRowState::Done
+                }
+                Greater => ImportRowState::Pending,
+            };
+            json!({"name": step.as_str(), "state": state.as_str()})
+        })
+        .collect::<Vec<_>>();
+    let mut view = json!({
+        "kind": if row.role.is_some() { "chat" } else { "project" },
+        "rowId": row.row_id, "projectId": row.project_id,
+        "state": row.state.as_str(), "step": row.step.as_str(), "steps": steps,
+    });
+    if let Some(role) = row.role {
+        let project = projects
+            .iter()
+            .find(|p| p.project_id == row.project_id)
+            .expect("import row has a frozen project");
+        let pick = std::iter::once(&project.head)
+            .chain(&project.hires)
+            .find(|p| p.row_id == row.row_id)
+            .expect("chat row has a frozen pick");
+        view["role"] = json!(role.as_str());
+        view["chat"] = json!(row.chat);
+        view["name"] = json!(row.name_override.as_deref().unwrap_or(&pick.name));
+        view["tag"] = json!(row.tag_override.as_deref().unwrap_or(&pick.tag));
+        view["agentId"] = json!(row.agent_id);
+        view["supervisorAgentId"] = json!(row.supervisor_agent_id);
+        view["waitingOn"] = json!(row.waiting_on);
+    }
+    if let Some(stopped) = &row.failure {
+        let (message, retryable) = failure_view(stopped);
+        view["stopped"] = json!({"code": stopped.code, "message": message,
+            "retryable": retryable, "detail": stopped.detail});
+    }
+    if blocked_by_head {
+        view["blocked"] = json!({
+            "code": "import_head_stopped",
+            "message": "This chat waits for the project's Fonso. Try again on that chat first; this one continues when the Fonso exists."
+        });
+    }
+    view
+}
+
+pub(super) fn run_view(run: &ImportRun) -> Value {
+    let stopped_heads = run
+        .rows
+        .iter()
+        .filter(|row| {
+            row.role == Some(ImportRole::Head)
+                && row.state == ImportRowState::Failed
+                && row.agent_id.is_none()
+        })
+        .map(|row| row.row_id.as_str())
+        .collect::<std::collections::HashSet<_>>();
+    json!({
+        "importId": run.import_id, "state": run.state.as_str(),
+        "startedAtMs": run.started_at_ms, "endedAtMs": run.ended_at_ms,
+        "rows": run.rows.iter().map(|row| {
+            let blocked = row.waiting_on.as_deref().is_some_and(|id| stopped_heads.contains(id));
+            row_view(&run.projects, &row.into(), blocked)
+        }).collect::<Vec<_>>(),
+    })
+}
+
+pub(super) struct Watch {
+    initial: Option<ImportRun>,
+    terminal: Option<Value>,
+    ended: bool,
+    projects: Vec<FrozenProject>,
+    subscription: ImportWatch,
+}
+
+impl Watch {
+    pub(super) fn new(run: ImportRun, subscription: ImportWatch) -> Self {
+        Self {
+            projects: run.projects.clone(),
+            initial: Some(run),
+            terminal: None,
+            ended: false,
+            subscription,
+        }
+    }
+
+    pub(super) async fn next(&mut self) -> Reply<Option<Value>> {
+        if let Some(run) = self.initial.take() {
+            let view = run_view(&run);
+            if run.state != ImportRunState::Running {
+                self.terminal = Some(view.clone());
+            }
+            return Ok(Some(json!({"kind": "resync", "import": view})));
+        }
+        if let Some(view) = self.terminal.take() {
+            self.ended = true;
+            return Ok(Some(json!({"kind": "import", "import": view})));
+        }
+        if self.ended {
+            return Ok(None);
+        }
+        let change = self
+            .subscription
+            .recv()
+            .await
+            .ok_or_else(|| Refusal::new("watch_lagged"))?;
+        Ok(Some(match change.as_ref() {
+            ImportChange::Row(row) => {
+                json!({"kind": "row", "row": row_view(&self.projects, row, false)})
+            }
+            ImportChange::Run(run) => {
+                self.ended = run.state != ImportRunState::Running;
+                json!({"kind": "import", "import": run_view(run)})
+            }
+        }))
+    }
+}

@@ -1,0 +1,30 @@
+{
+  "reply": {
+    "result": {
+      "timeline": {
+        "events": [
+          {
+            "atMs": 1700000000002,
+            "id": "b2.0",
+            "kind": "status",
+            "text": "Ready for sign-off"
+          },
+          {
+            "atMs": 1700000000001,
+            "id": "b1.0",
+            "kind": "status",
+            "text": "Review in progress"
+          }
+        ]
+      }
+    }
+  },
+  "request": {
+    "method": "agent.details",
+    "params": {
+      "agentId": "ag_board_sample",
+      "limit": 2,
+      "timelineCursor": "WzEsImFnX2JvYXJkX3NhbXBsZSIsInRpbWVsaW5lIiwzLCJib2FyZCIsIjEiXQ"
+    }
+  }
+}

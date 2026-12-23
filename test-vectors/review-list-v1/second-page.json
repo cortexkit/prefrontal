@@ -1,0 +1,39 @@
+{
+  "reply": {
+    "nextCursor": null,
+    "reviews": [
+      {
+        "agentId": "documents-agent",
+        "agentReplies": 1,
+        "askId": null,
+        "createdAtMs": 1700000000000,
+        "id": "rv_documents_file",
+        "lastAgentReplyAtMs": 1700000000002,
+        "notes": 1,
+        "openNotes": 1,
+        "rounds": 1,
+        "subject": {
+          "computer": "<computer>",
+          "kind": "file",
+          "path": "/documents/plan.md",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "title": "plan.md",
+        "updatedAtMs": 1700000000002
+      }
+    ]
+  },
+  "request": {
+    "method": "review.list",
+    "params": {
+      "agent": "documents-agent",
+      "cursor": "eyJ2ZXJzaW9uIjoxLCJmaWx0ZXIiOnsiZmlsZSI6bnVsbCwiYXJ0aWZhY3QiOm51bGwsImFydGlmYWN0X2FzayI6bnVsbCwic3ViamVjdF9raW5kIjpudWxsLCJhZ2VudF9pZCI6ImRvY3VtZW50cy1hZ2VudCIsIm9wZW4iOnRydWV9LCJiZWZvcmUiOnsiY3JlYXRlZF9hdF9tcyI6MTcwMDAwMDAwMDAwMSwicmV2aWV3X2lkIjoicnZfZG9jdW1lbnRzX25ld2VyIn19",
+      "limit": 1,
+      "open": true
+    }
+  },
+  "tags": [
+    "review.list",
+    "second-page"
+  ]
+}

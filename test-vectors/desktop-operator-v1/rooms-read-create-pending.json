@@ -1,0 +1,20 @@
+{
+  "frame": "error",
+  "reply": {
+    "code": "not_found",
+    "message": "room <rejected-room-id> not found"
+  },
+  "request": {
+    "method": "rooms.read_for_user",
+    "params": {
+      "roomId": "<rejected-room-id>",
+      "sinceSeq": 0
+    }
+  },
+  "route": {
+    "harness": "ck-desktop",
+    "principal": "direct",
+    "scope": null,
+    "session": "ckdesk-install"
+  }
+}

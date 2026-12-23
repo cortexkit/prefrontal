@@ -1,0 +1,58 @@
+{
+  "first_ordinal": 1,
+  "head": {
+    "session": "00e01c18b76c0892",
+    "sub_index": 0,
+    "wal_seq": 4
+  },
+  "history_version": 1,
+  "host": "unknown",
+  "incarnation": "inc_bedce968315340f481990b7521b9db24",
+  "input": {
+    "attachments": "unknown"
+  },
+  "last_ordinal": 7,
+  "last_run_reply_method": "text",
+  "last_run_state": {
+    "run_id": "text-run",
+    "state": "completed"
+  },
+  "model": {
+    "model": "claude-opus-5",
+    "provider": "anthropic"
+  },
+  "retention_policy": {
+    "archive_after_days": 0,
+    "backup": false,
+    "keep": "forever",
+    "request_dumps": false
+  },
+  "retention_state": {
+    "source": "runner"
+  },
+  "sender": {
+    "interrupt": true,
+    "modes": [
+      "tool_result",
+      "turn_system_cleared",
+      "steer",
+      "idle_start"
+    ],
+    "owner": true
+  },
+  "service_tier": "standard",
+  "updated_at": 1000000,
+  "usage": {
+    "by_model": [
+      {
+        "model": "",
+        "provider": "",
+        "steps": 3,
+        "unreported_steps": 3
+      }
+    ],
+    "since": "say-run",
+    "steps": 3,
+    "unreported_steps": 3
+  }
+}

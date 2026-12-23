@@ -1,0 +1,9 @@
+{
+  "stamp": {
+    "agent_id": "ag_owner",
+    "code_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+    "flow_id": "flow-hygiene-agent",
+    "flow_install_id": "install-flow-hygiene-agent",
+    "flow_version": 1
+  }
+}

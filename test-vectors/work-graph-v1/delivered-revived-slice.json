@@ -1,0 +1,83 @@
+{
+  "reply": {
+    "result": {
+      "id": "ct_wg_revived",
+      "kind": "campaign",
+      "nodes": [
+        {
+          "endedAtMs": 1800000000500,
+          "id": "mint:ct_wg_revived:0",
+          "kind": "mint",
+          "label": "Mint",
+          "parents": [],
+          "session": null,
+          "startedAtMs": 1800000000500,
+          "state": "done"
+        },
+        {
+          "detail": "relaunched",
+          "endedAtMs": 1800000005000,
+          "group": "item:wi:ct_wg_revived:0:s2",
+          "id": "execution:x_wg_revived_prior",
+          "kind": "execution",
+          "label": "Mason",
+          "model": "anthropic/claude-opus-5-5",
+          "parents": [
+            "item:wi:ct_wg_revived:0:s2"
+          ],
+          "pausedTotalMs": 0,
+          "session": null,
+          "startedAtMs": 1800000001000,
+          "state": "failed",
+          "variant": "high"
+        },
+        {
+          "endedAtMs": 1800065940000,
+          "group": "item:wi:ct_wg_revived:0:s2",
+          "id": "execution:x_wg_revived",
+          "kind": "execution",
+          "label": "Mason · attempt 2",
+          "model": "anthropic/claude-opus-5-5",
+          "parents": [
+            "item:wi:ct_wg_revived:0:s2"
+          ],
+          "pausedTotalMs": 0,
+          "session": {
+            "harness": "broca",
+            "runner": "broca",
+            "session": "alfonso:session-bg_wg_revived"
+          },
+          "startedAtMs": 1800000060000,
+          "state": "done",
+          "variant": "high"
+        },
+        {
+          "detail": "2 runs",
+          "endedAtMs": 1800065940000,
+          "id": "item:wi:ct_wg_revived:0:s2",
+          "kind": "slice",
+          "label": "Slice 2: Point the module at the shared loader",
+          "parents": [
+            "mint:ct_wg_revived:0"
+          ],
+          "session": null,
+          "startedAtMs": 1800000060000,
+          "state": "delivered"
+        }
+      ],
+      "state": "running",
+      "title": "Review the revised loader",
+      "version": "1a43cf18e6846561b1824ab3"
+    }
+  },
+  "request": {
+    "method": "work.graph",
+    "params": {
+      "id": "ct_wg_revived"
+    }
+  },
+  "route": {
+    "harness": "fed-phone:graph",
+    "principal": "reserved:callosum"
+  }
+}

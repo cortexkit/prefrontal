@@ -1,0 +1,78 @@
+{
+  "schema": "spec-aggregator-reply-v1",
+  "findings": [
+    {"id": "f1", "category": "coherence", "detail": "The Willow Plot schedule treats the nursery corner as an ordinary outdoor bed, but its supply runs through an indoor valve. Classify beds by the outlet controlling them, not by where the leaves are visible from the path.", "blocking": false, "section": "constraints"},
+    {"id": "f2", "category": "coherence", "detail": "The draft uses daily budget for both the garden tank and the maximum allocation for one bed. Name the tank reserve and the bed allowance separately so a gardener knows which limit prevented a run.", "blocking": false, "section": "constraints"},
+    {"id": "f3", "category": "downstream_usability", "detail": "Show the last gauge check on the signboard. When an older reading leaves the weather state unknown, a gardener should not have to find the shed log before deciding what to do.", "blocking": false, "section": "constraints"},
+    {"id": "f4", "category": "scope_honesty", "detail": "A valve can be listed as shut without a measured flow reading. State that the controller records what it requested and cannot confirm where every liter went.", "blocking": false, "section": "constraints"},
+    {"id": "f5", "category": "doneness", "detail": "Specify that the emergency stop keeps the feed closed across a controller restart until a gardener clears it at the shed.", "blocking": false, "section": "constraints"},
+    {"id": "f6", "category": "doneness", "detail": "Set a rule for two beds requesting the last water at the same time. Assign the remaining water by the order printed on the watering plan, rather than whichever valve responds first.", "blocking": false, "section": "constraints"},
+    {"id": "f7", "category": "coherence", "detail": "The worked example calls Bed A postponed after the emergency stop, while constraints say to cancel the rest of the run. Show the stop cancelling the rest of the run and keep rain postponement in a separate example.", "blocking": false, "section": "acceptance_sketch"},
+    {"id": "f8", "category": "scope_honesty", "detail": "The automated feeder does not administer compost tea. List the hand pump and its supplies as outside the controller's scope.", "blocking": false, "section": "constraints"},
+    {"id": "f9", "category": "downstream_usability", "detail": "Ask the gardener if the spare tap needs a label before adding it to the signboard. Until then mark it as unavailable and leave it out of the daily schedule.", "blocking": false, "section": "open_questions"}
+  ],
+  "revised_sections": ["constraints"],
+  "unrevised_sections": {},
+  "slice_plan": {
+    "schema": 1,
+    "declared_slice_count": 8,
+    "slices": [
+      {
+        "id": "beds",
+        "dependencies": [],
+        "file_fence": ["garden/beds.py", "garden/catalog/beds.json", "garden/tests/test_beds.py"],
+        "acceptance_criteria": ["Use unique labels for beds.", "List the valve for every label.", "Mark the nursery's valve as indoors.", "Reject an unknown valve.", "Leave the spare tap out of the schedule.", "Keep the configured bed order stable."]
+      },
+      {
+        "id": "tank-reserve",
+        "dependencies": ["beds"],
+        "file_fence": ["garden/tank.py"],
+        "acceptance_criteria": ["Record remaining tank water in liters.", "Store a separate allowance for each bed.", "Allocate the last liters in published bed order.", "Never lower the reserve below zero."]
+      },
+      {
+        "id": "weather-holds",
+        "dependencies": ["beds", "tank-reserve"],
+        "file_fence": ["garden/weather.py", "garden/gauge.py", "garden/examples/stale-gauge.json", "garden/tests/test_weather.py", "garden/docs/weather.md"],
+        "acceptance_criteria": ["Hold outdoor beds during rain.", "Let indoor beds ignore an outdoor rain hold.", "Record when the last gauge reading was received.", "Treat stale readings as unknown rather than dry."]
+      },
+      {
+        "id": "valve-commands",
+        "dependencies": ["beds", "weather-holds"],
+        "file_fence": ["garden/valves.py", "garden/stop.py", "garden/catalog/valves.json", "garden/tests/test_valves.py", "garden/tests/test_stop.py", "garden/docs/stop.md"],
+        "acceptance_criteria": ["Issue a command to the valve assigned to the bed.", "Do not report a command as measured flow.", "Persist an emergency stop across a restart.", "Clear an emergency stop only at the shed panel."]
+      },
+      {
+        "id": "schedule",
+        "dependencies": ["tank-reserve", "valve-commands"],
+        "file_fence": ["garden/schedule.py", "garden/run.py", "garden/catalog/schedule.json", "garden/tests/test_schedule.py", "garden/tests/test_run.py", "garden/docs/schedule.md", "garden/examples/dry-run.json", "garden/examples/limited-tank.json"],
+        "acceptance_criteria": ["Visit beds in the published order.", "Check both the tank reserve and the bed allowance.", "Postpone outdoor beds in the rain.", "Cancel remaining beds at an emergency stop.", "Do not charge the allowance for a cancelled bed.", "Record the last attempted bed for the signboard."]
+      },
+      {
+        "id": "signboard",
+        "dependencies": ["weather-holds", "schedule"],
+        "file_fence": ["garden/signboard.py", "garden/tests/test_signboard.py"],
+        "acceptance_criteria": ["Show the last gauge check.", "Mark weather unknown after a stale check.", "Show the total reserve and per-bed allowance separately.", "Show the stop state after a restart.", "Label valve commands as commands.", "Keep the spare tap marked unavailable."]
+      },
+      {
+        "id": "gardener-guide",
+        "dependencies": ["beds", "tank-reserve", "valve-commands", "signboard"],
+        "file_fence": ["garden/docs/gardener-guide.md"],
+        "acceptance_criteria": ["Explain how to read the signboard during a hold.", "Show where to clear the emergency stop.", "Identify the hand pump as separate from the controller."]
+      },
+      {
+        "id": "final-scenarios",
+        "dependencies": ["beds", "tank-reserve", "weather-holds", "valve-commands", "schedule", "signboard", "gardener-guide"],
+        "file_fence": ["garden/tests/test_scenarios.py", "garden/docs/acceptance-examples.md"],
+        "acceptance_criteria": ["Exercise an indoor bed while outdoor watering is held.", "Exercise two beds competing for the last liter.", "Exercise restarting during an emergency stop.", "Exercise a stale rain gauge and check the display.", "Verify the hand pump does not appear in the watering run.", "Compare a cancelled run and a postponed run side by side."]
+      }
+    ]
+  },
+  "convergence_assessment": {
+    "trajectory": [],
+    "novelty_rate": 1.0,
+    "chair_supply": [],
+    "verdict": "CONTINUE",
+    "continue_rounds": 1,
+    "read": "This review concentrates on what a gardener can know at the shed. The revised constraints distinguish valve commands from measured flow, garden tank reserves from bed allowances, and a cancelled run from one postponed by rain. The next review should check that the nursery, the emergency stop and the shared tank all appear in the examples.",
+    "summary": "Revised the constraints to keep the emergency stop active after a restart, to allocate limited water in the published bed order, and to show stale readings on the signboard. The plan separates bed records, tank accounting, weather holds, valve commands, the watering schedule, the display, the gardener guide, and the final scenarios. The manual tap remains outside the automated schedule."
+  }

@@ -1,0 +1,13 @@
+{
+  "operator": true,
+  "reply": {
+    "code": "runner_head_not_runner_head",
+    "message": "This agent isn't running on a runner."
+  },
+  "request": {
+    "method": "runner_head.flush",
+    "params": {
+      "agent_id": "agent_00000022"
+    }
+  }
+}

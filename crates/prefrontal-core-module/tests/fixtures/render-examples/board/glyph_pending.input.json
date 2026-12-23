@@ -1,0 +1,52 @@
+{
+  "args": {
+    "verb": "show",
+    "lane": "glyph_pending"
+  },
+  "reply": {
+    "state": {
+      "roomId": "rm_board_ses_corpus",
+      "sessionId": "ses_corpus",
+      "vocabulary": "board-wire-v1",
+      "servedSeq": 17,
+      "lanes": [
+        "asks",
+        "status",
+        "artifacts",
+        "work"
+      ],
+      "laneBlocks": [
+        {
+          "kind": "lane",
+          "lane": {
+            "id": "ln_glyph_pending",
+            "title": "glyph_pending",
+            "status": "Shipping the module renderer.",
+            "updated_at_ms": 4102444500000,
+            "items": [
+              {
+                "id": "it_glyph_pending",
+                "text": "pending item",
+                "state": "pending"
+              }
+            ]
+          }
+        }
+      ],
+      "blocks": [],
+      "health": {
+        "kind": "health",
+        "props": {
+          "rung2Counters": {
+            "turnFinalQuestionsWithoutAsk": 0
+          },
+          "rung3Counters": {
+            "nudges": 0,
+            "staleChipShown": false
+          }
+        }
+      }
+    }
+  },
+  "now_ms": 4102444800000
+}

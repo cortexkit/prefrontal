@@ -1,0 +1,27 @@
+{
+  "operation": "inbox_list",
+  "messages": [
+    {
+      "id": "pm_3",
+      "fromName": "External",
+      "fromSessionID": "ses_external",
+      "body": "middle fallback body",
+      "urgency": "medium",
+      "createdAt": 120000
+    },
+    {
+      "id": "pm_4",
+      "fromName": "AFT",
+      "fromAgentID": "agent_aft",
+      "fromSessionID": "ses_aft",
+      "body": "This body is deliberately longer than fifty characters so truncation is captured exactly.",
+      "urgency": "low",
+      "createdAt": 120000
+    }
+  ],
+  "total": 5,
+  "offset": 2,
+  "otherScopeCount": 0,
+  "otherScopes": [],
+  "now_ms": 180000
+}

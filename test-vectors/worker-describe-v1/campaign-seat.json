@@ -1,0 +1,21 @@
+{
+  "reply": {
+    "result": {
+      "head_agent_id": "agent_eeeeeeee",
+      "head_name": "Worker owner",
+      "kind": "campaign_seat",
+      "scope_ref": "55555555555555555555555555555555",
+      "title": "Cache-key rollout · Aggregate"
+    }
+  },
+  "request": {
+    "method": "worker.describe",
+    "params": {
+      "scope_ref": "55555555555555555555555555555555"
+    }
+  },
+  "route": {
+    "principal": "reserved:cingulate",
+    "surface": "management"
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "operator": true,
+  "reply": {
+    "agent_id": "agent_00000011",
+    "changed": true,
+    "model": {
+      "model": "claude-opus-5-5",
+      "provider": "anthropic",
+      "service_tier": "fast",
+      "variant": "medium"
+    },
+    "refresh": {
+      "applies_from_next_run": true,
+      "generation": 1,
+      "outcome": "accepted",
+      "policy": "immediately"
+    }
+  },
+  "request": {
+    "method": "runner_head.set_model",
+    "params": {
+      "agent_id": "agent_00000011",
+      "model": {
+        "model": "claude-opus-5-5",
+        "provider": "anthropic",
+        "service_tier": "fast",
+        "variant": "medium"
+      }
+    }
+  }
+}

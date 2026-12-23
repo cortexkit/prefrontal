@@ -1,0 +1,18 @@
+{
+  "boards": [
+    {
+      "agentId": "ag_board_sample",
+      "error": {
+        "code": "session_scope_required",
+        "message": "head/session actions require a scoped route; restart the host and open core management under this session's scope"
+      }
+    }
+  ],
+  "cursor": {
+    "incarnation": "00000000000000000000000000000000",
+    "scope": "b292f73169f3c1272048edfc76e615dc4f97d8628925a8b24cda7b20a5ccb69a",
+    "seq": 10
+  },
+  "full": true,
+  "kind": "changes"
+}

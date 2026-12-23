@@ -1,0 +1,24 @@
+{
+  "format": 1,
+  "id": "board-tidy",
+  "version": 8,
+  "title": "Tidy this agent's board",
+  "purpose": "Keep this agent's forgotten work and dependencies visible without changing its board.",
+  "explanation": "Reminds this agent about stale active and waiting items, planned items left untouched (even if their due dates are still ahead), passed due times, ended waits, unanswered questions with no ask, completed lanes, and deliveries waiting for review or settlement. A reminder about an ended wait repeats every two hours until the item is moved. A planned item with no due time gets a reminder after six hours without a change to its text, then every day. If an item this agent waits on was removed, the reminder asks the agent to re-point the wait or mark its own item done if it no longer needs the wait. If the item can't be found at all, the agent gets a reminder after six hours of waiting. It also tells the agent when another agent is waiting on it and the ETA has passed. When another agent waits on one of this agent's items and that item has no due time, it reminds this agent after six hours, then every two hours. The reminders go only to this agent and change nothing on any board. An item this agent finished counts as finished, not missing, even after its lane is retired.",
+  "changes": "No longer tells this agent that an item another agent waits on is missing when the item is finished and its lane was retired.",
+  "display": {
+    "icon": "list-checks",
+    "name": ["Tidy {agent}'s board"]
+  },
+  "trigger": {"schedule": {"cron": "*/5 * * * *", "tz": "UTC", "missed": "once"}},
+  "audience": {"kind": "agent", "id": "$self"},
+  "ops": [
+    {"module": "prefrontal", "op": "board.read"},
+    {"module": "prefrontal", "op": "board.waits_on_me"},
+    {"module": "prefrontal", "op": "work.unsettled"}
+  ],
+  "board_read": ["$audience"],
+  "facts": {"targets": ["$self"]},
+  "sinks": [{"agent": "$audience", "digest_max": "wake"}],
+  "deadline": "4m"
+}

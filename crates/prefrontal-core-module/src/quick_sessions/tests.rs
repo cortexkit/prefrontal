@@ -1,0 +1,1354 @@
+use super::*;
+
+use crate::{bind_identity_tests::initialized_handler_at, desktop_operator_vectors::exchange};
+use prefrontal_base::fetch_plan::preflight::{
+    ManifestCache, PreflightError, PreflightPort, Preflighter,
+};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::BTreeMap,
+    future::Future,
+    path::{Path, PathBuf},
+    pin::Pin,
+};
+use subc_client_rs::{test_support::ModuleHarness, RouteHandle};
+use subc_protocol::{scope::ScopeStamp, BindIdentity, FrameType, Principal};
+
+const NOW: i64 = 1_800_000_000_000;
+const CONTEXT: &str = "session-context-fixture";
+const EDITOR: &str = "repository-tools-fixture";
+const SEARCH: &str = "search-tools-fixture";
+
+#[derive(Default)]
+struct Fixture {
+    sent: Mutex<Vec<Value>>,
+    cleanup: Mutex<Vec<&'static str>>,
+    erase_samples: Mutex<std::collections::VecDeque<EraseSample>>,
+    lose_first_reply: std::sync::atomic::AtomicBool,
+    reject_backup: bool,
+    omit_editor: bool,
+    omit_keep: bool,
+    hold_erase: Option<tokio::sync::Notify>,
+}
+
+type CatalogReply<'a> = Pin<Box<dyn Future<Output = Result<Value, PreflightError>> + Send + 'a>>;
+
+impl PreflightPort for &Fixture {
+    fn catalog<'a>(&'a self, module: &'a str, _: &'a Path, request: Value) -> CatalogReply<'a> {
+        Box::pin(async move {
+            let tools: &[(&str, &str)] = match module {
+                CONTEXT => {
+                    assert_eq!(request["preset"], "session");
+                    if self.omit_keep {
+                        &[("ctx_expand", "")]
+                    } else {
+                        &[
+                            ("ctx_keep", ""),
+                            ("ctx_reduce", ""),
+                            ("ctx_expand", ""),
+                            ("ctx_memory", ""),
+                        ]
+                    }
+                }
+                EDITOR => &[
+                    ("read", "code.read/v1"),
+                    ("edit", "code.edit/v1"),
+                    ("new_semantic_search", "code.search/v1"),
+                    ("outline", "code.outline/v1"),
+                    ("glob", "code.files/v1"),
+                    ("inspect", "code.diagnostics/v1"),
+                    ("bash", "shell.exec/v1"),
+                    ("other_tool", "browser.use/v1"),
+                ],
+                SEARCH => &[
+                    ("web_search", "web.search/v1"),
+                    ("code_search", "code.search.public/v1"),
+                    ("other_tool", "browser.use/v1"),
+                ],
+                _ => panic!("unexpected provider {module}"),
+            };
+            let selected = request["params"]["tools"].as_array();
+            let tools: Vec<_> = tools
+                .iter()
+                .filter(|(name, _)| selected.is_none_or(|names| names.contains(&json!(name))))
+                .map(|(name, tag)| {
+                    if tag.is_empty() {
+                        json!({"name":name})
+                    } else {
+                        json!({"name":name,"capabilities":[tag]})
+                    }
+                })
+                .collect();
+            let mut answer = json!({"tools":tools});
+            if module == EDITOR && request.get("preset").is_none() {
+                assert!(selected.is_none());
+                answer["presets"] = json!(["head"]);
+            }
+            Ok(answer)
+        })
+    }
+
+    fn describe<'a>(&'a self, _: &'a str, _: &'a Path) -> CatalogReply<'a> {
+        Box::pin(async {
+            use cortexkit_role_tool_provider as role;
+            Ok(
+                json!({"majors":[{"version":role::PROVIDES,"ops":["role.describe","tool.catalog"],"stability":"alpha"}],
+                "implementation_version":"fixture","capabilities":[role::CATALOG_TOOLS,role::CATALOG_DIRECT]}),
+            )
+        })
+    }
+}
+
+struct EraseSample(&'static str);
+
+impl EraseSample {
+    fn read(&self, row: &StoredSession) -> Result<(), ErrorBody> {
+        let sample: Value = serde_json::from_str(self.0).unwrap();
+        let mut sample_row = row.clone();
+        sample_row.session = sample["request"]["params"]["session"]
+            .as_str()
+            .unwrap()
+            .into();
+        assert_eq!(live::erase_request(&sample_row), sample["request"]);
+        live::read_erase(Ok(sample["response"].clone()))
+    }
+}
+
+const ERASED: &str = include_str!("../../../../test-vectors/mc-chat-erase-v1/erased.json");
+const ABSENT: &str = include_str!("../../../../test-vectors/mc-chat-erase-v1/absent.json");
+const CHAT_LIVE: &str = include_str!("../../../../test-vectors/mc-chat-erase-v1/chat_live.json");
+const NOT_A_SESSION: &str =
+    include_str!("../../../../test-vectors/mc-chat-erase-v1/not_a_session.json");
+
+#[subc_client_rs::async_trait]
+impl SessionPort for Fixture {
+    fn now_ms(&self) -> i64 {
+        NOW
+    }
+
+    fn computer(&self) -> Result<Value, ErrorBody> {
+        Ok(json!({"id":"example-computer","name":"Example Computer"}))
+    }
+
+    async fn resolve_open(&self, key: &str, request: &Open) -> Result<StoredSession, ErrorBody> {
+        match request.project_id.as_str() {
+            "proj_example" | "proj_two_roots" => {}
+            "proj_no_folder" => return Err(refusal("session_needs_folder")),
+            _ => return Err(refusal("project_not_found")),
+        }
+        // The folder-case project has two approved roots. An explicit folder
+        // must name one of them; without one the first root is used.
+        let allowed: &[&str] = match request.project_id.as_str() {
+            "proj_two_roots" => &["/Projects/Example", "/Projects/Second"],
+            _ => &["/Projects/Example"],
+        };
+        let folder = request.folder.as_deref().unwrap_or(allowed[0]);
+        if !allowed.contains(&folder) {
+            return Err(refusal("folder_not_approved"));
+        }
+        if request.host.runner == "unavailable" {
+            return Err(refusal("host_unavailable"));
+        }
+        if request.model.provider != "example" || request.model.model != "example-model" {
+            return Err(refusal("model_unavailable"));
+        }
+        let short = request
+            .persona
+            .strip_prefix("@cortexkit/persona-session-")
+            .unwrap_or("fixture")
+            .replace('-', "_");
+        // The folder case needs its own row so the earlier list pages keep
+        // their recorded bytes. It uses the code persona with a distinct id.
+        let (id, session, scope) = if key == "open-folder" {
+            (
+                "qs_folder".to_string(),
+                "quick-session-folder".to_string(),
+                format!("{:032x}", 4),
+            )
+        } else if matches!(
+            request.persona.as_str(),
+            SESSION_CHAT | SESSION_CODE | SESSION_WEB
+        ) {
+            (
+                format!("qs_{short}"),
+                format!("quick-session-{short}"),
+                format!(
+                    "{:032x}",
+                    match request.persona.as_str() {
+                        SESSION_CHAT => 1,
+                        SESSION_CODE => 2,
+                        SESSION_WEB => 3,
+                        _ => unreachable!(),
+                    }
+                ),
+            )
+        } else {
+            let scope = format!("{:x}", Sha256::digest(key.as_bytes()));
+            (
+                format!("qs_{key}"),
+                format!("quick-session-{key}"),
+                scope[..32].into(),
+            )
+        };
+        Ok(StoredSession {
+            id,
+            project_id: request.project_id.clone(),
+            folder: folder.into(),
+            persona: request.persona.clone(),
+            persona_version: String::new(),
+            persona_incarnation: String::new(),
+            persona_revision_json: String::new(),
+            persona_templates_json: String::new(),
+            title: request.title.clone(),
+            model_provider: request.model.provider.clone(),
+            model_id: request.model.model.clone(),
+            model_variant: request.model.variant.clone(),
+            model_service_tier: request.model.service_tier.as_ref().map(|tier| {
+                serde_json::to_value(tier)
+                    .expect("fixture service tier serializes")
+                    .as_str()
+                    .expect("service tier serializes as a string")
+                    .to_owned()
+            }),
+            runner: request.host.runner.clone(),
+            harness: request.host.harness.clone(),
+            session,
+            scope,
+            created_at_ms: NOW,
+            open_request_key: key.into(),
+            context_provider: None,
+        })
+    }
+
+    async fn prepare(&self, row: &StoredSession) -> Result<Value, ErrorBody> {
+        let provider = |name, role| json!({"module_id":name,"capabilities":{"provides":[role]}});
+        let mut modules = vec![
+            provider(CONTEXT, cortexkit_role_compaction::COMPACTION_PROVIDES),
+            provider("occipital", "app-server/v1"),
+            provider(SEARCH, cortexkit_role_tool_provider::PROVIDES),
+            provider(
+                prefrontal_core::MODULE_ID,
+                cortexkit_role_tool_provider::PROVIDES,
+            ),
+        ];
+        if !self.omit_editor {
+            modules.push(provider(EDITOR, cortexkit_role_tool_provider::PROVIDES));
+        }
+        let plan = plan::compose(
+            &Preflighter::new(Arc::new(ManifestCache::new()), self, "test-machine"),
+            row,
+            &modules,
+            &json!({"capabilities":["delivery_order","app_readers"]}),
+        )
+        .await?;
+        let tools: std::collections::BTreeSet<&str> = plan["composition"]["providers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|item| item["tools"].as_array().into_iter().flatten())
+            .filter_map(|tool| tool["name"].as_str())
+            .collect();
+        let mut expected = std::collections::BTreeSet::from(["ctx_keep"]);
+        if matches!(row.persona.as_str(), SESSION_CODE | SESSION_WEB) {
+            expected.extend(["ctx_reduce", "ctx_expand"]);
+            if !self.omit_editor {
+                expected.extend([
+                    "bash",
+                    "read",
+                    "edit",
+                    "new_semantic_search",
+                    "outline",
+                    "glob",
+                    "inspect",
+                ]);
+            }
+        }
+        if row.persona == SESSION_WEB {
+            expected.extend(["web_search", "code_search"]);
+        }
+        assert_eq!(tools, expected);
+        assert_eq!(plan["compaction_item"]["provider"], CONTEXT);
+        if matches!(row.persona.as_str(), SESSION_CODE | SESSION_WEB) && !self.omit_editor {
+            let editor = plan["tool_items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|item| item["provider"] == EDITOR)
+                .unwrap();
+            assert_eq!(editor["preset"], "head");
+        }
+        assert_eq!(plan["compaction_item"]["preset"], "session");
+        assert_eq!(plan["readers"], json!(["occipital"]));
+        assert_eq!(plan["senders"][0]["module"], "occipital");
+        assert!(plan["tool_items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|item| item["provider"] != "prefrontal"));
+        if row.persona == SESSION_CHAT {
+            assert_eq!(
+                plan["tool_items"][0]["params"]["tools"],
+                json!(["ctx_keep"])
+            );
+            assert!(!plan.to_string().contains("ctx_reduce"));
+        }
+        Ok(plan)
+    }
+
+    async fn send(&self, row: &StoredSession, params: Value) -> Result<Value, FirstSendError> {
+        assert_eq!(params["retention_policy"]["keep"], "forever");
+        assert_eq!(params["client_message_id"], "message-example");
+        assert_eq!(params["session_class"] == "head", row.runner == "broca");
+        let backup = params["retention_policy"]["backup"] == true;
+        self.sent.lock().unwrap().push(params);
+        if self.reject_backup && backup {
+            return Err(FirstSendError::BackupUnsupported);
+        }
+        if self
+            .lose_first_reply
+            .swap(false, std::sync::atomic::Ordering::Relaxed)
+        {
+            return Err(FirstSendError::Uncertain);
+        }
+        Ok(json!({"result":{"run_id":"run-example"}}))
+    }
+
+    async fn release_runner(&self, _: &StoredSession) -> Result<(), ErrorBody> {
+        self.cleanup.lock().unwrap().push("session.release");
+        Ok(())
+    }
+
+    async fn erase_context(&self, row: &StoredSession) -> Result<(), ErrorBody> {
+        assert_eq!(row.context_provider.as_deref(), Some(CONTEXT));
+        self.cleanup.lock().unwrap().push("chat.erase");
+        if let Some(hold) = &self.hold_erase {
+            hold.notified().await;
+        }
+        self.erase_samples
+            .lock()
+            .unwrap()
+            .pop_front()
+            .expect("erase fixture")
+            .read(row)
+    }
+
+    async fn release_scope(&self) -> Result<(), ErrorBody> {
+        self.cleanup.lock().unwrap().push("scope.release");
+        Ok(())
+    }
+}
+
+fn open(persona: &str) -> Value {
+    let host = if persona == SESSION_WEB {
+        json!({"runner":"thalamus-harness","harness":"opencode2"})
+    } else {
+        json!({"runner":"broca","harness":"broca"})
+    };
+    let slug = persona
+        .strip_prefix("@cortexkit/persona-session-")
+        .unwrap_or("fixture")
+        .replace('-', "_");
+    json!({"request_key":format!("open-{slug}"),"project_id":"proj_example","persona":persona,
+           "model":{"provider":"example","model":"example-model"},"host":host,"message":{"text":"Hello","client_message_id":"message-example"}})
+}
+
+fn bind(channel: u16, harness: &str, module: &str) -> crate::RouteBindRequest {
+    crate::RouteBindRequest::new(
+        RouteHandle::detached(channel, 1),
+        crate::RouteTarget::ManagementSurface {
+            module_id: prefrontal_core::MODULE_ID.into(),
+        },
+        BindIdentity::new(harness, "example-install"),
+    )
+    .with_principal(Principal::Reserved {
+        module_id: module.into(),
+    })
+}
+
+const SESSION_ROOT: &str = "@cortexkit/persona-session";
+const SESSION_CHAT: &str = "@cortexkit/persona-session-chat";
+const SESSION_CODE: &str = "@cortexkit/persona-session-code";
+const SESSION_WEB: &str = "@cortexkit/persona-session-code-web";
+const ALFONSO: &str = "@example/persona-alfonso";
+
+mod private_slots;
+
+fn catalog_pins(root: &Path) -> Vec<Value> {
+    catalog_pins_with_web_prompt(root, "Fixture web.\n")
+}
+
+fn catalog_pins_with_web_prompt(root: &Path, web_prompt: &str) -> Vec<Value> {
+    use prefrontal_core_module::persona_selection_test_support::package_pin;
+    [
+        (SESSION_ROOT, None, false, &[][..], "Fixture session root.\n"),
+        (SESSION_CHAT, Some(SESSION_ROOT), true, &[][..], "Fixture chat.\n"),
+        (SESSION_CODE, Some(SESSION_ROOT), true, &[
+            "code.read/v1", "code.edit/v1", "code.search/v1", "code.outline/v1", "code.files/v1",
+            "code.diagnostics/v1", "shell.exec/v1",
+        ][..], "Fixture code.\n"),
+        (SESSION_WEB, Some(SESSION_CODE), true, &["web.search/v1", "code.search.public/v1"][..], web_prompt),
+        ("@cortexkit/persona-base", None, false, &[][..], "Fixture Alfonso root.\n"),
+        (ALFONSO, Some("@cortexkit/persona-base"), true, &[][..], "Fixture Alfonso.\n"),
+    ].into_iter().map(|(name, base, direct, tags, prompt)| {
+        let caps: Vec<_> = tags.iter().map(|tag| json!({"capability":tag,"need":"recommended","delivery":"direct"})).collect();
+        package_pin(root, json!({"schema":"ck-package/v1", "name":name, "version":"1.0.0", "kind":"persona",
+            "summary":"A quick-session persona for tests.", "license":"MIT", "source":"https://example.test/personas",
+            "requires":{"capabilities":[], "packages":base.map(|base| BTreeMap::from([(base,"=1.0.0")])).unwrap_or_default()},
+            "body":{"prompt":"PROMPT.md","capabilities":caps,"skills":[],"flows":[]},
+        }), base, prompt, direct)
+    }).collect()
+}
+
+#[tokio::test]
+async fn quick_sessions_catalog_roots_remain_hire_choices() {
+    let (handler, scratch) = initialized_handler_at();
+    let state = handler.state().unwrap();
+    let root = scratch.as_path();
+    let catalog = install_session_catalog(&state, root).await;
+    let choices = prefrontal_base::agent_persona::choices(
+        &state.store,
+        &catalog.cache,
+        &catalog.installed_packages(),
+        json!({}),
+    )
+    .unwrap();
+    let ids: Vec<_> = choices["choices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|choice| choice["id"].as_str().unwrap())
+        .collect();
+    assert!(ids.contains(&ALFONSO), "{choices}");
+    assert!(
+        ids.contains(&SESSION_WEB),
+        "installed session root is missing from hire choices: {choices}"
+    );
+}
+
+#[tokio::test]
+async fn quick_sessions_set_personas_rejects_wrong_count() {
+    let (handler, root) = initialized_handler_at();
+    let state = handler.state().unwrap();
+    install_session_catalog(&state, &root).await;
+    let mut module = ModuleHarness::start(|_| handler.clone(), std::iter::empty()).await;
+    let desktop = module
+        .bind_route(operator_app_authority::desktop_bind_request(
+            1110,
+            "ck-desktop",
+            "example-install",
+        ))
+        .await;
+    for personas in [
+        vec![SESSION_CHAT, SESSION_CODE],
+        vec![SESSION_CHAT, SESSION_CODE, SESSION_WEB, SESSION_CODE],
+    ] {
+        let reply = exchange(
+            &mut module,
+            desktop,
+            &json!({}),
+            "session.set_personas",
+            json!({"personas":personas}),
+        )
+        .await;
+        assert_eq!(reply["reply"]["code"], "invalid_params", "{reply}");
+        assert!(reply["reply"]["detail"].is_null(), "{reply}");
+        assert!(state.store.quick_session_personas().unwrap().is_none());
+    }
+    module.shutdown().await;
+}
+
+async fn install_session_catalog(state: &CoreState, root: &Path) -> Arc<CatalogConsumer> {
+    prefrontal_core_module::persona_selection_test_support::publish_catalog(
+        &state.manager,
+        root,
+        &catalog_pins(root),
+    )
+    .await
+}
+
+fn save_private_session_fixture(state: &CoreState) -> Value {
+    state.manager.dispatch_persona_authoring(
+        prefrontal_core_module::persona_authoring::SAVE,
+        json!({"request_key":"private-session-vector", "slug":"private-session",
+            "title":"Z private helper", "summary":"Private quick-session persona.",
+            "prompt":"Review recent activity.", "capabilities":[],"skills":[],"flows":[],"options":[]}),
+    ).unwrap()
+}
+
+async fn watch_event(module: &mut ModuleHarness, corr: u64) -> Value {
+    let frame = tokio::time::timeout(Duration::from_secs(5), module.next_frame())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(frame.header.corr, corr);
+    assert_eq!(frame.header.ty, FrameType::StreamData, "{frame:?}");
+    serde_json::from_slice(&frame.body).unwrap()
+}
+
+fn assert_samples(set: &str, samples: BTreeMap<&str, Value>) {
+    let root = std::env::var_os("QUICK_SESSION_VECTOR_OUT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../test-vectors"))
+        .join(set);
+    let update = std::env::var_os("UPDATE_QUICK_SESSION_VECTORS").is_some();
+    if update {
+        std::fs::create_dir_all(&root).unwrap();
+    }
+    let mut sums = String::new();
+    for (name, value) in samples {
+        let formatted = format!("{}\n", serde_json::to_string_pretty(&value).unwrap());
+        if update {
+            std::fs::write(root.join(name), &formatted).unwrap();
+        } else {
+            assert_eq!(
+                std::fs::read_to_string(root.join(name)).unwrap(),
+                formatted,
+                "{name}"
+            );
+        }
+        use std::fmt::Write;
+        writeln!(&mut sums, "{:x}  {name}", Sha256::digest(formatted)).unwrap();
+    }
+    if update {
+        std::fs::write(root.join("SHA256SUMS"), sums).unwrap();
+    } else {
+        assert_eq!(
+            std::fs::read_to_string(root.join("SHA256SUMS")).unwrap(),
+            sums
+        );
+    }
+}
+
+#[tokio::test]
+async fn quick_sessions_vectors_match_serving_handlers() {
+    let (handler, root) = initialized_handler_at();
+    let state = handler.state().unwrap();
+    install_session_catalog(&state, &root).await;
+    let fixture = Arc::new(Fixture {
+        hold_erase: Some(tokio::sync::Notify::new()),
+        ..Default::default()
+    });
+    fixture
+        .erase_samples
+        .lock()
+        .unwrap()
+        .push_back(EraseSample(ERASED));
+    service(&state).fixture.set(fixture.clone()).ok().unwrap();
+    let mut module = ModuleHarness::start(|_| handler.clone(), std::iter::empty()).await;
+    let desktop = module
+        .bind_route(operator_app_authority::desktop_bind_request(
+            1110,
+            "ck-desktop",
+            "example-install",
+        ))
+        .await;
+    let paired = module
+        .bind_route(bind(1111, "fed-app:example", "callosum"))
+        .await;
+    let reader = module
+        .bind_route(bind(1112, "external-reader", "astrocyte"))
+        .await;
+    let paired_label =
+        json!({"principal":"reserved:callosum","surface":"management","harness":"fed-app:example"});
+    let local_label = json!({"principal":"direct","surface":"management","harness":"ck-desktop"});
+
+    let watch_body = json!({"method":WATCH,"params":{}}).to_string().into_bytes();
+    let watch = module.send_request(paired, watch_body.clone()).await;
+    let baseline = watch_event(&mut module, watch).await;
+    assert_eq!(baseline, json!({"version":0,"changed":[]}));
+
+    let mut samples = BTreeMap::new();
+    let chat = open(SESSION_CHAT);
+    let first = exchange(&mut module, desktop, &local_label, OPEN, chat.clone()).await;
+    assert_eq!(
+        first["reply"]["result"]["session"]["open_request_key"], "open-chat",
+        "{first}"
+    );
+    let change = module
+        .observed_frames()
+        .iter()
+        .find(|frame| {
+            frame.header.corr == watch
+                && frame.header.ty == FrameType::StreamData
+                && frame.body != baseline.to_string().into_bytes()
+        })
+        .and_then(|frame| serde_json::from_slice::<Value>(&frame.body).ok());
+    let change = match change {
+        Some(change) => change,
+        None => watch_event(&mut module, watch).await,
+    };
+    assert_eq!(change, json!({"version":1,"changed":["qs_chat"]}));
+    module.cancel_request(paired, watch).await;
+    assert_eq!(
+        module.read_reply(paired, watch).await.header.ty,
+        FrameType::StreamEnd
+    );
+    samples.insert("open-chat.json", first.clone());
+
+    let replay = exchange(&mut module, desktop, &local_label, OPEN, chat.clone()).await;
+    assert_eq!(replay, first);
+    assert_eq!(fixture.sent.lock().unwrap().len(), 1);
+
+    for (name, persona) in [
+        ("open-code.json", SESSION_CODE),
+        ("open-code-web.json", SESSION_WEB),
+    ] {
+        let opened = exchange(&mut module, paired, &paired_label, OPEN, open(persona)).await;
+        assert_eq!(
+            opened["reply"]["result"]["session"]["persona"], persona,
+            "{opened}"
+        );
+        samples.insert(name, opened);
+    }
+
+    let mut refusals = Vec::new();
+    for (code, field, value) in [
+        ("project_not_found", "project_id", json!("missing")),
+        (
+            "session_needs_folder",
+            "project_id",
+            json!("proj_no_folder"),
+        ),
+        ("folder_not_approved", "folder", json!("/Other")),
+        (
+            "persona_not_installed",
+            "persona",
+            json!("@example/missing"),
+        ),
+        ("not_a_session_persona", "persona", json!(ALFONSO)),
+        (
+            "host_unavailable",
+            "host",
+            json!({"runner":"unavailable","harness":"broca"}),
+        ),
+        (
+            "model_unavailable",
+            "model",
+            json!({"provider":"example","model":"unavailable"}),
+        ),
+        (
+            "session_parts_unsupported",
+            "message",
+            json!({"text":"Hello","client_message_id":"message-example","parts":[]}),
+        ),
+    ] {
+        let mut params = chat.clone();
+        params["request_key"] = json!(format!("refusal-{code}"));
+        params[field] = value;
+        let refused = exchange(&mut module, paired, &paired_label, OPEN, params).await;
+        assert_eq!(refused["reply"]["code"], code, "{refused}");
+        refusals.push(refused);
+    }
+    let mut different = chat;
+    different["title"] = json!("A different title");
+    let reused = exchange(&mut module, desktop, &local_label, OPEN, different).await;
+    assert_eq!(reused["reply"]["code"], "request_key_reused", "{reused}");
+    refusals.push(reused);
+    samples.insert("refusals.json", json!(refusals));
+
+    let list = exchange(
+        &mut module,
+        paired,
+        &paired_label,
+        LIST,
+        json!({"project_id":"proj_example","limit":2}),
+    )
+    .await;
+    let sessions = &list["reply"]["result"]["sessions"];
+    assert_eq!(sessions[0]["id"], "qs_code_web", "{list}");
+    assert_eq!(sessions[1]["id"], "qs_code");
+    let cursor = &list["reply"]["result"]["next_cursor"];
+    let next = exchange(
+        &mut module,
+        paired,
+        &paired_label,
+        LIST,
+        json!({"project_id":"proj_example","limit":2,"cursor":cursor}),
+    )
+    .await;
+    assert_eq!(
+        next["reply"]["result"]["sessions"][0]["id"], "qs_chat",
+        "{next}"
+    );
+    // The last page carries no cursor at all, not a null cursor.
+    assert!(
+        !next["reply"]["result"]
+            .as_object()
+            .unwrap()
+            .contains_key("next_cursor"),
+        "{next}"
+    );
+    samples.insert("list.json", list);
+    samples.insert("list-final-page.json", next);
+
+    let row = state.store.quick_session("qs_chat").unwrap().unwrap();
+    let scope = prefrontal_base::scope_owner::quick_sessions::quick_session_scope(&row);
+    assert!(scope.carriers.is_empty() && scope.child_owners.is_empty());
+    let stamp = json!(ScopeStamp::new(
+        Principal::Reserved {
+            module_id: "prefrontal".into()
+        },
+        &scope.scope_ref,
+        scope.scope_epoch,
+        scope.kind
+    )
+    .with_project_id(scope.project_id)
+    .with_workdir(scope.workdir));
+    assert!(stamp.get("attributes").is_none(), "{stamp}");
+    assert_eq!(stamp["kind"], "head");
+    assert_eq!(stamp["workdir"], "/Projects/Example");
+    assert_eq!(stamp["project_id"], "proj_example");
+    samples.insert("scope-stamp.json", stamp);
+
+    let reconnect = module.send_request(paired, watch_body).await;
+    let reconnect_baseline = watch_event(&mut module, reconnect).await;
+    assert_eq!(reconnect_baseline, json!({"version":3,"changed":[]}));
+    let delete = json!({"request_key":"delete-chat","id":"qs_chat"});
+    let deleted = exchange(&mut module, paired, &paired_label, DELETE, delete.clone()).await;
+    assert_eq!(
+        deleted["reply"]["result"],
+        json!({"deleted":true}),
+        "{deleted}"
+    );
+    let deletion = module
+        .observed_frames()
+        .iter()
+        .filter(|frame| frame.header.corr == reconnect && frame.header.ty == FrameType::StreamData)
+        .nth(1)
+        .map(|frame| serde_json::from_slice::<Value>(&frame.body).unwrap());
+    let deletion = match deletion {
+        Some(deletion) => deletion,
+        None => watch_event(&mut module, reconnect).await,
+    };
+    assert_eq!(deletion, json!({"version":4,"deleted":["qs_chat"]}));
+    module.cancel_request(paired, reconnect).await;
+    let _ = module.read_reply(paired, reconnect).await;
+    samples.insert("delete.json", deleted.clone());
+    samples.insert("watch.json", json!({"request":{"method":WATCH,"params":{}},"notices":[baseline,change],"reconnect":[reconnect_baseline,deletion]}));
+    assert_eq!(
+        exchange(&mut module, paired, &paired_label, DELETE, delete).await,
+        deleted
+    );
+    let listed = exchange(&mut module, paired, &paired_label, LIST, json!({})).await;
+    assert_eq!(
+        listed["reply"]["result"]["sessions"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert!(state.store.quick_session("qs_chat").unwrap().is_some());
+    fixture.hold_erase.as_ref().unwrap().notify_one();
+
+    let mut attribution = exchange(
+        &mut module,
+        reader,
+        &json!({"principal":"reserved:astrocyte","surface":"management"}),
+        "attribution.read",
+        json!({"limit":1}),
+    )
+    .await;
+    let fact = &attribution["reply"]["result"]["facts"][0];
+    assert_eq!(
+        fact["subject"],
+        json!({"kind":"session","runner":"broca","harness":"broca","session":"quick-session-chat"}),
+        "{attribution}"
+    );
+    assert_eq!(fact["project_id"], "proj_example");
+    assert_eq!(fact["workload"], "session");
+    assert_eq!(fact["task"], format!("prefrontal.session.{SESSION_CHAT}"));
+    assert_eq!(fact["effective_from_ms"], NOW);
+    assert_eq!(fact.get("alfonso"), Some(&Value::Null));
+    assert!(fact.get("job").is_none());
+    let fact_id = fact["fact_id"].as_str().unwrap();
+    assert!(fact_id.starts_with("attr:") && fact_id.ends_with(":1"));
+    // The attribution store mints a different instance prefix on every open.
+    attribution["reply"]["result"]["facts"][0]["fact_id"] = json!("attr:fixture:1");
+    samples.insert("attribution.json", attribution);
+
+    // Record an open that names the project's second approved root
+    // explicitly, from the real handler like the other opens.
+    let mut folder_params = open(SESSION_CODE);
+    folder_params["request_key"] = json!("open-folder");
+    folder_params["project_id"] = json!("proj_two_roots");
+    folder_params["folder"] = json!("/Projects/Second");
+    let folder_opened = exchange(&mut module, paired, &paired_label, OPEN, folder_params).await;
+    assert_eq!(
+        folder_opened["reply"]["result"]["session"]["folder"],
+        json!("/Projects/Second"),
+        "{folder_opened}"
+    );
+    assert_eq!(
+        folder_opened["reply"]["result"]["session"]["project_id"],
+        json!("proj_two_roots"),
+        "{folder_opened}"
+    );
+    samples.insert("open-folder.json", folder_opened);
+
+    let private = save_private_session_fixture(&state);
+    let digest = private["digest"].as_str().unwrap();
+    let persona = format!("{}@{digest}", private["name"].as_str().unwrap());
+    let mut params = open(&persona);
+    params["request_key"] = json!("open-private");
+    let opened = exchange(&mut module, desktop, &local_label, OPEN, params).await;
+    let row = &opened["reply"]["result"]["session"];
+    assert_eq!(row["persona"], persona, "{opened}");
+    assert_eq!(row["persona_version"], digest, "{opened}");
+    assert_eq!(row["persona_incarnation"], digest, "{opened}");
+
+    let listed = exchange(
+        &mut module,
+        desktop,
+        &local_label,
+        LIST,
+        json!({"project_id":"proj_example","limit":1}),
+    )
+    .await;
+    assert_eq!(&listed["reply"]["result"]["sessions"][0], row, "{listed}");
+    samples.insert("open-private.json", opened);
+    samples.insert("list-private.json", listed);
+
+    module.shutdown().await;
+    assert_samples("quick-sessions-v1", samples);
+}
+
+#[tokio::test]
+async fn quick_sessions_persona_vectors_match_serving_handlers() {
+    use prefrontal_base::agent_hire::persona::{resolve, Resolved, Selection};
+    use prefrontal_core_module::persona_selection_test_support::{catalog_fixture, package_pin};
+    use prefrontal_core_store::agent_identity_replica::{Placement, PlacementSnapshot};
+
+    const CUSTOM: &str = "@example/session-custom";
+    const CUSTOM_TITLE: &str = "My code helper";
+    const FORK: &str = "@example/session-z-code-fork";
+    const FORK_TITLE: &str = "Forked code helper";
+    const SEARCH_PERSONA: &str = "@example/session-search";
+    const LOCAL: &str = "local:persona-quick-helper";
+    let (handler, root) = initialized_handler_at();
+    let state = handler.state().unwrap();
+    state
+        .store
+        .replace_agent_placement(&PlacementSnapshot {
+            watermark: "local-persona-fixture".into(),
+            last_success_ms: NOW,
+            lag_ms: 0,
+            projects: vec![Placement {
+                rootless: false,
+                project_id: "project-local".into(),
+                workspace_id: Some("workspace-local".into()),
+                roots: vec![root.to_string_lossy().into_owned()],
+            }],
+        })
+        .unwrap();
+    let selection: Selection = serde_json::from_value(json!({"compose": {
+        "name":"quick-helper", "title":"Local helper", "summary":"An Alfonso for tests.",
+        "extends":"base", "prompt":"Fixture local persona."
+    }}))
+    .unwrap();
+    let fixture = catalog_fixture(&state.manager, &root);
+    let pins = catalog_pins(&root);
+    fixture.publish(2, &pins).await;
+    let Resolved::Local {
+        version, package, ..
+    } = resolve(
+        &state.store,
+        &selection,
+        None,
+        &fixture.consumer.installed_packages(),
+    )
+    .unwrap()
+    else {
+        panic!("expected a workspace-local persona");
+    };
+    assert_eq!(package.name, LOCAL);
+    state
+        .store
+        .import_local_persona_pin_for_test("agent_test_local", &version)
+        .unwrap();
+    let private = save_private_session_fixture(&state);
+    let listed = state
+        .manager
+        .dispatch_persona_authoring(prefrontal_core_module::persona_authoring::LIST, json!({}))
+        .unwrap();
+    let private_slot = listed["personas"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["digest"] == private["digest"])
+        .unwrap()["slot"]
+        .as_str()
+        .unwrap();
+    service(&state)
+        .fixture
+        .set(Arc::new(Fixture::default()))
+        .ok()
+        .unwrap();
+    let mut pins = pins;
+    let make = |name, version, title, base: Option<&str>, capabilities| {
+        package_pin(
+            &root,
+            json!({
+                "schema":"ck-package/v1", "name":name, "version":version, "kind":"persona",
+                "title":title,
+                "summary":"A person's own quick-session persona.", "license":"MIT", "source":"https://example.test/personas",
+                "requires":{"capabilities":[],"packages":base.map(|base| BTreeMap::from([(base,"=1.0.0")])).unwrap_or_default()},
+                "body":{"prompt":"PROMPT.md","capabilities":capabilities,"flows":[],"skills":[]},
+            }),
+            base,
+            "Fixture custom.\n",
+            true,
+        )
+    };
+    let deferred = json!([{"capability":"code.read/v1","need":"recommended","delivery":"search"}]);
+    pins.push(make(
+        SEARCH_PERSONA,
+        "1.0.0",
+        CUSTOM_TITLE,
+        Some(SESSION_CHAT),
+        deferred.clone(),
+    ));
+    pins.push(make(CUSTOM, "1.0.0", CUSTOM_TITLE, None, json!([])));
+    pins.push(make(
+        FORK,
+        "1.0.0",
+        FORK_TITLE,
+        Some(SESSION_CODE),
+        json!([]),
+    ));
+    fixture.publish(3, &pins).await;
+
+    let mut module = ModuleHarness::start(|_| handler.clone(), std::iter::empty()).await;
+    let phone = module
+        .bind_route(bind(1110, "fed-phone:example", "callosum"))
+        .await;
+    let desktop = module
+        .bind_route(bind(1111, "fed-app:example", "callosum"))
+        .await;
+    let phone_label = json!({"principal":"reserved:callosum","surface":"management","harness":"fed-phone:example"});
+    let desktop_label =
+        json!({"principal":"reserved:callosum","surface":"management","harness":"fed-app:example"});
+
+    let mut samples = BTreeMap::new();
+    let delivery = exchange(
+        &mut module,
+        desktop,
+        &desktop_label,
+        OPEN,
+        open(SEARCH_PERSONA),
+    )
+    .await;
+    assert_eq!(
+        delivery["reply"]["code"], "session_delivery_unsupported",
+        "{delivery}"
+    );
+    assert_eq!(
+        delivery["reply"]["detail"],
+        json!({"capability":"code.read/v1"})
+    );
+    samples.insert("open-delivery-unsupported.json", delivery);
+    let defaults = exchange(&mut module, phone, &phone_label, PERSONAS, json!({})).await;
+    let slots = defaults["reply"]["result"]["slots"]
+        .as_array()
+        .expect("three default slots");
+    assert_eq!(
+        slots
+            .iter()
+            .map(|slot| slot["persona"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        [SESSION_CHAT, SESSION_CODE, SESSION_WEB]
+    );
+    assert!(slots
+        .iter()
+        .all(|slot| slot["state"] == "ready" && slot["version"] == "1.0.0"));
+    assert_eq!(slots[0]["title"], SESSION_CHAT);
+    assert!(state.store.quick_session_personas().unwrap().is_none());
+    let candidates = defaults["reply"]["result"]["candidates"]
+        .as_array()
+        .expect("session persona candidates");
+    assert_eq!(
+        candidates
+            .iter()
+            .map(|candidate| candidate["persona"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        [
+            SESSION_CHAT,
+            SESSION_CODE,
+            SESSION_WEB,
+            FORK,
+            CUSTOM,
+            SEARCH_PERSONA,
+            private_slot,
+        ]
+    );
+    assert!(candidates[..5]
+        .iter()
+        .all(|candidate| candidate["eligible"] == true && candidate.get("reason").is_none()));
+    assert_eq!(candidates[5]["eligible"], false);
+    assert_eq!(
+        candidates[5]["reason"],
+        json!({"code":"session_delivery_unsupported","capability":"code.read/v1"})
+    );
+    assert_eq!(candidates[6]["eligible"], true);
+    assert_eq!(candidates[6]["version"], private["digest"]);
+    samples.insert("read-default.json", defaults.clone());
+
+    let accepted = exchange(
+        &mut module,
+        phone,
+        &phone_label,
+        SET_PERSONAS,
+        json!({"personas":[CUSTOM, SESSION_WEB, SESSION_CODE]}),
+    )
+    .await;
+    let stored = exchange(&mut module, desktop, &desktop_label, PERSONAS, json!({})).await;
+    assert_eq!(
+        accepted["reply"]["result"],
+        json!({"slots":stored["reply"]["result"]["slots"]})
+    );
+    assert_eq!(stored["reply"]["result"]["slots"][0]["persona"], CUSTOM);
+    assert_eq!(stored["reply"]["result"]["slots"][0]["title"], CUSTOM_TITLE);
+    samples.insert("set-accepted.json", accepted);
+    samples.insert("read-stored.json", stored.clone());
+
+    for (sample, personas, code, detail) in [
+        (
+            "set-wrong-count.json",
+            json!([SESSION_CHAT, SESSION_CODE]),
+            "invalid_params",
+            Value::Null,
+        ),
+        (
+            "set-not-installed.json",
+            json!([CUSTOM, SESSION_WEB, "@example/missing"]),
+            "persona_not_installed",
+            json!({"slot":2}),
+        ),
+        (
+            "set-not-a-session.json",
+            json!([CUSTOM, ALFONSO, SESSION_CODE]),
+            "not_a_session_persona",
+            json!({"slot":1}),
+        ),
+        (
+            "set-delivery-unsupported.json",
+            json!([SEARCH_PERSONA, SESSION_WEB, SESSION_CODE]),
+            "session_delivery_unsupported",
+            json!({"slot":0,"capability":"code.read/v1"}),
+        ),
+    ] {
+        let reply = exchange(
+            &mut module,
+            desktop,
+            &desktop_label,
+            SET_PERSONAS,
+            json!({"personas":personas}),
+        )
+        .await;
+        assert_eq!(reply["reply"]["code"], code, "{reply}");
+        assert_eq!(reply["reply"]["detail"], detail, "{reply}");
+        samples.insert(sample, reply);
+    }
+    assert_eq!(
+        exchange(&mut module, desktop, &desktop_label, PERSONAS, json!({})).await,
+        stored
+    );
+
+    pins.retain(|pin| pin["name"] != CUSTOM);
+    pins.push(make(CUSTOM, "2.0.0", CUSTOM_TITLE, None, deferred));
+    fixture.publish(4, &pins).await;
+    let unsupported = exchange(&mut module, desktop, &desktop_label, PERSONAS, json!({})).await;
+    assert_eq!(
+        unsupported["reply"]["result"]["slots"][0]["state"],
+        "unsupported"
+    );
+    samples.insert("read-unsupported.json", unsupported);
+
+    pins.retain(|pin| pin["name"] != CUSTOM);
+    fixture.publish(5, &pins).await;
+    let missing = exchange(&mut module, desktop, &desktop_label, PERSONAS, json!({})).await;
+    assert_eq!(
+        missing["reply"]["result"]["slots"][0],
+        json!({
+            "persona": CUSTOM, "title": CUSTOM,
+            "description":"Not installed on this computer.",
+            "state":"not_installed",
+        })
+    );
+    samples.insert("read-not-installed.json", missing);
+
+    let private_set = exchange(
+        &mut module,
+        desktop,
+        &desktop_label,
+        SET_PERSONAS,
+        json!({"personas":[private_slot, SESSION_WEB, SESSION_CODE]}),
+    )
+    .await;
+    assert_eq!(
+        private_set["reply"]["result"]["slots"][0]["persona"],
+        private_slot
+    );
+    assert_eq!(private_set["reply"]["result"]["slots"][0]["state"], "ready");
+    samples.insert("set-private.json", private_set);
+
+    let reset = exchange(
+        &mut module,
+        phone,
+        &phone_label,
+        SET_PERSONAS,
+        json!({"personas":[SESSION_CHAT, SESSION_CODE, SESSION_WEB]}),
+    )
+    .await;
+    assert_eq!(
+        reset["reply"]["result"],
+        json!({"slots":defaults["reply"]["result"]["slots"]})
+    );
+    assert_eq!(
+        state.store.quick_session_personas().unwrap(),
+        Some([SESSION_CHAT, SESSION_CODE, SESSION_WEB].map(str::to_owned))
+    );
+    module.shutdown().await;
+    assert_samples("session-personas-v1", samples);
+}
+
+#[tokio::test]
+async fn quick_sessions_freeze_and_retain_catalog_prompt_layers_until_deleted() {
+    use prefrontal_core_module::persona_selection_test_support::catalog_fixture;
+
+    let (handler, root) = initialized_handler_at();
+    let state = handler.state().unwrap();
+    let catalog = catalog_fixture(&state.manager, &root);
+    let web_prompt =
+        "Fixture web.\n{{ model.id }}{% if agent is defined %}/{{ agent.role }}{% endif %}";
+    let mut pins = catalog_pins_with_web_prompt(&root, web_prompt);
+    catalog.publish(3, &pins).await;
+    let fixture = Fixture::default();
+    fixture
+        .erase_samples
+        .lock()
+        .unwrap()
+        .push_back(EraseSample(ERASED));
+    let service = service(&state);
+    service
+        .set_personas(
+            json!({"personas":[SESSION_CODE, SESSION_CHAT, SESSION_CHAT]}),
+            Some(&catalog.consumer),
+        )
+        .unwrap();
+    let mut request = open(SESSION_WEB);
+    request["host"] = json!({"runner":"broca","harness":"broca"});
+    let opened = service
+        .open(request, &fixture, Some(&catalog.consumer))
+        .await
+        .unwrap();
+    assert_eq!(opened["session"]["persona_version"], "1.0.0");
+    assert_eq!(opened["session"]["persona_incarnation"], "41".repeat(16));
+    let row = state.store.quick_session("qs_code_web").unwrap().unwrap();
+    let args = json!({"system_text":{"preset":"session","params":{}}});
+    let running = text::render(&row, &args, Some(&catalog.consumer)).unwrap();
+    let preview = state.manager.dispatch_persona_authoring(
+        prefrontal_core_module::persona_authoring::PREVIEW,
+        json!({
+            "target":"quick_session", "slug":"preview-session-web", "title":"Web", "summary":"Web session",
+            "extends":SESSION_CODE, "prompt":web_prompt, "capabilities":[], "skills":[], "flows":[], "options":[],
+            "context":{
+                "model":{"provider":row.model_provider,"id":row.model_id,"variant":"default"},
+                "harness":{"id":"broca","capabilities":{"steer_native":false,"enqueue_native":false}},
+                "config":{"tools":{"mode":"work"},"board":{"enabled":false},"athena":{"enabled":false},
+                          "status_line":{"gh":false},"substrates":{"default":"broca","workloads":{}}}
+            }
+        }),
+    ).unwrap();
+    assert_eq!(preview["instructions"], running["system_text"]["text"]);
+    assert!(preview["instructions"]
+        .as_str()
+        .unwrap()
+        .ends_with("example-model"));
+    let web = pins
+        .iter()
+        .position(|pin| pin["name"] == SESSION_WEB)
+        .unwrap();
+    let old = pins.remove(web);
+    catalog.publish(4, &pins).await;
+    assert!(catalog
+        .consumer
+        .installed_packages()
+        .persona(SESSION_WEB)
+        .is_none());
+    catalog.consumer.reclaim_install_material().await;
+    let answered = text::render(&row, &args, Some(&catalog.consumer)).unwrap();
+    assert!(
+        answered
+            .to_string()
+            .contains("Fixture session root.\\nFixture code.\\nFixture web."),
+        "{answered}"
+    );
+    let archive = old["archive_sha256"].as_str().unwrap();
+    assert!(catalog.consumer.cache.read(archive).unwrap().is_some());
+    std::fs::remove_file(root.join("store.catalog-blobs").join(archive)).unwrap();
+    let refused = text::render(&row, &args, Some(&catalog.consumer)).unwrap_err();
+    assert_eq!(refused.code, "session_persona_archive_missing");
+    let manifest = old["manifest_sha256"].as_str().unwrap();
+    assert!(catalog.consumer.cache.read(manifest).unwrap().is_some());
+    service
+        .delete(json!({"request_key":"delete-web","id":row.id}), &fixture)
+        .await
+        .unwrap();
+    service.cleanup_delete(&row.id, &fixture).await;
+    catalog.consumer.reclaim_install_material().await;
+    assert!(catalog.consumer.cache.read(manifest).unwrap().is_none());
+}
+
+#[tokio::test]
+async fn quick_sessions_delete_replays_magic_context_erase_samples() {
+    for (sample, steps) in [
+        (
+            ERASED,
+            &["session.release", "chat.erase", "scope.release"][..],
+        ),
+        (
+            ABSENT,
+            &["session.release", "chat.erase", "scope.release"][..],
+        ),
+        (
+            NOT_A_SESSION,
+            &["session.release", "chat.erase", "scope.release"][..],
+        ),
+        (
+            CHAT_LIVE,
+            &[
+                "session.release",
+                "chat.erase",
+                "chat.erase",
+                "scope.release",
+            ][..],
+        ),
+    ] {
+        let (handler, root) = initialized_handler_at();
+        let state = handler.state().unwrap();
+        let catalog = install_session_catalog(&state, &root).await;
+        let fixture = Fixture::default();
+        fixture
+            .erase_samples
+            .lock()
+            .unwrap()
+            .extend([EraseSample(sample), EraseSample(ERASED)]);
+        let service = service(&state);
+        service
+            .open(open(SESSION_CHAT), &fixture, Some(&catalog))
+            .await
+            .unwrap();
+        let request = json!({"request_key":"delete-chat","id":"qs_chat"});
+        let reply = service.delete(request.clone(), &fixture).await.unwrap();
+        assert_eq!(reply, json!({"deleted":true}));
+        assert_eq!(service.delete(request, &fixture).await.unwrap(), reply);
+        assert_eq!(
+            service.list(json!({}), &fixture).unwrap(),
+            json!({"sessions":[]})
+        );
+        assert_eq!(
+            fixture.cleanup.lock().unwrap().as_slice(),
+            ["session.release"]
+        );
+        assert_eq!(
+            state.store.quick_session_delete_step("qs_chat").unwrap(),
+            Some(DeleteStep::EraseContext)
+        );
+        service.cleanup_delete("qs_chat", &fixture).await;
+        assert!(state.store.quick_session("qs_chat").unwrap().is_none());
+        assert_eq!(state.store.quick_session_version().unwrap(), 2);
+        assert_eq!(fixture.cleanup.lock().unwrap().as_slice(), steps);
+    }
+}
+
+#[tokio::test]
+async fn quick_sessions_replays_the_backup_fallback_after_an_uncertain_reply() {
+    let (handler, root) = initialized_handler_at();
+    let state = handler.state().unwrap();
+    let catalog = install_session_catalog(&state, &root).await;
+    let fixture = Fixture {
+        reject_backup: true,
+        lose_first_reply: true.into(),
+        ..Default::default()
+    };
+    let service = service(&state);
+    assert!(service
+        .open(open(SESSION_CHAT), &fixture, Some(&catalog))
+        .await
+        .is_err());
+    service
+        .open(open(SESSION_CHAT), &fixture, Some(&catalog))
+        .await
+        .unwrap();
+    let sent = fixture.sent.lock().unwrap();
+    assert_eq!(sent.len(), 3);
+    assert_eq!(
+        sent[0]["retention_policy"],
+        json!({"keep":"forever","archive_after_days":0,"backup":true,"request_dumps":false})
+    );
+    let mut expected = sent[0].clone();
+    expected["retention_policy"]["backup"] = json!(false);
+    assert_eq!(sent[1], expected);
+    assert_eq!(sent[2], expected);
+}
+
+#[tokio::test]
+async fn quick_sessions_optional_tools_may_be_absent_but_keep_is_required() {
+    let (handler, root) = initialized_handler_at();
+    let state = handler.state().unwrap();
+    let catalog = install_session_catalog(&state, &root).await;
+    let service = service(&state);
+    let fixture = Fixture {
+        omit_editor: true,
+        omit_keep: true,
+        ..Default::default()
+    };
+    assert_eq!(
+        service
+            .open(open(SESSION_CODE), &fixture, Some(&catalog))
+            .await
+            .unwrap_err()
+            .code,
+        "persona_unavailable"
+    );
+    let fixture = Fixture {
+        omit_editor: true,
+        ..Default::default()
+    };
+    service
+        .open(open(SESSION_WEB), &fixture, Some(&catalog))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn quick_sessions_open_replays_a_lost_first_send_with_the_same_plan_and_send_id() {
+    let (handler, root) = initialized_handler_at();
+    let state = handler.state().unwrap();
+    let catalog = install_session_catalog(&state, &root).await;
+    let fixture = Fixture::default();
+    fixture
+        .lose_first_reply
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    let service = service(&state);
+    assert!(service
+        .open(open(SESSION_CHAT), &fixture, Some(&catalog))
+        .await
+        .is_err());
+    assert_eq!(
+        service.list(json!({}), &fixture).unwrap(),
+        json!({"sessions":[]})
+    );
+    let opened = service
+        .open(open(SESSION_CHAT), &fixture, Some(&catalog))
+        .await
+        .unwrap();
+    assert_eq!(
+        service.list(json!({}), &fixture).unwrap(),
+        json!({"sessions":[opened["session"]]})
+    );
+    let sent = fixture.sent.lock().unwrap();
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0], sent[1]);
+    assert_eq!(state.store.attribution_read(0, 100).unwrap().facts.len(), 1);
+}

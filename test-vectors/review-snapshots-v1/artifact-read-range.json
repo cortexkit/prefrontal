@@ -1,0 +1,20 @@
+{
+  "body": {
+    "file": "snapshot.bin",
+    "sha256": "d2725e79a450c49dd540b513b0ef9065b20c27edeeea273280494edbcd84ad88",
+    "size": 51
+  },
+  "frame": {
+    "binary": true,
+    "flags": 3,
+    "type": "response"
+  },
+  "request": {
+    "method": "artifact.read_range",
+    "params": {
+      "artifactId": "<snapshot-artifact-1>",
+      "length": 51,
+      "offset": 0
+    }
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "source": "subconscious bb02a437 crates/ck-bus/src/issuance/handler.rs:159-186 and mod.rs CredentialAnswer::to_json / RenewAnswer::to_json; synthetic public values, real wire shapes",
+  "credential_request": {"method":"ckbus.credential","params":{}},
+  "credential_reply": {"result":{"jwt":"fixture.jwt.public","exp":2000000000,"acct":"box_test","account_public":"AFIXTURE","inbox_prefix":"_INBOX.UFIXTURE","server_url":"nats://127.0.0.1:4222","credential_public":"UFIXTURE","user_jwt_id":"issue-jti","spawn_generation":7,"credential_epoch":0}},
+  "renew_request": {"method":"ckbus.credential_renew","params":{"credential_public":"UFIXTURE"}},
+  "renew_reply": {"result":{"jwt":"fixture.renewed.public","exp":2000000900,"user_jwt_id":"renew-jti","credential_public":"UFIXTURE","spawn_generation":7,"credential_epoch":0}},
+  "nonce_request": {"method":"ckbus.nonce_sign","params":{"credential_public":"UFIXTURE","nonce_b64":"bm9uY2U="}},
+  "nonce_reply": {"result":{"signature_b64":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="}}
+}

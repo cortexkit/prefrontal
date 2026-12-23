@@ -1,0 +1,2 @@
+[terminal_settled] (ln_terminal_settled) Shipping the module renderer. (upd 5m)
+  ⏸ terminal_settled wait [it_terminal_settled] wait: Nora work:wi_1 10m (ENDED 6m ago)

@@ -1,0 +1,46 @@
+{
+  "reply": {
+    "nextCursor": null,
+    "reviews": [
+      {
+        "agentId": "documents-agent",
+        "agentReplies": 0,
+        "askId": null,
+        "createdAtMs": 1700000000003,
+        "id": "rv_documents_diff",
+        "lastAgentReplyAtMs": null,
+        "notes": 1,
+        "openNotes": 1,
+        "rounds": 1,
+        "subject": {
+          "base": "ed8aa699c029a0891bc531ef7a2018bf554fc268",
+          "files": [
+            {
+              "confidence": "high",
+              "path": "<repository>/repository/a.rs",
+              "reason": "Small change."
+            }
+          ],
+          "head": "1a202a39a90c0ca38ecef5fce54355bd42ca2159",
+          "kind": "diff",
+          "repository": "<repository>/repository"
+        },
+        "title": "repository ed8aa69..1a202a3",
+        "updatedAtMs": 1700000000003
+      }
+    ]
+  },
+  "request": {
+    "method": "review.list",
+    "params": {
+      "agent": "documents-agent",
+      "subject": {
+        "kind": "diff"
+      }
+    }
+  },
+  "tags": [
+    "review.list",
+    "diff-row"
+  ]
+}

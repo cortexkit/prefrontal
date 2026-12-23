@@ -1,0 +1,15 @@
+{
+  "reply": "{\"error\":{\"code\":\"file_too_large\",\"message\":\"file exceeds 64 MiB\"}}",
+  "request": {
+    "method": "operator.file_read",
+    "params": {
+      "path": "$FIXTURE_ROOT/large.bin"
+    },
+    "route": {
+      "harness": "fed-phone:operator-file-fixture",
+      "operator": true,
+      "principal": "reserved:callosum",
+      "session": "ckios-operator-file-fixture"
+    }
+  }
+}

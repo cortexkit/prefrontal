@@ -1,0 +1,195 @@
+{
+  "fixture": "ask-ux-wire-v4",
+  "producer": "prefrontal-core (contract-first; module implementation builds TO this fixture)",
+  "rules": [
+    "the id key is requestID (capital D) everywhere; requestId is never served",
+    "attachments capped at 262144 bytes TOTAL per ask (policy: evidence a human reads on a phone; cellular fetch cost), enforced fail-closed at creation; NO per-item cap - one attachment may use the whole budget",
+    "absent means the producer never emits the key - no nulls, no empty arrays as absence",
+    "the wire key is `thread`; ordered oldest-first; only who=user entries suspend default timers; agent sibling append resumes them",
+    "the attachments list is APPEND-ONLY and indexes are NEVER reused or reordered: index is a stable join key for thread attachmentIndexes across the ask's whole life, including agent-appended items",
+    "resolution carries only terminal values (answered_delivered | dismissed); there is NO failure value - absence of resolution keys on an answered ask means recorded-but-not-yet-delivered, and the revive machinery keeps redelivering until it lands or the ask is cancelled",
+    "who in thread entries is an open string on the wire (user | agent today); a third author kind requires a new contract line before any producer emits it",
+    "list/board projections carry attachment digests only; content arrives solely via ask.attachment_content",
+    "fixture replies show the ADDITIVE subset only: real ask.get replies carry the full existing envelope (recipientKind, askerSessionID, answerKind, ...) unchanged, with the new keys as top-level additive siblings"
+  ],
+  "cases": [
+    {
+      "name": "ask with two attachments, digest projection",
+      "op": "ask.get",
+      "reply": {
+        "requestID": "ask_fixture01",
+        "question": "Ship the staged config or hold?",
+        "attachments": [
+          {
+            "index": 0,
+            "title": "staged diff",
+            "mime": "text/x-diff",
+            "byteCount": 2048
+          },
+          {
+            "index": 1,
+            "title": "gate output",
+            "mime": "text/plain",
+            "byteCount": 512
+          }
+        ]
+      },
+      "note": "ask.get and every list/board projection carry digests only: index, title, mime, byteCount. No content key exists in this shape."
+    },
+    {
+      "name": "attachment content fetch",
+      "op": "ask.attachment_content",
+      "params": {
+        "requestID": "ask_fixture01",
+        "index": 0
+      },
+      "reply": {
+        "requestID": "ask_fixture01",
+        "index": 0,
+        "title": "staged diff",
+        "mime": "text/x-diff",
+        "byteCount": 2048,
+        "contentB64": "ZGlmZiAtLWdpdCBhL2Zha2UgYi9mYWtl"
+      },
+      "note": "one fetch per attachment, whole content, no ranges. byteCount is the RAW byte length; contentB64 is its base64."
+    },
+    {
+      "name": "clarification request from the user",
+      "op": "ask.request_clarification",
+      "params": {
+        "requestID": "ask_fixture01",
+        "requestText": "Which service does this restart?"
+      },
+      "reply": {
+        "requestID": "ask_fixture01",
+        "thread": [
+          {
+            "who": "user",
+            "text": "Which service does this restart?",
+            "atMs": 1786900000000
+          }
+        ]
+      },
+      "note": "append-only; the ask stays pending; default_decision timers suspend while the newest thread entry is who=user"
+    },
+    {
+      "name": "agent sibling append with a new attachment",
+      "op": "ask.append_context",
+      "params": {
+        "requestID": "ask_fixture01",
+        "text": "It restarts prefrontal-core only; broca is untouched.",
+        "attachments": [
+          {
+            "title": "restart scope",
+            "mime": "text/plain",
+            "contentB64": "cHJlZnJvbnRhbC1jb3JlIG9ubHk="
+          }
+        ]
+      },
+      "reply": {
+        "requestID": "ask_fixture01",
+        "thread": [
+          {
+            "who": "user",
+            "text": "Which service does this restart?",
+            "atMs": 1786900000000
+          },
+          {
+            "who": "agent",
+            "text": "It restarts prefrontal-core only; broca is untouched.",
+            "atMs": 1786900060000,
+            "attachmentIndexes": [
+              2
+            ]
+          }
+        ]
+      },
+      "note": "agent append resumes timers and re-notifies the user; new attachments append to the ask's attachment list and the entry cites their indexes"
+    },
+    {
+      "name": "ask without attachments or thread",
+      "op": "ask.get",
+      "reply": {
+        "requestID": "ask_fixture02",
+        "question": "Plain ask, no extras."
+      },
+      "note": "NEITHER attachments NOR thread keys are present. This case pins absence-as-never-emitted."
+    },
+    {
+      "name": "auto-resolve on delivered answer",
+      "op": "ask.get",
+      "reply": {
+        "requestID": "ask_fixture03",
+        "question": "Answered and delivered.",
+        "answeredAtMs": 1786900100000,
+        "resolutionAtMs": 1786900105000,
+        "resolution": "answered_delivered"
+      },
+      "note": "resolution stamps automatically when the answer wake's delivery confirms; a dead asker session keeps answeredAtMs set with NO resolution keys until redelivery lands"
+    },
+    {
+      "name": "combined shape: one ask.get reply with everything at once",
+      "op": "ask.get",
+      "reply": {
+        "requestID": "ask_fixture04",
+        "question": "Combined: attachments, thread, and resolution in one reply.",
+        "attachments": [
+          {
+            "index": 0,
+            "title": "staged diff",
+            "mime": "text/x-diff",
+            "byteCount": 2048
+          },
+          {
+            "index": 1,
+            "title": "gate output",
+            "mime": "text/plain",
+            "byteCount": 512
+          },
+          {
+            "index": 2,
+            "title": "restart scope",
+            "mime": "text/plain",
+            "byteCount": 20
+          }
+        ],
+        "thread": [
+          {
+            "who": "user",
+            "text": "Which service does this restart?",
+            "atMs": 1786900000000
+          },
+          {
+            "who": "agent",
+            "text": "It restarts prefrontal-core only; broca is untouched.",
+            "atMs": 1786900060000,
+            "attachmentIndexes": [
+              2
+            ]
+          }
+        ],
+        "answeredAtMs": 1786900100000,
+        "resolutionAtMs": 1786900105000,
+        "resolution": "answered_delivered"
+      },
+      "note": "the production decode path mirrors THIS case: all collections siblings at the top level of the reply, no wrappers, digest-shaped attachments. The other cases pin per-feature semantics; this one pins composition."
+    },
+    {
+      "name": "idempotent answer delivery claimant",
+      "op": "ask.mark_consumed",
+      "params": { "requestID": "ask_fixture01", "claimID": "local-delivery-token" },
+      "reply": true,
+      "note": "The consumed_at CAS records claimID as consumed_by. A retry by the same claimant wins; another claimant loses. Omitting claimID preserves the legacy single-shot boolean CAS."
+    },
+    {
+      "name": "parent answer plan retains decision fields",
+      "op": "ask.plan_deliver_sweep",
+      "params": { "requestIDs": ["ask_fixture01"] },
+      "reply": {
+        "nextSweepAfterMs": 15000,
+        "deliveries": [{ "requestID": "ask_fixture01", "outcome": "answered", "answer": "Hold", "options": [{ "label": "Hold" }], "defaultDecision": "Hold", "context": "The gate failed", "whyItMatters": "Avoid losing work" }]
+      },
+      "note": "Decision fields are additive and omitted when absent."
+    }
+  ]
+}

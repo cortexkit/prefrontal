@@ -1,0 +1,12 @@
+{
+  "method": "import.prepare",
+  "params": {
+    "import_id": "media-prepare",
+    "request_key": "media-prepare",
+    "source": {
+      "harness": "opencode2",
+      "session": "ses_00000000000000000000000000000001"
+    },
+    "tag_floor": 100
+  }
+}

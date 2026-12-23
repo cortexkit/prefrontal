@@ -1,0 +1,15 @@
+{
+  "operation": "wait",
+  "task_ids": [
+    "bash-fixture"
+  ],
+  "timeout_ms": 600000,
+  "wait_started_at_ms": 1788868800000,
+  "now_ms": 1788868800000,
+  "visible": [
+    {
+      "id": "bash-fixture",
+      "kind": "not_found"
+    }
+  ]
+}

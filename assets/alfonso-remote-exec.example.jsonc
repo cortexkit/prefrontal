@@ -1,0 +1,10 @@
+{
+  // Put authorization in ~/.config/cortexkit/prefrontal.jsonc. Project config
+  // cannot authorize source transfer; it may opt out with enabled: false.
+  "remote_exec": {
+    "enabled": true,
+    "default_demand": "linux"
+  }
+  // Use bash runon: "linux" for Linux-safe builds and tests. Keep edits, Git
+  // and macOS-only commands local; no command-prefix matching is configured.
+}

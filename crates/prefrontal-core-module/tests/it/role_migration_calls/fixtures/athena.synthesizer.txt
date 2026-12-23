@@ -1,0 +1,2 @@
+Narrate the module-computed Athena result. Tools are disabled.
+Write only a JSON object with narrative and recommendation. Narrative is non-authoritative model judgment. Recommendation must be an array containing only namespaced claim IDs from the structured verdicts (the prompt may provide compact aliases such as m0.claim-1; the module expands them); the module will render their stored statements. Do not repeat or alter matrix cells or sentinels.

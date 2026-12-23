@@ -1,0 +1,41 @@
+{
+  "template_revision": 7,
+ "record_schema": {
+  "name": "core.ask",
+  "revision": 2,
+  "fields": {
+   "askId": "id",
+   "action": "code",
+   "formQuestions": "integer",
+   "listed": "integer",
+   "state": "code",
+   "option": "integer",
+   "answered": "integer"
+  }
+ },
+ "reads": [],
+ "template": {
+  "row": {
+   "schema": "occipital.template/1",
+   "profile": "tool_row",
+   "executionDialect": "1.0",
+   "catalog": {
+    "version": "1.1",
+    "digest": "sha256:91c70fc8da7937f8c1acfa4d7b41c0ac4a716fde3a224d14124b65bcaaedc0e1"
+   },
+   "reads": [],
+   "source": "<ToolHeader icon=\"question\" title={input.action == \"update\" ? \"Updated the ask\" : input.action == \"append\" ? \"Answered your note on the ask\" : input.action == \"dismiss\" ? \"Closed the ask\" : input.action == \"list\" ? \"Listed asks\" : input.action == \"read\" ? \"Read an ask\" : \"Asked you\"}>\n<Slot width=\"long\" needs={view.record}>\n{view.record.outcome == \"error\" ? <ToolText tone=\"danger\" text=\"Not sent\" /> : input.action != null && input.action != \"create\" ? null : view.completion == null ? <ToolText tone=\"warning\" text=\"Waiting for you\" /> : view.completion.state == \"answered\" ? <ToolText tone=\"success\" text={view.completion.option != null ? \"You answered: \" + (input.options ?? [])[view.completion.option] : view.completion.answered != null ? \"You answered \" + Text(view.completion.answered) + \" of \" + Text(Count(input.questions ?? [])) : \"You answered in your own words\"} /> : view.completion.state == \"default\" ? <ToolText tone=\"muted\" text={view.completion.option != null ? \"No answer · went ahead with \" + (input.options ?? [])[view.completion.option] : \"No answer · the default applied\"} /> : view.completion.state == \"cancelled\" ? <ToolText tone=\"muted\" text=\"Cancelled · the work it was for ended\" /> : <ToolText tone=\"muted\" text=\"Dismissed\" />}\n</Slot>\n</ToolHeader>\n\n{input.action == null || input.action == \"create\" ? <ToolText font=\"serif\" maxLines={3} text={input.title ?? input.question ?? \"\"} /> : null}\n"
+  },
+  "page": {
+   "schema": "occipital.template/1",
+   "profile": "tool_page",
+   "executionDialect": "1.0",
+   "catalog": {
+    "version": "1.1",
+    "digest": "sha256:91c70fc8da7937f8c1acfa4d7b41c0ac4a716fde3a224d14124b65bcaaedc0e1"
+   },
+   "reads": [],
+   "source": "<AppPage id={view.record.askId ?? \"\"} />\n"
+  }
+ }
+}

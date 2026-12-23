@@ -1,0 +1,5 @@
+cerebellum 8ad3d0ae189a63735f941c5334ecea7e1f8bccdf (ability-access-vectors-7)
+crates/cerebellum/tests/vectors/ability-access-v1/
+Exception: ability_access_changed.json comes from the same directory at
+cerebellum a0cd0cb7b56b9f0123b9d623e71bafad3881383a. The event publisher
+recorded the grant and revocation with a synthetic agent ID.

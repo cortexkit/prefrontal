@@ -1,0 +1,23 @@
+{
+  "frame": {
+    "binary": false,
+    "flags": 2,
+    "type": "response"
+  },
+  "reply": {
+    "result": {
+      "artifactId": "art_0000000000000010",
+      "mime": "video/mp4",
+      "sealed": true,
+      "sha256": "a310d54259d1da2d55ac306b0fc24770108edd81a5048ad6a102889d14c453ae",
+      "size": 24,
+      "title": "sample.mp4"
+    }
+  },
+  "request": {
+    "method": "artifact.stat",
+    "params": {
+      "artifactId": "art_0000000000000010"
+    }
+  }
+}

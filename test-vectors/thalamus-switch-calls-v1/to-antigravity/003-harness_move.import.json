@@ -1,0 +1,54 @@
+{
+  "answer": {
+    "result": {
+      "list": {
+        "bytes": 5041,
+        "id": "fe53a7735ba74dc69253685144c4624f",
+        "messages": 9,
+        "sha256": "206f67812275a74edf4a612ba7fbefe5100e2f382a8bba0c609a65b69120cd5e"
+      },
+      "session_id_new": "switch-to-antigravity-chat",
+      "session_ref_new": "dd9244c63ab1f41e5cd067c2e46b21c4"
+    }
+  },
+  "request": {
+    "method": "harness_move.import",
+    "params": {
+      "model": {
+        "model": "antigravity-gemini-4-neon",
+        "provider": "google"
+      },
+      "move_id": "switch-to-antigravity",
+      "package": {
+        "bytes": 712,
+        "package_id": "pkg_59bb0be210e14de491606eeef96db2f3",
+        "runner_module": "thalamus-harness",
+        "sha256": "a0412ac13e91d3aba1c08f736cf5254a8d387f2457f040828e3f07cec0e43f06"
+      },
+      "request_key": "switch-to-antigravity/import",
+      "sealed": {
+        "parts": [
+          {
+            "first": 1,
+            "incarnation": "8effde81755c1c2b76975b0083b28b02",
+            "locator": "p1.dedcb5a52261b1f9.f28b580f0e6fc26fd1416f8bdf74c6d91e7f900782bb50603cd8034859650504",
+            "position": "s1.49",
+            "store": "thalamus-harness",
+            "tag_before": 0,
+            "through": {
+              "mid": "msg_19e7044881e000rder0000000030",
+              "ordinal": 22,
+              "tag_checkpoint": 22
+            }
+          }
+        ]
+      },
+      "session_name": "switch-to-antigravity-chat",
+      "to": "antigravity"
+    }
+  },
+  "route": {
+    "harness": "antigravity",
+    "session": "switch-to-antigravity-chat"
+  }
+}

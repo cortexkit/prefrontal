@@ -1,0 +1,1 @@
+{"method":"push.sender_keys","params":{},"result":{"keys":[{"keyId":"19bd195f8fa9ecb9","publicKey":"7b0d47d93427f8311160781c7c733fd89f88970aef490d8aa0ee19a4cb8a1b14","state":"current"},{"keyId":"d19bf3f082782c87","publicKey":"7b4e909bbe7ffe44c465a220037d608ee35897d31ef972f07f74892cb0f73f13","state":"retiring"}]}}

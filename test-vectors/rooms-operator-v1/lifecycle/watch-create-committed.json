@@ -1,0 +1,58 @@
+{
+  "notice": {
+    "changed": [
+      {
+        "row": {
+          "canAck": true,
+          "canPost": true,
+          "headSeq": 1,
+          "memberCount": 1,
+          "mentionCount": 0,
+          "room": {
+            "adjournDeadlineAnchorAt": null,
+            "adjournDeadlineMs": 1800000,
+            "agendaJson": null,
+            "createdAt": 1800000001000,
+            "createdBy": {
+              "harness": "ck-operator",
+              "sessionId": "operator"
+            },
+            "entryGraceMs": 600000,
+            "isPrimary": false,
+            "joinPolicy": "invite_only",
+            "maxMeetingLifetimeMs": 7200000,
+            "meetingStartedAt": null,
+            "minQuorum": 1,
+            "mode": "channel",
+            "roomId": "<watch-committed-room-id>",
+            "stageTimeoutMs": 300000,
+            "startDeadlineAt": 1800001801000,
+            "startPolicy": "start_without",
+            "startingAt": null,
+            "state": "active",
+            "stateChangedAt": 1800000001000,
+            "title": "Pending room",
+            "updatedAt": 1800000001000
+          },
+          "unreadCount": 0
+        },
+        "version": 10
+      }
+    ],
+    "cursor": {
+      "incarnation": "<incarnation>",
+      "scope": "3bd775a64b92e1c253e36a2691749e59d66f45c45aa9988a7ffb160268183a33",
+      "seq": 10
+    },
+    "ids": [
+      "<watch-committed-room-id>",
+      "rm_shared_release"
+    ],
+    "kind": "changes",
+    "removed": []
+  },
+  "request": {
+    "method": "rooms.watch_for_user",
+    "params": {}
+  }
+}

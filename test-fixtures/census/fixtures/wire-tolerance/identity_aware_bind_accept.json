@@ -1,0 +1,18 @@
+{
+  "schema": "directory-to-project-wire-tolerance-v1",
+  "id": "wire-tol-identity-aware-bind-accept",
+  "kind": "bind",
+  "description": "Post-sentinel identity-aware bind: exact routeIdentityVersion, no project_id, non-empty routeProjectRoot. Stamps and returns credential plus distinct transport handle.",
+  "request": {
+    "routeIdentityVersion": "project-id-v1",
+    "routeProjectRoot": "/abs/project"
+  },
+  "expected": {
+    "outcome": "accept_identity_aware",
+    "returns_credential": true,
+    "returns_transport_handle": true,
+    "exposes_binding_record_key": false,
+    "stamps": true,
+    "stores_four_field_snapshot": true
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "consumers": [
+    "desktop"
+  ],
+  "replies": [
+    {
+      "code": "pending_changed",
+      "detail": {
+        "pending_generation": 2
+      },
+      "message": "The waiting plan changed after it was shown, so nothing was applied. Read the waiting plan again, show it, and apply that one."
+    }
+  ],
+  "request": {
+    "method": "runner_head.flush",
+    "params": {
+      "agent_id": "agent_00000011",
+      "pending_generation": 1
+    }
+  }
+}

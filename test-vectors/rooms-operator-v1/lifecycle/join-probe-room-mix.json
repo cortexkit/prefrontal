@@ -1,0 +1,18 @@
+{
+  "error": {
+    "code": "forbidden",
+    "detail": {
+      "probe": "TRIALPROBE-B",
+      "probe_agent_id": "<probe-agent-id>",
+      "reason": "probe_room_mix"
+    },
+    "message": "TRIALPROBE-B is a test probe, so it can share a room only with members of its own test workspace."
+  },
+  "request": {
+    "method": "rooms.join",
+    "params": {
+      "roomId": "rm_probe_scratch",
+      "sendId": "probe-join"
+    }
+  }
+}

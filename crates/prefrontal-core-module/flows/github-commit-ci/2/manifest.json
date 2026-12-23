@@ -1,0 +1,27 @@
+{
+  "format": 1,
+  "id": "github-commit-ci",
+  "title": "CI result for one commit",
+  "version": 2,
+  "purpose": "Wake the creating agent once when one GitHub workflow finishes for one commit, and resolve a board wait on that run.",
+  "explanation": "This flow waits for one GitHub workflow to finish on one commit, both chosen when the flow is set up. When the workflow finishes, it wakes the agent that created it once with the result, closes the board wait that pointed at that run, and then ends itself. If the commit given at setup isn't valid, it closes that wait as failed and tells the agent instead. It reads the workflow's completion event and changes nothing outside the board. It exists so that an agent can stop watching CI and still learn the result as soon as it is known.",
+  "changes": "This version adds a title, an icon and names for its copies, which the apps show in their Flows list. It works as in version 1.",
+  "display": {
+    "icon": "git-commit-horizontal",
+    "name": ["CI for {repo} at {head_sha}: {note}", "CI for {repo} at {head_sha}"]
+  },
+  "trigger": {
+    "events": [
+      { "module": "plexus", "name": "github_ci_run_completed", "version": 2, "match": { "repo": "$params.repo" } }
+    ]
+  },
+  "sinks": [{ "agent": "$self", "digest_max": "wake" }, { "kind": "wait" }],
+  "ops": [{ "module": "plexus", "op": "events_get" }],
+  "params": {
+    "note": { "type": "string", "max_bytes": 1024, "title": "Note" },
+    "repo": { "type": "string", "max_bytes": 200, "title": "Repository" },
+    "head_sha": { "type": "string", "max_bytes": 40, "title": "Commit" },
+    "workflow_path": { "type": "string", "max_bytes": 200, "title": "Workflow" }
+  },
+  "template": { "max_per_agent": 100, "max_lifetime": "365d" }
+}

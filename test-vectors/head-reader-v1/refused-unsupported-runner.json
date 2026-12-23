@@ -1,0 +1,16 @@
+{
+  "operator_route": "desktop",
+  "reply": {
+    "error": {
+      "code": "head_reader_app_readers_unsupported",
+      "detail": null,
+      "message": "This agent's runner can't admit another reader into a running chat."
+    }
+  },
+  "request": {
+    "method": "head_reader.grant",
+    "params": {
+      "agent_id": "head-reader-test"
+    }
+  }
+}

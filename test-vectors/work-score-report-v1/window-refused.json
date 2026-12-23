@@ -1,0 +1,18 @@
+{
+  "reply": {
+    "code": "score_report_window_too_large",
+    "message": "score_report covers at most 366 days; narrow from_ms and to_ms."
+  },
+  "request": {
+    "method": "work.score_report",
+    "params": {
+      "from_ms": 0,
+      "split_effort": false,
+      "to_ms": 31622400001
+    }
+  },
+  "route": {
+    "harness": "ck-desktop",
+    "principal": "direct"
+  }
+}

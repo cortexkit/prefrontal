@@ -1,0 +1,36 @@
+{
+  "reply": {
+    "result": {
+      "ok": true,
+      "request": {
+        "answer": "Ran it by hand.",
+        "answerKind": "free_form",
+        "answerPhotos": true,
+        "askedAt": 1000,
+        "askerAgentID": "<asking-agent>",
+        "askerSessionID": "<asking-session>",
+        "blocking": false,
+        "canceledAt": 2000,
+        "deliver": "phone",
+        "materialDamage": false,
+        "purpose": "general",
+        "question": "Should I rerun the nightly build?",
+        "recipientKind": "user",
+        "renudgeAttempts": 0,
+        "requestID": "ask-never-edited",
+        "resolution": "dismissed",
+        "resolutionAtMs": 2000,
+        "urgency": "normal"
+      }
+    }
+  },
+  "request": {
+    "method": "ask.resolve_user_ask_checked",
+    "params": {
+      "at": 2000,
+      "expectedRevision": 1,
+      "requestID": "ask-never-edited",
+      "resolution": "Ran it by hand."
+    }
+  }
+}

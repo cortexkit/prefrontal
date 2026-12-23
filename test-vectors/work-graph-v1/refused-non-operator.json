@@ -1,0 +1,16 @@
+{
+  "reply": {
+    "code": "operator_carrier_required",
+    "message": "work.graph is admitted only for the desktop app the daemon trusts; trust this build with `ck app trust`"
+  },
+  "request": {
+    "method": "work.graph",
+    "params": {
+      "id": "ct_wg_live"
+    }
+  },
+  "route": {
+    "harness": "fed-phone:spoof",
+    "principal": "direct"
+  }
+}

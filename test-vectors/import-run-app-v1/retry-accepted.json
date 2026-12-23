@@ -1,0 +1,72 @@
+{
+  "consumers": [
+    "desktop"
+  ],
+  "replies": [
+    {
+      "row": {
+        "agentId": null,
+        "chat": {
+          "harness": "pi",
+          "session": "chat-049"
+        },
+        "kind": "chat",
+        "name": "Ada",
+        "projectId": "pj-ada",
+        "role": "head",
+        "rowId": "row-02020202020202020202020202020202",
+        "state": "pending",
+        "step": "check",
+        "steps": [
+          {
+            "name": "check",
+            "state": "pending"
+          },
+          {
+            "name": "prepare",
+            "state": "pending"
+          },
+          {
+            "name": "create",
+            "state": "pending"
+          },
+          {
+            "name": "scope",
+            "state": "pending"
+          },
+          {
+            "name": "install",
+            "state": "pending"
+          },
+          {
+            "name": "code_history",
+            "state": "pending"
+          },
+          {
+            "name": "history",
+            "state": "pending"
+          },
+          {
+            "name": "first_view",
+            "state": "pending"
+          },
+          {
+            "name": "adopt",
+            "state": "pending"
+          }
+        ],
+        "supervisorAgentId": null,
+        "tag": "ADA",
+        "waitingOn": null
+      }
+    }
+  ],
+  "request": {
+    "method": "import.retry",
+    "params": {
+      "importId": "import-04040404040404040404040404040404",
+      "name": "Ada",
+      "rowId": "row-02020202020202020202020202020202"
+    }
+  }
+}

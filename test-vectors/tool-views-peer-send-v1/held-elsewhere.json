@@ -1,0 +1,14 @@
+{
+  "input": {
+    "agent": "SampleHeld",
+    "message": "A sample send to a held recipient.",
+    "urgency": "medium"
+  },
+  "record": {
+    "durationMs": 0,
+    "messageId": "pm_0000000000000043",
+    "outcome": "success",
+    "state": "held",
+    "toAgent": "agent_0000000000000043"
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "reply": {
+    "code": "attachment_not_image",
+    "message": "Only photos (PNG, JPEG, GIF or WebP) can be attached to a question."
+  },
+  "request": {
+    "method": "ask.persist_answer",
+    "params": {
+      "answer": "Here are the photos.",
+      "answeredAt": 2000,
+      "attachments": [
+        {
+          "attachment_id": "<pdf>",
+          "filename": "photo.pdf"
+        }
+      ],
+      "requestID": "<ask>"
+    }
+  }
+}

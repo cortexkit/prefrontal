@@ -1,0 +1,29 @@
+{
+  "operation": "inbox_list",
+  "messages": [
+    {
+      "id": "pm_1",
+      "fromName": "AFT",
+      "fromAgentID": "agent_aft",
+      "fromSessionID": "ses_aft",
+      "body": "first   body",
+      "urgency": "medium",
+      "createdAt": 0
+    },
+    {
+      "id": "pm_2",
+      "fromName": "Sidekick",
+      "fromAgentID": "agent_sidekick",
+      "fromSessionID": "ses_aft",
+      "body": "second body",
+      "urgency": "high",
+      "createdAt": 60000,
+      "readAt": 100000
+    }
+  ],
+  "total": 5,
+  "offset": 0,
+  "otherScopeCount": 0,
+  "otherScopes": [],
+  "now_ms": 180000
+}

@@ -1,0 +1,85 @@
+use super::*;
+
+mod upstream;
+
+#[test]
+fn head_spend_limit_capture_round_trips_the_limit_and_card() {
+    let reply: Value = serde_json::from_slice(include_bytes!(
+        "../../../../test-vectors/thalamus-spend-pause-readers-v1/session-head.json"
+    ))
+    .unwrap();
+    let expected = reply.get("last_run_spend_limit").unwrap().clone();
+    let head: cortexkit_role_llm_runner::read::HeadMeta =
+        serde_json::from_value(decode_head_reply(reply).unwrap()).unwrap();
+
+    assert_eq!(json!(head)["last_run_spend_limit"], expected);
+}
+
+#[test]
+fn head_spend_limit_is_optional_on_older_replies() {
+    let reply: Value = serde_json::from_slice(include_bytes!(
+        "../../../../test-vectors/thalamus-limit-window-v2/session-head.json"
+    ))
+    .unwrap();
+    let head: cortexkit_role_llm_runner::read::HeadMeta =
+        serde_json::from_value(decode_head_reply(reply).unwrap()).unwrap();
+
+    assert_eq!(head.last_run_state.as_ref().unwrap().state, "error");
+    assert!(json!(head).get("last_run_spend_limit").is_none());
+}
+
+#[test]
+fn spend_limit_samples_keep_the_runner_paused_with_or_without_a_card() {
+    let published: Value = serde_json::from_str(
+        cortexkit_role_llm_runner::vectors::file("spend-limit-pause.json").unwrap(),
+    )
+    .unwrap();
+    let mut without_card = published.clone();
+    for member in ["status", "result", "event"] {
+        without_card[member]["spend_limit"]
+            .as_object_mut()
+            .unwrap()
+            .remove("card_id");
+    }
+    for sample in [published, without_card] {
+        let detail = &sample["status"]["spend_limit"];
+        let status = decode_run_status_reply_for_test(sample["status"].clone());
+        assert!(status.is_spend_limit_pause());
+        assert_eq!(json!(status.spend_limit), *detail);
+        assert!(status.runner_wait_at(1_900_000_900_001));
+        assert_eq!(
+            map_status_snapshot(&status, false),
+            CanonicalStatus::Waiting {
+                on: WaitingOn::Paused
+            }
+        );
+
+        let result: LlmRunnerRunResult = serde_json::from_value(sample["result"].clone()).unwrap();
+        assert_eq!(result.state, LlmRunnerLineageRunState::Paused);
+        assert_eq!(result.reason.as_deref(), Some("spend_limit"));
+        assert_eq!(json!(result.spend_limit), *detail);
+        assert!(result.final_message.is_none());
+
+        for field in ["event", "unit"] {
+            let mut frame = json!({"kind":"control"});
+            frame[field] = sample["event"].clone();
+            if field == "unit" {
+                frame[field]["type"] = json!("paused");
+            }
+            let event =
+                parse_subscription_event("broca:sample", frame.to_string().as_bytes(), false)
+                    .unwrap();
+            assert!(event.status_changed, "{field}");
+            assert_eq!(event.run_id.as_deref(), Some("example-run"), "{field}");
+            assert_eq!(
+                event.run_observation,
+                Some(HarnessRunObservation::Paused),
+                "{field}"
+            );
+            let outcome = event.run_outcome.unwrap();
+            assert_eq!(outcome.pause_reason, Some(LlmRunnerPauseReason::SpendLimit));
+            assert_eq!(json!(outcome.spend_limit), *detail);
+            assert!(run_outcome_report(&outcome).is_none());
+        }
+    }
+}

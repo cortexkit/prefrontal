@@ -1,0 +1,16 @@
+{
+  "agentId": "ag_board_sample",
+  "headSeq": 4,
+  "healthBlock": {
+    "rung2Counters": {
+      "turnFinalQuestionsWithoutAsk": 1
+    },
+    "rung3Counters": {
+      "nudges": 0,
+      "staleChipShown": false
+    },
+    "statusTruncations": 0
+  },
+  "humanSeenSeq": 4,
+  "openAsks": []
+}

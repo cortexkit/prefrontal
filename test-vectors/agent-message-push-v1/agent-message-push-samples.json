@@ -1,0 +1,214 @@
+[
+  {
+    "plaintext": {
+      "agentId": "head-a",
+      "callKey": "key-start",
+      "eventAtMs": 100,
+      "excerpt": "Release is blocked",
+      "harness": "broca",
+      "key": "release",
+      "kind": "agent_message",
+      "level": "attention",
+      "machineId": "machine-from-hello",
+      "runner": "broca",
+      "sender": {
+        "id": "head-a",
+        "kind": "agent",
+        "name": "head-a"
+      },
+      "sessionId": "session-1"
+    },
+    "submit": {
+      "method": "callosum.push_submit",
+      "params": {
+        "collapse_id": "m:k:f927131a1dd494e1482b2c09de6eab0d",
+        "environment": "sandbox",
+        "interruption_level": "active",
+        "kind": "notice",
+        "sealed_payload_base64": "AtGb8/CCeCyHcq49EwDxwZ0oytFPbYbIuKCngHMhTWbItM9tsTxPNzWr4MXPkK/dFIxWXC923TbptAzrwpXiqFvwXiLRqFUhYrsWiQy3dPlz3mx6s2BGdTTNB+hZHQpmFVBvi80EGcJwUY+1O3rRBBmgLxFc9KofHDfbH05UxKzoD5FlOIXvGC5MU5BUJHr0kW9qgMxCCejX/MNx0URlIw0ck3Mgp8mZyzIzoF/VDYDKftwCHBFFuza/gfz4MnCnU2x3CgNxahVhMLelVRQlZyMoyEfDS63+930tzIqhdgGHKt67leJ7pWmWNopsjvPAvqme23h8liNhpw/JJmXu35qaR7w3ThN8w/9FCDI+vf1fHFIzLNJTiBQaqk4ApH1buLObHH0CnVduh3C73J/+U2m0kt5CCErlreT0TNxrj2ePhPw60S8JssfWMOwg09J63UWyjFLnfx/WiQbXTLibca8=",
+        "target_x25519_pubkey_hex": "0000000000000000000000000000000000000000000000000070686f6e652d61"
+      }
+    },
+    "tag": "attention_with_key"
+  },
+  {
+    "plaintext": {
+      "agentId": "head-a",
+      "callKey": "no-key",
+      "eventAtMs": 100,
+      "excerpt": "Attention without a key",
+      "harness": "broca",
+      "kind": "agent_message",
+      "level": "attention",
+      "machineId": "machine-from-hello",
+      "runner": "broca",
+      "sender": {
+        "id": "head-a",
+        "kind": "agent",
+        "name": "head-a"
+      },
+      "sessionId": "session-1"
+    },
+    "submit": {
+      "method": "callosum.push_submit",
+      "params": {
+        "collapse_id": "m:f32f554fcee576af8563b05539683049",
+        "environment": "sandbox",
+        "interruption_level": "active",
+        "kind": "notice",
+        "sealed_payload_base64": "AtGb8/CCeCyHyFwJFGyUEHTL+WOglTqRJKxNCanfZ7WzviiXjDabEj3wPuMXJtKgWQtmyXlC1va+hbzPDODY+kQ8j6trTWuT9QU76dTlMZV7Gd1RTu2PvqCbAxinSV5rjBF+YpgvtwuuCAge1j2f2DrTgH0Rc+JAJtR1DwVL5OmeoN1KOjmlh/GoGMlr8c64MbvrLlWG2qHosKjldEyyjTMNNKX21RH1nlmiK/b07CVDtVSExtmIu5t8RqLpKMs1rSEZ3+xpOaUNL10Hvd7ScZhRkxlSrgpbxeb7h1sNrN42cM59ZXLDyBPxTpSaQsogWNmaFgaV2NH5293qoiiX3U2IkAN4YELZEw7fUEim1BtGjmFhuPT1QDDi8bQNH+QEiBk9HwAgSLEFAzsb4FkOo+EPnjhdS3mR9LLT/moxzgU+l94LgxuNJ57YXiEb7omOgPZe",
+        "target_x25519_pubkey_hex": "0000000000000000000000000000000000000000000000000070686f6e652d61"
+      }
+    },
+    "tag": "attention_without_key"
+  },
+  {
+    "plaintext": {
+      "agentId": "head-a",
+      "callKey": "urgent",
+      "eventAtMs": 100,
+      "excerpt": "Urgent without a key",
+      "harness": "broca",
+      "kind": "agent_message",
+      "level": "urgent",
+      "machineId": "machine-from-hello",
+      "runner": "broca",
+      "sender": {
+        "id": "head-a",
+        "kind": "agent",
+        "name": "head-a"
+      },
+      "sessionId": "session-1"
+    },
+    "submit": {
+      "method": "callosum.push_submit",
+      "params": {
+        "collapse_id": "m:78f48f67ec269a1dc7f47f7a6ebd7b28",
+        "environment": "sandbox",
+        "interruption_level": "time-sensitive",
+        "kind": "notice",
+        "sealed_payload_base64": "AtGb8/CCeCyHai85wdBqI2t/SqyjKeMdpnQmuXkHAvVQnlQbgrTN1xwhq5M6lnQlUpds+ROc9oer1dahwV7F85zziNXFwFhEyJzdTN0BaOc7O+xiDIGKwJxXQ8I+kRekBvgJ9TsJ3NYXYaPqfwS16HfMBEwZ9ZGBkpDv7f0om/DxrMu6rDQaTp4b4uT30gjCTKJ0chbm60/nKs9nY5SN+t+DYGrHnky725S5qH+4k0eIzFAUTehhVZxQ2rUF/GSDZi1uXsVOJKcq0dTkKtx8zq1W805tRG8lYUgyezt0j1lK947drl9Vr+HCv7m46eA5pDT9T7g5BfLSWTCsBtyGYp7bXFPyJvb5x7Nzu4ynIFIK85Z6Y7sMJR67gmC41sm4GVbkcspF2E36QzI0+IhIu+BSfvT/jPaHsaRsc8M8ZNgFx25xCnN5h61XgdOC",
+        "target_x25519_pubkey_hex": "0000000000000000000000000000000000000000000000000070686f6e652d61"
+      }
+    },
+    "tag": "urgent"
+  },
+  {
+    "plaintext": {
+      "agentId": "head-a",
+      "callKey": "key-escalation",
+      "eventAtMs": 101,
+      "excerpt": "Needs approval now",
+      "harness": "broca",
+      "key": "release",
+      "kind": "agent_message",
+      "level": "urgent",
+      "machineId": "machine-from-hello",
+      "runner": "broca",
+      "sender": {
+        "id": "head-a",
+        "kind": "agent",
+        "name": "head-a"
+      },
+      "sessionId": "session-1"
+    },
+    "submit": {
+      "method": "callosum.push_submit",
+      "params": {
+        "collapse_id": "m:k:f927131a1dd494e1482b2c09de6eab0d",
+        "environment": "sandbox",
+        "interruption_level": "time-sensitive",
+        "kind": "notice",
+        "sealed_payload_base64": "AtGb8/CCeCyHoZdKNIDlTTg+AOUEHEmsmCOfBtz4D+vtj4+rhwPHzgsq5bREE1duCq1zfztt6mNTZzrOwyS5yDOypV5L1AsJA8NvpyznEkLHE0z+pYnoga8ODf5oX0+JnPZLbdL7RGx/Fji8q0lcE202mcrIQJmFSg4+aG8Kfvckls/QzXeI/gS6XDsdRyE2QS+7zSJb/GtwFux3tvOBN4KdeUQbHlOdEUwRxUrW/uNiaa7FVUyGBIP4fZ1ybI45vy48uoWrLJAlAmmSHhz+vPBctYwctjAzk8/0zZtfNWCYUZFMJCmqLtk1MOT+q4/N5IOor5zpEV0ZKrp2LMbRq2IBO/POIeHcaM4e8v1AGkMmn23b2zSFqD45/0E92pMaGKdtsl2foBydv34rZVgkFTYiRh2WHknSWiDMpR9+Dr67L2mawfW8osz14Q0jbzFBGM1TWZYNhQn4W3HH0S8AS9HaTw==",
+        "target_x25519_pubkey_hex": "0000000000000000000000000000000000000000000000000070686f6e652d61"
+      }
+    },
+    "tag": "key_update_escalation"
+  },
+  {
+    "plaintext": {
+      "agentId": "head-a",
+      "callKey": "rapid-2",
+      "eventAtMs": 1100,
+      "excerpt": "Build needs input",
+      "harness": "broca",
+      "key": "build",
+      "kind": "agent_message",
+      "level": "urgent",
+      "machineId": "machine-from-hello",
+      "runner": "broca",
+      "sender": {
+        "id": "head-a",
+        "kind": "agent",
+        "name": "head-a"
+      },
+      "sessionId": "session-1"
+    },
+    "submit": {
+      "method": "callosum.push_submit",
+      "params": {
+        "collapse_id": "m:k:a9b07679e8db010c83bd52532ca87841",
+        "environment": "sandbox",
+        "interruption_level": "time-sensitive",
+        "kind": "notice",
+        "sealed_payload_base64": "AtGb8/CCeCyHED9f/SPewAuGqmr7nQO35pcPu3jEA3AIDUOVJfaFC1OLvkHrcpszlRT/CMrwgIWNeoRJRHYUgyPLRIC8fwZmFkD//Ro2G7eVsWL/aHdld23CtFcxW41t7OzLwzSDsGcfWwrBteoOPs2uBFqmLSS/z40N6HdJmmvHJLk7UGCCwo/ncL3phQYZupiKTYPmgWfYowri56j9+9KCdMAXx66dzTbOJHiPEwSjmaQnWxo+rWm+xX0WCnYw9MtTTBItG0YbthT938gIoNggfTt/GdQF/ymvRRxIc3VtPzujDBC0jnpJ0MR1GpPI+E7a2eRYOq96jVTPBxdJqr+zIjRaRhKgh4/9GQDarV06MQQ0rlMl9v3xlFlljgiridtQdsfuazClDvTZENXRDCc9TlBKdjPSSTZklbxx1AQvw79u/s6Yy16nXvr8TN0k9ulyinWA19VkWQ==",
+        "target_x25519_pubkey_hex": "0000000000000000000000000000000000000000000000000070686f6e652d61"
+      }
+    },
+    "tag": "key_update_coalesced"
+  },
+  {
+    "plaintext": {
+      "agentId": "head-a",
+      "agentMessageId": "m:k:f927131a1dd494e1482b2c09de6eab0d",
+      "eventAtMs": 102,
+      "kind": "retraction",
+      "machineId": "machine-from-hello"
+    },
+    "submit": {
+      "method": "callosum.push_submit",
+      "params": {
+        "collapse_id": "m:k:f927131a1dd494e1482b2c09de6eab0d",
+        "environment": "sandbox",
+        "interruption_level": "active",
+        "kind": "retraction",
+        "sealed_payload_base64": "AtGb8/CCeCyHIVtLt66PcJ0gDJldjfUW5OCrsIbWiSvdhnmQhJh+URDQnJ2hjsTiNYLCMpnxQogJ0IsYrh5Rrrhemj9Jb5aZSokzupAuQsQc+5iFYaf0qEinncaWHusI+uP7GXL/ICNhXXg/TKE5UfMiuhpA775yQBQ3a51E+YkYVCZeJ0Q1wNoAtnNg39xTkT6q3e0a0+amVXDZxI+1PdLGCSjF17hZIPi9t44cCmK+NV73HVfTgd7IPr0v70oITQ8VffSyz6io/g==",
+        "target_x25519_pubkey_hex": "0000000000000000000000000000000000000000000000000070686f6e652d61"
+      }
+    },
+    "tag": "key_retraction"
+  },
+  {
+    "plaintext": {
+      "count": 2,
+      "eventAtMs": 3600101,
+      "kind": "notice_summary",
+      "machineId": "machine-from-hello",
+      "noticeIds": [
+        4,
+        3
+      ],
+      "notificationId": "notice-summary.a033b79e34025474",
+      "senderNames": [
+        "head-a"
+      ]
+    },
+    "submit": {
+      "method": "callosum.push_submit",
+      "params": {
+        "collapse_id": "notice-summary.a033b79e34025474",
+        "environment": "sandbox",
+        "interruption_level": "active",
+        "kind": "notice_summary",
+        "sealed_payload_base64": "AtGb8/CCeCyHsZEndg47IwXLOO3W2IBacD5iT8lnDMP+Ja5EwcVPURn9Hn7oz96g7VvgMwzGrjylHhA5IW2fHiKAyfKb8DNcQcdC0ZtHpMxspNhSss03UQEC6gidxBD5D3U2UZtx58BBdc6E87OBE5O88nBpC0FUG3dfzre6W6dBFrdOQmvP0OcW/N06/2a30lTMGK8mLghprVsTmE+G947OU6kLYmGUIwL1kQ5E35Hr3rfEMxnynypBvvS48hVo16peNb2f8IO/96RcWKk9Qx8RxyCmYML/UiBkDTzzZKlsAKt+tDR8d18Vl9UD7as=",
+        "target_x25519_pubkey_hex": "0000000000000000000000000000000000000000000000000070686f6e652d61"
+      }
+    },
+    "tag": "attention_summary"
+  },
+  {
+    "deliver": "desktop",
+    "submit": null,
+    "tag": "desktop"
+  }
+]

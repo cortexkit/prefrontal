@@ -1,0 +1,50 @@
+{
+  "answer": {
+    "result": {
+      "idle": true,
+      "queued": 0,
+      "sealed": {
+        "fits": false,
+        "parts": [
+          {
+            "first": 1,
+            "incarnation": "de20e18a2a2b107a8faef98f286cff1a",
+            "locator": "p1.025670ce80f83a57.281d761f7c6812d4cc61de17b383c0561a7c81d20c7f319705748279a319425b",
+            "position": "s1.73",
+            "store": "thalamus-harness",
+            "tag_before": 0,
+            "through": {
+              "mid": "02ea99b78b181ad77b8fd27756941a0365c7811863319bb3956f3778f621391f",
+              "ordinal": 32,
+              "tag_checkpoint": 33
+            }
+          }
+        ]
+      },
+      "through": {
+        "mid": "msg_standin_0004",
+        "source_entry": 39
+      }
+    }
+  },
+  "request": {
+    "method": "harness_move.freeze",
+    "params": {
+      "move_id": "switch-to-opencode2",
+      "request_key": "switch-to-opencode2/freeze",
+      "sealed": {
+        "to": {
+          "harness": "opencode2",
+          "model": {
+            "model": "probe",
+            "provider": "probe"
+          }
+        }
+      }
+    }
+  },
+  "route": {
+    "harness": "claude-code",
+    "session": "switch-to-claude-code-chat"
+  }
+}

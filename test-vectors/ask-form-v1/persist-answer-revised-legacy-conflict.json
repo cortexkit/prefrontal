@@ -1,0 +1,131 @@
+{
+  "code": "conflict",
+  "error": "Ask ask_form_v1_two_round changed while you were answering; inspect the current question and choose again.",
+  "ok": false,
+  "request": {
+    "answerKind": "form",
+    "answerPhotos": true,
+    "askedAt": 5000,
+    "askerSessionID": "ses_ask_form_v1",
+    "blocking": false,
+    "deliver": "phone",
+    "materialDamage": false,
+    "purpose": "general",
+    "question": "Schedule the launch",
+    "recipientKind": "user",
+    "renudgeAttempts": 0,
+    "requestID": "ask_form_v1_two_round",
+    "reversibility": 0.5,
+    "revision": 2,
+    "revisions": [
+      {
+        "question": "Schedule the launch",
+        "questions": [
+          {
+            "id": "codename",
+            "kind": "text",
+            "recommended": "Harbor",
+            "title": "Name the release"
+          },
+          {
+            "id": "route",
+            "kind": "single",
+            "options": [
+              {
+                "id": "admin",
+                "label": "Use the admin route"
+              },
+              {
+                "id": "project",
+                "label": "Use the project route"
+              }
+            ],
+            "recommended": "project",
+            "title": "Choose the endpoint route"
+          }
+        ],
+        "revision": 1,
+        "supersededAtMs": 7000,
+        "title": "Schedule the launch"
+      }
+    ],
+    "round": 2,
+    "rounds": [
+      {
+        "answers": {
+          "codename": {
+            "source": "person",
+            "value": "Lighthouse"
+          },
+          "route": {
+            "source": "recommended",
+            "value": "project"
+          }
+        },
+        "questions": [
+          {
+            "id": "codename",
+            "kind": "text",
+            "recommended": "Harbor",
+            "title": "Name the release"
+          },
+          {
+            "id": "route",
+            "kind": "single",
+            "options": [
+              {
+                "id": "admin",
+                "label": "Use the admin route"
+              },
+              {
+                "id": "project",
+                "label": "Use the project route"
+              }
+            ],
+            "recommended": "project",
+            "title": "Choose the endpoint route"
+          }
+        ],
+        "round": 1
+      },
+      {
+        "questions": [
+          {
+            "id": "launch_day",
+            "kind": "single",
+            "options": [
+              {
+                "id": "monday",
+                "label": "Launch on Monday"
+              },
+              {
+                "id": "friday",
+                "label": "Launch on Friday"
+              }
+            ],
+            "recommended": "monday",
+            "title": "Pick the launch day"
+          },
+          {
+            "id": "beta_seats",
+            "integer": true,
+            "kind": "number",
+            "max": 500,
+            "min": 10,
+            "recommended": 100,
+            "title": "Set the beta seat count"
+          }
+        ],
+        "round": 2
+      }
+    ],
+    "silencePolicy": {
+      "effectiveAutonomy": 0.0,
+      "mode": "block"
+    },
+    "title": "Schedule the launch",
+    "updatedAtMs": 7000,
+    "urgency": "normal",
+    "whyItMatters": "The release plan sets what ships first."
+  }
+}

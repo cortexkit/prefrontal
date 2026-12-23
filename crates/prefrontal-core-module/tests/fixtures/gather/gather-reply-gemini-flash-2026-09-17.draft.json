@@ -1,0 +1,151 @@
+{
+  "answers": [
+    {
+      "questionId": "q1",
+      "statement": "The list includes the title, author and publication year.",
+      "citations": [
+        "s1",
+        "s2",
+        "s3",
+        "s4"
+      ]
+    },
+    {
+      "questionId": "q2",
+      "statement": "Sorting compares the title, then the author, then the year.",
+      "citations": [
+        "s2",
+        "s3",
+        "s4",
+        "s5"
+      ]
+    },
+    {
+      "questionId": "q3",
+      "statement": "Search filters the list before rendering it.",
+      "citations": [
+        "s1",
+        "s6",
+        "s7",
+        "s8"
+      ]
+    },
+    {
+      "questionId": "q4",
+      "statement": "The export command writes the filtered list as CSV.",
+      "citations": [
+        "s6",
+        "s9",
+        "s10",
+        "s11"
+      ]
+    },
+    {
+      "questionId": "q5",
+      "statement": "The renderer displays one row per book.",
+      "citations": [
+        "s8"
+      ]
+    }
+  ],
+  "interpretation": "Trace how the example library sorts, displays and exports its reading list.",
+  "omissions": [
+    {
+      "id": "o1",
+      "what": "tests/export.test.ts",
+      "why": "budget",
+      "detail": "The test file did not fit in the remaining space."
+    }
+  ],
+  "snippets": [
+    {
+      "id": "s1",
+      "path": "src/list.ts",
+      "startLine": 1,
+      "endLine": 10,
+      "language": "typescript",
+      "complete": true
+    },
+    {
+      "id": "s2",
+      "path": "src/title.ts",
+      "startLine": 2,
+      "endLine": 11,
+      "language": "typescript",
+      "complete": true
+    },
+    {
+      "id": "s3",
+      "path": "src/author.ts",
+      "startLine": 3,
+      "endLine": 12,
+      "language": "typescript",
+      "complete": true
+    },
+    {
+      "id": "s4",
+      "path": "src/year.ts",
+      "startLine": 4,
+      "endLine": 13,
+      "language": "typescript",
+      "complete": true
+    },
+    {
+      "id": "s5",
+      "path": "src/compare.ts",
+      "startLine": 5,
+      "endLine": 14,
+      "language": "typescript",
+      "complete": true
+    },
+    {
+      "id": "s6",
+      "path": "src/filters.ts",
+      "startLine": 6,
+      "endLine": 15,
+      "language": "typescript",
+      "complete": true
+    },
+    {
+      "id": "s7",
+      "path": "src/search.ts",
+      "startLine": 7,
+      "endLine": 16,
+      "language": "typescript",
+      "complete": true
+    },
+    {
+      "id": "s8",
+      "path": "src/render.ts",
+      "startLine": 8,
+      "endLine": 17,
+      "language": "typescript",
+      "complete": true
+    },
+    {
+      "id": "s9",
+      "path": "src/export.ts",
+      "startLine": 9,
+      "endLine": 18,
+      "language": "typescript",
+      "complete": true
+    },
+    {
+      "id": "s10",
+      "path": "src/csv.ts",
+      "startLine": 10,
+      "endLine": 19,
+      "language": "typescript",
+      "complete": true
+    },
+    {
+      "id": "s11",
+      "path": "src/main.ts",
+      "startLine": 11,
+      "endLine": 20,
+      "language": "typescript",
+      "complete": true
+    }
+  ],
+  "unanswered": []
+}

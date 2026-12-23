@@ -1,0 +1,64 @@
+{
+  "frame": "response",
+  "reply": {
+    "result": {
+      "next_cursor": "WyJwcm9qX2V4YW1wbGUiLDE4MDAwMDAwMDAwMDAsInFzX2NvZGUiXQ",
+      "sessions": [
+        {
+          "computer": {
+            "id": "example-computer",
+            "name": "Example Computer"
+          },
+          "created_at_ms": 1800000000000,
+          "folder": "/Projects/Example",
+          "harness": "opencode2",
+          "id": "qs_code_web",
+          "model": {
+            "model": "example-model",
+            "provider": "example"
+          },
+          "open_request_key": "open-code_web",
+          "persona": "@cortexkit/persona-session-code-web",
+          "persona_incarnation": "41414141414141414141414141414141",
+          "persona_version": "1.0.0",
+          "project_id": "proj_example",
+          "runner": "thalamus-harness",
+          "session": "quick-session-code_web"
+        },
+        {
+          "computer": {
+            "id": "example-computer",
+            "name": "Example Computer"
+          },
+          "created_at_ms": 1800000000000,
+          "folder": "/Projects/Example",
+          "harness": "broca",
+          "id": "qs_code",
+          "model": {
+            "model": "example-model",
+            "provider": "example"
+          },
+          "open_request_key": "open-code",
+          "persona": "@cortexkit/persona-session-code",
+          "persona_incarnation": "41414141414141414141414141414141",
+          "persona_version": "1.0.0",
+          "project_id": "proj_example",
+          "runner": "broca",
+          "session": "quick-session-code"
+        }
+      ]
+    }
+  },
+  "request": {
+    "method": "session.list",
+    "params": {
+      "limit": 2,
+      "project_id": "proj_example"
+    }
+  },
+  "route": {
+    "harness": "fed-app:example",
+    "principal": "reserved:callosum",
+    "surface": "management"
+  }
+}

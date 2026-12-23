@@ -1,0 +1,189 @@
+use prefrontal_base::agent_hire::{
+    head_choices, run_operator, HireCheckFailure, HireChecks, HireHarness,
+};
+use prefrontal_base::runner_head::ModelRef;
+use prefrontal_core_module::manager_runtime::ManagerRuntime;
+use prefrontal_core_store::hire_request::{HireReply, HireRequest};
+use prefrontal_core_store::AlfonsoCoreStore;
+use serde_json::{json, Value};
+use subc_protocol::ErrorBody;
+
+use crate::operator_app_authority::{operator_desktop, operator_route, LOCAL_DESKTOP_OPERATOR};
+use crate::{result_outcome, HandlerOutcome, RouteContext};
+
+pub(crate) const OP: &str = prefrontal_base::agent_hire::OP;
+mod approval;
+#[cfg(test)]
+pub(crate) mod samples;
+pub(crate) use approval::run_approval_runner;
+
+pub(crate) async fn dispatch(
+    store: &AlfonsoCoreStore,
+    manager: &ManagerRuntime,
+    route: Option<&RouteContext>,
+    params: Value,
+) -> HandlerOutcome {
+    let checks = LiveChecks(manager);
+    dispatch_using(store, manager, route, params, &checks, |request| {
+        manager.finish_hire(request, &checks, None)
+    })
+    .await
+}
+
+async fn dispatch_using<F, Fut>(
+    store: &AlfonsoCoreStore,
+    manager: &ManagerRuntime,
+    route: Option<&RouteContext>,
+    params: Value,
+    checks: &dyn HireChecks,
+    continue_hire: F,
+) -> HandlerOutcome
+where
+    F: FnOnce(HireRequest) -> Fut,
+    Fut: std::future::Future<Output = HireReply>,
+{
+    let operator = route.filter(|_| operator_route(route)).map(|route| {
+        if operator_desktop(route) {
+            LOCAL_DESKTOP_OPERATOR
+        } else {
+            route.session.as_str()
+        }
+    });
+    let operator = if params
+        .get("configuration")
+        .is_some_and(|value| !value.is_null())
+        && !crate::app_operation::agent_configuration_app::admitted(route)
+    {
+        None
+    } else {
+        operator
+    };
+    let relay = manager.assertion_identity_relay();
+    let request_key = params
+        .get("proposal")
+        .and_then(Value::as_str)
+        .and_then(|_| params["request_key"].as_str())
+        .map(str::to_owned);
+    let reply = run_operator(
+        store,
+        relay.as_ref(),
+        checks,
+        operator,
+        params,
+        continue_hire,
+    )
+    .await;
+    if operator.is_some() {
+        if let Some(key) = request_key.as_deref() {
+            approval::finish_edited_hires(store, manager, Some(key));
+        }
+    }
+    result_outcome(json!(reply))
+}
+
+pub(crate) struct LiveChecks<'a>(pub &'a ManagerRuntime);
+
+#[subc_client_rs::async_trait]
+impl HireChecks for LiveChecks<'_> {
+    async fn model_offered(&self, harness: HireHarness, model: &ModelRef) -> Result<bool, String> {
+        head_choices::offered(
+            self.0.connection_file(),
+            &self.0.catalog_consumer(),
+            harness,
+            model,
+        )
+        .await
+    }
+
+    async fn require_project_folder_approval(
+        &self,
+        project: &str,
+        root: &str,
+    ) -> Result<(), HireCheckFailure> {
+        use prefrontal_base::task_lifecycle::launch_admission::{
+            manager_error, require_folder_approval,
+        };
+        require_folder_approval(
+            &self.0.shared_projects_consumer(),
+            root,
+            Some(project),
+            true,
+        )
+        .await
+        .map(|_| ())
+        .map_err(|error| match manager_error(error).code {
+            "project_identity_unavailable" => HireCheckFailure::Unavailable,
+            _ if !std::path::Path::new(root).is_dir() => {
+                HireCheckFailure::Refused("folder_missing")
+            }
+            _ => HireCheckFailure::Refused("folder_not_approved"),
+        })
+    }
+
+    async fn approved_workspace_root(&self, workspace: &str) -> Result<String, HireCheckFailure> {
+        self.0
+            .approved_workspace_start_root(workspace, None)
+            .await
+            .map_err(|error| match error.code.as_str() {
+                "workspace_root_unset" => HireCheckFailure::Refused("workspace_root_unset"),
+                "workspace_root_not_approved" => {
+                    HireCheckFailure::Refused("workspace_root_not_approved")
+                }
+                "workspace_root_not_on_this_computer" => {
+                    HireCheckFailure::Refused("workspace_root_not_on_this_computer")
+                }
+                _ => HireCheckFailure::Unavailable,
+            })
+    }
+
+    fn activate_persona(&self, agent_id: &str, operator: Option<&str>) -> Result<(), ErrorBody> {
+        self.0
+            .activate_selected_head_persona(agent_id, operator)
+            .map(|_| ())
+    }
+
+    async fn fresh_hire_install_read(
+        &self,
+    ) -> Result<std::sync::Arc<prefrontal_base::catalog_install::InstallTarget>, ErrorBody> {
+        prefrontal_base::agent_hire::catalog::fresh_install(self.0.persona.catalog_consumer()).await
+    }
+
+    fn request_hire_install_read(&self) {
+        if let Some(catalog) = self.0.persona.catalog_consumer() {
+            catalog.request_hire_install_read();
+        }
+    }
+
+    fn installed_packages(
+        &self,
+    ) -> std::sync::Arc<prefrontal_base::catalog_install::InstalledPackages> {
+        self.0.installed_packages()
+    }
+
+    async fn initial_catalog_configuration(
+        &self,
+        package: &str,
+        version: &str,
+        launch: &prefrontal_core_store::hire_request::HireLaunch,
+        changes: &[prefrontal_core_store::agent_configuration::ConfigurationChange],
+    ) -> Result<prefrontal_core_store::agent_configuration::InitialAgentConfiguration, &'static str>
+    {
+        self.0
+            .initial_catalog_hire_configuration(package, version, launch, changes)
+            .await
+    }
+
+    async fn initial_local_configuration(
+        &self,
+        id: &str,
+        version: &str,
+        source: &prefrontal_base::persona::revision::SourceRevisionPayload,
+        launch: &prefrontal_core_store::hire_request::HireLaunch,
+        changes: &[prefrontal_core_store::agent_configuration::ConfigurationChange],
+    ) -> Result<prefrontal_core_store::agent_configuration::InitialAgentConfiguration, &'static str>
+    {
+        self.0
+            .initial_local_agent_configuration(id, version, source, launch, changes)
+            .await
+    }
+}

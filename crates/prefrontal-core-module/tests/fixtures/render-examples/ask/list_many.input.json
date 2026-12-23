@@ -1,0 +1,30 @@
+{
+  "operation": "list",
+  "now_ms": 1800000000000,
+  "asks": [
+    {
+      "requestID": "ask_first",
+      "question": "Choose region?",
+      "askedAt": 1799992800000,
+      "silencePolicy": {
+        "mode": "block"
+      }
+    },
+    {
+      "requestID": "ask_second",
+      "question": "Enable beta?",
+      "options": [
+        {
+          "label": "yes"
+        },
+        {
+          "label": "no"
+        }
+      ],
+      "askedAt": 1799827200000,
+      "silencePolicy": {
+        "mode": "fyi"
+      }
+    }
+  ]
+}

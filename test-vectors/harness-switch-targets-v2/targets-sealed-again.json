@@ -1,0 +1,53 @@
+{
+  "consumers": [
+    "desktop",
+    "phone"
+  ],
+  "replies": [
+    {
+      "targets": [
+        {
+          "harness": "opencode2",
+          "offered": false,
+          "reason": "same_harness",
+          "runnerModule": "thalamus-harness",
+          "title": "OpenCode 2"
+        },
+        {
+          "harness": "claude-code",
+          "history": "sealed",
+          "offered": true,
+          "runnerModule": "thalamus-harness",
+          "title": "Claude Code"
+        },
+        {
+          "harness": "antigravity",
+          "history": "sealed",
+          "offered": true,
+          "runnerModule": "thalamus-harness",
+          "title": "Antigravity"
+        },
+        {
+          "harness": "pi",
+          "history": "sealed",
+          "offered": true,
+          "runnerModule": "thalamus-harness",
+          "title": "Pi"
+        },
+        {
+          "harness": "broca",
+          "history": "sealed",
+          "offered": true,
+          "runnerModule": "broca",
+          "title": "Model Runner"
+        }
+      ]
+    }
+  ],
+  "request": {
+    "method": "agent.switch_targets",
+    "params": {
+      "agentId": "switch-app-head"
+    }
+  }
+}

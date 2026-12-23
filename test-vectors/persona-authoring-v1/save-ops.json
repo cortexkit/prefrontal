@@ -1,0 +1,1900 @@
+{
+  "samples": {
+    "agent-moving": {
+      "reply": {
+        "code": "persona_in_move",
+        "detail": {
+          "agents": [
+            "authoring-alpha"
+          ]
+        },
+        "message": "Some Fonsos using this persona are moving between computers (`agents`). Try again after the move."
+      },
+      "request": {
+        "method": "persona.save",
+        "params": {
+          "body": {
+            "capabilities": [
+              {
+                "capability": "prefrontal:work/v1",
+                "need": "mandatory"
+              }
+            ],
+            "flows": [],
+            "options": [],
+            "prompt": "prompt.md",
+            "skills": []
+          },
+          "digest": "d7346c5f239ccb41a668d808e777285b96d76d97b10d6c63b09537c2e71c7b0b",
+          "prompt": "Triage incoming requests by urgency.\n",
+          "request_key": "change",
+          "requires": {
+            "packages": {}
+          },
+          "summary": "Triage requests.",
+          "title": "Triage"
+        }
+      }
+    },
+    "base-unsupported": {
+      "reply": {
+        "code": "persona_base_unsupported",
+        "detail": {
+          "package": "local:persona-triage"
+        },
+        "message": "A private persona can't build on this persona (`package`)."
+      },
+      "request": {
+        "method": "persona.save",
+        "params": {
+          "body": {
+            "capabilities": [],
+            "delegates_to": {},
+            "flows": [],
+            "options": [],
+            "prompt": "prompt.md",
+            "skills": []
+          },
+          "digest": "d7346c5f239ccb41a668d808e777285b96d76d97b10d6c63b09537c2e71c7b0b",
+          "prompt": "Triage incoming requests by urgency.\n",
+          "request_key": "change",
+          "requires": {
+            "packages": {}
+          },
+          "summary": "Triage requests.",
+          "title": "Triage"
+        }
+      }
+    },
+    "chain-too-deep": {
+      "reply": {
+        "code": "persona_chain_too_deep",
+        "detail": {
+          "depth": 4
+        },
+        "message": "The persona builds on too many layers of catalog personas."
+      },
+      "request": {
+        "method": "persona.save",
+        "params": {
+          "capabilities": [],
+          "extends": "@fixture/persona-third",
+          "flows": [],
+          "options": [],
+          "prompt": "Too many bases.\n",
+          "request_key": "too-deep",
+          "skills": [],
+          "slug": "too-deep",
+          "summary": "Triage requests.",
+          "title": "Triage"
+        }
+      }
+    },
+    "create": {
+      "reply": {
+        "result": {
+          "digest": "d7346c5f239ccb41a668d808e777285b96d76d97b10d6c63b09537c2e71c7b0b",
+          "name": "local:persona-triage",
+          "version": 1
+        }
+      },
+      "request": {
+        "method": "persona.save",
+        "params": {
+          "capabilities": [],
+          "flows": [],
+          "options": [],
+          "prompt": "Triage incoming requests.\n",
+          "request_key": "first",
+          "skills": [],
+          "slug": "triage",
+          "summary": "Triage requests.",
+          "title": "Triage"
+        }
+      }
+    },
+    "create-unused": {
+      "reply": {
+        "result": {
+          "digest": "53c24a7563e848d49a1ac06688182f80885039925365e45734b187c135a65847",
+          "name": "local:persona-unused",
+          "version": 1
+        }
+      },
+      "request": {
+        "method": "persona.save",
+        "params": {
+          "capabilities": [],
+          "flows": [],
+          "options": [],
+          "prompt": "Nobody uses this yet.\n",
+          "request_key": "unused",
+          "skills": [],
+          "slug": "unused",
+          "summary": "Triage requests.",
+          "title": "Triage"
+        }
+      }
+    },
+    "delete": {
+      "reply": {
+        "result": {
+          "digest": "d7346c5f239ccb41a668d808e777285b96d76d97b10d6c63b09537c2e71c7b0b"
+        }
+      },
+      "request": {
+        "method": "persona.delete",
+        "params": {
+          "digest": "d7346c5f239ccb41a668d808e777285b96d76d97b10d6c63b09537c2e71c7b0b",
+          "request_key": "first"
+        }
+      }
+    },
+    "edit-back": {
+      "reply": {
+        "result": {
+          "digest": "d7346c5f239ccb41a668d808e777285b96d76d97b10d6c63b09537c2e71c7b0b",
+          "name": "local:persona-triage",
+          "version": 3
+        }
+      },
+      "request": {
+        "method": "persona.save",
+        "params": {
+          "body": {
+            "capabilities": [],
+            "flows": [],
+            "options": [],
+            "prompt": "prompt.md",
+            "skills": []
+          },
+          "digest": "623dbcf3733a221952c4f6d35218d1267c553809faf8bd6f7b45fd6dc38e9830",
+          "prompt": "Triage incoming requests.\n",
+          "request_key": "back",
+          "requires": {
+            "packages": {}
+          },
+          "summary": "Triage requests.",
+          "title": "Triage"
+        }
+      }
+    },
+    "edit-opened-before-renewal": {
+      "reply": {
+        "result": {
+          "digest": "372a711db5edd6e4341c7c2806480634df21a8f067f624c92711143c297fc462",
+          "name": "local:persona-my-coach",
+          "version": 3
+        }
+      },
+      "request": {
+        "method": "persona.save",
+        "params": {
+          "body": {
+            "capabilities": [],
+            "extends": "@fixture/persona-coach",
+            "flows": [],
+            "options": [],
+            "prompt": "prompt.md",
+            "skills": []
+          },
+          "digest": "67210a86cbe2359ab9b1cf9c50ff80af90f4b166246b6a9510830eb0f263b4a1",
+          "prompt": "Speak slowly.\n",
+          "request_key": "after-renewal",
+          "requires": {
+            "packages": {
+              "@fixture/persona-coach": "1.0.0"
+            }
+          },
+          "summary": "Triage requests.",
+          "title": "Triage"
+        }
+      }
+    },
+    "edit-repoint": {
+      "reply": {
+        "result": {
+          "digest": "623dbcf3733a221952c4f6d35218d1267c553809faf8bd6f7b45fd6dc38e9830",
+          "name": "local:persona-triage",
+          "version": 2
+        }
+      },
+      "request": {
+        "method": "persona.save",
+        "params": {
+          "body": {
+            "capabilities": [],
+            "flows": [],
+            "options": [],
+            "prompt": "prompt.md",
+            "skills": []
+          },
+          "digest": "d7346c5f239ccb41a668d808e777285b96d76d97b10d6c63b09537c2e71c7b0b",
+          "prompt": "Triage incoming requests by urgency.\n",
+          "request_key": "change",
+          "requires": {
+            "packages": {}
+          },
+          "summary": "Triage requests.",
+          "title": "Triage"
+        }
+      }
+    },
+    "fork-catalog": {
+      "reply": {
+        "result": {
+          "digest": "96a3bc120728fd4edf3cf4923d965fe0279b6f050e7e4102bc07d9398f83299d",
+          "name": "local:persona-fork-child",
+          "version": 1
+        }
+      },
+      "request": {
+        "method": "persona.save",
+        "params": {
+          "from": {
+            "name": "@fixture/persona-first",
+            "version": "1.0.0"
+          },
+          "request_key": "fork-child",
+          "slug": "fork-child"
+        }
+      }
+    },
+    "fork-catalog-with-changes": {
+      "reply": {
+        "result": {
+          "digest": "5b628b210ec30d99566ef5f7ea030dca6f7a2b488e00fb22b70077b9ea72e580",
+          "name": "local:persona-fork-changed",
+          "version": 1
+        }
+      },
+      "request": {
+        "method": "persona.save",
+        "params": {
+          "body": {
+            "capabilities": [
+              {
+                "capability": "web.search/v1",
+                "delivery": "search",
+                "need": "recommended"
+              }
+            ],
+            "extends": "@cortexkit/persona-base",
+            "flows": [],
+            "options": [
+              {
+                "default": "notify",
+                "id": "reply",
+                "title": "Reply",
+                "values": [
+                  {
+                    "id": "say",
+                    "message_tool": "say",
+                    "title": "Say"
+                  },
+                  {
+                    "id": "notify",
+                    "message_tool": "notify",
+                    "title": "Notify"
+                  }
+                ]
+              }
+            ],
+            "prompt": "PROMPT.md",
+            "skills": []
+          },
+          "from": {
+            "name": "@fixture/persona-first",
+            "version": "1.0.0"
+          },
+          "prompt": "My own prompt.\n",
+          "request_key": "fork-changed",
+          "requires": {
+            "packages": {
+              "@cortexkit/persona-base": "1.3.0"
+            }
+          },
+          "slug": "fork-changed",
+          "summary": "My own summary.",
+          "title": "My own first"
+        }
+      }
+    },
+    "fork-changes-incomplete": {
+      "reply": {
+        "code": "invalid_params",
+        "detail": {
+          "field": "requires"
+        },
+        "message": "A persona field is invalid; `field` names it."
+      },
+      "request": {
+        "method": "persona.save",
+        "params": {
+          "body": {
+            "capabilities": [
+              {
+                "capability": "web.search/v1",
+                "delivery": "search",
+                "need": "recommended"
+              }
+            ],
+            "extends": "@cortexkit/persona-base",
+            "flows": [],
+            "options": [
+              {
+                "default": "notify",
+                "id": "reply",
+                "title": "Reply",
+                "values": [
+                  {
+                    "id": "say",
+                    "message_tool": "say",
+                    "title": "Say"
+                  },
+                  {
+                    "id": "notify",
+                    "message_tool": "notify",
+                    "title": "Notify"
+                  }
+                ]
+              }
+            ],
+            "prompt": "PROMPT.md",
+            "skills": []
+          },
+          "from": {
+            "name": "@fixture/persona-first",
+            "version": "1.0.0"
+          },
+          "prompt": "My own prompt.\n",
+          "request_key": "fork-half",
+          "slug": "fork-changed",
+          "summary": "My own summary.",
+          "title": "My own first"
+        }
+      }
+    },
+    "fork-changes-message-tool": {
+      "reply": {
+        "code": "persona_message_tool_option",
+        "message": "A private persona can't change the message tool option."
+      },
+      "request": {
+        "method": "persona.save",
+        "params": {
+          "body": {
+            "capabilities": [
+              {
+                "capability": "web.search/v1",
+                "delivery": "search",
+                "need": "recommended"
+              }
+            ],
+            "extends": "@cortexkit/persona-base",
+            "flows": [],
+            "options": [],
+            "prompt": "PROMPT.md",
+            "skills": []
+          },
+          "from": {
+            "name": "@fixture/persona-first",
+            "version": "1.0.0"
+          },
+          "prompt": "My own prompt.\n",
+          "request_key": "fork-message-tool",
+          "requires": {
+            "packages": {
+              "@cortexkit/persona-base": "1.3.0"
+            }
+          },
+          "slug": "fork-changed",
+          "summary": "My own summary.",
+          "title": "My own first"
+        }
+      }
+    },
+    "fork-invalid-title": {
+      "reply": {
+        "code": "invalid_params",
+        "detail": {
+          "field": "title"
+        },
+        "message": "A persona field is invalid; `field` names it."
+      },
+      "request": {
+        "method": "persona.save",
+        "params": {
+          "from": {
+            "name": "@fixture/persona-first",
+            "version": "1.0.0"
+          },
+          "request_key": "fork-title",
+          "slug": "bad-title",
+          "title": " "
+        }
+      }
+    },
+    "fork-missing-dependency": {
+      "reply": {
+        "code": "persona_dependency_missing",
+        "detail": {
+          "package": "@fixture/persona-missing",
+          "version": "1.0.0"
+        },
+        "message": "The persona needs `@fixture/persona-missing` at `1.0.0`, which isn't installed on this computer."
+      },
+      "request": {
+        "method": "persona.save",
+        "params": {
+          "from": {
+            "name": "@fixture/persona-missing",
+            "version": "1.0.0"
+          },
+          "request_key": "fork-missing",
+          "slug": "broken"
+        }
+      }
+    },
+    "fork-private": {
+      "reply": {
+        "result": {
+          "digest": "ec31cf8c90147f6d58f8feda590622b8f5a952063616d01289b2bd60c4d0bfc7",
+          "name": "local:persona-forked",
+          "version": 1
+        }
+      },
+      "request": {
+        "method": "persona.save",
+        "params": {
+          "from": {
+            "digest": "d7346c5f239ccb41a668d808e777285b96d76d97b10d6c63b09537c2e71c7b0b"
+          },
+          "request_key": "fork",
+          "slug": "forked"
+        }
+      }
+    },
+    "in-use": {
+      "reply": {
+        "code": "persona_in_use",
+        "detail": {
+          "agents": [
+            "authoring-alpha"
+          ],
+          "slots": [
+            0,
+            2
+          ]
+        },
+        "message": "Fonsos or quick-session slots still use this version (`agents`, `slots`). Move them to another persona first."
+      },
+      "request": {
+        "method": "persona.delete",
+        "params": {
+          "digest": "d7346c5f239ccb41a668d808e777285b96d76d97b10d6c63b09537c2e71c7b0b",
+          "request_key": "first"
+        }
+      }
+    },
+    "inherited-option-changed": {
+      "reply": {
+        "code": "persona_option_changed",
+        "detail": {
+          "option": "reply"
+        },
+        "message": "This option conflicts with the base persona's option of the same name (`option`)."
+      },
+      "request": {
+        "method": "persona.save",
+        "params": {
+          "body": {
+            "capabilities": [],
+            "extends": "@cortexkit/persona-base",
+            "flows": [],
+            "options": [
+              {
+                "default": "notify",
+                "id": "reply",
+                "title": "Message",
+                "values": [
+                  {
+                    "id": "say",
+                    "message_tool": "say",
+                    "title": "Say"
+                  },
+                  {
+                    "id": "notify",
+                    "message_tool": "notify",
+                    "title": "Notify"
+                  }
+                ]
+              }
+            ],
+            "prompt": "PROMPT.md",
+            "skills": []
+          },
+          "digest": "96a3bc120728fd4edf3cf4923d965fe0279b6f050e7e4102bc07d9398f83299d",
+          "prompt": "Catalog authoring prompt.\n",
+          "request_key": "inherited-option",
+          "requires": {
+            "packages": {
+              "@cortexkit/persona-base": "1.3.0"
+            }
+          },
+          "summary": "Catalog authoring fixture",
+          "title": "@fixture/persona-first"
+        }
+      }
+    },
+    "key-conflict-default": {
+      "reply": {
+        "code": "request_key_conflict",
+        "message": "This request key was already used with different details. Send a new key."
+      },
+      "request": {
+        "method": "persona.save",
+        "params": {
+          "from": {
+            "digest": "d7346c5f239ccb41a668d808e777285b96d76d97b10d6c63b09537c2e71c7b0b"
+          },
+          "request_key": "fork",
+          "slug": "forked",
+          "title": "Triage"
+        }
+      }
+    },
+    "list": {
+      "reply": {
+        "result": {
+          "personas": [
+            {
+              "created_at_ms": 0,
+              "description": "Triage requests.",
+              "digest": "ec31cf8c90147f6d58f8feda590622b8f5a952063616d01289b2bd60c4d0bfc7",
+              "extends": null,
+              "forked_from": null,
+              "id": "local:persona-forked",
+              "latest": true,
+              "lineage": "<lineage>",
+              "name": "local:persona-forked",
+              "selectable": true,
+              "selector": {
+                "package": "local:persona-forked",
+                "version": "ec31cf8c90147f6d58f8feda590622b8f5a952063616d01289b2bd60c4d0bfc7"
+              },
+              "slot": "local:persona-forked@ec31cf8c90147f6d58f8feda590622b8f5a952063616d01289b2bd60c4d0bfc7",
+              "source": {
+                "digest": "ec31cf8c90147f6d58f8feda590622b8f5a952063616d01289b2bd60c4d0bfc7",
+                "kind": "local"
+              },
+              "title": "Triage",
+              "updated_at_ms": 0,
+              "used_by": {
+                "agents": [],
+                "slots": [
+                  {
+                    "slot": 1,
+                    "version": 1
+                  }
+                ]
+              },
+              "version": 1
+            },
+            {
+              "created_at_ms": 0,
+              "description": "Triage requests.",
+              "digest": "623dbcf3733a221952c4f6d35218d1267c553809faf8bd6f7b45fd6dc38e9830",
+              "extends": null,
+              "forked_from": null,
+              "id": "local:persona-triage",
+              "latest": false,
+              "lineage": "<lineage>",
+              "name": "local:persona-triage",
+              "selectable": true,
+              "selector": {
+                "package": "local:persona-triage",
+                "version": "623dbcf3733a221952c4f6d35218d1267c553809faf8bd6f7b45fd6dc38e9830"
+              },
+              "slot": "local:persona-triage@623dbcf3733a221952c4f6d35218d1267c553809faf8bd6f7b45fd6dc38e9830",
+              "source": {
+                "digest": "623dbcf3733a221952c4f6d35218d1267c553809faf8bd6f7b45fd6dc38e9830",
+                "kind": "local"
+              },
+              "title": "Triage",
+              "updated_at_ms": 0,
+              "used_by": {
+                "agents": [
+                  {
+                    "agent_id": "authoring-alpha",
+                    "name": "Alpha",
+                    "version": 3
+                  }
+                ],
+                "slots": [
+                  {
+                    "slot": 0,
+                    "version": 3
+                  },
+                  {
+                    "slot": 2,
+                    "version": 3
+                  }
+                ]
+              },
+              "version": 2
+            },
+            {
+              "created_at_ms": 0,
+              "description": "Triage requests.",
+              "digest": "d7346c5f239ccb41a668d808e777285b96d76d97b10d6c63b09537c2e71c7b0b",
+              "extends": null,
+              "forked_from": null,
+              "id": "local:persona-triage",
+              "latest": true,
+              "lineage": "<lineage>",
+              "name": "local:persona-triage",
+              "selectable": true,
+              "selector": {
+                "package": "local:persona-triage",
+                "version": "d7346c5f239ccb41a668d808e777285b96d76d97b10d6c63b09537c2e71c7b0b"
+              },
+              "slot": "local:persona-triage@d7346c5f239ccb41a668d808e777285b96d76d97b10d6c63b09537c2e71c7b0b",
+              "source": {
+                "digest": "d7346c5f239ccb41a668d808e777285b96d76d97b10d6c63b09537c2e71c7b0b",
+                "kind": "local"
+              },
+              "title": "Triage",
+              "updated_at_ms": 0,
+              "used_by": {
+                "agents": [
+                  {
+                    "agent_id": "authoring-alpha",
+                    "name": "Alpha",
+                    "version": 3
+                  }
+                ],
+                "slots": [
+                  {
+                    "slot": 0,
+                    "version": 3
+                  },
+                  {
+                    "slot": 2,
+                    "version": 3
+                  }
+                ]
+              },
+              "version": 3
+            },
+            {
+              "created_at_ms": 0,
+              "description": "Triage requests.",
+              "digest": "53c24a7563e848d49a1ac06688182f80885039925365e45734b187c135a65847",
+              "extends": null,
+              "forked_from": null,
+              "id": "local:persona-unused",
+              "latest": true,
+              "lineage": "<lineage>",
+              "name": "local:persona-unused",
+              "selectable": true,
+              "selector": {
+                "package": "local:persona-unused",
+                "version": "53c24a7563e848d49a1ac06688182f80885039925365e45734b187c135a65847"
+              },
+              "slot": "local:persona-unused@53c24a7563e848d49a1ac06688182f80885039925365e45734b187c135a65847",
+              "source": {
+                "digest": "53c24a7563e848d49a1ac06688182f80885039925365e45734b187c135a65847",
+                "kind": "local"
+              },
+              "title": "Triage",
+              "updated_at_ms": 0,
+              "used_by": {
+                "agents": [],
+                "slots": []
+              },
+              "version": 1
+            }
+          ]
+        }
+      },
+      "request": {
+        "method": "persona.list",
+        "params": {}
+      }
+    },
+    "list-after-base-updates": {
+      "reply": {
+        "result": {
+          "personas": [
+            {
+              "created_at_ms": 0,
+              "description": "Triage requests.",
+              "digest": "9d7f89c8c1bbde5f09edd1ff692ff8099e33e511e5aad1963c932f643135ea09",
+              "extends": null,
+              "forked_from": null,
+              "id": "local:persona-checked",
+              "latest": true,
+              "lineage": "<lineage>",
+              "name": "local:persona-checked",
+              "selectable": true,
+              "selector": {
+                "package": "local:persona-checked",
+                "version": "9d7f89c8c1bbde5f09edd1ff692ff8099e33e511e5aad1963c932f643135ea09"
+              },
+              "slot": "local:persona-checked@9d7f89c8c1bbde5f09edd1ff692ff8099e33e511e5aad1963c932f643135ea09",
+              "source": {
+                "digest": "9d7f89c8c1bbde5f09edd1ff692ff8099e33e511e5aad1963c932f643135ea09",
+                "kind": "local"
+              },
+              "title": "Triage",
+              "updated_at_ms": 0,
+              "used_by": {
+                "agents": [],
+                "slots": []
+              },
+              "version": 1
+            },
+            {
+              "created_at_ms": 0,
+              "description": "My own summary.",
+              "digest": "5b628b210ec30d99566ef5f7ea030dca6f7a2b488e00fb22b70077b9ea72e580",
+              "extends": "@cortexkit/persona-base",
+              "forked_from": {
+                "name": "@fixture/persona-first",
+                "version": "1.0.0"
+              },
+              "id": "local:persona-fork-changed",
+              "latest": true,
+              "lineage": "<lineage>",
+              "name": "local:persona-fork-changed",
+              "selectable": true,
+              "selector": {
+                "package": "local:persona-fork-changed",
+                "version": "5b628b210ec30d99566ef5f7ea030dca6f7a2b488e00fb22b70077b9ea72e580"
+              },
+              "slot": "local:persona-fork-changed@5b628b210ec30d99566ef5f7ea030dca6f7a2b488e00fb22b70077b9ea72e580",
+              "source": {
+                "digest": "5b628b210ec30d99566ef5f7ea030dca6f7a2b488e00fb22b70077b9ea72e580",
+                "kind": "local"
+              },
+              "title": "My own first",
+              "updated_at_ms": 0,
+              "used_by": {
+                "agents": [],
+                "slots": []
+              },
+              "version": 1
+            },
+            {
+              "created_at_ms": 0,
+              "description": "Catalog authoring fixture",
+              "digest": "96a3bc120728fd4edf3cf4923d965fe0279b6f050e7e4102bc07d9398f83299d",
+              "extends": "@cortexkit/persona-base",
+              "forked_from": {
+                "name": "@fixture/persona-first",
+                "version": "1.0.0"
+              },
+              "id": "local:persona-fork-child",
+              "latest": true,
+              "lineage": "<lineage>",
+              "name": "local:persona-fork-child",
+              "selectable": true,
+              "selector": {
+                "package": "local:persona-fork-child",
+                "version": "96a3bc120728fd4edf3cf4923d965fe0279b6f050e7e4102bc07d9398f83299d"
+              },
+              "slot": "local:persona-fork-child@96a3bc120728fd4edf3cf4923d965fe0279b6f050e7e4102bc07d9398f83299d",
+              "source": {
+                "digest": "96a3bc120728fd4edf3cf4923d965fe0279b6f050e7e4102bc07d9398f83299d",
+                "kind": "local"
+              },
+              "title": "@fixture/persona-first",
+              "updated_at_ms": 0,
+              "used_by": {
+                "agents": [],
+                "slots": []
+              },
+              "version": 1
+            },
+            {
+              "created_at_ms": 0,
+              "description": "Triage requests.",
+              "digest": "ec31cf8c90147f6d58f8feda590622b8f5a952063616d01289b2bd60c4d0bfc7",
+              "extends": null,
+              "forked_from": null,
+              "id": "local:persona-forked",
+              "latest": true,
+              "lineage": "<lineage>",
+              "name": "local:persona-forked",
+              "selectable": true,
+              "selector": {
+                "package": "local:persona-forked",
+                "version": "ec31cf8c90147f6d58f8feda590622b8f5a952063616d01289b2bd60c4d0bfc7"
+              },
+              "slot": "local:persona-forked@ec31cf8c90147f6d58f8feda590622b8f5a952063616d01289b2bd60c4d0bfc7",
+              "source": {
+                "digest": "ec31cf8c90147f6d58f8feda590622b8f5a952063616d01289b2bd60c4d0bfc7",
+                "kind": "local"
+              },
+              "title": "Triage",
+              "updated_at_ms": 0,
+              "used_by": {
+                "agents": [],
+                "slots": [
+                  {
+                    "slot": 1,
+                    "version": 1
+                  }
+                ]
+              },
+              "version": 1
+            },
+            {
+              "created_at_ms": 0,
+              "description": "Triage requests.",
+              "digest": "67210a86cbe2359ab9b1cf9c50ff80af90f4b166246b6a9510830eb0f263b4a1",
+              "extends": "@fixture/persona-coach",
+              "forked_from": null,
+              "id": "local:persona-my-coach",
+              "latest": false,
+              "lineage": "<lineage>",
+              "name": "local:persona-my-coach",
+              "selectable": true,
+              "selector": {
+                "package": "local:persona-my-coach",
+                "version": "67210a86cbe2359ab9b1cf9c50ff80af90f4b166246b6a9510830eb0f263b4a1"
+              },
+              "slot": "local:persona-my-coach@67210a86cbe2359ab9b1cf9c50ff80af90f4b166246b6a9510830eb0f263b4a1",
+              "source": {
+                "digest": "67210a86cbe2359ab9b1cf9c50ff80af90f4b166246b6a9510830eb0f263b4a1",
+                "kind": "local"
+              },
+              "title": "Triage",
+              "updated_at_ms": 0,
+              "used_by": {
+                "agents": [],
+                "slots": []
+              },
+              "version": 1
+            },
+            {
+              "created_at_ms": 0,
+              "description": "Triage requests.",
+              "digest": "d2b7d4bb284f08719eaeff4be70122e9c97ce77b3a2db253898a2aec45a6a12e",
+              "extends": "@fixture/persona-coach",
+              "forked_from": null,
+              "id": "local:persona-my-coach",
+              "latest": true,
+              "lineage": "<lineage>",
+              "name": "local:persona-my-coach",
+              "renewed": true,
+              "selectable": true,
+              "selector": {
+                "package": "local:persona-my-coach",
+                "version": "d2b7d4bb284f08719eaeff4be70122e9c97ce77b3a2db253898a2aec45a6a12e"
+              },
+              "slot": "local:persona-my-coach@d2b7d4bb284f08719eaeff4be70122e9c97ce77b3a2db253898a2aec45a6a12e",
+              "source": {
+                "digest": "d2b7d4bb284f08719eaeff4be70122e9c97ce77b3a2db253898a2aec45a6a12e",
+                "kind": "local"
+              },
+              "title": "Triage",
+              "updated_at_ms": 0,
+              "used_by": {
+                "agents": [],
+                "slots": []
+              },
+              "version": 2
+            },
+            {
+              "created_at_ms": 0,
+              "description": "Triage requests.",
+              "digest": "4290dbc89c74d43f493170ded43cae29117f5c1617ccb6093443d005a3fd0756",
+              "extends": "@fixture/persona-guide",
+              "forked_from": null,
+              "id": "local:persona-my-guide",
+              "latest": true,
+              "lineage": "<lineage>",
+              "name": "local:persona-my-guide",
+              "selectable": true,
+              "selector": {
+                "package": "local:persona-my-guide",
+                "version": "4290dbc89c74d43f493170ded43cae29117f5c1617ccb6093443d005a3fd0756"
+              },
+              "slot": "local:persona-my-guide@4290dbc89c74d43f493170ded43cae29117f5c1617ccb6093443d005a3fd0756",
+              "source": {
+                "digest": "4290dbc89c74d43f493170ded43cae29117f5c1617ccb6093443d005a3fd0756",
+                "kind": "local"
+              },
+              "title": "Triage",
+              "update": {
+                "from": "1.0.0",
+                "package": "@fixture/persona-guide",
+                "reason": "major_version",
+                "to": "2.0.0"
+              },
+              "updated_at_ms": 0,
+              "used_by": {
+                "agents": [],
+                "slots": []
+              },
+              "version": 1
+            },
+            {
+              "created_at_ms": 0,
+              "description": "Triage requests.",
+              "digest": "623dbcf3733a221952c4f6d35218d1267c553809faf8bd6f7b45fd6dc38e9830",
+              "extends": null,
+              "forked_from": null,
+              "id": "local:persona-triage",
+              "latest": false,
+              "lineage": "<lineage>",
+              "name": "local:persona-triage",
+              "selectable": true,
+              "selector": {
+                "package": "local:persona-triage",
+                "version": "623dbcf3733a221952c4f6d35218d1267c553809faf8bd6f7b45fd6dc38e9830"
+              },
+              "slot": "local:persona-triage@623dbcf3733a221952c4f6d35218d1267c553809faf8bd6f7b45fd6dc38e9830",
+              "source": {
+                "digest": "623dbcf3733a221952c4f6d35218d1267c553809faf8bd6f7b45fd6dc38e9830",
+                "kind": "local"
+              },
+              "title": "Triage",
+              "updated_at_ms": 0,
+              "used_by": {
+                "agents": [
+                  {
+                    "agent_id": "authoring-alpha",
+                    "name": "Alpha",
+                    "version": 3
+                  }
+                ],
+                "slots": [
+                  {
+                    "slot": 0,
+                    "version": 3
+                  },
+                  {
+                    "slot": 2,
+                    "version": 3
+                  }
+                ]
+              },
+              "version": 2
+            },
+            {
+              "created_at_ms": 0,
+              "description": "Triage requests.",
+              "digest": "d7346c5f239ccb41a668d808e777285b96d76d97b10d6c63b09537c2e71c7b0b",
+              "extends": null,
+              "forked_from": null,
+              "id": "local:persona-triage",
+              "latest": true,
+              "lineage": "<lineage>",
+              "name": "local:persona-triage",
+              "selectable": true,
+              "selector": {
+                "package": "local:persona-triage",
+                "version": "d7346c5f239ccb41a668d808e777285b96d76d97b10d6c63b09537c2e71c7b0b"
+              },
+              "slot": "local:persona-triage@d7346c5f239ccb41a668d808e777285b96d76d97b10d6c63b09537c2e71c7b0b",
+              "source": {
+                "digest": "d7346c5f239ccb41a668d808e777285b96d76d97b10d6c63b09537c2e71c7b0b",
+                "kind": "local"
+              },
+              "title": "Triage",
+              "updated_at_ms": 0,
+              "used_by": {
+                "agents": [
+                  {
+                    "agent_id": "authoring-alpha",
+                    "name": "Alpha",
+                    "version": 3
+                  }
+                ],
+                "slots": [
+                  {
+                    "slot": 0,
+                    "version": 3
+                  },
+                  {
+                    "slot": 2,
+                    "version": 3
+                  }
+                ]
+              },
+              "version": 3
+            },
+            {
+              "created_at_ms": 0,
+              "description": "Triage requests.",
+              "digest": "53c24a7563e848d49a1ac06688182f80885039925365e45734b187c135a65847",
+              "extends": null,
+              "forked_from": null,
+              "id": "local:persona-unused",
+              "latest": true,
+              "lineage": "<lineage>",
+              "name": "local:persona-unused",
+              "selectable": true,
+              "selector": {
+                "package": "local:persona-unused",
+                "version": "53c24a7563e848d49a1ac06688182f80885039925365e45734b187c135a65847"
+              },
+              "slot": "local:persona-unused@53c24a7563e848d49a1ac06688182f80885039925365e45734b187c135a65847",
+              "source": {
+                "digest": "53c24a7563e848d49a1ac06688182f80885039925365e45734b187c135a65847",
+                "kind": "local"
+              },
+              "title": "Triage",
+              "updated_at_ms": 0,
+              "used_by": {
+                "agents": [],
+                "slots": []
+              },
+              "version": 1
+            }
+          ]
+        }
+      },
+      "request": {
+        "method": "persona.list",
+        "params": {}
+      }
+    },
+    "message-tool-option": {
+      "reply": {
+        "code": "persona_message_tool_option",
+        "message": "A private persona can't change the message tool option."
+      },
+      "request": {
+        "method": "persona.save",
+        "params": {
+          "capabilities": [],
+          "flows": [],
+          "options": [
+            {
+              "default": "say",
+              "id": "reply",
+              "title": "Reply",
+              "values": [
+                {
+                  "id": "say",
+                  "message_tool": "say",
+                  "title": "Say"
+                }
+              ]
+            }
+          ],
+          "prompt": "No reply option.\n",
+          "request_key": "message-tool",
+          "skills": [],
+          "slug": "broken",
+          "summary": "Triage requests.",
+          "title": "Triage"
+        }
+      }
+    },
+    "missing-read": {
+      "reply": {
+        "code": "private_persona_missing",
+        "detail": {
+          "digest": "d7346c5f239ccb41a668d808e777285b96d76d97b10d6c63b09537c2e71c7b0b"
+        },
+        "message": "That version of the private persona isn't on this computer."
+      },
+      "request": {
+        "method": "persona.read",
+        "params": {
+          "digest": "d7346c5f239ccb41a668d808e777285b96d76d97b10d6c63b09537c2e71c7b0b"
+        }
+      }
+    },
+    "name-taken": {
+      "reply": {
+        "code": "persona_name_taken",
+        "detail": {
+          "name": "local:persona-triage"
+        },
+        "message": "A private persona with this name already exists on this computer. Choose another name."
+      },
+      "request": {
+        "method": "persona.save",
+        "params": {
+          "capabilities": [],
+          "flows": [],
+          "options": [],
+          "prompt": "Already taken.\n",
+          "request_key": "new-key",
+          "skills": [],
+          "slug": "triage",
+          "summary": "Triage requests.",
+          "title": "Triage"
+        }
+      }
+    },
+    "read": {
+      "reply": {
+        "result": {
+          "body": {
+            "capabilities": [],
+            "flows": [],
+            "options": [],
+            "prompt": "prompt.md",
+            "skills": []
+          },
+          "created_at_ms": 0,
+          "digest": "d7346c5f239ccb41a668d808e777285b96d76d97b10d6c63b09537c2e71c7b0b",
+          "edited_from": null,
+          "extends": null,
+          "forked_from": null,
+          "latest": true,
+          "lineage": "<lineage>",
+          "message_tool_snapshot": {},
+          "name": "local:persona-triage",
+          "prompt": "Triage incoming requests.\n",
+          "requires": {
+            "packages": {}
+          },
+          "summary": "Triage requests.",
+          "title": "Triage",
+          "updated_at_ms": 0,
+          "used_by": {
+            "agents": [],
+            "slots": []
+          },
+          "version": 1
+        }
+      },
+      "request": {
+        "method": "persona.read",
+        "params": {
+          "digest": "d7346c5f239ccb41a668d808e777285b96d76d97b10d6c63b09537c2e71c7b0b"
+        }
+      }
+    },
+    "read-catalog-fork": {
+      "reply": {
+        "result": {
+          "body": {
+            "capabilities": [],
+            "extends": "@cortexkit/persona-base",
+            "flows": [],
+            "options": [
+              {
+                "default": "notify",
+                "id": "reply",
+                "title": "Reply",
+                "values": [
+                  {
+                    "id": "say",
+                    "message_tool": "say",
+                    "title": "Say"
+                  },
+                  {
+                    "id": "notify",
+                    "message_tool": "notify",
+                    "title": "Notify"
+                  }
+                ]
+              }
+            ],
+            "prompt": "PROMPT.md",
+            "skills": []
+          },
+          "created_at_ms": 0,
+          "digest": "96a3bc120728fd4edf3cf4923d965fe0279b6f050e7e4102bc07d9398f83299d",
+          "edited_from": null,
+          "extends": "@cortexkit/persona-base",
+          "forked_from": {
+            "name": "@fixture/persona-first",
+            "version": "1.0.0"
+          },
+          "latest": true,
+          "lineage": "<lineage>",
+          "message_tool_snapshot": {
+            "reply": {
+              "notify": "notify",
+              "say": "say"
+            }
+          },
+          "name": "local:persona-fork-child",
+          "prompt": "Catalog authoring prompt.\n",
+          "requires": {
+            "packages": {
+              "@cortexkit/persona-base": "1.3.0"
+            }
+          },
+          "summary": "Catalog authoring fixture",
+          "title": "@fixture/persona-first",
+          "updated_at_ms": 0,
+          "used_by": {
+            "agents": [],
+            "slots": []
+          },
+          "version": 1
+        }
+      },
+      "request": {
+        "method": "persona.read",
+        "params": {
+          "digest": "96a3bc120728fd4edf3cf4923d965fe0279b6f050e7e4102bc07d9398f83299d"
+        }
+      }
+    },
+    "read-catalog-fork-with-changes": {
+      "reply": {
+        "result": {
+          "body": {
+            "capabilities": [
+              {
+                "capability": "web.search/v1",
+                "delivery": "search",
+                "need": "recommended"
+              }
+            ],
+            "extends": "@cortexkit/persona-base",
+            "flows": [],
+            "options": [
+              {
+                "default": "notify",
+                "id": "reply",
+                "title": "Reply",
+                "values": [
+                  {
+                    "id": "say",
+                    "message_tool": "say",
+                    "title": "Say"
+                  },
+                  {
+                    "id": "notify",
+                    "message_tool": "notify",
+                    "title": "Notify"
+                  }
+                ]
+              }
+            ],
+            "prompt": "PROMPT.md",
+            "skills": []
+          },
+          "created_at_ms": 0,
+          "digest": "5b628b210ec30d99566ef5f7ea030dca6f7a2b488e00fb22b70077b9ea72e580",
+          "edited_from": null,
+          "extends": "@cortexkit/persona-base",
+          "forked_from": {
+            "name": "@fixture/persona-first",
+            "version": "1.0.0"
+          },
+          "latest": true,
+          "lineage": "<lineage>",
+          "message_tool_snapshot": {
+            "reply": {
+              "notify": "notify",
+              "say": "say"
+            }
+          },
+          "name": "local:persona-fork-changed",
+          "prompt": "My own prompt.\n",
+          "requires": {
+            "packages": {
+              "@cortexkit/persona-base": "1.3.0"
+            }
+          },
+          "summary": "My own summary.",
+          "title": "My own first",
+          "updated_at_ms": 0,
+          "used_by": {
+            "agents": [],
+            "slots": []
+          },
+          "version": 1
+        }
+      },
+      "request": {
+        "method": "persona.read",
+        "params": {
+          "digest": "5b628b210ec30d99566ef5f7ea030dca6f7a2b488e00fb22b70077b9ea72e580"
+        }
+      }
+    },
+    "read-catalog-persona-not-installed": {
+      "reply": {
+        "code": "persona_dependency_missing",
+        "detail": {
+          "package": "@fixture/persona-first",
+          "version": "9.0.0"
+        },
+        "message": "The persona needs `@fixture/persona-first` at `9.0.0`, which isn't installed on this computer."
+      },
+      "request": {
+        "method": "persona.read",
+        "params": {
+          "name": "@fixture/persona-first",
+          "version": "9.0.0"
+        }
+      }
+    },
+    "read-edited": {
+      "reply": {
+        "result": {
+          "body": {
+            "capabilities": [],
+            "flows": [],
+            "options": [],
+            "prompt": "prompt.md",
+            "skills": []
+          },
+          "created_at_ms": 0,
+          "digest": "623dbcf3733a221952c4f6d35218d1267c553809faf8bd6f7b45fd6dc38e9830",
+          "edited_from": "d7346c5f239ccb41a668d808e777285b96d76d97b10d6c63b09537c2e71c7b0b",
+          "extends": null,
+          "forked_from": null,
+          "latest": true,
+          "lineage": "<lineage>",
+          "message_tool_snapshot": {},
+          "name": "local:persona-triage",
+          "prompt": "Triage incoming requests by urgency.\n",
+          "requires": {
+            "packages": {}
+          },
+          "summary": "Triage requests.",
+          "title": "Triage",
+          "updated_at_ms": 0,
+          "used_by": {
+            "agents": [
+              {
+                "agent_id": "authoring-alpha",
+                "name": "Alpha",
+                "version": 2
+              }
+            ],
+            "slots": [
+              {
+                "slot": 0,
+                "version": 2
+              },
+              {
+                "slot": 2,
+                "version": 2
+              }
+            ]
+          },
+          "version": 2
+        }
+      },
+      "request": {
+        "method": "persona.read",
+        "params": {
+          "digest": "623dbcf3733a221952c4f6d35218d1267c553809faf8bd6f7b45fd6dc38e9830"
+        }
+      }
+    },
+    "read-in-use": {
+      "reply": {
+        "result": {
+          "body": {
+            "capabilities": [],
+            "flows": [],
+            "options": [],
+            "prompt": "prompt.md",
+            "skills": []
+          },
+          "created_at_ms": 0,
+          "digest": "d7346c5f239ccb41a668d808e777285b96d76d97b10d6c63b09537c2e71c7b0b",
+          "edited_from": null,
+          "extends": null,
+          "forked_from": null,
+          "latest": true,
+          "lineage": "<lineage>",
+          "message_tool_snapshot": {},
+          "name": "local:persona-triage",
+          "prompt": "Triage incoming requests.\n",
+          "requires": {
+            "packages": {}
+          },
+          "summary": "Triage requests.",
+          "title": "Triage",
+          "updated_at_ms": 0,
+          "used_by": {
+            "agents": [
+              {
+                "agent_id": "authoring-alpha",
+                "name": "Alpha",
+                "version": 1
+              }
+            ],
+            "slots": [
+              {
+                "slot": 0,
+                "version": 1
+              },
+              {
+                "slot": 2,
+                "version": 1
+              }
+            ]
+          },
+          "version": 1
+        }
+      },
+      "request": {
+        "method": "persona.read",
+        "params": {
+          "digest": "d7346c5f239ccb41a668d808e777285b96d76d97b10d6c63b09537c2e71c7b0b"
+        }
+      }
+    },
+    "read-installed-catalog-persona": {
+      "reply": {
+        "result": {
+          "body": {
+            "capabilities": [],
+            "extends": "@cortexkit/persona-base",
+            "flows": [],
+            "options": [
+              {
+                "default": "notify",
+                "id": "reply",
+                "title": "Reply",
+                "values": [
+                  {
+                    "id": "say",
+                    "message_tool": "say",
+                    "title": "Say"
+                  },
+                  {
+                    "id": "notify",
+                    "message_tool": "notify",
+                    "title": "Notify"
+                  }
+                ]
+              }
+            ],
+            "prompt": "PROMPT.md",
+            "skills": []
+          },
+          "extends": "@cortexkit/persona-base",
+          "message_tool_snapshot": {
+            "reply": {
+              "notify": "notify",
+              "say": "say"
+            }
+          },
+          "name": "@fixture/persona-first",
+          "prompt": "Catalog authoring prompt.\n",
+          "requires": {
+            "packages": {
+              "@cortexkit/persona-base": "1.3.0"
+            }
+          },
+          "summary": "Catalog authoring fixture",
+          "title": "@fixture/persona-first",
+          "version": "1.0.0"
+        }
+      },
+      "request": {
+        "method": "persona.read",
+        "params": {
+          "name": "@fixture/persona-first",
+          "version": "1.0.0"
+        }
+      }
+    },
+    "read-renewed": {
+      "reply": {
+        "result": {
+          "body": {
+            "capabilities": [],
+            "extends": "@fixture/persona-coach",
+            "flows": [],
+            "options": [],
+            "prompt": "prompt.md",
+            "skills": []
+          },
+          "created_at_ms": 0,
+          "digest": "d2b7d4bb284f08719eaeff4be70122e9c97ce77b3a2db253898a2aec45a6a12e",
+          "edited_from": "67210a86cbe2359ab9b1cf9c50ff80af90f4b166246b6a9510830eb0f263b4a1",
+          "extends": "@fixture/persona-coach",
+          "forked_from": null,
+          "latest": true,
+          "lineage": "<lineage>",
+          "message_tool_snapshot": {},
+          "name": "local:persona-my-coach",
+          "prompt": "Speak gently.\n",
+          "renewed": true,
+          "requires": {
+            "packages": {
+              "@fixture/persona-coach": "1.1.0"
+            }
+          },
+          "summary": "Triage requests.",
+          "title": "Triage",
+          "updated_at_ms": 0,
+          "used_by": {
+            "agents": [],
+            "slots": []
+          },
+          "version": 2
+        }
+      },
+      "request": {
+        "method": "persona.read",
+        "params": {
+          "digest": "d2b7d4bb284f08719eaeff4be70122e9c97ce77b3a2db253898a2aec45a6a12e"
+        }
+      }
+    },
+    "replay-create": {
+      "reply": {
+        "result": {
+          "digest": "d7346c5f239ccb41a668d808e777285b96d76d97b10d6c63b09537c2e71c7b0b",
+          "name": "local:persona-triage",
+          "version": 1
+        }
+      },
+      "request": {
+        "method": "persona.save",
+        "params": {
+          "capabilities": [],
+          "flows": [],
+          "options": [],
+          "prompt": "Triage incoming requests.\n",
+          "request_key": "first",
+          "skills": [],
+          "slug": "triage",
+          "summary": "Triage requests.",
+          "title": "Triage"
+        }
+      }
+    },
+    "request-status-after-save": {
+      "reply": {
+        "result": {
+          "reply": {
+            "digest": "9d7f89c8c1bbde5f09edd1ff692ff8099e33e511e5aad1963c932f643135ea09",
+            "name": "local:persona-checked",
+            "version": 1
+          },
+          "state": "done"
+        }
+      },
+      "request": {
+        "method": "persona.request_status",
+        "params": {
+          "operation": "persona.save",
+          "params": {
+            "capabilities": [],
+            "flows": [],
+            "options": [],
+            "prompt": "Saved after the check.\n",
+            "request_key": "checked-before-save",
+            "skills": [],
+            "slug": "checked",
+            "summary": "Triage requests.",
+            "title": "Triage"
+          }
+        }
+      }
+    },
+    "request-status-delete-done": {
+      "reply": {
+        "result": {
+          "reply": {
+            "digest": "d7346c5f239ccb41a668d808e777285b96d76d97b10d6c63b09537c2e71c7b0b"
+          },
+          "state": "done"
+        }
+      },
+      "request": {
+        "method": "persona.request_status",
+        "params": {
+          "operation": "persona.delete",
+          "params": {
+            "digest": "d7346c5f239ccb41a668d808e777285b96d76d97b10d6c63b09537c2e71c7b0b",
+            "request_key": "first"
+          }
+        }
+      }
+    },
+    "request-status-key-conflict": {
+      "reply": {
+        "code": "request_key_conflict",
+        "message": "This request key was already used with different details. Send a new key."
+      },
+      "request": {
+        "method": "persona.request_status",
+        "params": {
+          "operation": "persona.save",
+          "params": {
+            "capabilities": [],
+            "flows": [],
+            "options": [],
+            "prompt": "Triage incoming requests.\n",
+            "request_key": "first",
+            "skills": [],
+            "slug": "triage",
+            "summary": "Triage requests.",
+            "title": "A different title"
+          }
+        }
+      }
+    },
+    "request-status-not-recorded": {
+      "reply": {
+        "result": {
+          "state": "not_recorded"
+        }
+      },
+      "request": {
+        "method": "persona.request_status",
+        "params": {
+          "operation": "persona.save",
+          "params": {
+            "capabilities": [],
+            "flows": [],
+            "options": [],
+            "prompt": "Saved after the check.\n",
+            "request_key": "checked-before-save",
+            "skills": [],
+            "slug": "checked",
+            "summary": "Triage requests.",
+            "title": "Triage"
+          }
+        }
+      }
+    },
+    "request-status-save-done": {
+      "reply": {
+        "result": {
+          "reply": {
+            "digest": "d7346c5f239ccb41a668d808e777285b96d76d97b10d6c63b09537c2e71c7b0b",
+            "name": "local:persona-triage",
+            "version": 1
+          },
+          "state": "done"
+        }
+      },
+      "request": {
+        "method": "persona.request_status",
+        "params": {
+          "operation": "persona.save",
+          "params": {
+            "capabilities": [],
+            "flows": [],
+            "options": [],
+            "prompt": "Triage incoming requests.\n",
+            "request_key": "first",
+            "skills": [],
+            "slug": "triage",
+            "summary": "Triage requests.",
+            "title": "Triage"
+          }
+        }
+      }
+    },
+    "save-after-status": {
+      "reply": {
+        "result": {
+          "digest": "9d7f89c8c1bbde5f09edd1ff692ff8099e33e511e5aad1963c932f643135ea09",
+          "name": "local:persona-checked",
+          "version": 1
+        }
+      },
+      "request": {
+        "method": "persona.save",
+        "params": {
+          "capabilities": [],
+          "flows": [],
+          "options": [],
+          "prompt": "Saved after the check.\n",
+          "request_key": "checked-before-save",
+          "skills": [],
+          "slug": "checked",
+          "summary": "Triage requests.",
+          "title": "Triage"
+        }
+      }
+    },
+    "slot-ineligible": {
+      "reply": {
+        "code": "persona_slot_ineligible",
+        "detail": {
+          "slots": [
+            0,
+            2
+          ]
+        },
+        "message": "Quick-session slots use this persona, and the edited version no longer fits them (`slots`)."
+      },
+      "request": {
+        "method": "persona.save",
+        "params": {
+          "body": {
+            "capabilities": [
+              {
+                "capability": "prefrontal:work/v1",
+                "need": "mandatory"
+              }
+            ],
+            "flows": [],
+            "options": [],
+            "prompt": "prompt.md",
+            "skills": []
+          },
+          "digest": "d7346c5f239ccb41a668d808e777285b96d76d97b10d6c63b09537c2e71c7b0b",
+          "prompt": "Triage incoming requests by urgency.\n",
+          "request_key": "change",
+          "requires": {
+            "packages": {}
+          },
+          "summary": "Triage requests.",
+          "title": "Triage"
+        }
+      }
+    },
+    "stale": {
+      "reply": {
+        "code": "persona_edit_stale",
+        "detail": {
+          "digest": "d7346c5f239ccb41a668d808e777285b96d76d97b10d6c63b09537c2e71c7b0b",
+          "latest_digest": "623dbcf3733a221952c4f6d35218d1267c553809faf8bd6f7b45fd6dc38e9830",
+          "latest_version": 2
+        },
+        "message": "This version was already edited; edit `latest_version` instead."
+      },
+      "request": {
+        "method": "persona.save",
+        "params": {
+          "body": {
+            "capabilities": [],
+            "flows": [],
+            "options": [],
+            "prompt": "prompt.md",
+            "skills": []
+          },
+          "digest": "d7346c5f239ccb41a668d808e777285b96d76d97b10d6c63b09537c2e71c7b0b",
+          "prompt": "Triage incoming requests.\n",
+          "request_key": "stale",
+          "requires": {
+            "packages": {}
+          },
+          "summary": "Triage requests.",
+          "title": "Triage"
+        }
+      }
+    },
+    "template-invalid": {
+      "reply": {
+        "code": "persona_template_invalid",
+        "detail": {
+          "errors": [
+            {
+              "code": "persona_undeclared_option",
+              "column": 4,
+              "kind": "undeclared_option",
+              "line": 1,
+              "message": "The prompt uses option `missing`, which the persona doesn't declare."
+            }
+          ]
+        },
+        "message": "The persona prompt has errors; `errors` lists them."
+      },
+      "request": {
+        "method": "persona.save",
+        "params": {
+          "capabilities": [],
+          "flows": [],
+          "options": [],
+          "prompt": "{{ options.missing }}\n",
+          "request_key": "invalid-template",
+          "skills": [],
+          "slug": "broken",
+          "summary": "Triage requests.",
+          "title": "Triage"
+        }
+      }
+    },
+    "unchanged-edit": {
+      "reply": {
+        "result": {
+          "digest": "d7346c5f239ccb41a668d808e777285b96d76d97b10d6c63b09537c2e71c7b0b",
+          "name": "local:persona-triage",
+          "version": 1
+        }
+      },
+      "request": {
+        "method": "persona.save",
+        "params": {
+          "body": {
+            "capabilities": [],
+            "flows": [],
+            "options": [],
+            "prompt": "prompt.md",
+            "skills": []
+          },
+          "digest": "d7346c5f239ccb41a668d808e777285b96d76d97b10d6c63b09537c2e71c7b0b",
+          "prompt": "Triage incoming requests.\n",
+          "request_key": "same",
+          "requires": {
+            "packages": {}
+          },
+          "summary": "Triage requests.",
+          "title": "Triage"
+        }
+      }
+    },
+    "unstamped-caller": {
+      "reply": {
+        "code": "caller_not_admitted",
+        "message": "Only your own apps can create or change personas."
+      },
+      "request": {
+        "method": "persona.save",
+        "params": {
+          "capabilities": [],
+          "flows": [],
+          "operator": "desktop",
+          "options": [],
+          "prompt": "Triage incoming requests.\n",
+          "request_key": "first",
+          "skills": [],
+          "slug": "triage",
+          "summary": "Triage requests.",
+          "title": "Triage"
+        }
+      }
+    },
+    "version-exists": {
+      "reply": {
+        "code": "persona_version_exists",
+        "detail": {
+          "digest": "d7346c5f239ccb41a668d808e777285b96d76d97b10d6c63b09537c2e71c7b0b",
+          "version": 1
+        },
+        "message": "This version of the private persona already exists."
+      },
+      "request": {
+        "method": "persona.save",
+        "params": {
+          "body": {
+            "capabilities": [],
+            "flows": [],
+            "options": [],
+            "prompt": "prompt.md",
+            "skills": []
+          },
+          "digest": "623dbcf3733a221952c4f6d35218d1267c553809faf8bd6f7b45fd6dc38e9830",
+          "prompt": "Triage incoming requests.\n",
+          "request_key": "back",
+          "requires": {
+            "packages": {}
+          },
+          "summary": "Triage requests.",
+          "title": "Triage"
+        }
+      }
+    }
+  },
+  "schema": "persona-authoring-v1"
+}

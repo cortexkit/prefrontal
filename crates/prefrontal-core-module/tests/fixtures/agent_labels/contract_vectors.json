@@ -1,0 +1,66 @@
+{
+  "version": "agent-labels-v1.0",
+  "provenance": "Producer-real vectors drive agent.set_labels through registry dispatch and read labels through agent.resolve and agent.list.",
+  "vectors": [
+    {
+      "name": "set_labels_happy_path_normalizes_and_echoes",
+      "request": {
+        "agent": "agent-label-target",
+        "labels": [" Personal ", "Work", "Travel"],
+        "callerHarness": "opencode",
+        "callerSession": "target-session"
+      },
+      "reply": { "labels": ["Personal", "Work", "Travel"] }
+    },
+    {
+      "name": "empty_set_serves_an_explicit_empty_array",
+      "request": {
+        "agent_id": "agent-label-target",
+        "labels": [],
+        "callerHarness": "opencode",
+        "callerSession": "target-session"
+      },
+      "reply": { "labels": [] }
+    },
+    {
+      "name": "label_over_32_characters_refuses",
+      "request": {
+        "agent_id": "agent-label-target",
+        "labels": ["xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"],
+        "callerHarness": "opencode",
+        "callerSession": "target-session"
+      },
+      "error": { "code": "invalid_labels", "message": "labels must contain at most 32 characters" }
+    },
+    {
+      "name": "more_than_16_labels_refuses",
+      "request": {
+        "agent_id": "agent-label-target",
+        "labels": ["l01", "l02", "l03", "l04", "l05", "l06", "l07", "l08", "l09", "l10", "l11", "l12", "l13", "l14", "l15", "l16", "l17"],
+        "callerHarness": "opencode",
+        "callerSession": "target-session"
+      },
+      "error": { "code": "invalid_labels", "message": "at most 16 labels are allowed" }
+    },
+    {
+      "name": "case_insensitive_duplicate_refuses",
+      "request": {
+        "agent_id": "agent-label-target",
+        "labels": ["Work", "work"],
+        "callerHarness": "opencode",
+        "callerSession": "target-session"
+      },
+      "error": { "code": "invalid_labels", "message": "labels must be unique ignoring case" }
+    },
+    {
+      "name": "foreign_caller_refuses",
+      "request": {
+        "agent_id": "agent-label-target",
+        "labels": ["Work"],
+        "callerHarness": "opencode",
+        "callerSession": "foreign-session"
+      },
+      "error": { "code": "identity_conflict" }
+    }
+  ]
+}

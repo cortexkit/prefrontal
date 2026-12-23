@@ -1,0 +1,16 @@
+{
+  "reply": "{\"error\":{\"code\":\"invalid_params\",\"message\":\"unknown field `surprise`\"}}",
+  "request": {
+    "method": "operator.file_read",
+    "params": {
+      "path": "$FIXTURE_ROOT/small.txt",
+      "surprise": true
+    },
+    "route": {
+      "harness": "fed-phone:operator-file-fixture",
+      "operator": true,
+      "principal": "reserved:callosum",
+      "session": "ckios-operator-file-fixture"
+    }
+  }
+}

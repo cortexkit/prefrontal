@@ -1,0 +1,88 @@
+{
+  "operation": "detail",
+  "now_ms": 1000000,
+  "reply": {
+    "consultId": "ct_show",
+    "kind": "verdict",
+    "phase": "synthesize",
+    "callerSession": "ses_primary",
+    "startedAtMs": 900000,
+    "currentPhase": {
+      "phase": "synthesize",
+      "round": 1,
+      "enginePhase": "fanout",
+      "engineRound": 2
+    },
+    "requestedPlan": {
+      "class": "evaluate",
+      "executionMode": "vocabulary-restricted",
+      "evidenceMode": "shared",
+      "gather": true,
+      "panelSpec": {
+        "size": 2,
+        "class": "mixed",
+        "iqFloor": 60,
+        "diversity": "family"
+      }
+    },
+    "executedPlan": {
+      "class": "evaluate",
+      "gather": true,
+      "panelSpec": {
+        "size": 1
+      },
+      "clamps": [
+        "panel_size:2->1"
+      ]
+    },
+    "attempts": [
+      {
+        "model": {
+          "provider": "openai",
+          "model": "gpt-5.6-sol"
+        },
+        "phase": "fanout",
+        "round": 1,
+        "state": "replied",
+        "startedAtMs": 970000
+      }
+    ],
+    "evidence": {
+      "count": 3,
+      "unitKinds": {
+        "snippet": 2,
+        "signature": 1
+      }
+    },
+    "verdictCount": 1,
+    "verdicts": [
+      {
+        "memberKey": "openai/gpt-5.6-sol",
+        "verdictStatus": "final",
+        "round": 1
+      }
+    ],
+    "specFindingCounts": [
+      {
+        "round": 1,
+        "counts": {
+          "substance_theater": 0,
+          "doneness": 1,
+          "coherence": 2
+        }
+      }
+    ],
+    "recordedChairRulings": 2,
+    "synthesis": {
+      "present": true,
+      "mechanical": false,
+      "sentinels": [
+        "coverage_gap"
+      ]
+    },
+    "notify": {
+      "status": "outcome_unknown"
+    },
+    "outputPath": "/tmp/ct_show/report.json"
+  }
+}

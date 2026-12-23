@@ -1,0 +1,17 @@
+{
+  "reply": {
+    "code": "hire_in_progress",
+    "message": "This Fonso's hire is still finishing. Try again once it has started."
+  },
+  "request": {
+    "method": "agent.set_persona",
+    "params": {
+      "agent_id": "agent_aaaaaaaa",
+      "persona": "swe-head"
+    }
+  },
+  "route": {
+    "harness": "alfonso-desktop",
+    "principal": "direct"
+  }
+}

@@ -1,0 +1,967 @@
+//! Storage for Auth-mode phone pushes: per-phone receipts with their retry
+//! schedule, the sender keys each phone acknowledged, and the per-record
+//! `eventAtMs` stamps that keep every push for one ask or elicitation strictly
+//! increasing.
+
+use super::*;
+
+/// The first retry of a phone waits this long after its failed receipt.
+pub const PUSH_RETRY_BASE_MS: i64 = 30_000;
+/// Each consecutive failure doubles the wait, up to this cap.
+pub const PUSH_RETRY_CAP_MS: i64 = 15 * 60_000;
+
+/// Lookup failures have a finite budget; other retry policies remain unchanged.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum PushRetryPolicy {
+    #[default]
+    Status,
+    LookupFailed,
+}
+
+/// A receipt the durable redispatch retries: the vault could not seal for the
+/// phone, or the hosted route said the submit may be retried. A phone that
+/// acknowledged no sender key, or only keys that are no longer served, must
+/// register again, not poll the retry queue.
+pub fn is_retryable_push_status(status: &str) -> bool {
+    !NEEDS_REGISTRATION.contains(&status)
+        && (status.starts_with("seal_unavailable") || status.starts_with("retryable:"))
+}
+
+/// Seal failures that only the phone registering again can end.
+const NEEDS_REGISTRATION: [&str; 2] = [
+    "seal_unavailable:sender_key_unacknowledged",
+    "seal_unavailable:no_acknowledged_sender_key",
+];
+
+/// The wait before retrying a phone after `attempts` consecutive retryable
+/// receipts for the same delivery: 30 s, doubling, capped at 15 minutes.
+pub fn push_retry_backoff_ms(attempts: i64) -> i64 {
+    let doublings = attempts.saturating_sub(1).clamp(0, 30) as u32;
+    PUSH_RETRY_BASE_MS
+        .saturating_mul(1_i64 << doublings)
+        .min(PUSH_RETRY_CAP_MS)
+}
+
+/// One phone whose newest receipt for a keyed delivery is retryable and whose
+/// backoff has elapsed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DuePushRedispatch {
+    /// The ask id, or the elicitation id for a tool-permission card.
+    pub record_id: String,
+    pub delivery_key: String,
+    /// The receipt key of the phone route (see `AskPushDelivery::device`).
+    pub device: String,
+    pub device_fingerprint: String,
+    pub lookup_retry: bool,
+}
+
+/// A pending ask within the recovery window whose current round still needs
+/// its first push attempt.
+pub struct MissingAskPush {
+    pub ask: AskRequest,
+    pub revision: i64,
+    pub round: i64,
+    pub event_at_ms: i64,
+}
+
+/// How far back first-send recovery looks, by the ask's first `asked_at`.
+/// Older asks predate phone pushes or a long-past outage; sending them now
+/// would surprise the user with stale questions.
+pub const MISSING_ASK_PUSH_WINDOW_MS: i64 = 24 * 60 * 60_000;
+
+/// Pending user asks with no push attempt in the current round. In the first
+/// round, any receipt counts, including legacy unkeyed receipts. For a follow-up,
+/// only delivery keys ending in the current round count; receipts from earlier
+/// rounds and unkeyed settlement pushes do not. In-place edits do not push, so
+/// a receipt from any revision in the current round counts, even `no_device`.
+///
+/// `?1` is the 60-second age cutoff and `?2` the 24-hour window start. The
+/// window is checked twice: on `asked_at`, which is the actual rule, and on
+/// the indexed `COALESCE(updated_at, asked_at)`, which lets the index seek
+/// skip older rows. An update is stamped after the first ask, so the indexed
+/// bound normally rejects nothing the `asked_at` bound admits; if a clock ran
+/// backwards it errs toward not re-sending.
+const MISSING_ASK_PUSH_SQL: &str = "SELECT a.*,
+    COALESCE(a.updated_at, a.asked_at) AS push_event_at
+    FROM ask_requests AS a INDEXED BY ask_requests_missing_push_due
+    WHERE a.recipient_kind='user' AND a.answered_at IS NULL
+      AND a.canceled_at IS NULL AND a.auto_proceeded_at IS NULL
+      AND COALESCE(a.updated_at, a.asked_at) < ?1
+      AND COALESCE(a.updated_at, a.asked_at) > ?2
+      AND COALESCE(a.escalated_at, a.asked_at) > ?2
+      AND NOT EXISTS (
+        SELECT 1 FROM ask_push_delivery AS p WHERE p.ask_id=a.request_id
+          AND (COALESCE(a.form_round, 1) = 1 OR
+            substr(p.delivery_key, length(a.request_id) + 1)
+                GLOB (':revision:*:round:' || a.form_round)))
+    ORDER BY COALESCE(a.updated_at, a.asked_at)";
+
+// Keep in step with `is_retryable_push_status`.
+const RETRYABLE_STATUS_SQL: &str =
+    "(apns_status NOT IN ('seal_unavailable:sender_key_unacknowledged',
+        'seal_unavailable:no_acknowledged_sender_key')
+    AND (apns_status LIKE 'seal_unavailable%' OR apns_status LIKE 'retryable:%'))";
+
+const DUE_PUSH_REDISPATCHES_SQL: &str =
+    "SELECT ask_id, delivery_key, device, device_fingerprint, retry_expires_at IS NOT NULL
+     FROM ask_push_delivery INDEXED BY ask_push_delivery_retry_due
+     WHERE retry_due_at IS NOT NULL AND retry_due_at <= ?1
+       AND (retry_expires_at IS NULL OR retry_expires_at > ?1)
+       AND delivery_key IS NOT NULL AND device_fingerprint IS NOT NULL
+     ORDER BY retry_due_at LIMIT ?2";
+
+/// Insert one receipt. For a phone's keyed delivery, a newer receipt replaces
+/// any earlier retry schedule for that phone and key. Status-based retries count
+/// retryable receipts; lookup retries count every attempt and expire 15 minutes
+/// after the first, with at most four attempts in total.
+pub(super) fn record_push_receipt_conn(
+    conn: &Connection,
+    row: &AskPushDelivery,
+    delivery_key: Option<&str>,
+    retry_policy: PushRetryPolicy,
+) -> rusqlite::Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    let mut retry_due_at = None;
+    let mut retry_expires_at = None;
+    // Alert banners are retried; retractions and settlement pushes are not.
+    if let (Some(_), Some(key), "delivery" | "notice" | "notice_summary") = (
+        row.device_fingerprint.as_deref(),
+        delivery_key,
+        row.kind.as_str(),
+    ) {
+        tx.execute(
+            "UPDATE ask_push_delivery SET retry_due_at=NULL
+             WHERE ask_id=?1 AND delivery_key=?2 AND device=?3 AND retry_due_at IS NOT NULL",
+            params![row.ask_id, key, row.device],
+        )?;
+        if retry_policy == PushRetryPolicy::LookupFailed {
+            let (earlier, first): (i64, Option<i64>) = tx.query_row(
+                "SELECT COUNT(*), MIN(sent_at) FROM ask_push_delivery
+                 WHERE ask_id=?1 AND delivery_key=?2 AND device=?3",
+                params![row.ask_id, key, row.device],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?;
+            let expires_at = first.unwrap_or(row.sent_at).saturating_add(15 * 60_000);
+            retry_expires_at = Some(expires_at);
+            let next = row
+                .sent_at
+                .saturating_add(push_retry_backoff_ms(earlier + 1));
+            if earlier + 1 < 4 && next < expires_at {
+                retry_due_at = Some(next);
+            }
+        } else if is_retryable_push_status(&row.apns_status) {
+            let earlier: i64 = tx.query_row(
+                &format!(
+                    "SELECT COUNT(*) FROM ask_push_delivery
+                     WHERE ask_id=?1 AND delivery_key=?2 AND device=?3 AND {RETRYABLE_STATUS_SQL}"
+                ),
+                params![row.ask_id, key, row.device],
+                |row| row.get(0),
+            )?;
+            let mut delay = push_retry_backoff_ms(earlier.saturating_add(1));
+            if matches!(row.kind.as_str(), "notice" | "notice_summary") {
+                if let Some(reply) = row.apns_status.strip_prefix("retryable:") {
+                    // The sender honors a hosted route's cooldown in memory.
+                    // Persist it too, so the receipt's due time is sendable both
+                    // before and after a restart (vault failures have no cooldown).
+                    let hosted_delay = serde_json::from_str::<serde_json::Value>(reply)
+                        .ok()
+                        .and_then(|v| v["retry_after_ms"].as_i64())
+                        .unwrap_or(60_000)
+                        .max(60_000);
+                    delay = delay.max(hosted_delay);
+                }
+            }
+            retry_due_at = Some(row.sent_at.saturating_add(delay));
+        }
+    }
+    tx.execute(
+        "INSERT INTO ask_push_delivery
+           (ask_id, device, sent_at, kind, apns_status, delivery_key,
+             device_fingerprint, device_name, retry_due_at, retry_expires_at)
+          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        params![
+            row.ask_id,
+            row.device,
+            row.sent_at,
+            row.kind,
+            row.apns_status,
+            delivery_key,
+            row.device_fingerprint,
+            row.device_name,
+            retry_due_at,
+            retry_expires_at
+        ],
+    )?;
+    tx.commit()
+}
+
+/// Delete the push bookkeeping of one record: every per-phone receipt, the
+/// event stamp, and the presence decision recorded under `presence_kind`.
+/// Asks are keyed by request id; a single notice push by `notice-{id}`.
+/// Retention calls this in the transaction that deletes the record itself:
+/// nothing reads these rows once their record is gone, and nothing else
+/// deletes them.
+pub(crate) fn delete_push_records_conn(
+    conn: &Connection,
+    record_id: &str,
+    presence_kind: &str,
+) -> rusqlite::Result<()> {
+    conn.prepare_cached("DELETE FROM ask_push_delivery WHERE ask_id=?1")?
+        .execute([record_id])?;
+    conn.prepare_cached("DELETE FROM push_event_stamp WHERE record_id=?1")?
+        .execute([record_id])?;
+    conn.prepare_cached("DELETE FROM push_presence_delivery WHERE kind=?1 AND item_id=?2")?
+        .execute(params![presence_kind, record_id])?;
+    Ok(())
+}
+
+impl AlfonsoCoreStore {
+    /// Refuse receipt inserts for the rest of a disposable test store's life.
+    #[cfg(feature = "fault-seams")]
+    pub fn fail_ask_push_receipt_writes_for_test(&self) -> Result<(), AskStoreError> {
+        self.with_conn(|conn| {
+            conn.execute_batch(
+                "CREATE TRIGGER fail_push_receipt BEFORE INSERT ON ask_push_delivery
+             BEGIN SELECT RAISE(ABORT, 'receipt write unavailable'); END",
+            )
+        })
+        .map_err(err)
+    }
+
+    /// Find asks whose current round has no push attempt: pending, last changed
+    /// more than 60 s before `now`, and first asked within the last 24 hours.
+    /// Alert eligibility belongs to the push planner, so low-urgency opt-outs
+    /// are filtered by the caller.
+    pub fn missing_ask_pushes(&self, now: i64) -> Result<Vec<MissingAskPush>, AskStoreError> {
+        self.with_read(|conn| {
+            let mut statement = conn.prepare(MISSING_ASK_PUSH_SQL)?;
+            let rows = statement
+                .query_map(
+                    [
+                        now.saturating_sub(60_000),
+                        now.saturating_sub(MISSING_ASK_PUSH_WINDOW_MS),
+                    ],
+                    |row| {
+                        Ok(MissingAskPush {
+                            ask: row_to_ask(row)?,
+                            revision: row.get("revision")?,
+                            round: row.get::<_, Option<i64>>("form_round")?.unwrap_or(1),
+                            event_at_ms: row.get("push_event_at")?,
+                        })
+                    },
+                )?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(rows)
+        })
+        .map_err(err)
+    }
+
+    /// Every push receipt recorded for one ask or elicitation, oldest first.
+    pub fn ask_push_receipts(
+        &self,
+        record_id: &str,
+    ) -> Result<Vec<AskPushDelivery>, AskStoreError> {
+        self.with_read(|conn| {
+            let mut statement = conn.prepare(
+                "SELECT ask_id, device, sent_at, kind, apns_status, device_fingerprint, device_name
+                 FROM ask_push_delivery WHERE ask_id=?1 ORDER BY sent_at, rowid",
+            )?;
+            let rows = statement
+                .query_map(params![record_id], |row| {
+                    Ok(AskPushDelivery {
+                        ask_id: row.get(0)?,
+                        device: row.get(1)?,
+                        sent_at: row.get(2)?,
+                        kind: row.get(3)?,
+                        apns_status: row.get(4)?,
+                        device_fingerprint: row.get(5)?,
+                        device_name: row.get(6)?,
+                    })
+                })?
+                .collect::<Result<_, _>>()?;
+            Ok(rows)
+        })
+        .map_err(err)
+    }
+
+    /// Phones due for a push retry at `now`, oldest first. With nothing due
+    /// this reads only the retry index and writes nothing.
+    pub fn due_push_redispatches(
+        &self,
+        now: i64,
+        limit: usize,
+    ) -> Result<Vec<DuePushRedispatch>, AskStoreError> {
+        self.with_read(|conn| {
+            let mut statement = conn.prepare(DUE_PUSH_REDISPATCHES_SQL)?;
+            let rows = statement
+                .query_map(params![now, limit as i64], |row| {
+                    Ok(DuePushRedispatch {
+                        record_id: row.get(0)?,
+                        delivery_key: row.get(1)?,
+                        device: row.get(2)?,
+                        device_fingerprint: row.get(3)?,
+                        lookup_retry: row.get(4)?,
+                    })
+                })?
+                .collect::<Result<_, _>>()?;
+            Ok(rows)
+        })
+        .map_err(err)
+    }
+
+    /// Postpone a due retry held by desktop presence without recording another
+    /// attempt. Move its expiry by the same amount so the next cadence tick
+    /// still has time to pick it up. Leave a schedule that a concurrent send
+    /// replaced alone.
+    pub fn defer_push_redispatch(
+        &self,
+        record_id: &str,
+        delivery_key: &str,
+        device: &str,
+        now: i64,
+        next_due_at: i64,
+    ) -> Result<(), AskStoreError> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "UPDATE ask_push_delivery
+                 SET retry_due_at=?5,
+                     retry_expires_at=CAST(retry_expires_at + (?5 - retry_due_at) AS INTEGER)
+                 WHERE ask_id=?1 AND delivery_key=?2 AND device=?3 AND retry_due_at <= ?4
+                   AND (retry_expires_at IS NULL OR retry_expires_at > ?4)",
+                params![record_id, delivery_key, device, now, next_due_at],
+            )?;
+            Ok(())
+        })
+        .map_err(err)
+    }
+
+    /// Stop retrying a delivery: for one phone route when `device` is given
+    /// (the phone left the roster), or for every phone once the record settled.
+    pub fn clear_push_redispatch(
+        &self,
+        record_id: &str,
+        delivery_key: &str,
+        device: Option<&str>,
+    ) -> Result<(), AskStoreError> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "UPDATE ask_push_delivery SET retry_due_at=NULL
+                 WHERE ask_id=?1 AND delivery_key=?2 AND (?3 IS NULL OR device=?3)
+                   AND retry_due_at IS NOT NULL",
+                params![record_id, delivery_key, device],
+            )?;
+            Ok(())
+        })
+        .map_err(err)
+    }
+
+    /// Replace the set of sender key ids one phone acknowledged. The write is
+    /// committed before this returns. An app repeats its acknowledgement each time it
+    /// comes to the front, so an unchanged set doesn't take the writer.
+    pub fn replace_push_sender_key_acks(
+        &self,
+        phone_fingerprint: &str,
+        key_ids: &[String],
+        now: i64,
+    ) -> Result<(), AskStoreError> {
+        let wanted: std::collections::BTreeSet<_> = key_ids.iter().collect();
+        if self
+            .push_sender_key_acks(phone_fingerprint)?
+            .iter()
+            .eq(wanted)
+        {
+            return Ok(());
+        }
+        self.with_conn(|conn| {
+            let tx = conn.unchecked_transaction()?;
+            tx.execute(
+                "DELETE FROM push_sender_key_ack WHERE phone_fingerprint=?1",
+                params![phone_fingerprint],
+            )?;
+            for key_id in key_ids {
+                tx.execute(
+                    "INSERT OR IGNORE INTO push_sender_key_ack (phone_fingerprint, key_id, acknowledged_at)
+                     VALUES (?1, ?2, ?3)",
+                    params![phone_fingerprint, key_id, now],
+                )?;
+            }
+            tx.commit()
+        })
+        .map_err(err)
+    }
+
+    /// The sender key ids one phone acknowledged, sorted. Empty means the phone
+    /// never acknowledged a key.
+    pub fn push_sender_key_acks(
+        &self,
+        phone_fingerprint: &str,
+    ) -> Result<Vec<String>, AskStoreError> {
+        self.with_read(|conn| {
+            let mut statement = conn.prepare(
+                "SELECT key_id FROM push_sender_key_ack WHERE phone_fingerprint=?1 ORDER BY key_id",
+            )?;
+            let keys = statement
+                .query_map(params![phone_fingerprint], |row| row.get::<_, String>(0))?
+                .collect::<Result<_, _>>()?;
+            Ok(keys)
+        })
+        .map_err(err)
+    }
+
+    /// The `eventAtMs` to seal for the next push of one record: `proposed`, or
+    /// one millisecond past the last stamp when `proposed` is not larger. The
+    /// phone drops a push whose stamp does not exceed the last one it saw.
+    pub fn next_push_event_stamp(
+        &self,
+        record_id: &str,
+        proposed: i64,
+    ) -> Result<i64, AskStoreError> {
+        self.with_conn(|conn| {
+            conn.query_row(
+                "INSERT INTO push_event_stamp (record_id, last_event_at_ms) VALUES (?1, ?2)
+                 ON CONFLICT(record_id) DO UPDATE SET last_event_at_ms =
+                   MAX(excluded.last_event_at_ms, push_event_stamp.last_event_at_ms + 1)
+                 RETURNING last_event_at_ms",
+                params![record_id, proposed],
+                |row| row.get(0),
+            )
+        })
+        .map_err(err)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn store() -> AlfonsoCoreStore {
+        super::super::tests::fresh_store("push-auth")
+    }
+
+    #[test]
+    fn lookup_retry_due_query_seeks_existing_retry_index() {
+        let store = store();
+        store
+            .with_read(|conn| {
+                let mut stmt =
+                    conn.prepare(&format!("EXPLAIN QUERY PLAN {DUE_PUSH_REDISPATCHES_SQL}"))?;
+                let plan = stmt
+                    .query_map([31_000, 100], |row| row.get::<_, String>(3))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                assert!(
+                    plan.iter().any(|line| line.contains(
+                        "SEARCH ask_push_delivery USING INDEX ask_push_delivery_retry_due"
+                    )),
+                    "{plan:?}"
+                );
+                assert!(
+                    !plan
+                        .iter()
+                        .any(|line| line.contains("SCAN ") || line.contains("TEMP B-TREE")),
+                    "{plan:?}"
+                );
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn lookup_retry_budget_survives_reopen_and_expires() {
+        let dir = crate::ScratchDir::new("push-lookup-retry");
+        let descriptor = crate::dev_descriptor(
+            "push-lookup-retry",
+            dir.join("store.sqlite").to_string_lossy(),
+        );
+        let status = "fed_target_unavailable: could not read push device state";
+        let store = crate::open_migrated_for_tests(&descriptor).unwrap();
+        store
+            .record_ask_push_delivery_with_retry_policy(
+                &receipt("fp-a", Some("fp-a"), 1_000, status),
+                Some("k"),
+                PushRetryPolicy::LookupFailed,
+            )
+            .unwrap();
+        drop(store);
+        let store = crate::open_migrated_for_tests(&descriptor).unwrap();
+        assert!(store.due_push_redispatches(30_999, 10).unwrap().is_empty());
+        assert!(store.due_push_redispatches(31_000, 10).unwrap()[0].lookup_retry);
+        assert_eq!(store.due_push_redispatches(900_999, 10).unwrap().len(), 1);
+        assert!(store.due_push_redispatches(901_000, 10).unwrap().is_empty());
+        for (at, next) in [(31_000, 91_000), (91_000, 211_000)] {
+            store
+                .record_ask_push_delivery_with_retry_policy(
+                    &receipt("fp-a", Some("fp-a"), at, status),
+                    Some("k"),
+                    PushRetryPolicy::LookupFailed,
+                )
+                .unwrap();
+            assert!(store
+                .due_push_redispatches(next - 1, 10)
+                .unwrap()
+                .is_empty());
+            assert_eq!(store.due_push_redispatches(next, 10).unwrap().len(), 1);
+        }
+        store
+            .record_ask_push_delivery_with_retry_policy(
+                &receipt("fp-a", Some("fp-a"), 211_000, status),
+                Some("k"),
+                PushRetryPolicy::LookupFailed,
+            )
+            .unwrap();
+        assert!(store.due_push_redispatches(211_000, 10).unwrap().is_empty());
+        let rows = store.ask_push_receipts("ask_one").unwrap();
+        assert_eq!(rows.len(), 4);
+        assert!(rows.iter().all(|row| row.apns_status == status));
+        let deadlines = store
+            .with_read(|conn| {
+                let mut stmt = conn
+                    .prepare("SELECT retry_expires_at FROM ask_push_delivery ORDER BY sent_at")?;
+                let rows = stmt
+                    .query_map([], |row| row.get::<_, i64>(0))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                Ok(rows)
+            })
+            .unwrap();
+        assert_eq!(deadlines, vec![901_000; 4]);
+    }
+
+    #[test]
+    fn deferring_lookup_retry_preserves_its_due_to_expiry_window() {
+        let store = store();
+        store
+            .record_ask_push_delivery_with_retry_policy(
+                &receipt("fp-a", Some("fp-a"), 1_000, "fed_target_unavailable"),
+                Some("k"),
+                PushRetryPolicy::LookupFailed,
+            )
+            .unwrap();
+        for (now, next_due) in [(31_000, 331_000), (331_000, 631_000), (631_000, 931_000)] {
+            store
+                .defer_push_redispatch("ask_one", "k", "fp-a", now, next_due)
+                .unwrap();
+            assert!(store
+                .due_push_redispatches(next_due - 1, 10)
+                .unwrap()
+                .is_empty());
+        }
+        assert!(store.due_push_redispatches(931_000, 10).unwrap()[0].lookup_retry);
+        assert_eq!(store.due_push_redispatches(1_800_999, 10).unwrap().len(), 1);
+        assert!(store
+            .due_push_redispatches(1_801_000, 10)
+            .unwrap()
+            .is_empty());
+        assert_eq!(store.ask_push_receipts("ask_one").unwrap().len(), 1);
+    }
+
+    #[test]
+    fn missing_first_push_query_seeks_age_and_receipt_indexes() {
+        let store = store();
+        store
+            .with_read(|conn| {
+                let mut stmt =
+                    conn.prepare(&format!("EXPLAIN QUERY PLAN {MISSING_ASK_PUSH_SQL}"))?;
+                let plan = stmt
+                    .query_map([NOW - 60_000, NOW - MISSING_ASK_PUSH_WINDOW_MS], |row| {
+                        row.get::<_, String>(3)
+                    })?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                println!(
+                    "missing first push EXPLAIN QUERY PLAN:\n{}",
+                    plan.join("\n")
+                );
+                assert!(
+                    plan.iter().any(|line| {
+                        line.contains(
+                        "SEARCH a USING INDEX ask_requests_missing_push_due (<expr>>? AND <expr><?)"
+                    )
+                    }),
+                    "the 24-hour window must bound the index seek: {plan:?}"
+                );
+                assert!(
+                    plan.iter().any(|line| line.contains(
+                        "SEARCH p USING COVERING INDEX ask_push_delivery_by_key (ask_id=?)"
+                    )),
+                    "{plan:?}"
+                );
+                assert!(
+                    !plan
+                        .iter()
+                        .any(|line| line.contains("SCAN a") || line.contains("SCAN ask_requests")),
+                    "{plan:?}"
+                );
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    /// A sweep time past the 24-hour window, so asks can sit on either side.
+    const NOW: i64 = 100_000_000;
+
+    fn insert_ask(store: &AlfonsoCoreStore, asked_at: i64, revision: i64, updated_at: Option<i64>) {
+        store
+            .with_conn(|conn| {
+                conn.execute(
+                    "INSERT INTO ask_requests
+                     (request_id, recipient_kind, asker_session_id, question, asked_at,
+                      revision, updated_at)
+                     VALUES ('ask_one', 'user', 'ses_head', 'ship?', ?1, ?2, ?3)",
+                    params![asked_at, revision, updated_at],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    #[test]
+    fn push_settlement_attestation_and_flow_recovery_reads_skip_the_writer() {
+        let store = store();
+        insert_ask(&store, NOW - 120_000, 1, None);
+        let writers = store.writer_access_call_count();
+        store.ask_has_accepted_push("ask_one", "delivery").unwrap();
+        store
+            .resolve_ask_attestation("ask_one", &[], "ses_head", None)
+            .unwrap()
+            .unwrap_err();
+        store.flow_recovery_unconverged_count().unwrap();
+        store.flow_recovery_high_water_mark().unwrap();
+        assert_eq!(store.writer_access_call_count(), writers);
+    }
+
+    #[test]
+    fn ask_with_only_a_legacy_unkeyed_receipt_is_not_swept() {
+        let store = store();
+        insert_ask(&store, NOW - 120_000, 1, None);
+        store
+            .record_ask_push_delivery_with_key(&receipt("iPhone", None, NOW - 119_000, "200"), None)
+            .unwrap();
+        assert!(store.missing_ask_pushes(NOW).unwrap().is_empty());
+    }
+
+    #[test]
+    fn revised_ask_first_pushed_under_an_earlier_revision_is_not_swept() {
+        let store = store();
+        // Revising an ask in place does not push, so revision 2 has no receipt
+        // of its own; the revision-1 push is the ask's first push.
+        insert_ask(&store, NOW - 600_000, 2, Some(NOW - 120_000));
+        store
+            .record_ask_push_delivery_with_key(
+                &receipt("fp-a", Some("fp-a"), NOW - 599_000, "200"),
+                Some("ask_one:revision:1:round:1"),
+            )
+            .unwrap();
+        assert!(store.missing_ask_pushes(NOW).unwrap().is_empty());
+    }
+
+    #[test]
+    fn follow_up_is_swept_until_a_receipt_exists_for_its_round() {
+        let store = store();
+        insert_ask(&store, NOW - 600_000, 4, Some(NOW - 120_000));
+        store
+            .with_conn(|conn| {
+                conn.execute(
+                    "UPDATE ask_requests SET form_round=2 WHERE request_id='ask_one'",
+                    [],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        store
+            .record_ask_push_delivery_with_key(
+                &receipt("fp-a", Some("fp-a"), NOW - 599_000, "200"),
+                Some("ask_one:revision:2:round:1"),
+            )
+            .unwrap();
+        let due = store.missing_ask_pushes(NOW).unwrap();
+        assert_eq!(due.len(), 1);
+        assert_eq!((due[0].revision, due[0].round), (4, 2));
+
+        // A terminal attempt from before an in-place edit still covers the round.
+        store
+            .record_ask_push_delivery_with_key(
+                &receipt("fp-a", Some("fp-a"), NOW - 121_000, "no_device"),
+                Some("ask_one:revision:3:round:2"),
+            )
+            .unwrap();
+        assert!(store.missing_ask_pushes(NOW).unwrap().is_empty());
+    }
+
+    #[test]
+    fn ask_with_a_no_device_receipt_is_not_swept() {
+        let store = store();
+        insert_ask(&store, NOW - 120_000, 1, None);
+        store
+            .record_ask_push_delivery_with_key(
+                &receipt("fp-a", Some("fp-a"), NOW - 119_000, "no_device"),
+                Some("ask_one:revision:1:round:1"),
+            )
+            .unwrap();
+        assert!(store.missing_ask_pushes(NOW).unwrap().is_empty());
+    }
+
+    #[test]
+    fn recent_ask_without_any_receipt_is_swept_once_after_sixty_seconds() {
+        let store = store();
+        let asked_at = NOW - 3_600_000;
+        insert_ask(&store, asked_at, 1, None);
+        assert!(store
+            .missing_ask_pushes(asked_at + 60_000)
+            .unwrap()
+            .is_empty());
+        let due = store.missing_ask_pushes(asked_at + 60_001).unwrap();
+        assert_eq!(due.len(), 1);
+        assert_eq!(
+            (due[0].revision, due[0].round, due[0].event_at_ms),
+            (1, 1, asked_at)
+        );
+        assert_eq!(store.missing_ask_pushes(NOW).unwrap().len(), 1);
+        // Once the sweep's push leaves any receipt, the ask is never swept again.
+        store
+            .record_ask_push_delivery_with_key(
+                &receipt(
+                    "fp-a",
+                    Some("fp-a"),
+                    NOW,
+                    "seal_unavailable:vault_unavailable",
+                ),
+                Some("ask_one:revision:1:round:1"),
+            )
+            .unwrap();
+        assert!(store.missing_ask_pushes(NOW).unwrap().is_empty());
+    }
+
+    #[test]
+    fn ask_without_any_receipt_first_asked_over_a_day_ago_is_not_swept() {
+        for updated_at in [None, Some(NOW - 120_000)] {
+            let store = store();
+            // A recent revision does not make an old ask recent.
+            insert_ask(
+                &store,
+                NOW - MISSING_ASK_PUSH_WINDOW_MS - 1_000,
+                2,
+                updated_at,
+            );
+            assert!(
+                store.missing_ask_pushes(NOW).unwrap().is_empty(),
+                "updated_at {updated_at:?}"
+            );
+        }
+        // The same never-pushed ask was due while it was inside the window.
+        let store = store();
+        insert_ask(&store, NOW - MISSING_ASK_PUSH_WINDOW_MS + 1_000, 1, None);
+        assert_eq!(store.missing_ask_pushes(NOW).unwrap().len(), 1);
+    }
+
+    fn receipt(device: &str, fingerprint: Option<&str>, at: i64, status: &str) -> AskPushDelivery {
+        AskPushDelivery {
+            ask_id: "ask_one".into(),
+            device: device.into(),
+            sent_at: at,
+            kind: "delivery".into(),
+            apns_status: status.into(),
+            device_fingerprint: fingerprint.map(str::to_owned),
+            device_name: Some("iPhone".into()),
+        }
+    }
+
+    #[test]
+    fn same_named_phones_keep_separate_receipts() {
+        let store = store();
+        // Two phones Callosum names alike, accepted and failed at one instant.
+        store
+            .record_ask_push_delivery_with_key(&receipt("fp-a", Some("fp-a"), 10, "200"), Some("k"))
+            .unwrap();
+        store
+            .record_ask_push_delivery_with_key(
+                &receipt("fp-b", Some("fp-b"), 10, "retryable:rate_limited"),
+                Some("k"),
+            )
+            .unwrap();
+        let accepted = store
+            .ask_accepted_push_devices_for_key("ask_one", "k")
+            .unwrap();
+        assert_eq!(
+            accepted,
+            std::collections::HashSet::from(["fp-a".to_string()])
+        );
+    }
+
+    #[test]
+    fn legacy_name_receipts_never_skip_a_phone() {
+        let store = store();
+        store
+            .record_ask_push_delivery_with_key(&receipt("iPhone", None, 10, "200"), Some("k"))
+            .unwrap();
+        assert!(store
+            .ask_accepted_push_devices_for_key("ask_one", "k")
+            .unwrap()
+            .is_empty());
+    }
+
+    #[test]
+    fn retry_schedule_doubles_to_the_cap_and_clears_on_acceptance() {
+        let store = store();
+        let mut at = 1_000;
+        let mut waits = Vec::new();
+        for _ in 0..7 {
+            store
+                .record_ask_push_delivery_with_key(
+                    &receipt("fp-a", Some("fp-a"), at, "seal_unavailable:vault"),
+                    Some("k"),
+                )
+                .unwrap();
+            let due = store.due_push_redispatches(i64::MAX, 10).unwrap();
+            assert_eq!(due.len(), 1, "one schedule per phone and key");
+            let next = store
+                .with_read(|conn| {
+                    conn.query_row(
+                        "SELECT retry_due_at FROM ask_push_delivery WHERE retry_due_at IS NOT NULL",
+                        [],
+                        |row| row.get::<_, i64>(0),
+                    )
+                })
+                .unwrap();
+            waits.push(next - at);
+            at = next;
+        }
+        assert_eq!(
+            waits,
+            [30_000, 60_000, 120_000, 240_000, 480_000, 900_000, 900_000]
+        );
+        assert!(store.due_push_redispatches(at - 1, 10).unwrap().is_empty());
+        store
+            .record_ask_push_delivery_with_key(&receipt("fp-a", Some("fp-a"), at, "200"), Some("k"))
+            .unwrap();
+        assert!(store
+            .due_push_redispatches(i64::MAX, 10)
+            .unwrap()
+            .is_empty());
+    }
+
+    /// Both registration failures: the phone acknowledged no sender key, or
+    /// only keys that are no longer served. Neither polls the retry queue, and
+    /// neither counts toward a later retryable receipt's backoff.
+    #[test]
+    fn unacknowledged_sender_key_never_schedules_or_increases_retry_backoff() {
+        for status in [
+            "seal_unavailable:sender_key_unacknowledged",
+            "seal_unavailable:no_acknowledged_sender_key",
+        ] {
+            unacknowledged_status_never_schedules(status);
+        }
+    }
+
+    fn unacknowledged_status_never_schedules(status: &str) {
+        let store = store();
+        assert!(!is_retryable_push_status(status), "{status}");
+        store
+            .record_ask_push_delivery_with_key(
+                &receipt("fp-a", Some("fp-a"), 1_000, status),
+                Some("k"),
+            )
+            .unwrap();
+        assert!(store
+            .due_push_redispatches(i64::MAX, 10)
+            .unwrap()
+            .is_empty());
+
+        store
+            .record_ask_push_delivery_with_key(
+                &receipt("fp-a", Some("fp-a"), 2_000, "seal_unavailable:vault"),
+                Some("k"),
+            )
+            .unwrap();
+        assert!(store.due_push_redispatches(31_999, 10).unwrap().is_empty());
+        assert_eq!(store.due_push_redispatches(32_000, 10).unwrap().len(), 1);
+
+        store
+            .record_ask_push_delivery_with_key(
+                &receipt("fp-a", Some("fp-a"), 3_000, status),
+                Some("k"),
+            )
+            .unwrap();
+        assert!(store
+            .due_push_redispatches(i64::MAX, 10)
+            .unwrap()
+            .is_empty());
+    }
+
+    #[test]
+    fn acknowledgements_replace_per_phone() {
+        let store = store();
+        let ids = |list: &[&str]| list.iter().map(|id| id.to_string()).collect::<Vec<_>>();
+        store
+            .replace_push_sender_key_acks(
+                "fp-a",
+                &ids(&["aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb"]),
+                1,
+            )
+            .unwrap();
+        store
+            .replace_push_sender_key_acks("fp-b", &ids(&["aaaaaaaaaaaaaaaa"]), 1)
+            .unwrap();
+        store
+            .replace_push_sender_key_acks("fp-a", &ids(&["bbbbbbbbbbbbbbbb"]), 2)
+            .unwrap();
+        assert_eq!(
+            store.push_sender_key_acks("fp-a").unwrap(),
+            ids(&["bbbbbbbbbbbbbbbb"])
+        );
+        assert_eq!(
+            store.push_sender_key_acks("fp-b").unwrap(),
+            ids(&["aaaaaaaaaaaaaaaa"])
+        );
+        assert!(store.push_sender_key_acks("fp-c").unwrap().is_empty());
+    }
+
+    #[test]
+    fn acknowledging_the_same_sender_keys_again_writes_nothing() {
+        let store = store();
+        let ids = |list: &[&str]| list.iter().map(|id| id.to_string()).collect::<Vec<_>>();
+        let acknowledged_at = || {
+            store
+                .with_read(|conn| {
+                    conn.query_row(
+                        "SELECT MAX(acknowledged_at) FROM push_sender_key_ack",
+                        [],
+                        |row| row.get::<_, i64>(0),
+                    )
+                })
+                .unwrap()
+        };
+        let (one, two) = ("aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb");
+        for (keys, now, written) in [
+            (vec![two, one], 1, 1),
+            (vec![one, two], 2, 1),
+            (vec![one], 3, 3),
+            (vec![one], 4, 3),
+        ] {
+            store
+                .replace_push_sender_key_acks("fp", &ids(&keys), now)
+                .unwrap();
+            assert_eq!(acknowledged_at(), written, "{keys:?}");
+        }
+    }
+
+    #[test]
+    fn event_stamps_strictly_increase_per_record() {
+        let store = store();
+        assert_eq!(
+            store.next_push_event_stamp("ask_one", 5_000).unwrap(),
+            5_000
+        );
+        assert_eq!(
+            store.next_push_event_stamp("ask_one", 5_000).unwrap(),
+            5_001
+        );
+        assert_eq!(
+            store.next_push_event_stamp("ask_one", 4_000).unwrap(),
+            5_002
+        );
+        assert_eq!(
+            store.next_push_event_stamp("ask_one", 9_000).unwrap(),
+            9_000
+        );
+        assert_eq!(store.next_push_event_stamp("el_two", 5_000).unwrap(), 5_000);
+    }
+}

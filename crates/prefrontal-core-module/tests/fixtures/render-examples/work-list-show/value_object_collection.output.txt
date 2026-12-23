@@ -1,0 +1,3 @@
+cursor: next
+id	ready	title
+wi_1	true	First

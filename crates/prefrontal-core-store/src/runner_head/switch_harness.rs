@@ -1,0 +1,744 @@
+use super::*;
+use crate::agent_move::json_error;
+use crate::agent_registry::ResidenceHarness;
+use crate::inbox::{DndLayerKey, MoveHoldOwner};
+use crate::runner_head_typed::{discard_candidates_conn, initialize_admission_conn, PreparedPlan};
+use rusqlite::{Connection, Row, Transaction, TransactionBehavior};
+
+pub mod app;
+mod operator;
+pub use app::{SwitchHistory, SwitchOrigin, SwitchState};
+pub use operator::OperatorHarnessSwitchStall;
+
+#[cfg(test)]
+mod tests;
+
+#[derive(Debug)]
+pub struct HarnessSwitch {
+    pub id: String,
+    pub source: RunnerHeadBinding,
+    pub source_epoch: i64,
+    pub target_harness: String,
+    pub target_model: Value,
+    pub held_at_ms: Option<i64>,
+    pub source_received: bool,
+    pub destination: Option<RunnerHeadBinding>,
+    pub host_start_requested: bool,
+    pub host_start_reply: Option<Value>,
+    pub phase: SwitchPhase,
+    pub origin: SwitchOrigin,
+    pub history: SwitchHistory,
+    /// What the source answered when it froze the chat for a sealed switch.
+    pub sealed: Option<app::SealedHistory>,
+    pub state: SwitchState,
+    pub scope_staged: bool,
+    pub app: Option<app::AppSwitchProgress>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SwitchPhase {
+    Open,
+    Committed,
+    Aborted,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum StartSwitch {
+    Held,
+    /// Started, but the source still prepares the chat's history, so its inbox
+    /// isn't held yet.
+    Sealing,
+    /// Refused: the chat's older messages stay in sealed parts, and a switch
+    /// that copies the chat would leave them behind.
+    DependsOnParts,
+    AlreadyHeld(String),
+    Busy(Option<String>),
+    NoSource,
+}
+
+fn load(c: &Connection, id: &str) -> rusqlite::Result<Option<HarnessSwitch>> {
+    c.query_row(
+        "SELECT * FROM runner_head_harness_switch WHERE switch_id=?1",
+        [id],
+        read_switch,
+    )
+    .optional()
+}
+
+fn read_switch(r: &Row<'_>) -> rusqlite::Result<HarnessSwitch> {
+    let phase = match r.get::<_, String>("phase")?.as_str() {
+        "open" => SwitchPhase::Open,
+        "committed" => SwitchPhase::Committed,
+        "aborted" => SwitchPhase::Aborted,
+        _ => return Err(rusqlite::Error::InvalidQuery),
+    };
+    let origin = app::column_enum(r, "origin")?;
+    Ok(HarnessSwitch {
+        id: r.get("switch_id")?,
+        source: serde_json::from_str(&r.get::<_, String>("source_binding_json")?)
+            .map_err(json_error)?,
+        source_epoch: r.get("source_epoch")?,
+        target_harness: r.get("target_harness")?,
+        target_model: serde_json::from_str(&r.get::<_, String>("target_model_json")?)
+            .map_err(json_error)?,
+        held_at_ms: r.get("held_at_ms")?,
+        source_received: r.get("source_received")?,
+        destination: r
+            .get::<_, Option<String>>("destination_binding_json")?
+            .map(|s| serde_json::from_str(&s))
+            .transpose()
+            .map_err(json_error)?,
+        phase,
+        host_start_requested: r.get("host_start_requested")?,
+        host_start_reply: r
+            .get::<_, Option<String>>("host_start_reply_json")?
+            .map(|s| serde_json::from_str(&s))
+            .transpose()
+            .map_err(json_error)?,
+        origin,
+        history: app::column_enum(r, "history")?,
+        sealed: r
+            .get::<_, Option<String>>("sealed_json")?
+            .map(|s| serde_json::from_str(&s))
+            .transpose()
+            .map_err(json_error)?,
+        state: app::column_enum(r, "state")?,
+        scope_staged: r.get("scope_staged")?,
+        app: (origin == SwitchOrigin::App)
+            .then(|| app::load_progress(r))
+            .transpose()?,
+    })
+}
+
+/// Whether the agent has a switch that hasn't ended, whatever it is doing.
+/// Whoever needs the agent's residence for itself asks this: another switch, a
+/// move to another computer, an import, a plan refresh.
+pub(crate) fn switch_is_open(c: &Connection, agent: &str) -> rusqlite::Result<bool> {
+    c.query_row("SELECT EXISTS(SELECT 1 FROM runner_head_harness_switch WHERE agent_id=?1 AND phase='open')", [agent], |r| r.get(0))
+}
+
+/// Whether an open switch keeps the agent's inbox from sending. While the source
+/// still seals older messages the chat isn't frozen, so messages keep flowing;
+/// every later step, and every switch without steps, holds them.
+pub(crate) fn switch_holds_inbox(c: &Connection, agent: &str) -> rusqlite::Result<bool> {
+    c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM runner_head_harness_switch
+          WHERE agent_id=?1 AND phase='open' AND step IS NOT 'seal')",
+        [agent],
+        |r| r.get(0),
+    )
+}
+
+pub(crate) fn staged_scope(
+    c: &Connection,
+    agent: &str,
+) -> rusqlite::Result<Option<(String, String)>> {
+    c.query_row(
+        "SELECT target_harness,json_extract(destination_binding_json,'$.native_session')
+        FROM runner_head_harness_switch WHERE agent_id=?1 AND phase='open' AND scope_staged=1",
+        [agent],
+        |r| {
+            let harness: String = r.get(0)?;
+            let session: String = r.get(1)?;
+            Ok((harness.clone(), format!("{harness}:{session}")))
+        },
+    )
+    .optional()
+}
+
+/// Keep the evidence on the switch even after the inbox compacts old receipts.
+pub(crate) fn record_landing(
+    tx: &Transaction<'_>,
+    agent: &str,
+    epoch: i64,
+) -> rusqlite::Result<()> {
+    tx.execute("UPDATE runner_head_harness_switch SET source_received=1
+        WHERE agent_id=?1 AND source_epoch=?2 AND phase='open' AND held_at_ms IS NOT NULL AND source_received=0",
+        params![agent, epoch])?;
+    Ok(())
+}
+
+fn source_epoch(c: &Connection, source: &RunnerHeadBinding) -> rusqlite::Result<Option<i64>> {
+    // A switch moves the head to a new session while its inbox is held for the move, and
+    // only a project head may change residence that way (agent_registry/runner_head_residence.rs).
+    // Hired heads have no move authority, so they are left out here.
+    c.query_row("SELECT a.residence_epoch FROM agent a JOIN runner_head_binding b USING(agent_id)
+        JOIN machine_binding m ON m.machine_id=a.residence_machine_id AND m.binding_kind='local'
+        WHERE a.agent_id=?1 AND a.terminal_reason IS NULL AND a.role IN ('assistant','workspace_head','head')
+          AND a.residence_state='live' AND a.residence_harness=b.harness
+          AND json_extract(a.residence_address_json,'$.session')=b.native_session
+          AND b.harness=?2 AND b.native_session=?3 AND b.runner_module=?4 AND b.adopted_at_ms IS NOT NULL
+          AND b.probe=0", params![source.agent_id,source.harness,source.native_session,source.runner_module], |r| r.get(0)).optional()
+}
+
+impl AlfonsoCoreStore {
+    pub fn runner_head_switch(&self, id: &str) -> Result<Option<HarnessSwitch>, CoreStoreError> {
+        self.with_read(|c| load(c, id))
+    }
+
+    pub fn runner_head_switch_open(&self, agent: &str) -> Result<bool, CoreStoreError> {
+        self.with_read(|c| switch_is_open(c, agent))
+    }
+
+    /// Fetch only the staged destination of an open app switch, not its journal.
+    pub fn staged_app_runner_head_binding(
+        &self,
+        agent: &str,
+        runner_module: &str,
+    ) -> Result<Option<RunnerHeadBinding>, CoreStoreError> {
+        self.with_read(|c| {
+            c.prepare_cached(
+                "SELECT destination_binding_json FROM runner_head_harness_switch
+                 WHERE agent_id=?1 AND phase='open' AND origin='app' AND scope_staged=1
+                   AND json_extract(destination_binding_json,'$.runner_module')=?2
+                   AND NOT EXISTS(SELECT 1 FROM agent WHERE agent_id=?1 AND terminal_reason IS NOT NULL)",
+            )?
+            .query_row(params![agent, runner_module], |row| {
+                serde_json::from_str(&row.get::<_, String>(0)?).map_err(json_error)
+            })
+            .optional()
+        })
+    }
+
+    pub fn start_runner_head_switch(
+        &self,
+        id: &str,
+        agent: &str,
+        source: Option<&RunnerHeadBinding>,
+        harness: &str,
+        model: &Value,
+        now: i64,
+    ) -> Result<StartSwitch, CoreStoreError> {
+        self.start_runner_head_switch_with_origin(
+            id,
+            agent,
+            source,
+            harness,
+            model,
+            (now, SwitchOrigin::Operator, SwitchHistory::Copy),
+        )
+    }
+
+    pub fn start_app_runner_head_switch(
+        &self,
+        id: &str,
+        agent: &str,
+        source: Option<&RunnerHeadBinding>,
+        harness: &str,
+        model: &Value,
+        now: i64,
+    ) -> Result<StartSwitch, CoreStoreError> {
+        self.start_runner_head_switch_with_origin(
+            id,
+            agent,
+            source,
+            harness,
+            model,
+            (now, SwitchOrigin::App, SwitchHistory::Copy),
+        )
+    }
+
+    /// Start a switch that leaves the chat's closed messages in sealed parts. The
+    /// inbox stays open until the source freezes the chat.
+    pub fn start_sealed_runner_head_switch(
+        &self,
+        id: &str,
+        agent: &str,
+        source: Option<&RunnerHeadBinding>,
+        harness: &str,
+        model: &Value,
+        now: i64,
+    ) -> Result<StartSwitch, CoreStoreError> {
+        self.start_runner_head_switch_with_origin(
+            id,
+            agent,
+            source,
+            harness,
+            model,
+            (now, SwitchOrigin::App, SwitchHistory::Sealed),
+        )
+    }
+
+    fn start_runner_head_switch_with_origin(
+        &self,
+        id: &str,
+        agent: &str,
+        source: Option<&RunnerHeadBinding>,
+        harness: &str,
+        model: &Value,
+        (now, origin, history): (i64, SwitchOrigin, SwitchHistory),
+    ) -> Result<StartSwitch, CoreStoreError> {
+        self.with_conn(|c| {
+            let tx = crate::board_generations::transaction_with_behavior(c, TransactionBehavior::Immediate)?;
+            let existing = tx.query_row(
+                "SELECT * FROM runner_head_harness_switch
+                 WHERE agent_id=?1 AND phase='open'",
+                [agent],
+                read_switch,
+            ).optional()?;
+            if let Some(switch) = existing {
+                return if switch.origin == origin && switch.target_harness == harness && switch.target_model == *model {
+                    if app::resume_stuck(&tx, &switch, now, self.is_agent_identity_cut())? {
+                        tx.commit_at(now)?;
+                    }
+                    Ok(StartSwitch::AlreadyHeld(switch.id))
+                } else {
+                    Ok(StartSwitch::Busy(Some(switch.id)))
+                };
+            }
+            if crate::agent_move::reserved(&tx, agent)? || tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM agent_move_freeze WHERE agent_id=?1
+                    UNION ALL SELECT 1 FROM residence_flip WHERE agent_id=?1 AND phase NOT IN ('completed','quarantined','failed'))",
+                [agent], |r| r.get::<_, bool>(0),
+            )? {
+                return Ok(StartSwitch::Busy(None));
+            }
+            let Some(source) = source.filter(|source| source.agent_id == agent) else {
+                return Ok(StartSwitch::NoSource);
+            };
+            let can_move = match (origin, history) {
+                (SwitchOrigin::Operator, _) => true,
+                (SwitchOrigin::App, SwitchHistory::Copy) => app::copy_can_move(source, harness),
+                (SwitchOrigin::App, SwitchHistory::Sealed) => source.harness != harness,
+            };
+            if !can_move {
+                return Ok(StartSwitch::NoSource);
+            }
+            let Some(epoch) = source_epoch(&tx, source)? else {return Ok(StartSwitch::NoSource)};
+            if crate::entorhinal_residence::not_held_here(&tx, agent)? {
+                return Ok(StartSwitch::NoSource);
+            }
+            let sealed = history == SwitchHistory::Sealed;
+            if !sealed && app::source_depends_on_parts(&tx, source)? {
+                return Ok(StartSwitch::DependsOnParts);
+            }
+            let is_app = origin == SwitchOrigin::App;
+            let steps = is_app.then(|| if sealed {
+                app::initial_step_states(app::sealed_switch_steps())
+            } else {
+                app::initial_step_states(app::app_switch_steps(harness))
+            }).transpose()?;
+            let first_step = if sealed { "seal" } else { "hold" };
+            tx.execute("INSERT INTO runner_head_harness_switch(switch_id,agent_id,source_binding_json,
+                 source_epoch,target_harness,target_model_json,origin,step,step_states_json,started_at_ms,cancellable,history)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
+                 params![id,agent,serde_json::to_string(source).map_err(json_error)?,epoch,harness,model.to_string(),
+                    origin.as_str(),is_app.then_some(first_step),steps,now,is_app,history.as_str()])?;
+            if !sealed {
+                crate::inbox::establish_agent_move_hold(&tx, agent, now)?;
+            }
+            tx.commit_at(now)?;
+            Ok(if sealed { StartSwitch::Sealing } else { StartSwitch::Held })
+        })
+    }
+
+    pub fn mark_runner_head_switch_drained(
+        &self,
+        id: &str,
+        now: i64,
+    ) -> Result<bool, CoreStoreError> {
+        self.with_conn(|c| {
+            let tx = crate::board_generations::transaction(c)?;
+            if tx.execute("UPDATE runner_head_harness_switch AS s SET held_at_ms=?2,
+                until_ms=CASE WHEN origin='operator' THEN ?3 ELSE until_ms END
+                WHERE switch_id=?1 AND phase='open' AND held_at_ms IS NULL AND step IS NOT 'seal'
+                  AND NOT EXISTS(SELECT 1 FROM inbox_attempt a
+                    WHERE a.target_kind='head' AND a.target_id=s.agent_id AND a.phase='sending' AND a.send_returned_at_ms IS NULL)",
+                params![id,now,operator::stall_deadline(now)])? == 1 {
+                tx.commit_at(now)?;
+                return Ok(true);
+            }
+            tx.query_row("SELECT EXISTS(SELECT 1 FROM runner_head_harness_switch
+                WHERE switch_id=?1 AND phase='open' AND held_at_ms IS NOT NULL)", [id], |r| r.get(0))
+        })
+    }
+
+    /// Pin the destination before exposing its scope to the daemon. A retry in
+    /// the same scope does not advance its epoch or change the adoption plan.
+    pub fn stage_runner_head_switch(
+        &self,
+        id: &str,
+        destination: &RunnerHeadBinding,
+        now: i64,
+    ) -> Result<bool, CoreStoreError> {
+        self.with_conn(|c| {
+            let tx = crate::board_generations::transaction_with_behavior(c, TransactionBehavior::Immediate)?;
+            let Some(switch) = load(&tx, id)? else {
+                return Ok(false);
+            };
+            if switch.phase != SwitchPhase::Open
+                || switch.held_at_ms.is_none()
+                || source_epoch(&tx, &switch.source)? != Some(switch.source_epoch)
+                || crate::entorhinal_residence::not_held_here(&tx, &switch.source.agent_id)?
+            {
+                return Ok(false);
+            }
+            if let Some(app) = &switch.app {
+                if switch.state != SwitchState::Running || app.abort.is_some()
+                    || destination.agent_id != switch.source.agent_id || destination.harness != switch.target_harness
+                    || destination.runner_module != if switch.target_harness == "broca" { "broca" } else { "thalamus-harness" }
+                    || app.destination_name.as_ref().is_some_and(|name| name != &destination.native_session)
+                    || switch.destination.as_ref().is_some_and(|existing| existing.native_session != destination.native_session)
+                {
+                    return Ok(false);
+                }
+                if switch.scope_staged { return Ok(true); }
+                if destination.adopted_at_ms.is_some() { return Ok(false); }
+            }
+            if crate::session_scope::bound_session_conflicts(
+                &tx, &switch.source.agent_id, &destination.harness, &destination.native_session,
+            )? {
+                return Ok(false);
+            }
+            tx.execute(
+                "UPDATE runner_head_harness_switch SET scope_staged=1,
+                destination_binding_json=COALESCE(destination_binding_json,?2),
+                 destination_name=CASE WHEN origin='app' THEN COALESCE(destination_name,?3) ELSE NULL END,
+                 until_ms=CASE WHEN origin='operator' AND destination_binding_json IS NULL THEN ?4 ELSE until_ms END
+                 WHERE switch_id=?1",
+                 params![id, serde_json::to_string(destination).map_err(json_error)?, destination.native_session,
+                     operator::stall_deadline(now)],
+            )?;
+            crate::session_scope::refresh_agent_scope_tx(&tx, &switch.source.agent_id, now)?;
+            tx.commit_at(now)?;
+            Ok(true)
+        })
+    }
+
+    pub fn pin_runner_head_switch_plan(
+        &self,
+        id: &str,
+        destination: &RunnerHeadBinding,
+    ) -> Result<bool, CoreStoreError> {
+        self.pin_runner_head_switch_route_plan(id, destination, None)
+    }
+
+    pub fn pin_runner_head_switch_route_plan(
+        &self,
+        id: &str,
+        destination: &RunnerHeadBinding,
+        routes: Option<crate::runner_head_typed::RouteProjection>,
+    ) -> Result<bool, CoreStoreError> {
+        self.with_conn(|c| {
+            let tx = crate::board_generations::transaction(c)?;
+            let changed = tx.execute(
+                "UPDATE runner_head_harness_switch SET destination_binding_json=?2,destination_route_projection_json=?10,
+                 until_ms=CASE WHEN origin='operator' AND length(?6)>0
+                   AND json_extract(destination_binding_json,'$.plan_identity')='' THEN ?9 ELSE until_ms END
+                  WHERE switch_id=?1 AND phase='open' AND scope_staged=1 AND
+                  (origin='operator' OR (state='running' AND abort_code IS NULL AND destination_name=?3
+                   AND target_harness=?4 AND agent_id=?5 AND length(?6)>0 AND ?7 IS NULL
+                   AND json_extract(destination_binding_json,'$.plan_identity')=''
+                   AND json_extract(destination_binding_json,'$.runner_module')=?8))",
+                params![id, serde_json::to_string(destination).map_err(json_error)?, destination.native_session,
+                     destination.harness,destination.agent_id,destination.plan_identity,destination.adopted_at_ms,
+                     destination.runner_module,operator::stall_deadline(crate::now_ms()),
+                     routes.as_ref().map(serde_json::to_string).transpose().map_err(json_error)?],
+            )? == 1;
+            if changed { tx.commit_at(crate::now_ms())?; }
+            Ok(changed)
+        })
+    }
+
+    pub fn record_runner_head_switch_host_start(
+        &self,
+        id: &str,
+        reply: &Value,
+        now: i64,
+    ) -> Result<bool, CoreStoreError> {
+        self.with_conn(|c| {
+            let tx = crate::board_generations::transaction(c)?;
+            let changed = tx.execute("UPDATE runner_head_harness_switch SET host_start_reply_json=?2,
+                destination_binding_json=json_set(destination_binding_json,'$.host_started_at_ms',?3),
+                until_ms=CASE WHEN origin='operator' THEN ?4 ELSE until_ms END
+            WHERE switch_id=?1 AND phase='open' AND scope_staged=1 AND host_start_reply_json IS NULL
+              AND (origin='operator' OR (state='running' AND target_harness<>'broca' AND point_of_no_return_at_ms IS NOT NULL))",
+             params![id,reply.to_string(),now,operator::stall_deadline(now)])? == 1;
+            if changed { tx.commit_at(now)?; }
+            Ok(changed)
+        })
+    }
+
+    /// Operator moves still check deliveries before the first host start. App
+    /// moves checked at the point of no return, so a later delivery cannot veto
+    /// their host start.
+    pub fn authorize_runner_head_switch_start(&self, id: &str) -> Result<bool, CoreStoreError> {
+        self.with_conn(|c| {
+            let tx = crate::board_generations::transaction(c)?;
+            let changed = tx.execute("UPDATE runner_head_harness_switch SET host_start_requested=1
+             WHERE switch_id=?1 AND phase='open' AND scope_staged=1 AND
+              ((origin='operator' AND (source_received=0 OR host_start_requested=1))
+               OR (origin='app' AND state='running' AND target_harness<>'broca' AND point_of_no_return_at_ms IS NOT NULL))",
+             [id])? == 1;
+            if changed { tx.commit_at(crate::now_ms())?; }
+            Ok(changed)
+        })
+    }
+
+    pub fn roll_back_runner_head_switch_scope(
+        &self,
+        id: &str,
+        now: i64,
+    ) -> Result<bool, CoreStoreError> {
+        self.with_conn(|c| {
+            let tx = crate::board_generations::transaction_with_behavior(c, TransactionBehavior::Immediate)?;
+            let Some(switch) = load(&tx, id)? else {
+                return Ok(false);
+            };
+            if switch.phase != SwitchPhase::Open || switch.host_start_reply.is_some()
+                || switch.app.as_ref().is_some_and(|app| app.point_of_no_return_at_ms.is_some()) {
+                return Ok(false);
+            }
+            tx.execute(
+                "UPDATE runner_head_harness_switch SET scope_staged=0,host_start_requested=0 WHERE switch_id=?1",
+                [id],
+            )?;
+            crate::session_scope::refresh_agent_scope_tx(&tx, &switch.source.agent_id, now)?;
+            tx.commit_at(now)?;
+            Ok(true)
+        })
+    }
+
+    pub fn confirm_runner_head_switch_adopted(
+        &self,
+        id: &str,
+        now: i64,
+    ) -> Result<bool, CoreStoreError> {
+        self.with_conn(|c| {
+            let tx = crate::board_generations::transaction_with_behavior(
+                c,
+                TransactionBehavior::Immediate,
+            )?;
+            let Some(switch) = load(&tx, id)? else {
+                return Ok(false);
+            };
+            let Some(mut binding) = switch.destination else {
+                return Ok(false);
+            };
+            let broca = switch.origin == SwitchOrigin::App && switch.target_harness == "broca";
+            let admitted = if broca {
+                binding.harness == "broca"
+                    && binding.runner_module == "broca"
+                    && switch
+                        .app
+                        .as_ref()
+                        .is_some_and(|app| app.first_send_reply.is_some())
+            } else {
+                switch.host_start_reply.is_some()
+            };
+            if binding.plan_identity.is_empty() || !admitted {
+                return Ok(false);
+            }
+            let agent = &switch.source.agent_id;
+            let epoch = switch
+                .source_epoch
+                .checked_add(1)
+                .ok_or(rusqlite::Error::InvalidQuery)?;
+            if binding.adopted_at_ms.is_some() {
+                return destination_is_live(&tx, &binding, epoch);
+            }
+            if switch.phase != SwitchPhase::Open
+                || !switch.scope_staged
+                || switch.state != SwitchState::Running
+                || switch
+                    .app
+                    .as_ref()
+                    .is_some_and(|app| app.point_of_no_return_at_ms.is_none())
+                || source_epoch(&tx, &switch.source)? != Some(switch.source_epoch)
+            {
+                return Ok(false);
+            }
+            let Some(source) =
+                crate::agent_registry::load_agent(&tx, agent)?.and_then(|a| a.residence)
+            else {
+                return Ok(false);
+            };
+            let mut destination = source.clone();
+            destination.harness =
+                ResidenceHarness::parse(&binding.harness).ok_or(rusqlite::Error::InvalidQuery)?;
+            destination.epoch = epoch;
+            let current: Value = serde_json::from_str(&source.address_json).map_err(json_error)?;
+            destination.address_json = switched_address(current, &binding).to_string();
+            if self
+                .set_runner_head_residence_tx(
+                    &tx,
+                    agent,
+                    Some(&source),
+                    &destination,
+                    now,
+                    true,
+                    false,
+                )?
+                .is_err()
+            {
+                return Ok(false);
+            }
+            binding.adopted_at_ms = Some(now);
+            tx.execute(
+                "UPDATE runner_head_harness_switch SET destination_binding_json=?2,
+                  done_notice_sent=CASE WHEN ?3 THEN 1 ELSE done_notice_sent END,
+                  until_ms=CASE WHEN origin='operator' THEN ?4 ELSE until_ms END WHERE switch_id=?1",
+                params![
+                    id,
+                    serde_json::to_string(&binding).map_err(json_error)?,
+                    broca,
+                    operator::stall_deadline(now),
+                ],
+            )?;
+            tx.commit_at(now)?;
+            Ok(true)
+        })
+    }
+
+    pub fn finish_runner_head_switch(&self, id: &str, now: i64) -> Result<bool, CoreStoreError> {
+        self.with_conn(|c| {
+            let tx = crate::board_generations::transaction_with_behavior(c, TransactionBehavior::Immediate)?;
+            let Some(switch) = load(&tx, id)? else {return Ok(false)};
+            let Some(binding) = switch.destination.filter(|b| b.adopted_at_ms.is_some()) else {return Ok(false)};
+            let agent = &binding.agent_id;
+            let epoch = switch.source_epoch.checked_add(1).ok_or(rusqlite::Error::InvalidQuery)?;
+            if switch.phase != SwitchPhase::Open || switch.state != SwitchState::Running
+                || !destination_is_live(&tx, &binding, epoch)? {
+                return Ok(false);
+            }
+            // Once committed, this row is the only record of where the chat's
+            // older messages are, and the old session must already be closed.
+            let sealed = switch.history == SwitchHistory::Sealed;
+            if sealed && (switch.sealed.is_none() || !switch.app.as_ref().is_some_and(|app|
+                app.call_replies.get(&app::SwitchCall::Leave) == Some(&Value::Bool(true)))) {
+                return Ok(false);
+            }
+            let routes: Option<String> = tx.query_row("SELECT destination_route_projection_json
+                FROM runner_head_harness_switch WHERE switch_id=?1", [id], |r| r.get(0))?;
+            let routes = routes.as_deref().map(serde_json::from_str).transpose().map_err(json_error)?;
+            let plan = PreparedPlan::new(&binding.plan_identity, &binding.plan)
+                .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?
+                .with_route_projection(routes);
+            let candidates = discard_candidates_conn(&tx, agent)?;
+            // Observation and plan-refresh state belong to the old session.
+            // Removing the local binding does not release the runner session.
+            if tx.execute("DELETE FROM runner_head_binding WHERE agent_id=?1 AND harness=?2 AND native_session=?3 AND runner_module=?4",
+                params![agent,switch.source.harness,switch.source.native_session,switch.source.runner_module])? != 1 {
+                return Ok(false);
+            }
+            crate::inbox::head_catalog::retire_head(&tx, agent, now)?;
+            tx.execute("INSERT INTO runner_head_binding(agent_id,runner_module,harness,native_session,project_root,model_json,
+                plan_json,plan_identity,host_started_at_ms,adopted_at_ms,created_at_ms,updated_at_ms)
+                VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?11)",
+                params![agent,binding.runner_module,binding.harness,binding.native_session,binding.project_root,binding.model.to_string(),
+                    plan.full_json(),binding.plan_identity,binding.host_started_at_ms,binding.adopted_at_ms,now])?;
+            // Only now: an aborted switch must leave its consults with the source.
+            crate::consult::head_session::follow_head_session(
+                &tx, agent, &switch.source.native_session, &binding.harness, &binding.native_session,
+            )?;
+            initialize_admission_conn(&tx, agent, None, &plan)?;
+            candidates.collect_unreferenced(&tx)?;
+            ensure_observation_row(&tx, agent)?;
+            crate::attribution::record_head(&tx, agent, now)?;
+            tx.execute("UPDATE runner_head_harness_switch SET phase='committed',state='done',scope_staged=0,
+                    progress_json=nullif(json_remove(progress_json,'$.owner_transport'),'{}'),
+                 step=CASE WHEN origin='app' THEN ?3 END,
+                 step_states_json=json_set(step_states_json,'$.' || ?3,'done'),
+                 ended_at_ms=CASE WHEN origin='app' THEN ?2 END WHERE switch_id=?1",
+                params![id, now, if sealed { "leave" } else { "start" }])?;
+            clear_hold(&tx, agent, now)?;
+            resolve_stuck_notices(&tx, id, "The move finished.", now)?;
+            tx.commit_at(now)?;
+            Ok(true)
+        })
+    }
+
+    pub fn abort_runner_head_switch(&self, id: &str, now: i64) -> Result<bool, CoreStoreError> {
+        self.with_conn(|c| {
+            let tx = crate::board_generations::transaction_with_behavior(c, TransactionBehavior::Immediate)?;
+            let Some(switch) = load(&tx, id)? else {return Ok(false)};
+            if switch.phase != SwitchPhase::Open || switch.state != SwitchState::Running || switch.host_start_reply.is_some()
+                || switch.app.as_ref().is_some_and(|app| app.point_of_no_return_at_ms.is_some() || app.abort.is_none()) {
+                return Ok(false);
+            }
+            let agent = &switch.source.agent_id;
+            tx.execute("UPDATE runner_head_harness_switch SET phase='aborted',state='aborted',scope_staged=0,
+                ended_at_ms=CASE WHEN origin='app' THEN ?2 END WHERE switch_id=?1", params![id,now])?;
+            crate::session_scope::refresh_agent_scope_tx(&tx, agent, now)?;
+            clear_hold(&tx, agent, now)?;
+            resolve_stuck_notices(&tx, id, "The move was stopped.", now)?;
+            tx.commit_at(now)?;
+            Ok(true)
+        })
+    }
+}
+
+/// The residence address of a head once `binding` hosts it. Usually only the
+/// session changes. Pi's address has a form of its own, which names the runner
+/// that hosts the session, so nothing of it carries over to or from Pi.
+pub fn switched_address(mut current: Value, binding: &RunnerHeadBinding) -> Value {
+    let session = &binding.native_session;
+    if binding.harness == "pi" {
+        return serde_json::json!({
+            "v": 1,
+            "route": crate::agent_registry::PI_RUNNER_ROUTE,
+            "session": session,
+            "registration_id": format!("runner:{}:{session}", binding.runner_module),
+            "project_root": binding.project_root,
+            "connection_epoch": 1,
+            "generation": 1,
+        });
+    }
+    if current.get("route").is_some() {
+        return serde_json::json!({"session": session, "project_root": binding.project_root});
+    }
+    current["session"] = Value::String(session.clone());
+    current
+}
+
+fn resolve_stuck_notices(
+    c: &Connection,
+    id: &str,
+    resolution: &str,
+    now: i64,
+) -> rusqlite::Result<()> {
+    // Bound the lookup by the literal prefix in the sender/key index. A switch
+    // ID can contain colons, so require a numeric episode after the prefix.
+    c.execute(
+        "UPDATE user_notice SET resolved_at=?3, resolution=?4,
+         state=CASE WHEN state='dismissed' THEN state ELSE 'resolved' END
+         WHERE sender_kind='system' AND sender_id='system' AND resolved_at IS NULL
+           AND key>?1 AND key<?2 AND substr(key,length(?1)+1) NOT GLOB '*[^0-9]*'",
+        params![
+            format!("{id}:stuck:"),
+            format!("{id}:stuck;"),
+            now,
+            resolution
+        ],
+    )?;
+    Ok(())
+}
+
+fn destination_is_live(
+    c: &Connection,
+    binding: &RunnerHeadBinding,
+    epoch: i64,
+) -> rusqlite::Result<bool> {
+    c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM agent WHERE agent_id=?1 AND terminal_reason IS NULL
+        AND residence_state='live' AND residence_epoch=?2 AND residence_harness=?3
+        AND json_extract(residence_address_json,'$.session')=?4)",
+        params![
+            binding.agent_id,
+            epoch,
+            binding.harness,
+            binding.native_session
+        ],
+        |r| r.get(0),
+    )
+}
+
+fn clear_hold(tx: &rusqlite::Transaction<'_>, agent: &str, now: i64) -> rusqlite::Result<()> {
+    AlfonsoCoreStore::inbox_dnd_clear_for_tx(
+        tx,
+        &DndLayerKey::MoveHold(agent.into()),
+        now,
+        MoveHoldOwner::Move,
+    )?;
+    Ok(())
+}

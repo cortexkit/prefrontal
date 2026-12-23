@@ -1,0 +1,235 @@
+{
+  "schema": "ck-catalog-defaults/v2",
+  "registry": "https://catalog.cortexkit.io",
+  "pinned_roots": [
+    {
+      "root_id": "root-1",
+      "public_key": "76b69d0d2a911e13a6968c935b1a898d0f70f5c509c0ef9286c560330c458e4f"
+    }
+  ],
+  "cases": {
+    "with_titles": {
+      "statement": {
+        "schema": "ck-catalog-defaults/v2",
+        "registry": "https://catalog.cortexkit.io",
+        "root_id": "root-1",
+        "seq": 1,
+        "issued_at": "2030-10-08T09:00:00Z",
+        "defaults": {
+          "@cortexkit/domain-research": "@cortexkit/memory-research",
+          "@cortexkit/domain-software": "@cortexkit/memory-swe"
+        },
+        "titles": {
+          "@cortexkit/domain-software": "Software engineering"
+        },
+        "summaries": {
+          "@cortexkit/domain-software": "Project memory for software work."
+        }
+      },
+      "canonical": "{\"defaults\":{\"@cortexkit/domain-research\":\"@cortexkit/memory-research\",\"@cortexkit/domain-software\":\"@cortexkit/memory-swe\"},\"issued_at\":\"2030-10-08T09:00:00Z\",\"registry\":\"https://catalog.cortexkit.io\",\"root_id\":\"root-1\",\"schema\":\"ck-catalog-defaults/v2\",\"seq\":1,\"summaries\":{\"@cortexkit/domain-software\":\"Project memory for software work.\"},\"titles\":{\"@cortexkit/domain-software\":\"Software engineering\"}}",
+      "signing_input_hex": "636b2d636174616c6f672d64656661756c74732f7632007b2264656661756c7473223a7b2240636f727465786b69742f646f6d61696e2d7265736561726368223a2240636f727465786b69742f6d656d6f72792d7265736561726368222c2240636f727465786b69742f646f6d61696e2d736f667477617265223a2240636f727465786b69742f6d656d6f72792d737765227d2c226973737565645f6174223a22323033302d31302d30385430393a30303a30305a222c227265676973747279223a2268747470733a2f2f636174616c6f672e636f727465786b69742e696f222c22726f6f745f6964223a22726f6f742d31222c22736368656d61223a22636b2d636174616c6f672d64656661756c74732f7632222c22736571223a312c2273756d6d6172696573223a7b2240636f727465786b69742f646f6d61696e2d736f667477617265223a2250726f6a656374206d656d6f727920666f7220736f66747761726520776f726b2e227d2c227469746c6573223a7b2240636f727465786b69742f646f6d61696e2d736f667477617265223a22536f66747761726520656e67696e656572696e67227d7d",
+      "signature": "61097e0c081f3392f2bf4896b6f1f630b72e928a5eeae17fb334370f5a4e3edddb4d072eb95ea947911cd704b412c9f1c4f14550f2edc985a5af53010bd3ec0e",
+      "root_id": "root-1",
+      "public_key_hex": "76b69d0d2a911e13a6968c935b1a898d0f70f5c509c0ef9286c560330c458e4f",
+      "http": {
+        "status": 200,
+        "headers": {
+          "cache-control": "public, max-age=0, s-maxage=60",
+          "content-type": "application/json",
+          "etag": "\"46780b7616dd1a9393163f07fccae6e8adabeb2515ee6ac985ea0ca3d3faa246\""
+        },
+        "body": "{\"schema\":\"ck-catalog-defaults/v2\",\"statement\":{\"schema\":\"ck-catalog-defaults/v2\",\"registry\":\"https://catalog.cortexkit.io\",\"root_id\":\"root-1\",\"seq\":1,\"issued_at\":\"2030-10-08T09:00:00Z\",\"defaults\":{\"@cortexkit/domain-research\":\"@cortexkit/memory-research\",\"@cortexkit/domain-software\":\"@cortexkit/memory-swe\"},\"titles\":{\"@cortexkit/domain-software\":\"Software engineering\"},\"summaries\":{\"@cortexkit/domain-software\":\"Project memory for software work.\"}},\"signature\":\"61097e0c081f3392f2bf4896b6f1f630b72e928a5eeae17fb334370f5a4e3edddb4d072eb95ea947911cd704b412c9f1c4f14550f2edc985a5af53010bd3ec0e\"}"
+      }
+    }
+  },
+  "client_refusals": [
+    {
+      "name": "title_too_long",
+      "statement": {
+        "schema": "ck-catalog-defaults/v2",
+        "registry": "https://catalog.cortexkit.io",
+        "root_id": "root-1",
+        "seq": 1,
+        "issued_at": "2030-10-08T09:00:00Z",
+        "defaults": {
+          "@cortexkit/domain-research": "@cortexkit/memory-research",
+          "@cortexkit/domain-software": "@cortexkit/memory-swe"
+        },
+        "titles": {
+          "@cortexkit/domain-software": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      },
+      "signature": "9417d2bd5b9cc09da90ad48500702b5ef5da075e8be931f869c774c9014ae1c770e81a1f1dfb72f0b4e7773310cd98fc2dd269c63f1bc9ef53c544805e072f0f",
+      "expect": "statement_invalid"
+    },
+    {
+      "name": "summary_too_long",
+      "statement": {
+        "schema": "ck-catalog-defaults/v2",
+        "registry": "https://catalog.cortexkit.io",
+        "root_id": "root-1",
+        "seq": 1,
+        "issued_at": "2030-10-08T09:00:00Z",
+        "defaults": {
+          "@cortexkit/domain-research": "@cortexkit/memory-research",
+          "@cortexkit/domain-software": "@cortexkit/memory-swe"
+        },
+        "summaries": {
+          "@cortexkit/domain-software": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      },
+      "signature": "804c997fb412768be3ce7eb4a673e9dad181d11bdf65fcfcdaf82867fd7f232888eb8041e9409c360d9d005d1b97102e8433b6f362f40458e3e97bbe49427a0f",
+      "expect": "statement_invalid"
+    },
+    {
+      "name": "title_with_newline",
+      "statement": {
+        "schema": "ck-catalog-defaults/v2",
+        "registry": "https://catalog.cortexkit.io",
+        "root_id": "root-1",
+        "seq": 1,
+        "issued_at": "2030-10-08T09:00:00Z",
+        "defaults": {
+          "@cortexkit/domain-research": "@cortexkit/memory-research",
+          "@cortexkit/domain-software": "@cortexkit/memory-swe"
+        },
+        "titles": {
+          "@cortexkit/domain-software": "Software\nengineering"
+        }
+      },
+      "signature": "1e645ee09e937667c6588af60b4102745fb0edf8147f97e60b4f3a6f09735cac3f75dd708b387ca701a971c9aa3cc8fdfa4becbd866b69999299757c5524fb05",
+      "expect": "statement_invalid"
+    },
+    {
+      "name": "summary_with_trailing_space",
+      "statement": {
+        "schema": "ck-catalog-defaults/v2",
+        "registry": "https://catalog.cortexkit.io",
+        "root_id": "root-1",
+        "seq": 1,
+        "issued_at": "2030-10-08T09:00:00Z",
+        "defaults": {
+          "@cortexkit/domain-research": "@cortexkit/memory-research",
+          "@cortexkit/domain-software": "@cortexkit/memory-swe"
+        },
+        "summaries": {
+          "@cortexkit/domain-software": "Project memory for software work. "
+        }
+      },
+      "signature": "b465de5c8e74be8de716faee4921d100dbc85ccee2a6a1b52b4fc34e59a109f4390aa6a3394099a519a2fdf4f79bacb0dcc66a96eacea3cd8bce3bf01e34140e",
+      "expect": "statement_invalid"
+    },
+    {
+      "name": "title_not_string",
+      "statement": {
+        "schema": "ck-catalog-defaults/v2",
+        "registry": "https://catalog.cortexkit.io",
+        "root_id": "root-1",
+        "seq": 1,
+        "issued_at": "2030-10-08T09:00:00Z",
+        "defaults": {
+          "@cortexkit/domain-research": "@cortexkit/memory-research",
+          "@cortexkit/domain-software": "@cortexkit/memory-swe"
+        },
+        "titles": {
+          "@cortexkit/domain-software": 42
+        }
+      },
+      "signature": "0ed704d4b92e986be494981f1a89d5c7ba9412e44cd104ef7d2829c067a68eb24925b839c2c85af02c403875be5a81e6853c8a1a41eaa3fbc72fa490d942bb06",
+      "expect": "statement_invalid"
+    },
+    {
+      "name": "title_orphan_domain",
+      "statement": {
+        "schema": "ck-catalog-defaults/v2",
+        "registry": "https://catalog.cortexkit.io",
+        "root_id": "root-1",
+        "seq": 1,
+        "issued_at": "2030-10-08T09:00:00Z",
+        "defaults": {
+          "@cortexkit/domain-research": "@cortexkit/memory-research",
+          "@cortexkit/domain-software": "@cortexkit/memory-swe"
+        },
+        "titles": {
+          "@cortexkit/domain-other": "Other work"
+        }
+      },
+      "signature": "6ac1d39c27eb95afaec80d98e8b502357ac400e57a4af1e6f4fe47adf20713bb093582339bd0cb5cb8f6378ffc3e39920d1284cab1bfeb468fd920796cbd4f0f",
+      "expect": "statement_invalid"
+    },
+    {
+      "name": "empty_titles",
+      "statement": {
+        "schema": "ck-catalog-defaults/v2",
+        "registry": "https://catalog.cortexkit.io",
+        "root_id": "root-1",
+        "seq": 1,
+        "issued_at": "2030-10-08T09:00:00Z",
+        "defaults": {
+          "@cortexkit/domain-research": "@cortexkit/memory-research",
+          "@cortexkit/domain-software": "@cortexkit/memory-swe"
+        },
+        "titles": {}
+      },
+      "signature": "b00ea479328368d5ecab0df543bc13f12321f863e99b2999245941c68ee60f88220e985312ce21c3f46a4e2c4167f7bf76b20cd1c4e6dde628d68dd80e10f900",
+      "expect": "statement_invalid"
+    },
+    {
+      "name": "title_with_c1_control",
+      "statement": {
+        "schema": "ck-catalog-defaults/v2",
+        "registry": "https://catalog.cortexkit.io",
+        "root_id": "root-1",
+        "seq": 1,
+        "issued_at": "2030-10-08T09:00:00Z",
+        "defaults": {
+          "@cortexkit/domain-research": "@cortexkit/memory-research",
+          "@cortexkit/domain-software": "@cortexkit/memory-swe"
+        },
+        "titles": {
+          "@cortexkit/domain-software": "Softwareengineering"
+        }
+      },
+      "signature": "ba00b2b2aae2aaf9503fa0206e4beced74c5c3ebc5763ef37d49d1d20f322f2eebd57cf4084c046f2a6c1e1be882049593fed7849933bc25aa01f526bd34a805",
+      "expect": "statement_invalid"
+    },
+    {
+      "name": "summary_with_line_separator",
+      "statement": {
+        "schema": "ck-catalog-defaults/v2",
+        "registry": "https://catalog.cortexkit.io",
+        "root_id": "root-1",
+        "seq": 1,
+        "issued_at": "2030-10-08T09:00:00Z",
+        "defaults": {
+          "@cortexkit/domain-research": "@cortexkit/memory-research",
+          "@cortexkit/domain-software": "@cortexkit/memory-swe"
+        },
+        "summaries": {
+          "@cortexkit/domain-software": "Project memory for software work."
+        }
+      },
+      "signature": "fad622eb3669d8fad43701cbc7a1a2b3335d30398449836454860a54048b850355d3ec3d8366deb731b8ba9977dc0faf72ffd0cb58c5fa5ad9274e9e7fd27401",
+      "expect": "statement_invalid"
+    },
+    {
+      "name": "title_with_bidi_override",
+      "statement": {
+        "schema": "ck-catalog-defaults/v2",
+        "registry": "https://catalog.cortexkit.io",
+        "root_id": "root-1",
+        "seq": 1,
+        "issued_at": "2030-10-08T09:00:00Z",
+        "defaults": {
+          "@cortexkit/domain-research": "@cortexkit/memory-research",
+          "@cortexkit/domain-software": "@cortexkit/memory-swe"
+        },
+        "titles": {
+          "@cortexkit/domain-software": "Software ‮enigne"
+        }
+      },
+      "signature": "c227a933a36c3ebccca09210580d5ccdee3d1d18217bbebb76969a2b1d21ef1b82011c99351f6cfd9b059313c6ece3d5552f93cc4826d66acdd22832a956c10f",
+      "expect": "statement_invalid"
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "operation": "inbox_list",
+  "messages": [],
+  "total": 0,
+  "offset": 0,
+  "otherScopeCount": 4,
+  "otherScopes": [
+    {
+      "projectID": "pj-legacy",
+      "directory": "/projects/legacy",
+      "count": 4
+    }
+  ],
+  "now_ms": 180000
+}

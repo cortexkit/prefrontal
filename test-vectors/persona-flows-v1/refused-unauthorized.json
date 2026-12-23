@@ -1,0 +1,17 @@
+{
+  "frame": "error",
+  "reply": {
+    "code": "unauthorized",
+    "message": "an operator or owning agent is required"
+  },
+  "request": {
+    "method": "persona.flows.list",
+    "params": {
+      "agent": "agent_sample_sage"
+    }
+  },
+  "route": {
+    "principal": "direct",
+    "surface": "management"
+  }
+}

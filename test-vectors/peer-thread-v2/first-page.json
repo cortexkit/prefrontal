@@ -1,0 +1,68 @@
+{
+  "reply": {
+    "result": {
+      "messages": [
+        {
+          "body": "Great, see you at the picnic table.",
+          "fromAgentId": "agent_a",
+          "id": "pm_07",
+          "read": false,
+          "sentAt": 2300,
+          "toAgentId": "agent_b",
+          "urgency": "medium"
+        },
+        {
+          "body": "I made it to the trailhead.",
+          "fromAgentId": "agent_b",
+          "id": "pm_06",
+          "read": false,
+          "sentAt": 2200,
+          "toAgentId": "agent_a",
+          "urgency": "medium"
+        },
+        {
+          "body": "Take the path by the lake.",
+          "fromAgentId": "agent_a",
+          "id": "pm_05",
+          "read": false,
+          "sentAt": 2000,
+          "toAgentId": "agent_b",
+          "urgency": "medium"
+        },
+        {
+          "body": "Thanks, Wren. I will take the south path.",
+          "fromAgentId": "agent_b",
+          "id": "pm_04",
+          "read": false,
+          "sentAt": 2000,
+          "toAgentId": "agent_a",
+          "urgency": "medium"
+        },
+        {
+          "body": "I marked the detour on the map, Robin.",
+          "fromAgentId": "agent_a",
+          "id": "pm_03",
+          "read": true,
+          "readAt": 2100,
+          "replyToId": "pm_02",
+          "sentAt": 2000,
+          "toAgentId": "agent_b",
+          "urgency": "high"
+        }
+      ],
+      "next": "WzEsImFnZW50X2EiLCJhZ2VudF9iIiwyMDAwLCJwbV8wMyIsImJlZm9yZSJd"
+    }
+  },
+  "request": {
+    "method": "peer.thread",
+    "params": {
+      "agent_a": "agent_a",
+      "agent_b": "agent_b",
+      "limit": 5
+    }
+  },
+  "route": {
+    "harness": "ck-desktop",
+    "principal": "direct"
+  }
+}

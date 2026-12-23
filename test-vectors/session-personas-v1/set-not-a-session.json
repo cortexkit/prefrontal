@@ -1,0 +1,25 @@
+{
+  "frame": "error",
+  "reply": {
+    "code": "not_a_session_persona",
+    "detail": {
+      "slot": 1
+    },
+    "message": "That persona is for Fonsos, not quick sessions. Pick a quick-session persona."
+  },
+  "request": {
+    "method": "session.set_personas",
+    "params": {
+      "personas": [
+        "@example/session-custom",
+        "@example/persona-alfonso",
+        "@cortexkit/persona-session-code"
+      ]
+    }
+  },
+  "route": {
+    "harness": "fed-app:example",
+    "principal": "reserved:callosum",
+    "surface": "management"
+  }
+}

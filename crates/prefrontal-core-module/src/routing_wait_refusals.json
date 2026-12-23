@@ -1,0 +1,9 @@
+[
+  {"code":"account_hold","message":"account acct-example-0001 is in a short hold; retry after 120 s","detail":{"code":"account_hold","retry_after_s":120,"decision_id":"account-decision","account":{"provider":"openai","account_id":"acct-example-0001","credential_id":"credential-a","refresh_adapter":"openai","method":"oauth"},"pin":{"id":"pin-a","generation":1},"reset_at":"2026-10-02T12:02:00Z","basis":"confirmed_fence","exclusions":[]}},
+  {"code":"account_pool_exhausted","message":"no account admitted: account_pool_exhausted","detail":{"code":"account_pool_exhausted","retry_after_s":300,"decision_id":"account-decision","exclusions":[]}},
+  {"code":"account_pool_reserve_limited","message":"no account admitted: account_pool_reserve_limited","detail":{"code":"account_pool_reserve_limited","retry_after_s":300,"decision_id":"account-decision","exclusions":[]}},
+  {"code":"account_quota_unknown","message":"no account admitted: account_quota_unknown","detail":{"code":"account_quota_unknown","retry_after_s":60,"decision_id":"account-decision","exclusions":[]}},
+  {"code":"account_selection_unavailable","message":"routing could not read or commit account state: unavailable","detail":{"code":"account_selection_unavailable","retry_after_s":null,"decision_id":null,"exclusions":[]}},
+  {"code":"catalog_withdrawn","message":"the model list is not trusted now","detail":{"state":"withdrawn"}},
+  {"code":"routing_not_ready","message":"the model list is being read; ask again shortly","detail":{}}
+]

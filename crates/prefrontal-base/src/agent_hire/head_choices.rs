@@ -1,0 +1,157 @@
+use std::path::Path;
+use std::time::Duration;
+
+use serde::Deserialize;
+use serde_json::json;
+use subc_client_rs::{CallError, CallOptions};
+use subc_protocol::{BindIdentity, ErrorBody};
+
+use super::HireHarness;
+use crate::catalog_follower::{shared_daemon_catalog_consumer, CatalogSlot};
+use crate::runner_head::ModelRef;
+
+pub async fn offered(
+    connection_file: &Path,
+    catalog: &CatalogSlot,
+    target: HireHarness,
+    model: &ModelRef,
+) -> Result<bool, String> {
+    offered_for_host(
+        connection_file,
+        catalog,
+        target.runner_module(),
+        target.name(),
+        model,
+    )
+    .await
+    .map(|model| model.unwrap_or(false))
+}
+
+/// `None` means the host is not available; `Some(false)` means the host is
+/// available but does not offer this exact model.
+pub async fn offered_for_host(
+    connection_file: &Path,
+    catalog: &CatalogSlot,
+    runner: &str,
+    harness: &str,
+    model: &ModelRef,
+) -> Result<Option<bool>, String> {
+    if harness == "claude-code" && model.provider != "anthropic" {
+        return Ok(Some(false));
+    }
+    let consumer = shared_daemon_catalog_consumer(connection_file, catalog)
+        .await
+        .map_err(|error| error.message)?;
+    let answer = crate::routing_target::call(
+        &consumer,
+        BindIdentity::new(prefrontal_core::MODULE_ID, "agent-hire-choices"),
+        None,
+        host_choices_request(runner, harness),
+        CallOptions {
+            timeout: Duration::from_secs(3),
+            ..CallOptions::default()
+        },
+    )
+    .await;
+    match answer {
+        Ok(body) => model_served(&body, model).map(Some),
+        Err(CallError::Module(error)) if harness_unavailable(&error) => Ok(None),
+        Err(error) => Err(format!("route.head_choices: {error}")),
+    }
+}
+
+fn host_choices_request(runner: &str, harness: &str) -> Vec<u8> {
+    let mut params = json!({"runner_module": runner});
+    if runner != "broca" {
+        params["harness"] = json!(harness);
+    }
+    serde_json::to_vec(&json!({"method": "route.head_choices", "params": params}))
+        .expect("route.head_choices request serializes")
+}
+
+#[derive(Deserialize)]
+struct ChoicesReply {
+    result: Choices,
+}
+
+#[derive(Deserialize)]
+struct Choices {
+    models: Vec<Choice>,
+}
+
+#[derive(Deserialize)]
+struct Choice {
+    provider: String,
+    model: String,
+    variants: Vec<String>,
+}
+
+fn model_served(body: &[u8], model: &ModelRef) -> Result<bool, String> {
+    let reply: ChoicesReply = serde_json::from_slice(body)
+        .map_err(|error| format!("decode route.head_choices: {error}"))?;
+    Ok(reply.result.models.iter().any(|choice| {
+        choice.provider == model.provider
+            && choice.model == model.model
+            && model
+                .variant
+                .as_ref()
+                .is_none_or(|variant| choice.variants.contains(variant))
+    }))
+}
+
+fn harness_unavailable(error: &ErrorBody) -> bool {
+    error.code == "no_route"
+        && error.detail.as_ref().and_then(|d| d["reason"].as_str()) == Some("harness_unavailable")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn head_choices_pins_harness_filter_and_model_variant_wire() {
+        for (harness, params) in [
+            (HireHarness::Broca, json!({"runner_module":"broca"})),
+            (
+                HireHarness::OpenCode2,
+                json!({"runner_module":"thalamus-harness","harness":"opencode2"}),
+            ),
+            (
+                HireHarness::ClaudeCode,
+                json!({"runner_module":"thalamus-harness","harness":"claude-code"}),
+            ),
+        ] {
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&host_choices_request(
+                    harness.runner_module(),
+                    harness.name()
+                ))
+                .unwrap(),
+                json!({"method":"route.head_choices","params":params})
+            );
+        }
+        let reply = br#"{"result":{"models":[{"provider":"anthropic","model":"claude","variants":["high"]}]}}"#;
+        let mut model = ModelRef {
+            provider: "anthropic".into(),
+            model: "claude".into(),
+            variant: Some("high".into()),
+            service_tier: None,
+        };
+        assert!(model_served(reply, &model).unwrap());
+        model.variant = Some("low".into());
+        assert!(!model_served(reply, &model).unwrap());
+        model.variant = None;
+        assert!(model_served(reply, &model).unwrap());
+        model.provider = "other".into();
+        assert!(!model_served(reply, &model).unwrap());
+        assert!(model_served(
+            br#"{"result":{"models":[{"provider":"anthropic","model":"claude"}]}}"#,
+            &model
+        )
+        .is_err());
+        assert!(!harness_unavailable(&ErrorBody::new("no_route", "test")));
+        let mut refusal = ErrorBody::new("no_route", "test");
+        refusal.detail = Some(json!({"reason":"harness_unavailable"}));
+        assert!(harness_unavailable(&refusal));
+    }
+}

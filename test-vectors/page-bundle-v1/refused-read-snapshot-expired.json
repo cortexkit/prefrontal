@@ -1,0 +1,148 @@
+{
+  "provider_frames": [
+    {
+      "module": "aft",
+      "replayed": "collect-small-page-one-denied",
+      "reply": {
+        "binary": false,
+        "body": {
+          "data": {
+            "entry": "small.html",
+            "expires_at_ms": 1792915235962,
+            "files": [
+              {
+                "mime": "text/html",
+                "path": "small.html",
+                "sha256": "b2c44496a9bd08158440c8ed2b64eed769f6596847b29233e2fa9ece2b02fee5",
+                "size": 58
+              },
+              {
+                "mime": "image/png",
+                "path": "img/bg.png",
+                "sha256": "6f053108dd13dca4462833eb2fe79be1dc94150224090254dc0eeb667639a1c1",
+                "size": 7
+              }
+            ],
+            "omitted": [
+              {
+                "path": "cache.db",
+                "reason": "denied"
+              }
+            ],
+            "snapshot": "5624df711bf30e1db1119b8800617038"
+          },
+          "op": "page.collect",
+          "status": "ok"
+        }
+      },
+      "request": {
+        "op": "page.collect",
+        "params": {
+          "entry": "site/small.html",
+          "harness": "opencode",
+          "limits": {
+            "deadline_ms": 5000,
+            "entry_max_bytes": 2097152,
+            "import_depth": 1,
+            "max_file_bytes": 8388608,
+            "max_files": 64,
+            "max_total_bytes": 20971520
+          },
+          "session": "<head-session>"
+        }
+      }
+    },
+    {
+      "module": "aft",
+      "replayed": "read-bytes shape, bytes from site/small.html",
+      "reply": {
+        "binary": true,
+        "sha256": "b2c44496a9bd08158440c8ed2b64eed769f6596847b29233e2fa9ece2b02fee5",
+        "size": 58
+      },
+      "request": {
+        "op": "page.read",
+        "params": {
+          "harness": "opencode",
+          "length": 58,
+          "offset": 0,
+          "path": "small.html",
+          "session": "<head-session>",
+          "snapshot": "5624df711bf30e1db1119b8800617038"
+        }
+      }
+    },
+    {
+      "module": "aft",
+      "replayed": "read-refused-snapshot-expired",
+      "reply": {
+        "binary": false,
+        "body": {
+          "data": {
+            "code": "snapshot_expired",
+            "detail": {},
+            "message": "the snapshot expired or was released"
+          },
+          "op": "page.read",
+          "status": "error"
+        }
+      },
+      "request": {
+        "op": "page.read",
+        "params": {
+          "harness": "opencode",
+          "length": 7,
+          "offset": 0,
+          "path": "img/bg.png",
+          "session": "<head-session>",
+          "snapshot": "5624df711bf30e1db1119b8800617038"
+        }
+      }
+    },
+    {
+      "module": "aft",
+      "replayed": "release-small-page",
+      "reply": {
+        "binary": false,
+        "body": {
+          "data": {
+            "released": true,
+            "snapshot": "5624df711bf30e1db1119b8800617038"
+          },
+          "op": "page.release",
+          "status": "ok"
+        }
+      },
+      "request": {
+        "op": "page.release",
+        "params": {
+          "harness": "opencode",
+          "session": "<head-session>",
+          "snapshot": "5624df711bf30e1db1119b8800617038"
+        }
+      }
+    }
+  ],
+  "reply": {
+    "code": "collect_mismatch",
+    "detail": {
+      "path": "img/bg.png",
+      "provider_code": "snapshot_expired",
+      "provider_detail": {},
+      "reason": "read_failed"
+    },
+    "message": "reading img/bg.png at offset 0 failed: snapshot_expired the snapshot expired or was released"
+  },
+  "request": {
+    "method": "page.bundle",
+    "params": {
+      "harness": "opencode",
+      "path": "site/small.html",
+      "session": "<head-session>"
+    }
+  },
+  "route": {
+    "harness": "fed-phone:pages",
+    "principal": "reserved:callosum"
+  }
+}

@@ -1,0 +1,143 @@
+{
+  "reply": {
+    "result": {
+      "id": "ct_wg_multi_consult",
+      "kind": "consult",
+      "nodes": [
+        {
+          "endedAtMs": 1800000040100,
+          "id": "attempt:ct_wg_multi_consult:classify:-1::1:0",
+          "kind": "classify",
+          "label": "Classify",
+          "model": "openai/gpt-6-luna",
+          "parents": [],
+          "session": null,
+          "startedAtMs": 1800000040015,
+          "state": "done"
+        },
+        {
+          "endedAtMs": 1800000040290,
+          "id": "attempt:ct_wg_multi_consult:gather:-1::1:0",
+          "kind": "gather",
+          "label": "Gather",
+          "model": "anthropic/claude-opus-5-5",
+          "parents": [
+            "attempt:ct_wg_multi_consult:classify:-1::1:0"
+          ],
+          "session": null,
+          "startedAtMs": 1800000040205,
+          "state": "done"
+        },
+        {
+          "endedAtMs": 1800000041090,
+          "id": "attempt:ct_wg_multi_consult:fanout:0:slot0-openai-gpt-6-astra:1:0",
+          "kind": "seat",
+          "label": "Round 1 · Seat 1",
+          "model": "openai/gpt-6-astra",
+          "parents": [
+            "attempt:ct_wg_multi_consult:gather:-1::1:0"
+          ],
+          "session": null,
+          "startedAtMs": 1800000041005,
+          "state": "done"
+        },
+        {
+          "endedAtMs": 1800000041100,
+          "id": "attempt:ct_wg_multi_consult:fanout:0:slot1-anthropic-claude-opus-5-5:1:0",
+          "kind": "seat",
+          "label": "Round 1 · Seat 2",
+          "model": "anthropic/claude-opus-5-5",
+          "parents": [
+            "attempt:ct_wg_multi_consult:gather:-1::1:0"
+          ],
+          "session": null,
+          "startedAtMs": 1800000041015,
+          "state": "done"
+        },
+        {
+          "endedAtMs": 1800000041390,
+          "id": "attempt:ct_wg_multi_consult:merge:0:interpret-cache-race:1:0",
+          "kind": "reader",
+          "label": "Reader · interpret",
+          "model": "openai/gpt-6-luna",
+          "parents": [
+            "attempt:ct_wg_multi_consult:fanout:0:slot0-openai-gpt-6-astra:1:0",
+            "attempt:ct_wg_multi_consult:fanout:0:slot1-anthropic-claude-opus-5-5:1:0"
+          ],
+          "session": {
+            "harness": "broca",
+            "runner": "broca",
+            "session": "alfonso:consult-ct_wg_multi_consult-merge-0-interpret-cache-race-1-0"
+          },
+          "startedAtMs": 1800000041305,
+          "state": "done"
+        },
+        {
+          "id": "increment:ct_wg_multi_consult:1",
+          "kind": "increment",
+          "label": "Evidence increment · round 2",
+          "parents": [
+            "attempt:ct_wg_multi_consult:fanout:0:slot0-openai-gpt-6-astra:1:0",
+            "attempt:ct_wg_multi_consult:fanout:0:slot1-anthropic-claude-opus-5-5:1:0",
+            "attempt:ct_wg_multi_consult:merge:0:interpret-cache-race:1:0"
+          ],
+          "session": null,
+          "state": "done"
+        },
+        {
+          "endedAtMs": 1800000042090,
+          "id": "attempt:ct_wg_multi_consult:fanout:1:slot0-openai-gpt-6-astra:1:0",
+          "kind": "seat",
+          "label": "Round 2 · Seat 1",
+          "model": "openai/gpt-6-astra",
+          "parents": [
+            "increment:ct_wg_multi_consult:1"
+          ],
+          "session": null,
+          "startedAtMs": 1800000042005,
+          "state": "done"
+        },
+        {
+          "endedAtMs": 1800000042100,
+          "id": "attempt:ct_wg_multi_consult:fanout:1:slot1-anthropic-claude-opus-5-5:1:0",
+          "kind": "seat",
+          "label": "Round 2 · Seat 2",
+          "model": "anthropic/claude-opus-5-5",
+          "parents": [
+            "increment:ct_wg_multi_consult:1"
+          ],
+          "session": null,
+          "startedAtMs": 1800000042015,
+          "state": "done"
+        },
+        {
+          "endedAtMs": 1800000043090,
+          "id": "attempt:ct_wg_multi_consult:synthesize:-1::1:0",
+          "kind": "synthesis",
+          "label": "Synthesis",
+          "model": "openai/gpt-6-luna",
+          "parents": [
+            "attempt:ct_wg_multi_consult:fanout:1:slot0-openai-gpt-6-astra:1:0",
+            "attempt:ct_wg_multi_consult:fanout:1:slot1-anthropic-claude-opus-5-5:1:0"
+          ],
+          "session": null,
+          "startedAtMs": 1800000043005,
+          "state": "done"
+        }
+      ],
+      "state": "done",
+      "title": "Audit cache invalidation across two evidence rounds",
+      "version": "88afc674389cfeb524d6b65c"
+    }
+  },
+  "request": {
+    "method": "work.graph",
+    "params": {
+      "id": "ct_wg_multi_consult"
+    }
+  },
+  "route": {
+    "harness": "fed-phone:graph",
+    "principal": "reserved:callosum"
+  }
+}

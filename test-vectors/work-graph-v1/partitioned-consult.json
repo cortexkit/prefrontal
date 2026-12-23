@@ -1,0 +1,188 @@
+{
+  "reply": {
+    "result": {
+      "id": "ct_wg_split",
+      "kind": "consult",
+      "nodes": [
+        {
+          "endedAtMs": 1800000010100,
+          "id": "attempt:ct_wg_split:classify:-1::1:0",
+          "kind": "classify",
+          "label": "Classify",
+          "model": "openai/gpt-6-luna",
+          "parents": [],
+          "session": null,
+          "startedAtMs": 1800000010015,
+          "state": "done"
+        },
+        {
+          "endedAtMs": 1800000011600,
+          "id": "partition:ct_wg_split:1:0",
+          "kind": "partition",
+          "label": "Part 1",
+          "parents": [
+            "attempt:ct_wg_split:classify:-1::1:0"
+          ],
+          "session": null,
+          "startedAtMs": 1800000010061,
+          "state": "done"
+        },
+        {
+          "endedAtMs": 1800000012600,
+          "id": "partition:ct_wg_split:2:0",
+          "kind": "partition",
+          "label": "Part 2",
+          "parents": [
+            "attempt:ct_wg_split:classify:-1::1:0"
+          ],
+          "session": null,
+          "startedAtMs": 1800000010062,
+          "state": "done"
+        },
+        {
+          "endedAtMs": 1800000011200,
+          "id": "attempt:ct_wg_split_p1:gather:-1::1:0",
+          "kind": "gather",
+          "label": "Gather",
+          "model": "anthropic/claude-opus-5-5",
+          "parents": [
+            "partition:ct_wg_split:1:0"
+          ],
+          "session": null,
+          "startedAtMs": 1800000011115,
+          "state": "done"
+        },
+        {
+          "endedAtMs": 1800000011390,
+          "id": "attempt:ct_wg_split_p1:fanout:0:slot0-openai-gpt-6-astra:1:0",
+          "kind": "seat",
+          "label": "Seat 1",
+          "model": "openai/gpt-6-astra",
+          "parents": [
+            "attempt:ct_wg_split_p1:gather:-1::1:0"
+          ],
+          "session": {
+            "harness": "broca",
+            "runner": "broca",
+            "session": "alfonso:consult-ct_wg_split_p1-fanout-0-slot0-openai-gpt-6-astra-1-0"
+          },
+          "startedAtMs": 1800000011305,
+          "state": "done",
+          "variant": "xhigh"
+        },
+        {
+          "endedAtMs": 1800000011400,
+          "id": "attempt:ct_wg_split_p1:fanout:0:slot1-anthropic-claude-opus-5-5:1:0",
+          "kind": "seat",
+          "label": "Seat 2",
+          "model": "anthropic/claude-opus-5-5",
+          "parents": [
+            "attempt:ct_wg_split_p1:gather:-1::1:0"
+          ],
+          "session": null,
+          "startedAtMs": 1800000011315,
+          "state": "done"
+        },
+        {
+          "endedAtMs": 1800000011590,
+          "id": "attempt:ct_wg_split_p1:synthesize:-1:aggregator:1:0",
+          "kind": "synthesis",
+          "label": "Synthesis",
+          "model": "openai/gpt-6-luna",
+          "parents": [
+            "attempt:ct_wg_split_p1:fanout:0:slot0-openai-gpt-6-astra:1:0",
+            "attempt:ct_wg_split_p1:fanout:0:slot1-anthropic-claude-opus-5-5:1:0"
+          ],
+          "session": null,
+          "startedAtMs": 1800000011505,
+          "state": "done"
+        },
+        {
+          "endedAtMs": 1800000012200,
+          "id": "attempt:ct_wg_split_p2:gather:-1::1:0",
+          "kind": "gather",
+          "label": "Gather",
+          "model": "anthropic/claude-opus-5-5",
+          "parents": [
+            "partition:ct_wg_split:2:0"
+          ],
+          "session": null,
+          "startedAtMs": 1800000012115,
+          "state": "done"
+        },
+        {
+          "endedAtMs": 1800000012390,
+          "id": "attempt:ct_wg_split_p2:fanout:0:slot0-openai-gpt-6-astra:1:0",
+          "kind": "seat",
+          "label": "Seat 1",
+          "model": "openai/gpt-6-astra",
+          "parents": [
+            "attempt:ct_wg_split_p2:gather:-1::1:0"
+          ],
+          "session": {
+            "harness": "broca",
+            "runner": "broca",
+            "session": "alfonso:consult-ct_wg_split_p2-fanout-0-slot0-openai-gpt-6-astra-1-0"
+          },
+          "startedAtMs": 1800000012305,
+          "state": "done",
+          "variant": "xhigh"
+        },
+        {
+          "endedAtMs": 1800000012400,
+          "id": "attempt:ct_wg_split_p2:fanout:0:slot1-anthropic-claude-opus-5-5:1:0",
+          "kind": "seat",
+          "label": "Seat 2",
+          "model": "anthropic/claude-opus-5-5",
+          "parents": [
+            "attempt:ct_wg_split_p2:gather:-1::1:0"
+          ],
+          "session": null,
+          "startedAtMs": 1800000012315,
+          "state": "done"
+        },
+        {
+          "endedAtMs": 1800000012590,
+          "id": "attempt:ct_wg_split_p2:synthesize:-1:aggregator:1:0",
+          "kind": "synthesis",
+          "label": "Synthesis",
+          "model": "openai/gpt-6-luna",
+          "parents": [
+            "attempt:ct_wg_split_p2:fanout:0:slot0-openai-gpt-6-astra:1:0",
+            "attempt:ct_wg_split_p2:fanout:0:slot1-anthropic-claude-opus-5-5:1:0"
+          ],
+          "session": null,
+          "startedAtMs": 1800000012505,
+          "state": "done"
+        },
+        {
+          "endedAtMs": 1800000013090,
+          "id": "attempt:ct_wg_split:synthesize:-1:aggregator:1:0",
+          "kind": "synthesis",
+          "label": "Synthesis",
+          "model": "openai/gpt-6-luna",
+          "parents": [
+            "partition:ct_wg_split:1:0",
+            "partition:ct_wg_split:2:0"
+          ],
+          "session": null,
+          "startedAtMs": 1800000013005,
+          "state": "done"
+        }
+      ],
+      "state": "done",
+      "title": "Review the routing config loader split by crate",
+      "version": "8140409b3e0a0d7aa1aad6b3"
+    }
+  },
+  "request": {
+    "method": "work.graph",
+    "params": {
+      "id": "ct_wg_split"
+    }
+  },
+  "route": {
+    "harness": "fed-phone:graph",
+    "principal": "reserved:callosum"
+  }
+}

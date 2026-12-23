@@ -1,0 +1,96 @@
+{
+  "changed": {
+    "body": {
+      "id": "ct_watch",
+      "kind": "consult",
+      "nodes": [
+        {
+          "endedAtMs": 1800000000020,
+          "id": "attempt:ct_watch:fanout:0:slot0-fixture-model:1:0",
+          "kind": "seat",
+          "label": "Seat 1",
+          "model": "fixture/model",
+          "parents": [],
+          "session": null,
+          "startedAtMs": 1800000000005,
+          "state": "done"
+        }
+      ],
+      "state": "running",
+      "title": "A very wide panel",
+      "version": "355b7b6f8df54edd3926a14d"
+    },
+    "digest": "94c76a551c5de9b9a6e78ca4b445d08479c0cbbb35db4db12a0117a31cf7ac01",
+    "frame": "snapshot"
+  },
+  "changedRead": {
+    "id": "ct_watch",
+    "kind": "consult",
+    "nodes": [
+      {
+        "endedAtMs": 1800000000020,
+        "id": "attempt:ct_watch:fanout:0:slot0-fixture-model:1:0",
+        "kind": "seat",
+        "label": "Seat 1",
+        "model": "fixture/model",
+        "parents": [],
+        "session": null,
+        "startedAtMs": 1800000000005,
+        "state": "done"
+      }
+    ],
+    "state": "running",
+    "title": "A very wide panel",
+    "version": "355b7b6f8df54edd3926a14d"
+  },
+  "read": {
+    "id": "ct_watch",
+    "kind": "consult",
+    "nodes": [
+      {
+        "endedAtMs": 1800000000090,
+        "id": "attempt:ct_watch:fanout:0:slot0-fixture-model:1:0",
+        "kind": "seat",
+        "label": "Seat 1",
+        "model": "fixture/model",
+        "parents": [],
+        "session": null,
+        "startedAtMs": 1800000000005,
+        "state": "done"
+      }
+    ],
+    "state": "running",
+    "title": "A very wide panel",
+    "version": "b86cc427177eaea19f969197"
+  },
+  "request": {
+    "method": "work.graph_watch",
+    "params": {
+      "id": "ct_watch"
+    }
+  },
+  "snapshot": {
+    "body": {
+      "id": "ct_watch",
+      "kind": "consult",
+      "nodes": [
+        {
+          "endedAtMs": 1800000000090,
+          "id": "attempt:ct_watch:fanout:0:slot0-fixture-model:1:0",
+          "kind": "seat",
+          "label": "Seat 1",
+          "model": "fixture/model",
+          "parents": [],
+          "session": null,
+          "startedAtMs": 1800000000005,
+          "state": "done"
+        }
+      ],
+      "state": "running",
+      "title": "A very wide panel",
+      "version": "b86cc427177eaea19f969197"
+    },
+    "digest": "7e006e2b23d58682afbda1eed5e86e255cb81a65f0ffede6d08bc1b6c8cb2d37",
+    "frame": "snapshot"
+  }
+}

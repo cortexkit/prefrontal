@@ -1,0 +1,3 @@
+say: Send the user a message. It shows in their chat at once and returns `sent`, so keep working after it. The user reads you only through say: your text outside tool calls is a working note they may not see. When answering a message, write reply_to before text, and quote only when you answer one of several questions in it.
+
+level: chat (default) shows in the chat only; info also lists it in the user's notices; attention pushes the first one at once and at most one summary an hour; urgent pushes at once. Past 3 urgent messages in an hour, more arrive as attention; past 20 alerts in a day, more arrive as info.

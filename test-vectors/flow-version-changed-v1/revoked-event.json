@@ -1,0 +1,10 @@
+{
+  "headers": {
+    "Ck-Content-Digest": "552f5d790d5e25062f46858cee850147cd68b7f0763ce03c7aad7c26d385ca4c",
+    "Nats-Msg-Id": "daily:1:2",
+    "flow_id": "daily",
+    "seq": "2"
+  },
+  "payload": "",
+  "subject": "ck.account.event.basal.flow_version_changed.v1"
+}

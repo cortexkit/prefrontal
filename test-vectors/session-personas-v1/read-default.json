@@ -1,0 +1,94 @@
+{
+  "frame": "response",
+  "reply": {
+    "result": {
+      "candidates": [
+        {
+          "description": "A quick-session persona for tests.",
+          "eligible": true,
+          "persona": "@cortexkit/persona-session-chat",
+          "title": "@cortexkit/persona-session-chat",
+          "version": "1.0.0"
+        },
+        {
+          "description": "A quick-session persona for tests.",
+          "eligible": true,
+          "persona": "@cortexkit/persona-session-code",
+          "title": "@cortexkit/persona-session-code",
+          "version": "1.0.0"
+        },
+        {
+          "description": "A quick-session persona for tests.",
+          "eligible": true,
+          "persona": "@cortexkit/persona-session-code-web",
+          "title": "@cortexkit/persona-session-code-web",
+          "version": "1.0.0"
+        },
+        {
+          "description": "A person's own quick-session persona.",
+          "eligible": true,
+          "persona": "@example/session-z-code-fork",
+          "title": "Forked code helper",
+          "version": "1.0.0"
+        },
+        {
+          "description": "A person's own quick-session persona.",
+          "eligible": true,
+          "persona": "@example/session-custom",
+          "title": "My code helper",
+          "version": "1.0.0"
+        },
+        {
+          "description": "A person's own quick-session persona.",
+          "eligible": false,
+          "persona": "@example/session-search",
+          "reason": {
+            "capability": "code.read/v1",
+            "code": "session_delivery_unsupported"
+          },
+          "title": "My code helper",
+          "version": "1.0.0"
+        },
+        {
+          "description": "Private quick-session persona.",
+          "eligible": true,
+          "persona": "local:persona-private-session@5a2415f826c53a0bd2474d05f515444ade545b7e633701b05832d16ba5fc64fb",
+          "title": "Z private helper",
+          "version": "5a2415f826c53a0bd2474d05f515444ade545b7e633701b05832d16ba5fc64fb"
+        }
+      ],
+      "slots": [
+        {
+          "description": "A quick-session persona for tests.",
+          "persona": "@cortexkit/persona-session-chat",
+          "state": "ready",
+          "title": "@cortexkit/persona-session-chat",
+          "version": "1.0.0"
+        },
+        {
+          "description": "A quick-session persona for tests.",
+          "persona": "@cortexkit/persona-session-code",
+          "state": "ready",
+          "title": "@cortexkit/persona-session-code",
+          "version": "1.0.0"
+        },
+        {
+          "description": "A quick-session persona for tests.",
+          "persona": "@cortexkit/persona-session-code-web",
+          "state": "ready",
+          "title": "@cortexkit/persona-session-code-web",
+          "version": "1.0.0"
+        }
+      ]
+    }
+  },
+  "request": {
+    "method": "session.personas",
+    "params": {}
+  },
+  "route": {
+    "harness": "fed-phone:example",
+    "principal": "reserved:callosum",
+    "surface": "management"
+  }
+}

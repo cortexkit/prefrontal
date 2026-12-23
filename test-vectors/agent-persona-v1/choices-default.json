@@ -1,0 +1,31 @@
+{
+  "reply": {
+    "result": {
+      "choices": [
+        {
+          "current": true,
+          "default": true,
+          "description": "Default catalog test persona.",
+          "id": "@cortexkit/persona-swe-head",
+          "selectable": true,
+          "source": {
+            "kind": "catalog",
+            "package": "@cortexkit/persona-swe-head",
+            "version": "1.2.3"
+          },
+          "title": "SWE head"
+        }
+      ]
+    }
+  },
+  "request": {
+    "method": "agent.persona_choices",
+    "params": {
+      "agentId": "agent_aaaaaaaa"
+    }
+  },
+  "route": {
+    "harness": "alfonso-desktop",
+    "principal": "direct"
+  }
+}

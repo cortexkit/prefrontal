@@ -1,0 +1,15 @@
+{
+  "reply": "{\"result\":{\"entries\":[{\"kind\":\"folder\",\"modifiedMs\":1700000000123,\"name\":\"archive\"},{\"kind\":\"folder\",\"modifiedMs\":1700000000123,\"name\":\"Drafts\"},{\"kind\":\"file\",\"modifiedMs\":1700000000123,\"name\":\"alpha.txt\",\"size\":3},{\"kind\":\"file\",\"modifiedMs\":1700000000123,\"name\":\"Zebra.txt\",\"size\":5}],\"path\":\"$FIXTURE_ROOT/field-notes\",\"total\":4,\"truncated\":false}}",
+  "request": {
+    "method": "operator.dir_list",
+    "params": {
+      "path": "$FIXTURE_ROOT/field-notes"
+    },
+    "route": {
+      "harness": "fed-phone:operator-file-fixture",
+      "operator": true,
+      "principal": "reserved:callosum",
+      "session": "ckios-operator-file-fixture"
+    }
+  }
+}

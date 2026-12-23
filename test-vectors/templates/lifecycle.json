@@ -1,0 +1,60 @@
+{
+  "events": [
+    {
+      "events_get_reply": "{\"body\":\"{\\\"agent_id\\\":\\\"agent_0000000000000001\\\",\\\"expires_at\\\":1777593660000,\\\"fire_is_due\\\":false,\\\"flow_id\\\":\\\"watch_465daedef0472710\\\",\\\"next_fire_at_ms\\\":null,\\\"seq\\\":1,\\\"template\\\":\\\"watch\\\",\\\"version\\\":1}\",\"digest\":\"19f9870a997067ec330d9a1898a0872149d9d925d4245aa97c2ad2a90f9d8c72\",\"event_key\":\"watch_465daedef0472710:1\",\"event_name\":\"flow_instance_created\",\"published_at\":1777593720000}",
+      "events_get_request": "{\"event_key\":\"watch_465daedef0472710:1\",\"event_name\":\"flow_instance_created\"}",
+      "headers": {
+        "Ck-Content-Digest": "19f9870a997067ec330d9a1898a0872149d9d925d4245aa97c2ad2a90f9d8c72",
+        "Nats-Msg-Id": "watch_465daedef0472710:1",
+        "agent": "agent_0000000000000001",
+        "flow_id": "watch_465daedef0472710",
+        "seq": "1"
+      },
+      "payload": "",
+      "subject": "ck.account.event.basal.flow_instance_created.v1"
+    },
+    {
+      "events_get_reply": "{\"body\":\"{\\\"agent_id\\\":\\\"agent_0000000000000001\\\",\\\"expires_at\\\":1777593720000,\\\"fire_is_due\\\":false,\\\"flow_id\\\":\\\"watch_465daedef0472710\\\",\\\"next_fire_at_ms\\\":null,\\\"seq\\\":2,\\\"template\\\":\\\"watch\\\",\\\"version\\\":1}\",\"digest\":\"e1699025702c23acbf4bab3a60b1a8ee15599566173e9d23c4572c59eea91db9\",\"event_key\":\"watch_465daedef0472710:2\",\"event_name\":\"flow_instance_extended\",\"published_at\":1777593720000}",
+      "events_get_request": "{\"event_key\":\"watch_465daedef0472710:2\",\"event_name\":\"flow_instance_extended\"}",
+      "headers": {
+        "Ck-Content-Digest": "e1699025702c23acbf4bab3a60b1a8ee15599566173e9d23c4572c59eea91db9",
+        "Nats-Msg-Id": "watch_465daedef0472710:2",
+        "agent": "agent_0000000000000001",
+        "flow_id": "watch_465daedef0472710",
+        "seq": "2"
+      },
+      "payload": "",
+      "subject": "ck.account.event.basal.flow_instance_extended.v1"
+    },
+    {
+      "events_get_reply": "{\"body\":\"{\\\"agent_id\\\":\\\"agent_0000000000000001\\\",\\\"expires_at\\\":1777593720000,\\\"fire_is_due\\\":false,\\\"flow_id\\\":\\\"watch_465daedef0472710\\\",\\\"next_fire_at_ms\\\":null,\\\"params\\\":{\\\"note\\\":\\\"watch Δ\\\"},\\\"seq\\\":3,\\\"template\\\":\\\"watch\\\",\\\"version\\\":1}\",\"digest\":\"4cec33310cf44c41731d929160303552703b9935acbe8d59c5fb2e8cc22c4b1e\",\"event_key\":\"watch_465daedef0472710:3\",\"event_name\":\"flow_instance_expired\",\"published_at\":1777593720000}",
+      "events_get_request": "{\"event_key\":\"watch_465daedef0472710:3\",\"event_name\":\"flow_instance_expired\"}",
+      "headers": {
+        "Ck-Content-Digest": "4cec33310cf44c41731d929160303552703b9935acbe8d59c5fb2e8cc22c4b1e",
+        "Nats-Msg-Id": "watch_465daedef0472710:3",
+        "agent": "agent_0000000000000001",
+        "flow_id": "watch_465daedef0472710",
+        "seq": "3"
+      },
+      "payload": "",
+      "subject": "ck.account.event.basal.flow_instance_expired.v1"
+    },
+    {
+      "events_get_reply": "{\"body\":\"{\\\"agent_id\\\":\\\"agent_0000000000000001\\\",\\\"expires_at\\\":1777593720000,\\\"fire_is_due\\\":false,\\\"flow_id\\\":\\\"watch_465daedef0472710\\\",\\\"next_fire_at_ms\\\":null,\\\"seq\\\":4,\\\"template\\\":\\\"watch\\\",\\\"version\\\":1}\",\"digest\":\"d6cf49d16bc80eca0945cc77d98d09191b39da87b49f8398074264fce5f52460\",\"event_key\":\"watch_465daedef0472710:4\",\"event_name\":\"flow_instance_ended\",\"published_at\":1777593720000}",
+      "events_get_request": "{\"event_key\":\"watch_465daedef0472710:4\",\"event_name\":\"flow_instance_ended\"}",
+      "headers": {
+        "Ck-Content-Digest": "d6cf49d16bc80eca0945cc77d98d09191b39da87b49f8398074264fce5f52460",
+        "Nats-Msg-Id": "watch_465daedef0472710:4",
+        "agent": "agent_0000000000000001",
+        "flow_id": "watch_465daedef0472710",
+        "seq": "4"
+      },
+      "payload": "",
+      "subject": "ck.account.event.basal.flow_instance_ended.v1"
+    }
+  ],
+  "live": {
+    "reply": "{\"instances\":[{\"agent_id\":\"agent_0000000000000001\",\"expires_at\":1777593720000,\"fire_is_due\":false,\"flow_id\":\"watch_465daedef0472710\",\"next_fire_at_ms\":null,\"params\":{\"note\":\"watch Δ\"},\"seq\":3,\"template\":\"watch\",\"version\":1}]}",
+    "request": "{}"
+  }
+}

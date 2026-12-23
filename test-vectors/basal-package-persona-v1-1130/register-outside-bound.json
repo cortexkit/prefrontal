@@ -1,0 +1,34 @@
+{
+  "method": "package.register",
+  "params": {
+    "manifest": "{\"audience\":{\"id\":\"$self\",\"kind\":\"agent\"},\"explanation\":\"Handles a review event for the agent assigned to this package.\",\"id\":\"persona-sample-outside-bound\",\"purpose\":\"Exercise package persona approval.\",\"sinks\":[{\"agent\":\"$audience\",\"break_through\":true,\"digest_max\":\"wake\"}],\"trigger\":{\"events\":[{\"module\":\"plexus\",\"name\":\"pull_request_review\",\"version\":1}]},\"version\":1}",
+    "persona": {
+      "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "id": "alfonso",
+      "source": {
+        "kind": "module",
+        "module": "prefrontal"
+      }
+    },
+    "script": "return 1;"
+  },
+  "reply": {
+    "attempt": 1,
+    "card_id": "card:persona-sample-outside-bound:v1:9e600b5afc142369",
+    "code_hash": "9e600b5afc1423693f2e059c9416973e5ea22eab7c176b0170e18a60dd14d2e8",
+    "dry_run": null,
+    "install_id": "00000000000000000000000000000002",
+    "new": true,
+    "outcome": "card_raised",
+    "package": "persona-sample-outside-bound",
+    "persona": {
+      "approved": false,
+      "card": "filed",
+      "grew": [],
+      "reason": "bound_break_through"
+    },
+    "state": "pending",
+    "version": 1,
+    "warnings": null
+  }
+}

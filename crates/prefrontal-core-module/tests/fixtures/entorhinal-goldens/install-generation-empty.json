@@ -1,0 +1,4 @@
+{
+  "request": { "method": "catalog.install_generation", "params": {} },
+  "response": { "result": { "active": null, "locked": [], "ready": [] } }
+}

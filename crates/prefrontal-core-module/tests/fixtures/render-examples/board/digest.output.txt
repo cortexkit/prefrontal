@@ -1,0 +1,5 @@
+status: status.main status rev 3: Building. | waiting: operator answer <- user
+asks: ask-123 question rev 1: Choose route · 2 options · ask · high
+artifacts: artifact:report show: Report · text · 12 lines
+work: work:wi_1 task rev 4: Board slice · running · work
+7 live blocks (served 4 of 7)

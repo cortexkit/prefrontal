@@ -1,0 +1,114 @@
+{
+  "request_body": {
+    "op": "page.collect",
+    "params": {
+      "harness": "test-harness",
+      "session": "page-session",
+      "entry": "site/index.html",
+      "limits": {
+        "entry_max_bytes": 2097152,
+        "max_files": 64,
+        "max_file_bytes": 8388608,
+        "max_total_bytes": 20971520,
+        "import_depth": 1,
+        "deadline_ms": 5000
+      }
+    }
+  },
+  "frame": {
+    "type": "Response",
+    "channel": 12,
+    "epoch": 1,
+    "corr": 1002,
+    "flags": 0,
+    "flags_binary": false,
+    "body_len": 1474,
+    "body_json": {
+      "op": "page.collect",
+      "status": "ok",
+      "data": {
+        "snapshot": "d8df8acf7ac001bbb32f07f313e4d073",
+        "expires_at_ms": 1792915235897,
+        "entry": "index.html",
+        "files": [
+          {
+            "path": "index.html",
+            "size": 533,
+            "sha256": "10038b36f79397a819c3cc57a1caa99f89304cd9d4f8b1ab79c39919ca8e5d8e",
+            "mime": "text/html"
+          },
+          {
+            "path": "css/site.css",
+            "size": 62,
+            "sha256": "97d95ee2bb2b7bd5c9e09a0637be53c35f2561e71f06966ef42125300ced9028",
+            "mime": "text/css"
+          },
+          {
+            "path": "img/icon.png",
+            "size": 9,
+            "sha256": "5d8fe8025663455c33fe26f83783ec4a3e51b83011e8f57efb8163d0098c4598",
+            "mime": "image/png"
+          },
+          {
+            "path": "img/logo mark.png",
+            "size": 9,
+            "sha256": "2323e0e7da7ccf37a49d86b32ddebe5002af71ed9c27aba1a43da7eb918bd438",
+            "mime": "image/png"
+          },
+          {
+            "path": "img/logo@2x.png",
+            "size": 11,
+            "sha256": "4cf95e7af19290bc82323c0771abc973da8f49a6f52f6df31aabdebabce2c706",
+            "mime": "image/png"
+          },
+          {
+            "path": "app.js",
+            "size": 21,
+            "sha256": "29766197f53401db685f890ab504c52dec8c3388ab437adfb618e2150615f9b4",
+            "mime": "text/javascript"
+          },
+          {
+            "path": "img/bg.png",
+            "size": 7,
+            "sha256": "6f053108dd13dca4462833eb2fe79be1dc94150224090254dc0eeb667639a1c1",
+            "mime": "image/png"
+          }
+        ],
+        "omitted": [
+          {
+            "path": "https://cdn.example.com/x.css",
+            "reason": "remote"
+          },
+          {
+            "path": "data:image/png;base64,AAAA",
+            "reason": "not_relative"
+          },
+          {
+            "path": "//cdn.example.com/p.png",
+            "reason": "remote"
+          },
+          {
+            "path": "http://example.com/h.png",
+            "reason": "remote"
+          },
+          {
+            "path": "img/missing.png",
+            "reason": "missing"
+          },
+          {
+            "path": "cache.db",
+            "reason": "denied"
+          },
+          {
+            "path": "../../outside.png",
+            "reason": "denied"
+          },
+          {
+            "path": "css/theme.css",
+            "reason": "depth_limit"
+          }
+        ]
+      }
+    }
+  }
+}

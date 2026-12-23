@@ -1,0 +1,17 @@
+{
+  "reply": {
+    "lastSeq": 8,
+    "mentionCount": 0,
+    "moved": true,
+    "readSeq": 6,
+    "roomId": "rm_read_vector_channel",
+    "unreadCount": 1
+  },
+  "request": {
+    "method": "rooms.mark_read",
+    "params": {
+      "roomId": "rm_read_vector_channel",
+      "throughSeq": 6
+    }
+  }
+}

@@ -1,0 +1,141 @@
+{
+  "list": {
+    "reply": {
+      "nextCursor": null,
+      "reviews": [
+        {
+          "agentId": "<head-agent-id>",
+          "agentReplies": 0,
+          "askId": null,
+          "createdAtMs": "<served-at>",
+          "id": "<review-2>",
+          "lastAgentReplyAtMs": null,
+          "notes": 1,
+          "openNotes": 1,
+          "rounds": 1,
+          "subject": {
+            "computer": "<computer>",
+            "kind": "file",
+            "path": "<project-root>/plan.md",
+            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          },
+          "title": "plan.md",
+          "updatedAtMs": "<served-at>"
+        },
+        {
+          "agentId": "<head-agent-id>",
+          "agentReplies": 1,
+          "askId": null,
+          "createdAtMs": "<served-at>",
+          "id": "<review-1>",
+          "lastAgentReplyAtMs": "<served-at>",
+          "notes": 4,
+          "openNotes": 4,
+          "rounds": 2,
+          "subject": {
+            "computer": "<computer>",
+            "kind": "file",
+            "path": "<project-root>/plan.md",
+            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          },
+          "title": "plan.md",
+          "updatedAtMs": "<served-at>"
+        }
+      ]
+    },
+    "request": {
+      "method": "review.list",
+      "params": {
+        "subject": {
+          "kind": "file",
+          "path": "<project-root>/plan.md"
+        }
+      }
+    }
+  },
+  "secondReview": {
+    "reply": {
+      "clientNoteIds": {
+        "c1": "n1"
+      },
+      "replayed": false,
+      "review": {
+        "agentId": "<head-agent-id>",
+        "askId": null,
+        "createdAtMs": "<served-at>",
+        "id": "<review-2>",
+        "notes": [
+          {
+            "anchor": null,
+            "attachments": [],
+            "author": {
+              "kind": "user"
+            },
+            "clientNoteId": "c1",
+            "createdAtMs": "<served-at>",
+            "id": "n1",
+            "kind": "question",
+            "reason": null,
+            "replacement": null,
+            "replies": [],
+            "round": 1,
+            "severity": null,
+            "state": "open",
+            "stateAtMs": null,
+            "stateBy": null,
+            "text": "Is this the final version?"
+          }
+        ],
+        "openedBy": {
+          "kind": "user"
+        },
+        "rounds": [
+          {
+            "createdAtMs": "<served-at>",
+            "delivery": {
+              "state": "pending"
+            },
+            "hasSnapshot": false,
+            "number": 1,
+            "sendId": "send-open-2",
+            "sender": {
+              "kind": "user"
+            },
+            "snapshot": {
+              "reason": "file_unreadable",
+              "state": "unavailable"
+            },
+            "version": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        ],
+        "subject": {
+          "computer": "<computer>",
+          "kind": "file",
+          "path": "<project-root>/plan.md",
+          "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        },
+        "updatedAtMs": "<served-at>"
+      },
+      "round": 1
+    },
+    "request": {
+      "method": "review.create",
+      "params": {
+        "agent": "<head-agent-id>",
+        "notes": [
+          {
+            "clientNoteId": "c1",
+            "kind": "question",
+            "text": "Is this the final version?"
+          }
+        ],
+        "sendId": "send-open-2",
+        "subject": {
+          "kind": "file",
+          "path": "<project-root>/plan.md",
+          "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      }
+    }
+  }
+}

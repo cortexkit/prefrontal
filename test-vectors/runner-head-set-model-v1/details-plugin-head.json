@@ -1,0 +1,27 @@
+{
+  "operator": true,
+  "reply": {
+    "activeCounts": {},
+    "closedAsks": [],
+    "paused": [],
+    "pausedCounts": {},
+    "project": {
+      "id": "project-plugin"
+    },
+    "reports": [],
+    "running": [],
+    "runningCounts": {},
+    "statusHistory": [],
+    "timeline": {
+      "events": []
+    },
+    "work": [],
+    "workCounts": {}
+  },
+  "request": {
+    "method": "agent.details",
+    "params": {
+      "agentId": "agent_00000022"
+    }
+  }
+}

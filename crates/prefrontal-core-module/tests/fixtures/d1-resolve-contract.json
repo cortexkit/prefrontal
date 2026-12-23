@@ -1,0 +1,49 @@
+{
+ "schema": "d1-resolve-contract-v3",
+ "forms": [
+  {
+   "name": "initial_stamping",
+   "transport": {
+    "method": "resolve",
+    "params": {
+     "canonicalRoot": "${canonical_query}"
+    }
+   },
+   "fixture": "projects_consumer::tests::resolve_forms_are_explicit_and_non_inferable"
+  },
+  {
+   "name": "revalidation",
+   "transport": {
+    "method": "resolve",
+    "params": {
+     "canonicalRoot": "${stored_origin_canonical_query}"
+    }
+   },
+   "fixture": "projects_consumer::tests::revalidation_sends_exactly_the_stored_origin_as_canonical_root"
+  }
+ ],
+ "reply_fields": [
+  "projectId",
+  "via",
+  "gone",
+  "workspaceRoot",
+  "canonicalRoot",
+  "roots",
+  "matchedRoot",
+  "sourceRoot",
+  "rootRecords",
+  "bindingStatus"
+ ],
+ "reviewed_commit": "entorhinal@07a351e755c52b3580fdb522396f2448b659bbf7",
+ "optional_request_fields": [
+  "executionBinding"
+ ],
+ "root_record_fields": [
+  "root",
+  "remotes",
+  "identity",
+  "incarnation",
+  "registrationEpoch",
+  "approval"
+ ]
+}

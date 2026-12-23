@@ -1,0 +1,28 @@
+{
+  "boards": [
+    {
+      "agentId": "ag_live_sample",
+      "session": "ses_live_board_sample",
+      "version": "bv2-55509be738342c10f53d098c91c92c88"
+    },
+    {
+      "agentId": "ag_sessionless_sample",
+      "session": "ag_sessionless_sample",
+      "version": "bv2-b1a583d616b094df2c5fc08d67eadec0"
+    },
+    {
+      "agentId": "ag_missing",
+      "error": {
+        "code": "not_found",
+        "message": "This agent has no board: only a head has one, and no head by this id is known here."
+      }
+    }
+  ],
+  "cursor": {
+    "incarnation": "00000000000000000000000000000000",
+    "scope": "40cb8694ea7f9b79e56d49efcb546b32abe8cedde65d6062a6a3113b22ae2501",
+    "seq": 8
+  },
+  "full": true,
+  "kind": "changes"
+}

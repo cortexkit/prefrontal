@@ -1,0 +1,21 @@
+{
+  "request": {
+    "method": "session.release",
+    "params": {
+      "expect": {
+        "history_version": 0,
+        "incarnation": "inc_cb8eeb887ebf46d9a93acb9497bcf292",
+        "last_ordinal": 1
+      }
+    }
+  },
+  "response": {
+    "refusal": {
+      "code": "run_active",
+      "detail": {
+        "state": "active"
+      },
+      "message": "a run is active or paused, or a send is queued"
+    }
+  }
+}

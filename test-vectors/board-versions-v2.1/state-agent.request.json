@@ -1,0 +1,6 @@
+{
+  "method": "board.state",
+  "params": {
+    "agentId": "agent_vector_head"
+  }
+}

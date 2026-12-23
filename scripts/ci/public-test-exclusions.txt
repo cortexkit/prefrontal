@@ -1,0 +1,4 @@
+# Nextest binary ID, a space, the full test name, a tab, and the prerequisite.
+prefrontal-bus-rig::it a1_supervised_lifecycle::a1_supervised_nats_restart_records_sigterm_and_control_hits_drain_ceiling	Builds and runs the real subc daemon under NATS supervision.
+prefrontal-core-module::e2e tool_provider_catalog_e2e::forwarding_tool_catalog_does_not_duplicate_cerebellum	Serves the head catalog through a real subc daemon.
+prefrontal-core-module::e2e tool_provider_catalog_e2e::forwarding_tool_catalog_passes_the_tool_provider_conformance_suite	Exercises the forwarding conformance kit through a real subc daemon.

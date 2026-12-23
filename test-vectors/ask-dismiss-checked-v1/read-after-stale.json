@@ -1,0 +1,39 @@
+{
+  "reply": {
+    "result": {
+      "answerKind": "free_form",
+      "answerPhotos": true,
+      "askedAt": 1000,
+      "askerAgentID": "<asking-agent>",
+      "askerSessionID": "<asking-session>",
+      "blocking": false,
+      "deliver": "phone",
+      "materialDamage": false,
+      "purpose": "general",
+      "question": "Deploy the release despite the failing smoke test?",
+      "recipientKind": "user",
+      "renudgeAttempts": 0,
+      "requestID": "ask-revised",
+      "revision": 2,
+      "revisions": [
+        {
+          "question": "Deploy the release now?",
+          "revision": 1,
+          "supersededAtMs": 1500
+        }
+      ],
+      "silencePolicy": {
+        "effectiveAutonomy": 0.0,
+        "mode": "block"
+      },
+      "updatedAtMs": 1500,
+      "urgency": "normal"
+    }
+  },
+  "request": {
+    "method": "ask.get",
+    "params": {
+      "requestID": "ask-revised"
+    }
+  }
+}

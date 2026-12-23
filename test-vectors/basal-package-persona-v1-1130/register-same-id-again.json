@@ -1,0 +1,36 @@
+{
+  "method": "package.register",
+  "params": {
+    "manifest": "{\"audience\":{\"id\":\"$self\",\"kind\":\"agent\"},\"explanation\":\"Handles a review event for the agent assigned to this package.\",\"id\":\"persona-sample\",\"purpose\":\"Exercise package persona approval.\",\"sinks\":[{\"agent\":\"$audience\",\"digest_max\":\"silent\"}],\"trigger\":{\"events\":[{\"module\":\"plexus\",\"name\":\"pull_request_review\",\"version\":1}]},\"version\":1}",
+    "persona": {
+      "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "id": "alfonso",
+      "source": {
+        "kind": "module",
+        "module": "prefrontal"
+      }
+    },
+    "script": "return 1;"
+  },
+  "reply": {
+    "approval": {
+      "kind": "persona"
+    },
+    "attempt": null,
+    "card_id": null,
+    "code_hash": "f3e0d74dba6069da454bc80043ff9e331c3ce377da381ac0743264e6c6e027ff",
+    "dry_run": null,
+    "new": false,
+    "outcome": "approved",
+    "package": "persona-sample",
+    "persona": {
+      "approved": true,
+      "card": "none",
+      "grew": [],
+      "reason": null
+    },
+    "state": "approved",
+    "version": 1,
+    "warnings": null
+  }
+}

@@ -1,0 +1,4 @@
+The plan-reader-* and preflight-* pairs were copied verbatim from plexus at 10c29c4a (crates/plexus-module/tests/fixtures/tool-catalog/), generated there from the real tool.catalog reply().
+generation and catalog_digest hash every plexus tool definition, so they change with any plexus description or schema change; pin tool names, tags and the tools array, not those two values.
+
+The composed-head-* pairs use the tool descriptors from ../live-presets-1124/plexus/head.reply.json. They are composition fixtures, not owner captures of the parameterized requests.

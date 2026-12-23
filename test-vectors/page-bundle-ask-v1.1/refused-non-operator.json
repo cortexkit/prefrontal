@@ -1,0 +1,14 @@
+{
+  "reply": {
+    "code": "operator_carrier_required",
+    "message": "page.bundle is admitted only for the desktop app the daemon trusts; trust this build with `ck app trust`"
+  },
+  "request": {
+    "method": "page.bundle",
+    "params": {
+      "artifact": "0",
+      "ask": "ask-never-filed"
+    }
+  },
+  "tag": "page-bundle-vectors-v1.1"
+}

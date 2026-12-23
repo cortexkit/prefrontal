@@ -1,0 +1,1 @@
+{"kind":"control","cursor":{"wal_seq":9,"sub_index":0,"incarnation":"383f2e73e8902fdaf3fc75f5f9e21eab","digest":"5954786e6b3c00c9"},"unit":{"type":"assistant_message","message":{"message_id":"m","content":[{"type":"text","text":"First answer."}]}},"seq":5,"event":{"type":"message_finished","mid":"g61fdc3872d79c818.6"}}

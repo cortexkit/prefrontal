@@ -1,0 +1,17 @@
+{
+  "now_ms": 1800000000000,
+  "value": {
+    "delivery": {
+      "mutation_evidence": [
+        {
+          "applied_evidence": "src/a.rs | 1 + then empty",
+          "captured_output": "test byte_pin ... FAILED",
+          "control": "changed one character",
+          "expected_red": "byte_pin",
+          "outcome": "reddened"
+        }
+      ]
+    },
+    "id": "wi_show"
+  }
+}

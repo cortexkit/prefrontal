@@ -1,0 +1,22 @@
+{
+  "frame": "error",
+  "reply": {
+    "code": "session_scope_required",
+    "message": "head/session actions require a scoped route; restart the host and open core management under this session's scope"
+  },
+  "request": {
+    "method": "rooms.post",
+    "params": {
+      "now": 1800000000500,
+      "roomId": "rm_desktop_channel",
+      "sendId": "desk-post-1",
+      "text": "From the desktop"
+    }
+  },
+  "route": {
+    "harness": "ck-desktop",
+    "principal": "reserved:basal",
+    "scope": null,
+    "session": "ckdesk-install"
+  }
+}

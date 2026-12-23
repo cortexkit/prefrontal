@@ -1,0 +1,28 @@
+{
+  "frame": "response",
+  "reply": {
+    "result": {
+      "places": [
+        {
+          "kind": "home",
+          "label": "Home",
+          "path": "/home/example"
+        },
+        {
+          "kind": "drive",
+          "label": "File System",
+          "path": "/"
+        }
+      ]
+    }
+  },
+  "request": {
+    "method": "folder.browse",
+    "params": {}
+  },
+  "route": {
+    "harness": "fed-app:example",
+    "principal": "reserved:callosum",
+    "surface": "management"
+  }
+}

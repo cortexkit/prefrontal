@@ -1,0 +1,14 @@
+{
+  "now_ms": 1800000000000,
+  "outcome": "error",
+  "reply": {
+    "code": "attachment_unknown",
+    "message": "unknown attachment id att_ffffffffffffffff"
+  },
+  "request": {
+    "method": "attachment.status",
+    "params": {
+      "attachment_id": "att_ffffffffffffffff"
+    }
+  }
+}

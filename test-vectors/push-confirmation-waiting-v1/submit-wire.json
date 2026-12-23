@@ -1,0 +1,12 @@
+{
+  "callosum": {
+    "now_ms": "1800000000456",
+    "waiting": "{\"method\":\"callosum.push_submit\",\"params\":{\"collapse_id\":\"confirmation:7640d2f6389a\",\"environment\":\"sandbox\",\"expires_at_ms\":\"1800000290456\",\"interruption_level\":\"active\",\"kind\":\"confirmation_waiting\",\"sealed_payload_base64\":\"AgICAgICAgICAg==\",\"target_x25519_pubkey_hex\":\"abababababababababababababababababababababababababababababababab\"}}",
+    "withdrawal_now_ms": "1800000290457",
+    "withdrawal": "{\"method\":\"callosum.push_submit\",\"params\":{\"collapse_id\":\"confirmation:7640d2f6389a\",\"environment\":\"sandbox\",\"interruption_level\":\"active\",\"kind\":\"retraction\",\"sealed_payload_base64\":\"AgICAgICAgICAg==\",\"target_x25519_pubkey_hex\":\"abababababababababababababababababababababababababababababababab\"}}"
+  },
+  "cloud": {
+    "now_ms": "1797551776513",
+    "waiting": "{\"x25519_pubkey_hex\":\"2121212121212121212121212121212121212121212121212121212121212121\",\"environment\":\"sandbox\",\"sealed_payload_base64\":\"AgAAAAAAAAAAAA==\",\"collapse_id\":\"confirmation-contract\",\"interruption_level\":\"active\",\"kind\":\"confirmation_waiting\",\"expires_at_ms\":\"1797551836987\"}"
+  }
+}

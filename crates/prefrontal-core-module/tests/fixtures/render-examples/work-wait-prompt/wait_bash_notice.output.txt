@@ -1,0 +1,2 @@
+Wrong tool: background_wait only accepts Fonso background task IDs (bg_...). You passed AFT bash job ID(s). Use bash_status for bash jobs, or wait for the bash completion reminder.
+bash task IDs: bash-fixture

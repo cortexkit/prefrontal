@@ -1,0 +1,17 @@
+{
+  "reply": "{\"error\":{\"code\":\"artifact_not_byte_backed\",\"message\":\"artifact art_0000000000000002 is a link and has no readable bytes\"}}",
+  "request": {
+    "method": "artifact.read",
+    "params": {
+      "artifact_id": "art_0000000000000002",
+      "offset": 0
+    },
+    "route": {
+      "harness": "fed-phone:artifact-reader-fixture",
+      "operator": true,
+      "principal": "reserved:callosum",
+      "project_id": "phone-reader-project",
+      "session": "ses_artifact_reader_phone"
+    }
+  }
+}

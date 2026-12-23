@@ -1,0 +1,7 @@
+{
+  "content": "The tool ran, but its output exceeded 64 KiB and was discarded. The call must not be repeated just to see the output.\ncode: tool_result_too_large\ndetail: {\"reason\":\"tool_result_too_large\",\"bytes\":67537,\"limit\":65536}",
+  "is_error": true,
+  "part": "m2#0",
+  "tool_call_id": "cut-fixture",
+  "type": "tool_result"
+}

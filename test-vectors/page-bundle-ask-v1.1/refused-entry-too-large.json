@@ -1,0 +1,28 @@
+{
+  "ask_get_excerpt": {
+    "attachments": [
+      {
+        "byteCount": 2097153,
+        "index": 0,
+        "mime": "text/html",
+        "title": "report.html"
+      }
+    ],
+    "requestID": "<ask:refused-entry-too-large>"
+  },
+  "reply": {
+    "code": "entry_too_large",
+    "detail": {
+      "ask": "<ask:refused-entry-too-large>"
+    },
+    "message": "page.bundle: attachment 0 is 2097153 bytes; the limit is 2097152"
+  },
+  "request": {
+    "method": "page.bundle",
+    "params": {
+      "artifact": "0",
+      "ask": "<ask:refused-entry-too-large>"
+    }
+  },
+  "tag": "page-bundle-vectors-v1.1"
+}

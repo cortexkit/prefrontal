@@ -1,0 +1,45 @@
+{
+  "before_commit": "2e313335bc53f81aae991a571747514ca7b6f853",
+  "after_commit": "c42461fe98bb9015cdb29c5d13255e8b8800329d",
+  "binary_sha256": {
+    "before": "3db32394b1a142e58b0f70631bb6843820410ac15f0ad695bcf635a1a471362d",
+    "after": "d53751afd52bbdf276e00f2b71ce3f04ff6c03bd219d731e2aef8cd7e050faf7"
+  },
+  "provider_source_git_blob": {
+    "before": "a322721ef40d539a9697e200f70738088c9db2e1",
+    "after": "c79a7f3270be3edf5ac649e791c72f6c12c18250"
+  },
+  "changed_json_paths": {
+    "five-hour.run-status": [
+      "result.error.class",
+      "result.error.credential_id",
+      "result.error.provider_code"
+    ],
+    "five-hour.run-result": [
+      "result.error.class",
+      "result.error.credential_id",
+      "result.error.provider_code"
+    ],
+    "billing-pricing.run-status": [
+      "result.error.class",
+      "result.error.credential_id",
+      "result.error.provider_code"
+    ],
+    "billing-pricing.run-result": [
+      "result.error.class",
+      "result.error.credential_id",
+      "result.error.provider_code"
+    ],
+    "billing-membership.run-status": [
+      "result.error.class",
+      "result.error.credential_id",
+      "result.error.provider_code"
+    ],
+    "billing-membership.run-result": [
+      "result.error.class",
+      "result.error.credential_id",
+      "result.error.provider_code"
+    ]
+  },
+  "sample_count": 12
+}

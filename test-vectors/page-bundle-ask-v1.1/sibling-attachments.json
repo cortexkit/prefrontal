@@ -1,0 +1,99 @@
+{
+  "ask_get_excerpt": {
+    "attachments": [
+      {
+        "byteCount": 123,
+        "index": 0,
+        "mime": "text/html",
+        "title": "report.html"
+      },
+      {
+        "byteCount": 61,
+        "index": 1,
+        "mime": "text/css",
+        "title": "Style.css"
+      },
+      {
+        "byteCount": 18,
+        "index": 2,
+        "mime": "text/css",
+        "title": "Theme.css"
+      },
+      {
+        "byteCount": 9,
+        "index": 3,
+        "mime": "image/png",
+        "title": "Logo Mark.png"
+      },
+      {
+        "byteCount": 32,
+        "index": 4,
+        "mime": "text/html",
+        "title": "notes.html"
+      }
+    ],
+    "requestID": "<ask:sibling-attachments>"
+  },
+  "manifest": {
+    "agent": "<asking-agent>",
+    "created_at_ms": "<served-at>",
+    "entry": "report.html",
+    "files": {
+      "Assets/Style.css": {
+        "artifact": "<file:sibling-attachments:Assets/Style.css>",
+        "mime": "text/css",
+        "sha256": "5d5fbb5cec08230bca60a673b3ea7d416c4f6f411975cdd15fbdd85b2a6e9e7e",
+        "size": 61
+      },
+      "Assets/Theme.css": {
+        "artifact": "<file:sibling-attachments:Assets/Theme.css>",
+        "mime": "text/css",
+        "sha256": "0af36560c6cb8bd1a80d0d8ceae12418197af74f7620a705249781f918398d72",
+        "size": 18
+      },
+      "Logo Mark.png": {
+        "artifact": "<file:sibling-attachments:Logo Mark.png>",
+        "mime": "image/png",
+        "sha256": "2323e0e7da7ccf37a49d86b32ddebe5002af71ed9c27aba1a43da7eb918bd438",
+        "size": 9
+      },
+      "notes.html": {
+        "artifact": "<file:sibling-attachments:notes.html>",
+        "mime": "text/html",
+        "sha256": "ff373993749e64fa7592766cc81f54800e89c22203854bee0e08620d51ae40c6",
+        "size": 32
+      },
+      "report.html": {
+        "artifact": "<file:sibling-attachments:report.html>",
+        "mime": "text/html",
+        "sha256": "8a43c917ef07ca4b0e3a52116299ee0f1c867796197caa93ab2e3d9ec047f8f7",
+        "size": 123
+      }
+    },
+    "network": "unknown",
+    "omitted": [],
+    "session": {
+      "harness": "opencode",
+      "session": "<asking-session>"
+    },
+    "version": 1
+  },
+  "reply": {
+    "result": {
+      "bundle": "<bundle:sibling-attachments>",
+      "bytes": 243,
+      "entry": "report.html",
+      "files": 5,
+      "omitted": [],
+      "reused": false
+    }
+  },
+  "request": {
+    "method": "page.bundle",
+    "params": {
+      "artifact": "0",
+      "ask": "<ask:sibling-attachments>"
+    }
+  },
+  "tag": "page-bundle-vectors-v1.1"
+}

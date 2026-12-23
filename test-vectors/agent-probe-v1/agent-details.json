@@ -1,0 +1,74 @@
+{
+  "replies": [
+    {
+      "result": {
+        "activeCounts": {},
+        "closedAsks": [],
+        "paused": [],
+        "pausedCounts": {},
+        "pendingPlanChanges": 0,
+        "probe": true,
+        "project": {
+          "id": "project-team",
+          "roots": [
+            "/projects/team"
+          ],
+          "working_root": "/fixture"
+        },
+        "reports": [],
+        "runnerHeadModel": {
+          "model": "example",
+          "provider": "example",
+          "service_tier": "standard"
+        },
+        "runnerModule": "runner",
+        "running": [],
+        "runningCounts": {},
+        "statusHistory": [],
+        "timeline": {
+          "events": []
+        },
+        "work": [],
+        "workCounts": {}
+      }
+    },
+    {
+      "result": {
+        "activeCounts": {},
+        "closedAsks": [],
+        "paused": [],
+        "pausedCounts": {},
+        "project": {
+          "id": "project-other"
+        },
+        "reports": [],
+        "running": [],
+        "runningCounts": {},
+        "statusHistory": [],
+        "timeline": {
+          "events": []
+        },
+        "work": [],
+        "workCounts": {}
+      }
+    }
+  ],
+  "requests": [
+    {
+      "method": "agent.details",
+      "params": {
+        "agentId": "agent_aabb0001"
+      }
+    },
+    {
+      "method": "agent.details",
+      "params": {
+        "agentId": "agent_aabb0002"
+      }
+    }
+  ],
+  "route": {
+    "harness": "fed-phone:probe-fixture",
+    "principal": "reserved:callosum"
+  }
+}

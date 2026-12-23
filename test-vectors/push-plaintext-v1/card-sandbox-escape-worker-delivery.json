@@ -1,0 +1,12 @@
+{
+  "agentId": "agent-grace",
+  "agentName": "Grace",
+  "cardKind": "sandbox_escape",
+  "elicitationId": "el_sandbox_worker",
+  "eventAtMs": 7003,
+  "kind": "elicitation",
+  "machineId": "machine-from-hello",
+  "subject": "Grace in project CortexKit",
+  "viaWorker": true,
+  "notificationId": "el_sandbox_worker.a033b79e34025474"
+}

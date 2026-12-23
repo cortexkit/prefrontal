@@ -1,0 +1,106 @@
+{
+  "pending_send_status": {
+    "run_id": "run_5cbf34a36660f4d4845f1ff2",
+    "state": "pending",
+    "submission_id": "[\"stopper\",\"interrupt\"]"
+  },
+  "retract_while_waiting": "already_started",
+  "send_reply": {
+    "run_id": "run_5cbf34a36660f4d4845f1ff2",
+    "state": "active"
+  },
+  "sender_head": {
+    "first_ordinal": 1,
+    "head": {
+      "session": "f707e21eba8b56ce",
+      "sub_index": 0,
+      "wal_seq": 2
+    },
+    "history_version": 0,
+    "incarnation": "inc_f707e21eba8b56ce99bbed45b2d6fe98",
+    "input": {
+      "attachments": "no",
+      "mime_types": [
+        "image/png"
+      ],
+      "modalities": [
+        "text"
+      ]
+    },
+    "last_ordinal": 3,
+    "model": {
+      "model": "reader",
+      "provider": "example"
+    },
+    "sender": {
+      "interrupt": true,
+      "modes": [
+        "tool_result",
+        "turn_system_cleared",
+        "steer"
+      ]
+    },
+    "updated_at": 1700000000000
+  },
+  "stopped_run_result": {
+    "finish": "other",
+    "run_id": "run_143e460ad01a0236ab3f3c0a",
+    "state": "cancelled",
+    "usage": {
+      "by_model": [
+        {
+          "model": "reader",
+          "provider": "example",
+          "steps": 1,
+          "unreported_steps": 1
+        }
+      ],
+      "steps": 1,
+      "unreported_steps": 1
+    }
+  },
+  "stopped_run_status": {
+    "final_step_finish_reason": "aborted",
+    "finish": "other",
+    "state": "cancelled",
+    "undelivered_steers": [],
+    "usage": {
+      "by_model": [
+        {
+          "model": "reader",
+          "provider": "example",
+          "steps": 1,
+          "unreported_steps": 1
+        }
+      ],
+      "steps": 1,
+      "unreported_steps": 1
+    }
+  },
+  "successor_run_status": {
+    "final_step_finish_reason": "stop",
+    "finish": "stop",
+    "state": "completed",
+    "undelivered_steers": [],
+    "usage": {
+      "by_model": [
+        {
+          "model": "reader",
+          "provider": "example",
+          "steps": 1,
+          "unreported_steps": 1
+        }
+      ],
+      "steps": 1,
+      "unreported_steps": 1
+    }
+  },
+  "successor_send_status": {
+    "delivered": {
+      "as": "turn",
+      "ref": "run_5cbf34a36660f4d4845f1ff2"
+    },
+    "run_id": "run_5cbf34a36660f4d4845f1ff2",
+    "state": "active"
+  }
+}

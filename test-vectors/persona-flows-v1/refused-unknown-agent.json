@@ -1,0 +1,18 @@
+{
+  "frame": "error",
+  "reply": {
+    "code": "agent_unknown",
+    "message": "agent must resolve to one agent"
+  },
+  "request": {
+    "method": "persona.flows.list",
+    "params": {
+      "agent": "agent_sample_missing"
+    }
+  },
+  "route": {
+    "operator_app": "alfonso-desktop",
+    "principal": "direct",
+    "surface": "management"
+  }
+}

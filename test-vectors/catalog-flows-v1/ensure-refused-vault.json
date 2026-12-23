@@ -1,0 +1,16 @@
+{
+  "request": {
+    "method": "flow.instance.ensure",
+    "params": {
+      "agent_id": "agent_0123456789abcdef",
+      "generation": 2,
+      "package": "example--flow-watch"
+    }
+  },
+  "response": {
+    "error": {
+      "code": "secret_vault_choice_required",
+      "message": "secret_vault_choice_required"
+    }
+  }
+}

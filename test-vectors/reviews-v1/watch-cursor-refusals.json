@@ -1,0 +1,81 @@
+{
+  "ahead": {
+    "error": {
+      "code": "invalid_cursor",
+      "detail": {
+        "reason": "ahead"
+      },
+      "message": "cursor is not one review.watch returned"
+    },
+    "request": {
+      "method": "review.watch",
+      "params": {
+        "cursor": "<review-1>:1005",
+        "review": "<review-1>"
+      }
+    }
+  },
+  "currentCursor": {
+    "reply": {
+      "cursor": "<review-1>:5",
+      "events": [],
+      "more": false,
+      "review": "<review-1>"
+    },
+    "request": {
+      "method": "review.watch",
+      "params": {
+        "cursor": "<review-1>:5",
+        "review": "<review-1>"
+      }
+    }
+  },
+  "legacy": {
+    "error": {
+      "code": "invalid_cursor",
+      "detail": {
+        "reason": "legacy"
+      },
+      "message": "cursor is not one review.watch returned"
+    },
+    "request": {
+      "method": "review.watch",
+      "params": {
+        "cursor": "5",
+        "review": "<review-1>"
+      }
+    }
+  },
+  "malformed": {
+    "error": {
+      "code": "invalid_cursor",
+      "detail": {
+        "reason": "malformed"
+      },
+      "message": "cursor is not one review.watch returned"
+    },
+    "request": {
+      "method": "review.watch",
+      "params": {
+        "cursor": "not-a-cursor",
+        "review": "<review-1>"
+      }
+    }
+  },
+  "otherReview": {
+    "error": {
+      "code": "invalid_cursor",
+      "detail": {
+        "reason": "other_review"
+      },
+      "message": "cursor is not one review.watch returned"
+    },
+    "request": {
+      "method": "review.watch",
+      "params": {
+        "cursor": "<review-2>:6",
+        "review": "<review-1>"
+      }
+    }
+  }
+}

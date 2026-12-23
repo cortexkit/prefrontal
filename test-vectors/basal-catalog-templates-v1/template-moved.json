@@ -1,0 +1,22 @@
+{
+  "request": {
+    "method": "flow.instantiate",
+    "params": {
+      "agent_id": "agent_0123456789abcdef",
+      "expires_in": "30m",
+      "params": {
+        "count": 2
+      },
+      "template": "remind-at"
+    }
+  },
+  "response": {
+    "error": {
+      "code": "template_moved",
+      "detail": {
+        "use": "cortexkit--flow-remind-at"
+      },
+      "message": "the template has moved to cortexkit--flow-remind-at"
+    }
+  }
+}

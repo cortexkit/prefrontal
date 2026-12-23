@@ -1,0 +1,1 @@
+{"frame":"error","reply":{"code":"invalid_request","message":"agent_id must not be blank"},"request":{"method":"dnd.set","params":{"scope":{"agent_id":"","kind":"agent"},"until_ms":1700000060000}}}

@@ -1,0 +1,1 @@
+{"code":"invalid_params","message":"a tag read window requires tag_read_history","detail":{"field":"window"}}

@@ -1,0 +1,21 @@
+{
+  "error": {
+    "code": "invalid_subject",
+    "detail": {
+      "mime": "image/png"
+    },
+    "message": "Only text documents take notes today; attachment type image/png is not supported. Nothing was saved."
+  },
+  "request": {
+    "method": "review.create",
+    "params": {
+      "notes": [],
+      "sendId": "send-artifact-image",
+      "subject": {
+        "artifact": "<artifact-image>",
+        "kind": "artifact",
+        "sha256": "8f8cbb7dcf46e0bc7d53265749a6c17d116093a6ba95e442764060c76fd4a86c"
+      }
+    }
+  }
+}

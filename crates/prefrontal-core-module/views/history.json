@@ -1,0 +1,5090 @@
+[
+  {
+    "tool": "ask",
+    "schema_digest": "7a2244dbcff350adf2dabad9f354f7cba5b9e5633477317c448810a0dc4526cb",
+    "semantics": 1,
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "description": "create (default), list, read, update, dismiss, append, answer or escalate",
+          "enum": [
+            "create",
+            "list",
+            "read",
+            "update",
+            "dismiss",
+            "append",
+            "answer",
+            "escalate"
+          ],
+          "type": "string"
+        },
+        "answer": {
+          "description": "answer: your answer to a question routed to you, one of its options or your own words",
+          "type": "string"
+        },
+        "answers": {
+          "description": "answer: your answers to a form routed to you, by question id",
+          "type": "object"
+        },
+        "attachments": {
+          "description": "what the user would open to decide; attach it, never paste it into the text: file paths, URLs or artifact ids, as strings or {path}/{url}/{artifact_id} objects. Issue and pull request links in the text are added automatically; files are not. A file is a copy, refreshed when you write on the ask again.",
+          "items": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "mime": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "path"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "mime": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "url": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "url"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "artifact_id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "artifact_id"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "type": "array"
+        },
+        "context": {
+          "description": "at most five short sentences: the problem this ask solves, what is true now, what each option does, and why the default",
+          "type": "string"
+        },
+        "default_decision": {
+          "description": "the option used if no answer arrives, copied word for word; with material damage, the option that changes nothing",
+          "type": "string"
+        },
+        "entries": {
+          "description": "read: entries to show in full: \"all\", or numbers and ranges such as \"12,30-34\"",
+          "type": "string"
+        },
+        "follow_up": {
+          "description": "update: reopen an answered form with 1-3 new questions",
+          "type": "boolean"
+        },
+        "id": {
+          "description": "the ask id, for read, update, dismiss, append, answer and escalate",
+          "type": "string"
+        },
+        "material_damage": {
+          "description": "true for credentials, money, deletion or production changes; these never proceed on silence",
+          "type": "boolean"
+        },
+        "note": {
+          "description": "escalate: what the user should know from you, in plain text",
+          "maxLength": 600,
+          "minLength": 1,
+          "type": "string"
+        },
+        "options": {
+          "description": "two to four short, complete answers to tap; a form's option labels follow the same rules. Start each with a verb, and name who acts when it is unclear (\"Post the reply\", \"Alfonso restarts the database now\"). No I, me, we or you: a button can't say who they are. The user can't type into an option, so never \"other\" or \"talk it through\"; when no option fits, they answer in chat",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "query": {
+          "description": "read: words to find in the clarification thread",
+          "type": "string"
+        },
+        "question": {
+          "description": "one sentence with no reasons in it, at most 240 characters, answerable with no prior context",
+          "type": "string"
+        },
+        "questions": {
+          "description": "form questions with stable ids and recommended answers; on update, replaces the open round",
+          "items": {
+            "additionalProperties": true,
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "integer": {
+                "type": "boolean"
+              },
+              "kind": {
+                "enum": [
+                  "single",
+                  "multi",
+                  "text",
+                  "long_text",
+                  "number"
+                ],
+                "type": "string"
+              },
+              "max": {
+                "type": "number"
+              },
+              "min": {
+                "type": "number"
+              },
+              "options": {
+                "items": {
+                  "additionalProperties": true,
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "label"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "recommended": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                ]
+              },
+              "step": {
+                "type": "number"
+              },
+              "subtitle": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "unit": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "title",
+              "recommended"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "recommended": {
+          "description": "the option you prefer, copied word for word",
+          "type": "string"
+        },
+        "resolution": {
+          "description": "dismiss: what was decided",
+          "type": "string"
+        },
+        "reversibility": {
+          "description": "0..1: rename a variable 0.95, delete an uncommitted file or post a public comment 0.3, force-push 0.05, charge a card 0",
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "scope": {
+          "description": "what the answer affects",
+          "type": "string"
+        },
+        "state": {
+          "description": "list: open (default), answered or all",
+          "enum": [
+            "open",
+            "answered",
+            "all"
+          ],
+          "type": "string"
+        },
+        "text": {
+          "description": "append: your answer to the clarification",
+          "type": "string"
+        },
+        "title": {
+          "description": "form headline, 1-200 characters",
+          "type": "string"
+        },
+        "urgency": {
+          "description": "how urgently to notify the user",
+          "enum": [
+            "low",
+            "normal",
+            "high"
+          ],
+          "type": "string"
+        },
+        "why_it_matters": {
+          "description": "what changes depending on the answer",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "tool": "ask",
+    "schema_digest": "e3ab43b4e51860203db2688a813d6bbf4d5a8b590b011c16aeb7117ecdaad087",
+    "semantics": 1,
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "description": "Actions: create, list, read, update, dismiss, append. Default: create.",
+          "enum": [
+            "create",
+            "list",
+            "read",
+            "update",
+            "dismiss",
+            "append"
+          ],
+          "type": "string"
+        },
+        "attachments": {
+          "description": "Attach everything the user would open to decide: the GitHub issue or PR the ask is about, a draft, diff, log, report or screenshot, using file paths, URLs or artifact ids as strings, or objects ({path} or {url}, optionally with title and mime, or {artifact_id}). Issue and pull request links and URLs in the text are added automatically, but files must be attached. An attached file is a copy: when you write on the ask again, the file's current version is attached if it changed.",
+          "items": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "mime": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "path"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "mime": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "url": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "url"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "artifact_id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "artifact_id"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "type": "array"
+        },
+        "context": {
+          "description": "Optional background/rationale for the decision.",
+          "type": "string"
+        },
+        "default_decision": {
+          "description": "The answer to use if no answer arrives. Copy one option word for word.\nExample: \"Keep the current design\"",
+          "type": "string"
+        },
+        "follow_up": {
+          "description": "update only: reopen an answered user form with 1..3 new questions and no other form fields. At most 6 questions across all rounds.",
+          "type": "boolean"
+        },
+        "id": {
+          "description": "Question id; required for read, update, dismiss and append, for example ask_1a2b3c4d.",
+          "type": "string"
+        },
+        "material_damage": {
+          "description": "True for high-stakes irreversible operations (credentials, payments, destructive/production changes). These never auto-proceed on silence unless the user has explicitly opted into maximum autonomy.",
+          "type": "boolean"
+        },
+        "options": {
+          "description": "Complete answers that can be tapped. Keep each answer short. Do not use I, me, we or you, or ask for more text.\nExample: [\"Keep the current design\", \"Use the simpler design\"]",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "question": {
+          "description": "The question of a single-question ask (required for single create; omitted on update keeps the stored question), at most 240 Unicode scalar values. For forms use title and questions instead. Self-contained: answerable by someone with no prior context. Put supporting evidence in attachments and background detail in context.",
+          "type": "string"
+        },
+        "questions": {
+          "description": "Typed form questions with stable ids and recommended answers. Every field is validated. On update replaces only the open round; omitted keeps its questions.",
+          "items": {
+            "additionalProperties": {},
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "integer": {
+                "type": "boolean"
+              },
+              "kind": {
+                "enum": [
+                  "single",
+                  "multi",
+                  "text",
+                  "long_text",
+                  "number"
+                ],
+                "type": "string"
+              },
+              "max": {
+                "type": "number"
+              },
+              "min": {
+                "type": "number"
+              },
+              "options": {
+                "items": {
+                  "additionalProperties": {},
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "label"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "recommended": {},
+              "step": {
+                "type": "number"
+              },
+              "subtitle": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "unit": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "title",
+              "recommended"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "recommended": {
+          "description": "The option the asker prefers. Copy one option word for word. It may differ from default_decision, which is what happens on silence.",
+          "type": "string"
+        },
+        "resolution": {
+          "description": "dismiss only: what was decided, kept for the record (e.g. the option the user chose).",
+          "type": "string"
+        },
+        "reversibility": {
+          "description": "How undoable this is, 0..1. Anchors: rename a local variable \u2248 0.95, delete an uncommitted file \u2248 0.3, force-push \u2248 0.05, charge a card or rotate a credential \u2248 0.0. Score a new action by analogy.",
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "scope": {
+          "description": "The blast radius: what range of things this affects.",
+          "type": "string"
+        },
+        "state": {
+          "description": "list only: open (default), answered, or all.",
+          "enum": [
+            "open",
+            "answered",
+            "all"
+          ],
+          "type": "string"
+        },
+        "text": {
+          "description": "append only: the clarification response for the user.",
+          "type": "string"
+        },
+        "title": {
+          "description": "Form headline, 1..200 Unicode scalar values. Required on create; omitted on update keeps the stored title.",
+          "type": "string"
+        },
+        "urgency": {
+          "description": "How aggressively to notify the user (user-asks only).",
+          "enum": [
+            "low",
+            "normal",
+            "high"
+          ],
+          "type": "string"
+        },
+        "why_it_matters": {
+          "description": "What concretely changes depending on the answer (the consequence, not the process).",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "tool": "board",
+    "schema_digest": "18e07ce46b40e34fd1a74dd4cbd830cadc27c6befed6a17e5bb6c84291e2de07",
+    "semantics": 1,
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "digest": {
+          "description": "show only: return the compact digest fold instead of the lane view.",
+          "type": "boolean"
+        },
+        "lane": {
+          "description": "show only: render one lane by exact title or id.",
+          "type": "string"
+        },
+        "ops": {
+          "description": "Optional op objects. show accepts {op:\"detail\"}. update accepts: {op:\"post\",lane:\"status\",blockId:\"status.main\",kind:\"status\",props:{text,state}} (text cap 100); {op:\"retire\",blockId}; {op:\"lane\",lane:{id?,title,status,items?:[{text,state:\"pending|active|done|blocked\",wait?:{ref}}],attach?:[]}} (omit items to update only title, status and attach, keeping every item unchanged; supplying items is a whole-lane replace; items: [] on a non-empty lane is refused as lane_emptying_refused: omit items for status/title changes or use retire_lane to close it; a new lane may be empty; the id goes INSIDE lane, an omitted id matches by title; same-text items keep current eta and follow_up when omitted, while explicit values replace them; reworded items start fresh; title cap 40, status cap 100, item text cap 120, 20 live lanes, 25 items; only a blocked item carries wait, and a wait is just its ref: ask:<id> (the user, through an ask you filed), work:<id> or consult:<id> (work you delegated), peer:<agent> or item:<agent_id>/<item_id> (another agent), artifact:<id>, flow:<id> (a watcher flow you started, such as remind-at or watch-github, which ends the wait when its condition holds), or external:<text> with an eta, for an event no flow can watch. The board shows who the wait is on from the ref. A request you received is your own item, not a wait. A peer wait stays open until you clear it); {op:\"item\",lane:\"<title or id>\",item:\"<item id or exact text>\",state?,wait?,eta?,follow_up?} (changes one item and leaves the rest as they are; omit state to change only eta or follow_up, which keeps the item's state and wait; moving a done item to another state needs reopen:true); {op:\"retire_lane\",id} or {op:\"retire_lane\",title}. Decline a peer wait you can't take on with {op:\"decline\",ref:\"item:<owner agent_id>/<item_id>\",reason} (required plain text, max 200 chars). Passing ops apply even when one is refused; the reply names each refused op with its measured length and cap.",
+          "items": {
+            "additionalProperties": {},
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "verb": {
+          "description": "show reads the board; update applies an atomic operation batch.",
+          "enum": [
+            "show",
+            "update"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "verb"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "tool": "work",
+    "schema_digest": "da0a851c6475e182789391871cbfa4105a22c3c33172f737c38441c0a5b2eb1b",
+    "semantics": 1,
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "run",
+            "prompt",
+            "wait",
+            "cancel",
+            "pause",
+            "resume",
+            "show",
+            "list",
+            "settle",
+            "reject",
+            "discard",
+            "restamp",
+            "rescore",
+            "spec",
+            "stamp",
+            "integrate",
+            "unblock"
+          ],
+          "type": "string"
+        },
+        "after": {
+          "description": "list: continuation from a budget-cut reply",
+          "type": "string"
+        },
+        "allow_paths": {
+          "description": "run: absolute paths (no globs or ..) to pre-approve for the worktree, outside the bound repository; paths inside it are refused. With sibling:true, remote runner jobs receive read-only access to the approved checkout; mode defaults to read, write includes read; retries inherit the previous allow_paths list unless a new list is supplied. Some roots, including credential and module-data stores, cannot be pre-approved; refusals identify the rule that blocked the path.",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "mode": {
+                "enum": [
+                  "read",
+                  "write"
+                ],
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "sibling": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "path"
+            ],
+            "type": "object"
+          },
+          "maxItems": 64,
+          "type": "array"
+        },
+        "answers": {
+          "additionalProperties": {},
+          "description": "prompt only: answer a worker form by question id. Use a bg_ or wi_ target and omit prompt. Omitted answers use each question's recommendation.",
+          "propertyNames": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "attach": {
+          "description": "run: absolute ignored files inside the bound repository to copy before launch (max 20 files, 4 MiB total); retries reuse the last list unless supplied",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "base": {
+          "description": "run: immutable base ref; on a retry it starts fresh from this base when the previous attempt has no commits past its dispatch base, and is refused when it has",
+          "type": "string"
+        },
+        "delivery": {
+          "description": "show: files = inventory and per-file stats only, never bodies; full = budgeted review package",
+          "enum": [
+            "files",
+            "full"
+          ],
+          "type": "string"
+        },
+        "draft": {
+          "description": "spec: absolute path to completed markdown",
+          "type": "string"
+        },
+        "eq": {
+          "description": "run or pending-slice prompt: judgment demand, default 0 on launch",
+          "maximum": 100,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "file_fence": {
+          "description": "run: paths the worker may change; trailing / includes new files",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "description": "Target item, alias, execution, campaign or research handle (bare sk_<32 hex> also works); lists are wait-only"
+        },
+        "integration_ref": {
+          "description": "integrate: existing local branch for the campaign; never a commit SHA",
+          "type": "string"
+        },
+        "iq": {
+          "description": "run or pending-slice prompt: reasoning demand",
+          "maximum": 100,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "left_out": {
+          "description": "settle, or restamp of a settled item: committed paths left out of merged_ref (partial integration); on settle, also internal-doc paths not to copy to the main checkout",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "merged_ref": {
+          "description": "settle/stamp/restamp: integrated ref",
+          "type": "string"
+        },
+        "merged_with_changes": {
+          "description": "settle partial or restamp: hand-merged paths",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "model": {
+          "description": "run or pending-slice prompt: leave unset, so routing picks the cheapest adequate model for iq and eq. Set it only when the user names a model or a refusal names a pin as the remedy: provider/model or provider/model:variant (reasoning tier). A pin skips routing's choice: routing admits only that model or refuses, never substituting",
+          "type": "string"
+        },
+        "notes": {
+          "description": "Review notes or audited correction reason",
+          "type": "string"
+        },
+        "offset": {
+          "description": "show: character offset for transcript_message paging, or a sidekick answer's next offset from its previous page",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "paths": {
+          "description": "show: package paths",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "predraft": {
+          "description": "spec: absolute pre-draft path; opts this campaign into V2",
+          "type": "string"
+        },
+        "prompt": {
+          "description": "run brief, prompt answer/steer, or spec refire rulings",
+          "type": "string"
+        },
+        "prompt_file": {
+          "description": "spec: absolute path to a rulings file read from disk at refire; exclusive with prompt",
+          "type": "string"
+        },
+        "range": {
+          "description": "show: package diff range",
+          "type": "string"
+        },
+        "reason": {
+          "description": "pause: why the owner is holding this worker",
+          "type": "string"
+        },
+        "replaced_by": {
+          "description": "settle cancelled campaign slice: outside work item whose captured delivery must be contained at merged_ref; omit for owner-attested manual work with notes",
+          "type": "string"
+        },
+        "retry_refused_provider": {
+          "description": "run retry: owner re-allows item-refused providers for this execution only; requires a new nonblank prompt, which replaces the original brief",
+          "type": "boolean"
+        },
+        "root": {
+          "description": "run: absolute registered project root",
+          "type": "string"
+        },
+        "score": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "settle/rescore: 0-100; reject: 0-49; initial delivery score"
+        },
+        "service_tier": {
+          "description": "run: speed tier for this one mason, only when the user asks for it: standard, fast or ultrafast. Faster tiers draw quota several times faster. Omit it otherwise; the project's setting applies.",
+          "enum": [
+            "standard",
+            "fast",
+            "ultrafast"
+          ],
+          "type": "string"
+        },
+        "timeout_ms": {
+          "description": "wait: maximum milliseconds",
+          "minimum": 0,
+          "type": "number"
+        },
+        "title": {
+          "description": "run mint: short title",
+          "type": "string"
+        },
+        "transcript": {
+          "description": "show: newest message count; 0 omits transcript",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "transcript_message": {
+          "description": "show: stable listed message index to read in full",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "unintegrated": {
+          "description": "settle or restamp: accepted without integration, requires notes",
+          "type": "boolean"
+        },
+        "unscored": {
+          "description": "settle: accept merged work without a judgment score, requires notes",
+          "type": "boolean"
+        },
+        "waiting": {
+          "description": "list: only delivered-unsettled items, with integration state",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "tool": "work",
+    "schema_digest": "656bdd80b52a88b3799f1ba8eeaf490977a9c6560d31f036e67b56dcb6ef492d",
+    "semantics": 1,
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "run",
+            "prompt",
+            "wait",
+            "cancel",
+            "pause",
+            "resume",
+            "show",
+            "list",
+            "settle",
+            "reject",
+            "discard",
+            "restamp",
+            "rescore",
+            "spec",
+            "stamp",
+            "integrate",
+            "unblock"
+          ],
+          "type": "string"
+        },
+        "after": {
+          "description": "list: continuation from a budget-cut reply",
+          "type": "string"
+        },
+        "allow_paths": {
+          "description": "run: absolute paths (no globs or ..) to pre-approve for the worktree, outside the bound repository; paths inside it are refused. With sibling:true, remote runner jobs receive read-only access to the approved checkout; mode defaults to read, write includes read; retries inherit the previous allow_paths list unless a new list is supplied. Some roots, including credential and module-data stores, cannot be pre-approved; refusals identify the rule that blocked the path.",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "mode": {
+                "enum": [
+                  "read",
+                  "write"
+                ],
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "sibling": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "path"
+            ],
+            "type": "object"
+          },
+          "maxItems": 64,
+          "type": "array"
+        },
+        "answers": {
+          "additionalProperties": {},
+          "description": "prompt only: answer a worker form by question id. Use a bg_ or wi_ target and omit prompt. Omitted answers use each question's recommendation.",
+          "propertyNames": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "attach": {
+          "description": "run: absolute ignored files inside the bound repository to copy before launch (max 20 files, 4 MiB total); retries reuse the last list unless supplied",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "base": {
+          "description": "run: immutable base ref; on a retry it starts fresh from this base when the previous attempt has no commits past its dispatch base, and is refused when it has",
+          "type": "string"
+        },
+        "continue_from": {
+          "description": "run retry or campaign slice re-arm, runner-hosted heads only (a plugin host refuses it): continue from this execution's saved work (a bg_ id of the same item, including one cancelled by its owner): checks out its last tip, carries its uncommitted changes and keeps its original review base.",
+          "type": "string"
+        },
+        "delivery": {
+          "description": "show: files = inventory and per-file stats only, never bodies; full = budgeted review package",
+          "enum": [
+            "files",
+            "full"
+          ],
+          "type": "string"
+        },
+        "draft": {
+          "description": "spec: absolute path to completed markdown",
+          "type": "string"
+        },
+        "eq": {
+          "description": "run or pending-slice prompt: judgment demand, default 0 on launch",
+          "maximum": 100,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "file_fence": {
+          "description": "run: paths the worker may change; trailing / includes new files",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "description": "Target item, alias, execution, campaign or research handle (bare sk_<32 hex> also works); lists are wait-only"
+        },
+        "integration_ref": {
+          "description": "integrate: existing local branch for the campaign; never a commit SHA",
+          "type": "string"
+        },
+        "iq": {
+          "description": "run or pending-slice prompt: reasoning demand",
+          "maximum": 100,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "left_out": {
+          "description": "settle, or restamp of a settled item: committed paths left out of merged_ref (partial integration); on settle, also internal-doc paths not to copy to the main checkout",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "merged_ref": {
+          "description": "settle/stamp/restamp: integrated ref",
+          "type": "string"
+        },
+        "merged_with_changes": {
+          "description": "settle partial or restamp: hand-merged paths",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "model": {
+          "description": "run or pending-slice prompt: leave unset, so routing picks the cheapest adequate model for iq and eq. Set it only when the user names a model or a refusal names a pin as the remedy: provider/model or provider/model:variant (reasoning tier). A pin skips routing's choice: routing admits only that model or refuses, never substituting",
+          "type": "string"
+        },
+        "notes": {
+          "description": "Review notes or audited correction reason",
+          "type": "string"
+        },
+        "offset": {
+          "description": "show: character offset for transcript_message paging, or a sidekick answer's next offset from its previous page",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "paths": {
+          "description": "show: package paths",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "predraft": {
+          "description": "spec: absolute pre-draft path; opts this campaign into V2",
+          "type": "string"
+        },
+        "prompt": {
+          "description": "run brief, prompt answer/steer, or spec refire rulings",
+          "type": "string"
+        },
+        "prompt_file": {
+          "description": "spec: absolute path to a rulings file read from disk at refire; exclusive with prompt",
+          "type": "string"
+        },
+        "range": {
+          "description": "show: package diff range",
+          "type": "string"
+        },
+        "reason": {
+          "description": "pause: why the owner is holding this worker",
+          "type": "string"
+        },
+        "replaced_by": {
+          "description": "settle cancelled campaign slice: outside work item whose captured delivery must be contained at merged_ref; omit for owner-attested manual work with notes",
+          "type": "string"
+        },
+        "retry_refused_provider": {
+          "description": "run retry: owner re-allows item-refused providers for this execution only; requires a new nonblank prompt, which replaces the original brief",
+          "type": "boolean"
+        },
+        "root": {
+          "description": "run: absolute registered project root",
+          "type": "string"
+        },
+        "score": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "settle/rescore: 0-100; reject: 0-49; initial delivery score"
+        },
+        "service_tier": {
+          "description": "run: speed tier for this one mason, only when the user asks for it: standard, fast or ultrafast. Faster tiers draw quota several times faster. Omit it otherwise; the project's setting applies.",
+          "enum": [
+            "standard",
+            "fast",
+            "ultrafast"
+          ],
+          "type": "string"
+        },
+        "timeout_ms": {
+          "description": "wait: maximum milliseconds",
+          "minimum": 0,
+          "type": "number"
+        },
+        "title": {
+          "description": "run mint: short title",
+          "type": "string"
+        },
+        "transcript": {
+          "description": "show: newest message count; 0 omits transcript",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "transcript_message": {
+          "description": "show: stable listed message index to read in full",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "unintegrated": {
+          "description": "settle or restamp: accepted without integration, requires notes",
+          "type": "boolean"
+        },
+        "unscored": {
+          "description": "settle: accept merged work without a judgment score, requires notes",
+          "type": "boolean"
+        },
+        "waiting": {
+          "description": "list: only delivered-unsettled items, with integration state",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "tool": "work",
+    "schema_digest": "ed4b0c6fea3bbad541c5f2c83211d9d2e2c4b04d4254301a8311209b52b6e765",
+    "semantics": 1,
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "run",
+            "prompt",
+            "wait",
+            "cancel",
+            "pause",
+            "resume",
+            "show",
+            "list",
+            "settle",
+            "reject",
+            "discard",
+            "restamp",
+            "rescore",
+            "spec",
+            "stamp",
+            "integrate",
+            "unblock"
+          ],
+          "type": "string"
+        },
+        "after": {
+          "description": "list: continuation from a budget-cut reply",
+          "type": "string"
+        },
+        "allow_paths": {
+          "description": "run: absolute paths (no globs or ..) to pre-approve for the worktree, outside the bound repository; paths inside it are refused. With sibling:true, remote runner jobs receive read-only access to the approved checkout; mode defaults to read, write includes read; retries inherit the previous allow_paths list unless a new list is supplied. Some roots, including credential and module-data stores, cannot be pre-approved; refusals identify the rule that blocked the path.",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "mode": {
+                "enum": [
+                  "read",
+                  "write"
+                ],
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "sibling": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "path"
+            ],
+            "type": "object"
+          },
+          "maxItems": 64,
+          "type": "array"
+        },
+        "answers": {
+          "additionalProperties": true,
+          "description": "prompt only: answer a worker form by question id. Use a bg_ or wi_ target and omit prompt. Omitted answers use each question's recommendation.",
+          "propertyNames": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "attach": {
+          "description": "run: absolute ignored files inside the bound repository to copy before launch (max 20 files, 4 MiB total); retries reuse the last list unless supplied",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "base": {
+          "description": "run: immutable base ref; on a retry it starts fresh from this base when the previous attempt has no commits past its dispatch base, and is refused when it has",
+          "type": "string"
+        },
+        "continue_from": {
+          "description": "run retry or campaign slice re-arm, runner-hosted heads only (a plugin host refuses it): continue from this execution's saved work (a bg_ id of the same item, including one cancelled by its owner): checks out its last tip, carries its uncommitted changes and keeps its original review base.",
+          "type": "string"
+        },
+        "delivery": {
+          "description": "show: files = inventory and per-file stats only, never bodies; full = budgeted review package",
+          "enum": [
+            "files",
+            "full"
+          ],
+          "type": "string"
+        },
+        "draft": {
+          "description": "spec: absolute path to completed markdown",
+          "type": "string"
+        },
+        "eq": {
+          "description": "run or pending-slice prompt: judgment demand, default 0 on launch",
+          "maximum": 100,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "file_fence": {
+          "description": "run: paths the worker may change; trailing / includes new files",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "description": "Target item, alias, execution, campaign or research handle (bare sk_<32 hex> also works); lists are wait-only"
+        },
+        "integration_ref": {
+          "description": "integrate: existing local branch for the campaign; never a commit SHA",
+          "type": "string"
+        },
+        "iq": {
+          "description": "run or pending-slice prompt: reasoning demand",
+          "maximum": 100,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "left_out": {
+          "description": "settle, or restamp of a settled item: committed paths left out of merged_ref (partial integration); on settle, also internal-doc paths not to copy to the main checkout",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "merged_ref": {
+          "description": "settle/stamp/restamp: integrated ref",
+          "type": "string"
+        },
+        "merged_with_changes": {
+          "description": "settle partial or restamp: hand-merged paths",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "model": {
+          "description": "run or pending-slice prompt: leave unset, so routing picks the cheapest adequate model for iq and eq. Set it only when the user names a model or a refusal names a pin as the remedy: provider/model or provider/model:variant (reasoning tier). A pin skips routing's choice: routing admits only that model or refuses, never substituting",
+          "type": "string"
+        },
+        "notes": {
+          "description": "Review notes or audited correction reason",
+          "type": "string"
+        },
+        "offset": {
+          "description": "show: character offset for transcript_message paging, or a sidekick answer's next offset from its previous page",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "paths": {
+          "description": "show: package paths",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "predraft": {
+          "description": "spec: absolute pre-draft path; opts this campaign into V2",
+          "type": "string"
+        },
+        "prompt": {
+          "description": "run brief, prompt answer/steer, or spec refire rulings",
+          "type": "string"
+        },
+        "prompt_file": {
+          "description": "spec: absolute path to a rulings file read from disk at refire; exclusive with prompt",
+          "type": "string"
+        },
+        "range": {
+          "description": "show: package diff range",
+          "type": "string"
+        },
+        "reason": {
+          "description": "pause: why the owner is holding this worker",
+          "type": "string"
+        },
+        "replaced_by": {
+          "description": "settle cancelled campaign slice: outside work item whose captured delivery must be contained at merged_ref; omit for owner-attested manual work with notes",
+          "type": "string"
+        },
+        "retry_refused_provider": {
+          "description": "run retry: owner re-allows item-refused providers for this execution only; requires a new nonblank prompt, which replaces the original brief",
+          "type": "boolean"
+        },
+        "root": {
+          "description": "run: absolute registered project root",
+          "type": "string"
+        },
+        "score": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "settle/rescore: 0-100; reject: 0-49; initial delivery score"
+        },
+        "service_tier": {
+          "description": "run: speed tier for this one mason, only when the user asks for it: standard, fast or ultrafast. Faster tiers draw quota several times faster. Omit it otherwise; the project's setting applies.",
+          "enum": [
+            "standard",
+            "fast",
+            "ultrafast"
+          ],
+          "type": "string"
+        },
+        "timeout_ms": {
+          "description": "wait: maximum milliseconds",
+          "minimum": 0,
+          "type": "number"
+        },
+        "title": {
+          "description": "run mint: short title",
+          "type": "string"
+        },
+        "transcript": {
+          "description": "show: newest message count; 0 omits transcript",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "transcript_message": {
+          "description": "show: stable listed message index to read in full",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "unintegrated": {
+          "description": "settle or restamp: accepted without integration, requires notes",
+          "type": "boolean"
+        },
+        "unscored": {
+          "description": "settle: accept merged work without a judgment score, requires notes",
+          "type": "boolean"
+        },
+        "waiting": {
+          "description": "list: only delivered-unsettled items, with integration state",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "tool": "peer_send",
+    "schema_digest": "6b7aa77979e7b4c4ab4a75c5ad161a3ba54655470a84fe947c48f48d3292c73e",
+    "semantics": 1,
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "agent": {
+          "description": "Registry agent name",
+          "type": "string"
+        },
+        "agent_id": {
+          "description": "Registry agent id",
+          "type": "string"
+        },
+        "external": {
+          "additionalProperties": false,
+          "description": "Unregistered target: {session_id, harness?}",
+          "properties": {
+            "harness": {
+              "type": "string"
+            },
+            "session_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "session_id"
+          ],
+          "type": "object"
+        },
+        "message": {
+          "description": "Message body to deliver asynchronously",
+          "type": "string"
+        },
+        "reply_to_pmid": {
+          "description": "Reply to a peer_inbox message; any other address must name its sender",
+          "type": "string"
+        },
+        "send_id": {
+          "description": "Stable retry key; reuse it after an uncertain transport result",
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "urgency": {
+          "description": "high | medium (default) | low",
+          "type": "string"
+        }
+      },
+      "required": [
+        "message"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "tool": "room",
+    "schema_digest": "37f1bfadc8c82398dbc1eca072145d07b210f988f6cc9bd2bb53504e2e3b3159",
+    "semantics": 1,
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "description": "create | invite | join | unmute | leave | adjourn | post | mute | list",
+          "enum": [
+            "create",
+            "invite",
+            "join",
+            "unmute",
+            "leave",
+            "adjourn",
+            "post",
+            "mute",
+            "list"
+          ],
+          "type": "string"
+        },
+        "invitees": {
+          "description": "Invitees as {agent}, {agent_id}, or {external: {session_id, harness?}}, with optional display_name and role",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "agent": {
+                "type": "string"
+              },
+              "agent_id": {
+                "type": "string"
+              },
+              "display_name": {
+                "type": "string"
+              },
+              "external": {
+                "additionalProperties": false,
+                "properties": {
+                  "harness": {
+                    "type": "string"
+                  },
+                  "session_id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "session_id"
+                ],
+                "type": "object"
+              },
+              "role": {
+                "enum": [
+                  "member",
+                  "human"
+                ],
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "join_policy": {
+          "description": "create: invite_only (default) or open",
+          "enum": [
+            "invite_only",
+            "open"
+          ],
+          "type": "string"
+        },
+        "member_cap": {
+          "description": "create: maximum durable members (default 32)",
+          "type": "number"
+        },
+        "minutes": {
+          "description": "mute: duration in minutes, clamped to 5..480",
+          "maximum": 9007199254740991,
+          "minimum": -9007199254740991,
+          "type": "integer"
+        },
+        "reply_to_seq": {
+          "description": "post: reply target seq",
+          "type": "number"
+        },
+        "room_id": {
+          "description": "Room id for a room-targeted action",
+          "type": "string"
+        },
+        "text": {
+          "description": "post: text body",
+          "type": "string"
+        },
+        "title": {
+          "description": "create: title",
+          "type": "string"
+        },
+        "urgent": {
+          "description": "post: with @all, wakes every member immediately; without it an @all post folds into their next wake. Mute still folds unless the chair breaks through.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "type": "object"
+    },
+    "view": {
+      "template_revision": 6,
+      "record_schema": {
+        "name": "core.room",
+        "revision": 1,
+        "fields": {
+          "roomId": "id",
+          "action": "code",
+          "seq": "integer"
+        }
+      },
+      "reads": [],
+      "template": {
+        "row": {
+          "schema": "occipital.template/1",
+          "profile": "tool_row",
+          "executionDialect": "1.0",
+          "catalog": {
+            "version": "1.1",
+            "digest": "sha256:91c70fc8da7937f8c1acfa4d7b41c0ac4a716fde3a224d14124b65bcaaedc0e1"
+          },
+          "reads": [],
+          "source": "<ToolHeader icon=\"room\" title={input.action == \"post\" ? (input.urgent == true ? \"Room post \u00b7 urgent\" : \"Room post\") : input.action == \"create\" ? \"Opened a room\" : input.action == \"invite\" ? \"Invited to a room\" : input.action == \"join\" ? \"Joined a room\" : input.action == \"leave\" ? \"Left a room\" : input.action == \"adjourn\" ? \"Closed a room\" : input.action == \"mute\" ? \"Muted a room\" : input.action == \"unmute\" ? \"Unmuted a room\" : \"Listed rooms\"} subtitle={input.action == \"create\" ? input.title : null}>\n<Slot width=\"narrow\" needs={view.record}>\n{view.record.outcome == \"error\" ? <ToolText tone=\"danger\" text=\"Failed\" /> : input.action == \"post\" && view.record.seq != null ? <ToolText tone=\"muted\" text={\"#\" + Text(view.record.seq)} /> : null}\n</Slot>\n</ToolHeader>\n\n{input.action == \"post\" ? <ToolText markdown={true} maxLines={3} text={input.text ?? \"\"} /> : null}\n"
+        },
+        "page": {
+          "schema": "occipital.template/1",
+          "profile": "tool_page",
+          "executionDialect": "1.0",
+          "catalog": {
+            "version": "1.1",
+            "digest": "sha256:91c70fc8da7937f8c1acfa4d7b41c0ac4a716fde3a224d14124b65bcaaedc0e1"
+          },
+          "reads": [],
+          "source": "<CardHeader title={input.action == \"post\" ? \"Room post\" : \"Room\"} />\n\n<ToolText markdown={true} text={input.text ?? input.title ?? \"\"} />\n"
+        }
+      }
+    }
+  },
+  {
+    "tool": "peer_send",
+    "schema_digest": "dd43baf58f01ab56a10f4ae569ac00aef371725456daae31e4f0f53cb1dc5c9b",
+    "semantics": 1,
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "agent": {
+          "description": "Registry agent name",
+          "type": "string"
+        },
+        "agent_id": {
+          "description": "Registry agent id",
+          "type": "string"
+        },
+        "attest": {
+          "description": "The user's own words to show with this message, checked before it is sent. Each entry is {\"ask\": \"<ask id>\"} for an ask the user answered, or {\"user_message\": {\"tag\": N}} for a chat message the user sent, where N is that message's tag number in your context. Each one is looked up, and the reader sees the user's exact recorded words. Cite this way whenever the message relies on what the user said or approved; never paraphrase the user as the authority. If an entry can't be verified, the whole send is refused.",
+          "items": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "ask": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "ask"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "user_message": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "tag": {
+                        "maximum": 9007199254740991,
+                        "minimum": 1,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "tag"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "user_message"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "type": "array"
+        },
+        "external": {
+          "additionalProperties": false,
+          "description": "Unregistered target: {session_id, harness?}",
+          "properties": {
+            "harness": {
+              "type": "string"
+            },
+            "session_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "session_id"
+          ],
+          "type": "object"
+        },
+        "message": {
+          "description": "Message body to deliver asynchronously",
+          "type": "string"
+        },
+        "reply_to_pmid": {
+          "description": "Reply to a peer_inbox message; any other address must name its sender",
+          "type": "string"
+        },
+        "send_id": {
+          "description": "Stable retry key; reuse it after an uncertain transport result",
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "urgency": {
+          "description": "high | medium (default) | low",
+          "type": "string"
+        }
+      },
+      "required": [
+        "message"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "tool": "ask",
+    "schema_digest": "030bdd05068eadd2413204dcfc5498dd5ce6350a4bd6098cb2cda7a20bbbdd39",
+    "semantics": 1,
+    "wire_overrides": {
+      "tp2:ask:030bdd05068eadd2413204dcfc5498dd5ce6350a4bd6098cb2cda7a20bbbdd39:1": {
+        "template_revision": 6,
+        "tool": {
+          "version": "1.0.0"
+        }
+      }
+    },
+    "view": {
+      "template_revision": 6,
+      "record_schema": {
+        "name": "core.ask",
+        "revision": 2,
+        "fields": {
+          "askId": "id",
+          "action": "code",
+          "formQuestions": "integer",
+          "listed": "integer",
+          "state": "code",
+          "option": "integer",
+          "answered": "integer"
+        }
+      },
+      "reads": [],
+      "template": {
+        "row": {
+          "schema": "occipital.template/1",
+          "profile": "tool_row",
+          "executionDialect": "1.0",
+          "catalog": {
+            "version": "1.1",
+            "digest": "sha256:91c70fc8da7937f8c1acfa4d7b41c0ac4a716fde3a224d14124b65bcaaedc0e1"
+          },
+          "reads": [],
+          "source": "<ToolHeader icon=\"question\" title={input.action == \"update\" ? \"Updated the ask\" : input.action == \"append\" ? \"Answered your note on the ask\" : input.action == \"dismiss\" ? \"Closed the ask\" : input.action == \"list\" ? \"Listed asks\" : input.action == \"read\" ? \"Read an ask\" : \"Asked you\"}>\n<Slot width=\"long\" needs={view.record}>\n{view.record.outcome == \"error\" ? <ToolText tone=\"danger\" text=\"Not sent\" /> : input.action != null && input.action != \"create\" ? null : view.completion == null ? <ToolText tone=\"warning\" text=\"Waiting for you\" /> : view.completion.state == \"answered\" ? <ToolText tone=\"success\" text={view.completion.option != null ? \"You answered: \" + (input.options ?? [])[view.completion.option] : view.completion.answered != null ? \"You answered \" + Text(view.completion.answered) + \" of \" + Text(Count(input.questions ?? [])) : \"You answered in your own words\"} /> : view.completion.state == \"default\" ? <ToolText tone=\"muted\" text={view.completion.option != null ? \"No answer \u00b7 went ahead with \" + (input.options ?? [])[view.completion.option] : \"No answer \u00b7 the default applied\"} /> : view.completion.state == \"cancelled\" ? <ToolText tone=\"muted\" text=\"Cancelled \u00b7 the work it was for ended\" /> : <ToolText tone=\"muted\" text=\"Dismissed\" />}\n</Slot>\n</ToolHeader>\n\n{input.action == null || input.action == \"create\" ? <ToolText font=\"serif\" maxLines={3} text={input.title ?? input.question ?? \"\"} /> : null}\n"
+        },
+        "page": {
+          "schema": "occipital.template/1",
+          "profile": "tool_page",
+          "executionDialect": "1.0",
+          "catalog": {
+            "version": "1.1",
+            "digest": "sha256:91c70fc8da7937f8c1acfa4d7b41c0ac4a716fde3a224d14124b65bcaaedc0e1"
+          },
+          "reads": [],
+          "source": "<AppPage id={view.record.askId ?? \"\"} />\n"
+        }
+      }
+    },
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "description": "Actions: create, list, read, update, dismiss, append. Default: create.",
+          "enum": [
+            "create",
+            "list",
+            "read",
+            "update",
+            "dismiss",
+            "append"
+          ],
+          "type": "string"
+        },
+        "attachments": {
+          "description": "Attach everything the user would open to decide: the GitHub issue or PR the ask is about, a draft, diff, log, report or screenshot, using file paths, URLs or artifact ids as strings, or objects ({path} or {url}, optionally with title and mime, or {artifact_id}). Issue and pull request links and URLs in the text are added automatically, but files must be attached. An attached file is a copy: when you write on the ask again, the file's current version is attached if it changed.",
+          "items": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "mime": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "path"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "mime": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "url": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "url"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "artifact_id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "artifact_id"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "type": "array"
+        },
+        "context": {
+          "description": "Optional background/rationale for the decision.",
+          "type": "string"
+        },
+        "default_decision": {
+          "description": "The answer to use if no answer arrives. Copy one option word for word.\nExample: \"Keep the current design\"",
+          "type": "string"
+        },
+        "follow_up": {
+          "description": "update only: reopen an answered user form with 1..3 new questions and no other form fields. At most 6 questions across all rounds.",
+          "type": "boolean"
+        },
+        "id": {
+          "description": "Question id; required for read, update, dismiss and append, for example ask_1a2b3c4d.",
+          "type": "string"
+        },
+        "material_damage": {
+          "description": "True for high-stakes irreversible operations (credentials, payments, destructive/production changes). These never auto-proceed on silence unless the user has explicitly opted into maximum autonomy.",
+          "type": "boolean"
+        },
+        "options": {
+          "description": "Complete answers that can be tapped. Keep each answer short. Do not use I, me, we or you, or ask for more text.\nExample: [\"Keep the current design\", \"Use the simpler design\"]",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "question": {
+          "description": "The question of a single-question ask (required for single create; omitted on update keeps the stored question), at most 240 Unicode scalar values. For forms use title and questions instead. Self-contained: answerable by someone with no prior context. Put supporting evidence in attachments and background detail in context.",
+          "type": "string"
+        },
+        "questions": {
+          "description": "Typed form questions with stable ids and recommended answers. Every field is validated. On update replaces only the open round; omitted keeps its questions.",
+          "items": {
+            "additionalProperties": true,
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "integer": {
+                "type": "boolean"
+              },
+              "kind": {
+                "enum": [
+                  "single",
+                  "multi",
+                  "text",
+                  "long_text",
+                  "number"
+                ],
+                "type": "string"
+              },
+              "max": {
+                "type": "number"
+              },
+              "min": {
+                "type": "number"
+              },
+              "options": {
+                "items": {
+                  "additionalProperties": true,
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "label"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "recommended": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                ]
+              },
+              "step": {
+                "type": "number"
+              },
+              "subtitle": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "unit": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "title",
+              "recommended"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "recommended": {
+          "description": "The option the asker prefers. Copy one option word for word. It may differ from default_decision, which is what happens on silence.",
+          "type": "string"
+        },
+        "resolution": {
+          "description": "dismiss only: what was decided, kept for the record (e.g. the option the user chose).",
+          "type": "string"
+        },
+        "reversibility": {
+          "description": "How undoable this is, 0..1. Anchors: rename a local variable \u2248 0.95, delete an uncommitted file \u2248 0.3, force-push \u2248 0.05, charge a card or rotate a credential \u2248 0.0. Score a new action by analogy.",
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "scope": {
+          "description": "The blast radius: what range of things this affects.",
+          "type": "string"
+        },
+        "state": {
+          "description": "list only: open (default), answered, or all.",
+          "enum": [
+            "open",
+            "answered",
+            "all"
+          ],
+          "type": "string"
+        },
+        "text": {
+          "description": "append only: the clarification response for the user.",
+          "type": "string"
+        },
+        "title": {
+          "description": "Form headline, 1..200 Unicode scalar values. Required on create; omitted on update keeps the stored title.",
+          "type": "string"
+        },
+        "urgency": {
+          "description": "How aggressively to notify the user (user-asks only).",
+          "enum": [
+            "low",
+            "normal",
+            "high"
+          ],
+          "type": "string"
+        },
+        "why_it_matters": {
+          "description": "What concretely changes depending on the answer (the consequence, not the process).",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "tool": "board",
+    "schema_digest": "eaee64b764df1b4591f9f8fd0906e927f6dc9caae62aca428c479a85c9f131dd",
+    "semantics": 1,
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "digest": {
+          "description": "show only: return the compact digest fold instead of the lane view.",
+          "type": "boolean"
+        },
+        "lane": {
+          "description": "show only: render one lane by exact title or id.",
+          "type": "string"
+        },
+        "ops": {
+          "description": "Optional op objects. show accepts {op:\"detail\"}. update accepts: {op:\"post\",lane:\"status\",blockId:\"status.main\",kind:\"status\",props:{text,state}} (text cap 100); {op:\"retire\",blockId}; {op:\"lane\",lane:{id?,title,status,items?:[{text,state:\"pending|active|done|blocked\",wait?:{ref}}],attach?:[]}} (omit items to update only title, status and attach, keeping every item unchanged; supplying items is a whole-lane replace; items: [] on a non-empty lane is refused as lane_emptying_refused: omit items for status/title changes or use retire_lane to close it; a new lane may be empty; the id goes INSIDE lane, an omitted id matches by title; same-text items keep current eta and follow_up when omitted, while explicit values replace them; reworded items start fresh; title cap 40, status cap 100, item text cap 120, 20 live lanes, 25 items; only a blocked item carries wait, and a wait is just its ref: ask:<id> (the user, through an ask you filed), work:<id> or consult:<id> (work you delegated), peer:<agent> or item:<agent_id>/<item_id> (another agent), artifact:<id>, flow:<id> (a watcher flow you started, such as remind-at or watch-github, which ends the wait when its condition holds), or external:<text> with an eta, for an event no flow can watch. The board shows who the wait is on from the ref. A request you received is your own item, not a wait. A peer wait stays open until you clear it); {op:\"item\",lane:\"<title or id>\",item:\"<item id or exact text>\",state?,wait?,eta?,follow_up?} (changes one item and leaves the rest as they are; omit state to change only eta or follow_up, which keeps the item's state and wait; moving a done item to another state needs reopen:true); {op:\"retire_lane\",id} or {op:\"retire_lane\",title}. Decline a peer wait you can't take on with {op:\"decline\",ref:\"item:<owner agent_id>/<item_id>\",reason} (required plain text, max 200 chars). Passing ops apply even when one is refused; the reply names each refused op with its measured length and cap.",
+          "items": {
+            "additionalProperties": true,
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "verb": {
+          "description": "show reads the board; update applies an atomic operation batch.",
+          "enum": [
+            "show",
+            "update"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "verb"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "tool": "room",
+    "schema_digest": "a4f504bc99cfb94cfaf9d92dd031a3dc059de7808a977be04f5886baa5332a0b",
+    "semantics": 1,
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "description": "create | invite | join | unmute | leave | adjourn | post | mute | list",
+          "enum": [
+            "create",
+            "invite",
+            "join",
+            "unmute",
+            "leave",
+            "adjourn",
+            "post",
+            "mute",
+            "list"
+          ],
+          "type": "string"
+        },
+        "attest": {
+          "description": "The user's own words to show with this message, checked before it is sent. Each entry is {\"ask\": \"<ask id>\"} for an ask the user answered, or {\"user_message\": {\"tag\": N}} for a chat message the user sent, where N is that message's tag number in your context. Each one is looked up, and the reader sees the user's exact recorded words. Cite this way whenever the message relies on what the user said or approved; never paraphrase the user as the authority. If an entry can't be verified, the whole send is refused.",
+          "items": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "ask": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "ask"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "user_message": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "tag": {
+                        "maximum": 9007199254740991,
+                        "minimum": 1,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "tag"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "user_message"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "type": "array"
+        },
+        "invitees": {
+          "description": "Invitees as {agent}, {agent_id}, or {external: {session_id, harness?}}, with optional display_name and role. Never list the person: they are in every room already",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "agent": {
+                "type": "string"
+              },
+              "agent_id": {
+                "type": "string"
+              },
+              "display_name": {
+                "type": "string"
+              },
+              "external": {
+                "additionalProperties": false,
+                "properties": {
+                  "harness": {
+                    "type": "string"
+                  },
+                  "session_id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "session_id"
+                ],
+                "type": "object"
+              },
+              "role": {
+                "enum": [
+                  "member",
+                  "human"
+                ],
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "join_policy": {
+          "description": "create: invite_only (default) or open",
+          "enum": [
+            "invite_only",
+            "open"
+          ],
+          "type": "string"
+        },
+        "member_cap": {
+          "description": "create: maximum durable members (default 32)",
+          "type": "number"
+        },
+        "minutes": {
+          "description": "mute: duration in minutes, clamped to 5..480",
+          "maximum": 9007199254740991,
+          "minimum": -9007199254740991,
+          "type": "integer"
+        },
+        "reply_to_seq": {
+          "description": "post: reply target seq",
+          "type": "number"
+        },
+        "room_id": {
+          "description": "Room id for a room-targeted action",
+          "type": "string"
+        },
+        "text": {
+          "description": "post: text body",
+          "type": "string"
+        },
+        "title": {
+          "description": "create: title",
+          "type": "string"
+        },
+        "urgent": {
+          "description": "post: with @all, wakes every member immediately; without it an @all post folds into their next wake. Mute still folds unless the chair breaks through.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "type": "object"
+    },
+    "view": {
+      "template_revision": 6,
+      "record_schema": {
+        "name": "core.room",
+        "revision": 1,
+        "fields": {
+          "roomId": "id",
+          "action": "code",
+          "seq": "integer"
+        }
+      },
+      "reads": [],
+      "template": {
+        "row": {
+          "schema": "occipital.template/1",
+          "profile": "tool_row",
+          "executionDialect": "1.0",
+          "catalog": {
+            "version": "1.1",
+            "digest": "sha256:91c70fc8da7937f8c1acfa4d7b41c0ac4a716fde3a224d14124b65bcaaedc0e1"
+          },
+          "reads": [],
+          "source": "<ToolHeader icon=\"room\" title={input.action == \"post\" ? (input.urgent == true ? \"Room post \u00b7 urgent\" : \"Room post\") : input.action == \"create\" ? \"Opened a room\" : input.action == \"invite\" ? \"Invited to a room\" : input.action == \"join\" ? \"Joined a room\" : input.action == \"leave\" ? \"Left a room\" : input.action == \"adjourn\" ? \"Closed a room\" : input.action == \"mute\" ? \"Muted a room\" : input.action == \"unmute\" ? \"Unmuted a room\" : \"Listed rooms\"} subtitle={input.action == \"create\" ? input.title : null}>\n<Slot width=\"narrow\" needs={view.record}>\n{view.record.outcome == \"error\" ? <ToolText tone=\"danger\" text=\"Failed\" /> : input.action == \"post\" && view.record.seq != null ? <ToolText tone=\"muted\" text={\"#\" + Text(view.record.seq)} /> : null}\n</Slot>\n</ToolHeader>\n\n{input.action == \"post\" ? <ToolText markdown={true} maxLines={3} text={input.text ?? \"\"} /> : null}\n"
+        },
+        "page": {
+          "schema": "occipital.template/1",
+          "profile": "tool_page",
+          "executionDialect": "1.0",
+          "catalog": {
+            "version": "1.1",
+            "digest": "sha256:91c70fc8da7937f8c1acfa4d7b41c0ac4a716fde3a224d14124b65bcaaedc0e1"
+          },
+          "reads": [],
+          "source": "<CardHeader title={input.action == \"post\" ? \"Room post\" : \"Room\"} />\n\n<ToolText markdown={true} text={input.text ?? input.title ?? \"\"} />\n"
+        }
+      }
+    }
+  },
+  {
+    "tool": "work",
+    "schema_digest": "725ab6c2930a7cb6b864fddf069c84040f16dcad471563b5719f70f9105ebada",
+    "semantics": 1,
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "run",
+            "prompt",
+            "wait",
+            "cancel",
+            "pause",
+            "resume",
+            "show",
+            "list",
+            "settle",
+            "reject",
+            "discard",
+            "restamp",
+            "rescore",
+            "spec",
+            "stamp",
+            "integrate",
+            "unblock"
+          ],
+          "type": "string"
+        },
+        "after": {
+          "description": "list: continuation from a budget-cut reply",
+          "type": "string"
+        },
+        "allow_paths": {
+          "description": "run: absolute paths (no globs or ..) to pre-approve for the worktree, outside the bound repository; paths inside it are refused. With sibling:true, remote runner jobs receive read-only access to the approved checkout; mode defaults to read, write includes read; retries inherit the previous allow_paths list unless a new list is supplied. Some roots, including credential and module-data stores, cannot be pre-approved; refusals identify the rule that blocked the path.",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "mode": {
+                "enum": [
+                  "read",
+                  "write"
+                ],
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "sibling": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "path"
+            ],
+            "type": "object"
+          },
+          "maxItems": 64,
+          "type": "array"
+        },
+        "answers": {
+          "additionalProperties": true,
+          "description": "prompt only: answer a worker form by question id. Use a bg_ or wi_ target and omit prompt. Omitted answers use each question's recommendation.",
+          "propertyNames": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "attach": {
+          "description": "run: absolute ignored files inside the bound repository to copy before launch (max 20 files, 4 MiB total); retries reuse the last list unless supplied",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "base": {
+          "description": "run: immutable base ref; on a retry it starts fresh from this base when the previous attempt has no commits past its dispatch base, and is refused when it has",
+          "type": "string"
+        },
+        "continue_from": {
+          "description": "run retry or campaign slice re-arm, runner-hosted heads only (a plugin host refuses it): continue from this execution's saved work (a bg_ id of the same item, including one cancelled by its owner): checks out its last tip, carries its uncommitted changes and keeps its original review base.",
+          "type": "string"
+        },
+        "delivery": {
+          "description": "show: files = inventory and per-file stats only, never bodies; full = budgeted review package",
+          "enum": [
+            "files",
+            "full"
+          ],
+          "type": "string"
+        },
+        "draft": {
+          "description": "spec: absolute path to completed markdown",
+          "type": "string"
+        },
+        "eq": {
+          "description": "run or pending-slice prompt: judgment demand, default 0 on launch",
+          "maximum": 100,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "file_fence": {
+          "description": "run: paths the worker may change; trailing / includes new files",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "description": "Target item, alias, execution, campaign or research handle (bare sk_<32 hex> also works); lists are wait-only"
+        },
+        "integration_ref": {
+          "description": "integrate: existing local branch for the campaign; never a commit SHA",
+          "type": "string"
+        },
+        "iq": {
+          "description": "run or pending-slice prompt: reasoning demand",
+          "maximum": 100,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "left_out": {
+          "description": "settle, or restamp of a settled item: committed paths left out of merged_ref (partial integration); on settle, also internal-doc paths not to copy to the main checkout",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "merged_ref": {
+          "description": "settle/stamp/restamp: integrated ref",
+          "type": "string"
+        },
+        "merged_with_changes": {
+          "description": "settle partial or restamp: hand-merged paths",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "model": {
+          "description": "run or pending-slice prompt: leave unset, so routing picks the cheapest adequate model for iq and eq. Set it only when the user names a model or a refusal names a pin as the remedy: provider/model or provider/model:variant (reasoning tier). A pin skips routing's choice: routing admits only that model or refuses, never substituting",
+          "type": "string"
+        },
+        "notes": {
+          "description": "Review notes or audited correction reason",
+          "type": "string"
+        },
+        "offset": {
+          "description": "show: character offset for transcript_message paging, or a sidekick answer's next offset from its previous page",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "paths": {
+          "description": "show: package paths",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "prompt": {
+          "description": "run brief, prompt answer/steer, or spec refire rulings",
+          "type": "string"
+        },
+        "prompt_file": {
+          "description": "spec: absolute path to a rulings file read from disk at refire; exclusive with prompt",
+          "type": "string"
+        },
+        "range": {
+          "description": "show: package diff range",
+          "type": "string"
+        },
+        "reason": {
+          "description": "pause: why the owner is holding this worker",
+          "type": "string"
+        },
+        "replaced_by": {
+          "description": "settle cancelled campaign slice: outside work item whose captured delivery must be contained at merged_ref; omit for owner-attested manual work with notes",
+          "type": "string"
+        },
+        "retry_refused_provider": {
+          "description": "run retry: owner re-allows item-refused providers for this execution only; requires a new nonblank prompt, which replaces the original brief",
+          "type": "boolean"
+        },
+        "root": {
+          "description": "run: absolute registered project root",
+          "type": "string"
+        },
+        "score": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "settle/rescore: 0-100; reject: 0-49; initial delivery score"
+        },
+        "service_tier": {
+          "description": "run: speed tier for this one mason, only when the user asks for it: standard, fast or ultrafast. Faster tiers draw quota several times faster. Omit it otherwise; the project's setting applies.",
+          "enum": [
+            "standard",
+            "fast",
+            "ultrafast"
+          ],
+          "type": "string"
+        },
+        "timeout_ms": {
+          "description": "wait: maximum milliseconds",
+          "minimum": 0,
+          "type": "number"
+        },
+        "title": {
+          "description": "run mint: short title",
+          "type": "string"
+        },
+        "transcript": {
+          "description": "show: newest message count; 0 omits transcript",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "transcript_message": {
+          "description": "show: stable listed message index to read in full",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "unintegrated": {
+          "description": "settle or restamp: accepted without integration, requires notes",
+          "type": "boolean"
+        },
+        "unscored": {
+          "description": "settle: accept merged work without a judgment score, requires notes",
+          "type": "boolean"
+        },
+        "waiting": {
+          "description": "list: only delivered-unsettled items, with integration state",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "tool": "peer_send",
+    "schema_digest": "86e79372ef12077dc820fbe672dd9b944d79bfbe49dd35df8887d74e8d32dcfa",
+    "semantics": 1,
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "agent": {
+          "description": "Registry agent name",
+          "type": "string"
+        },
+        "agent_id": {
+          "description": "Registry agent id",
+          "type": "string"
+        },
+        "attest": {
+          "description": "The user's own words to show with this message, checked before it is sent. Each entry is {\"ask\": \"<ask id>\"} for an ask the user answered, or {\"user_message\": {\"tag\": N}} for a chat message the user sent, where N is that message's tag number in your context. Each one is looked up, and the reader sees the user's exact recorded words. Cite this way whenever the message relies on what the user said or approved; never paraphrase the user as the authority. If an entry can't be verified, the whole send is refused.",
+          "items": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "ask": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "ask"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "user_message": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "tag": {
+                        "maximum": 9007199254740991,
+                        "minimum": 1,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "tag"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "user_message"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "type": "array"
+        },
+        "external": {
+          "additionalProperties": false,
+          "description": "Unregistered target: {session_id, harness?}",
+          "properties": {
+            "harness": {
+              "type": "string"
+            },
+            "session_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "session_id"
+          ],
+          "type": "object"
+        },
+        "message": {
+          "description": "Message body to deliver asynchronously",
+          "type": "string"
+        },
+        "reply_to_pmid": {
+          "description": "Reply to a peer_inbox message; any other address must name its sender",
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "urgency": {
+          "description": "high | medium (default) | low",
+          "type": "string"
+        }
+      },
+      "required": [
+        "message"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "tool": "ask",
+    "schema_digest": "a7196294faa662ecca5ed170ab5645ac11a1d6c4ff1da24b00c75daaa72ea7c6",
+    "semantics": 1,
+    "input_schema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "question"
+      ],
+      "properties": {
+        "question": {
+          "type": "string",
+          "description": "The question for the parent session."
+        },
+        "context": {
+          "type": "string",
+          "description": "Background the parent needs to answer well."
+        },
+        "why_it_matters": {
+          "type": "string",
+          "description": "What changes depending on the answer."
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Concrete answer choices, if the decision is a pick."
+        },
+        "urgency": {
+          "type": "string",
+          "enum": [
+            "low",
+            "normal",
+            "high"
+          ]
+        }
+      }
+    }
+  },
+  {
+    "tool": "ask",
+    "schema_digest": "9de1cd9fe6983522685b17060de8ec70f227eafd3cbdb4237191f498f3a673fc",
+    "semantics": 1,
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "description": "Actions: create, list, read, update, dismiss, append. Default: create.",
+          "enum": [
+            "create",
+            "list",
+            "read",
+            "update",
+            "dismiss",
+            "append"
+          ],
+          "type": "string"
+        },
+        "attachments": {
+          "description": "Attach everything the user would open to decide: the GitHub issue or PR the ask is about, a draft, diff, log, report or screenshot, using file paths, URLs or artifact ids as strings, or objects ({path} or {url}, optionally with title and mime, or {artifact_id}). Issue and pull request links and URLs in the text are added automatically, but files must be attached. An attached file is a copy: when you write on the ask again, the file's current version is attached if it changed.",
+          "items": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "mime": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "path"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "mime": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "url": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "url"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "artifact_id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "artifact_id"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "type": "array"
+        },
+        "context": {
+          "description": "Optional background/rationale for the decision.",
+          "type": "string"
+        },
+        "default_decision": {
+          "description": "The answer to use if no answer arrives. Copy one option word for word.\nExample: \"Keep the current design\"",
+          "type": "string"
+        },
+        "entries": {
+          "description": "read only: clarification entries to show in full: \"all\", or entry numbers and ranges such as \"12,30-34\". Without it, a long thread shows the user's entries and the last 3 entries in full and your older entries as one-line previews.",
+          "type": "string"
+        },
+        "follow_up": {
+          "description": "update only: reopen an answered user form with 1..3 new questions and no other form fields. At most 6 questions across all rounds.",
+          "type": "boolean"
+        },
+        "id": {
+          "description": "Question id; required for read, update, dismiss and append, for example ask_1a2b3c4d.",
+          "type": "string"
+        },
+        "material_damage": {
+          "description": "True for high-stakes irreversible operations (credentials, payments, destructive/production changes). These never auto-proceed on silence unless the user has explicitly opted into maximum autonomy.",
+          "type": "boolean"
+        },
+        "options": {
+          "description": "Complete answers that can be tapped. Keep each answer short. Do not use I, me, we or you, or ask for more text.\nExample: [\"Keep the current design\", \"Use the simpler design\"]",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "query": {
+          "description": "read only: words to find in the clarification thread, case-insensitive. Returns every matching entry in full; with entries, the read shows both.",
+          "type": "string"
+        },
+        "question": {
+          "description": "The question of a single-question ask (required for single create; omitted on update keeps the stored question), at most 240 Unicode scalar values. For forms use title and questions instead. Self-contained: answerable by someone with no prior context. Put supporting evidence in attachments and background detail in context.",
+          "type": "string"
+        },
+        "questions": {
+          "description": "Typed form questions with stable ids and recommended answers. Every field is validated. On update replaces only the open round; omitted keeps its questions.",
+          "items": {
+            "additionalProperties": true,
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "integer": {
+                "type": "boolean"
+              },
+              "kind": {
+                "enum": [
+                  "single",
+                  "multi",
+                  "text",
+                  "long_text",
+                  "number"
+                ],
+                "type": "string"
+              },
+              "max": {
+                "type": "number"
+              },
+              "min": {
+                "type": "number"
+              },
+              "options": {
+                "items": {
+                  "additionalProperties": true,
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "label"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "recommended": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                ]
+              },
+              "step": {
+                "type": "number"
+              },
+              "subtitle": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "unit": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "title",
+              "recommended"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "recommended": {
+          "description": "The option the asker prefers. Copy one option word for word. It may differ from default_decision, which is what happens on silence.",
+          "type": "string"
+        },
+        "resolution": {
+          "description": "dismiss only: what was decided, kept for the record (e.g. the option the user chose).",
+          "type": "string"
+        },
+        "reversibility": {
+          "description": "How undoable this is, 0..1. Anchors: rename a local variable \u2248 0.95, delete an uncommitted file \u2248 0.3, force-push \u2248 0.05, charge a card or rotate a credential \u2248 0.0. Score a new action by analogy.",
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "scope": {
+          "description": "The blast radius: what range of things this affects.",
+          "type": "string"
+        },
+        "state": {
+          "description": "list only: open (default), answered, or all.",
+          "enum": [
+            "open",
+            "answered",
+            "all"
+          ],
+          "type": "string"
+        },
+        "text": {
+          "description": "append only: the clarification response for the user.",
+          "type": "string"
+        },
+        "title": {
+          "description": "Form headline, 1..200 Unicode scalar values. Required on create; omitted on update keeps the stored title.",
+          "type": "string"
+        },
+        "urgency": {
+          "description": "How aggressively to notify the user (user-asks only).",
+          "enum": [
+            "low",
+            "normal",
+            "high"
+          ],
+          "type": "string"
+        },
+        "why_it_matters": {
+          "description": "What concretely changes depending on the answer (the consequence, not the process).",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "tool": "work",
+    "schema_digest": "fa8dbcb6125c2f893ebda5dc01372fb5fbd24244a2bf69406999e4bc773b6ff8",
+    "semantics": 1,
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "run",
+            "prompt",
+            "wait",
+            "cancel",
+            "pause",
+            "resume",
+            "show",
+            "list",
+            "settle",
+            "reject",
+            "discard",
+            "restamp",
+            "rescore",
+            "spec",
+            "stamp",
+            "integrate",
+            "unblock"
+          ],
+          "type": "string"
+        },
+        "after": {
+          "description": "list: continuation from a budget-cut reply",
+          "type": "string"
+        },
+        "allow_paths": {
+          "description": "run: absolute paths (no globs or ..) to pre-approve for the worktree, outside the bound repository; paths inside it are refused. With sibling:true, remote runner jobs receive read-only access to the approved checkout; mode defaults to read, write includes read; retries inherit the previous allow_paths list unless a new list is supplied. Some roots, including credential and module-data stores, cannot be pre-approved; refusals identify the rule that blocked the path.",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "mode": {
+                "enum": [
+                  "read",
+                  "write"
+                ],
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "sibling": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "path"
+            ],
+            "type": "object"
+          },
+          "maxItems": 64,
+          "type": "array"
+        },
+        "answers": {
+          "additionalProperties": true,
+          "description": "prompt only: answer a worker form by question id. Use a bg_ or wi_ target and omit prompt. Omitted answers use each question's recommendation.",
+          "propertyNames": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "attach": {
+          "description": "run: absolute ignored files inside the bound repository to copy before launch (max 20 files, 4 MiB total); retries reuse the last list unless supplied",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "base": {
+          "description": "run: immutable base ref; on a retry it starts fresh from this base when the previous attempt has no commits past its dispatch base, and is refused when it has",
+          "type": "string"
+        },
+        "continue_from": {
+          "description": "run retry or campaign slice re-arm, runner-hosted heads only (a plugin host refuses it): continue from this execution's saved work (a bg_ id of the same item, including one cancelled by its owner): checks out its last tip, carries its uncommitted changes and keeps its original review base.",
+          "type": "string"
+        },
+        "delivery": {
+          "description": "show: files = inventory and per-file stats only, never bodies; full = budgeted review package",
+          "enum": [
+            "files",
+            "full"
+          ],
+          "type": "string"
+        },
+        "draft": {
+          "description": "spec: absolute path to completed markdown",
+          "type": "string"
+        },
+        "eq": {
+          "description": "run or pending-slice prompt: judgment demand, default 0 on launch",
+          "maximum": 100,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "file_fence": {
+          "description": "run: paths the worker may change; trailing / includes new files",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "description": "Target item, alias, execution, campaign or research handle (bare sk_<32 hex> also works); lists are wait-only"
+        },
+        "integration_ref": {
+          "description": "integrate: existing local branch for the campaign; never a commit SHA",
+          "type": "string"
+        },
+        "iq": {
+          "description": "run or pending-slice prompt: reasoning demand",
+          "maximum": 100,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "left_out": {
+          "description": "settle, or restamp of a settled item: committed paths left out of merged_ref (partial integration); on settle, also internal-doc paths not to copy to the main checkout",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "merged_ref": {
+          "description": "settle/stamp/restamp: integrated ref",
+          "type": "string"
+        },
+        "merged_with_changes": {
+          "description": "settle partial or restamp: hand-merged paths",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "model": {
+          "description": "run or pending-slice prompt: leave unset, so routing picks the cheapest adequate model for iq and eq. Set it only when the user names a model or a refusal names a pin as the remedy: provider/model or provider/model:variant (reasoning tier). A pin skips routing's choice: routing admits only that model or refuses, never substituting",
+          "type": "string"
+        },
+        "notes": {
+          "description": "Review notes or audited correction reason",
+          "type": "string"
+        },
+        "offset": {
+          "description": "show: character offset for transcript_message paging, or a sidekick answer's next offset from its previous page",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "paths": {
+          "description": "show: package paths",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "prompt": {
+          "description": "run brief, prompt answer/steer, or spec refire rulings",
+          "type": "string"
+        },
+        "prompt_file": {
+          "description": "spec: absolute path to a rulings file read from disk at refire; exclusive with prompt",
+          "type": "string"
+        },
+        "range": {
+          "description": "show: package diff range",
+          "type": "string"
+        },
+        "reason": {
+          "description": "pause: why the owner is holding this worker",
+          "type": "string"
+        },
+        "replaced_by": {
+          "description": "settle cancelled campaign slice: outside work item whose captured delivery must be contained at merged_ref; omit for owner-attested manual work with notes",
+          "type": "string"
+        },
+        "retry_refused_provider": {
+          "description": "run retry: owner re-allows item-refused providers for this execution only; requires a new nonblank prompt, which replaces the original brief",
+          "type": "boolean"
+        },
+        "root": {
+          "description": "run: absolute registered project root",
+          "type": "string"
+        },
+        "score": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "settle/rescore: 0-100; reject: 0-49; initial delivery score"
+        },
+        "service_tier": {
+          "description": "run: speed tier for this one mason, only when the user asks for it: standard, fast or ultrafast. Faster tiers draw quota several times faster. Omit it otherwise; the project's setting applies.",
+          "enum": [
+            "standard",
+            "fast",
+            "ultrafast"
+          ],
+          "type": "string"
+        },
+        "timeout_ms": {
+          "description": "wait: maximum milliseconds",
+          "minimum": 0,
+          "type": "number"
+        },
+        "title": {
+          "description": "run mint: short title",
+          "type": "string"
+        },
+        "transcript": {
+          "description": "show: newest message count; 0 omits transcript",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "transcript_filter": {
+          "description": "show: list only messages whose text, call input or result contains this text (case-sensitive); searches the whole transcript, newest matches first, up to transcript or 100",
+          "type": "string"
+        },
+        "transcript_message": {
+          "description": "show: stable listed message index to read in full",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "unintegrated": {
+          "description": "settle or restamp: accepted without integration, requires notes",
+          "type": "boolean"
+        },
+        "unscored": {
+          "description": "settle: accept merged work without a judgment score, requires notes",
+          "type": "boolean"
+        },
+        "waiting": {
+          "description": "list: only delivered-unsettled items, with integration state",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "tool": "work",
+    "schema_digest": "a510284fd2cde74fc162d12be5149bb5e43038dab5bc2057da7c3771251ca1da",
+    "semantics": 1,
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "run",
+            "prompt",
+            "wait",
+            "cancel",
+            "pause",
+            "resume",
+            "show",
+            "list",
+            "settle",
+            "reject",
+            "discard",
+            "restamp",
+            "rescore",
+            "spec",
+            "stamp",
+            "integrate",
+            "unblock"
+          ],
+          "type": "string"
+        },
+        "after": {
+          "description": "list: continuation from a budget-cut reply",
+          "type": "string"
+        },
+        "allow_paths": {
+          "description": "run: absolute paths (no globs or ..) to pre-approve for the worktree, outside the bound repository; paths inside it are refused. With sibling:true, remote runner jobs receive read-only access to the approved checkout; mode defaults to read, write includes read; retries inherit the previous allow_paths list unless a new list is supplied. Some roots, including credential and module-data stores, cannot be pre-approved; refusals identify the rule that blocked the path.",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "mode": {
+                "enum": [
+                  "read",
+                  "write"
+                ],
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "sibling": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "path"
+            ],
+            "type": "object"
+          },
+          "maxItems": 64,
+          "type": "array"
+        },
+        "answers": {
+          "additionalProperties": true,
+          "description": "prompt only: answer a worker form by question id. Use a bg_ or wi_ target and omit prompt. Omitted answers use each question's recommendation.",
+          "propertyNames": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "attach": {
+          "description": "run: absolute ignored files inside the bound repository to copy before launch (max 20 files, 4 MiB total); retries reuse the last list unless supplied",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "base": {
+          "description": "run: immutable base ref; on a retry it starts fresh from this base when the previous attempt has no commits past its dispatch base, and is refused when it has",
+          "type": "string"
+        },
+        "commit_map": {
+          "description": "restamp: absolute path to the commit map the rewrite wrote (git filter-repo's commit-map file: an old/new header, then one old and new full commit id per line)",
+          "type": "string"
+        },
+        "continue_from": {
+          "description": "run retry or campaign slice re-arm, runner-hosted heads only (a plugin host refuses it): continue from this execution's saved work (a bg_ id of the same item, including one cancelled by its owner): checks out its last tip, carries its uncommitted changes and keeps its original review base.",
+          "type": "string"
+        },
+        "delivery": {
+          "description": "show: files = inventory and per-file stats only, never bodies; full = budgeted review package",
+          "enum": [
+            "files",
+            "full"
+          ],
+          "type": "string"
+        },
+        "draft": {
+          "description": "spec: absolute path to completed markdown",
+          "type": "string"
+        },
+        "eq": {
+          "description": "run or pending-slice prompt: judgment demand, default 0 on launch",
+          "maximum": 100,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "file_fence": {
+          "description": "run: paths the worker may change; trailing / includes new files",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "description": "Target item, alias, execution, campaign or research handle (bare sk_<32 hex> also works); lists are wait-only"
+        },
+        "integration_ref": {
+          "description": "integrate: existing local branch for the campaign; never a commit SHA",
+          "type": "string"
+        },
+        "iq": {
+          "description": "run or pending-slice prompt: reasoning demand",
+          "maximum": 100,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "left_out": {
+          "description": "settle, or restamp of a settled item: committed paths left out of merged_ref (partial integration); on settle, also internal-doc paths not to copy to the main checkout",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "merged_ref": {
+          "description": "settle/stamp/restamp: integrated ref",
+          "type": "string"
+        },
+        "merged_with_changes": {
+          "description": "settle partial or restamp: hand-merged paths",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "model": {
+          "description": "run or pending-slice prompt: leave unset, so routing picks the cheapest adequate model for iq and eq. Set it only when the user names a model or a refusal names a pin as the remedy: provider/model or provider/model:variant (reasoning tier). A pin skips routing's choice: routing admits only that model or refuses, never substituting",
+          "type": "string"
+        },
+        "notes": {
+          "description": "Review notes or audited correction reason",
+          "type": "string"
+        },
+        "offset": {
+          "description": "show: character offset for transcript_message paging, or a sidekick answer's next offset from its previous page",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "paths": {
+          "description": "show: package paths",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "prompt": {
+          "description": "run brief, prompt answer/steer, or spec refire rulings",
+          "type": "string"
+        },
+        "prompt_file": {
+          "description": "spec: absolute path to a rulings file read from disk at refire; exclusive with prompt",
+          "type": "string"
+        },
+        "range": {
+          "description": "show: package diff range",
+          "type": "string"
+        },
+        "reason": {
+          "description": "pause: why the owner is holding this worker",
+          "type": "string"
+        },
+        "replaced_by": {
+          "description": "settle cancelled campaign slice: outside work item whose captured delivery must be contained at merged_ref; omit for owner-attested manual work with notes",
+          "type": "string"
+        },
+        "retry_refused_provider": {
+          "description": "run retry: owner re-allows item-refused providers for this execution only; requires a new nonblank prompt, which replaces the original brief",
+          "type": "boolean"
+        },
+        "root": {
+          "description": "run: absolute registered project root; restamp with commit_map: the registered repository the rewrite changed",
+          "type": "string"
+        },
+        "score": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "settle/rescore: 0-100; reject: 0-49; initial delivery score"
+        },
+        "service_tier": {
+          "description": "run: speed tier for this one mason, only when the user asks for it: standard, fast or ultrafast. Faster tiers draw quota several times faster. Omit it otherwise; the project's setting applies.",
+          "enum": [
+            "standard",
+            "fast",
+            "ultrafast"
+          ],
+          "type": "string"
+        },
+        "timeout_ms": {
+          "description": "wait: maximum milliseconds",
+          "minimum": 0,
+          "type": "number"
+        },
+        "title": {
+          "description": "run mint: short title",
+          "type": "string"
+        },
+        "transcript": {
+          "description": "show: newest message count; 0 omits transcript",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "transcript_filter": {
+          "description": "show: list only messages whose text, call input or result contains this text (case-sensitive); searches the whole transcript, newest matches first, up to transcript or 100",
+          "type": "string"
+        },
+        "transcript_message": {
+          "description": "show: stable listed message index to read in full",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "unintegrated": {
+          "description": "settle or restamp: accepted without integration, requires notes",
+          "type": "boolean"
+        },
+        "unscored": {
+          "description": "settle: accept merged work without a judgment score, requires notes",
+          "type": "boolean"
+        },
+        "waiting": {
+          "description": "list: only delivered-unsettled items, with integration state",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "tool": "board",
+    "schema_digest": "7014abd236f8d2f56e0d9e2130effc70d6d898677f6f7da0aca78c0e1d7393e2",
+    "semantics": 1,
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "digest": {
+          "description": "show only: return the compact digest fold instead of the lane view.",
+          "type": "boolean"
+        },
+        "lane": {
+          "description": "show only: render one lane by exact title or id.",
+          "type": "string"
+        },
+        "ops": {
+          "description": "Optional op objects. show accepts {op:\"detail\"}. update accepts: {op:\"post\",lane:\"status\",blockId:\"status.main\",kind:\"status\",props:{text,state}} (text cap 100); {op:\"retire\",blockId}; {op:\"lane\",lane:{id?,title,status,items?:[{text,state:\"pending|active|done|blocked\",wait?:{ref}}],attach?:[]}} (omit items to update only title, status and attach, keeping every item unchanged; supplying items replaces the lane's item list: an existing item stays when a supplied item names its id, or else has the same text, and any item you leave out is dropped (its id is never reused); items: [] on a non-empty lane is refused as lane_emptying_refused: omit items for status/title changes or use retire_lane to close it; a new lane may be empty; the id goes INSIDE lane, an omitted id matches by title; same-text items keep current eta and follow_up when omitted, while explicit values replace them; to reword an item and keep its id and history, send it with its id ({id,text,state}); a reworded item sent without its id is a new item; title cap 40, status cap 100, item text cap 120, 20 live lanes, 25 items; only a blocked item carries wait, and a wait is just its ref: ask:<id> (the user, through an ask you filed), work:<id> or consult:<id> (work you delegated), peer:<agent> or item:<agent_id>/<item_id> (another agent), artifact:<id>, flow:<id> (a watcher flow you started, such as remind-at or watch-github, which ends the wait when its condition holds), or external:<text> with an eta, for an event no flow can watch. The board shows who the wait is on from the ref. A request you received is your own item, not a wait. A peer wait stays open until you clear it); {op:\"item\",lane:\"<title or id>\",item:\"<item id or exact text>\",state?,wait?,eta?,follow_up?} (changes one item and leaves the rest as they are; omit state to change only eta or follow_up, which keeps the item's state and wait; moving a done item to another state needs reopen:true); {op:\"retire_lane\",id} or {op:\"retire_lane\",title}. Decline a peer wait you can't take on with {op:\"decline\",ref:\"item:<owner agent_id>/<item_id>\",reason} (required plain text, max 200 chars). Passing ops apply even when one is refused; the reply names each refused op with its measured length and cap. {op:\"add_item\",lane:\"<title or id>\",item:{text,state,wait?,eta?,follow_up?}} appends one item to a live lane and leaves the others as they are; it is refused when the lane already has an item with that text. A lane op may carry lane.drop:[\"<item id>\"] to remove open items its items list leaves out; without it, leaving out an open item refuses the op.",
+          "items": {
+            "additionalProperties": true,
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "verb": {
+          "description": "show reads the board; update applies an atomic operation batch.",
+          "enum": [
+            "show",
+            "update"
+          ],
+          "type": "string"
+        },
+        "waits_on_me": {
+          "description": "show only: list the open items on other agents' boards that wait on you, grouped by the item of yours they wait on. Not combined with lane or digest.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "verb"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "tool": "room",
+    "schema_digest": "51b9069a4695e361c45f20d8fbfc952e03ba00aebcb59d860255bd2d90869ef0",
+    "semantics": 1,
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "description": "TODO(ALF) create | invite | join | unmute | leave | adjourn | post | mute | list",
+          "enum": [
+            "create",
+            "invite",
+            "join",
+            "leave",
+            "adjourn",
+            "post",
+            "list"
+          ],
+          "type": "string"
+        },
+        "attest": {
+          "description": "The user's own words to show with this message, checked before it is sent. Each entry is {\"ask\": \"<ask id>\"} for an ask the user answered, or {\"user_message\": {\"tag\": N}} for a chat message the user sent, where N is that message's tag number in your context. Each one is looked up, and the reader sees the user's exact recorded words. Cite this way whenever the message relies on what the user said or approved; never paraphrase the user as the authority. If an entry can't be verified, the whole send is refused.",
+          "items": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "ask": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "ask"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "user_message": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "tag": {
+                        "maximum": 9007199254740991,
+                        "minimum": 1,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "tag"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "user_message"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "type": "array"
+        },
+        "invitees": {
+          "description": "TODO(ALF) Invitees as {agent}, {agent_id}, or {external: {session_id, harness?}}, with optional display_name and role. Never list the person: they are in every room already",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "agent": {
+                "type": "string"
+              },
+              "agent_id": {
+                "type": "string"
+              },
+              "display_name": {
+                "type": "string"
+              },
+              "role": {
+                "enum": [
+                  "member",
+                  "human"
+                ],
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "reply_to_seq": {
+          "description": "post: reply target seq",
+          "type": "number"
+        },
+        "room_id": {
+          "description": "Room id for a room-targeted action",
+          "type": "string"
+        },
+        "text": {
+          "description": "post: text body",
+          "type": "string"
+        },
+        "title": {
+          "description": "create: title",
+          "type": "string"
+        },
+        "urgent": {
+          "description": "TODO(ALF) post: with @all, wakes every member immediately; without it an @all post folds into their next wake. Mute still folds unless the chair breaks through.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "tool": "peer_send",
+    "schema_digest": "fd7251a7343b1b088bfa7dc3c1a8014b74a3083c4796b38b77f971772113e3ca",
+    "semantics": 1,
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "agent": {
+          "description": "Registry agent name",
+          "type": "string"
+        },
+        "agent_id": {
+          "description": "Registry agent id",
+          "type": "string"
+        },
+        "attest": {
+          "description": "The user's exact words to show with this message. For an ask, {\"ask\": \"<ask id>\"} quotes its answer. When the user wrote in the ask's thread instead, add \"entries\": [N, \u2026] with those entries' numbers from ask(action=\"read\"): an ask they never answered has no answer to quote. For their chat message with tag N, {\"user_message\": {\"tag\": N}}. Use it whenever the message relies on what the user said or approved; never paraphrase them as your authority. An entry that can't be verified refuses the whole send.",
+          "items": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "ask": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "entries": {
+                    "description": "Numbers of the user's clarifications to quote, as ask(action=\"read\") numbers them. Without it, only the answer is shown.",
+                    "items": {
+                      "maximum": 9007199254740991,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "ask"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "user_message": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "tag": {
+                        "maximum": 9007199254740991,
+                        "minimum": 1,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "tag"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "user_message"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "type": "array"
+        },
+        "external": {
+          "additionalProperties": false,
+          "description": "Unregistered target: {session_id, harness?}",
+          "properties": {
+            "harness": {
+              "type": "string"
+            },
+            "session_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "session_id"
+          ],
+          "type": "object"
+        },
+        "message": {
+          "description": "Message body to deliver asynchronously",
+          "type": "string"
+        },
+        "reply_to_pmid": {
+          "description": "Reply to a peer_inbox message; any other address must name its sender",
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "urgency": {
+          "description": "high | medium (default) | low",
+          "type": "string"
+        }
+      },
+      "required": [
+        "message"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "tool": "room",
+    "schema_digest": "db23b48c000f59ed70668b0e6a596a0b1f0ea2bc6cc291d236f0d3ca94c7067f",
+    "semantics": 1,
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "description": "create | invite | join | leave | adjourn | post | list",
+          "enum": [
+            "create",
+            "invite",
+            "join",
+            "leave",
+            "adjourn",
+            "post",
+            "list"
+          ],
+          "type": "string"
+        },
+        "attest": {
+          "description": "The user's exact words to show with this message. For an ask, {\"ask\": \"<ask id>\"} quotes its answer. When the user wrote in the ask's thread instead, add \"entries\": [N, \u2026] with those entries' numbers from ask(action=\"read\"): an ask they never answered has no answer to quote. For their chat message with tag N, {\"user_message\": {\"tag\": N}}. Use it whenever the message relies on what the user said or approved; never paraphrase them as your authority. An entry that can't be verified refuses the whole send.",
+          "items": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "ask": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "entries": {
+                    "description": "Numbers of the user's clarifications to quote, as ask(action=\"read\") numbers them. Without it, only the answer is shown.",
+                    "items": {
+                      "maximum": 9007199254740991,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "ask"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "user_message": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "tag": {
+                        "maximum": 9007199254740991,
+                        "minimum": 1,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "tag"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "user_message"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "type": "array"
+        },
+        "invitees": {
+          "description": "create: required. Each is {agent} or {agent_id}, with optional display_name and role; [] makes a room with only you",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "agent": {
+                "type": "string"
+              },
+              "agent_id": {
+                "type": "string"
+              },
+              "display_name": {
+                "type": "string"
+              },
+              "role": {
+                "enum": [
+                  "member",
+                  "human"
+                ],
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "reply_to_seq": {
+          "description": "post: reply target seq",
+          "type": "number"
+        },
+        "room_id": {
+          "description": "Room id for a room-targeted action",
+          "type": "string"
+        },
+        "text": {
+          "description": "post: text body",
+          "type": "string"
+        },
+        "title": {
+          "description": "create: title",
+          "type": "string"
+        },
+        "urgent": {
+          "description": "post: wake the members it addresses now, past their quiet hours and pacing; with @all, everyone",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "tool": "work",
+    "schema_digest": "0ef01bc524cc84bb441a761ca198ccb8e1ce339048ded70ff2c02f3f58f529ad",
+    "semantics": 1,
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "run",
+            "prompt",
+            "wait",
+            "cancel",
+            "pause",
+            "resume",
+            "show",
+            "list",
+            "settle",
+            "reject",
+            "discard",
+            "restamp",
+            "rescore",
+            "spec",
+            "stamp",
+            "integrate",
+            "unblock"
+          ],
+          "type": "string"
+        },
+        "after": {
+          "description": "list: continue a cut list from its reply",
+          "type": "string"
+        },
+        "allow_paths": {
+          "description": "run: absolute paths outside the repository to pre-approve; sibling: true for a separate checkout",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "mode": {
+                "enum": [
+                  "read",
+                  "write"
+                ],
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "sibling": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "path"
+            ],
+            "type": "object"
+          },
+          "maxItems": 64,
+          "type": "array"
+        },
+        "answers": {
+          "additionalProperties": true,
+          "description": "prompt: answer a worker form by question id; omit prompt",
+          "propertyNames": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "attach": {
+          "description": "run: git-ignored regular files (not folders) in the repository to copy into the checkout, at most 20",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 20,
+          "type": "array"
+        },
+        "base": {
+          "description": "run: the ref the worker starts from",
+          "type": "string"
+        },
+        "commit_map": {
+          "description": "restamp: absolute path of git filter-repo's commit map",
+          "type": "string"
+        },
+        "continue_from": {
+          "description": "run: continue this bg_ execution's saved work",
+          "type": "string"
+        },
+        "delivery": {
+          "description": "show: files (stats only) or full (review package)",
+          "enum": [
+            "files",
+            "full"
+          ],
+          "type": "string"
+        },
+        "draft": {
+          "description": "spec: absolute path of the draft",
+          "type": "string"
+        },
+        "eq": {
+          "description": "judgment demand 0-100, default 0",
+          "maximum": 100,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "file_fence": {
+          "description": "run: paths the worker may change; a trailing / includes new files",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "description": "item, execution, campaign or sidekick handle; a list only for wait"
+        },
+        "integration_ref": {
+          "description": "integrate: an existing local branch, never a SHA",
+          "type": "string"
+        },
+        "iq": {
+          "description": "reasoning demand 0-100",
+          "maximum": 100,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "left_out": {
+          "description": "settle/restamp: delivered paths that aren't at merged_ref",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "merged_ref": {
+          "description": "settle/stamp/restamp: the ref that contains the work",
+          "type": "string"
+        },
+        "merged_with_changes": {
+          "description": "settle/restamp: paths merged by hand",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "model": {
+          "description": "leave unset; pin provider/model or provider/model:variant only when the user names one or a refusal asks for it",
+          "type": "string"
+        },
+        "notes": {
+          "description": "review notes, or the reason for a correction",
+          "type": "string"
+        },
+        "offset": {
+          "description": "show: paging offset for a long message or answer",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "paths": {
+          "description": "show: only these paths",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "prompt": {
+          "description": "the brief, a steer or answer, or spec rulings",
+          "type": "string"
+        },
+        "prompt_file": {
+          "description": "spec: absolute path of a rulings file",
+          "type": "string"
+        },
+        "range": {
+          "description": "show: diff range",
+          "type": "string"
+        },
+        "reason": {
+          "description": "pause: why",
+          "type": "string"
+        },
+        "replaced_by": {
+          "description": "settle a cancelled slice: the item that did its work",
+          "type": "string"
+        },
+        "retry_refused_provider": {
+          "description": "run retry: allow again a provider that refused on policy; the prompt replaces the brief",
+          "type": "boolean"
+        },
+        "root": {
+          "description": "run: absolute project root; restamp: the repository the rewrite changed",
+          "type": "string"
+        },
+        "score": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "0-100; reject 0-49"
+        },
+        "service_tier": {
+          "description": "run: standard, fast or ultrafast, only when the user asks; faster tiers use quota several times faster",
+          "enum": [
+            "standard",
+            "fast",
+            "ultrafast"
+          ],
+          "type": "string"
+        },
+        "timeout_ms": {
+          "description": "wait: maximum milliseconds",
+          "minimum": 0,
+          "type": "number"
+        },
+        "title": {
+          "description": "run: short title for a new item",
+          "type": "string"
+        },
+        "transcript": {
+          "description": "show: newest messages to include; 0 omits them",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "transcript_filter": {
+          "description": "show: only messages containing this text",
+          "type": "string"
+        },
+        "transcript_message": {
+          "description": "show: one listed message in full",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "unintegrated": {
+          "description": "settle/restamp: accepted without merging; needs notes",
+          "type": "boolean"
+        },
+        "unscored": {
+          "description": "settle: merged work that can't be judged; needs notes",
+          "type": "boolean"
+        },
+        "waiting": {
+          "description": "list: only deliveries waiting for review",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "tool": "ask",
+    "schema_digest": "59f71404a7805c902437657336bf911f29c4be7efff0deff9e182bb45788a29d",
+    "semantics": 1,
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "description": "create (default), list, read, update, dismiss, append, answer or escalate",
+          "enum": [
+            "create",
+            "list",
+            "read",
+            "update",
+            "dismiss",
+            "append",
+            "answer",
+            "escalate"
+          ],
+          "type": "string"
+        },
+        "answer": {
+          "description": "answer: your answer to a question routed to you, one of its options or your own words",
+          "type": "string"
+        },
+        "answers": {
+          "description": "answer: your answers to a form routed to you, by question id",
+          "type": "object"
+        },
+        "attachments": {
+          "description": "what the user would open to decide; attach it, never paste it into the text: file paths, URLs or artifact ids, as strings or {path}/{url}/{artifact_id} objects. Issue and pull request links in the text are added automatically; files are not. A file is a copy, refreshed when you write on the ask again.",
+          "items": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "mime": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "path"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "mime": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "url": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "url"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "artifact_id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "artifact_id"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "type": "array"
+        },
+        "context": {
+          "description": "at most five short sentences: the problem this ask solves, what is true now, what each option does, and why the default",
+          "type": "string"
+        },
+        "default_decision": {
+          "description": "the option used if no answer arrives, copied word for word; with material damage, the option that changes nothing",
+          "type": "string"
+        },
+        "entries": {
+          "description": "read: entries to show in full: \"all\", or numbers and ranges such as \"12,30-34\"",
+          "type": "string"
+        },
+        "follow_up": {
+          "description": "update: reopen an answered form with 1-3 new questions",
+          "type": "boolean"
+        },
+        "id": {
+          "description": "the ask id, for read, update, dismiss, append, answer and escalate",
+          "type": "string"
+        },
+        "material_damage": {
+          "description": "true for credentials, money, deletion or production changes; these never proceed on silence",
+          "type": "boolean"
+        },
+        "note": {
+          "description": "escalate: what the user should know from you, in plain text",
+          "maxLength": 600,
+          "minLength": 1,
+          "type": "string"
+        },
+        "offset": {
+          "description": "Byte offset to continue from, copied from the previous page's continuation.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "options": {
+          "description": "two to four short, complete answers to tap; a form's option labels follow the same rules. Start each with a verb, and name who acts when it is unclear (\"Post the reply\", \"Alfonso restarts the database now\"). No I, me, we or you: a button can't say who they are. The user can't type into an option, so never \"other\" or \"talk it through\"; when no option fits, they answer in chat",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "query": {
+          "description": "read: words to find in the clarification thread",
+          "type": "string"
+        },
+        "question": {
+          "description": "one sentence with no reasons in it, at most 240 characters, answerable with no prior context",
+          "type": "string"
+        },
+        "questions": {
+          "description": "form questions with stable ids and recommended answers; on update, replaces the open round",
+          "items": {
+            "additionalProperties": true,
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "integer": {
+                "type": "boolean"
+              },
+              "kind": {
+                "enum": [
+                  "single",
+                  "multi",
+                  "text",
+                  "long_text",
+                  "number"
+                ],
+                "type": "string"
+              },
+              "max": {
+                "type": "number"
+              },
+              "min": {
+                "type": "number"
+              },
+              "options": {
+                "items": {
+                  "additionalProperties": true,
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "label"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "recommended": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                ]
+              },
+              "step": {
+                "type": "number"
+              },
+              "subtitle": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "unit": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "title",
+              "recommended"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "recommended": {
+          "description": "the option you prefer, copied word for word",
+          "type": "string"
+        },
+        "resolution": {
+          "description": "dismiss: what was decided",
+          "type": "string"
+        },
+        "reversibility": {
+          "description": "0..1: rename a variable 0.95, delete an uncommitted file or post a public comment 0.3, force-push 0.05, charge a card 0",
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "scope": {
+          "description": "what the answer affects",
+          "type": "string"
+        },
+        "state": {
+          "description": "list: open (default), answered or all",
+          "enum": [
+            "open",
+            "answered",
+            "all"
+          ],
+          "type": "string"
+        },
+        "text": {
+          "description": "append: your answer to the clarification",
+          "type": "string"
+        },
+        "title": {
+          "description": "form headline, 1-200 characters",
+          "type": "string"
+        },
+        "urgency": {
+          "description": "how urgently to notify the user",
+          "enum": [
+            "low",
+            "normal",
+            "high"
+          ],
+          "type": "string"
+        },
+        "why_it_matters": {
+          "description": "what changes depending on the answer",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  {
+    "tool": "board",
+    "schema_digest": "eb6517089f7bca3f7c7ea4cea4c39e999f3f9a123928e40eb86c0e09bef89367",
+    "semantics": 1,
+    "view": {
+      "template_revision": 1,
+      "record_schema": {
+        "name": "core.board",
+        "revision": 1,
+        "fields": {
+          "verb": "code",
+          "laneIds": "id",
+          "itemIds": "id",
+          "opsApplied": "integer",
+          "opsRefused": "integer"
+        }
+      },
+      "reads": [],
+      "template": {}
+    },
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "digest": {
+          "description": "show only: return the compact digest fold instead of the lane view.",
+          "type": "boolean"
+        },
+        "lane": {
+          "description": "show only: render one lane by exact title or id.",
+          "type": "string"
+        },
+        "offset": {
+          "description": "Byte offset to continue from, copied from the previous page's continuation.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ops": {
+          "description": "update ops: {op:\"post\",lane:\"status\",blockId:\"status.main\",kind:\"status\",props:{text,state}}; {op:\"item\",lane,item:\"<id or exact text>\",text?,state?,wait?,eta?,follow_up?,reopen?} changes one item; {op:\"add_item\",lane,item:{text,state,wait?,eta?,follow_up?}} appends one; {op:\"lane\",lane:{id?,title,status,items?,attach?,drop?}} creates or replaces a lane: omit items to keep them, an item sent with its id keeps it, and leaving out an open item is refused unless drop names it; {op:\"retire_lane\",id or title}; {op:\"retire\",blockId}; {op:\"decline\",ref:\"item:<agent_id>/<item_id>\",reason}. show takes {op:\"detail\"}. Only a blocked item has a wait {ref}: ask:, work:, consult:, peer:<agent>, item:<agent_id>/<item_id>, artifact:, flow: or external:<text> with an eta. Caps: title 40, status 100, item text 120, follow_up 600, 20 lanes, 25 items. Send only ids that board(show) or an update reply gave you; never send since_ms or updated_at_ms. Ops that pass apply even when another is refused.",
+          "items": {
+            "additionalProperties": true,
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "verb": {
+          "description": "show reads the board; update applies each op on its own and names every refused op.",
+          "enum": [
+            "show",
+            "update"
+          ],
+          "type": "string"
+        },
+        "waits_on_me": {
+          "description": "show only: list the open items on other agents' boards that wait on you, grouped by the item of yours they wait on. Not combined with lane or digest.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "verb"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "tool": "room",
+    "schema_digest": "d0d269063046949a4dcb26a0b7b1c7c6820573a89d9e28e169ed20a3b4f9e34a",
+    "semantics": 1,
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "description": "create | invite | join | leave | adjourn | post | list",
+          "enum": [
+            "create",
+            "invite",
+            "join",
+            "leave",
+            "adjourn",
+            "post",
+            "list"
+          ],
+          "type": "string"
+        },
+        "attest": {
+          "description": "The user's exact words to show with this message. For an ask, {\"ask\": \"<ask id>\"} quotes its answer. When the user wrote in the ask's thread instead, add \"entries\": [N, \u2026] with those entries' numbers from ask(action=\"read\"): an ask they never answered has no answer to quote. For their chat message with tag N, {\"user_message\": {\"tag\": N}}. Use it whenever the message relies on what the user said or approved; never paraphrase them as your authority. An entry that can't be verified refuses the whole send.",
+          "items": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "ask": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "entries": {
+                    "description": "Numbers of the user's clarifications to quote, as ask(action=\"read\") numbers them. Without it, only the answer is shown.",
+                    "items": {
+                      "maximum": 9007199254740991,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "ask"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "user_message": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "tag": {
+                        "maximum": 9007199254740991,
+                        "minimum": 1,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "tag"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "user_message"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "type": "array"
+        },
+        "invitees": {
+          "description": "create: required. Each is {agent} or {agent_id}, with optional display_name and role; [] makes a room with only you",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "agent": {
+                "type": "string"
+              },
+              "agent_id": {
+                "type": "string"
+              },
+              "display_name": {
+                "type": "string"
+              },
+              "role": {
+                "enum": [
+                  "member",
+                  "human"
+                ],
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "reply_to": {
+          "description": "post in an external room: the message ref to answer; the post goes into its thread",
+          "type": "string"
+        },
+        "reply_to_seq": {
+          "description": "post: reply target seq",
+          "type": "number"
+        },
+        "room_id": {
+          "description": "Room id for a room-targeted action",
+          "type": "string"
+        },
+        "text": {
+          "description": "post: text body",
+          "type": "string"
+        },
+        "title": {
+          "description": "create: title",
+          "type": "string"
+        },
+        "urgent": {
+          "description": "post: wake the members it addresses now, past their quiet hours and pacing; with @all, everyone",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "tool": "work",
+    "schema_digest": "5d622e8ac28e0af9df2622d47a47d639b6e57a4d5df12e5e0dde88ca0c23dcb0",
+    "semantics": 1,
+    "view": {
+      "template_revision": 3,
+      "record_schema": {
+        "name": "core.work",
+        "revision": 1,
+        "fields": {
+          "workId": "id",
+          "executionId": "id",
+          "campaignId": "id",
+          "action": "code",
+          "state": "code",
+          "model": "id",
+          "serviceTier": "code",
+          "iq": "integer",
+          "eq": "integer",
+          "score": "integer",
+          "listed": "integer"
+        }
+      },
+      "reads": [],
+      "template": {}
+    },
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "run",
+            "prompt",
+            "wait",
+            "cancel",
+            "pause",
+            "resume",
+            "show",
+            "list",
+            "settle",
+            "reject",
+            "discard",
+            "restamp",
+            "rescore",
+            "spec",
+            "stamp",
+            "integrate",
+            "unblock"
+          ],
+          "type": "string"
+        },
+        "after": {
+          "description": "list: continue a cut list from its reply",
+          "type": "string"
+        },
+        "all": {
+          "description": "list: add work that ended in the last 24 hours, and recent sidekick requests",
+          "type": "boolean"
+        },
+        "allow_paths": {
+          "description": "run: absolute paths outside the repository to pre-approve; sibling: true for a separate checkout",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "mode": {
+                "enum": [
+                  "read",
+                  "write"
+                ],
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "sibling": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "path"
+            ],
+            "type": "object"
+          },
+          "maxItems": 64,
+          "type": "array"
+        },
+        "answers": {
+          "additionalProperties": true,
+          "description": "prompt: answer a worker form by question id; omit prompt",
+          "propertyNames": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "attach": {
+          "description": "run: git-ignored regular files (not folders) in the repository to copy into the checkout, at most 20",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 20,
+          "type": "array"
+        },
+        "base": {
+          "description": "run: the ref the worker starts from",
+          "type": "string"
+        },
+        "commit_map": {
+          "description": "restamp: absolute path of git filter-repo's commit map",
+          "type": "string"
+        },
+        "continue_from": {
+          "description": "run: continue this bg_ execution's saved work",
+          "type": "string"
+        },
+        "delivery": {
+          "description": "show: files (stats only) or full (review package)",
+          "enum": [
+            "files",
+            "full"
+          ],
+          "type": "string"
+        },
+        "draft": {
+          "description": "spec: absolute path of the draft",
+          "type": "string"
+        },
+        "eq": {
+          "description": "judgment demand 0-100, default 0",
+          "maximum": 100,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "file_fence": {
+          "description": "run: paths the worker may change; a trailing / includes new files",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "description": "item, execution, campaign or sidekick handle; a list only for wait"
+        },
+        "integration_ref": {
+          "description": "integrate: an existing local branch, never a SHA",
+          "type": "string"
+        },
+        "iq": {
+          "description": "reasoning demand 0-100",
+          "maximum": 100,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "left_out": {
+          "description": "settle/restamp: delivered paths that aren't at merged_ref",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "merged_ref": {
+          "description": "settle/stamp/restamp: the ref that contains the work",
+          "type": "string"
+        },
+        "merged_with_changes": {
+          "description": "settle/restamp: delivered paths integrated with edits. Omit later edits to changes already verified as merged.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "model": {
+          "description": "leave unset; pin provider/model or provider/model:variant only when the user names one or a refusal asks for it",
+          "type": "string"
+        },
+        "notes": {
+          "description": "review notes, or the reason for a correction",
+          "type": "string"
+        },
+        "offset": {
+          "description": "show: paging offset for a long message or answer",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "paths": {
+          "description": "show: only these paths",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "prompt": {
+          "description": "the brief, a steer or answer, or spec rulings",
+          "type": "string"
+        },
+        "prompt_file": {
+          "description": "spec: absolute path of a rulings file",
+          "type": "string"
+        },
+        "range": {
+          "description": "show: diff range",
+          "type": "string"
+        },
+        "reason": {
+          "description": "pause and cancel: why",
+          "type": "string"
+        },
+        "replaced_by": {
+          "description": "settle a cancelled slice: the item that did its work",
+          "type": "string"
+        },
+        "retry_refused_provider": {
+          "description": "run retry: allow again a provider that refused on policy; the prompt replaces the brief",
+          "type": "boolean"
+        },
+        "root": {
+          "description": "run: absolute project root; restamp: the repository the rewrite changed",
+          "type": "string"
+        },
+        "score": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "0-100; reject 0-49"
+        },
+        "service_tier": {
+          "description": "run: standard, fast or ultrafast, only when the user asks; faster tiers use quota several times faster",
+          "enum": [
+            "standard",
+            "fast",
+            "ultrafast"
+          ],
+          "type": "string"
+        },
+        "timeout_ms": {
+          "description": "wait: maximum milliseconds",
+          "minimum": 0,
+          "type": "number"
+        },
+        "title": {
+          "description": "run: short title for a new item",
+          "type": "string"
+        },
+        "transcript": {
+          "description": "show: newest messages to include; 0 omits them",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "transcript_filter": {
+          "description": "show: only messages containing this text",
+          "type": "string"
+        },
+        "transcript_message": {
+          "description": "show: one listed message in full",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "unintegrated": {
+          "description": "settle/restamp: accepted without merging; needs notes",
+          "type": "boolean"
+        },
+        "unscored": {
+          "description": "settle: merged work that can't be judged; needs notes",
+          "type": "boolean"
+        },
+        "waiting": {
+          "description": "list: only deliveries waiting for review",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "tool": "ask",
+    "schema_digest": "b7730c6ca14ebce88fb13624c3c4f71e327a47aa29838c1ddb4aef7152fd1e1b",
+    "semantics": 1,
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "description": "create (default), list, read, update, dismiss, append, answer or escalate",
+          "enum": [
+            "create",
+            "list",
+            "read",
+            "update",
+            "dismiss",
+            "append",
+            "answer",
+            "escalate"
+          ],
+          "type": "string"
+        },
+        "after": {
+          "description": "list: copy the cursor from next to get older questions. Keep the same state.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "answer": {
+          "description": "answer: your answer to a question routed to you, one of its options or your own words",
+          "type": "string"
+        },
+        "answers": {
+          "description": "answer: your answers to a form routed to you, by question id",
+          "type": "object"
+        },
+        "attachments": {
+          "description": "what the user would open to decide; attach it, never paste it into the text: file paths, URLs or artifact ids, as strings or {path}/{url}/{artifact_id} objects. Issue and pull request links in the text are added automatically; files are not. A file is a copy, refreshed when you write on the ask again.",
+          "items": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "mime": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "path"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "mime": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "url": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "url"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "artifact_id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "artifact_id"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "type": "array"
+        },
+        "context": {
+          "description": "at most five short sentences: the problem this ask solves, what is true now, what each option does, and why the default",
+          "type": "string"
+        },
+        "default_decision": {
+          "description": "the option used if no answer arrives, copied word for word; with material damage, the option that changes nothing",
+          "type": "string"
+        },
+        "entries": {
+          "description": "read: entries to show in full: \"all\", or numbers and ranges such as \"12,30-34\"",
+          "type": "string"
+        },
+        "follow_up": {
+          "description": "update: reopen an answered form with 1-3 new questions",
+          "type": "boolean"
+        },
+        "id": {
+          "description": "the ask id, for read, update, dismiss, append, answer and escalate",
+          "type": "string"
+        },
+        "material_damage": {
+          "description": "true for credentials, money, deletion or production changes; these never proceed on silence",
+          "type": "boolean"
+        },
+        "note": {
+          "description": "escalate: what the user should know from you, in plain text",
+          "maxLength": 600,
+          "minLength": 1,
+          "type": "string"
+        },
+        "offset": {
+          "description": "Byte offset to continue from, copied from the previous page's continuation.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "options": {
+          "description": "two to four short, complete answers to tap; a form's option labels follow the same rules. Start each with a verb, and name who acts when it is unclear (\"Post the reply\", \"The Fonso restarts the database now\"). No I, me, we or you: a button can't say who they are. The user can't type into an option, so never \"other\" or \"talk it through\"; when no option fits, they answer in chat",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "query": {
+          "description": "read: words to find in the clarification thread",
+          "type": "string"
+        },
+        "question": {
+          "description": "one sentence with no reasons in it, at most 240 characters, answerable with no prior context",
+          "type": "string"
+        },
+        "questions": {
+          "description": "form questions with stable ids and recommended answers; on update, replaces the open round",
+          "items": {
+            "additionalProperties": true,
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "integer": {
+                "type": "boolean"
+              },
+              "kind": {
+                "enum": [
+                  "single",
+                  "multi",
+                  "text",
+                  "long_text",
+                  "number"
+                ],
+                "type": "string"
+              },
+              "max": {
+                "type": "number"
+              },
+              "min": {
+                "type": "number"
+              },
+              "options": {
+                "items": {
+                  "additionalProperties": true,
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "label"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "recommended": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                ]
+              },
+              "step": {
+                "type": "number"
+              },
+              "subtitle": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "unit": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "title",
+              "recommended"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "recommended": {
+          "description": "the option you prefer, copied word for word",
+          "type": "string"
+        },
+        "resolution": {
+          "description": "dismiss: what was decided",
+          "type": "string"
+        },
+        "reversibility": {
+          "description": "0..1: rename a variable 0.95, delete an uncommitted file or post a public comment 0.3, force-push 0.05, charge a card 0",
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "scope": {
+          "description": "what the answer affects",
+          "type": "string"
+        },
+        "state": {
+          "description": "list: open (default), answered or all",
+          "enum": [
+            "open",
+            "answered",
+            "all"
+          ],
+          "type": "string"
+        },
+        "text": {
+          "description": "append: your answer to the clarification",
+          "type": "string"
+        },
+        "title": {
+          "description": "form headline, 1-200 characters",
+          "type": "string"
+        },
+        "urgency": {
+          "description": "how urgently to notify the user",
+          "enum": [
+            "low",
+            "normal",
+            "high"
+          ],
+          "type": "string"
+        },
+        "why_it_matters": {
+          "description": "what changes depending on the answer",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  }
+]

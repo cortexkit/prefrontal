@@ -1,0 +1,16 @@
+{
+  "reply": {
+    "eventId": "<invite-event-id>",
+    "roomId": "<shared-room-id>",
+    "state": "sending"
+  },
+  "request": {
+    "method": "rooms.invite",
+    "params": {
+      "invitee": {
+        "agent_id": "<scout-agent-id>"
+      },
+      "roomId": "<shared-room-id>"
+    }
+  }
+}

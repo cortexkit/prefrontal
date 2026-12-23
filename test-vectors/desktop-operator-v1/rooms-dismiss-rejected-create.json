@@ -1,0 +1,21 @@
+{
+  "frame": "response",
+  "reply": {
+    "result": {
+      "dismissed": true
+    }
+  },
+  "request": {
+    "method": "rooms.dismiss_rejected",
+    "params": {
+      "roomId": "<rejected-room-id>",
+      "sendId": "dismiss-create"
+    }
+  },
+  "route": {
+    "harness": "ck-desktop",
+    "principal": "direct",
+    "scope": null,
+    "session": "ckdesk-install"
+  }
+}

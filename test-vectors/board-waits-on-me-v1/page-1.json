@@ -1,0 +1,33 @@
+{
+  "reply": {
+    "items": [
+      {
+        "agent_id": "ag_other",
+        "eta_ms": 21600100,
+        "eta_source": "wait_item_no_eta",
+        "item_id": "caaa87c5",
+        "lane_id": "ln_0000000000000001",
+        "lane_title": "Rollout",
+        "name": "OTHER",
+        "text": "Deploy the release",
+        "wait_ref": "item:ag_test/e21c1804",
+        "waited_ms": 400
+      }
+    ],
+    "next_cursor": "[\"ag_other\",\"ln_0000000000000001\",\"caaa87c5\"]",
+    "page_cap": 16
+  },
+  "request": {
+    "method": "board.waits_on_me",
+    "params": {
+      "limit": 1,
+      "stamp": {
+        "agent_id": "ag_test",
+        "code_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+        "flow_id": "agent-flow",
+        "flow_install_id": "daily-install",
+        "flow_version": 1
+      }
+    }
+  }
+}

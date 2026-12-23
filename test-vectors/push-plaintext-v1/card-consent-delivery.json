@@ -1,0 +1,11 @@
+{
+  "agentId": "agent-grace",
+  "agentName": "Grace",
+  "cardKind": "consent",
+  "elicitationId": "el_consent",
+  "eventAtMs": 7000,
+  "kind": "elicitation",
+  "machineId": "machine-from-hello",
+  "subject": "Grace in project CortexKit",
+  "notificationId": "el_consent.a033b79e34025474"
+}

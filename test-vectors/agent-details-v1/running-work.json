@@ -1,0 +1,187 @@
+{
+  "reply": {
+    "result": {
+      "activeCounts": {
+        "mason": 5,
+        "sidekick": 1,
+        "spec_campaign": 1
+      },
+      "closedAsks": [],
+      "paused": [],
+      "pausedCounts": {},
+      "running": [
+        {
+          "id": "sk_c_running",
+          "kind": "sidekick",
+          "prompt": "Find every caller of the store module.",
+          "startedAtMs": 340,
+          "status": "running",
+          "title": "Find every caller of the store module."
+        },
+        {
+          "executions": [
+            {
+              "harness": "opencode",
+              "rawSession": "session-bg_c_asking",
+              "runIds": [],
+              "runner": "opencode",
+              "session": "session-bg_c_asking"
+            }
+          ],
+          "id": "wi_bg_c_asking",
+          "kind": "mason",
+          "pausedTotalMs": 0,
+          "prompt": "Rename the retry helper",
+          "startedAtMs": 310,
+          "status": "running",
+          "title": "Rename the retry helper"
+        },
+        {
+          "executions": [
+            {
+              "harness": "opencode",
+              "rawSession": "session-bg_c_running",
+              "runIds": [],
+              "runner": "opencode",
+              "session": "session-bg_c_running"
+            }
+          ],
+          "id": "wi_bg_c_running",
+          "kind": "mason",
+          "pausedTotalMs": 0,
+          "prompt": "Port the cursor tests",
+          "startedAtMs": 300,
+          "status": "running",
+          "title": "Port the cursor tests"
+        },
+        {
+          "id": "ct_c_spec",
+          "kind": "spec_campaign",
+          "prompt": "Split the store into smaller modules.",
+          "startedAtMs": 200,
+          "status": "dispatch",
+          "title": "Split the store into smaller modules."
+        }
+      ],
+      "runningCounts": {
+        "mason": 2,
+        "sidekick": 1,
+        "spec_campaign": 1
+      },
+      "statusHistory": [],
+      "timeline": {
+        "events": []
+      },
+      "work": [
+        {
+          "id": "sk_c_running",
+          "kind": "sidekick",
+          "prompt": "Find every caller of the store module.",
+          "startedAtMs": 340,
+          "status": "running",
+          "title": "Find every caller of the store module."
+        },
+        {
+          "executions": [
+            {
+              "harness": "opencode",
+              "rawSession": "session-bg_c_queued",
+              "runIds": [],
+              "runner": "opencode",
+              "session": "session-bg_c_queued"
+            }
+          ],
+          "id": "wi_bg_c_queued",
+          "kind": "mason",
+          "pausedTotalMs": 0,
+          "prompt": "Split the store module",
+          "status": "pending",
+          "title": "Split the store module"
+        },
+        {
+          "executions": [
+            {
+              "harness": "opencode",
+              "rawSession": "session-bg_c_asking",
+              "runIds": [],
+              "runner": "opencode",
+              "session": "session-bg_c_asking"
+            }
+          ],
+          "id": "wi_bg_c_asking",
+          "kind": "mason",
+          "pausedTotalMs": 0,
+          "prompt": "Rename the retry helper",
+          "startedAtMs": 310,
+          "status": "running",
+          "title": "Rename the retry helper"
+        },
+        {
+          "executions": [
+            {
+              "harness": "opencode",
+              "rawSession": "session-bg_c_running",
+              "runIds": [],
+              "runner": "opencode",
+              "session": "session-bg_c_running"
+            }
+          ],
+          "id": "wi_bg_c_running",
+          "kind": "mason",
+          "pausedTotalMs": 0,
+          "prompt": "Port the cursor tests",
+          "startedAtMs": 300,
+          "status": "running",
+          "title": "Port the cursor tests"
+        },
+        {
+          "id": "wi_c_s1v",
+          "kind": "mason",
+          "parent": {
+            "id": "ct_c_spec",
+            "kind": "spec_campaign",
+            "title": "Split the store into smaller modules."
+          },
+          "prompt": "Verify slice one",
+          "status": "open",
+          "title": "Verify slice one"
+        },
+        {
+          "id": "wi_c_s1",
+          "kind": "mason",
+          "parent": {
+            "id": "ct_c_spec",
+            "kind": "spec_campaign",
+            "title": "Split the store into smaller modules."
+          },
+          "prompt": "Slice one",
+          "status": "open",
+          "title": "Slice one"
+        },
+        {
+          "id": "ct_c_spec",
+          "kind": "spec_campaign",
+          "prompt": "Split the store into smaller modules.",
+          "startedAtMs": 200,
+          "status": "dispatch",
+          "title": "Split the store into smaller modules."
+        }
+      ],
+      "workCounts": {
+        "mason": 5,
+        "sidekick": 1,
+        "spec_campaign": 1
+      }
+    }
+  },
+  "request": {
+    "method": "agent.details",
+    "params": {
+      "agentId": "agent_cccccccc"
+    }
+  },
+  "route": {
+    "harness": "fed-phone:details",
+    "principal": "reserved:callosum"
+  }
+}

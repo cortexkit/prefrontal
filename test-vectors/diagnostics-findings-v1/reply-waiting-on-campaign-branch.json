@@ -1,0 +1,40 @@
+{
+  "result": {
+    "findings": [
+      {
+        "campaign_ids": [
+          "lanes"
+        ],
+        "check": "waiting_on_campaign_branch",
+        "count": 2,
+        "first_seen_ms": 56799000,
+        "hint": "Nothing to do yet: these ship when the campaign's branch merges into main. If a campaign was abandoned, close it; its slices are then reported as unshipped",
+        "integration_ref": "campaign/sidekick-lanes",
+        "key": "[\"/repos/example\",\"campaign/sidekick-lanes\"]",
+        "last_seen_ms": 56799100,
+        "oldest_age_ms": 43201000,
+        "repository": "/repos/example",
+        "samples": [
+          {
+            "campaign_id": "lanes",
+            "merged_ref": "1111111111111111111111111111111111111111",
+            "settled_at_ms": 56799100,
+            "title": "Title wi_lanes_two",
+            "work_item_id": "wi_lanes_two"
+          },
+          {
+            "campaign_id": "lanes",
+            "merged_ref": "1111111111111111111111111111111111111111",
+            "settled_at_ms": 56799000,
+            "title": "Title wi_lanes_one",
+            "work_item_id": "wi_lanes_one"
+          }
+        ],
+        "severity": "info",
+        "summary": "2 settled slice(s) of open campaigns wait on their integration branch campaign/sidekick-lanes in /repos/example"
+      }
+    ],
+    "generated_at_ms": 100000000,
+    "window_ms": 21600000
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "reason": "spend_limit",
+  "run_id": "example-run",
+  "spend_limit": {
+    "limit": {
+      "id": "example-project",
+      "limit_nanos": 200000000,
+      "period": "day",
+      "resets_at_ms": 1900000300000,
+      "scope": "project",
+      "spent_nanos": 199000000
+    }
+  },
+  "state": "paused",
+  "usage": {
+    "by_model": [],
+    "steps": 0,
+    "unreported_steps": 0
+  }
+}

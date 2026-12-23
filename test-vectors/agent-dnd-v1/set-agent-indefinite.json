@@ -1,0 +1,1 @@
+{"request":{"method":"dnd.set","params":{"scope":{"agent_id":"agent_*","kind":"agent"}}},"result":{"ok":true,"replaced_until_ms":null}}

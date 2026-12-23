@@ -1,0 +1,1 @@
+{"cursor":{"digest":"0b38104cf78f1cb5","incarnation":"00000000-0000-4000-8000-0000000003e8","sub_index":0,"wal_seq":10},"event":{"call_key":"00000000-0000-4000-8000-0000000003e8:5","mid":"m2","part":0,"send_id":"sample-notice","sender":"sample-sender","text":"synthetic notice ☃","type":"notice_delivered"},"kind":"control","seq":12,"unit":{"mid":"m2","type":"message_boundary"}}

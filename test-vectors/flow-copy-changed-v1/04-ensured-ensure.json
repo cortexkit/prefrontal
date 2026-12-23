@@ -1,0 +1,19 @@
+{
+  "request": {
+    "method": "flow.instance.ensure",
+    "params": {
+      "agent_id": "agent_0123456789abcdef",
+      "generation": 4,
+      "package": "example--flow-watch"
+    }
+  },
+  "response": {
+    "result": {
+      "flow_id": "example--flow-watch_fa0c99df808d3088",
+      "generation": 4,
+      "seq": 4,
+      "state": "ensured",
+      "version": 1
+    }
+  }
+}

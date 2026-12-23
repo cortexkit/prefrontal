@@ -1,0 +1,37 @@
+{
+  "content": [
+    {
+      "type": "text",
+      "text": " before\n"
+    },
+    {
+      "type": "image",
+      "mimeType": "image/png",
+      "data": "YWJj",
+      "width": 4,
+      "height": 5,
+      "alt": "first"
+    },
+    {
+      "type": "text",
+      "text": "between"
+    },
+    {
+      "type": "image",
+      "mimeType": "image/jpeg",
+      "data": "eHl6",
+      "width": 6,
+      "height": 7,
+      "id": "img-2"
+    },
+    {
+      "secret": "not text",
+      "type": "future"
+    }
+  ],
+  "structuredContent": {
+    "secret": "never model input"
+  },
+  "isError": true,
+  "errorCode": "provider_refused"
+}

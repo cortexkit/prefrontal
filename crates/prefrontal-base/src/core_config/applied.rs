@@ -1,0 +1,465 @@
+//! Last successfully applied daemon views and bindings from served roots to project IDs.
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, OnceLock},
+    time::Duration,
+};
+
+use serde_json::Value;
+use subc_client_rs::ModuleHandle;
+use subc_protocol::config::ConfigView;
+use tokio::sync::Notify;
+
+use super::ConfigRefusal;
+use crate::projects_consumer::{ProjectStampOutcome, SharedProjectsConsumer};
+
+static PROCESS_SETTINGS: OnceLock<Arc<AppliedSettings>> = OnceLock::new();
+
+pub fn install_process_settings(settings: Arc<AppliedSettings>) {
+    let _ = PROCESS_SETTINGS.set(settings);
+}
+
+pub fn installed_settings() -> Option<&'static AppliedSettings> {
+    PROCESS_SETTINGS.get().map(Arc::as_ref)
+}
+
+pub fn process_settings() -> Option<&'static AppliedSettings> {
+    let settings = installed_settings();
+    #[cfg(any(test, feature = "test-support"))]
+    let settings = settings.or_else(|| fixtures::PROCESS_PROJECTS.get());
+    settings
+}
+
+pub fn process_effective(root: Option<&Path>) -> Result<Value, ConfigRefusal> {
+    #[cfg(any(test, feature = "test-support"))]
+    if installed_settings().is_none() && root.is_none() {
+        if let Some(user) = fixtures::user_override() {
+            return Ok(user);
+        }
+    }
+    match process_settings() {
+        Some(settings) => settings.latest(root),
+        None => Ok(super::schema::managed_schema().defaults()),
+    }
+}
+
+pub async fn refresh_process(root: &Path) -> Result<(), ConfigRefusal> {
+    if let Some(settings) = process_settings() {
+        settings.ensure_root(root).await?;
+    }
+    Ok(())
+}
+
+pub const VIEW_WAIT: Duration = Duration::from_secs(5);
+pub const PROJECT_SETTINGS: &str = "config.settings.projects/v1";
+
+#[derive(Default)]
+pub struct AppliedSettings {
+    applied: Mutex<Applied>,
+    applying: Mutex<()>,
+    delivery: OnceLock<ModuleHandle>,
+    registry: OnceLock<SharedProjectsConsumer>,
+    changed: Notify,
+    built_in_only: std::sync::atomic::AtomicBool,
+}
+
+#[derive(Default)]
+struct Applied {
+    user: Option<Arc<ConfigView>>,
+    projects: BTreeMap<String, Arc<ConfigView>>,
+    bindings: BTreeMap<PathBuf, String>,
+    requested: BTreeSet<String>,
+    ignored_consent: BTreeSet<String>,
+    /// Projects and folders already logged as running on the user view.
+    fallbacks: BTreeSet<String>,
+}
+
+impl AppliedSettings {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn enable_projects(&self, handle: ModuleHandle, registry: SharedProjectsConsumer) {
+        let _ = self.registry.set(registry);
+        let _ = self.delivery.set(handle);
+    }
+
+    pub fn projects_enabled(&self) -> bool {
+        self.delivery.get().is_some()
+    }
+
+    pub fn use_builtin_defaults(&self) {
+        self.built_in_only
+            .store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn uses_builtin_defaults(&self) -> bool {
+        self.built_in_only
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    pub fn is_initialized(&self) -> bool {
+        self.built_in_only
+            .load(std::sync::atomic::Ordering::Acquire)
+            || self.user_view().is_some()
+    }
+
+    pub fn application(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.applying
+            .lock()
+            .expect("settings application lock poisoned")
+    }
+
+    pub fn user_view(&self) -> Option<Arc<ConfigView>> {
+        self.applied
+            .lock()
+            .expect("settings lock poisoned")
+            .user
+            .clone()
+    }
+
+    pub fn user_effective(&self) -> Option<Value> {
+        self.user_view().map(|view| view.effective.clone())
+    }
+
+    pub fn project_id(&self, root: &Path) -> Option<String> {
+        let root = identity_root(root);
+        self.applied
+            .lock()
+            .expect("settings lock poisoned")
+            .bindings
+            .get(&root)
+            .cloned()
+    }
+
+    pub fn project_roots(&self, project: &str) -> Vec<PathBuf> {
+        self.applied
+            .lock()
+            .expect("settings lock poisoned")
+            .bindings
+            .iter()
+            .filter(|(_, id)| id.as_str() == project)
+            .map(|(root, _)| root.clone())
+            .collect()
+    }
+
+    pub fn project_view(&self, project: &str) -> Option<Arc<ConfigView>> {
+        self.applied
+            .lock()
+            .expect("settings lock poisoned")
+            .projects
+            .get(project)
+            .cloned()
+    }
+
+    /// Rooted reads use the project's last delivered view. A project with no
+    /// delivered view (still on its way, never delivered, refused by the daemon,
+    /// or a folder no project claims) runs on the user view, exactly what the
+    /// daemon itself serves a project with no files, so settings never cut off a
+    /// tool call. The fallback keeps remote execution off, because a project can
+    /// only turn it off and its own file may be the one that isn't loaded.
+    pub fn latest(&self, root: Option<&Path>) -> Result<Value, ConfigRefusal> {
+        if let Some(root) = root {
+            if let Some(project) = self.project_id(root) {
+                return self.effective_for_project(root, &project);
+            }
+            if self.projects_enabled() {
+                return Ok(self.fallback(root, None));
+            }
+        }
+        Ok(self.user_or_defaults())
+    }
+
+    /// A stale project view cannot keep remote tools enabled after the user opts out.
+    pub fn allows_remote_tools(&self, effective: &Value) -> bool {
+        let path = super::schema::REMOTE_TOOLS_ENABLED_PATH;
+        effective.pointer(path) == Some(&Value::Bool(true))
+            && self
+                .user_effective()
+                .is_some_and(|user| user.pointer(path) == Some(&Value::Bool(true)))
+    }
+
+    /// Wait for a published user setting instead of polling Callosum while disabled.
+    pub async fn wait_for_remote_tools(&self, enabled: bool) {
+        let path = super::schema::REMOTE_TOOLS_ENABLED_PATH;
+        loop {
+            let changed = self.changed.notified();
+            if self
+                .user_effective()
+                .is_some_and(|user| user.pointer(path) == Some(&Value::Bool(true)))
+                == enabled
+            {
+                return;
+            }
+            changed.await;
+        }
+    }
+
+    pub fn effective_for_project(
+        &self,
+        root: &Path,
+        project: &str,
+    ) -> Result<Value, ConfigRefusal> {
+        Ok(match self.project_view(project) {
+            Some(view) => view.effective.clone(),
+            None => self.fallback(root, Some(project)),
+        })
+    }
+
+    fn user_or_defaults(&self) -> Value {
+        self.user_effective()
+            .unwrap_or_else(|| super::schema::managed_schema().defaults())
+    }
+
+    fn fallback(&self, root: &Path, project: Option<&str>) -> Value {
+        let mut value = self.user_or_defaults();
+        if let Some(settings) = value.as_object_mut() {
+            let remote = settings
+                .entry("remote_exec")
+                .or_insert_with(|| Value::Object(Default::default()));
+            if let Some(remote) = remote.as_object_mut() {
+                remote.insert("enabled".into(), Value::Bool(false));
+            }
+            if let Some(remote) = settings
+                .get_mut("remote_tools")
+                .and_then(Value::as_object_mut)
+            {
+                remote.insert("enabled".into(), Value::Bool(false));
+            }
+        }
+        let key = project.map_or_else(|| identity_root(root).display().to_string(), str::to_owned);
+        if self
+            .applied
+            .lock()
+            .expect("settings lock poisoned")
+            .fallbacks
+            .insert(key)
+        {
+            tracing::warn!(
+                root = %root.display(),
+                project = project.unwrap_or("none"),
+                "No project settings delivered for this folder; using the user settings with remote execution off until the daemon delivers them. `ck config status` names a refused file"
+            );
+        }
+        value
+    }
+
+    pub async fn wire_effective_for_root(
+        &self,
+        root: &Path,
+    ) -> Result<Value, subc_protocol::ErrorBody> {
+        let refused =
+            |error: ConfigRefusal| subc_protocol::ErrorBody::new(error.token(), error.message());
+        self.ensure_root(root).await.map_err(refused)?;
+        self.latest(Some(root)).map_err(refused)
+    }
+
+    pub fn decision_wait_delay_ms(&self) -> i64 {
+        let user = self.user_view();
+        prefrontal_core_store::user_notice::decision_wait_delay_ms(
+            user.as_ref().map(|view| &view.effective),
+        )
+    }
+
+    /// Publish only after the runtime accepts the view. A refusal never changes a slot.
+    pub fn publish(&self, view: ConfigView) {
+        let mut applied = self.applied.lock().expect("settings lock poisoned");
+        let view = Arc::new(view);
+        match &view.project_id {
+            Some(project) => {
+                applied.projects.insert(project.clone(), view);
+            }
+            None => applied.user = Some(view),
+        }
+        drop(applied);
+        self.changed.notify_waiters();
+    }
+
+    pub fn bind_project(&self, root: &Path, project: &str) {
+        self.applied
+            .lock()
+            .expect("settings lock poisoned")
+            .bindings
+            .insert(identity_root(root), project.into());
+    }
+
+    pub fn note_ignored_consent(&self, project: &str) {
+        if self
+            .applied
+            .lock()
+            .expect("settings lock poisoned")
+            .ignored_consent
+            .insert(project.into())
+        {
+            tracing::warn!(
+                project,
+                "Ignoring project remote execution without explicit user consent"
+            );
+        }
+    }
+
+    /// The initial fetch is shared by concurrent callers; the SDK also coalesces hints.
+    pub async fn ensure_project(&self, root: &Path, project: &str) -> Result<(), ConfigRefusal> {
+        let Some(handle) = self.delivery.get() else {
+            return self.latest(Some(root)).map(|_| ());
+        };
+        self.bind_project(root, project);
+        let request = {
+            let mut applied = self.applied.lock().expect("settings lock poisoned");
+            !applied.projects.contains_key(project) && applied.requested.insert(project.into())
+        };
+        if request && !handle.refresh_project_config(project) {
+            self.applied
+                .lock()
+                .expect("settings lock poisoned")
+                .requested
+                .remove(project);
+            return Ok(());
+        }
+        let result = tokio::time::timeout(VIEW_WAIT, async {
+            loop {
+                let changed = self.changed.notified();
+                if self.project_view(project).is_some() {
+                    return;
+                }
+                changed.await;
+            }
+        })
+        .await;
+        if result.is_err() {
+            // A refused file sends no view; reads fall back to the user view.
+            self.applied
+                .lock()
+                .expect("settings lock poisoned")
+                .requested
+                .remove(project);
+        }
+        Ok(())
+    }
+
+    /// Resolve roots used by internal operations that do not carry a route stamp.
+    pub async fn ensure_root(&self, root: &Path) -> Result<(), ConfigRefusal> {
+        let Some(registry) = self.registry.get() else {
+            return Ok(());
+        };
+        if let Some(project) = self.project_id(root) {
+            return self.ensure_project(root, &project).await;
+        }
+        let root = identity_root(root);
+        match tokio::time::timeout(VIEW_WAIT, registry.stamp_project_id(&root)).await {
+            Ok(Ok(ProjectStampOutcome::Resolved { project_id, .. })) => {
+                self.ensure_project(&root, &project_id).await
+            }
+            // An unclaimed folder reads the user view through `latest`.
+            _ => Ok(()),
+        }
+    }
+
+    pub fn refresh_bound(&self) {
+        if let Some(handle) = self.delivery.get() {
+            let bound: BTreeSet<_> = self
+                .applied
+                .lock()
+                .expect("settings lock poisoned")
+                .bindings
+                .values()
+                .cloned()
+                .collect();
+            for project in bound {
+                handle.refresh_project_config(project);
+            }
+        }
+    }
+}
+
+fn identity_root(root: &Path) -> PathBuf {
+    let root = crate::remote_workspaces::settings_root(root);
+    root.canonicalize().unwrap_or(root)
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub mod fixtures {
+    use super::*;
+    use subc_config::LayerValue;
+    use subc_protocol::config::{ConfigLayer, ConfigLayerSnapshot, ConfigStatus, Layer};
+
+    thread_local! {
+        static USER: std::cell::RefCell<Option<Value>> = const { std::cell::RefCell::new(None) };
+    }
+
+    pub struct ScopedUser(Option<Value>, std::marker::PhantomData<std::rc::Rc<()>>);
+
+    impl Drop for ScopedUser {
+        fn drop(&mut self) {
+            USER.with(|user| user.replace(self.0.take()));
+        }
+    }
+
+    pub fn scoped_user(value: Value) -> ScopedUser {
+        let view = view(Some(value), None);
+        ScopedUser(
+            USER.with(|user| user.replace(Some(view.effective))),
+            std::marker::PhantomData,
+        )
+    }
+
+    pub(super) fn user_override() -> Option<Value> {
+        USER.with(|user| user.borrow().clone())
+    }
+
+    // These fixtures use unique scratch roots and never set a process user view.
+    pub(super) static PROCESS_PROJECTS: OnceLock<AppliedSettings> = OnceLock::new();
+
+    pub fn publish_process_project(root: &Path, value: Value) {
+        publish_project(
+            PROCESS_PROJECTS.get_or_init(AppliedSettings::new),
+            root,
+            value,
+        );
+    }
+
+    pub fn publish_project(settings: &AppliedSettings, root: &Path, value: Value) {
+        let id = root.to_string_lossy();
+        settings.bind_project(root, &id);
+        settings.publish(view(None, Some((&id, value))));
+    }
+
+    pub fn view(user: Option<Value>, project: Option<(&str, Value)>) -> ConfigView {
+        let mut layers = Vec::new();
+        let mut snapshots = Vec::new();
+        if let Some(value) = user {
+            snapshots.push(ConfigLayerSnapshot::file(
+                prefrontal_core::MODULE_ID,
+                ConfigLayer::User,
+                "fixture-user.jsonc",
+                Some(serde_json::to_vec(&value).unwrap()),
+            ));
+            layers.push(LayerValue::new(Layer::User, value));
+        }
+        let id = project.as_ref().map(|(id, _)| *id);
+        if let Some((id, value)) = project {
+            let mut snapshot = ConfigLayerSnapshot::file(
+                prefrontal_core::MODULE_ID,
+                ConfigLayer::Project,
+                "fixture-project.jsonc",
+                Some(serde_json::to_vec(&value).unwrap()),
+            );
+            snapshot.project_id = Some(id.to_owned());
+            snapshots.push(snapshot);
+            layers.push(LayerValue::new(Layer::Project, value));
+        }
+        let merged = super::super::schema::review_layers(&layers, id).unwrap();
+        let mut view = ConfigView::new(
+            0,
+            merged.effective,
+            merged.sources,
+            snapshots,
+            ConfigStatus::Unstamped,
+        );
+        view.project_id = id.map(str::to_owned);
+        view
+    }
+}

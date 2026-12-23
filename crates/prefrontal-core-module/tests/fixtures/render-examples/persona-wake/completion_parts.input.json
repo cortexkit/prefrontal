@@ -1,0 +1,17 @@
+{
+  "kind": "wake_delivery",
+  "effect_type": "notify_parent",
+  "payload": {
+    "target_session_id": "ses_parent",
+    "transport": "in_process",
+    "no_reply": false,
+    "source_task_id": "bg_research_1",
+    "source_agent": "explore",
+    "parts": [
+      {
+        "type": "text",
+        "text": "Background task bg_research_1 failed (zombie_start)."
+      }
+    ]
+  }
+}

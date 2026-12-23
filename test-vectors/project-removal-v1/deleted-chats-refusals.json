@@ -1,0 +1,160 @@
+[
+  {
+    "frame": "error",
+    "reply": {
+      "code": "occipital_required",
+      "message": "Only Chat Views on this computer can read which project chats were deleted."
+    },
+    "request": {
+      "method": "project.removal_deleted_chats",
+      "params": {
+        "removal_id": "08080808080808080808080808080808"
+      }
+    },
+    "route": {
+      "harness": "ck-desktop",
+      "principal": "direct",
+      "surface": "management"
+    }
+  },
+  {
+    "frame": "error",
+    "reply": {
+      "code": "occipital_required",
+      "message": "Only Chat Views on this computer can read which project chats were deleted."
+    },
+    "request": {
+      "method": "project.removal_deleted_chats",
+      "params": {
+        "removal_id": "08080808080808080808080808080808"
+      }
+    },
+    "route": {
+      "harness": "occipital",
+      "principal": "reserved:astrocyte",
+      "scoped": false,
+      "surface": "management"
+    }
+  },
+  {
+    "frame": "error",
+    "reply": {
+      "code": "occipital_required",
+      "message": "Only Chat Views on this computer can read which project chats were deleted."
+    },
+    "request": {
+      "method": "project.removal_deleted_chats",
+      "params": {
+        "removal_id": "08080808080808080808080808080808"
+      }
+    },
+    "route": {
+      "harness": "fed-app:remote",
+      "principal": "reserved:occipital",
+      "scoped": false,
+      "surface": "management"
+    }
+  },
+  {
+    "frame": "error",
+    "reply": {
+      "code": "occipital_required",
+      "message": "Only Chat Views on this computer can read which project chats were deleted."
+    },
+    "request": {
+      "method": "project.removal_deleted_chats",
+      "params": {
+        "removal_id": "08080808080808080808080808080808"
+      }
+    },
+    "route": {
+      "harness": "occipital",
+      "principal": "reserved:occipital",
+      "scoped": true,
+      "surface": "management"
+    }
+  },
+  {
+    "frame": "error",
+    "reply": {
+      "code": "invalid_params",
+      "detail": {
+        "field": "removal_id"
+      },
+      "message": "Send a valid removal ID."
+    },
+    "request": {
+      "method": "project.removal_deleted_chats",
+      "params": {
+        "extra": true,
+        "removal_id": "08080808080808080808080808080808"
+      }
+    },
+    "route": {
+      "harness": "occipital",
+      "principal": "reserved:occipital",
+      "surface": "management"
+    }
+  },
+  {
+    "frame": "error",
+    "reply": {
+      "code": "invalid_params",
+      "detail": {
+        "field": "removal_id"
+      },
+      "message": "Send a valid removal ID."
+    },
+    "request": {
+      "method": "project.removal_deleted_chats",
+      "params": {}
+    },
+    "route": {
+      "harness": "occipital",
+      "principal": "reserved:occipital",
+      "surface": "management"
+    }
+  },
+  {
+    "frame": "error",
+    "reply": {
+      "code": "invalid_params",
+      "detail": {
+        "field": "removal_id"
+      },
+      "message": "Send a valid removal ID."
+    },
+    "request": {
+      "method": "project.removal_deleted_chats",
+      "params": {
+        "removal_id": ""
+      }
+    },
+    "route": {
+      "harness": "occipital",
+      "principal": "reserved:occipital",
+      "surface": "management"
+    }
+  },
+  {
+    "frame": "error",
+    "reply": {
+      "code": "invalid_params",
+      "detail": {
+        "field": "removal_id"
+      },
+      "message": "Send a valid removal ID."
+    },
+    "request": {
+      "method": "project.removal_deleted_chats",
+      "params": {
+        "removal_id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      }
+    },
+    "route": {
+      "harness": "occipital",
+      "principal": "reserved:occipital",
+      "surface": "management"
+    }
+  }
+]

@@ -1,0 +1,1 @@
+{"result":{"state":"active","usage":{"steps":1,"unreported_steps":1,"by_model":[{"provider":"fake","model":"fake","steps":1,"unreported_steps":1}]},"step":{"step_id":1,"started_at_ms":1797109338399,"attempt":0,"attempt_started_at_ms":1797109338399,"phase":"running_tools"}}}

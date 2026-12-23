@@ -1,0 +1,752 @@
+{
+  "samples": {
+    "ancestor-cycle": {
+      "reply": {
+        "code": "release_invalid",
+        "detail": {
+          "field": "name"
+        },
+        "message": "A release field is invalid; `field` names it."
+      },
+      "request": {
+        "method": "persona.publish_prepare",
+        "params": {
+          "digest": "c26c9d929d45a6ca25137788f0f84840ed2991f4d42a58e7e21bb023a343496a",
+          "license": "MIT",
+          "name": "@example/persona-parent",
+          "request_key": "cycle",
+          "scope": "example",
+          "source": "https://example.test/persona-release"
+        }
+      }
+    },
+    "builtin": {
+      "reply": {
+        "code": "release_builtin_base",
+        "message": "This persona builds on a built-in persona, which can't be released. Base it on a catalog persona first."
+      },
+      "request": {
+        "method": "persona.publish_prepare",
+        "params": {
+          "digest": "75a84e06b7efcc72016bd47ec7b431c0493bda05d2b8ef3e8348dae72b4c6bf4",
+          "license": "MIT",
+          "request_key": "builtin-release",
+          "scope": "fixture",
+          "source": "https://example.test/persona-release"
+        }
+      }
+    },
+    "catalog-child": {
+      "reply": {
+        "result": {
+          "path": "/data/persona-releases/fixture/persona-child/1.0.0",
+          "preview": {
+            "body": {
+              "capabilities": [],
+              "extends": "@example/persona-source",
+              "flows": [],
+              "options": [],
+              "prompt": "PROMPT.md",
+              "skills": []
+            },
+            "files": [
+              {
+                "bytes": 15,
+                "path": "PROMPT.md",
+                "sha256": "f0e7a18b82a4dc9137deef5b937bad4751a71f8e8619ef3bedf06f31d2d0d0ca"
+              }
+            ],
+            "kind": "persona",
+            "license": "MIT",
+            "name": "@fixture/persona-child",
+            "requires": {
+              "capabilities": [],
+              "packages": {
+                "@example/persona-source": "^1.0.0"
+              }
+            },
+            "schema": "ck-package/v1",
+            "source": "https://example.test/persona-release",
+            "summary": "Triage requests.",
+            "title": "Triage",
+            "version": "1.0.0"
+          }
+        }
+      },
+      "request": {
+        "method": "persona.publish_prepare",
+        "params": {
+          "digest": "c26c9d929d45a6ca25137788f0f84840ed2991f4d42a58e7e21bb023a343496a",
+          "license": "MIT",
+          "request_key": "child-release",
+          "scope": "fixture",
+          "source": "https://example.test/persona-release"
+        }
+      }
+    },
+    "dependency-missing": {
+      "reply": {
+        "code": "persona_dependency_missing",
+        "detail": {
+          "package": "@example/flow-inherited",
+          "version": "1.2.3"
+        },
+        "message": "The persona needs `@example/flow-inherited` at `1.2.3`, which isn't installed on this computer."
+      },
+      "request": {
+        "method": "persona.publish_prepare",
+        "params": {
+          "digest": "c26c9d929d45a6ca25137788f0f84840ed2991f4d42a58e7e21bb023a343496a",
+          "license": "MIT",
+          "request_key": "child-with-missing-base",
+          "scope": "fixture",
+          "source": "https://example.test/persona-release"
+        }
+      }
+    },
+    "edited-fork": {
+      "reply": {
+        "result": {
+          "path": "/data/persona-releases/fixture/persona-fork/1.0.0",
+          "preview": {
+            "body": {
+              "capabilities": [],
+              "extends": "@example/persona-parent",
+              "flows": [
+                {
+                  "flow": "@example/flow-inherited",
+                  "need": "optional"
+                }
+              ],
+              "options": [
+                {
+                  "default": "notify",
+                  "id": "reply",
+                  "title": "Reply",
+                  "values": [
+                    {
+                      "id": "say",
+                      "message_tool": "say",
+                      "title": "Say"
+                    },
+                    {
+                      "id": "notify",
+                      "message_tool": "notify",
+                      "title": "Notify"
+                    }
+                  ]
+                }
+              ],
+              "prompt": "PROMPT.md",
+              "skills": [
+                {
+                  "delivery": "search",
+                  "need": "optional",
+                  "skill": "@example/skill-notes"
+                }
+              ]
+            },
+            "files": [
+              {
+                "bytes": 20,
+                "path": "PROMPT.md",
+                "sha256": "4422dfef8fb61e7c5b419e329cec039820764d8e2c2ce6bce81dbe785119d68a"
+              }
+            ],
+            "forked_from": {
+              "name": "@example/persona-source",
+              "version": "1.0.0"
+            },
+            "kind": "persona",
+            "license": "MIT",
+            "name": "@fixture/persona-fork",
+            "requires": {
+              "capabilities": [],
+              "packages": {
+                "@example/flow-inherited": "^1.2.3",
+                "@example/persona-parent": "^1.2.3",
+                "@example/skill-notes": "^2.1.0"
+              }
+            },
+            "schema": "ck-package/v1",
+            "source": "https://example.test/persona-release",
+            "summary": "Source with direct pins.",
+            "title": "Catalog source",
+            "version": "1.0.0"
+          }
+        }
+      },
+      "request": {
+        "method": "persona.publish_prepare",
+        "params": {
+          "digest": "9a9ff2a8b57422b403ccdee7ada72e82dbc8c8cf6a8695c026094921ff72f809",
+          "license": "MIT",
+          "request_key": "fork-release",
+          "scope": "fixture",
+          "source": "https://example.test/persona-release"
+        }
+      }
+    },
+    "first": {
+      "reply": {
+        "result": {
+          "path": "/data/persona-releases/fixture/persona-triage/1.0.0",
+          "preview": {
+            "body": {
+              "capabilities": [],
+              "flows": [],
+              "options": [],
+              "prompt": "PROMPT.md",
+              "skills": []
+            },
+            "files": [
+              {
+                "bytes": 15,
+                "path": "PROMPT.md",
+                "sha256": "20c76b2c41c2db95f62540ace8bbe1c3549255dae8c21355cf152a213ffe47c7"
+              }
+            ],
+            "kind": "persona",
+            "license": "MIT",
+            "name": "@fixture/persona-triage",
+            "requires": {
+              "capabilities": [],
+              "packages": {}
+            },
+            "schema": "ck-package/v1",
+            "source": "https://example.test/persona-release",
+            "summary": "Triage requests.",
+            "title": "Triage",
+            "version": "1.0.0"
+          }
+        }
+      },
+      "request": {
+        "method": "persona.publish_prepare",
+        "params": {
+          "digest": "7e42d7d1489e5b953edbac634310801f7cee693a472a6297d7c8ddaa573e5931",
+          "license": "MIT",
+          "request_key": "release-first",
+          "scope": "fixture",
+          "source": "https://example.test/persona-release"
+        }
+      }
+    },
+    "folder-conflict": {
+      "reply": {
+        "code": "release_version_exists",
+        "detail": {
+          "name": "@fixture/persona-triage",
+          "version": "2.0.0"
+        },
+        "message": "This version is already released. Choose a higher version."
+      },
+      "request": {
+        "method": "persona.publish_prepare",
+        "params": {
+          "digest": "849ba12f04a4b2270ad723f9d76d8c2368b5db8644f90adff2b63e4fd0af1a84",
+          "license": "Apache-2.0",
+          "request_key": "out-of-band-folder",
+          "scope": "fixture",
+          "source": "https://example.test/persona-release",
+          "version": "2.0.0"
+        }
+      }
+    },
+    "folder-write-error": {
+      "reply": {
+        "code": "release_io_error",
+        "message": "The release folder couldn't be written. Check free disk space and try again."
+      },
+      "request": {
+        "method": "persona.publish_prepare",
+        "params": {
+          "digest": "849ba12f04a4b2270ad723f9d76d8c2368b5db8644f90adff2b63e4fd0af1a84",
+          "license": "MIT",
+          "request_key": "blocked",
+          "scope": "blocked",
+          "source": "https://example.test/persona-release"
+        }
+      }
+    },
+    "in-progress": {
+      "reply": {
+        "code": "release_in_progress",
+        "detail": {
+          "name": "@fixture/persona-triage"
+        },
+        "message": "This release is already being prepared. Wait for it to finish."
+      },
+      "request": {
+        "method": "persona.publish_prepare",
+        "params": {
+          "digest": "849ba12f04a4b2270ad723f9d76d8c2368b5db8644f90adff2b63e4fd0af1a84",
+          "license": "MIT",
+          "request_key": "different-key",
+          "scope": "fixture",
+          "source": "https://example.test/persona-release"
+        }
+      }
+    },
+    "invalid-body": {
+      "reply": {
+        "code": "release_invalid",
+        "detail": {
+          "field": "body"
+        },
+        "message": "A release field is invalid; `field` names it."
+      },
+      "request": {
+        "method": "persona.publish_prepare",
+        "params": {
+          "digest": "849ba12f04a4b2270ad723f9d76d8c2368b5db8644f90adff2b63e4fd0af1a84",
+          "license": "MIT",
+          "request_key": "invalid",
+          "scope": "fixture",
+          "source": " "
+        }
+      }
+    },
+    "invalid-name": {
+      "reply": {
+        "code": "release_invalid",
+        "detail": {
+          "field": "name"
+        },
+        "message": "A release field is invalid; `field` names it."
+      },
+      "request": {
+        "method": "persona.publish_prepare",
+        "params": {
+          "digest": "849ba12f04a4b2270ad723f9d76d8c2368b5db8644f90adff2b63e4fd0af1a84",
+          "license": "MIT",
+          "name": "@wrong/persona-triage",
+          "request_key": "invalid",
+          "scope": "fixture",
+          "source": "https://example.test/persona-release"
+        }
+      }
+    },
+    "invalid-size": {
+      "reply": {
+        "code": "release_invalid",
+        "detail": {
+          "field": "size"
+        },
+        "message": "A release field is invalid; `field` names it."
+      },
+      "request": {
+        "method": "persona.publish_prepare",
+        "params": {
+          "digest": "e3bb20b6acef809a269555bcc40c3ac06229fa206d5045e176611bab4aa04ffa",
+          "license": "MIT",
+          "request_key": "oversized",
+          "scope": "fixture",
+          "source": "https://example.test/persona-release"
+        }
+      }
+    },
+    "invalid-version": {
+      "reply": {
+        "code": "release_invalid",
+        "detail": {
+          "field": "version"
+        },
+        "message": "A release field is invalid; `field` names it."
+      },
+      "request": {
+        "method": "persona.publish_prepare",
+        "params": {
+          "digest": "849ba12f04a4b2270ad723f9d76d8c2368b5db8644f90adff2b63e4fd0af1a84",
+          "license": "MIT",
+          "request_key": "invalid",
+          "scope": "fixture",
+          "source": "https://example.test/persona-release",
+          "version": "v1.0.0"
+        }
+      }
+    },
+    "key-conflict": {
+      "reply": {
+        "code": "request_key_conflict",
+        "message": "This request key was already used with different details. Send a new key."
+      },
+      "request": {
+        "method": "persona.publish_prepare",
+        "params": {
+          "digest": "7e42d7d1489e5b953edbac634310801f7cee693a472a6297d7c8ddaa573e5931",
+          "license": "MIT",
+          "request_key": "release-first",
+          "scope": "fixture",
+          "source": "https://example.test/persona-release",
+          "version": "1.0.0"
+        }
+      }
+    },
+    "missing": {
+      "reply": {
+        "code": "private_persona_missing",
+        "detail": {
+          "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "message": "That version of the private persona isn't on this computer."
+      },
+      "request": {
+        "method": "persona.publish_prepare",
+        "params": {
+          "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "license": "MIT",
+          "request_key": "missing",
+          "scope": "fixture",
+          "source": "https://example.test/persona-release"
+        }
+      }
+    },
+    "patch": {
+      "reply": {
+        "result": {
+          "path": "/data/persona-releases/fixture/persona-triage/1.0.1",
+          "preview": {
+            "body": {
+              "capabilities": [],
+              "flows": [],
+              "options": [],
+              "prompt": "PROMPT.md",
+              "skills": []
+            },
+            "files": [
+              {
+                "bytes": 14,
+                "path": "PROMPT.md",
+                "sha256": "98d6a4dada72355b69fc2f96375a149f73bdced851ed65790dfcd7bcf497c2aa"
+              }
+            ],
+            "kind": "persona",
+            "license": "MIT",
+            "name": "@fixture/persona-triage",
+            "requires": {
+              "capabilities": [],
+              "packages": {}
+            },
+            "schema": "ck-package/v1",
+            "source": "https://example.test/persona-release",
+            "summary": "Triage requests.",
+            "title": "Triage",
+            "version": "1.0.1"
+          }
+        }
+      },
+      "request": {
+        "method": "persona.publish_prepare",
+        "params": {
+          "digest": "849ba12f04a4b2270ad723f9d76d8c2368b5db8644f90adff2b63e4fd0af1a84",
+          "license": "MIT",
+          "request_key": "different-key",
+          "scope": "fixture",
+          "source": "https://example.test/persona-release"
+        }
+      }
+    },
+    "private-fork": {
+      "reply": {
+        "result": {
+          "path": "/data/persona-releases/fixture/persona-copy/1.0.0",
+          "preview": {
+            "body": {
+              "capabilities": [],
+              "extends": "@example/persona-parent",
+              "flows": [
+                {
+                  "flow": "@example/flow-inherited",
+                  "need": "optional"
+                }
+              ],
+              "options": [
+                {
+                  "default": "notify",
+                  "id": "reply",
+                  "title": "Reply",
+                  "values": [
+                    {
+                      "id": "say",
+                      "message_tool": "say",
+                      "title": "Say"
+                    },
+                    {
+                      "id": "notify",
+                      "message_tool": "notify",
+                      "title": "Notify"
+                    }
+                  ]
+                }
+              ],
+              "prompt": "PROMPT.md",
+              "skills": [
+                {
+                  "delivery": "search",
+                  "need": "optional",
+                  "skill": "@example/skill-notes"
+                }
+              ]
+            },
+            "files": [
+              {
+                "bytes": 20,
+                "path": "PROMPT.md",
+                "sha256": "4422dfef8fb61e7c5b419e329cec039820764d8e2c2ce6bce81dbe785119d68a"
+              }
+            ],
+            "kind": "persona",
+            "license": "MIT",
+            "name": "@fixture/persona-copy",
+            "requires": {
+              "capabilities": [],
+              "packages": {
+                "@example/flow-inherited": "^1.2.3",
+                "@example/persona-parent": "^1.2.3",
+                "@example/skill-notes": "^2.1.0"
+              }
+            },
+            "schema": "ck-package/v1",
+            "source": "https://example.test/persona-release",
+            "summary": "Source with direct pins.",
+            "title": "Catalog source",
+            "version": "1.0.0"
+          }
+        }
+      },
+      "request": {
+        "method": "persona.publish_prepare",
+        "params": {
+          "digest": "cda7dcf277614ce0dc487b6e29d07f154d256fa3aa44066df9b033237cefbf59",
+          "license": "MIT",
+          "request_key": "copy-release",
+          "scope": "fixture",
+          "source": "https://example.test/persona-release"
+        }
+      }
+    },
+    "replay": {
+      "reply": {
+        "result": {
+          "path": "/data/persona-releases/fixture/persona-triage/1.0.0",
+          "preview": {
+            "body": {
+              "capabilities": [],
+              "flows": [],
+              "options": [],
+              "prompt": "PROMPT.md",
+              "skills": []
+            },
+            "files": [
+              {
+                "bytes": 15,
+                "path": "PROMPT.md",
+                "sha256": "20c76b2c41c2db95f62540ace8bbe1c3549255dae8c21355cf152a213ffe47c7"
+              }
+            ],
+            "kind": "persona",
+            "license": "MIT",
+            "name": "@fixture/persona-triage",
+            "requires": {
+              "capabilities": [],
+              "packages": {}
+            },
+            "schema": "ck-package/v1",
+            "source": "https://example.test/persona-release",
+            "summary": "Triage requests.",
+            "title": "Triage",
+            "version": "1.0.0"
+          }
+        }
+      },
+      "request": {
+        "method": "persona.publish_prepare",
+        "params": {
+          "digest": "7e42d7d1489e5b953edbac634310801f7cee693a472a6297d7c8ddaa573e5931",
+          "license": "MIT",
+          "request_key": "release-first",
+          "scope": "fixture",
+          "source": "https://example.test/persona-release"
+        }
+      }
+    },
+    "second-scope": {
+      "reply": {
+        "result": {
+          "path": "/data/persona-releases/other/persona-triage/1.0.0",
+          "preview": {
+            "body": {
+              "capabilities": [],
+              "flows": [],
+              "options": [],
+              "prompt": "PROMPT.md",
+              "skills": []
+            },
+            "files": [
+              {
+                "bytes": 14,
+                "path": "PROMPT.md",
+                "sha256": "98d6a4dada72355b69fc2f96375a149f73bdced851ed65790dfcd7bcf497c2aa"
+              }
+            ],
+            "kind": "persona",
+            "license": "MIT",
+            "name": "@other/persona-triage",
+            "requires": {
+              "capabilities": [],
+              "packages": {}
+            },
+            "schema": "ck-package/v1",
+            "source": "https://example.test/persona-release",
+            "summary": "Triage requests.",
+            "title": "Triage",
+            "version": "1.0.0"
+          }
+        }
+      },
+      "request": {
+        "method": "persona.publish_prepare",
+        "params": {
+          "digest": "849ba12f04a4b2270ad723f9d76d8c2368b5db8644f90adff2b63e4fd0af1a84",
+          "license": "MIT",
+          "request_key": "second-scope",
+          "scope": "other",
+          "source": "https://example.test/persona-release"
+        }
+      }
+    },
+    "skills-only-minor": {
+      "reply": {
+        "result": {
+          "path": "/data/persona-releases/fixture/persona-fork/1.1.0",
+          "preview": {
+            "body": {
+              "capabilities": [],
+              "extends": "@example/persona-parent",
+              "flows": [
+                {
+                  "flow": "@example/flow-inherited",
+                  "need": "optional"
+                }
+              ],
+              "options": [
+                {
+                  "default": "notify",
+                  "id": "reply",
+                  "title": "Reply",
+                  "values": [
+                    {
+                      "id": "say",
+                      "message_tool": "say",
+                      "title": "Say"
+                    },
+                    {
+                      "id": "notify",
+                      "message_tool": "notify",
+                      "title": "Notify"
+                    }
+                  ]
+                }
+              ],
+              "prompt": "PROMPT.md",
+              "skills": []
+            },
+            "files": [
+              {
+                "bytes": 20,
+                "path": "PROMPT.md",
+                "sha256": "4422dfef8fb61e7c5b419e329cec039820764d8e2c2ce6bce81dbe785119d68a"
+              }
+            ],
+            "forked_from": {
+              "name": "@example/persona-source",
+              "version": "1.0.0"
+            },
+            "kind": "persona",
+            "license": "MIT",
+            "name": "@fixture/persona-fork",
+            "requires": {
+              "capabilities": [],
+              "packages": {
+                "@example/flow-inherited": "^1.2.3",
+                "@example/persona-parent": "^1.2.3",
+                "@example/skill-notes": "^2.1.0"
+              }
+            },
+            "schema": "ck-package/v1",
+            "source": "https://example.test/persona-release",
+            "summary": "Source with direct pins.",
+            "title": "Catalog source",
+            "version": "1.1.0"
+          }
+        }
+      },
+      "request": {
+        "method": "persona.publish_prepare",
+        "params": {
+          "digest": "3d06a36930d95143792a2530863c5a12234272a3e114fa42ec2769e95206c42b",
+          "license": "MIT",
+          "request_key": "fork-skills-release",
+          "scope": "fixture",
+          "source": "https://example.test/persona-release"
+        }
+      }
+    },
+    "unchanged": {
+      "reply": {
+        "code": "release_unchanged",
+        "message": "Nothing changed since this persona's last release."
+      },
+      "request": {
+        "method": "persona.publish_prepare",
+        "params": {
+          "digest": "7e42d7d1489e5b953edbac634310801f7cee693a472a6297d7c8ddaa573e5931",
+          "license": "MIT",
+          "request_key": "unchanged",
+          "scope": "fixture",
+          "source": "https://example.test/persona-release",
+          "version": "1.0.0"
+        }
+      }
+    },
+    "untrusted": {
+      "reply": {
+        "code": "caller_not_admitted",
+        "message": "Only your own apps can create or change personas."
+      },
+      "request": {
+        "method": "persona.publish_prepare",
+        "params": {
+          "digest": "7e42d7d1489e5b953edbac634310801f7cee693a472a6297d7c8ddaa573e5931",
+          "license": "MIT",
+          "request_key": "release-first",
+          "scope": "fixture",
+          "source": "https://example.test/persona-release"
+        }
+      }
+    },
+    "version-exists": {
+      "reply": {
+        "code": "release_version_exists",
+        "detail": {
+          "name": "@fixture/persona-triage",
+          "version": "1.0.0"
+        },
+        "message": "This version is already released. Choose a higher version."
+      },
+      "request": {
+        "method": "persona.publish_prepare",
+        "params": {
+          "digest": "849ba12f04a4b2270ad723f9d76d8c2368b5db8644f90adff2b63e4fd0af1a84",
+          "license": "MIT",
+          "request_key": "stale",
+          "scope": "fixture",
+          "source": "https://example.test/persona-release",
+          "version": "1.0.0"
+        }
+      }
+    }
+  },
+  "schema": "persona-authoring-v1"
+}

@@ -1,0 +1,5 @@
+{
+  "_comment": "Hand-authored reader fixtures only for unpublished mason_send request bytes and the run_paused WAL record; published run.status and invalid_params bodies are vendored separately from Broca.",
+  "run_paused": {"type": "run_paused", "run_id": "run", "reason": "restart"},
+  "mason_send": {"conversation_key":"seat","keep_warm":"auto","model":{"model":"claude-test","provider":"anthropic"},"on_restart":"resume","prompt":"hello","send_id":"follow-up","session_class":"mason","work_class":"mason"}
+}

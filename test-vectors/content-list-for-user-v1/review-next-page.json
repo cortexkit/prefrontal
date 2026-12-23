@@ -1,0 +1,64 @@
+{
+  "caller": "operator",
+  "request": {
+    "method": "review.list_for_user",
+    "params": {
+      "limit": 2,
+      "cursor": "eyJ2ZXJzaW9uIjoxLCJtZXRob2QiOiJyZXZpZXcubGlzdF9mb3JfdXNlciIsImZpbHRlciI6eyJ3b3Jrc3BhY2VJZCI6bnVsbCwicHJvamVjdElkIjpudWxsLCJhZ2VudElkIjpudWxsfSwiYmVmb3JlIjp7ImNyZWF0ZWRfYXQiOjIwMCwiaWQiOiJyZXZfMDIifX0"
+    }
+  },
+  "reply": {
+    "result": {
+      "reviews": [
+        {
+          "agentId": "agent_cccccccc",
+          "agentName": "Cy",
+          "projectId": null,
+          "projectRoot": null,
+          "id": "rev_04",
+          "subject": {
+            "kind": "file",
+            "computer": "local",
+            "path": "/documents/review-4.md"
+          },
+          "askId": null,
+          "createdAtMs": 150,
+          "updatedAtMs": 150,
+          "rounds": 0,
+          "notes": 0,
+          "openNotes": 0,
+          "title": "review-4.md",
+          "agentReplies": 0,
+          "lastAgentReplyAtMs": null,
+          "projectRoots": []
+        },
+        {
+          "agentId": "agent_aaaaaaaa",
+          "agentName": "Ada",
+          "projectId": "project-a",
+          "projectRoot": "/projects/a",
+          "id": "rev_01",
+          "subject": {
+            "kind": "artifact",
+            "artifact": "art_0000000000000001",
+            "mime": "text/html"
+          },
+          "askId": null,
+          "createdAtMs": 100,
+          "updatedAtMs": 100,
+          "rounds": 0,
+          "notes": 0,
+          "openNotes": 0,
+          "title": "Document 1",
+          "agentReplies": 0,
+          "lastAgentReplyAtMs": null,
+          "projectRoots": [
+            "/projects/a",
+            "/projects/a-extra"
+          ]
+        }
+      ],
+      "nextCursor": null
+    }
+  }
+}

@@ -1,0 +1,48 @@
+{
+  "headSeq": 8,
+  "member": {
+    "ackCursor": 1,
+    "createdAt": 1800000000000,
+    "displayName": "User",
+    "identity": {
+      "harness": "ck-operator",
+      "sessionId": "operator"
+    },
+    "lastRoute": null,
+    "role": "human",
+    "roomId": "rm_read_vector_channel",
+    "rsvp": "accepted",
+    "servedSeq": 1,
+    "signalWatermark": 1,
+    "updatedAt": 1800000000000
+  },
+  "mentionCount": 1,
+  "pendingInvite": false,
+  "room": {
+    "adjournDeadlineAnchorAt": null,
+    "adjournDeadlineMs": 1800000,
+    "agendaJson": null,
+    "createdAt": 1799999990000,
+    "createdBy": {
+      "harness": "opencode",
+      "sessionId": "ses_room_host"
+    },
+    "entryGraceMs": 600000,
+    "isPrimary": false,
+    "joinPolicy": "invite_only",
+    "maxMeetingLifetimeMs": 7200000,
+    "meetingStartedAt": null,
+    "minQuorum": 1,
+    "mode": "channel",
+    "roomId": "rm_read_vector_channel",
+    "stageTimeoutMs": 300000,
+    "startDeadlineAt": 1800001790000,
+    "startPolicy": "start_without",
+    "startingAt": null,
+    "state": "active",
+    "stateChangedAt": 1799999990000,
+    "title": "Release planning",
+    "updatedAt": 1800000006000
+  },
+  "unreadCount": 3
+}

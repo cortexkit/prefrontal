@@ -1,0 +1,24 @@
+{
+  "reply": {
+    "code": "private_persona_missing",
+    "detail": {
+      "digest": "1512767947d0d51078e748ee75aab1404b8b0b608a71794bcb4c4c721eb3b3eb"
+    },
+    "message": "That private persona isn't on this computer. Create it here, or copy it from the other computer, before hiring with it."
+  },
+  "request": {
+    "method": "agent.set_persona",
+    "params": {
+      "agent_id": "agent_bbbbbbbb",
+      "apply": "now",
+      "persona": {
+        "package": "local:persona-someone-else",
+        "version": "1512767947d0d51078e748ee75aab1404b8b0b608a71794bcb4c4c721eb3b3eb"
+      }
+    }
+  },
+  "route": {
+    "harness": "alfonso-desktop",
+    "principal": "direct"
+  }
+}

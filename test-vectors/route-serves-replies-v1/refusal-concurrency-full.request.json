@@ -1,0 +1,1 @@
+{"method":"route.select","params":{"available_routes":["anthropic/model"],"consumer":"prefrontal.mason","detail":true,"requirements":{"iq":30}}}

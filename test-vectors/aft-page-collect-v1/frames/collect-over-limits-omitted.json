@@ -1,0 +1,64 @@
+{
+  "request_body": {
+    "op": "page.collect",
+    "params": {
+      "harness": "test-harness",
+      "session": "page-session",
+      "entry": "site/limits.html",
+      "limits": {
+        "entry_max_bytes": 2097152,
+        "max_files": 2,
+        "max_file_bytes": 8,
+        "max_total_bytes": 20971520,
+        "import_depth": 0,
+        "deadline_ms": 5000
+      }
+    }
+  },
+  "frame": {
+    "type": "Response",
+    "channel": 12,
+    "epoch": 1,
+    "corr": 1028,
+    "flags": 0,
+    "flags_binary": false,
+    "body_len": 563,
+    "body_json": {
+      "op": "page.collect",
+      "status": "ok",
+      "data": {
+        "snapshot": "e2774ab227d46eab8697a93aa7652daf",
+        "expires_at_ms": 1792915235968,
+        "entry": "limits.html",
+        "files": [
+          {
+            "path": "limits.html",
+            "size": 99,
+            "sha256": "386cdc764cf3ddfeb937b101e8e135507872480214384095e23257a8c1366c36",
+            "mime": "text/html"
+          },
+          {
+            "path": "img/bg.png",
+            "size": 7,
+            "sha256": "6f053108dd13dca4462833eb2fe79be1dc94150224090254dc0eeb667639a1c1",
+            "mime": "image/png"
+          }
+        ],
+        "omitted": [
+          {
+            "path": "css/theme.css",
+            "reason": "depth_limit"
+          },
+          {
+            "path": "app.js",
+            "reason": "over_file_limit"
+          },
+          {
+            "path": "img/icon.png",
+            "reason": "over_count_limit"
+          }
+        ]
+      }
+    }
+  }
+}

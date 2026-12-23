@@ -1,0 +1,23 @@
+# Modules that are deliberately not reachable from any binary.
+#
+# An entry here is a DECISION someone made, not a bug someone missed. That is
+# the whole point of the file: without it, "built but never composed" is
+# indistinguishable from "built and working", because both compile and both
+# pass their tests. Removing an entry is how a module graduates to wired.
+#
+# Format:  <crate>/<module>  # why, and what would change it
+
+# prefrontal-bus-rig is the NATS acceptance rig: a test-support library whose
+# only callers are its own integration tests (tests/live_acceptance.rs,
+# tests/acceptance_contract.rs) run by tests/bus/run.sh against a real
+# nats-server. It is not composed into any binary by design.
+prefrontal-bus-rig/constants  # acceptance rig support, reached from its tests only
+prefrontal-bus-rig/golden  # acceptance rig support, reached from its tests only
+prefrontal-bus-rig/herd  # acceptance rig support, reached from its tests only
+prefrontal-bus-rig/provisioning  # acceptance rig support, reached from its tests only
+prefrontal-bus-rig/report  # acceptance rig support, reached from its tests only
+prefrontal-bus-rig/server  # acceptance rig support, reached from its tests only
+
+# Files declared in both the library and the ck-prefrontal-core binary. Each is a
+# separate crate, so a binary-only test module needs its own copy. Key: duplicate:<path>.
+duplicate:crates/prefrontal-base/src/runner_send_early_samples_tests.rs  # each library and binary harness pins the same recorded bytes in its own executable

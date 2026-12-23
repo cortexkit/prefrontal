@@ -1,0 +1,15 @@
+{
+  "reply": "{\"error\":{\"code\":\"path_not_absolute\",\"message\":\"path must be absolute\"}}",
+  "request": {
+    "method": "operator.file_read",
+    "params": {
+      "path": "relative.txt"
+    },
+    "route": {
+      "harness": "fed-phone:operator-file-fixture",
+      "operator": true,
+      "principal": "reserved:callosum",
+      "session": "ckios-operator-file-fixture"
+    }
+  }
+}

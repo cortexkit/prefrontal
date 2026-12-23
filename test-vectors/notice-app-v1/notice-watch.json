@@ -1,0 +1,331 @@
+{
+  "changes": [
+    {
+      "asOf": {
+        "incarnation": "00000000000000000000000000000000",
+        "seq": null
+      },
+      "changed": [
+        {
+          "row": {
+            "mutes": [],
+            "nextCursor": null,
+            "notices": [
+              {
+                "attachments": [
+                  {
+                    "url": "https://example.com/notice"
+                  }
+                ],
+                "body": "fixture body",
+                "createdAt": 1700000000000,
+                "id": 1,
+                "key": "release:sample",
+                "muted": false,
+                "rateLimited": "none",
+                "readAt": null,
+                "requestedSeverity": "attention",
+                "resolution": null,
+                "resolvedAt": null,
+                "senderId": "head",
+                "senderKind": "agent",
+                "senderName": "head",
+                "severity": "attention",
+                "state": "unread",
+                "title": "fixture",
+                "updatedAt": 1700000000000
+              }
+            ]
+          },
+          "version": null
+        }
+      ],
+      "cursor": {
+        "incarnation": "00000000000000000000000000000000",
+        "scope": null,
+        "seq": null
+      },
+      "ids": [
+        "notices"
+      ],
+      "kind": "changes"
+    },
+    {
+      "asOf": {
+        "incarnation": "00000000000000000000000000000000",
+        "seq": null
+      },
+      "changed": [
+        {
+          "row": {
+            "mutes": [
+              {
+                "muteId": 1,
+                "prefix": "release",
+                "senderId": "head",
+                "senderKind": "agent",
+                "senderName": "head",
+                "until": 1700086400000
+              }
+            ],
+            "nextCursor": null,
+            "notices": [
+              {
+                "attachments": [
+                  {
+                    "url": "https://example.com/notice"
+                  }
+                ],
+                "body": "fixture body",
+                "createdAt": 1700000000000,
+                "id": 1,
+                "key": "release:sample",
+                "muted": true,
+                "rateLimited": "none",
+                "readAt": null,
+                "requestedSeverity": "attention",
+                "resolution": null,
+                "resolvedAt": null,
+                "senderId": "head",
+                "senderKind": "agent",
+                "senderName": "head",
+                "severity": "attention",
+                "state": "unread",
+                "title": "fixture",
+                "updatedAt": 1700000000000
+              }
+            ]
+          },
+          "version": null
+        }
+      ],
+      "cursor": {
+        "incarnation": "00000000000000000000000000000000",
+        "scope": null,
+        "seq": null
+      },
+      "ids": [
+        "notices"
+      ],
+      "kind": "changes"
+    },
+    {
+      "asOf": {
+        "incarnation": "00000000000000000000000000000000",
+        "seq": null
+      },
+      "changed": [
+        {
+          "row": {
+            "mutes": [
+              {
+                "muteId": 1,
+                "prefix": "release",
+                "senderId": "head",
+                "senderKind": "agent",
+                "senderName": "head",
+                "until": 1700086400000
+              }
+            ],
+            "nextCursor": null,
+            "notices": []
+          },
+          "version": null
+        }
+      ],
+      "cursor": {
+        "incarnation": "00000000000000000000000000000000",
+        "scope": null,
+        "seq": null
+      },
+      "ids": [
+        "notices"
+      ],
+      "kind": "changes"
+    },
+    {
+      "asOf": {
+        "incarnation": "00000000000000000000000000000000",
+        "seq": null
+      },
+      "changed": [
+        {
+          "row": {
+            "mutes": [
+              {
+                "muteId": 1,
+                "prefix": "release",
+                "senderId": "head",
+                "senderKind": "agent",
+                "senderName": "head",
+                "until": 1700086400000
+              }
+            ],
+            "nextCursor": null,
+            "notices": [
+              {
+                "attachments": null,
+                "body": null,
+                "createdAt": 1700000000000,
+                "id": 2,
+                "key": "exec:task:fixture",
+                "muted": false,
+                "prefixLabel": "stuck work",
+                "rateLimited": "none",
+                "readAt": null,
+                "requestedSeverity": "attention",
+                "resolution": null,
+                "resolvedAt": null,
+                "senderId": "system",
+                "senderKind": "system",
+                "senderName": "system",
+                "severity": "attention",
+                "state": "unread",
+                "title": "fixture",
+                "updatedAt": 1700000000000
+              }
+            ]
+          },
+          "version": null
+        }
+      ],
+      "cursor": {
+        "incarnation": "00000000000000000000000000000000",
+        "scope": null,
+        "seq": null
+      },
+      "ids": [
+        "notices"
+      ],
+      "kind": "changes"
+    },
+    {
+      "asOf": {
+        "incarnation": "00000000000000000000000000000000",
+        "seq": null
+      },
+      "changed": [
+        {
+          "row": {
+            "mutes": [
+              {
+                "muteId": 1,
+                "prefix": "release",
+                "senderId": "head",
+                "senderKind": "agent",
+                "senderName": "head",
+                "until": 1700086400000
+              },
+              {
+                "muteId": 2,
+                "prefix": "exec",
+                "prefixLabel": "stuck work",
+                "senderId": "system",
+                "senderKind": "system",
+                "senderName": "system",
+                "until": 1700086400000
+              }
+            ],
+            "nextCursor": null,
+            "notices": [
+              {
+                "attachments": null,
+                "body": null,
+                "createdAt": 1700000000000,
+                "id": 2,
+                "key": "exec:task:fixture",
+                "muted": true,
+                "prefixLabel": "stuck work",
+                "rateLimited": "none",
+                "readAt": null,
+                "requestedSeverity": "attention",
+                "resolution": null,
+                "resolvedAt": null,
+                "senderId": "system",
+                "senderKind": "system",
+                "senderName": "system",
+                "severity": "attention",
+                "state": "unread",
+                "title": "fixture",
+                "updatedAt": 1700000000000
+              }
+            ]
+          },
+          "version": null
+        }
+      ],
+      "cursor": {
+        "incarnation": "00000000000000000000000000000000",
+        "scope": null,
+        "seq": null
+      },
+      "ids": [
+        "notices"
+      ],
+      "kind": "changes"
+    },
+    {
+      "asOf": {
+        "incarnation": "00000000000000000000000000000000",
+        "seq": null
+      },
+      "changed": [
+        {
+          "row": {
+            "mutes": [
+              {
+                "muteId": 1,
+                "prefix": "release",
+                "senderId": "head",
+                "senderKind": "agent",
+                "senderName": "head",
+                "until": 1700086400000
+              },
+              {
+                "muteId": 2,
+                "prefix": "exec",
+                "prefixLabel": "stuck work",
+                "senderId": "system",
+                "senderKind": "system",
+                "senderName": "system",
+                "until": 1700086400000
+              }
+            ],
+            "nextCursor": null,
+            "notices": []
+          },
+          "version": null
+        }
+      ],
+      "cursor": {
+        "incarnation": "00000000000000000000000000000000",
+        "scope": null,
+        "seq": null
+      },
+      "ids": [
+        "notices"
+      ],
+      "kind": "changes"
+    }
+  ],
+  "consumers": [
+    "desktop",
+    "phone"
+  ],
+  "reply": {
+    "asOf": {
+      "incarnation": "00000000000000000000000000000000",
+      "seq": null
+    },
+    "cursor": {
+      "incarnation": "00000000000000000000000000000000",
+      "scope": null,
+      "seq": null
+    },
+    "kind": "resync"
+  },
+  "request": {
+    "method": "notice.watch",
+    "params": {}
+  }
+}

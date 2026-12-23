@@ -1,0 +1,16 @@
+{
+  "operator_route": "desktop",
+  "reply": {
+    "error": {
+      "code": "head_reader_unknown_head",
+      "detail": null,
+      "message": "No agent has this id."
+    }
+  },
+  "request": {
+    "method": "head_reader.grant",
+    "params": {
+      "agent_id": "missing"
+    }
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "body": "{\"agent_id\":\"ag_agent_sample\",\"change\":\"residence_moved\",\"seq\":3}",
+  "headers": {
+    "Ck-Content-Digest": "c62dbd82764c06df139924d362420c191d1429c282db85ee0160807d195c4cd6",
+    "Ck-Kind": "agent_changed.v1",
+    "Nats-Msg-Id": "agent:ag_agent_sample:residence_moved:3"
+  },
+  "subject": "ck.box_test.event.prefrontal.agent_changed.v1"
+}

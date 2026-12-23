@@ -1,0 +1,132 @@
+{
+  "agentMessage": "<system-reminder>\nInbox: 1 notice (1 wake).\n\n## Reviews\nReview <artifact-review-1> of the attachment \"Design notes.md\" (version 38bab2f378df, 1 notes), from your ask ask_attachment_design: \"Is the attached design ready to build?\"\n\n[n2] Comment on the whole document:\nThe second phase is clear.\n\nThis session has no review tool yet, so you can't reply to these notes here. Act on them, then tell the user in chat what you changed.\n</system-reminder>",
+  "round": {
+    "reply": {
+      "clientNoteIds": {
+        "a2": "n2"
+      },
+      "replayed": false,
+      "review": {
+        "agentId": "<head-agent-id>",
+        "askId": null,
+        "createdAtMs": "<served-at>",
+        "id": "<artifact-review-1>",
+        "notes": [
+          {
+            "anchor": {
+              "endLine": 2,
+              "exact": "First phase.",
+              "startLine": 2
+            },
+            "attachments": [],
+            "author": {
+              "kind": "user"
+            },
+            "clientNoteId": "a1",
+            "createdAtMs": "<served-at>",
+            "id": "n1",
+            "kind": "question",
+            "reason": null,
+            "replacement": null,
+            "replies": [],
+            "round": 1,
+            "severity": null,
+            "state": "open",
+            "stateAtMs": null,
+            "stateBy": null,
+            "text": "How long does the first phase take?"
+          },
+          {
+            "anchor": null,
+            "attachments": [],
+            "author": {
+              "kind": "user"
+            },
+            "clientNoteId": "a2",
+            "createdAtMs": "<served-at>",
+            "id": "n2",
+            "kind": "comment",
+            "reason": null,
+            "replacement": null,
+            "replies": [],
+            "round": 2,
+            "severity": null,
+            "state": "open",
+            "stateAtMs": null,
+            "stateBy": null,
+            "text": "The second phase is clear."
+          }
+        ],
+        "openedBy": {
+          "kind": "user"
+        },
+        "rounds": [
+          {
+            "createdAtMs": "<served-at>",
+            "delivery": {
+              "state": "pending"
+            },
+            "hasSnapshot": true,
+            "number": 1,
+            "sendId": "send-artifact-1",
+            "sender": {
+              "kind": "user"
+            },
+            "snapshot": {
+              "artifactId": "<artifact-1>",
+              "sha256": "43a0a2e15bb1fe51df3cc8e8c7a395019bf012c4b3443bd5ff18dffcfcfa0536",
+              "sizeBytes": 47613,
+              "state": "stored"
+            },
+            "version": "43a0a2e15bb1fe51df3cc8e8c7a395019bf012c4b3443bd5ff18dffcfcfa0536"
+          },
+          {
+            "createdAtMs": "<served-at>",
+            "delivery": {
+              "state": "pending"
+            },
+            "hasSnapshot": true,
+            "number": 2,
+            "sendId": "send-artifact-round-2",
+            "sender": {
+              "kind": "user"
+            },
+            "snapshot": {
+              "artifactId": "<artifact-1>",
+              "sha256": "38bab2f378dfba73c1f0c58c4700a6420bb569ccb3acfab20cc422c3777564c7",
+              "sizeBytes": 47628,
+              "state": "stored"
+            },
+            "version": "38bab2f378dfba73c1f0c58c4700a6420bb569ccb3acfab20cc422c3777564c7"
+          }
+        ],
+        "subject": {
+          "artifact": "<artifact-1>",
+          "ask": "ask_attachment_design",
+          "askRevision": 1,
+          "byte_count": 47628,
+          "kind": "artifact",
+          "mime": "text/markdown",
+          "sha256": "38bab2f378dfba73c1f0c58c4700a6420bb569ccb3acfab20cc422c3777564c7"
+        },
+        "updatedAtMs": "<served-at>"
+      },
+      "round": 2
+    },
+    "request": {
+      "method": "review.round",
+      "params": {
+        "notes": [
+          {
+            "clientNoteId": "a2",
+            "kind": "comment",
+            "text": "The second phase is clear."
+          }
+        ],
+        "review": "<artifact-review-1>",
+        "sendId": "send-artifact-round-2",
+        "version": "38bab2f378dfba73c1f0c58c4700a6420bb569ccb3acfab20cc422c3777564c7"
+      }
+    }
+  }
+}

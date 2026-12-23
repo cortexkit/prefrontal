@@ -1,0 +1,49 @@
+[package]
+name = "prefrontal-campaign"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "Campaign services for the Prefrontal runtime."
+
+[features]
+test-support = ["prefrontal-base/test-support"]
+
+[dependencies]
+prefrontal-base = { path = "../prefrontal-base" }
+prefrontal-core = { path = "../prefrontal-core" }
+prefrontal-core-store = { path = "../prefrontal-core-store" }
+prefrontal-process = { path = "../prefrontal-process" }
+async-trait = { workspace = true }
+base64 = { workspace = true }
+blake3 = { workspace = true }
+chrono = { workspace = true }
+cortexkit-role-llm-runner = { workspace = true }
+cortexkit-role-routing = { workspace = true }
+futures-util = { workspace = true }
+glob = "0.3"
+regex = "1"
+schemars = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+subc-client-rs = { workspace = true }
+subc-jsonc = { workspace = true }
+tokio = { workspace = true }
+toml = { version = "1.1.6", default-features = false, features = ["std", "parse", "serde"] }
+tracing = { workspace = true }
+
+[dev-dependencies]
+jsonschema = { version = "=0.58.6", default-features = false }
+prefrontal-base = { path = "../prefrontal-base", features = ["test-support"] }
+prefrontal-core-store = { path = "../prefrontal-core-store", features = ["fault-seams", "test-support"] }
+prefrontal-test-support = { path = "../prefrontal-test-support" }
+rusqlite = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt", "time", "test-util"] }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = [
+    'cfg(compile_fail_probe_consult)',
+    'cfg(compile_fail_probe_gather_evidence)',
+    'cfg(compile_fail_probe_spec)',
+] }

@@ -1,0 +1,37 @@
+Analysis of sampling example-core (pid 10001) every 1 millisecond
+Process:         example-core [10001]
+Path:            /Users/example/bin/example-core
+Load Address:    0x100000000
+Identifier:      example-core
+Version:         0
+Code Type:       ARM64
+Platform:        macOS
+Parent Process:  example-launcher [10000]
+Target Type:     live task
+
+Date/Time:       2000-01-01 00:02:00.000 +0000
+Launch Time:     2000-01-01 00:01:00.000 +0000
+OS Version:      macOS 99.0 (Example000A)
+Report Version:  7
+Analysis Tool:   /usr/bin/sample
+
+Physical footprint:         10.0M
+Physical footprint (peak):  20.0M
+Idle exit:                  untracked
+----
+
+Call graph:
+    10 Thread_101: example-main
+    + 10 prefrontal_example::main::run (in example-core) + 1 [0x100001000]
+    +   7 prefrontal_example::store::write (in example-core) + 1 [0x100002000]
+    +     7 example_codec::compress (in example-core) + 1 [0x100003000]
+    +   3 __psynch_cvwait (in libsystem_kernel.dylib) + 1 [0x100004000]
+    8 Thread_102: example-worker
+    + 8 prefrontal_example::queue::poll (in example-core) + 1 [0x100005000]
+    +   5 prefrontal_example::store::write (in example-core) + 1 [0x100002000]
+    +     5 example_codec::compress (in example-core) + 1 [0x100003000]
+    +   3 prefrontal_example::queue::dispatch (in example-core) + 1 [0x100006000]
+    6 Thread_103: example-helper
+    + 6 prefrontal_example::queue::poll (in example-core) + 1 [0x100005000]
+    +   6 __workq_kernreturn (in libsystem_pthread.dylib) + 1 [0x100007000]
+Binary Images:

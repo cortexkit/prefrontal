@@ -1,0 +1,189 @@
+{
+  "agentMessage": "<system-reminder>\nInbox: 1 notice (1 wake).\n\n## Reviews\nReview <review-1> of [plan.md](<project-root>/plan.md) (version bbbbbbbbbbbb, 1 notes)\n\n[n4] Comment on the whole document:\nClearer now.\n\nThis session has no review tool yet, so you can't reply to these notes here. Act on them, then tell the user in chat what you changed.\n</system-reminder>",
+  "round": {
+    "reply": {
+      "clientNoteIds": {
+        "c4": "n4"
+      },
+      "replayed": false,
+      "review": {
+        "agentId": "<head-agent-id>",
+        "askId": null,
+        "createdAtMs": "<served-at>",
+        "id": "<review-1>",
+        "notes": [
+          {
+            "anchor": null,
+            "attachments": [],
+            "author": {
+              "kind": "user"
+            },
+            "clientNoteId": "c1",
+            "createdAtMs": "<served-at>",
+            "id": "n1",
+            "kind": "comment",
+            "reason": null,
+            "replacement": null,
+            "replies": [],
+            "round": 1,
+            "severity": null,
+            "state": "open",
+            "stateAtMs": null,
+            "stateBy": null,
+            "text": "Good overview."
+          },
+          {
+            "anchor": {
+              "end": 22,
+              "endLine": 5,
+              "exact": "three phases",
+              "prefix": "in ",
+              "start": 10,
+              "startLine": 3,
+              "suffix": "."
+            },
+            "attachments": [],
+            "author": {
+              "kind": "user"
+            },
+            "clientNoteId": "c2",
+            "createdAtMs": "<served-at>",
+            "id": "n2",
+            "kind": "question",
+            "reason": null,
+            "replacement": null,
+            "replies": [
+              {
+                "author": {
+                  "id": "<head-agent-id>",
+                  "kind": "agent"
+                },
+                "createdAtMs": "<served-at>",
+                "id": "r1",
+                "text": "Three is the minimum we need."
+              }
+            ],
+            "round": 1,
+            "severity": null,
+            "state": "open",
+            "stateAtMs": null,
+            "stateBy": null,
+            "text": "Why three?"
+          },
+          {
+            "anchor": {
+              "end": 33,
+              "endLine": 7,
+              "exact": "teh",
+              "prefix": "",
+              "start": 30,
+              "startLine": 7,
+              "suffix": ""
+            },
+            "attachments": [],
+            "author": {
+              "kind": "user"
+            },
+            "clientNoteId": "c3",
+            "createdAtMs": "<served-at>",
+            "id": "n3",
+            "kind": "change",
+            "reason": null,
+            "replacement": "the",
+            "replies": [],
+            "round": 1,
+            "severity": null,
+            "state": "open",
+            "stateAtMs": "<served-at>",
+            "stateBy": {
+              "kind": "user"
+            },
+            "text": ""
+          },
+          {
+            "anchor": null,
+            "attachments": [],
+            "author": {
+              "kind": "user"
+            },
+            "clientNoteId": "c4",
+            "createdAtMs": "<served-at>",
+            "id": "n4",
+            "kind": "comment",
+            "reason": null,
+            "replacement": null,
+            "replies": [],
+            "round": 2,
+            "severity": null,
+            "state": "open",
+            "stateAtMs": null,
+            "stateBy": null,
+            "text": "Clearer now."
+          }
+        ],
+        "openedBy": {
+          "kind": "user"
+        },
+        "rounds": [
+          {
+            "createdAtMs": "<served-at>",
+            "delivery": {
+              "state": "pending"
+            },
+            "hasSnapshot": false,
+            "number": 1,
+            "sendId": "send-open-1",
+            "sender": {
+              "kind": "user"
+            },
+            "snapshot": {
+              "reason": "file_unreadable",
+              "state": "unavailable"
+            },
+            "version": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          {
+            "createdAtMs": "<served-at>",
+            "delivery": {
+              "state": "pending"
+            },
+            "hasSnapshot": false,
+            "number": 2,
+            "sendId": "send-round-2",
+            "sender": {
+              "kind": "user"
+            },
+            "snapshot": {
+              "reason": "file_unreadable",
+              "state": "unavailable"
+            },
+            "version": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        ],
+        "subject": {
+          "computer": "<computer>",
+          "kind": "file",
+          "path": "<project-root>/plan.md",
+          "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        },
+        "updatedAtMs": "<served-at>"
+      },
+      "round": 2
+    },
+    "request": {
+      "method": "review.round",
+      "params": {
+        "notes": [
+          {
+            "clientNoteId": "c4",
+            "kind": "comment",
+            "text": "Clearer now."
+          }
+        ],
+        "review": "<review-1>",
+        "sendId": "send-round-2",
+        "version": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
+    }
+  }
+}

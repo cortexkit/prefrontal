@@ -1,0 +1,8 @@
+{
+  "agentId": "agent_vector_head",
+  "headSeq": 3,
+  "healthBlock": null,
+  "humanSeenSeq": 0,
+  "openAsks": [],
+  "roomId": "rm_board_ses_dispatch"
+}

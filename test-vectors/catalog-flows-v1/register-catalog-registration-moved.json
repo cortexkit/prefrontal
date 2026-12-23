@@ -1,0 +1,20 @@
+{
+  "reply": {
+    "error": {
+      "code": "catalog_registration_moved",
+      "message": "catalog flows now come from the install target"
+    }
+  },
+  "request": {
+    "method": "package.register",
+    "params": {
+      "catalog": {
+        "install_id": "dark-wake-v1",
+        "name": "@example/dark-wake",
+        "version": "1.0.0"
+      },
+      "manifest": "{\"claims\":[{\"agent\":\"$self\",\"source_kind\":\"idleness\"}],\"explanation\":\"Exercises the declared trigger and grants for a test, without additional effects.\",\"facts\":{\"targets\":[\"$self\"]},\"id\":\"dark-wake\",\"ops\":[{\"module\":\"mock\",\"op\":\"echo\"},{\"module\":\"mock\",\"op\":\"send\"}],\"purpose\":\"A test flow.\",\"sinks\":[{\"agent\":\"$self\",\"digest_max\":\"piggyback\"}],\"status\":[\"$self\"],\"trigger\":{\"events\":[{\"module\":\"plexus\",\"name\":\"pull_request_review\",\"version\":1}]},\"version\":1}",
+      "script": "/*\n```\n*/\nreturn 1;\n"
+    }
+  }
+}

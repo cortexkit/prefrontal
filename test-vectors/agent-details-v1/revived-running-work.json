@@ -1,0 +1,116 @@
+{
+  "reply": {
+    "result": {
+      "activeCounts": {
+        "mason": 1
+      },
+      "closedAsks": [],
+      "paused": [],
+      "pausedCounts": {},
+      "running": [
+        {
+          "executions": [
+            {
+              "harness": "broca",
+              "rawSession": "bg_revived",
+              "runIds": [
+                "run-sid-before-1",
+                "run-sid-before-2"
+              ],
+              "runner": "broca",
+              "session": "alfonso:bg_revived"
+            },
+            {
+              "harness": "broca",
+              "rawSession": "bg_revived-context-revival-run-sid-before-2",
+              "runIds": [
+                "run-sid-after-1",
+                "run-sid-after-2"
+              ],
+              "runner": "broca",
+              "session": "alfonso:bg_revived-context-revival-run-sid-before-2"
+            }
+          ],
+          "id": "wi_bg_revived",
+          "kind": "mason",
+          "pausedTotalMs": 0,
+          "prompt": "Continue the provider retry repair after preserving the handoff.",
+          "runState": {
+            "sinceMs": 500,
+            "state": "running"
+          },
+          "session": {
+            "harness": "broca",
+            "runner": "broca",
+            "session": "alfonso:bg_revived-context-revival-run-sid-before-2"
+          },
+          "startedAtMs": 500,
+          "status": "running",
+          "title": "Continue the provider retry repair"
+        }
+      ],
+      "runningCounts": {
+        "mason": 1
+      },
+      "statusHistory": [],
+      "timeline": {
+        "events": []
+      },
+      "work": [
+        {
+          "executions": [
+            {
+              "harness": "broca",
+              "rawSession": "bg_revived",
+              "runIds": [
+                "run-sid-before-1",
+                "run-sid-before-2"
+              ],
+              "runner": "broca",
+              "session": "alfonso:bg_revived"
+            },
+            {
+              "harness": "broca",
+              "rawSession": "bg_revived-context-revival-run-sid-before-2",
+              "runIds": [
+                "run-sid-after-1",
+                "run-sid-after-2"
+              ],
+              "runner": "broca",
+              "session": "alfonso:bg_revived-context-revival-run-sid-before-2"
+            }
+          ],
+          "id": "wi_bg_revived",
+          "kind": "mason",
+          "pausedTotalMs": 0,
+          "prompt": "Continue the provider retry repair after preserving the handoff.",
+          "runState": {
+            "sinceMs": 500,
+            "state": "running"
+          },
+          "session": {
+            "harness": "broca",
+            "runner": "broca",
+            "session": "alfonso:bg_revived-context-revival-run-sid-before-2"
+          },
+          "startedAtMs": 500,
+          "status": "running",
+          "title": "Continue the provider retry repair"
+        }
+      ],
+      "workCounts": {
+        "mason": 1
+      }
+    }
+  },
+  "request": {
+    "method": "agent.details",
+    "params": {
+      "agentId": "agent_ffffffff"
+    }
+  },
+  "route": {
+    "harness": "fed-phone:details",
+    "principal": "reserved:callosum"
+  }
+}

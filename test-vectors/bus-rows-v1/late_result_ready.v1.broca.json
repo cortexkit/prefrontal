@@ -1,0 +1,9 @@
+{
+  "body": "{\"seq\":1}",
+  "headers": {
+    "Ck-Content-Digest": "b41e95c43f388d561b146326d84e3a6b9e31c4ef32ab97c04774c31aada3246a",
+    "Ck-Kind": "late_result_ready.v1",
+    "Nats-Msg-Id": "late_result:broca:1"
+  },
+  "subject": "ck.box_test.event.prefrontal.late_result_ready.v1.broca"
+}

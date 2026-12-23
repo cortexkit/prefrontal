@@ -1,0 +1,109 @@
+{
+    "capabilities": {
+      "must_never_reach": [],
+      "provides": [],
+      "requires": []
+    },
+    "control_ops": [
+      "route.bind",
+      "route.status",
+      "health.check"
+    ],
+    "module_id": "broca",
+    "module_version": "0.3.158",
+    "ready": true,
+    "roles": [
+      {
+        "concurrency": "module_managed",
+        "config_schema": {
+          "type": "object"
+        },
+        "identity_scope": [
+          "project",
+          "session"
+        ],
+        "observability": [
+          {
+            "kind": "stream",
+            "name": "session.subscribe"
+          }
+        ],
+        "operations": [
+          {
+            "description": "Admit a prompt and run it to a terminal, or re-drive an existing run idempotently by send_id.",
+            "kind": "mutate",
+            "name": "session.send"
+          },
+          {
+            "description": "Seed an EMPTY lineage with transcript history from another harness; refuses a non-empty lineage.",
+            "kind": "mutate",
+            "name": "session.import"
+          },
+          {
+            "description": "Withdraw a queued submission that has not yet started running.",
+            "kind": "mutate",
+            "name": "session.retract"
+          },
+          {
+            "description": "Stop an in-flight run; the lineage is sealed and is not resumable under the same send_id.",
+            "kind": "mutate",
+            "name": "run.cancel"
+          },
+          {
+            "description": "Point-read one run's state and terminal outcome, scoped to the owning session.",
+            "kind": "query",
+            "name": "run.status"
+          },
+          {
+            "description": "Page the durable transcript. Lease-free and write-free, so it serves during a live run.",
+            "kind": "query",
+            "name": "session.read"
+          },
+          {
+            "description": "Install or remove a spend cap. Enforcement is at admission, and refusals fail closed.",
+            "kind": "mutate",
+            "name": "cap.install"
+          },
+          {
+            "description": "Apply a spend increment against an installed cap's watermark.",
+            "kind": "mutate",
+            "name": "spend.delta"
+          },
+          {
+            "description": "List the vault credentials broca's grants cover, and name every configured credential the vault did not list.",
+            "kind": "query",
+            "name": "vault.audit"
+          }
+        ],
+        "role": "management_surface"
+      }
+    ],
+    "self_signals": [
+      {
+        "anchored_to": "fixed_interval",
+        "cadence": {
+          "literal": {
+            "interval_ms": 1800000
+          }
+        },
+        "domain": "model-catalog",
+        "effect": "observe",
+        "kind": "poller",
+        "name": "catalog_refresh",
+        "note": "Refreshes the served model catalog from fusiform. Skips the rebuild when the upstream version is unchanged, and refuses rather than persists a response that fails its completeness check."
+      },
+      {
+        "anchored_to": "fixed_interval",
+        "cadence": {
+          "literal": {
+            "interval_ms": 86400000
+          }
+        },
+        "domain": "wal-archive",
+        "effect": "mutate",
+        "kind": "poller",
+        "name": "wal_archive_fold",
+        "note": "Archives idle session WALs after a full-day initial delay; skips held archive-pass leases."
+      }
+    ]
+  }

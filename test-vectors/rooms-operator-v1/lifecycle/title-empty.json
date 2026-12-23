@@ -1,0 +1,13 @@
+{
+  "error": {
+    "code": "title_empty",
+    "message": "A room title can't be empty."
+  },
+  "request": {
+    "method": "rooms.create",
+    "params": {
+      "sendId": "create-empty",
+      "title": "  "
+    }
+  }
+}

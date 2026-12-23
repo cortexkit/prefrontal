@@ -1,0 +1,69 @@
+{
+  "request": {
+    "method": "catalog.install_generation",
+    "params": {}
+  },
+  "response": {
+    "result": {
+      "active": null,
+      "generation": 1,
+      "locked": [
+        {
+          "incarnation": "41414141414141414141414141414141",
+          "name": "@example/plugin-stand-in"
+        },
+        {
+          "incarnation": "41414141414141414141414141414141",
+          "name": "@example/flow-watch"
+        }
+      ],
+      "ready": [
+        {
+          "activated_at_ms": null,
+          "closure": [
+            {
+              "archive_sha256": "0202020202020202020202020202020202020202020202020202020202020202",
+              "incarnation": "41414141414141414141414141414141",
+              "installed_by": "person",
+              "kind": "plugin",
+              "manifest_sha256": "0101010101010101010101010101010101010101010101010101010101010101",
+              "name": "@example/plugin-stand-in",
+              "publisher": {
+                "fingerprint": "0303030303030303030303030303030303030303030303030303030303030303",
+                "first_party": false,
+                "scope": "@example"
+              },
+              "publisher_fingerprint": "0303030303030303030303030303030303030303030303030303030303030303",
+              "range": "=1.0.0",
+              "root": true,
+              "version": "1.0.0"
+            },
+            {
+              "archive_sha256": "60418fda306d38d69d4564cc2f984f0baf5039c12a6f39015d958d068b32185a",
+              "incarnation": "41414141414141414141414141414141",
+              "installed_by": "person",
+              "kind": "flow",
+              "manifest_sha256": "40705da5a9f3cc32e596a4329fb9e333ffe313c3b05b23125a933d376e35d115",
+              "name": "@example/flow-watch",
+              "publisher": {
+                "fingerprint": "0303030303030303030303030303030303030303030303030303030303030303",
+                "first_party": false,
+                "scope": "@example"
+              },
+              "publisher_fingerprint": "0303030303030303030303030303030303030303030303030303030303030303",
+              "range": "=1.0.0",
+              "root": true,
+              "version": "1.0.0"
+            }
+          ],
+          "created_at_ms": 100,
+          "error": null,
+          "generation_id": "generation:install:fixture-1",
+          "pin_digest": "5cc531fefc62afd6c83fb183b2880b2654c80ecbde0bb4cbeff98842359ebc71",
+          "state": "ready",
+          "target": "install"
+        }
+      ]
+    }
+  }
+}

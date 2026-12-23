@@ -1,0 +1,43 @@
+{
+  "frame": "response",
+  "reply": {
+    "result": {
+      "deliveries": [
+        {
+          "decided_at_ms": 2000,
+          "deliver": "desktop",
+          "id": "card-desktop"
+        },
+        {
+          "decided_at_ms": 3000,
+          "deliver": "phone",
+          "id": "card-phone"
+        },
+        {
+          "decided_at_ms": 4000,
+          "deliver": "none",
+          "id": "card-none"
+        }
+      ]
+    }
+  },
+  "request": {
+    "method": "presence.delivery_get",
+    "params": {
+      "ids": [
+        "card-desktop",
+        "missing",
+        "card-phone",
+        "card-none",
+        "card-desktop"
+      ],
+      "kind": "card"
+    }
+  },
+  "route": {
+    "harness": "ck-desktop",
+    "principal": "direct",
+    "scope": null,
+    "session": "ckdesk-install"
+  }
+}

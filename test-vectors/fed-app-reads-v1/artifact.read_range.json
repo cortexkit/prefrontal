@@ -1,0 +1,18 @@
+{
+  "frame": "response",
+  "reply": {
+    "bodyBase64": "PCFkb2N0eXBlIGh0bWw+PHA+UmVsZWFzZSBzdGF0dXM8L3A+Cg=="
+  },
+  "request": {
+    "method": "artifact.read_range",
+    "params": {
+      "artifactId": "<artifact-id>",
+      "length": 37,
+      "offset": 0
+    }
+  },
+  "route": {
+    "harness": "fed-app:1010101010101010",
+    "principal": "reserved:callosum"
+  }
+}

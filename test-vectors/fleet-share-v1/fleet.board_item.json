@@ -1,0 +1,5 @@
+{
+  "request": {"method":"fleet.board_item","params":{"owner_agent_id":"agent_workspace_peer","item_id":"release-item"}},
+  "frame": "response",
+  "reply": {"result":{"item":{"kind":"present","state":"pending","changed_at_ms":50,"retired_at_ms":null}}}
+}

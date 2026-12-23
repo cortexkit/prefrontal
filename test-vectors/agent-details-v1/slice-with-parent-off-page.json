@@ -1,0 +1,66 @@
+{
+  "reply": {
+    "result": {
+      "closedAsks": [],
+      "parents": [
+        {
+          "id": "ct_tree",
+          "kind": "spec_campaign",
+          "prompt": "draft: /fixture/tree.md",
+          "startedAtMs": 100,
+          "status": "dispatch",
+          "title": "Delegation tree"
+        }
+      ],
+      "statusHistory": [],
+      "timeline": {
+        "events": []
+      },
+      "work": [
+        {
+          "executions": [
+            {
+              "harness": "opencode",
+              "rawSession": "session-tree-a-first",
+              "runIds": [],
+              "runner": "opencode",
+              "session": "session-tree-a-first"
+            },
+            {
+              "harness": "opencode",
+              "rawSession": "session-tree-a-retry",
+              "runIds": [],
+              "runner": "opencode",
+              "session": "session-tree-a-retry"
+            }
+          ],
+          "id": "tree-slice-a",
+          "kind": "mason",
+          "parent": {
+            "id": "ct_tree",
+            "kind": "spec_campaign",
+            "title": "Delegation tree"
+          },
+          "pausedTotalMs": 0,
+          "prompt": "Render work tree",
+          "startedAtMs": 320,
+          "status": "running",
+          "title": "Render work tree"
+        }
+      ],
+      "workCursor": "WzEsImFnZW50X3RyZWUiLCJ3b3JrIiwzMDAsIm1hc29uIiwidHJlZS1zbGljZS1hIl0"
+    }
+  },
+  "request": {
+    "method": "agent.details",
+    "params": {
+      "agentId": "agent_tree",
+      "limit": 1,
+      "workCursor": "WzEsImFnZW50X3RyZWUiLCJ3b3JrIiw0MDAsIm1hc29uIiwidHJlZS1zbGljZS1iIl0"
+    }
+  },
+  "route": {
+    "harness": "fed-phone:details",
+    "principal": "reserved:callosum"
+  }
+}

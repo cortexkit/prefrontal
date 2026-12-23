@@ -1,0 +1,134 @@
+use super::*;
+
+use prefrontal_test_support::ScratchDir;
+
+fn fixture() -> (ScratchDir, AlfonsoCoreStore) {
+    let scratch = ScratchDir::new("quick-sessions-store");
+    let store = AlfonsoCoreStore::open(&descriptor(&scratch)).unwrap();
+    (scratch, store)
+}
+
+fn descriptor(scratch: &ScratchDir) -> cortexkit_store_types::StorageDescriptor {
+    crate::dev_descriptor(
+        "prefrontal",
+        scratch.path().join("core.db").display().to_string(),
+    )
+}
+
+fn session(id: &str, name: &str, now: i64) -> StoredSession {
+    StoredSession {
+        id: id.into(),
+        project_id: "prj_fixture".into(),
+        folder: "/Projects/Fixture".into(),
+        persona: "@cortexkit/persona-session-code-web".into(),
+        persona_version: "1.0.0".into(),
+        persona_incarnation: "41".repeat(16),
+        persona_revision_json: r#"{"catalog_pin":{"head":"fixture"}}"#.into(),
+        persona_templates_json: "{}".into(),
+        title: None,
+        model_provider: "provider".into(),
+        model_id: "model".into(),
+        model_variant: None,
+        model_service_tier: None,
+        runner: "broca".into(),
+        harness: "broca".into(),
+        session: name.into(),
+        scope: format!("quick-session:{id}"),
+        created_at_ms: now,
+        open_request_key: id.into(),
+        context_provider: Some("fixture-context".into()),
+    }
+}
+
+#[test]
+fn refuses_to_mint_a_deleted_runner_name_again() {
+    let (_scratch, store) = fixture();
+    let row = session("qs_one", "runner-name", 1);
+    assert!(store.reserve_quick_session(&row).unwrap());
+    store
+        .finish_quick_session_open("open-1", &row, "{}", 1)
+        .unwrap();
+    store
+        .begin_quick_session_delete("delete-1", &row.id)
+        .unwrap();
+    store
+        .mark_quick_session_runner_released("delete-1", &row.id, "{}")
+        .unwrap();
+    store.mark_quick_session_context_done(&row.id).unwrap();
+    store.retire_quick_session_scope(&row.id).unwrap();
+    store.finish_quick_session_delete(&row.id).unwrap();
+    assert_eq!(store.quick_session(&row.id).unwrap(), None);
+    assert!(!store
+        .reserve_quick_session(&session("qs_two", "runner-name", 2))
+        .unwrap());
+    assert!(!store
+        .reserve_quick_session(&session("qs_one", "different-name", 3))
+        .unwrap());
+}
+
+#[test]
+fn list_excludes_unopened_rows_and_pages_in_creation_order() {
+    let (_scratch, store) = fixture();
+    for (id, time, open) in [
+        ("qs_a", 30, true),
+        ("qs_z", 30, true),
+        ("qs_c", 20, true),
+        ("qs_d", 40, false),
+    ] {
+        let row = session(id, id, time);
+        store.reserve_quick_session(&row).unwrap();
+        if open {
+            store
+                .finish_quick_session_open(id, &row, "{}", time)
+                .unwrap();
+        }
+    }
+    let first = store.list_quick_sessions(None, None, 2).unwrap();
+    assert_eq!(
+        first.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+        ["qs_z", "qs_a"]
+    );
+    let second = store
+        .list_quick_sessions(Some("prj_fixture"), Some((30, "qs_a")), 2)
+        .unwrap();
+    assert_eq!(
+        second.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+        ["qs_c"]
+    );
+    assert!(store
+        .list_quick_sessions(Some("prj_other"), None, 2)
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
+fn unfinished_delete_keeps_its_runner_release_checkpoint_after_restart() {
+    let (scratch, store) = fixture();
+    let row = session("qs_one", "runner-name", 1);
+    store.reserve_quick_session(&row).unwrap();
+    store
+        .finish_quick_session_open("open-1", &row, "{}", 1)
+        .unwrap();
+    store
+        .begin_quick_session_delete("delete-1", &row.id)
+        .unwrap();
+    assert_eq!(
+        store.list_quick_sessions(None, None, 2).unwrap(),
+        [row.clone()]
+    );
+    store
+        .mark_quick_session_runner_released("delete-1", &row.id, "{}")
+        .unwrap();
+    drop(store);
+    let reopened = AlfonsoCoreStore::open(&descriptor(&scratch)).unwrap();
+    let pending = reopened.pending_quick_session_deletes().unwrap();
+    assert_eq!(
+        pending,
+        [("delete-1".into(), row.id.clone(), DeleteStep::EraseContext)]
+    );
+    assert!(reopened
+        .list_quick_sessions(None, None, 2)
+        .unwrap()
+        .is_empty());
+    assert_eq!(reopened.quick_session(&row.id).unwrap(), Some(row));
+}

@@ -1,0 +1,20 @@
+{
+  "consumers": [
+    "desktop"
+  ],
+  "replies": [
+    {
+      "code": "row_not_found",
+      "message": "That chat isn't part of this import any more. Open the import screen again."
+    }
+  ],
+  "request": {
+    "method": "import.retry",
+    "params": {
+      "importId": "import-04040404040404040404040404040404",
+      "name": "unallowed",
+      "rowId": "missing",
+      "tag": "unallowed"
+    }
+  }
+}

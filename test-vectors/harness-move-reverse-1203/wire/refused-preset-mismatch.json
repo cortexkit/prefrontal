@@ -1,0 +1,7 @@
+{
+  "code": "harness_move_plan_mismatch",
+  "detail": {
+    "field": "plan.compaction_item.preset"
+  },
+  "message": "plan.compaction_item.preset differs from the translated head's compaction Setup"
+}

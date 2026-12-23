@@ -1,0 +1,1092 @@
+{
+  "catalog-app-already": {
+    "reply": {
+      "result": {
+        "agent_id": "agent_5f00000000000002",
+        "state": "started"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "catalog-app",
+        "persona": {
+          "package": "@cortexkit/hire-persona"
+        },
+        "placement": {
+          "hire": true,
+          "project_id": "project-reef"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "request_key": "catalog-app",
+        "tag": "catalog-app"
+      }
+    }
+  },
+  "catalog-approve-pick-invalid": {
+    "reply": {
+      "code": "hire_catalog_pick_invalid",
+      "message": "hire_catalog_pick_invalid: Those choices don't match the options on this hire card."
+    },
+    "request": {
+      "method": "ask.persist_answer",
+      "params": {
+        "answer": "Approve",
+        "answeredAt": 1700000000001,
+        "requestID": "ask-catalog-hire-sample",
+        "selections": {
+          "calendar": [
+            "not-on-the-card",
+            "also-bound"
+          ],
+          "digest": [
+            "room-updates"
+          ]
+        }
+      }
+    }
+  },
+  "catalog-approve-picks-required": {
+    "reply": {
+      "code": "hire_catalog_pick_required",
+      "message": "hire_catalog_pick_required: Choose the required install options before you approve this hire."
+    },
+    "request": {
+      "method": "ask.persist_answer",
+      "params": {
+        "answer": "Approve",
+        "answeredAt": 1700000000001,
+        "requestID": "ask-catalog-hire-sample"
+      }
+    }
+  },
+  "catalog-approve-with-picks": {
+    "reply": {
+      "result": {
+        "alreadyAnswered": false,
+        "ok": true,
+        "request": {
+          "answer": "Approve",
+          "answerKind": "single",
+          "answerPhotos": true,
+          "answeredAt": 1700000000001,
+          "answeredAtMs": 1700000000001,
+          "answeredBy": "operator:local-direct",
+          "askedAt": 1700000000000,
+          "askerAgentID": "agent_00000002",
+          "askerSessionID": "ses_catalog_hire_sample",
+          "blocking": false,
+          "context": "Purpose: Triage new GitHub issues for this project. Tag: catalog-hire.\nPersona: @cortexkit/hire-persona 1.0.0 from the catalog.\nFlows (Automations)\n@example/flow-board-tidy 1.0.0 (added) — Flow board-tidy\nWhat it does: Keep the project board tidy.\nWhen it runs: Every weekday at 9 a.m.\nRuns on a schedule and changes only the project board.\nCan read: Project board\n@example/flow-remind-at 1.0.0 (added) — Flow remind-at\nWhat it does: Keep the project board tidy.\nWhen it runs: Every weekday at 9 a.m.\nRuns on a schedule and changes only the project board.\nCan read: Project board\nPersonas (Agent Coordination): Adds @cortexkit/hire-persona to this computer's Alfonsos.\n@cortexkit/hire-persona 1.0.0\nHarness: opencode2. Model: anthropic/claude-opus-4-7.\nStarts in the folder /work/hire-persona/project.",
+          "deliver": "phone",
+          "hireDecision": {
+            "action": "hire",
+            "harness": "opencode2",
+            "model": {
+              "model": "claude-opus-4-7",
+              "provider": "anthropic"
+            },
+            "name": "catalog-hire",
+            "persona": {
+              "package": "@cortexkit/hire-persona",
+              "version": "1.0.0"
+            },
+            "picks": {
+              "sections": [
+                {
+                  "key": "calendar",
+                  "kind": "ability",
+                  "label": "Calendars this pack may read",
+                  "max": 3,
+                  "min": 1,
+                  "options": [
+                    {
+                      "id": "also-bound",
+                      "label": "Work calendar"
+                    },
+                    {
+                      "id": "cal-personal",
+                      "label": "Personal (iCloud)"
+                    },
+                    {
+                      "id": "cal-shared",
+                      "label": "Shared calendar"
+                    }
+                  ],
+                  "provider_module": "cerebellum"
+                },
+                {
+                  "key": "digest",
+                  "kind": "destination",
+                  "label": "Room for the daily digest",
+                  "max": 1,
+                  "min": 1,
+                  "options": [
+                    {
+                      "id": "room-planning",
+                      "label": "Planning"
+                    },
+                    {
+                      "id": "room-updates",
+                      "label": "Updates"
+                    }
+                  ]
+                }
+              ]
+            },
+            "placement": {
+              "hire": true,
+              "project_id": "project-reef"
+            },
+            "purpose": "Triage new GitHub issues for this project.",
+            "start_folder": "/work/hire-persona/project",
+            "tag": "catalog-hire"
+          },
+          "materialDamage": false,
+          "options": [
+            {
+              "label": "Approve"
+            },
+            {
+              "label": "Decline"
+            }
+          ],
+          "purpose": "hire_decision",
+          "question": "Hire a new Fonso named catalog-hire?",
+          "recipientKind": "user",
+          "renudgeAttempts": 0,
+          "requestID": "ask-catalog-hire-sample",
+          "revisionDeliver": {
+            "deliver": "phone",
+            "revision": 1
+          },
+          "urgency": "normal",
+          "whyItMatters": "New issues wait days for a first reply."
+        }
+      }
+    },
+    "request": {
+      "method": "ask.persist_answer",
+      "params": {
+        "answer": "Approve",
+        "answeredAt": 1700000000001,
+        "requestID": "ask-catalog-hire-sample",
+        "selections": {
+          "calendar": [
+            "cal-personal",
+            "also-bound"
+          ],
+          "digest": [
+            "room-updates"
+          ]
+        }
+      }
+    }
+  },
+  "catalog-card-with-picks": {
+    "reply": {
+      "result": [
+        {
+          "answerKind": "single",
+          "answerPhotos": true,
+          "asOf": {
+            "incarnation": "00000000000000000000000000000001",
+            "seq": 25
+          },
+          "askedAt": 1700000000000,
+          "askerAgentID": "agent_00000002",
+          "askerSessionID": "ses_catalog_hire_sample",
+          "blocking": false,
+          "context": "Purpose: Triage new GitHub issues for this project. Tag: catalog-hire.\nPersona: @cortexkit/hire-persona 1.0.0 from the catalog.\nFlows (Automations)\n@example/flow-board-tidy 1.0.0 (added) — Flow board-tidy\nWhat it does: Keep the project board tidy.\nWhen it runs: Every weekday at 9 a.m.\nRuns on a schedule and changes only the project board.\nCan read: Project board\n@example/flow-remind-at 1.0.0 (added) — Flow remind-at\nWhat it does: Keep the project board tidy.\nWhen it runs: Every weekday at 9 a.m.\nRuns on a schedule and changes only the project board.\nCan read: Project board\nPersonas (Agent Coordination): Adds @cortexkit/hire-persona to this computer's Alfonsos.\n@cortexkit/hire-persona 1.0.0\nHarness: opencode2. Model: anthropic/claude-opus-4-7.\nStarts in the folder /work/hire-persona/project.",
+          "deliver": "phone",
+          "hireDecision": {
+            "action": "hire",
+            "harness": "opencode2",
+            "model": {
+              "model": "claude-opus-4-7",
+              "provider": "anthropic"
+            },
+            "name": "catalog-hire",
+            "persona": {
+              "package": "@cortexkit/hire-persona",
+              "version": "1.0.0"
+            },
+            "picks": {
+              "sections": [
+                {
+                  "key": "calendar",
+                  "kind": "ability",
+                  "label": "Calendars this pack may read",
+                  "max": 3,
+                  "min": 1,
+                  "options": [
+                    {
+                      "id": "also-bound",
+                      "label": "Work calendar"
+                    },
+                    {
+                      "id": "cal-personal",
+                      "label": "Personal (iCloud)"
+                    },
+                    {
+                      "id": "cal-shared",
+                      "label": "Shared calendar"
+                    }
+                  ],
+                  "provider_module": "cerebellum"
+                },
+                {
+                  "key": "digest",
+                  "kind": "destination",
+                  "label": "Room for the daily digest",
+                  "max": 1,
+                  "min": 1,
+                  "options": [
+                    {
+                      "id": "room-planning",
+                      "label": "Planning"
+                    },
+                    {
+                      "id": "room-updates",
+                      "label": "Updates"
+                    }
+                  ]
+                }
+              ]
+            },
+            "placement": {
+              "hire": true,
+              "project_id": "project-reef"
+            },
+            "purpose": "Triage new GitHub issues for this project.",
+            "start_folder": "/work/hire-persona/project",
+            "tag": "catalog-hire"
+          },
+          "materialDamage": false,
+          "options": [
+            {
+              "label": "Approve"
+            },
+            {
+              "label": "Decline"
+            }
+          ],
+          "purpose": "hire_decision",
+          "question": "Hire a new Fonso named catalog-hire?",
+          "recipientKind": "user",
+          "requestID": "ask-catalog-hire-sample",
+          "revisionDeliver": {
+            "deliver": "phone",
+            "revision": 1
+          },
+          "urgency": "normal",
+          "whyItMatters": "New issues wait days for a first reply."
+        }
+      ]
+    },
+    "request": {
+      "method": "ask.list_pending_for_user",
+      "params": {}
+    }
+  },
+  "catalog-proposal": {
+    "reply": {
+      "result": {
+        "ok": true,
+        "request": {
+          "answerKind": "single",
+          "askedAt": 1700000000000,
+          "askerSessionID": "ses_catalog_hire_sample",
+          "blocking": false,
+          "context": "Purpose: Triage new GitHub issues for this project. Tag: catalog-hire.\nPersona: @cortexkit/hire-persona 1.0.0 from the catalog.\nFlows (Automations)\n@example/flow-board-tidy 1.0.0 (added) — Flow board-tidy\nWhat it does: Keep the project board tidy.\nWhen it runs: Every weekday at 9 a.m.\nRuns on a schedule and changes only the project board.\nCan read: Project board\n@example/flow-remind-at 1.0.0 (added) — Flow remind-at\nWhat it does: Keep the project board tidy.\nWhen it runs: Every weekday at 9 a.m.\nRuns on a schedule and changes only the project board.\nCan read: Project board\nPersonas (Agent Coordination): Adds @cortexkit/hire-persona to this computer's Alfonsos.\n@cortexkit/hire-persona 1.0.0\nHarness: opencode2. Model: anthropic/claude-opus-4-7.\nStarts in the folder /work/hire-persona/project.",
+          "materialDamage": false,
+          "options": [
+            {
+              "label": "Approve"
+            },
+            {
+              "label": "Decline"
+            }
+          ],
+          "purpose": "hire_decision",
+          "question": "Hire a new Fonso named catalog-hire?",
+          "recipientKind": "user",
+          "renudgeAttempts": 0,
+          "requestID": "ask-catalog-hire-sample",
+          "urgency": "normal",
+          "whyItMatters": "New issues wait days for a first reply."
+        },
+        "requestID": "ask-catalog-hire-sample"
+      }
+    },
+    "request": {
+      "method": "hire",
+      "params": {
+        "action": "propose",
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "catalog-hire",
+        "persona": {
+          "package": "@cortexkit/hire-persona"
+        },
+        "placement": {
+          "hire": true,
+          "project_id": "project-reef"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "reason": "New issues wait days for a first reply.",
+        "tag": "catalog-hire"
+      }
+    }
+  },
+  "catalog-publisher-refused": {
+    "reply": {
+      "error": {
+        "code": "publisher_not_trusted",
+        "detail": {
+          "publisher": {
+            "fingerprint": "e59aba440dbdcfead40e3951057f266b2319ba945125a5d551c369b8daa2423d",
+            "scope": "@example"
+          }
+        },
+        "message": "Hires can't install packages from this publisher yet; only CortexKit personas can be hired from the catalog."
+      }
+    },
+    "request": {
+      "method": "hire",
+      "params": {
+        "action": "propose",
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "catalog-hire",
+        "persona": {
+          "package": "@example/hire-persona"
+        },
+        "placement": {
+          "hire": true,
+          "project_id": "project-reef"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "reason": "New issues wait days for a first reply.",
+        "tag": "catalog-hire"
+      }
+    }
+  },
+  "catalog-workspace-head-installed": {
+    "reply": {
+      "result": {
+        "agent_id": "agent_00000003",
+        "state": "started"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "avatar": {
+          "genome": "abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab",
+          "type": "creature.classic",
+          "version": 1
+        },
+        "harness": "broca",
+        "model": {
+          "model": "example-model",
+          "provider": "example"
+        },
+        "name": "Example Head",
+        "persona": {
+          "package": "@cortexkit/hire-persona"
+        },
+        "placement": {
+          "role": "workspace_head",
+          "workspace_id": "workspace-ocean"
+        },
+        "purpose": "Coordinate workspace engineering.",
+        "request_key": "workspace-catalog-app",
+        "tag": "Example Head"
+      }
+    }
+  },
+  "catalog-workspace-head-proposal": {
+    "reply": {
+      "result": {
+        "ok": true,
+        "request": {
+          "answerKind": "single",
+          "askedAt": 1700000000000,
+          "askerSessionID": "ses_catalog_hire_sample",
+          "blocking": false,
+          "context": "Purpose: Triage new GitHub issues for this project. Tag: catalog-hire.\nPersona: Engineering lead (@example/persona-cto 1.0.0) from the catalog.\nFlows (Automations)\n@example/flow-board-tidy 1.0.0 (added) — Flow board-tidy\nWhat it does: Keep the project board tidy.\nWhen it runs: Every weekday at 9 a.m.\nRuns on a schedule and changes only the project board.\nCan read: Project board\n@example/flow-remind-at 1.0.0 (added) — Flow remind-at\nWhat it does: Keep the project board tidy.\nWhen it runs: Every weekday at 9 a.m.\nRuns on a schedule and changes only the project board.\nCan read: Project board\nPersonas (Agent Coordination): Adds @example/persona-cto to this computer's Alfonsos.\nEngineering lead (@example/persona-cto 1.0.0)\nHarness: opencode2. Model: anthropic/claude-opus-4-7.",
+          "materialDamage": false,
+          "options": [
+            {
+              "label": "Approve"
+            },
+            {
+              "label": "Decline"
+            }
+          ],
+          "purpose": "hire_decision",
+          "question": "Hire a new workspace head named catalog-hire?",
+          "recipientKind": "user",
+          "renudgeAttempts": 0,
+          "requestID": "ask-catalog-hire-sample",
+          "urgency": "normal",
+          "whyItMatters": "New issues wait days for a first reply."
+        },
+        "requestID": "ask-catalog-hire-sample"
+      }
+    },
+    "request": {
+      "method": "hire",
+      "params": {
+        "action": "propose",
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "catalog-hire",
+        "persona": {
+          "package": "@example/persona-cto"
+        },
+        "placement": {
+          "reports_to": "agent_00000002",
+          "role": "workspace_head",
+          "workspace_id": "workspace-ocean"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "reason": "New issues wait days for a first reply.",
+        "tag": "catalog-hire"
+      }
+    }
+  },
+  "compose-message-tool": {
+    "reply": {
+      "result": {
+        "code": "persona_message_tool_option",
+        "detail": "A new option in a private persona can't set the message tool.",
+        "state": "refused"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "compose-message-tool",
+        "persona": {
+          "compose": {
+            "extends": "swe-head",
+            "name": "desk-notes",
+            "options": [
+              {
+                "default": "short",
+                "id": "reply",
+                "title": "Reply",
+                "values": [
+                  {
+                    "id": "short",
+                    "message_tool": "say",
+                    "title": "Short"
+                  },
+                  {
+                    "id": "long",
+                    "message_tool": "notify",
+                    "title": "Long"
+                  }
+                ]
+              }
+            ],
+            "prompt": "Another notes option.",
+            "summary": "Keep project notes.",
+            "title": "Desk Notes"
+          }
+        },
+        "placement": {
+          "hire": true,
+          "project_id": "project-reef"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "request_key": "compose-message-tool",
+        "tag": "compose-message-tool"
+      }
+    }
+  },
+  "compose-name-ambiguous": {
+    "reply": {
+      "result": {
+        "code": "hire_local_persona_ambiguous",
+        "detail": "Two or more private personas on this computer have that name. Choose one by its digest.",
+        "digests": [
+          "6a067c9713f3c8d60bd57fa4905de797b51a56b7b5c845ae039fb473ceb4c98d",
+          "af083f65f84e86357c82fc4c9f7d4bf192474cf4c282f651d442000b8c017a3a"
+        ],
+        "state": "refused"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "compose-name-ambiguous",
+        "persona": {
+          "compose": {
+            "extends": "swe-head",
+            "name": "desk-notes",
+            "prompt": "Another notes revision.",
+            "summary": "Keep project notes.",
+            "title": "Desk Notes"
+          }
+        },
+        "placement": {
+          "hire": true,
+          "project_id": "project-reef"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "request_key": "compose-name-ambiguous",
+        "tag": "compose-name-ambiguous"
+      }
+    }
+  },
+  "compose-proposal": {
+    "reply": {
+      "result": {
+        "ok": true,
+        "request": {
+          "answerKind": "single",
+          "askedAt": 1700000000000,
+          "askerSessionID": "ses_persona_sample",
+          "blocking": false,
+          "context": "Purpose: Triage new GitHub issues for this project. Tag: persona-hire. Persona: new persona Issue Triage, written by fixture-identity. Its text is the attached Markdown file. Harness: opencode2. Model: anthropic/claude-opus-4-7.\nStarts in the folder /work/hire-persona/project.\nChanges from the persona's defaults: [{\"checked\":false,\"id\":\"code.read/v1\",\"kind\":\"capability\"}]",
+          "materialDamage": false,
+          "options": [
+            {
+              "label": "Approve"
+            },
+            {
+              "label": "Decline"
+            }
+          ],
+          "purpose": "hire_decision",
+          "question": "Hire a new Fonso named persona-hire?",
+          "recipientKind": "user",
+          "renudgeAttempts": 0,
+          "requestID": "ask-persona-sample",
+          "urgency": "normal",
+          "whyItMatters": "New issues wait days for a first reply."
+        },
+        "requestID": "ask-persona-sample"
+      }
+    },
+    "request": {
+      "method": "hire",
+      "params": {
+        "action": "propose",
+        "configuration": [
+          {
+            "checked": false,
+            "id": "code.read/v1",
+            "kind": "capability"
+          }
+        ],
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "persona-hire",
+        "persona": {
+          "compose": {
+            "capabilities": [
+              {
+                "capability": "code.read/v1",
+                "delivery": "direct",
+                "need": "recommended"
+              }
+            ],
+            "extends": "@cortexkit/persona-swe-head",
+            "name": "triage",
+            "prompt": "## Triage\n\nUse the private-marker method.\n",
+            "summary": "Triage recurring reports",
+            "title": "Issue Triage"
+          }
+        },
+        "placement": {
+          "hire": true,
+          "project_id": "project-reef"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "reason": "New issues wait days for a first reply.",
+        "tag": "persona-hire"
+      }
+    }
+  },
+  "desktop-pending-compose": {
+    "reply": {
+      "result": [
+        {
+          "answerKind": "single",
+          "answerPhotos": true,
+          "asOf": {
+            "incarnation": "00000000000000000000000000000001",
+            "seq": 26
+          },
+          "askedAt": 1700000000000,
+          "askerAgentID": "agent_00000002",
+          "askerSessionID": "ses_persona_sample",
+          "attachments": [
+            {
+              "artifactId": "art_0000000000000101",
+              "attachedAtMs": 1700000000000,
+              "byteCount": 42,
+              "kind": "file",
+              "mime": "text/markdown",
+              "sealed": true,
+              "sha256": "6253aa1cddfaca97df31a9366edeed48f34441aa9674d289e8e088365dfdaae0",
+              "title": "persona-triage.md"
+            }
+          ],
+          "blocking": false,
+          "context": "Purpose: Triage new GitHub issues for this project. Tag: persona-hire. Persona: new persona Issue Triage, written by fixture-identity. Its text is the attached Markdown file. Harness: opencode2. Model: anthropic/claude-opus-4-7.\nStarts in the folder /work/hire-persona/project.\nChanges from the persona's defaults: [{\"checked\":false,\"id\":\"code.read/v1\",\"kind\":\"capability\"}]",
+          "deliver": "phone",
+          "hireDecision": {
+            "action": "hire",
+            "configuration": [
+              {
+                "checked": false,
+                "id": "code.read/v1",
+                "kind": "capability"
+              }
+            ],
+            "harness": "opencode2",
+            "model": {
+              "model": "claude-opus-4-7",
+              "provider": "anthropic"
+            },
+            "name": "persona-hire",
+            "persona": {
+              "compose": {
+                "capabilities": [
+                  {
+                    "capability": "code.read/v1",
+                    "delivery": "direct",
+                    "need": "recommended"
+                  }
+                ],
+                "extends": "@cortexkit/persona-swe-head",
+                "name": "triage",
+                "prompt": "## Triage\n\nUse the private-marker method.\n",
+                "summary": "Triage recurring reports",
+                "title": "Issue Triage"
+              }
+            },
+            "persona_digest": "c913fcd7e789402eaaa8a64a1f8ba553e973d33eba467cb6ceaa9ad34d4752e4",
+            "placement": {
+              "hire": true,
+              "project_id": "project-reef"
+            },
+            "purpose": "Triage new GitHub issues for this project.",
+            "start_folder": "/work/hire-persona/project",
+            "tag": "persona-hire"
+          },
+          "materialDamage": false,
+          "options": [
+            {
+              "label": "Approve"
+            },
+            {
+              "label": "Decline"
+            }
+          ],
+          "purpose": "hire_decision",
+          "question": "Hire a new Fonso named persona-hire?",
+          "recipientKind": "user",
+          "requestID": "ask-persona-sample",
+          "revisionDeliver": {
+            "deliver": "phone",
+            "revision": 1
+          },
+          "urgency": "normal",
+          "whyItMatters": "New issues wait days for a first reply."
+        }
+      ]
+    },
+    "request": {
+      "method": "ask.list_pending_for_user",
+      "params": {}
+    }
+  },
+  "phone-pending-compose": {
+    "reply": {
+      "result": [
+        {
+          "answerKind": "single",
+          "answerPhotos": true,
+          "asOf": {
+            "incarnation": "00000000000000000000000000000001",
+            "seq": 27
+          },
+          "askedAt": 1700000000000,
+          "askerAgentID": "agent_00000002",
+          "askerSessionID": "ses_persona_sample",
+          "attachments": [
+            {
+              "artifactId": "art_0000000000000101",
+              "attachedAtMs": 1700000000000,
+              "byteCount": 42,
+              "kind": "file",
+              "mime": "text/markdown",
+              "sealed": true,
+              "sha256": "6253aa1cddfaca97df31a9366edeed48f34441aa9674d289e8e088365dfdaae0",
+              "title": "persona-triage.md"
+            }
+          ],
+          "blocking": false,
+          "context": "Purpose: Triage new GitHub issues for this project. Tag: persona-hire. Persona: new persona Issue Triage, written by fixture-identity. Its text is the attached Markdown file. Harness: opencode2. Model: anthropic/claude-opus-4-7.\nStarts in the folder /work/hire-persona/project.\nChanges from the persona's defaults: [{\"checked\":false,\"id\":\"code.read/v1\",\"kind\":\"capability\"}]",
+          "deliver": "phone",
+          "hireDecision": {
+            "action": "hire",
+            "configuration": [
+              {
+                "checked": false,
+                "id": "code.read/v1",
+                "kind": "capability"
+              }
+            ],
+            "harness": "opencode2",
+            "model": {
+              "model": "claude-opus-4-7",
+              "provider": "anthropic"
+            },
+            "name": "persona-hire",
+            "persona": {
+              "compose": {
+                "capabilities": [
+                  {
+                    "capability": "code.read/v1",
+                    "delivery": "direct",
+                    "need": "recommended"
+                  }
+                ],
+                "extends": "@cortexkit/persona-swe-head",
+                "name": "triage",
+                "prompt": "## Triage\n\nUse the private-marker method.\n",
+                "summary": "Triage recurring reports",
+                "title": "Issue Triage"
+              }
+            },
+            "persona_digest": "c913fcd7e789402eaaa8a64a1f8ba553e973d33eba467cb6ceaa9ad34d4752e4",
+            "placement": {
+              "hire": true,
+              "project_id": "project-reef"
+            },
+            "purpose": "Triage new GitHub issues for this project.",
+            "start_folder": "/work/hire-persona/project",
+            "tag": "persona-hire"
+          },
+          "materialDamage": false,
+          "options": [
+            {
+              "label": "Approve"
+            },
+            {
+              "label": "Decline"
+            }
+          ],
+          "purpose": "hire_decision",
+          "question": "Hire a new Fonso named persona-hire?",
+          "recipientKind": "user",
+          "requestID": "ask-persona-sample",
+          "revisionDeliver": {
+            "deliver": "phone",
+            "revision": 1
+          },
+          "urgency": "normal",
+          "whyItMatters": "New issues wait days for a first reply."
+        }
+      ]
+    },
+    "request": {
+      "method": "ask.list_pending_for_user",
+      "params": {}
+    }
+  },
+  "private-digest-wrong-name": {
+    "reply": {
+      "result": {
+        "code": "private_persona_missing",
+        "detail": "That private persona isn't on this computer. Create it here, or copy it from the other computer, before hiring with it.",
+        "digest": "34248a26574eb22cc78d67a6d2416e31481ad227ab463c226f89121e2795c988",
+        "state": "refused"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "private-digest-wrong-nam",
+        "persona": {
+          "package": "local:persona-other",
+          "version": "34248a26574eb22cc78d67a6d2416e31481ad227ab463c226f89121e2795c988"
+        },
+        "placement": {
+          "hire": true,
+          "project_id": "project-reef"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "request_key": "private-digest-wrong-name",
+        "tag": "private-digest-wrong-nam"
+      }
+    }
+  },
+  "private-earlier-digest": {
+    "reply": {
+      "result": {
+        "agent_id": "agent_00000007",
+        "state": "started"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "private-earlier-digest",
+        "persona": {
+          "package": "local:persona-desk-notes",
+          "version": "34248a26574eb22cc78d67a6d2416e31481ad227ab463c226f89121e2795c988"
+        },
+        "persona_digest": "34248a26574eb22cc78d67a6d2416e31481ad227ab463c226f89121e2795c988",
+        "placement": {
+          "hire": true,
+          "project_id": "project-reef"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "request_key": "private-earlier-digest",
+        "tag": "private-earlier-digest"
+      }
+    }
+  },
+  "private-name-ambiguous": {
+    "reply": {
+      "result": {
+        "code": "hire_local_persona_ambiguous",
+        "detail": "Two or more private personas on this computer have that name. Choose one by its digest.",
+        "digests": [
+          "6a067c9713f3c8d60bd57fa4905de797b51a56b7b5c845ae039fb473ceb4c98d",
+          "af083f65f84e86357c82fc4c9f7d4bf192474cf4c282f651d442000b8c017a3a"
+        ],
+        "state": "refused"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "private-name-ambiguous",
+        "persona": {
+          "package": "local:persona-desk-notes"
+        },
+        "placement": {
+          "hire": true,
+          "project_id": "project-reef"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "request_key": "private-name-ambiguous",
+        "tag": "private-name-ambiguous"
+      }
+    }
+  },
+  "private-name-changed": {
+    "reply": {
+      "result": {
+        "code": "hire_persona_changed",
+        "detail": "The persona changed after the hire card was filed, so the hire stopped. Propose it again.",
+        "state": "refused"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "private-name-changed",
+        "persona": {
+          "package": "local:persona-desk-notes"
+        },
+        "persona_digest": "34248a26574eb22cc78d67a6d2416e31481ad227ab463c226f89121e2795c988",
+        "placement": {
+          "hire": true,
+          "project_id": "project-reef"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "request_key": "private-name-changed",
+        "tag": "private-name-changed"
+      }
+    }
+  },
+  "private-name-latest": {
+    "reply": {
+      "result": {
+        "agent_id": "agent_00000006",
+        "state": "started"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "private-name-latest",
+        "persona": {
+          "package": "local:persona-desk-notes"
+        },
+        "placement": {
+          "hire": true,
+          "project_id": "project-reef"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "request_key": "private-name-latest",
+        "tag": "private-name-latest"
+      }
+    }
+  },
+  "private-name-missing": {
+    "reply": {
+      "result": {
+        "code": "private_persona_missing",
+        "detail": "That private persona isn't on this computer. Create it here, or copy it from the other computer, before hiring with it.",
+        "package": "local:persona-desk-notes",
+        "state": "refused"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "private-name-missing",
+        "persona": {
+          "package": "local:persona-desk-notes"
+        },
+        "placement": {
+          "hire": true,
+          "project_id": "project-reef"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "request_key": "private-name-missing",
+        "tag": "private-name-missing"
+      }
+    }
+  },
+  "read-persona-markdown": {
+    "reply": {
+      "result": {
+        "artifactId": "art_0000000000000101",
+        "byteCount": 42,
+        "contentB64": "IyMgVHJpYWdlCgpVc2UgdGhlIHByaXZhdGUtbWFya2VyIG1ldGhvZC4K",
+        "digest": "2c981d631ade5de7b92384243d94683cf69b43ce47778361c0e2696a6227dcee",
+        "mime": "text/markdown",
+        "nextOffset": 42,
+        "offset": 0,
+        "requestID": "ask-persona-sample",
+        "sealed": true,
+        "title": "persona-triage.md"
+      }
+    },
+    "request": {
+      "method": "ask.attachment_content",
+      "params": {
+        "artifactID": "art_0000000000000101",
+        "requestID": "ask-persona-sample"
+      }
+    }
+  },
+  "refused-compose": {
+    "reply": {
+      "error": {
+        "code": "hire_compose_refused",
+        "message": "The composed persona was refused, so no hire was proposed: body.capabilities[].need"
+      }
+    },
+    "request": {
+      "method": "hire",
+      "params": {
+        "action": "propose",
+        "configuration": [
+          {
+            "checked": false,
+            "id": "code.read/v1",
+            "kind": "capability"
+          }
+        ],
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "persona-hire",
+        "persona": {
+          "compose": {
+            "capabilities": [
+              {
+                "capability": "code.read/v1",
+                "delivery": "direct",
+                "need": "unsupported"
+              }
+            ],
+            "extends": "@cortexkit/persona-swe-head",
+            "name": "triage",
+            "prompt": "## Triage\n\nUse the private-marker method.\n",
+            "summary": "Triage recurring reports",
+            "title": "Issue Triage"
+          }
+        },
+        "placement": {
+          "hire": true,
+          "project_id": "project-reef"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "reason": "New issues wait days for a first reply.",
+        "tag": "persona-hire"
+      }
+    }
+  }
+}

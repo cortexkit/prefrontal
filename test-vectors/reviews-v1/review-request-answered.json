@@ -1,0 +1,76 @@
+{
+  "agentAnswer": "Verdict: Request changes.\n\nReview <review-4> of [design.md](<project-root>/design.md) (version 474a69e4cacb, 2 notes)\n\n[n1] Change on line 3: \"three\"\nReplace with: \"two\"\n\n[n2] Comment on the whole document:\nOtherwise fine.\n\nThis session has no review tool yet, so you can't reply to these notes here. Act on them, then tell the user in chat what you changed.",
+  "answer": {
+    "reply": {
+      "alreadyAnswered": false,
+      "answer": "Request changes",
+      "clientNoteIds": {
+        "c1": "n1",
+        "c2": "n2"
+      },
+      "ok": true,
+      "review": "<review-4>",
+      "reviewRound": 2
+    },
+    "request": {
+      "method": "ask.persist_answer",
+      "params": {
+        "answer": "Request changes",
+        "requestID": "ask_<review-4>",
+        "reviewRound": {
+          "notes": [
+            {
+              "anchor": {
+                "end": 27,
+                "endLine": 3,
+                "exact": "three",
+                "prefix": "ship in ",
+                "start": 22,
+                "startLine": 3,
+                "suffix": " phases"
+              },
+              "clientNoteId": "c1",
+              "kind": "change",
+              "replacement": "two"
+            },
+            {
+              "clientNoteId": "c2",
+              "kind": "comment",
+              "text": "Otherwise fine."
+            }
+          ]
+        }
+      }
+    }
+  },
+  "ask": {
+    "defaultDecision": "Request changes",
+    "options": [
+      {
+        "label": "Approve"
+      },
+      {
+        "label": "Request changes"
+      }
+    ],
+    "question": "Is the design ready to build?",
+    "requestID": "ask_<review-4>",
+    "review": "<review-4>"
+  },
+  "request": {
+    "arguments": {
+      "action": "request",
+      "subject": {
+        "kind": "file",
+        "path": "<project-root>/design.md"
+      },
+      "text": "Is the design ready to build?"
+    },
+    "result": {
+      "ask": "ask_<review-4>",
+      "review": "<review-4>"
+    },
+    "text": "ask: ask_<review-4>\nreview: <review-4>\n",
+    "tool": "review"
+  }
+}

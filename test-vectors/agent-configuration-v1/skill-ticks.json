@@ -1,0 +1,46 @@
+{
+  "old_tick_off": {
+    "reply": {
+      "result": {
+        "revision": 2
+      }
+    },
+    "request": {
+      "method": "agent.configure",
+      "params": {
+        "agentId": "agent_00000002",
+        "changes": [
+          {
+            "checked": false,
+            "id": "@example/sample-agenda",
+            "kind": "skill"
+          }
+        ],
+        "expectedRevision": 1,
+        "requestKey": "old_tick_off"
+      }
+    }
+  },
+  "old_tick_on": {
+    "reply": {
+      "result": {
+        "revision": 2
+      }
+    },
+    "request": {
+      "method": "agent.configure",
+      "params": {
+        "agentId": "agent_00000002",
+        "changes": [
+          {
+            "checked": true,
+            "id": "@example/sample-agenda",
+            "kind": "skill"
+          }
+        ],
+        "expectedRevision": 1,
+        "requestKey": "old_tick_on"
+      }
+    }
+  }
+}

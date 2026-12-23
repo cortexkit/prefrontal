@@ -1,0 +1,1 @@
+{"kind":"control","cursor":{"wal_seq":16,"sub_index":1,"incarnation":"643303ad54020cf2fe5d2449b28ec376","digest":"5f0d70119692a4cd"},"unit":{"type":"message_boundary","mid":"gd2231344b2f5105f.16"},"seq":10,"event":{"type":"message_finished","mid":"gd2231344b2f5105f.16"}}

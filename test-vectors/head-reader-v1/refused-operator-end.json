@@ -1,0 +1,16 @@
+{
+  "operator_route": null,
+  "reply": {
+    "error": {
+      "code": "head_reader_operator_required",
+      "detail": null,
+      "message": "Only the Alfonso phone or desktop app can grant, end or list chat-read leases."
+    }
+  },
+  "request": {
+    "method": "head_reader.end",
+    "params": {
+      "agent_id": "head-reader-test"
+    }
+  }
+}

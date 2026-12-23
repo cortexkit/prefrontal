@@ -1,0 +1,33 @@
+{
+  "reply": {
+    "result": {
+      "answerKind": "free_form",
+      "answerPhotos": true,
+      "askedAt": 1000,
+      "askerAgentID": "<asking-agent>",
+      "askerSessionID": "<asking-session>",
+      "autoProceededAt": 2000,
+      "blocking": false,
+      "defaultDecision": "Publish the preview",
+      "deliver": "phone",
+      "materialDamage": false,
+      "purpose": "general",
+      "question": "Should I hold the preview?",
+      "recipientKind": "user",
+      "renudgeAttempts": 0,
+      "requestID": "ask-proceeded",
+      "silencePolicy": {
+        "effectiveAutonomy": 0.5,
+        "mode": "veto_window",
+        "waitUntil": 2000
+      },
+      "urgency": "normal"
+    }
+  },
+  "request": {
+    "method": "ask.get",
+    "params": {
+      "requestID": "ask-proceeded"
+    }
+  }
+}

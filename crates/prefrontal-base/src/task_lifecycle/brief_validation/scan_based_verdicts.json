@@ -1,0 +1,200 @@
+{
+  "prose": {
+    "advisory": {
+      "notes": []
+    },
+    "strict": {
+      "notes": []
+    }
+  },
+  "literal": {
+    "advisory": {
+      "notes": [
+        "Brief location note: ./crates/alpha/src/ found at crates/alpha/src"
+      ]
+    },
+    "strict": {
+      "notes": [
+        "Brief location note: ./crates/alpha/src/ found at crates/alpha/src"
+      ]
+    }
+  },
+  "suffixes": {
+    "advisory": {
+      "notes": [
+        "Brief location note: common.rs matches crates/alpha/src/detail/common.rs and crates/beta/src/common.rs",
+        "Brief location note: detail/common.rs found at crates/alpha/src/detail/common.rs",
+        "Brief location note: src/common.rs found at crates/beta/src/common.rs"
+      ]
+    },
+    "strict": {
+      "notes": [
+        "Brief location note: common.rs matches crates/alpha/src/detail/common.rs and crates/beta/src/common.rs",
+        "Brief location note: detail/common.rs found at crates/alpha/src/detail/common.rs",
+        "Brief location note: src/common.rs found at crates/beta/src/common.rs"
+      ]
+    }
+  },
+  "crate_roots": {
+    "advisory": {
+      "notes": [
+        "Brief location note: docs/base.md found at crates/alpha/docs/base.md"
+      ]
+    },
+    "strict": {
+      "notes": [
+        "Brief location note: docs/ found at crates/alpha/docs",
+        "Brief location note: docs/base.md found at crates/alpha/docs/base.md",
+        "Brief location note: tests/fixtures/ found at crates/alpha/tests/fixtures"
+      ]
+    }
+  },
+  "globs": {
+    "advisory": {
+      "notes": [
+        "src/*.rs",
+        "tests/contract-0?.txt",
+        "Brief location note: scripts/check-*.sh found at scripts/check-a.sh"
+      ]
+    },
+    "strict": {
+      "checks": [
+        "path src/*.rs: tried committed tree exact path, unique suffix, directory prefix, glob, declared outputs and slice file fence (all campaign slices)"
+      ],
+      "code": "brief_references_missing",
+      "gates": [],
+      "paths": [
+        "src/*.rs"
+      ],
+      "refs": [],
+      "suggestion": "Dispatch only with an explicit acceptance of the named drift, or cancel the slice.",
+      "symbols": [],
+      "warnings": [
+        "Brief location note: scripts/check-*.sh found at scripts/check-a.sh",
+        "Brief location note: src/*.rs matches crates/alpha/src/launch-001.rs and crates/beta/src/common.rs",
+        "Brief location note: tests/contract-0?.txt found at crates/beta/tests/contract-01.txt"
+      ],
+      "wire_ops": []
+    }
+  },
+  "prefixes": {
+    "advisory": {
+      "notes": [
+        "crates/alpha/src/launch",
+        "crates/alpha/src/out",
+        "crates/beta/tests/contract"
+      ]
+    },
+    "strict": {
+      "checks": [
+        "path crates/beta/tests/contract: ambiguous directory-prefix candidates [crates/beta/tests/contract-01.txt, crates/beta/tests/contract-02.txt]; tried committed tree exact path, unique suffix, directory prefix, glob, declared outputs and slice file fence (all campaign slices)"
+      ],
+      "code": "brief_references_missing",
+      "gates": [],
+      "paths": [
+        "crates/beta/tests/contract"
+      ],
+      "refs": [],
+      "suggestion": "Dispatch only with an explicit acceptance of the named drift, or cancel the slice.",
+      "symbols": [],
+      "warnings": [],
+      "wire_ops": []
+    }
+  },
+  "working_copy": {
+    "advisory": {
+      "notes": [
+        "crates/alpha/src/untracked.rs"
+      ]
+    },
+    "strict": {
+      "notes": []
+    }
+  },
+  "planned": {
+    "advisory": {
+      "notes": [
+        "new/followup.md",
+        "new/unknown.md",
+        "src/future.rs"
+      ]
+    },
+    "strict": {
+      "checks": [
+        "new/followup.md does not exist at this base yet: campaign slice followup creates it. It's listed for reference only; don't create or edit it unless your own fence includes it.",
+        "path new/unknown.md: tried committed tree exact path, unique suffix, directory prefix, glob, declared outputs and slice file fence (all campaign slices)"
+      ],
+      "code": "brief_references_missing",
+      "gates": [],
+      "paths": [
+        "new/unknown.md"
+      ],
+      "refs": [],
+      "suggestion": "Dispatch only with an explicit acceptance of the named drift, or cancel the slice.",
+      "symbols": [],
+      "warnings": [
+        "new/followup.md does not exist at this base yet: campaign slice followup creates it. It's listed for reference only; don't create or edit it unless your own fence includes it."
+      ],
+      "wire_ops": []
+    }
+  },
+  "commands": {
+    "advisory": {
+      "notes": [
+        "Brief gate note: scripts/missing.sh is missing at the worker's base HEAD; the task may create it before running this check.",
+        "Brief location note: src/gate.sh matches crates/alpha/src/gate.sh and notes/crates/alpha/src/gate.sh"
+      ]
+    },
+    "strict": {
+      "checks": [
+        "path scripts/missing.sh: tried committed tree exact path, unique suffix, directory prefix, glob, declared outputs and slice file fence (all campaign slices)",
+        "path/gate scripts/missing.sh: tried committed tree exact path, unique suffix and slice file fence (all campaign slices)"
+      ],
+      "code": "brief_references_missing",
+      "gates": [
+        "scripts/missing.sh"
+      ],
+      "paths": [],
+      "refs": [],
+      "suggestion": "Dispatch only with an explicit acceptance of the named drift, or cancel the slice.",
+      "symbols": [],
+      "warnings": [
+        "Brief gate note: scripts/missing.sh is missing at the worker's base HEAD; the task may create it before running this check.",
+        "Brief location note: src/gate.sh matches crates/alpha/src/gate.sh and notes/crates/alpha/src/gate.sh"
+      ],
+      "wire_ops": []
+    }
+  },
+  "git_paths": {
+    "advisory": {
+      "notes": []
+    },
+    "strict": {
+      "notes": []
+    }
+  },
+  "refs": {
+    "advisory": {
+      "notes": [
+        "Brief ref note: missing-branch does not resolve in this repository at the worker base HEAD; if it names another repository, the worker needs that repository's path."
+      ]
+    },
+    "strict": {
+      "checks": [
+        "commit missing-branch: tried 1 repositories [git cat-file -e <ref>^{commit} in worker, registered project roots, workspace siblings and brief/dependency URL repositories: $CHECKOUT]; committed-tree fingerprint search"
+      ],
+      "code": "brief_references_missing",
+      "gates": [],
+      "paths": [],
+      "refs": [
+        "missing-branch"
+      ],
+      "suggestion": "Dispatch only with an explicit acceptance of the named drift, or cancel the slice.",
+      "symbols": [],
+      "warnings": [
+        "Brief ref note: missing-branch does not resolve in this repository at the worker base HEAD; if it names another repository, the worker needs that repository's path."
+      ],
+      "wire_ops": []
+    }
+  }
+}

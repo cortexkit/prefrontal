@@ -1,0 +1,102 @@
+{"query":"How do I leave a session status and an artifact where another agent can find them?","expected":["board-usage"],"scope":"prefrontal"}
+{"query":"board projection","expected":["board-usage"],"scope":"prefrontal"}
+{"query":"My handoff disappeared into the chat; peers need a concise view of what's still open.","expected":["board-usage"],"scope":"prefrontal"}
+{"query":"Where should I pin the current blocker and a link to the finished deliverable?","expected":["board-usage"],"scope":"prefrontal"}
+{"query":"How do I open an isolated browser profile and grant it access to a site?","expected":["browser-use"],"scope":"prefrontal"}
+{"query":"origin grant","expected":["browser-use"],"scope":"prefrontal"}
+{"query":"The snapshot ref I used to click a page element is stale after navigation.","expected":["browser-use"],"scope":"prefrontal"}
+{"query":"I need to fill a web form without using the operator's signed-in session.","expected":["browser-use"],"scope":"prefrontal"}
+{"query":"How do I drive a native app after opening a target lease?","expected":["computer-use"],"scope":"prefrontal"}
+{"query":"accessibility controls","expected":["computer-use"],"scope":"prefrontal"}
+{"query":"The desktop tool refused the click because I don't have a lease for the window.","expected":["computer-use"],"scope":"prefrontal"}
+{"query":"I need to press a named button in a macOS application without guessing screen coordinates.","expected":["computer-use"],"scope":"prefrontal"}
+{"query":"How do I get the supervisor to pick up the native binary I just built?","expected":["deploy-module"],"scope":"prefrontal"}
+{"query":"runtime prewarm","expected":["deploy-module"],"scope":"prefrontal"}
+{"query":"The fresh build succeeded but the supervisor is still running the old child.","expected":["deploy-module"],"scope":"prefrontal"}
+{"query":"What order do I put the executable in place, prepare its environment, and bounce the process manager?","expected":["deploy-module"],"scope":"prefrontal"}
+{"query":"How do I prove the new regression test fails with the implementation broken again?","expected":["mutation-proof"],"scope":"prefrontal"}
+{"query":"stage checkout","expected":["mutation-proof"],"scope":"prefrontal"}
+{"query":"The test still goes green after I undo the fix; what evidence do I need to record?","expected":["mutation-proof"],"scope":"prefrontal"}
+{"query":"I need a red run with only the old behavior restored, then a clean green run with my patch back.","expected":["mutation-proof"],"scope":"prefrontal"}
+{"query":"How do I run just the Rust tests I touched from a mason worktree?","expected":["prefrontal-rust-tests"],"scope":"prefrontal"}
+{"query":"nextest filters","expected":["prefrontal-rust-tests"],"scope":"prefrontal"}
+{"query":"Two Cargo checks are waiting on the same target lock and I only need one component's tests.","expected":["prefrontal-rust-tests"],"scope":"prefrontal"}
+{"query":"Which filtered build-server invocation is appropriate for a small change instead of building the whole workspace?","expected":["prefrontal-rust-tests"],"scope":"prefrontal"}
+{"query":"How do I open a meeting, take a poll and keep the minutes for people who missed it?","expected":["rooms-meetings"],"scope":"prefrontal"}
+{"query":"stage signals","expected":["rooms-meetings"],"scope":"prefrontal"}
+{"query":"The discussion ended but the decision and vote aren't recorded anywhere durable.","expected":["rooms-meetings"],"scope":"prefrontal"}
+{"query":"I need a shared place for a group to take turns speaking and keep a record of what we agreed.","expected":["rooms-meetings"],"scope":"prefrontal"}
+{"query":"How do I find where the spec campaign constructs the aggregator's merge prompt?","expected":["spec-pipeline-internals"],"scope":"prefrontal"}
+{"query":"emit_section decoder","expected":["spec-pipeline-internals"],"scope":"prefrontal"}
+{"query":"A fanout response is decoded correctly but the owner round doesn't receive the section I expected.","expected":["spec-pipeline-internals"],"scope":"prefrontal"}
+{"query":"Which functions turn reviewers' replies into the combined draft and hand the resulting slices to the builders?","expected":["spec-pipeline-internals"],"scope":"prefrontal"}
+{"query":"How do I inspect the frozen LLM payload for a campaign round without querying the live store?","expected":["store-snapshot-reads"],"scope":"prefrontal"}
+{"query":"sqlite backup","expected":["store-snapshot-reads"],"scope":"prefrontal"}
+{"query":"I have a detached database copy but don't know which table records routing decisions.","expected":["store-snapshot-reads"],"scope":"prefrontal"}
+{"query":"Where can I look up what was sent to the model while leaving the running service's files alone?","expected":["store-snapshot-reads"],"scope":"prefrontal"}
+{"query":"How do I pre-warm clean worktree slots and adopt one safely for a task?","expected":["worktree-pool-ops"],"scope":"prefrontal"}
+{"query":"adoption fence","expected":["worktree-pool-ops"],"scope":"prefrontal"}
+{"query":"A prepared checkout failed the version guard. Can it go back in circulation?","expected":["worktree-pool-ops"],"scope":"prefrontal"}
+{"query":"I want a ready-to-use checkout for the next worker and a way to isolate any dirty one.","expected":["worktree-pool-ops"],"scope":"prefrontal"}
+{"query":"How do I dispatch operations on Apple's neural accelerator from Rust without going through Core ML?","expected":["ane-direct-kernels"],"scope":"synapse"}
+{"query":"_ANEInMemoryModel SRAM","expected":["ane-direct-kernels"],"scope":"synapse"}
+{"query":"Dispatch overhead dominates this small network; what on-chip memory limits constrain fusing its ops?","expected":["ane-direct-kernels"],"scope":"synapse"}
+{"query":"Where are the chip's supported operators and the tradeoffs for keeping intermediate tensors on-device?","expected":["ane-direct-kernels"],"scope":"synapse"}
+{"query":"How should a test harness request a scoped secret from Claustrum at runtime?","expected":["claustrum-credential-access"],"scope":"global"}
+{"query":"get_scoped enrollment","expected":["claustrum-credential-access"],"scope":"global"}
+{"query":"The worker's vault lookup is denied even though the supervised module can read the key.","expected":["claustrum-credential-access"],"scope":"global"}
+{"query":"What is the supported way to let my child process authenticate without storing the value on disk?","expected":["claustrum-credential-access"],"scope":"global"}
+{"query":"How do I batch browser snapshots and clicks into one codemode program?","expected":["codemode-automation"],"scope":"global"}
+{"query":"snapshot loop","expected":["codemode-automation"],"scope":"global"}
+{"query":"A browser action was approved but never started; the original ref may now point at an outdated page.","expected":["codemode-automation"],"scope":"global"}
+{"query":"I need to walk a set of pages, capture one bit from each, and keep the individual tool replies out of context.","expected":["codemode-automation"],"scope":"global"}
+{"query":"How do I install a basal job that runs whenever a GitHub event arrives?","expected":["flows"],"scope":"global"}
+{"query":"basal manifest","expected":["flows"],"scope":"global"}
+{"query":"My scheduled task is installed but is still waiting for approval and hasn't published a status.","expected":["flows"],"scope":"global"}
+{"query":"Can I replace this poll loop with an approved runner that posts a digest every morning?","expected":["flows"],"scope":"global"}
+{"query":"How do I diagnose a prompt cache bust in a Magic Context session?","expected":["mc-cache-bust-triage"],"scope":"global"}
+{"query":"cache.write","expected":["mc-cache-bust-triage"],"scope":"global"}
+{"query":"OpenCode showed two busts in a row and much shorter cache reads after the transform pass.","expected":["mc-cache-bust-triage"],"scope":"global"}
+{"query":"How can I tell which part of the outgoing prompt changed between two requests that should have reused their prefix?","expected":["mc-cache-bust-triage"],"scope":"global"}
+{"query":"How do I register a fresh ck-mc build with an isolated daemon for transform timings?","expected":["mc-drive-rig"],"scope":"global"}
+{"query":"ckdev timings","expected":["mc-drive-rig"],"scope":"global"}
+{"query":"I can't tell whether the test is exercising my patched transform or the installed production binary.","expected":["mc-drive-rig"],"scope":"global"}
+{"query":"Where can I benchmark the Rust prompt rewrite end to end without replacing anything that's serving the operator?","expected":["mc-drive-rig"],"scope":"global"}
+{"query":"How do I register a repository in the CortexKit workspace and make its head reachable by name?","expected":["onboard-repo-and-head"],"scope":"global"}
+{"query":"project approval","expected":["onboard-repo-and-head"],"scope":"global"}
+{"query":"The repo exists on disk but peers can't find its lead session in the project roster.","expected":["onboard-repo-and-head"],"scope":"global"}
+{"query":"What setup is needed before other agents can hand work to a newly added checkout's owner?","expected":["onboard-repo-and-head"],"scope":"global"}
+{"query":"How should I scope a defensive review of authentication in a new daemon?","expected":["security-audit"],"scope":"global"}
+{"query":"auth review","expected":["security-audit"],"scope":"global"}
+{"query":"I found an unchecked input crossing a trust boundary and need to document the risk and mitigation.","expected":["security-audit"],"scope":"global"}
+{"query":"What should I inspect before signing off on a new API's handling of untrusted data and permissions?","expected":["security-audit"],"scope":"global"}
+{"query":"How do I turn a structured draft into a reviewed spec campaign with workers for each slice?","expected":["spec-campaigns"],"scope":"global"}
+{"query":"work spec","expected":["spec-campaigns"],"scope":"global"}
+{"query":"The plan has multiple dependent slices and manual review followed by individual worker launches isn't scaling.","expected":["spec-campaigns"],"scope":"global"}
+{"query":"Can I hand over one design document and let the system arrange feedback and schedule the resulting code work?","expected":["spec-campaigns"],"scope":"global"}
+{"query":"How do I stage a signed module card so SUBC can gate and place the build?","expected":["stage-module-card"],"scope":"global"}
+{"query":"place-module.sh","expected":["stage-module-card"],"scope":"global"}
+{"query":"The placement gate rejected the build because the currency file and signing metadata are missing.","expected":["stage-module-card"],"scope":"global"}
+{"query":"Which files do I hand the operator before swapping one supervised component that needs a schema migration?","expected":["stage-module-card"],"scope":"global"}
+{"query":"How do I call another module's management API through the SUBC connection file?","expected":["subc-management-calls"],"scope":"global"}
+{"query":"request_id idempotency","expected":["subc-management-calls"],"scope":"global"}
+{"query":"A call routed through the probe identity was rejected, although the request parameters are valid.","expected":["subc-management-calls"],"scope":"global"}
+{"query":"When two supervised services talk, how does the receiver know who sent the request and whether it is a retry?","expected":["subc-management-calls"],"scope":"global"}
+{"query":"How do I run a continuous hardening pass that verifies each finding before commissioning a fix?","expected":["the-loop"],"scope":"global"}
+{"query":"report-only masons","expected":["the-loop"],"scope":"global"}
+{"query":"Workers are patching issues before anyone checks them at source, and there's no ledger after merge.","expected":["the-loop"],"scope":"global"}
+{"query":"I want two independent scouts, then confirmed repairs, a batch check, and another round of scouting.","expected":["the-loop"],"scope":"global"}
+{"query":"How do I add a project knowhow bundle with frontmatter the loader recognizes?","expected":["writing-project-skills"],"scope":"global"}
+{"query":"skill frontmatter","expected":["writing-project-skills"],"scope":"global"}
+{"query":"My new guide is on disk but knowhow get by folder id can't find it.","expected":["writing-project-skills"],"scope":"global"}
+{"query":"Where should I put reusable instructions so teammates can retrieve them by name, and which version wins if there are two?","expected":["writing-project-skills"],"scope":"global"}
+{"query":"How do I fine-tune a speech-to-text model for accented audio?","expected":[],"scope":"synapse"}
+{"query":"protobuf zigzag encoding","expected":[],"scope":"synapse"}
+{"query":"How do I undo a public Git commit while keeping shared history intact?","expected":[],"scope":"prefrontal"}
+{"query":"The CSS grid overflows when a translated label wraps. How do I size the columns?","expected":[],"scope":"prefrontal"}
+{"query":"How do I convert an SVG logo to an app icon with several resolutions?","expected":[],"scope":"prefrontal"}
+{"query":"rust trait object dyn compatibility","expected":[],"scope":"prefrontal"}
+{"query":"How can I convert a Unix timestamp to an ISO week date in Python?","expected":[],"scope":"global"}
+{"query":"swiftui keyboard focus","expected":[],"scope":"global"}
+{"query":"Why does an IPv6-only container fail to resolve an A record through DNS64?","expected":[],"scope":"global"}
+{"query":"How should I lay out a printed booklet so pages are in order after folding?","expected":[],"scope":"global"}

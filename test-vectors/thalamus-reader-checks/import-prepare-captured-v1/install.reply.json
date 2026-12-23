@@ -1,0 +1,19 @@
+{
+  "result": {
+    "installed": {
+      "harness": "pi",
+      "list": {
+        "bytes": 681,
+        "id": "imp_1b6dace346923141c12b212f379e4d582a1538d32009bd49c72f937582a0c619",
+        "messages": 2,
+        "served_by": "destination",
+        "sha256": "57c32b8819e70c3cf837abb684a5be95e7bb0fc2f81e4ff917c37032310ef36c"
+      },
+      "native_session": "b41066f2-a457-4af0-b448-84966ac0baeb",
+      "session_id_new": "ses_b41066f2a4574af0b44884966ac0baeb",
+      "session_ref_new": "d9096c9a58cc29d9d2accdd67ab09039",
+      "tag_floor": 4821,
+      "tag_highest": 4823
+    }
+  }
+}

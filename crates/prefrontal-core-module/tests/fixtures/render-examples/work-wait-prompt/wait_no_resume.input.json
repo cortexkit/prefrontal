@@ -1,0 +1,26 @@
+{
+  "operation": "wait",
+  "task_ids": [
+    "bg_live"
+  ],
+  "timeout_ms": 0,
+  "wait_started_at_ms": 1788868800000,
+  "now_ms": 1788868800000,
+  "visible": [
+    {
+      "id": "bg_live",
+      "kind": "visible",
+      "source": "live",
+      "task": {
+        "id": "bg_live",
+        "sessionID": "ses_worker",
+        "parentSessionID": "ses_parent",
+        "parentMessageID": "msg_parent",
+        "description": "Inspect fixture behavior",
+        "prompt": "Inspect the repository and report findings.",
+        "agent": "explore",
+        "status": "running"
+      }
+    }
+  ]
+}

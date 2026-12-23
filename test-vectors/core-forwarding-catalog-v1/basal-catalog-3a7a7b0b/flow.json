@@ -1,0 +1,69 @@
+{
+  "capabilities": [
+    "basal:flow.manage/v1"
+  ],
+  "description": "Manage your own flows; installs need operator approval before running.\ninstall: read script_path and manifest_path from your files and submit the exact bytes for approval, with a capture dry run.\ndry_run: preview flow_id with optional version and window (for example 6h) or a sample trigger; no live effects.\ndisable: stop flow_id, with an optional reason.\nenable: resume flow_id if you disabled it yourself.\nlist: show your flows, optionally filtered by flow_ids.\ninstantiate: create or extend a bounded template with params and expires_in; version is optional and defaults to the newest approved.\nend: end your template instance by flow_id.",
+  "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+      "action": {
+        "enum": [
+          "install",
+          "dry_run",
+          "disable",
+          "enable",
+          "list",
+          "instantiate",
+          "end"
+        ],
+        "type": "string"
+      },
+      "expires_in": {
+        "type": "string"
+      },
+      "flow_id": {
+        "type": "string"
+      },
+      "flow_ids": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "manifest_path": {
+        "type": "string"
+      },
+      "params": {
+        "type": "object"
+      },
+      "reason": {
+        "type": "string"
+      },
+      "script_path": {
+        "type": "string"
+      },
+      "template": {
+        "type": "string"
+      },
+      "trigger": {
+        "type": "object"
+      },
+      "version": {
+        "maximum": 4294967295,
+        "minimum": 1,
+        "type": "integer"
+      },
+      "window": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "action"
+    ],
+    "type": "object"
+  },
+  "name": "flow",
+  "result_format": "tool-result/v1",
+  "schema_digest": "1cb94af50e3f9537cf66b7e40a32b2f75949476167bd254e2778cd23b4569be4",
+  "semantics": 1
+}

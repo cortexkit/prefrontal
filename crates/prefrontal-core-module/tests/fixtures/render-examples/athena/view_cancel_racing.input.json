@@ -1,0 +1,7 @@
+{
+  "operation": "cancel",
+  "consult_id": "ct_racing",
+  "reply": {
+    "state": "racing"
+  }
+}

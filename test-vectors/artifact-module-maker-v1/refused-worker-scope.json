@@ -1,0 +1,13 @@
+{
+  "reply": {
+    "code": "artifact_head_scope_required",
+    "message": "A module can create an artifact only on a Fonso's head scope: open the route under the scope the tool call arrived on. Worker runs and unscoped routes can't create one."
+  },
+  "request": {
+    "method": "artifact.seal",
+    "params": {
+      "artifact_id": "<stream-artifact>"
+    }
+  },
+  "tag": "artifact-module-maker-v1"
+}

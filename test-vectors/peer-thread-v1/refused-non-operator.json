@@ -1,0 +1,17 @@
+{
+  "reply": {
+    "code": "operator_carrier_required",
+    "message": "peer.thread is admitted only for the desktop app the daemon trusts; trust this build with `ck app trust`"
+  },
+  "request": {
+    "method": "peer.thread",
+    "params": {
+      "agent_a": "agent_a",
+      "agent_b": "agent_b"
+    }
+  },
+  "route": {
+    "harness": "fed-phone:spoof",
+    "principal": "direct"
+  }
+}

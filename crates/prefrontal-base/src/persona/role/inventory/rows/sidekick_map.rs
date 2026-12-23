@@ -1,0 +1,61 @@
+//! Inventory row for the map lane role: the code walker core opens for a
+//! mapping task. Its instructions are prose served verbatim, pinned by the
+//! recorded render under `tests/it/role_migration_calls/fixtures/`.
+
+#[cfg(any(test, feature = "test-support"))]
+use super::super::RoleFixture;
+use super::super::{
+    ContractKind, DispatchUnit, MigrationSource, MigrationSourceKind, ProducerInput,
+    ProducerInputClass, ReplyConsumer, RoleInventoryRow, SymbolPath,
+};
+
+#[cfg(any(test, feature = "test-support"))]
+const MAP_PREFIX: &[u8] =
+    include_bytes!("../../../../../../prefrontal-core-module/tests/it/role_migration_calls/fixtures/sidekick.map.prefix.txt");
+
+fn map_producer_resolves() -> bool {
+    let _ = crate::sidekick::lanes::task_first_message;
+    true
+}
+
+fn map_migration_resolves() -> bool {
+    let _ = crate::sidekick::lanes::map::submit_tool_declaration;
+    true
+}
+
+pub static MAP_ROW: RoleInventoryRow = RoleInventoryRow {
+    role_id: "sidekick.map",
+    producer_call_site: SymbolPath {
+        canonical: "crate::sidekick::lanes::task_first_message",
+        resolves: map_producer_resolves,
+    },
+    // A map answer is rendered excerpts from disk; nothing parses final text.
+    reply_consumer: ReplyConsumer::None,
+    dispatch_unit: DispatchUnit::Call,
+    contract: ContractKind::FrozenProse,
+    migration_source: MigrationSource {
+        kind: MigrationSourceKind::RustConst,
+        symbol: SymbolPath {
+            canonical: "crate::sidekick::lanes::map::submit_tool_declaration",
+            resolves: map_migration_resolves,
+        },
+    },
+    producer_inputs: &[
+        ProducerInput {
+            name: "map instructions",
+            class: ProducerInputClass::FixedPrefix,
+        },
+        ProducerInput {
+            name: "the caller's mapping request and the task's working root",
+            class: ProducerInputClass::DynamicMessage,
+        },
+    ],
+    #[cfg(any(test, feature = "test-support"))]
+    fixture: RoleFixture {
+        persona_md: include_str!(
+            "../../../../../../prefrontal-core-module/role_base/sidekick.map/PERSONA.md"
+        ),
+        context_json: r#"{"agent":{"name":null,"agent_id":null,"project":null,"workspace":null,"role":"sidekick.map"},"model":{"provider":"openai","id":"gpt-5.6-sol","family":"gpt-5","variant":"default"},"harness":{"id":"broca","capabilities":{"enqueue_native":false,"steer_native":false}},"tools":{"read":true,"search":true,"glob":true,"git_history":true,"read_json":true,"submit":true,"codemode":true,"outline":true,"zoom":true,"grep":true},"mcp":{},"demand":{"iq":45,"eq":0},"config":{"tools":{"mode":"play"},"board":{"enabled":false},"athena":{"enabled":false},"status_line":{"gh":false},"substrates":{"default":"broca","workloads":{}}},"env":{"os":"darwin","timezone":"GMT","locale":"en-US"}}"#,
+        expected_prefix: MAP_PREFIX,
+    },
+};

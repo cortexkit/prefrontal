@@ -1,0 +1,12 @@
+{
+  "label": "result",
+  "value": {
+    "artifactID": "art_1",
+    "artifactPath": "/private/file",
+    "count": 2,
+    "detail": {
+      "ok": true
+    },
+    "nullable": null
+  }
+}

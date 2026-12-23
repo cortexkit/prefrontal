@@ -1,0 +1,108 @@
+{
+  "reply": {
+    "result": {
+      "canAck": true,
+      "canPost": true,
+      "events": [
+        {
+          "actionable": true,
+          "author": {
+            "harness": "opencode",
+            "kind": "member",
+            "sessionId": "hub-state-host"
+          },
+          "body": {
+            "createFingerprint": "{\"adjournDeadlineMs\":1800000,\"agendaJson\":null,\"chairDisplayName\":null,\"entryGraceMs\":600000,\"invitees\":[],\"joinPolicy\":\"invite_only\",\"maxMeetingLifetimeMs\":7200000,\"minQuorum\":1,\"mode\":\"channel\",\"stageTimeoutMs\":300000,\"startDeadlineMs\":1800000,\"startPolicy\":\"start_without\",\"title\":\"Release check\"}"
+          },
+          "createdAt": 1800000000000,
+          "eventId": "<hub-create-event-id>",
+          "kind": "enter",
+          "roomId": "rm_shared_release",
+          "seq": 1
+        }
+      ],
+      "hub": {
+        "state": "not_set_up"
+      },
+      "pending": [
+        {
+          "createdAt": 1800000000000,
+          "eventId": "<pending-post-event-id>",
+          "kind": "post",
+          "sendId": "hub-state-post",
+          "state": "sending",
+          "text": "Posting while the hub is away.",
+          "waiting": "not_set_up"
+        }
+      ],
+      "servedSeq": 1,
+      "snapshot": {
+        "board": [],
+        "enteredMembers": [
+          {
+            "harness": "opencode",
+            "sessionId": "hub-state-host"
+          }
+        ],
+        "headSeq": 1,
+        "leaseGeneration": 0,
+        "members": [
+          {
+            "ackCursor": 0,
+            "createdAt": 1800000000000,
+            "displayName": null,
+            "identity": {
+              "harness": "opencode",
+              "sessionId": "hub-state-host"
+            },
+            "lastRoute": null,
+            "role": "chair",
+            "roomId": "rm_shared_release",
+            "rsvp": "accepted",
+            "servedSeq": 0,
+            "signalWatermark": 0,
+            "updatedAt": 1800000000000
+          }
+        ],
+        "minutes": null,
+        "openPoll": null,
+        "raiseQueue": [],
+        "room": {
+          "adjournDeadlineAnchorAt": null,
+          "adjournDeadlineMs": 1800000,
+          "agendaJson": null,
+          "createdAt": 1800000000000,
+          "createdBy": {
+            "harness": "opencode",
+            "sessionId": "hub-state-host"
+          },
+          "entryGraceMs": 600000,
+          "isPrimary": false,
+          "joinPolicy": "invite_only",
+          "maxMeetingLifetimeMs": 7200000,
+          "meetingStartedAt": null,
+          "minQuorum": 1,
+          "mode": "channel",
+          "roomId": "rm_shared_release",
+          "stageTimeoutMs": 300000,
+          "startDeadlineAt": 1800001800000,
+          "startPolicy": "start_without",
+          "startingAt": null,
+          "state": "active",
+          "stateChangedAt": 1800000000000,
+          "title": "Release check",
+          "updatedAt": 1800000000000
+        },
+        "stage": null,
+        "unservedAtAdjourn": []
+      }
+    }
+  },
+  "request": {
+    "method": "rooms.read_for_user",
+    "params": {
+      "roomId": "rm_shared_release",
+      "sinceSeq": 0
+    }
+  }
+}

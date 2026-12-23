@@ -1,0 +1,16 @@
+{
+  "reply": "{\"result\":{\"bytesB64\":\"YWJj\",\"eof\":true,\"nextOffset\":3,\"offset\":0,\"sha256\":\"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\",\"size\":3}}",
+  "request": {
+    "method": "operator.file_read",
+    "params": {
+      "ifUnchangedSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "path": "$FIXTURE_ROOT/small.txt"
+    },
+    "route": {
+      "harness": "fed-phone:operator-file-fixture",
+      "operator": true,
+      "principal": "reserved:callosum",
+      "session": "ckios-operator-file-fixture"
+    }
+  }
+}

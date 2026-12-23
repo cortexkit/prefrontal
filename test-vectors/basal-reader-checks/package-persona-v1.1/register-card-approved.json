@@ -1,0 +1,36 @@
+{
+  "method": "package.register",
+  "params": {
+    "manifest": "{\"audience\":{\"id\":\"$self\",\"kind\":\"agent\"},\"explanation\":\"Handles a review event for the agent assigned to this package.\",\"id\":\"persona-sample-card-approved\",\"purpose\":\"Exercise package persona approval.\",\"sinks\":[{\"agent\":\"$audience\",\"digest_max\":\"silent\"}],\"trigger\":{\"events\":[{\"module\":\"plexus\",\"name\":\"pull_request_review\",\"version\":1}]},\"version\":1}",
+    "persona": {
+      "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "id": "alfonso",
+      "source": {
+        "kind": "module",
+        "module": "prefrontal"
+      }
+    },
+    "script": "return 1;"
+  },
+  "reply": {
+    "approval": {
+      "kind": "card"
+    },
+    "attempt": 1,
+    "card_id": "card:persona-sample-card-approved:v1:c23b8033b8d030b2",
+    "code_hash": "c23b8033b8d030b285d61d1fba808d3e350c3cb4ce4e6c4e64a8f1b372a605e1",
+    "dry_run": null,
+    "new": false,
+    "outcome": "approved",
+    "package": "persona-sample-card-approved",
+    "persona": {
+      "approved": false,
+      "card": "none",
+      "grew": [],
+      "reason": "approved_by_card"
+    },
+    "state": "approved",
+    "version": 1,
+    "warnings": null
+  }
+}

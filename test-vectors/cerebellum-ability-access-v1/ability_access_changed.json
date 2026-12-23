@@ -1,0 +1,30 @@
+[
+  {
+    "subject": "ck.test.event.cerebellum.ability_access_changed.v1",
+    "headers": {
+      "Nats-Msg-Id": "ability_access_changed:<notice-id>",
+      "Ck-Content-Digest": "2cbd946217e3f92345176166d77aa750e3dac1bf3457e312015a5205b74f45e4",
+      "agent": "agent_0000000000000a11",
+      "ability": "@cortexkit/ability-calendar"
+    },
+    "body": {
+      "agent_id": "agent_0000000000000a11",
+      "ability": "@cortexkit/ability-calendar",
+      "state": "granted"
+    }
+  },
+  {
+    "subject": "ck.test.event.cerebellum.ability_access_changed.v1",
+    "headers": {
+      "Nats-Msg-Id": "ability_access_changed:<notice-id>",
+      "Ck-Content-Digest": "f4f9d15ca529f1759c64db0597ecc5c6ca732d7d5604dd4bbbfcdba38a3c8d5d",
+      "agent": "agent_0000000000000a11",
+      "ability": "@cortexkit/ability-calendar"
+    },
+    "body": {
+      "agent_id": "agent_0000000000000a11",
+      "ability": "@cortexkit/ability-calendar",
+      "state": "none"
+    }
+  }
+]

@@ -1,0 +1,30 @@
+{
+  "frame": "response",
+  "reply": {
+    "result": {
+      "computer": "11111111111111111111111111111111",
+      "groups": [
+        {
+          "group": "memories_local",
+          "status": "review_mismatch"
+        }
+      ],
+      "project_id": "pj-review-example",
+      "receipt": "known",
+      "removal_id": "09090909090909090909090909090909",
+      "review_digest": "155298922dce6c9813c38835fbd32064351da3505699f2b4feb8b3cea9a5828f",
+      "review_id": "00000000000000000000000000000001"
+    }
+  },
+  "request": {
+    "method": "project.removal_deleted_chats",
+    "params": {
+      "removal_id": "09090909090909090909090909090909"
+    }
+  },
+  "route": {
+    "harness": "occipital",
+    "principal": "reserved:occipital",
+    "surface": "management"
+  }
+}

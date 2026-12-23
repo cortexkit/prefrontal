@@ -1,0 +1,1 @@
+{"method":"session.notice","params":{"asker":{"scope_epoch":3,"scope_ref":"22222222222222222222222222222222"},"elicitation_id":"acc_1","fields":{"answers":["deny","escalate"],"head_policy":"not_held","operation":"read","paths":["/tmp/file"],"reason":"Inspect file","tool":"read"},"head":{"scope_epoch":7,"scope_ref":"11111111111111111111111111111111"},"purpose":"head_ask"}}

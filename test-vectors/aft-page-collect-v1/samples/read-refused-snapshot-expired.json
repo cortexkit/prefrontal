@@ -1,0 +1,22 @@
+{
+  "request": {
+    "op": "page.read",
+    "params": {
+      "snapshot": "00000000000000000000000000000000",
+      "path": "app.js",
+      "offset": 0,
+      "length": 16,
+      "harness": "test-harness",
+      "session": "page-session"
+    }
+  },
+  "reply": {
+    "op": "page.read",
+    "status": "error",
+    "data": {
+      "code": "snapshot_expired",
+      "message": "the snapshot expired or was released",
+      "detail": {}
+    }
+  }
+}

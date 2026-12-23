@@ -1,0 +1,19 @@
+{
+  "reply": {
+    "items": [],
+    "next_cursor": null,
+    "page_cap": 16
+  },
+  "request": {
+    "method": "board.waits_on_me",
+    "params": {
+      "stamp": {
+        "agent_id": "ag_test",
+        "code_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+        "flow_id": "agent-flow",
+        "flow_install_id": "daily-install",
+        "flow_version": 1
+      }
+    }
+  }
+}

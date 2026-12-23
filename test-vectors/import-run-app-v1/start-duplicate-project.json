@@ -1,0 +1,63 @@
+{
+  "consumers": [
+    "desktop"
+  ],
+  "replies": [
+    {
+      "code": "invalid_params",
+      "message": "The app sent an import request that couldn't be read, so nothing was started or changed."
+    }
+  ],
+  "request": {
+    "method": "import.start",
+    "params": {
+      "projects": [
+        {
+          "head": {
+            "avatar": {
+              "type": "creature.classic",
+              "version": 2
+            },
+            "chat": {
+              "harness": "pi",
+              "session": "chat-049"
+            },
+            "folder": "/import-sample/nested",
+            "model": {
+              "model": "claude",
+              "provider": "anthropic",
+              "variant": "fast"
+            },
+            "name": "Ada",
+            "tag": "ADA"
+          },
+          "hires": [],
+          "projectId": "pj-ada"
+        },
+        {
+          "head": {
+            "avatar": {
+              "type": "creature.classic",
+              "version": 2
+            },
+            "chat": {
+              "harness": "pi",
+              "session": "chat-049"
+            },
+            "folder": "/import-sample/nested",
+            "model": {
+              "model": "claude",
+              "provider": "anthropic",
+              "variant": "fast"
+            },
+            "name": "Ada",
+            "tag": "ADA"
+          },
+          "hires": [],
+          "projectId": "pj-ada"
+        }
+      ],
+      "requestKey": "sample-start"
+    }
+  }
+}

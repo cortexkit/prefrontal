@@ -1,0 +1,15 @@
+{
+  "boards": [
+    {
+      "agentId": "ag_board_sample",
+      "version": "bv2-3ca108584d5a95af30b7be568740a978"
+    },
+    {
+      "agentId": "ag_missing",
+      "error": {
+        "code": "not_found",
+        "message": "This agent has no board: only a head has one, and no head by this id is known here."
+      }
+    }
+  ]
+}

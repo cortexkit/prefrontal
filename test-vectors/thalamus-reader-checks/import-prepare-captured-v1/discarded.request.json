@@ -1,0 +1,13 @@
+{
+  "method": "import.install",
+  "params": {
+    "import_id": "import-example",
+    "prepare_id": "prep_1dec70c74d62f63c3dae1d7c2b09a0a228b6957f252aa3c3698eda1b0ae496b9",
+    "request_key": "install-discarded",
+    "source": {
+      "harness": "pi",
+      "session": "00000000-0000-4000-8000-000000000022"
+    },
+    "tag_floor": 4821
+  }
+}

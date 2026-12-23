@@ -1,0 +1,21 @@
+{
+  "request": {
+    "method": "flow.instance.ensure",
+    "params": {
+      "agent_id": "agent_0123456789abcdef",
+      "generation": 1,
+      "package": "example--flow-watch",
+      "require_covered": true
+    }
+  },
+  "response": {
+    "error": {
+      "code": "catalog_copy_not_covered",
+      "detail": {
+        "package": "example--flow-watch",
+        "reason": "not_installed"
+      },
+      "message": "the catalog install approval does not cover this copy"
+    }
+  }
+}

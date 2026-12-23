@@ -1,0 +1,105 @@
+[
+  {
+    "cursor": {
+      "session": "17873e2c558cc6ea",
+      "sub_index": 0,
+      "wal_seq": 1
+    },
+    "kind": "control",
+    "lineage_id": "lin_3f0be88f49d260f2b6ad89bb",
+    "runner_event": "admitted",
+    "seq": 1
+  },
+  {
+    "cursor": {
+      "session": "17873e2c558cc6ea",
+      "sub_index": 1,
+      "wal_seq": 1
+    },
+    "delivery": "",
+    "kind": "control",
+    "run_id": "run_2c42786080e99a16f5b6d06d",
+    "runner_event": "send_accepted",
+    "send_id": "[\"prefrontal-core\",\"synthetic-admission\"]",
+    "seq": 2
+  },
+  {
+    "cursor": {
+      "session": "17873e2c558cc6ea",
+      "sub_index": 0,
+      "wal_seq": 2
+    },
+    "event": {
+      "run_id": "old-run",
+      "type": "run_started"
+    },
+    "kind": "control",
+    "run_id": "old-run",
+    "runner_event": "run_started",
+    "seq": 3
+  },
+  {
+    "cursor": {
+      "session": "17873e2c558cc6ea",
+      "sub_index": 1,
+      "wal_seq": 2
+    },
+    "event": {
+      "reason": "completed",
+      "run_id": "old-run",
+      "type": "run_finished"
+    },
+    "kind": "control",
+    "run_id": "old-run",
+    "runner_event": "run_ended",
+    "seq": 4,
+    "state": "completed"
+  },
+  {
+    "cursor": {
+      "session": "17873e2c558cc6ea",
+      "sub_index": 2,
+      "wal_seq": 2
+    },
+    "event": {
+      "run_id": "say-run",
+      "type": "run_started"
+    },
+    "kind": "control",
+    "run_id": "say-run",
+    "runner_event": "run_started",
+    "seq": 5
+  },
+  {
+    "cursor": {
+      "session": "17873e2c558cc6ea",
+      "sub_index": 3,
+      "wal_seq": 2
+    },
+    "event": {
+      "reason": "completed",
+      "run_id": "say-run",
+      "type": "run_finished"
+    },
+    "kind": "control",
+    "run_id": "say-run",
+    "runner_event": "run_ended",
+    "seq": 6,
+    "state": "completed"
+  },
+  {
+    "cursor": {
+      "session": "17873e2c558cc6ea",
+      "sub_index": 4,
+      "wal_seq": 2
+    },
+    "event": {
+      "run_id": "text-run",
+      "type": "run_started"
+    },
+    "kind": "control",
+    "run_id": "text-run",
+    "runner_event": "run_started",
+    "seq": 7
+  }
+]

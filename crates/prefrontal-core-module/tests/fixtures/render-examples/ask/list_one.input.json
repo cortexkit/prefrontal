@@ -1,0 +1,22 @@
+{
+  "operation": "list",
+  "now_ms": 1800000000000,
+  "asks": [
+    {
+      "requestID": "ask_one",
+      "question": "Ship now?",
+      "options": [
+        {
+          "label": "ship"
+        },
+        {
+          "label": "wait"
+        }
+      ],
+      "askedAt": 1799999700000,
+      "silencePolicy": {
+        "mode": "veto_window"
+      }
+    }
+  ]
+}

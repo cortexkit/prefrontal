@@ -1,0 +1,23 @@
+{
+  "consumers": [
+    "desktop"
+  ],
+  "replies": [
+    {
+      "code": "import_in_progress",
+      "detail": {
+        "importId": "import-08080808080808080808080808080808"
+      },
+      "message": "An import is already running. Wait for it to finish, then try again."
+    }
+  ],
+  "request": {
+    "method": "import.retry",
+    "params": {
+      "importId": "import-04040404040404040404040404040404",
+      "name": "unallowed",
+      "rowId": "missing",
+      "tag": "unallowed"
+    }
+  }
+}

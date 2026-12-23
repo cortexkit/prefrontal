@@ -1,0 +1,110 @@
+{
+  "request": {
+    "method": "consent.request",
+    "params": {
+      "args_digest": "cdcfdac7527e7683077f13b8357dce1ab84f1c1e0c5a20235e1f90be07effd26",
+      "binding": {
+        "attempt": 1,
+        "code_hash": "cdcfdac7527e7683077f13b8357dce1ab84f1c1e0c5a20235e1f90be07effd26",
+        "flow_id": "example--flow-watch_fa0c99df808d3088",
+        "version": 1
+      },
+      "capabilities": {
+        "rows": [
+          {
+            "label": "Runs",
+            "value": "Every minute"
+          },
+          {
+            "label": "Can read",
+            "value": "Nothing"
+          },
+          {
+            "label": "Can change",
+            "value": "Nothing"
+          },
+          {
+            "label": "Notifies",
+            "value": "Nothing"
+          }
+        ]
+      },
+      "dedup_key": "flow_install:example--flow-watch_fa0c99df808d3088:1:1:cdcfdac7527e7683077f13b8357dce1ab84f1c1e0c5a20235e1f90be07effd26",
+      "default": "decline",
+      "expires_in_ms": 86400000,
+      "facts": [
+        {
+          "label": "Code hash",
+          "value": "cdcfdac7527e7683077f13b8357dce1ab84f1c1e0c5a20235e1f90be07effd26"
+        },
+        {
+          "label": "Audience",
+          "value": "agent agent_0123456789abcdef"
+        },
+        {
+          "label": "Acts for at most",
+          "value": "64 agents per run"
+        },
+        {
+          "label": "Flow",
+          "value": "example--flow-watch"
+        },
+        {
+          "label": "Version",
+          "value": "1"
+        },
+        {
+          "label": "Author",
+          "value": "You"
+        },
+        {
+          "label": "Runs as",
+          "value": "Catalog Alfonso"
+        }
+      ],
+      "flow_install": {
+        "author": {
+          "operator": true
+        },
+        "code_hash": "cdcfdac7527e7683077f13b8357dce1ab84f1c1e0c5a20235e1f90be07effd26",
+        "dry_run_summary": null,
+        "flow_id": "example--flow-watch_fa0c99df808d3088",
+        "manifest_json": "{\"audience\":{\"id\":\"agent_0123456789abcdef\",\"kind\":\"agent\"},\"explanation\":\"An automation for checking the install target. It does not run when installed.\",\"id\":\"example--flow-watch\",\"purpose\":\"Review or install a catalog flow\",\"title\":\"Catalog fixture\",\"trigger\":{\"schedule\":{\"interval\":\"1m\"}},\"version\":1}",
+        "placement": null,
+        "script": "return 'from the catalog';",
+        "token_usage": {
+          "cache_read": 0,
+          "cache_write": 0,
+          "fresh_input": 0,
+          "output": 0,
+          "window": "1d"
+        },
+        "version": 1,
+        "warnings": []
+      },
+      "kind": "flow_install",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "grant",
+          "id": "approve",
+          "label": "Approve"
+        },
+        {
+          "effect": "decline",
+          "id": "decline",
+          "label": "Decline"
+        }
+      ],
+      "prompt": "Install “Catalog fixture”?",
+      "target": {
+        "kind": "flow",
+        "label": "example--flow-watch_fa0c99df808d3088 v1"
+      },
+      "title": "New flow",
+      "urgency": "normal"
+    }
+  }
+}

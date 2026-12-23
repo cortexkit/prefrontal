@@ -1,0 +1,16 @@
+{
+  "now_ms": 1800000000000,
+  "outcome": "error",
+  "reply": {
+    "code": "invalid_request",
+    "message": "offset 1 is not aligned to chunk_bytes 47613"
+  },
+  "request": {
+    "method": "attachment.append",
+    "params": {
+      "attachment_id": "att_0000000000000002",
+      "bytes_b64": "Z2FwISE=",
+      "offset": 1
+    }
+  }
+}

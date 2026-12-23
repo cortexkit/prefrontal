@@ -1,0 +1,19 @@
+{
+  "operator": true,
+  "reply": {
+    "agent_id": "agent_00000011",
+    "applied_generation": 0,
+    "applies_from_next_run": false,
+    "generation": 1,
+    "outcome": "already_pending",
+    "run_in_progress": false
+  },
+  "request": {
+    "method": "runner_head.flush",
+    "params": {
+      "agent_id": "agent_00000011",
+      "pending_generation": 1,
+      "when": "next_view"
+    }
+  }
+}

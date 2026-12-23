@@ -1,0 +1,1 @@
+{"state":"error","undelivered_steers":[],"retries_used":0,"error":{"class":"permanent","message":"400: {\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"prompt is too long: 1001082 tokens > 1000000 maximum\"},\"request_id\":\"req_Example00000000000000001\"}","status":400,"provider_code":"invalid_request_error"}}

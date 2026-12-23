@@ -1,0 +1,336 @@
+{
+  "consumers": [
+    "desktop"
+  ],
+  "replies": [
+    {
+      "code": "too_many_chats",
+      "message": "That's more chats than one import can take. Import them in smaller groups."
+    }
+  ],
+  "request": {
+    "method": "import.start",
+    "params": {
+      "projects": [
+        {
+          "head": {
+            "avatar": {
+              "type": "creature.classic",
+              "version": 2
+            },
+            "chat": {
+              "harness": "pi",
+              "session": "chat-049"
+            },
+            "folder": "/import-sample/nested",
+            "model": {
+              "model": "claude",
+              "provider": "anthropic",
+              "variant": "fast"
+            },
+            "name": "Ada",
+            "tag": "ADA"
+          },
+          "hires": [
+            {
+              "chat": {
+                "harness": "pi",
+                "session": "hire-0"
+              },
+              "folder": "/import-sample/nested",
+              "model": {
+                "model": "claude",
+                "provider": "anthropic",
+                "variant": "fast"
+              },
+              "name": "Ada",
+              "tag": "ADA"
+            },
+            {
+              "chat": {
+                "harness": "pi",
+                "session": "hire-1"
+              },
+              "folder": "/import-sample/nested",
+              "model": {
+                "model": "claude",
+                "provider": "anthropic",
+                "variant": "fast"
+              },
+              "name": "Ada",
+              "tag": "ADA"
+            },
+            {
+              "chat": {
+                "harness": "pi",
+                "session": "hire-2"
+              },
+              "folder": "/import-sample/nested",
+              "model": {
+                "model": "claude",
+                "provider": "anthropic",
+                "variant": "fast"
+              },
+              "name": "Ada",
+              "tag": "ADA"
+            },
+            {
+              "chat": {
+                "harness": "pi",
+                "session": "hire-3"
+              },
+              "folder": "/import-sample/nested",
+              "model": {
+                "model": "claude",
+                "provider": "anthropic",
+                "variant": "fast"
+              },
+              "name": "Ada",
+              "tag": "ADA"
+            },
+            {
+              "chat": {
+                "harness": "pi",
+                "session": "hire-4"
+              },
+              "folder": "/import-sample/nested",
+              "model": {
+                "model": "claude",
+                "provider": "anthropic",
+                "variant": "fast"
+              },
+              "name": "Ada",
+              "tag": "ADA"
+            },
+            {
+              "chat": {
+                "harness": "pi",
+                "session": "hire-5"
+              },
+              "folder": "/import-sample/nested",
+              "model": {
+                "model": "claude",
+                "provider": "anthropic",
+                "variant": "fast"
+              },
+              "name": "Ada",
+              "tag": "ADA"
+            },
+            {
+              "chat": {
+                "harness": "pi",
+                "session": "hire-6"
+              },
+              "folder": "/import-sample/nested",
+              "model": {
+                "model": "claude",
+                "provider": "anthropic",
+                "variant": "fast"
+              },
+              "name": "Ada",
+              "tag": "ADA"
+            },
+            {
+              "chat": {
+                "harness": "pi",
+                "session": "hire-7"
+              },
+              "folder": "/import-sample/nested",
+              "model": {
+                "model": "claude",
+                "provider": "anthropic",
+                "variant": "fast"
+              },
+              "name": "Ada",
+              "tag": "ADA"
+            },
+            {
+              "chat": {
+                "harness": "pi",
+                "session": "hire-8"
+              },
+              "folder": "/import-sample/nested",
+              "model": {
+                "model": "claude",
+                "provider": "anthropic",
+                "variant": "fast"
+              },
+              "name": "Ada",
+              "tag": "ADA"
+            },
+            {
+              "chat": {
+                "harness": "pi",
+                "session": "hire-9"
+              },
+              "folder": "/import-sample/nested",
+              "model": {
+                "model": "claude",
+                "provider": "anthropic",
+                "variant": "fast"
+              },
+              "name": "Ada",
+              "tag": "ADA"
+            },
+            {
+              "chat": {
+                "harness": "pi",
+                "session": "hire-10"
+              },
+              "folder": "/import-sample/nested",
+              "model": {
+                "model": "claude",
+                "provider": "anthropic",
+                "variant": "fast"
+              },
+              "name": "Ada",
+              "tag": "ADA"
+            },
+            {
+              "chat": {
+                "harness": "pi",
+                "session": "hire-11"
+              },
+              "folder": "/import-sample/nested",
+              "model": {
+                "model": "claude",
+                "provider": "anthropic",
+                "variant": "fast"
+              },
+              "name": "Ada",
+              "tag": "ADA"
+            },
+            {
+              "chat": {
+                "harness": "pi",
+                "session": "hire-12"
+              },
+              "folder": "/import-sample/nested",
+              "model": {
+                "model": "claude",
+                "provider": "anthropic",
+                "variant": "fast"
+              },
+              "name": "Ada",
+              "tag": "ADA"
+            },
+            {
+              "chat": {
+                "harness": "pi",
+                "session": "hire-13"
+              },
+              "folder": "/import-sample/nested",
+              "model": {
+                "model": "claude",
+                "provider": "anthropic",
+                "variant": "fast"
+              },
+              "name": "Ada",
+              "tag": "ADA"
+            },
+            {
+              "chat": {
+                "harness": "pi",
+                "session": "hire-14"
+              },
+              "folder": "/import-sample/nested",
+              "model": {
+                "model": "claude",
+                "provider": "anthropic",
+                "variant": "fast"
+              },
+              "name": "Ada",
+              "tag": "ADA"
+            },
+            {
+              "chat": {
+                "harness": "pi",
+                "session": "hire-15"
+              },
+              "folder": "/import-sample/nested",
+              "model": {
+                "model": "claude",
+                "provider": "anthropic",
+                "variant": "fast"
+              },
+              "name": "Ada",
+              "tag": "ADA"
+            },
+            {
+              "chat": {
+                "harness": "pi",
+                "session": "hire-16"
+              },
+              "folder": "/import-sample/nested",
+              "model": {
+                "model": "claude",
+                "provider": "anthropic",
+                "variant": "fast"
+              },
+              "name": "Ada",
+              "tag": "ADA"
+            },
+            {
+              "chat": {
+                "harness": "pi",
+                "session": "hire-17"
+              },
+              "folder": "/import-sample/nested",
+              "model": {
+                "model": "claude",
+                "provider": "anthropic",
+                "variant": "fast"
+              },
+              "name": "Ada",
+              "tag": "ADA"
+            },
+            {
+              "chat": {
+                "harness": "pi",
+                "session": "hire-18"
+              },
+              "folder": "/import-sample/nested",
+              "model": {
+                "model": "claude",
+                "provider": "anthropic",
+                "variant": "fast"
+              },
+              "name": "Ada",
+              "tag": "ADA"
+            },
+            {
+              "chat": {
+                "harness": "pi",
+                "session": "hire-19"
+              },
+              "folder": "/import-sample/nested",
+              "model": {
+                "model": "claude",
+                "provider": "anthropic",
+                "variant": "fast"
+              },
+              "name": "Ada",
+              "tag": "ADA"
+            },
+            {
+              "chat": {
+                "harness": "pi",
+                "session": "hire-20"
+              },
+              "folder": "/import-sample/nested",
+              "model": {
+                "model": "claude",
+                "provider": "anthropic",
+                "variant": "fast"
+              },
+              "name": "Ada",
+              "tag": "ADA"
+            }
+          ],
+          "projectId": "pj-ada"
+        }
+      ],
+      "requestKey": "sample-start"
+    }
+  }
+}

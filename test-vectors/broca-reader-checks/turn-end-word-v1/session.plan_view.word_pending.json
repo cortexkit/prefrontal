@@ -1,0 +1,1 @@
+{"result":{"generation":0,"applied_at_ms":1,"system":{"text":"original system"},"tools":[{"name":"work","description":"fixture","input_schema":{"type":"object"},"provider":"fixture","tokens":{"count":19,"exact":false}}],"pending":{"generation":1},"as_planned":true}}

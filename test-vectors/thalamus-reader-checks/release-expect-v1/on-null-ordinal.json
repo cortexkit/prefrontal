@@ -1,0 +1,21 @@
+{
+  "request": {
+    "method": "session.release",
+    "params": {
+      "expect": {
+        "history_version": 0,
+        "incarnation": "previous",
+        "last_ordinal": null
+      }
+    }
+  },
+  "response": {
+    "refusal": {
+      "code": "invalid_params",
+      "detail": {
+        "field": "expect"
+      },
+      "message": "invalid or unsupported parameter expect"
+    }
+  }
+}

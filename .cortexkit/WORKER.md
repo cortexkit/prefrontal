@@ -1,0 +1,62 @@
+# Worker guide
+
+This guide is for the coding agents that work on this repository in their own git worktree. People start with [CONTRIBUTING.md](../CONTRIBUTING.md).
+
+Run every command from the worktree root. On your own computer, run one cargo command at a time, never in parallel. Jobs on a build server run in separate copies, so you may queue several at once: for example the store tests beside a module job, instead of waiting for it.
+
+## What to run before you deliver
+
+Run only the tests for what you changed, plus format and typecheck. The head runs the full suites once over several merged deliveries.
+
+- Rust: filter by test name, for example `cargo nextest run -p prefrontal-core-module --lib --bins -E 'test(/inbox::/)'`.
+- TypeScript: `bun test <path of the test file you touched>`. The only TypeScript left is the operator scripts under `script/` and the test-vector drivers.
+- A bug fix needs one test that would fail without the fix. Don't run it against the unfixed code to prove that unless your brief asks; name in your report the assertion that fails without the fix, and why.
+- A failure that looks unrelated: rerun that one test by its full name on the base commit. Never rerun a whole suite to show it.
+- Never run a whole package, the whole Rust gate, or the E2E suite unless your brief asks for it. A filtered run that takes more than about 15 minutes means the filter is too broad.
+- Keep the normal target directory. A separate `CARGO_TARGET_DIR` per run starts a cold build every time.
+
+## Remote jobs can't change tracked files
+
+A command you run on a remote Linux build server can't write, delete or rename any file git tracks; it fails with "Operation not permitted". Its edits would never reach your worktree anyway.
+
+- Format locally: run `cargo fmt --all` in your worktree, not in a remote job. A remote job may run `cargo fmt --all --check`.
+- Regenerate samples, goldens and test vectors either locally or in a remote job that names each changed file in `return_paths`, so the new bytes come back. Then check them into your worktree.
+- You may compile locally for that regeneration without asking. Build into `$HOME/.cache/ck-worker-target-<your task id>` on the internal disk, never into the checkout's `target/`: it may link to an external drive, where macOS raises a permission prompt for each newly built test program and the build stalls. Run only the tests that regenerate those samples locally; every other build and test stays on remote jobs. Delete that folder once the samples are regenerated: it holds several gigabytes, and nothing else removes it.
+- Remote cargo commands use the committed `Cargo.lock`; add `--locked` if a command would otherwise update it.
+
+## Size remote Rust jobs by memory
+
+Build servers give a job 2 GiB of memory per vCPU unless it asks for more. Size each job by what it builds:
+
+- A job that builds the tests of `prefrontal-core-module` needs up to 20 GiB, because its compilers run side by side. Use `runon: "linux,6c,22gb"` and filter to the tests you need. With 12 GiB such a build runs out of memory, stands still, and is stopped by its time limit before the first test.
+- Tests of only `prefrontal-base`, `prefrontal-core-store` or `prefrontal-campaign`: `runon: "linux,6c,16gb"`, one crate per job. Don't add them to a `prefrontal-core-module` job, which waits longer in line.
+- Give every job that compiles Rust `timeout: 7200000`. A job with 12 GiB or less and a limit of an hour or less may be sent to a small overflow machine, where our builds hit the memory limit and crawl for hours.
+- Everything else (scripts, TypeScript, the small crates) fits in `runon: "linux,4c,12gb"`.
+- `cargo check` and `cargo clippy` don't generate code. Checking the whole `ck-prefrontal` binary peaks at about 3.6 GiB, and clippy on `prefrontal-core-module` with `--all-targets` at about 6.2 GiB, so use `runon: "linux,4c"` with no memory size.
+- If a job is stopped for memory, rerun it with the size the error names.
+- For a `prefrontal-core-module` job, pass a tool timeout of at least two hours. A cold build of the module's test programs takes about 30 minutes on 6 vCPUs, and the default deadline stops it before a test runs.
+- Small jobs that don't compile those crates, such as Python or TypeScript checks, can stay at 2c.
+- **Leave a queued job queued, however long it takes, and don't ask about the wait.** Cancelling it loses its place, so cancel only a job whose code no longer matches what you'll deliver, and queue the final code instead. Meanwhile commit what is ready and write your report. If the servers refuse the job after its queue time, queue the same job once more. If that is refused too, deliver, and name the tests and samples that didn't run: the head runs them on the merged branch. Don't fall back to a local build.
+
+## Gates
+
+The head's batch gates. Run one only when your brief names it.
+
+- Rust unit tests: `cargo nextest run -p prefrontal-core-module --lib --bins` and `cargo nextest run -p prefrontal-core-store`. Ran when: the last line is `Summary [...] N tests run: N passed` with N > 0 and no `failed` or `timed out`.
+- Persona: `cargo nextest run -p prefrontal-core-module --test persona_material_contract --test it -E 'binary(=persona_material_contract) | test(/^role_migration_host_prompts::/)'`. Ran when: a `Summary` line with N > 0 passed and none failed.
+- Core E2E (slow): `cargo nextest run -p prefrontal-core-module --test e2e --run-ignored all --no-fail-fast`. Tests run in parallel by default; `.config/nextest.toml` keeps the few timing- and process-sensitive files serial, so don't add `-j 1`. Ran when: a `Summary` line with N > 0 passed and no `failed` or `timed out`.
+- Whole Rust gate: `bash scripts/rust-test-gate.sh` (holds a lock; one at a time). Ran when: it exits 0 and prints `gate summary: phases run=N memoized=M failed=0` with N + M > 0.
+- Format: `cargo fmt --all --check`. Ran when: exit 0 and no diff printed (this one is silent on success; confirm with `cargo fmt --version`).
+- TypeScript typecheck: `bun run typecheck` (checks `script/` against `script/tsconfig.json`). Ran when: exit 0 and no `error TS` in the output.
+- TypeScript tests: `bun test`. Ran when: it prints `N pass` with N > 0 and `0 fail`.
+- Census: `python3 -m unittest scripts/tests/test_census_drift.py` then `python3 scripts/census-drift.py`. The census is computed in memory; do not regenerate or commit a snapshot. New SQL `*_directory` spellings need a decision in `scripts/census-drift.py`: add the spelling to `SQL_IDENTITY_COLUMNS` as identity, or to `SQL_RETAINED_PATH_COLUMNS` with a one-line reason. Ordinary Rust/TypeScript tokens and file moves require no policy edit. Optional diagnostic artifact: `python3 scripts/census/generate_cutover_census.py --output /tmp/cutover-census.json` (never a gate input). Ran when: unittest prints `Ran N tests` with N > 0 and `OK`, and the last gate line starts with `census-drift: ok`.
+- Harness boundary: `python3 scripts/harness-boundary.py`. Ran when: the last line reports `0 failed checks`.
+- Test scratch: `python3 scripts/test-scratch.py`. Ran when: it prints `test scratch root: all test constructors use the shared root`.
+- Orientation docs: `python3 scripts/orientation-docs.py`. Ran when: unittest prints `Ran N tests` with N > 0 and `OK`.
+
+## Commands to avoid
+
+- Bare package runners (`npx biome`, `bunx <tool>`): they can fetch an unrelated package of that name, print nothing and exit 0. Use the scripts above.
+- `cargo test --workspace` or several cargo commands at once: parallel cargo commands fight over the same target directory lock.
+- `rm -rf target/`: use `cargo sweep --time 7` to reclaim space.
+- `git push` from a worker worktree: the head merges and pushes.

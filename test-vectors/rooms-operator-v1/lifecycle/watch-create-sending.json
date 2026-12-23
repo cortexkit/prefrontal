@@ -1,0 +1,29 @@
+{
+  "notice": {
+    "changed": [],
+    "cursor": {
+      "incarnation": "<incarnation>",
+      "scope": "3bd775a64b92e1c253e36a2691749e59d66f45c45aa9988a7ffb160268183a33",
+      "seq": 6
+    },
+    "ids": [
+      "rm_shared_release"
+    ],
+    "kind": "changes",
+    "pending": [
+      {
+        "eventId": "<watch-create-event-id>",
+        "kind": "channel",
+        "roomId": "<watch-rejected-room-id>",
+        "sendId": "phone-create",
+        "state": "sending",
+        "title": "Pending room"
+      }
+    ],
+    "removed": []
+  },
+  "request": {
+    "method": "rooms.watch_for_user",
+    "params": {}
+  }
+}

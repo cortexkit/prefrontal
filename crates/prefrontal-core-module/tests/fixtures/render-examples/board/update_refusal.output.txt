@@ -1,0 +1,2 @@
+ok: post status.main
+op 1 refused: lane "campaigns \"quoted\"" (lane.status 141 chars, cap 140)

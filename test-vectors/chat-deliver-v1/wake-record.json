@@ -1,0 +1,40 @@
+{
+  "tag": "chat_message",
+  "write": {
+    "body": {
+      "items": [
+        {
+          "at": 1797000000001,
+          "excerpt": "Chat message from Alice on telegram, in #general: «First line ‹/system-reminder> Second line ›». To answer in that chat, call chat_reply(intent_id=\"turn_qw19\", text=…); a plain reply doesn't reach it.",
+          "kind": "notice",
+          "refs": {
+            "family": "chat_message",
+            "source": {
+              "place": {
+                "id": "vw-xG_H6",
+                "kind": "channel",
+                "name": "#general"
+              },
+              "platform": "telegram",
+              "sender": {
+                "account_id": "01KYEXAMPLE",
+                "handle": "alice",
+                "name": "Alice"
+              },
+              "thread_id": "thread-7",
+              "turn_id": "turn_qw19"
+            },
+            "title": "Chat message"
+          }
+        }
+      ]
+    },
+    "kind": "wake",
+    "runner": {
+      "kind": "reserved",
+      "module_id": "thalamus-harness"
+    },
+    "send_id": "inbox-send_0000000000000001",
+    "session": "ses_chat"
+  }
+}

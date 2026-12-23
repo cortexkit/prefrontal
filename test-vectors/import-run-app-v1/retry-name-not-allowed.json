@@ -1,0 +1,20 @@
+{
+  "consumers": [
+    "desktop"
+  ],
+  "replies": [
+    {
+      "code": "name_not_allowed",
+      "message": "A new name can only be given when the chat stopped because its name was taken or not accepted."
+    }
+  ],
+  "request": {
+    "method": "import.retry",
+    "params": {
+      "importId": "import-04040404040404040404040404040404",
+      "name": "Ada",
+      "rowId": "row-02020202020202020202020202020202",
+      "tag": "ADA"
+    }
+  }
+}

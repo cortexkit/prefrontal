@@ -1,0 +1,111 @@
+{
+  "agentId": "agent_project_03",
+  "details": {
+    "activeCounts": {},
+    "closedAsks": [],
+    "paused": [],
+    "pausedCounts": {},
+    "pendingPlanChanges": 0,
+    "project": {
+      "id": "pj-multi-root",
+      "name": "Multi-root project",
+      "repository": {
+        "host": "github.com",
+        "name": "example-project",
+        "owner": "example-org"
+      },
+      "roots": [
+        "/projects/a-other",
+        "/projects/z-home"
+      ],
+      "working_root": "/projects/z-home"
+    },
+    "reports": [],
+    "runnerHeadModel": {
+      "model": "example",
+      "provider": "example",
+      "service_tier": "standard"
+    },
+    "runnerModule": "runner",
+    "running": [],
+    "runningCounts": {},
+    "statusHistory": [],
+    "timeline": {
+      "events": []
+    },
+    "work": [],
+    "workCounts": {}
+  },
+  "fleet": {
+    "activity": "unknown",
+    "agentId": "agent_project_03",
+    "board": {
+      "lanes": [],
+      "truncated": false
+    },
+    "pendingAskCount": 0,
+    "project": {
+      "id": "pj-multi-root",
+      "name": "Multi-root project",
+      "repository": {
+        "host": "github.com",
+        "name": "example-project",
+        "owner": "example-org"
+      },
+      "roots": [
+        "/projects/a-other",
+        "/projects/z-home"
+      ],
+      "working_root": "/projects/z-home"
+    },
+    "residence": {
+      "harness": "broca",
+      "session": "ses_project_03",
+      "state": "active"
+    },
+    "unreadNoticeCount": 0,
+    "waitingModulesKnown": false,
+    "work": {
+      "campaigns": 0,
+      "consults": 0,
+      "masons": 0,
+      "sidekicks": 0
+    }
+  },
+  "watch": {
+    "activity": "unknown",
+    "agentId": "agent_project_03",
+    "board": {
+      "lanes": [],
+      "truncated": false
+    },
+    "pendingAskCount": 0,
+    "project": {
+      "id": "pj-multi-root",
+      "name": "Multi-root project",
+      "repository": {
+        "host": "github.com",
+        "name": "example-project",
+        "owner": "example-org"
+      },
+      "roots": [
+        "/projects/a-other",
+        "/projects/z-home"
+      ],
+      "working_root": "/projects/z-home"
+    },
+    "residence": {
+      "harness": "broca",
+      "session": "ses_project_03",
+      "state": "active"
+    },
+    "unreadNoticeCount": 0,
+    "waitingModulesKnown": false,
+    "work": {
+      "campaigns": 0,
+      "consults": 0,
+      "masons": 0,
+      "sidekicks": 0
+    }
+  }
+}

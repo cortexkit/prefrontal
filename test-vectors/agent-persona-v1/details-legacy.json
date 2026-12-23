@@ -1,0 +1,151 @@
+{
+  "reply": {
+    "result": {
+      "activeCounts": {
+        "consult": 1,
+        "mason": 2,
+        "spec_campaign": 1
+      },
+      "asksCursor": "WzEsImFnZW50X2FhYWFhYWFhIiwiYXNrcyIsNjAwLCIiLCJhc2tfdGV4dCJd",
+      "closedAsks": [
+        {
+          "answer": "Use the smaller design",
+          "askId": "ask_text",
+          "closedAtMs": 600,
+          "outcome": "answered",
+          "question": "Which design?"
+        }
+      ],
+      "paused": [],
+      "pausedCounts": {},
+      "persona": {
+        "id": "swe-head",
+        "source": {
+          "kind": "builtin"
+        },
+        "title": "SWE head"
+      },
+      "project": {
+        "id": "agent_aaaaaaaa"
+      },
+      "reports": [],
+      "running": [
+        {
+          "executions": [
+            {
+              "executionId": "bg_broca",
+              "harness": "broca",
+              "rawSession": "session-bg_broca",
+              "runIds": [],
+              "runner": "broca",
+              "session": "alfonso:session-bg_broca"
+            }
+          ],
+          "id": "wi_bg_broca",
+          "kind": "mason",
+          "model": "fixture/worker",
+          "pausedTotalMs": 0,
+          "prompt": "Fix retry handling in the provider client. Keep the public API unchanged.",
+          "session": {
+            "harness": "broca",
+            "runner": "broca",
+            "session": "alfonso:session-bg_broca"
+          },
+          "startedAtMs": 300,
+          "status": "running",
+          "title": "Fix retry handling"
+        },
+        {
+          "executions": [
+            {
+              "executionId": "bg_native",
+              "harness": "opencode",
+              "rawSession": "session-bg_native",
+              "runIds": [],
+              "runner": "opencode",
+              "session": "session-bg_native"
+            }
+          ],
+          "id": "wi_bg_native",
+          "kind": "mason",
+          "model": "fixture/worker",
+          "pausedTotalMs": 0,
+          "prompt": "Repository worktree: /fixture/worktrees/bg_native\nPort the timeline cursor tests to the shared scratch root. Keep the test names.",
+          "startedAtMs": 200,
+          "status": "running",
+          "title": "Port the timeline cursor tests to the shared scratch root."
+        },
+        {
+          "id": "ct_athena",
+          "kind": "consult",
+          "prompt": "Design review of the rich UI design note (docs/example-design.md). Focus on the phone layout.",
+          "startedAtMs": 150,
+          "status": "classify",
+          "title": "Design review of the rich UI design note…"
+        },
+        {
+          "id": "ct_spec",
+          "kind": "spec_campaign",
+          "prompt": "draft: /fixture/specs/example.md",
+          "startedAtMs": 100,
+          "status": "classify",
+          "title": "Example library refire"
+        }
+      ],
+      "runningCounts": {
+        "consult": 1,
+        "mason": 2,
+        "spec_campaign": 1
+      },
+      "statusHistory": [],
+      "timeline": {
+        "events": []
+      },
+      "work": [
+        {
+          "executions": [
+            {
+              "executionId": "bg_broca",
+              "harness": "broca",
+              "rawSession": "session-bg_broca",
+              "runIds": [],
+              "runner": "broca",
+              "session": "alfonso:session-bg_broca"
+            }
+          ],
+          "id": "wi_bg_broca",
+          "kind": "mason",
+          "model": "fixture/worker",
+          "pausedTotalMs": 0,
+          "prompt": "Fix retry handling in the provider client. Keep the public API unchanged.",
+          "session": {
+            "harness": "broca",
+            "runner": "broca",
+            "session": "alfonso:session-bg_broca"
+          },
+          "startedAtMs": 300,
+          "status": "running",
+          "title": "Fix retry handling"
+        }
+      ],
+      "workCounts": {
+        "consult": 1,
+        "mason": 2,
+        "sidekick": 1,
+        "spec_campaign": 1
+      },
+      "workCursor": "WzEsImFnZW50X2FhYWFhYWFhIiwid29yayIsMzAwLCJtYXNvbiIsIndpX2JnX2Jyb2NhIl0"
+    }
+  },
+  "request": {
+    "method": "agent.details",
+    "params": {
+      "agentId": "agent_aaaaaaaa",
+      "limit": 1
+    }
+  },
+  "route": {
+    "harness": "alfonso-desktop",
+    "principal": "direct"
+  }
+}

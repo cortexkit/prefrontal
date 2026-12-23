@@ -1,0 +1,107 @@
+{
+  "frame": "response",
+  "reply": {
+    "result": [
+      {
+        "answerKind": "free_form",
+        "answerPhotos": true,
+        "asOf": {
+          "incarnation": "<store-incarnation>",
+          "seq": 10
+        },
+        "askedAt": 1000,
+        "askerAgentID": "<agent-id>",
+        "askerSessionID": "ses_caller",
+        "blocking": false,
+        "deliver": "phone",
+        "materialDamage": false,
+        "purpose": "general",
+        "question": "Pick a release window.",
+        "recipientKind": "user",
+        "requestID": "ask-clarify",
+        "silencePolicy": {
+          "effectiveAutonomy": 0.0,
+          "mode": "block"
+        },
+        "urgency": "normal"
+      },
+      {
+        "answerKind": "free_form",
+        "answerPhotos": true,
+        "asOf": {
+          "incarnation": "<store-incarnation>",
+          "seq": 10
+        },
+        "askedAt": 1000,
+        "askerAgentID": "<agent-id>",
+        "askerSessionID": "ses_caller",
+        "blocking": false,
+        "deliver": "phone",
+        "materialDamage": false,
+        "purpose": "general",
+        "question": "Should this wait for the next release?",
+        "recipientKind": "user",
+        "requestID": "ask-keep",
+        "silencePolicy": {
+          "effectiveAutonomy": 0.0,
+          "mode": "block"
+        },
+        "urgency": "normal"
+      },
+      {
+        "answerKind": "free_form",
+        "answerPhotos": true,
+        "asOf": {
+          "incarnation": "<store-incarnation>",
+          "seq": 10
+        },
+        "askedAt": 1000,
+        "askerAgentID": "<agent-id>",
+        "askerSessionID": "ses_caller",
+        "blocking": false,
+        "deliver": "phone",
+        "materialDamage": false,
+        "purpose": "general",
+        "question": "Publish the release notes?",
+        "recipientKind": "user",
+        "requestID": "ask-release-status",
+        "silencePolicy": {
+          "effectiveAutonomy": 0.0,
+          "mode": "block"
+        },
+        "urgency": "normal"
+      },
+      {
+        "answerKind": "free_form",
+        "answerPhotos": true,
+        "asOf": {
+          "incarnation": "<store-incarnation>",
+          "seq": 10
+        },
+        "askedAt": 1000,
+        "askerAgentID": "<agent-id>",
+        "askerSessionID": "ses_caller",
+        "blocking": false,
+        "deliver": "phone",
+        "materialDamage": false,
+        "purpose": "general",
+        "question": "Do the release notes need another review?",
+        "recipientKind": "user",
+        "requestID": "ask-resolve",
+        "silencePolicy": {
+          "effectiveAutonomy": 0.0,
+          "mode": "block"
+        },
+        "urgency": "normal"
+      }
+    ]
+  },
+  "request": {
+    "method": "ask.list_pending_for_user",
+    "params": {}
+  },
+  "route": {
+    "harness": "fed-app:1010101010101010",
+    "principal": "reserved:callosum"
+  }
+}

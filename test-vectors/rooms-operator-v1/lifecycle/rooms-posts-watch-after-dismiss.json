@@ -1,0 +1,16 @@
+{
+  "notice": {
+    "canAck": true,
+    "canPost": true,
+    "events": [],
+    "kind": "changes",
+    "servedSeq": 3
+  },
+  "request": {
+    "method": "rooms.posts_watch",
+    "params": {
+      "roomId": "rm_shared_release",
+      "sinceSeq": 3
+    }
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "error": {
+    "code": "signal_target_not_post",
+    "detail": {
+      "seq": 9
+    },
+    "message": "seq must name a post in this room; a reaction can only answer a post"
+  },
+  "request": {
+    "method": "rooms.signal",
+    "params": {
+      "kind": "ACK_AGREE",
+      "roomId": "<shared-room-id>",
+      "sendId": "committed-agree-bad-target",
+      "seq": 9
+    }
+  }
+}

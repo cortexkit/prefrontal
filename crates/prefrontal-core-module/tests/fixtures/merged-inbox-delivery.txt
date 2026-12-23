@@ -1,0 +1,23 @@
+<system-reminder>
+Inbox: 6 notices (5 wake, 1 silent).
+
+## Peer messages
+BROCA (pm_1): The first answer is ready.
+BROCA (pm_2): The second answer is ready.
+Reply: peer_send(reply_to_pmid=<id>, message="…").
+
+## Flow digests
+From flow "board-hygiene", silent
+Nothing needs attention.
+
+## Worker completions
+Worker bg_example finished. The requested change is committed.
+
+## Room posts
+#planning (room_planning)
+  [#7] agent_broca: Ready to proceed.
+
+## Sidekick answers
+[SIDEKICK FAILED] sk_example: no answer.
+Error (runner_error): the sidekick runner stopped before it produced an answer
+</system-reminder>

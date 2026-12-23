@@ -1,0 +1,28 @@
+{
+  "format": 1,
+  "id": "review-findings",
+  "version": 2,
+  "title": "PR review feedback for one repository",
+  "purpose": "Wake the creating agent for actionable PR review feedback in one repository.",
+  "explanation": "Wakes the agent that created the watch when review feedback lands on pull requests in one GitHub repository: each inline review comment, with the PR, file, line and comment text, and each review a person submits. A bot's review wakes the agent only when it requests changes. Feedback from the repository's own bot is skipped; to tell which bot that is, the watch reads the repository's GitHub app bindings from Service Connections. It reads only Service Connections events and those bindings, and writes nothing to GitHub or to any board.",
+  "changes": "Adds a title, this description of what the template does, an icon, and wording the apps use to name each copy and its settings. How it runs doesn't change: the script, triggers and permissions are the same.",
+  "display": {
+    "icon": "message-square-warning",
+    "name": ["Review feedback on {repo} PRs"]
+  },
+  "trigger": {
+    "events": [
+      { "module": "plexus", "name": "github_pr_review_comment_created", "version": 1, "match": { "repo": "$params.repo" }, "max_age": "6h" },
+      { "module": "plexus", "name": "github_pr_review_submitted", "version": 1, "match": { "repo": "$params.repo" }, "max_age": "6h" }
+    ]
+  },
+  "ops": [
+    { "module": "plexus", "op": "events_get" },
+    { "module": "plexus", "op": "github_read" }
+  ],
+  "sinks": [{ "agent": "$self", "digest_max": "wake" }],
+  "params": {
+    "repo": { "type": "string", "max_bytes": 200, "title": "Repository" }
+  },
+  "template": { "max_per_agent": 100, "max_lifetime": "365d" }
+}

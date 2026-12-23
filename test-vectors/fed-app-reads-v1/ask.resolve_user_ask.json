@@ -1,0 +1,44 @@
+{
+  "frame": "response",
+  "reply": {
+    "result": {
+      "ok": true,
+      "request": {
+        "answer": "We settled this in chat.",
+        "answerKind": "free_form",
+        "answerPhotos": true,
+        "askedAt": 1000,
+        "askerAgentID": "<agent-id>",
+        "askerSessionID": "ses_caller",
+        "blocking": false,
+        "canceledAt": 2200,
+        "deliver": "phone",
+        "materialDamage": false,
+        "purpose": "general",
+        "question": "Do the release notes need another review?",
+        "recipientKind": "user",
+        "renudgeAttempts": 0,
+        "requestID": "ask-resolve",
+        "resolution": "dismissed",
+        "resolutionAtMs": 2200,
+        "silencePolicy": {
+          "effectiveAutonomy": 0.0,
+          "mode": "block"
+        },
+        "urgency": "normal"
+      }
+    }
+  },
+  "request": {
+    "method": "ask.resolve_user_ask",
+    "params": {
+      "at": 2200,
+      "requestID": "ask-resolve",
+      "resolution": "We settled this in chat."
+    }
+  },
+  "route": {
+    "harness": "fed-app:1010101010101010",
+    "principal": "reserved:callosum"
+  }
+}

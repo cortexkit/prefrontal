@@ -1,0 +1,425 @@
+use super::*;
+use prefrontal_core_store::user_notice::NewUserNotice;
+
+fn store() -> (prefrontal_test_support::ScratchDir, AlfonsoCoreStore) {
+    let scratch = prefrontal_test_support::ScratchDir::new("notice-app");
+    let descriptor = prefrontal_core_store::dev_descriptor(
+        "notice-app",
+        scratch.join("store.db").to_string_lossy(),
+    );
+    let store = prefrontal_core_store::open_migrated_for_tests(&descriptor).unwrap();
+    (scratch, store)
+}
+
+#[test]
+fn app_operations_capture_real_handler_samples() {
+    let (_scratch, store) = store();
+    let row = store
+        .create_user_notice(&NewUserNotice {
+            sender_kind: "agent".into(),
+            sender_id: "head".into(),
+            subject_agent_id: Some("head".into()),
+            key: Some("host:x".into()),
+            requested_severity: "attention".into(),
+            delivered_severity: "attention".into(),
+            rate_limit_mark: "none".into(),
+            title: "fixture".into(),
+            body: None,
+            attachments: None,
+            now: 10,
+        })
+        .unwrap();
+    let mut samples = Vec::new();
+    for (method, params) in [
+        ("notice.list", json!({"limit":0})),
+        ("notice.read", json!({"noticeId":row.id})),
+        ("notice.read", json!({"noticeId":row.id})),
+        (
+            "notice.mute",
+            json!({"noticeId":row.id,"scope":"prefix","duration":"1d"}),
+        ),
+        (
+            "notice.mute",
+            json!({"noticeId":row.id,"scope":"prefix","duration":"1d"}),
+        ),
+        ("notice.list", json!({"limit":500})),
+        ("notice.unmute", json!({"muteId":1})),
+        ("notice.unmute", json!({"muteId":1})),
+        ("notice.dismiss", json!({"noticeId":row.id})),
+        ("notice.dismiss", json!({"noticeId":row.id})),
+        ("notice.read", json!({"noticeId":999})),
+        (
+            "notice.mute",
+            json!({"noticeId":row.id,"scope":"unknown","duration":"1d"}),
+        ),
+        ("notice.list", json!({"cursor":"not-a-cursor"})),
+    ] {
+        let reply = match call(&store, method, &params, 20) {
+            Ok(reply) => json!({"result":reply}),
+            Err(error) => json!({"error":{"code":error.code,"message":error.message}}),
+        };
+        samples.push(json!({"request":{"method":method,"params":params},"reply":reply}));
+    }
+    assert_eq!(samples[1]["reply"], samples[2]["reply"]);
+    assert_eq!(samples[3]["reply"], samples[4]["reply"]);
+    assert_eq!(samples[6]["reply"], samples[7]["reply"]);
+    assert_eq!(samples[8]["reply"], samples[9]["reply"]);
+    assert_eq!(samples[10]["reply"]["error"]["code"], "notice.not_found");
+    assert!(samples[0]["reply"]["result"]["notices"][0]
+        .get("prefixLabel")
+        .is_none());
+    assert!(samples[3]["reply"]["result"].get("prefixLabel").is_none());
+    assert!(samples[5]["reply"]["result"]["mutes"][0]
+        .get("prefixLabel")
+        .is_none());
+    assert_eq!(samples[11]["reply"]["error"]["code"], "notice.mute_invalid");
+    assert_eq!(
+        samples[12]["reply"]["error"]["code"],
+        "notice.cursor_invalid"
+    );
+    use prefrontal_core_store::user_notice::{UserNoticeContent, UserNoticeSender};
+    let sender = UserNoticeSender {
+        kind: "agent",
+        id: "head",
+        subject_agent_id: Some("head"),
+    };
+    let send = |key: &str, at: i64| {
+        store
+            .send_user_notice(
+                &sender,
+                None,
+                || {
+                    Ok(UserNoticeContent {
+                        title: "fixture".into(),
+                        body: None,
+                        attachments: None,
+                        severity: "attention".into(),
+                        key: Some(key.into()),
+                    })
+                },
+                || at,
+            )
+            .unwrap()
+            .unwrap()
+    };
+    let resolved = send("resolved", 30);
+    store
+        .resolve_user_notice(
+            &sender,
+            None,
+            Some(resolved.id),
+            Some("fixture resolution"),
+            || 40,
+        )
+        .unwrap();
+    let params = json!({});
+    let resolved_list = call(&store, "notice.list", &params, 40).unwrap();
+    assert_eq!(resolved_list["notices"][0]["state"], "resolved");
+    assert_eq!(
+        resolved_list["notices"][0]["resolution"],
+        "fixture resolution"
+    );
+    samples.push(json!({"request":{"method":"notice.list","params":params},"reply":{"result":resolved_list}}));
+    for n in 0..20 {
+        send(&format!("daily:{n}"), 100 + n);
+    }
+    let params = json!({"limit":1});
+    let daily_list = call(&store, "notice.list", &params, 120).unwrap();
+    assert_eq!(daily_list["notices"][0]["rateLimited"], "daily");
+    samples.push(
+        json!({"request":{"method":"notice.list","params":params},"reply":{"result":daily_list}}),
+    );
+    let system = store
+        .create_user_notice(&NewUserNotice {
+            sender_kind: "system".into(),
+            sender_id: "system".into(),
+            subject_agent_id: None,
+            key: Some("exec:task:fixture".into()),
+            requested_severity: "attention".into(),
+            delivered_severity: "attention".into(),
+            rate_limit_mark: "none".into(),
+            title: "fixture".into(),
+            body: None,
+            attachments: None,
+            now: 130,
+        })
+        .unwrap();
+    let params = json!({"limit":1});
+    let system_list = call(&store, "notice.list", &params, 140).unwrap();
+    assert_eq!(system_list["notices"][0]["prefixLabel"], "stuck work");
+    samples.push(
+        json!({"request":{"method":"notice.list","params":params},"reply":{"result":system_list}}),
+    );
+    let params = json!({"noticeId":system.id});
+    let read = call(&store, "notice.read", &params, 150).unwrap();
+    assert_eq!(read, json!({"id":system.id,"state":"read"}));
+    samples
+        .push(json!({"request":{"method":"notice.read","params":params},"reply":{"result":read}}));
+    let params = json!({"noticeId":system.id,"scope":"prefix","duration":"forever"});
+    let mute = call(&store, "notice.mute", &params, 160).unwrap();
+    assert_eq!(mute["prefixLabel"], "stuck work");
+    samples
+        .push(json!({"request":{"method":"notice.mute","params":params},"reply":{"result":mute}}));
+    let params = json!({"limit":1});
+    let muted_list = call(&store, "notice.list", &params, 170).unwrap();
+    assert_eq!(muted_list["mutes"][0]["prefixLabel"], "stuck work");
+    samples.push(
+        json!({"request":{"method":"notice.list","params":params},"reply":{"result":muted_list}}),
+    );
+    let samples = json!({"consumers":["desktop","phone"],"samples":samples});
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-vectors/notice-app-v1/notice-app.json");
+    if std::env::var_os("RECORD_NOTICE_APP_SAMPLES").is_some() {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(
+            path,
+            format!("{}\n", serde_json::to_string_pretty(&samples).unwrap()),
+        )
+        .unwrap();
+    } else {
+        let expected: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        assert_eq!(samples, expected);
+    }
+}
+
+#[test]
+fn app_prefix_labels_are_only_for_known_system_prefixes() {
+    let (_scratch, store) = store();
+    for (kind, key, expected) in [
+        ("system", Some("exec:task:1"), Some("stuck work")),
+        (
+            "system",
+            Some("runner:thalamus"),
+            Some("messages not reaching a runner"),
+        ),
+        (
+            "system",
+            Some("host:provider"),
+            Some("messages not reaching an agent's host"),
+        ),
+        (
+            "system",
+            Some("host:pi-plugin:session"),
+            Some("messages not reaching an agent's host"),
+        ),
+        (
+            "system",
+            Some("decision_wait:ask_1"),
+            Some("agents waiting for your answer"),
+        ),
+        ("agent", Some("exec:task:1"), None),
+        ("agent", Some("host:provider"), None),
+        ("system", Some("unknown:key"), None),
+        ("system", None, None),
+    ] {
+        let notice = store
+            .create_user_notice(&NewUserNotice {
+                sender_kind: kind.into(),
+                sender_id: if kind == "system" { "system" } else { "head" }.into(),
+                subject_agent_id: None,
+                key: key.map(str::to_owned),
+                requested_severity: "attention".into(),
+                delivered_severity: "attention".into(),
+                rate_limit_mark: "none".into(),
+                title: "fixture".into(),
+                body: None,
+                attachments: None,
+                now: 10,
+            })
+            .unwrap();
+        let page = call(&store, "notice.list", &json!({}), 20).unwrap();
+        let row = page["notices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == notice.id)
+            .unwrap();
+        match expected {
+            Some(label) => assert_eq!(row["prefixLabel"], label, "{kind} {key:?}"),
+            None => assert!(row.get("prefixLabel").is_none(), "{kind} {key:?}"),
+        }
+    }
+}
+
+#[test]
+fn app_mute_prefix_labels_are_only_for_known_system_prefixes() {
+    for (kind, key, scope, expected) in [
+        ("system", Some("exec:task:1"), "prefix", Some("stuck work")),
+        (
+            "system",
+            Some("runner:thalamus"),
+            "prefix",
+            Some("messages not reaching a runner"),
+        ),
+        (
+            "system",
+            Some("host:provider"),
+            "prefix",
+            Some("messages not reaching an agent's host"),
+        ),
+        (
+            "system",
+            Some("decision_wait:ask_1"),
+            "prefix",
+            Some("agents waiting for your answer"),
+        ),
+        ("agent", Some("exec:task:1"), "prefix", None),
+        ("agent", Some("host:provider"), "prefix", None),
+        ("system", Some("unknown:key"), "prefix", None),
+        ("agent", None, "sender", None),
+    ] {
+        let (_scratch, store) = store();
+        let notice = store
+            .create_user_notice(&NewUserNotice {
+                sender_kind: kind.into(),
+                sender_id: if kind == "system" { "system" } else { "head" }.into(),
+                subject_agent_id: None,
+                key: key.map(str::to_owned),
+                requested_severity: "attention".into(),
+                delivered_severity: "attention".into(),
+                rate_limit_mark: "none".into(),
+                title: "fixture".into(),
+                body: None,
+                attachments: None,
+                now: 10,
+            })
+            .unwrap();
+        let mute = call(
+            &store,
+            "notice.mute",
+            &json!({"noticeId":notice.id,"scope":scope,"duration":"forever"}),
+            20,
+        )
+        .unwrap();
+        call(&store, "notice.dismiss", &json!({"noticeId":notice.id}), 30).unwrap();
+        let page = call(&store, "notice.list", &json!({}), 40).unwrap();
+        assert_eq!(page["notices"], json!([]));
+        assert_eq!(page["mutes"], json!([mute.clone()]));
+        for row in [&mute, &page["mutes"][0]] {
+            match expected {
+                Some(label) => assert_eq!(row["prefixLabel"], label, "{kind} {key:?}"),
+                None => assert!(row.get("prefixLabel").is_none(), "{kind} {key:?}"),
+            }
+        }
+        let unmuted = call(
+            &store,
+            "notice.unmute",
+            &json!({"muteId":mute["muteId"]}),
+            50,
+        )
+        .unwrap();
+        assert_eq!(unmuted, json!({"muteId":mute["muteId"]}));
+        let page = call(&store, "notice.list", &json!({}), 60).unwrap();
+        assert_eq!(page["mutes"], json!([]));
+    }
+}
+
+#[test]
+fn app_cursor_pages_tied_timestamps_and_rejects_malformed_values() {
+    let (_scratch, store) = store();
+    for sender in ["head-a", "head-b"] {
+        store
+            .create_user_notice(&NewUserNotice {
+                sender_kind: "agent".into(),
+                sender_id: sender.into(),
+                subject_agent_id: Some(sender.into()),
+                key: None,
+                requested_severity: "info".into(),
+                delivered_severity: "info".into(),
+                rate_limit_mark: "none".into(),
+                title: "fixture".into(),
+                body: None,
+                attachments: None,
+                now: 10,
+            })
+            .unwrap();
+    }
+    let first = call(&store, "notice.list", &json!({"limit":1}), 20).unwrap();
+    assert_eq!(first["notices"][0]["senderId"], "head-b");
+    let next = call(
+        &store,
+        "notice.list",
+        &json!({"cursor":first["nextCursor"]}),
+        20,
+    )
+    .unwrap();
+    assert_eq!(next["notices"][0]["senderId"], "head-a");
+    assert_eq!(next["nextCursor"], Value::Null);
+    for bad in [
+        json!(4),
+        json!(""),
+        json!("e30"),
+        json!(URL_SAFE_NO_PAD.encode(b"[\"notice-v1\",1,0]")),
+    ] {
+        assert_eq!(
+            call(&store, "notice.list", &json!({"cursor":bad}), 20)
+                .unwrap_err()
+                .code,
+            "notice.cursor_invalid"
+        );
+    }
+}
+
+/// `notify` accepts bare strings, but app readers expect attachment objects.
+/// Every stored form must reach the apps as an object with exactly one locator.
+#[test]
+fn app_list_serves_every_stored_attachment_form_as_one_locator_object() {
+    let (_scratch, store) = store();
+    let stored = json!([
+        "https://example.com/ci-fixture/actions/runs/1",
+        "art_0000006789abcdef",
+        "/Users/example/Work/report.md",
+        {"url": "https://example.com/page", "title": "Page", "mime": "text/html"},
+        {"path": "/Users/example/Work/notes.md", "title": "Notes"},
+        {"artifact_id": "art_0000009876543210"},
+        {"title": "no locator"},
+        "",
+        7
+    ]);
+    store
+        .create_user_notice(&NewUserNotice {
+            sender_kind: "agent".into(),
+            sender_id: "head".into(),
+            subject_agent_id: Some("head".into()),
+            key: Some("fixture:attachments".into()),
+            requested_severity: "attention".into(),
+            delivered_severity: "attention".into(),
+            rate_limit_mark: "none".into(),
+            title: "fixture".into(),
+            body: None,
+            attachments: Some(stored.to_string()),
+            now: 10,
+        })
+        .unwrap();
+    let params = json!({});
+    let page = call(&store, "notice.list", &params, 20).unwrap();
+    assert_eq!(
+        page["notices"][0]["attachments"],
+        json!([
+            {"url": "https://example.com/ci-fixture/actions/runs/1"},
+            {"artifact_id": "art_0000006789abcdef"},
+            {"path": "/Users/example/Work/report.md"},
+            {"url": "https://example.com/page", "title": "Page", "mime": "text/html"},
+            {"path": "/Users/example/Work/notes.md", "title": "Notes"},
+            {"artifact_id": "art_0000009876543210"}
+        ])
+    );
+    let sample = json!({
+        "consumers": ["desktop", "phone"],
+        "stored_attachments": stored,
+        "request": {"method": "notice.list", "params": params},
+        "reply": {"result": page}
+    });
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-vectors/notice-app-v1/notice-attachments.json");
+    if std::env::var_os("RECORD_NOTICE_APP_SAMPLES").is_some() {
+        std::fs::write(
+            &path,
+            format!("{}\n", serde_json::to_string_pretty(&sample).unwrap()),
+        )
+        .unwrap();
+    } else {
+        let expected: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        assert_eq!(sample, expected);
+    }
+}

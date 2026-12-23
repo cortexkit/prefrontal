@@ -1,0 +1,15 @@
+{
+  "version": 2,
+  "skills": {
+    "review-notes": {
+      "source": "example-org/skills",
+      "sourceType": "github",
+      "ref": "main",
+      "skillPath": "skills/review-notes/SKILL.md",
+      "computedHash": "759dd42fed0dd770e3af15c95e9fea964af43f8a7de2572b8efaee531ff100bac",
+      "commit": "59e79fababb595ca27307b49d604a7467ade9ebb",
+      "futureEntryField": {"enabled": true}
+    }
+  },
+  "futureLockField": ["ignored"]
+}

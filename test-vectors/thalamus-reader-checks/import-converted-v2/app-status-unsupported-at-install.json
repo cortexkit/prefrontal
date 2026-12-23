@@ -1,0 +1,136 @@
+{
+  "result": {
+    "import": {
+      "endedAtMs": 1800000000001,
+      "importId": "import-04040404040404040404040404040404",
+      "rows": [
+        {
+          "kind": "project",
+          "projectId": "pj-ada",
+          "rowId": "row-03030303030303030303030303030303",
+          "state": "done",
+          "step": "knowledge",
+          "steps": [
+            {
+              "name": "knowledge",
+              "state": "done"
+            }
+          ]
+        },
+        {
+          "agentId": "agent_imported",
+          "chat": {
+            "harness": "opencode2",
+            "session": "ses_00000000000000000000000000000002"
+          },
+          "kind": "chat",
+          "name": "Ada",
+          "projectId": "pj-ada",
+          "role": "head",
+          "rowId": "row-01010101010101010101010101010101",
+          "state": "failed",
+          "step": "install",
+          "steps": [
+            {
+              "name": "create",
+              "state": "done"
+            },
+            {
+              "name": "scope",
+              "state": "done"
+            },
+            {
+              "name": "check",
+              "state": "done"
+            },
+            {
+              "name": "install",
+              "state": "failed"
+            },
+            {
+              "name": "code_history",
+              "state": "pending"
+            },
+            {
+              "name": "history",
+              "state": "pending"
+            },
+            {
+              "name": "first_view",
+              "state": "pending"
+            },
+            {
+              "name": "adopt",
+              "state": "pending"
+            }
+          ],
+          "stopped": {
+            "code": "unsupported",
+            "detail": {
+              "code": "unproven_version",
+              "entry": null
+            },
+            "message": "The import stopped (unsupported) after this chat's Fonso was created. The Fonso stays, but this chat can't be imported again in this version.",
+            "retryable": false
+          },
+          "supervisorAgentId": null,
+          "tag": "ADA",
+          "waitingOn": null
+        },
+        {
+          "agentId": "agent_hire_3",
+          "chat": {
+            "harness": "opencode2",
+            "session": "another-chat"
+          },
+          "kind": "chat",
+          "name": "Carol",
+          "projectId": "pj-ada",
+          "role": "hire",
+          "rowId": "row-02020202020202020202020202020202",
+          "state": "done",
+          "step": "adopt",
+          "steps": [
+            {
+              "name": "create",
+              "state": "done"
+            },
+            {
+              "name": "scope",
+              "state": "done"
+            },
+            {
+              "name": "check",
+              "state": "done"
+            },
+            {
+              "name": "install",
+              "state": "done"
+            },
+            {
+              "name": "code_history",
+              "state": "done"
+            },
+            {
+              "name": "history",
+              "state": "done"
+            },
+            {
+              "name": "first_view",
+              "state": "done"
+            },
+            {
+              "name": "adopt",
+              "state": "done"
+            }
+          ],
+          "supervisorAgentId": "agent_imported",
+          "tag": "CAROL",
+          "waitingOn": null
+        }
+      ],
+      "startedAtMs": 1800000000001,
+      "state": "stopped"
+    }
+  }
+}

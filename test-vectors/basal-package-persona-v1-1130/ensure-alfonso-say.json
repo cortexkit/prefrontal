@@ -1,0 +1,32 @@
+{
+  "method": "flow.instance.ensure",
+  "params": {
+    "agent_id": "agent_2222222222222222",
+    "generation": 1,
+    "package": "persona-sample",
+    "persona": {
+      "digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "id": "alfonso-say",
+      "source": {
+        "kind": "module",
+        "module": "prefrontal"
+      }
+    },
+    "version": 1
+  },
+  "reply": {
+    "approval": {
+      "kind": "persona"
+    },
+    "flow_id": "persona-sample_b521666b0acd4b87",
+    "generation": 1,
+    "new": true,
+    "persona": {
+      "approved": true,
+      "card": "none",
+      "grew": [],
+      "reason": null
+    },
+    "previous_version": null
+  }
+}

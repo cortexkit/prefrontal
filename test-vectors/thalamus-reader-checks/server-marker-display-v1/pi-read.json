@@ -1,0 +1,59 @@
+{
+  "completed_at": 1793440801000,
+  "created_at": 1793440801000,
+  "host_parts": [
+    {
+      "host_code": "server_fallback",
+      "part": "0"
+    },
+    {
+      "host_code": "server_fallback",
+      "part": "3"
+    }
+  ],
+  "message": {
+    "id": "msg_boundary",
+    "message": {
+      "content": [
+        {
+          "thinking": "⁠",
+          "thinkingSignature": "cortexkit-server-fallback-v1:claude-fable-5-2|claude-opus-4-8",
+          "type": "thinking"
+        },
+        {
+          "thinking": "Ordinary thinking.",
+          "thinkingSignature": "ordinary",
+          "type": "thinking"
+        },
+        {
+          "text": "Synthetic reply.",
+          "type": "text"
+        },
+        {
+          "thinking": "⁠⁠",
+          "thinkingSignature": "cortexkit-server-fallback-usage-v1:synthetic",
+          "type": "thinking"
+        }
+      ],
+      "model": "claude-fable-5-2",
+      "provider": "anthropic",
+      "role": "assistant",
+      "stopReason": "stop"
+    },
+    "parentId": "e0",
+    "timestamp": "2026-10-31T10:00:01.000Z",
+    "type": "message"
+  },
+  "mid": "msg_boundary",
+  "model_fallback": {
+    "answered": "claude-opus-4-8",
+    "requested": "claude-fable-5-2"
+  },
+  "ordinal": 2,
+  "role": "assistant",
+  "time": {
+    "created": 1793440801000
+  },
+  "tool_calls": [],
+  "written_at": 1793440801000
+}

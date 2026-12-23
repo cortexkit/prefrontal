@@ -1,0 +1,21 @@
+{
+  "method": "session.send",
+  "params": {
+    "content": [
+      {
+        "type": "upload",
+        "upload_id": "upload-1"
+      },
+      {
+        "type": "upload",
+        "upload_id": "upload-2"
+      }
+    ],
+    "model": {
+      "id": "vision-model",
+      "provider": "fixture"
+    },
+    "prompt": "<system-reminder>\nInbox wake notice from user via user_answer (user_answer)\nThe user answered your parked question <ask>.\nQuestion: Which report?\nAnswer: Here are the photos.\nThis ask is now closed; no dismiss is needed. Continue accordingly.\nPhoto 1 of 2, attached to the user's answer on <ask>.\nPhoto 2 of 2, attached to the user's answer on <ask>.\n</system-reminder>",
+    "send_id": "<send>"
+  }
+}

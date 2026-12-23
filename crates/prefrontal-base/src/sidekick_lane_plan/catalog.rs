@@ -1,0 +1,201 @@
+//! The runner fetches tool catalogs under the reader's session scope. Only the
+//! installed role's tags and the reader contract decide which tools it gets.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use super::*;
+use crate::fetch_plan::capability::discover_for_tags;
+use crate::persona::role::contract::workers::ResultChannel;
+use crate::persona::role::launch::CatalogRoleLaunch;
+use crate::persona::role::RoleMaterial;
+use crate::persona::wire::WireError;
+
+enum Grant {
+    Core(CatalogTool),
+    Provider(usize),
+    Runner,
+}
+
+pub async fn compose<P: PreflightPort>(
+    preflighter: &Preflighter<P>,
+    modules: &[Value],
+    root: &Path,
+    lane: Lane,
+    runner: RunnerCapabilities,
+    role: &CatalogRoleLaunch,
+    channel: ResultChannel,
+    facts: &Value,
+) -> Result<(ComposedLane, RoleMaterial), WireError> {
+    let tags: Vec<&str> = role.capabilities().iter().map(String::as_str).collect();
+    let providers: Vec<_> = discover_for_tags(
+        preflighter,
+        modules,
+        root,
+        SessionKind::Reader.role_preset(),
+        &Map::new(),
+        true,
+        &mut Default::default(),
+        runner.declares_delivery_order,
+        &tags,
+    )
+    .await
+    .into_iter()
+    .filter_map(Result::ok)
+    .collect();
+    let served = crate::forwarding_provider::ServedTools::from_catalog_modules(modules);
+    let core: Vec<_> = served
+        .tools()
+        .iter()
+        .map(|tool| tool.catalog_tool())
+        .collect();
+    let rendered = role.render(
+        lane.role(),
+        channel,
+        facts,
+        None,
+        |tag| {
+            let mut grants: Vec<_> = core
+                .iter()
+                .filter(|tool| tool.capabilities.iter().any(|cap| cap == tag))
+                .map(|tool| (tool.name.clone(), Grant::Core(tool.clone())))
+                .collect();
+            for (index, provider) in providers.iter().enumerate() {
+                grants.extend(
+                    provider
+                        .manifest
+                        .tools
+                        .iter()
+                        .filter(|tool| tool.capabilities.iter().any(|cap| cap == tag))
+                        .map(|tool| (tool.name.clone(), Grant::Provider(index))),
+                );
+            }
+            grants
+        },
+        |name| match name {
+            "submit_result" => Grant::Runner,
+            "submit" => {
+                Grant::Core(submit_catalog_tool(lane).expect("only map and explore have submit"))
+            }
+            name => Grant::Core(
+                crate::forwarding_provider::worker_catalog_tool(name)
+                    .expect("registered reader contract tool"),
+            ),
+        },
+    )?;
+
+    let mut by_provider: BTreeMap<usize, BTreeSet<String>> = BTreeMap::new();
+    let mut catalog_tools = Vec::new();
+    let mut core_tools = Vec::new();
+    for (name, grant) in rendered.tools {
+        match grant {
+            Grant::Runner => (),
+            Grant::Core(tool) => {
+                core_tools.push(ComposedTool {
+                    name,
+                    capabilities: tool.capabilities.clone(),
+                });
+                catalog_tools.push(serde_json::to_value(tool).expect("catalog tool serializes"));
+            }
+            Grant::Provider(index) => {
+                by_provider.entry(index).or_default().insert(name);
+            }
+        }
+    }
+    let core_item = SessionKind::Reader.core_tool_item();
+    let mut text_item = worker_role_item(lane.role());
+    text_item.preset = core_item.preset.clone();
+    let mut spec = PlanSpec {
+        non_person: true,
+        runner_capabilities: runner,
+        system_text_items: vec![text_item],
+        tool_items: vec![ToolItem {
+            item: core_item.clone(),
+            tools: core_tools,
+        }],
+        ..PlanSpec::default()
+    };
+    for (index, wanted) in by_provider {
+        let provider = &providers[index];
+        let mut params = preflighter.catalog_params(&provider.module, &Map::new());
+        let exclude: Vec<_> = provider
+            .manifest
+            .tools
+            .iter()
+            .filter(|tool| !wanted.contains(&tool.name))
+            .map(|tool| tool.name.as_str())
+            .collect();
+        let tools: Vec<_> = provider
+            .manifest
+            .tools
+            .iter()
+            .filter(|tool| wanted.contains(&tool.name))
+            .cloned()
+            .collect();
+        if !exclude.is_empty() {
+            params.insert("exclude".into(), json!(exclude));
+            let narrowed = preflighter
+                .persona_tool_manifest(
+                    &provider.module,
+                    root,
+                    provider.preset.as_deref().unwrap_or_default(),
+                    &params,
+                    true,
+                )
+                .await
+                .map(|manifest| manifest.for_classic(modules, &provider.module));
+            // The runner fetches the provider's catalog, not just the names in
+            // the plan. Refuse rather than send a grant the provider won't narrow.
+            if !narrowed.is_ok_and(|manifest| {
+                manifest.tools.len() == tools.len()
+                    && tools.iter().all(|tool| manifest.tools.contains(tool))
+            }) {
+                let tag = tags
+                    .iter()
+                    .find(|tag| {
+                        tools
+                            .iter()
+                            .any(|tool| tool.capabilities.iter().any(|cap| cap == **tag))
+                    })
+                    .expect("provider grants come from the role's tags");
+                return Err(role.capability_unavailable(tag));
+            }
+        }
+        spec.tool_items.push(ToolItem {
+            item: PlanItem {
+                provider: provider.module.clone(),
+                preset: provider.preset.clone(),
+                params,
+                optional: false,
+            },
+            tools,
+        });
+    }
+    spec.apply_session_notice_declarations(
+        modules,
+        crate::clock::now_ms(),
+        SessionKind::Reader,
+        AFT_PROVIDER,
+    );
+    spec.apply_notice_templates(providers.iter().map(|provider| {
+        (
+            provider.module.as_str(),
+            provider.manifest.notice_templates.as_slice(),
+        )
+    }));
+    name_app_reader(&mut spec, modules);
+    check_lane_forwarding(&spec).map_err(|_| role.invalid_template("reader_tool_forwarding"))?;
+    let plan = build_plan(&spec).map_err(|_| role.invalid_template("reader_plan_invalid"))?;
+    let material = rendered.material;
+    let fetch = LanePlanFetch {
+        role: lane.role().into(),
+        core_params: core_item.params,
+        catalog_tools,
+        role_text: material.fixed_prefix().to_string(),
+        role_source: json!({
+            "source_revision_hash": material.source_revision_hash(),
+            "context_hash": material.context_hash(),
+        }),
+        program_tools: None,
+    };
+    Ok((ComposedLane { plan, fetch }, material))
+}

@@ -1,0 +1,17 @@
+{
+  "reply": {
+    "eventId": "local-ev:25:rm_operator_remove_vector:1:6",
+    "roomId": "rm_operator_remove_vector",
+    "state": "committed"
+  },
+  "request": {
+    "method": "rooms.remove",
+    "params": {
+      "member": {
+        "agent": "Scout"
+      },
+      "roomId": "rm_operator_remove_vector",
+      "sendId": "remove-scout"
+    }
+  }
+}

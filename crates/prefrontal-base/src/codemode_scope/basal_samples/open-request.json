@@ -1,0 +1,10 @@
+{
+  "agent_id": "SYNAPSE",
+  "expires_at_ms": 2460100,
+  "invoking_scope": {
+    "epoch": 3,
+    "ref": "head:1"
+  },
+  "outer_call_key": "provider-codemode-call",
+  "run_id": "a1"
+}

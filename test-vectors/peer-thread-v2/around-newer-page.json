@@ -1,0 +1,40 @@
+{
+  "reply": {
+    "result": {
+      "messages": [
+        {
+          "body": "I made it to the trailhead.",
+          "fromAgentId": "agent_b",
+          "id": "pm_06",
+          "read": false,
+          "sentAt": 2200,
+          "toAgentId": "agent_a",
+          "urgency": "medium"
+        },
+        {
+          "body": "Take the path by the lake.",
+          "fromAgentId": "agent_a",
+          "id": "pm_05",
+          "read": false,
+          "sentAt": 2000,
+          "toAgentId": "agent_b",
+          "urgency": "medium"
+        }
+      ],
+      "newer": "WzEsImFnZW50X2EiLCJhZ2VudF9iIiwyMjAwLCJwbV8wNiIsImFmdGVyIl0"
+    }
+  },
+  "request": {
+    "method": "peer.thread",
+    "params": {
+      "after": "WzEsImFnZW50X2EiLCJhZ2VudF9iIiwyMDAwLCJwbV8wNCIsImFmdGVyIl0",
+      "agent_a": "agent_a",
+      "agent_b": "agent_b",
+      "limit": 2
+    }
+  },
+  "route": {
+    "harness": "ck-desktop",
+    "principal": "direct"
+  }
+}

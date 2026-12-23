@@ -1,0 +1,17 @@
+{
+  "request": {
+    "method": "session.release",
+    "params": {
+      "expect": {
+        "history_version": 0,
+        "incarnation": "inc_842a2b8650cf402db65cf8f80b4916cc",
+        "last_ordinal": 2
+      }
+    }
+  },
+  "response": {
+    "answer": {
+      "state": "deleted"
+    }
+  }
+}

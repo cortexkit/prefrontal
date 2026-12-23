@@ -1,0 +1,133 @@
+{
+  "reply": {
+    "clientNoteIds": {},
+    "noteIds": [],
+    "replayed": false,
+    "replies": [],
+    "review": {
+      "agentId": "<head-agent-id>",
+      "askId": null,
+      "createdAtMs": "<served-at>",
+      "id": "<review-id>",
+      "notes": [
+        {
+          "anchor": null,
+          "attachments": [],
+          "author": {
+            "kind": "user"
+          },
+          "clientNoteId": "c1",
+          "createdAtMs": "<served-at>",
+          "id": "n1",
+          "kind": "question",
+          "reason": null,
+          "replacement": null,
+          "replies": [
+            {
+              "author": {
+                "kind": "user"
+              },
+              "createdAtMs": "<served-at>",
+              "id": "r1",
+              "text": "I meant the first step after approval."
+            }
+          ],
+          "round": 1,
+          "severity": null,
+          "state": "open",
+          "stateAtMs": null,
+          "stateBy": null,
+          "text": "What is the first step?"
+        },
+        {
+          "anchor": null,
+          "attachments": [],
+          "author": {
+            "kind": "user"
+          },
+          "clientNoteId": "c2",
+          "createdAtMs": "<served-at>",
+          "id": "n2",
+          "kind": "comment",
+          "reason": null,
+          "replacement": null,
+          "replies": [],
+          "round": 2,
+          "severity": null,
+          "state": "done",
+          "stateAtMs": "<served-at>",
+          "stateBy": {
+            "kind": "user"
+          },
+          "text": "Keep the checklist short."
+        }
+      ],
+      "openedBy": {
+        "kind": "user"
+      },
+      "rounds": [
+        {
+          "createdAtMs": "<served-at>",
+          "delivery": {
+            "state": "pending"
+          },
+          "hasSnapshot": false,
+          "number": 1,
+          "sendId": "open",
+          "sender": {
+            "kind": "user"
+          },
+          "snapshot": {
+            "reason": "file_unreadable",
+            "state": "unavailable"
+          },
+          "version": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "createdAtMs": "<served-at>",
+          "delivery": {
+            "state": "pending"
+          },
+          "hasSnapshot": false,
+          "number": 2,
+          "sendId": "notes-only",
+          "sender": {
+            "kind": "user"
+          },
+          "snapshot": {
+            "reason": "file_unreadable",
+            "state": "unavailable"
+          },
+          "version": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      ],
+      "subject": {
+        "computer": "<computer>",
+        "kind": "file",
+        "path": "<project-root>/plan.md",
+        "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "updatedAtMs": "<served-at>"
+    },
+    "round": null,
+    "states": [
+      {
+        "note": "n2",
+        "state": "done"
+      }
+    ]
+  },
+  "request": {
+    "method": "review.round",
+    "params": {
+      "review": "<review-id>",
+      "sendId": "states-only",
+      "states": [
+        {
+          "note": "n2",
+          "state": "done"
+        }
+      ]
+    }
+  }
+}

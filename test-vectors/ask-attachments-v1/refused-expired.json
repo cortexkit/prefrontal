@@ -1,0 +1,20 @@
+{
+  "reply": {
+    "code": "attachment_expired",
+    "message": "attachment <expired> has expired"
+  },
+  "request": {
+    "method": "ask.persist_answer",
+    "params": {
+      "answer": "Here are the photos.",
+      "answeredAt": 2000,
+      "attachments": [
+        {
+          "attachment_id": "<expired>",
+          "filename": "expired.jpg"
+        }
+      ],
+      "requestID": "<ask>"
+    }
+  }
+}

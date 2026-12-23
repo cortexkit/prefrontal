@@ -1,0 +1,18 @@
+{
+  "frame": "error",
+  "reply": {
+    "code": "path_denied",
+    "message": "This folder can't be browsed: it is hidden, protected, outside home and the local drives, or on a network drive."
+  },
+  "request": {
+    "method": "folder.browse",
+    "params": {
+      "path": "/Projects/Private.key"
+    }
+  },
+  "route": {
+    "harness": "fed-app:example",
+    "principal": "reserved:callosum",
+    "surface": "management"
+  }
+}

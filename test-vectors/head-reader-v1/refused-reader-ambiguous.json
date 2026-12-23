@@ -1,0 +1,16 @@
+{
+  "operator_route": "desktop",
+  "reply": {
+    "error": {
+      "code": "head_reader_ambiguous",
+      "detail": null,
+      "message": "More than one running module offers to read agent chats (capability head-session-read/v1), so core can't tell which one to admit."
+    }
+  },
+  "request": {
+    "method": "head_reader.grant",
+    "params": {
+      "agent_id": "head-reader-test"
+    }
+  }
+}

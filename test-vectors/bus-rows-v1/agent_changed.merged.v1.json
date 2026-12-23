@@ -1,0 +1,9 @@
+{
+  "body": "{\"agent_id\":\"ag_agent_sample\",\"change\":\"merged\",\"seq\":4}",
+  "headers": {
+    "Ck-Content-Digest": "08b9d6ce9a3404114bd5e0f5e4ba6219fdb3669cb54f46a918fec83b7c5b80ab",
+    "Ck-Kind": "agent_changed.v1",
+    "Nats-Msg-Id": "agent:ag_agent_sample:merged:4"
+  },
+  "subject": "ck.box_test.event.prefrontal.agent_changed.v1"
+}

@@ -1,0 +1,46 @@
+{
+  "plan": "plans/pre-tool-tightened.json",
+  "composition": "compositions/pre-tool-tightened.json",
+  "declarations": [
+    {
+      "provider": "magic-context",
+      "preset": "worker",
+      "params": {},
+      "answer": {
+        "subscriptions": [
+          {
+            "hook": "pre_tool",
+            "phase": "validate",
+            "ops": [],
+            "on_unavailable": "pass",
+            "budget_ms": 1000
+          }
+        ]
+      }
+    }
+  ],
+  "expected": {
+    "admitted": true,
+    "frozen_step_transform_items": [
+      {
+        "provider": "magic-context",
+        "preset": "worker",
+        "params": {},
+        "subscriptions": [
+          {
+            "hook": "pre_tool",
+            "phase": "validate",
+            "ops": [],
+            "on_unavailable": "refuse",
+            "budget_ms": 500
+          }
+        ]
+      }
+    ]
+  },
+  "settled": "the runner contract",
+  "runner_declaration": {
+    "hooks": true,
+    "compaction": true
+  }
+}

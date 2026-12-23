@@ -1,0 +1,30 @@
+{
+  "method": "agent.hire",
+  "params": {
+    "request_key": "hire-from-app-1",
+    "proposal": "ask_edited_hire",
+    "name": "Release Alfonso",
+    "tag": "new-hire",
+    "placement": {"project_id": "hire-proposal-project", "hire": true},
+    "persona": {"compose": {
+      "name": "release-review",
+      "title": "Release Review",
+      "summary": "Monitor release regressions",
+      "extends": "swe-head",
+      "prompt": "Check for regressions in the release.",
+      "options": [{
+        "id": "reply_style",
+        "title": "Replies",
+        "values": [
+          {"id": "while_working", "title": "Answers while working", "message_tool": "say"},
+          {"id": "end_of_turn", "title": "Answers at the end of the turn", "message_tool": "notify"}
+        ],
+        "default": "end_of_turn"
+      }]
+    }},
+    "purpose": "Monitor release regressions",
+    "harness": "broca",
+    "model": {"provider": "anthropic", "model": "claude-opus-4-7"}
+  },
+  "result": {"state": "started", "agent_id": "agent_bbbbbbbb"}
+}

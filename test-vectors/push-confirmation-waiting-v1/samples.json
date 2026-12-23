@@ -1,0 +1,421 @@
+[
+  {
+    "now_ms": 1800000000000,
+    "principal": "reserved:callosum",
+    "reply": {
+      "result": {
+        "already_sent": false,
+        "status": "sent"
+      }
+    },
+    "request": {
+      "method": "push.confirmation_waiting",
+      "params": {
+        "computer": "22f952e0e97bf8e1ae553cec603b0dc30157d1f6c554c7070286474027ff0800",
+        "computer_name": "Studio",
+        "device": "a3c9e1f05b7d2468ac0e13579bdf0246",
+        "event_ms": 1800000000000,
+        "expires_at_ms": 1800000290123,
+        "request_ref": "3f2a9c41d07b5e86a1c4f9e20d6b7a53"
+      }
+    },
+    "submits": [
+      {
+        "plaintext": {
+          "computer": "22f952e0e97bf8e1ae553cec603b0dc30157d1f6c554c7070286474027ff0800",
+          "computer_name": "Studio",
+          "eventAtMs": 1800000000000,
+          "expires_at_ms": 1800000290123,
+          "kind": "confirmation_waiting",
+          "notificationId": "48015eabe73ea52cc26e6c0ded49f9b67b8088d98a4e8db7d84a682a0fadedd5",
+          "request_ref": "3f2a9c41d07b5e86a1c4f9e20d6b7a53"
+        },
+        "submit": {
+          "method": "callosum.push_submit",
+          "params": {
+            "collapse_id": "48015eabe73ea52cc26e6c0ded49f9b67b8088d98a4e8db7d84a682a0fadedd5",
+            "environment": "production",
+            "expires_at_ms": "1800000290123",
+            "interruption_level": "active",
+            "kind": "confirmation_waiting",
+            "sealed_payload_base64": "AtGb8/CCeCyHHYZZIHg1+M8TkhFUW4qQxPd4065I2PwTNi2h9nAGTmdNbpfx0PNFLOWmpSUbwaOIXkonZrTrjwbCso1YqQ6xytjfTJ0z/DhsRNuld9NyVDjihYn6KSbBdrhro+ql9akZ9vc/+aZzs8DdGaA5/Qms62dBAm4KqBDZvpAvLse9hZdbGkpBpzEKB0ItwZzswlQwrLO1JdBOHOJoOwgbkPyQ/FEP7qtO1xYKKspigw9m0KMsNZ8RFo3apSYfqsH5HTft+XGyEk7WBejX+S7wiRG7NPTb0eo5l3ysFvgCRXwOFbWFze+HrMVcjCKeYNgeLPYTMmfa/Q5M9AuRnVFacukRN0pJjNkB36+DmRhkhzfPSa1JV4w2OiA0lCS6lSjsjaDYV4EtqXDEnwpfqqPy72AU1ilwutS/NQaftod+lXjYI73Q6e10haTFZQRlLukb32V8yPthiyF+TFtX0wS0tzmwm6Xyzd/7PWOeHZzNlAgDxqOCDcs=",
+            "target_x25519_pubkey_hex": "6133633965316630356237643234363861633065313335373962646630323436"
+          }
+        }
+      }
+    ],
+    "tag": "send"
+  },
+  {
+    "now_ms": 1800000000001,
+    "principal": "reserved:callosum",
+    "reply": {
+      "result": {
+        "already_sent": true,
+        "status": "sent"
+      }
+    },
+    "request": {
+      "method": "push.confirmation_waiting",
+      "params": {
+        "computer": "22f952e0e97bf8e1ae553cec603b0dc30157d1f6c554c7070286474027ff0800",
+        "computer_name": "Studio",
+        "device": "a3c9e1f05b7d2468ac0e13579bdf0246",
+        "event_ms": 1800000000000,
+        "expires_at_ms": 1800000290123,
+        "request_ref": "3f2a9c41d07b5e86a1c4f9e20d6b7a53"
+      }
+    },
+    "submits": [],
+    "tag": "repeated_send"
+  },
+  {
+    "now_ms": 1800000000002,
+    "principal": "reserved:callosum",
+    "reply": {
+      "result": {
+        "already_sent": false,
+        "status": "withdrawn"
+      }
+    },
+    "request": {
+      "method": "push.confirmation_ended",
+      "params": {
+        "device": "a3c9e1f05b7d2468ac0e13579bdf0246",
+        "event_ms": 1800000000002,
+        "request_ref": "3f2a9c41d07b5e86a1c4f9e20d6b7a53"
+      }
+    },
+    "submits": [
+      {
+        "plaintext": {
+          "computer": "22f952e0e97bf8e1ae553cec603b0dc30157d1f6c554c7070286474027ff0800",
+          "eventAtMs": 1800000000002,
+          "kind": "retraction",
+          "notificationId": "48015eabe73ea52cc26e6c0ded49f9b67b8088d98a4e8db7d84a682a0fadedd5",
+          "request_ref": "3f2a9c41d07b5e86a1c4f9e20d6b7a53"
+        },
+        "submit": {
+          "method": "callosum.push_submit",
+          "params": {
+            "collapse_id": "48015eabe73ea52cc26e6c0ded49f9b67b8088d98a4e8db7d84a682a0fadedd5",
+            "environment": "production",
+            "interruption_level": "active",
+            "kind": "retraction",
+            "sealed_payload_base64": "AtGb8/CCeCyHyxCIaz3VuBGhZRbv03d4i/PUTmOM6TSW6DYivvhqdzP+forvqOguPIW4jYVrUni+WCMgvGmxWT2NdxGTrBjIR1N3Pj8ldSY2ZA1UeGRH5PCqKJ0utgWPXrnAIQGtr6qtjv4hW93/rLRnQ2G/4oQI3/0enpV91dJU2+z8r95ZlpePtxvnZr1M40V/JvY1yVkc09YQje7zfP0N0JMg1EnvZKnsUYMKhg4xTa4VxaeKELs9sm+qD9f1tRvF63NWY0pbfq1jVhzXOZ5JV1UjZwVcVMol8jiI9NHGNCSZZua3FfOy7ytygPv5m76L8ta6euWLie74vm0/i5RKw7YVO/QeGt8EE+4YI/9/AU/cdAqTM8LoaNd1MtNJ0koQBTp/wgY7+ZYCc9Ph0L6Iheg1SHyUaLXS",
+            "target_x25519_pubkey_hex": "6133633965316630356237643234363861633065313335373962646630323436"
+          }
+        }
+      }
+    ],
+    "tag": "withdraw_before_deadline"
+  },
+  {
+    "now_ms": 1800000000002,
+    "principal": "reserved:callosum",
+    "reply": {
+      "result": {
+        "already_sent": true,
+        "status": "withdrawn"
+      }
+    },
+    "request": {
+      "method": "push.confirmation_ended",
+      "params": {
+        "device": "a3c9e1f05b7d2468ac0e13579bdf0246",
+        "event_ms": 1800000000002,
+        "request_ref": "3f2a9c41d07b5e86a1c4f9e20d6b7a53"
+      }
+    },
+    "submits": [],
+    "tag": "repeated_withdrawal"
+  },
+  {
+    "now_ms": 1800000290124,
+    "principal": "reserved:callosum",
+    "reply": {
+      "result": {
+        "already_sent": false,
+        "status": "withdrawn"
+      }
+    },
+    "request": {
+      "method": "push.confirmation_ended",
+      "params": {
+        "device": "a3c9e1f05b7d2468ac0e13579bdf0246",
+        "event_ms": 1800000290124,
+        "request_ref": "6e4e0879de294c37ecb1d52a8a3152dd"
+      }
+    },
+    "submits": [
+      {
+        "plaintext": {
+          "computer": "22f952e0e97bf8e1ae553cec603b0dc30157d1f6c554c7070286474027ff0800",
+          "eventAtMs": 1800000290124,
+          "kind": "retraction",
+          "notificationId": "b485e5b6439363396e074fc5b3f23dbc394e01104ea4e3c294bc94ddc82f0152",
+          "request_ref": "6e4e0879de294c37ecb1d52a8a3152dd"
+        },
+        "submit": {
+          "method": "callosum.push_submit",
+          "params": {
+            "collapse_id": "b485e5b6439363396e074fc5b3f23dbc394e01104ea4e3c294bc94ddc82f0152",
+            "environment": "production",
+            "interruption_level": "active",
+            "kind": "retraction",
+            "sealed_payload_base64": "AtGb8/CCeCyHjopl8eteo9fFuqQ3GqyNUNAPLWfyTny0VhfKYMoQVSfl4GgTMWE7SqiRlVkbpTJVfAy9q/hkW4q8JsHiJh6uSw86qRtSCTJugfmdh4wSTNFwwFIYHurP6j6P67aw3OjNMtzGU+Wt1lbBxEuucJ/o8xofymoNkYbBgQOM63yHUG3tmFqHgQgT1NWuQs95vQHwyJZYP6+0U4lj1nrFKvIMEheRz7YXE20qwC3aj9DIPGK+HZWjpyRh1KuZ/0iLVcQmQaT1Iivcr/m7anxhtKVEDBUSNa5JR4h0QIl5WQmbCZKvH0HGSOps3G8Pg6nIUOOebZRnkc0f/NvAHTMXr0a/KesO9Ylglie6P/yyELfJDDrPaAV7Xlm7A9FcawrYrkjG7sbKrdKadsOfDP4Ud7AtCJlO",
+            "target_x25519_pubkey_hex": "6133633965316630356237643234363861633065313335373962646630323436"
+          }
+        }
+      }
+    ],
+    "tag": "withdraw_after_deadline"
+  },
+  {
+    "now_ms": 1800000000001,
+    "principal": "reserved:callosum",
+    "reply": {
+      "result": {
+        "already_sent": false,
+        "status": "not_sent"
+      }
+    },
+    "request": {
+      "method": "push.confirmation_ended",
+      "params": {
+        "device": "a3c9e1f05b7d2468ac0e13579bdf0246",
+        "event_ms": 1800000000001,
+        "request_ref": "73037b9f4fb1fd573cbb98bc3e5001eb"
+      }
+    },
+    "submits": [],
+    "tag": "withdraw_before_first_success"
+  },
+  {
+    "now_ms": 1800000000000,
+    "principal": "reserved:callosum",
+    "reply": {
+      "error": {
+        "code": "device_unknown",
+        "message": "No paired phone with this fingerprint can receive alerts."
+      }
+    },
+    "request": {
+      "method": "push.confirmation_waiting",
+      "params": {
+        "computer": "22f952e0e97bf8e1ae553cec603b0dc30157d1f6c554c7070286474027ff0800",
+        "computer_name": "Studio",
+        "device": "c5e1a3b27d9f468ace02357bdf135792",
+        "event_ms": 1800000000000,
+        "expires_at_ms": 1800000290123,
+        "request_ref": "3cc18506f6e9ac23087f383e56a658ce"
+      }
+    },
+    "submits": [],
+    "tag": "device_unknown"
+  },
+  {
+    "now_ms": 1800000000000,
+    "principal": "reserved:callosum",
+    "reply": {
+      "error": {
+        "code": "no_acknowledged_key",
+        "message": "This phone hasn't acknowledged the computer's alert sender key, so it can't open the alert."
+      }
+    },
+    "request": {
+      "method": "push.confirmation_waiting",
+      "params": {
+        "computer": "22f952e0e97bf8e1ae553cec603b0dc30157d1f6c554c7070286474027ff0800",
+        "computer_name": "Studio",
+        "device": "b4d0f2a16c8e3579bd1f2468ace01357",
+        "event_ms": 1800000000000,
+        "expires_at_ms": 1800000290123,
+        "request_ref": "cce668391dc6b0e37ac89ec7ba0661ee"
+      }
+    },
+    "submits": [],
+    "tag": "no_acknowledged_key"
+  },
+  {
+    "now_ms": 1800000000000,
+    "principal": "reserved:callosum",
+    "reply": {
+      "error": {
+        "code": "invalid_params",
+        "message": "The alert request is malformed: device and request_ref must be 32 lowercase hex characters, computer 64, and expires_at_ms must be in the future and at most 300,000 ms ahead."
+      }
+    },
+    "request": {
+      "method": "push.confirmation_waiting",
+      "params": {
+        "computer": "22f952e0e97bf8e1ae553cec603b0dc30157d1f6c554c7070286474027ff0800",
+        "computer_name": "Studio",
+        "device": "a3c9e1f05b7d2468ac0e13579bdf0246",
+        "event_ms": 1800000000000,
+        "expires_at_ms": 1800000300001,
+        "request_ref": "2e21e4a7adde0449ee6451b28b4134c5"
+      }
+    },
+    "submits": [],
+    "tag": "expiry_out_of_range"
+  },
+  {
+    "now_ms": 1800000290123,
+    "principal": "reserved:callosum",
+    "reply": {
+      "error": {
+        "code": "invalid_params",
+        "message": "The alert request is malformed: device and request_ref must be 32 lowercase hex characters, computer 64, and expires_at_ms must be in the future and at most 300,000 ms ahead."
+      }
+    },
+    "request": {
+      "method": "push.confirmation_waiting",
+      "params": {
+        "computer": "22f952e0e97bf8e1ae553cec603b0dc30157d1f6c554c7070286474027ff0800",
+        "computer_name": "Studio",
+        "device": "a3c9e1f05b7d2468ac0e13579bdf0246",
+        "event_ms": 1800000000000,
+        "expires_at_ms": 1800000290123,
+        "request_ref": "fa64ea1e82e1206f828ab2a02917c7e9"
+      }
+    },
+    "submits": [],
+    "tag": "expiry_not_future"
+  },
+  {
+    "now_ms": 1800000000000,
+    "principal": "reserved:callosum",
+    "reply": {
+      "error": {
+        "code": "invalid_params",
+        "message": "The alert request is malformed: device and request_ref must be 32 lowercase hex characters, computer 64, and expires_at_ms must be in the future and at most 300,000 ms ahead."
+      }
+    },
+    "request": {
+      "method": "push.confirmation_waiting",
+      "params": {
+        "computer": "22f952e0e97bf8e1ae553cec603b0dc30157d1f6c554c7070286474027ff08009",
+        "computer_name": "Studio",
+        "device": "a3c9e1f05b7d2468ac0e13579bdf0246",
+        "event_ms": 1800000000000,
+        "expires_at_ms": 1800000290123,
+        "request_ref": "3924e621b485247dc386f0e82ebe24be"
+      }
+    },
+    "submits": [],
+    "tag": "computer_key_too_long"
+  },
+  {
+    "now_ms": 1800000000000,
+    "principal": "reserved:callosum",
+    "reply": {
+      "error": {
+        "code": "invalid_params",
+        "message": "The alert request is malformed: device and request_ref must be 32 lowercase hex characters, computer 64, and expires_at_ms must be in the future and at most 300,000 ms ahead."
+      }
+    },
+    "request": {
+      "method": "push.confirmation_waiting",
+      "params": {
+        "computer": "22F952E0E97BF8E1AE553CEC603B0DC30157D1F6C554C7070286474027FF0800",
+        "computer_name": "Studio",
+        "device": "a3c9e1f05b7d2468ac0e13579bdf0246",
+        "event_ms": 1800000000000,
+        "expires_at_ms": 1800000290123,
+        "request_ref": "76eddd4fad7d95f986e04659b62bfb02"
+      }
+    },
+    "submits": [],
+    "tag": "computer_key_uppercase"
+  },
+  {
+    "now_ms": 1800000000000,
+    "principal": "reserved:callosum",
+    "reply": {
+      "error": {
+        "code": "invalid_params",
+        "message": "The alert request is malformed: device and request_ref must be 32 lowercase hex characters, computer 64, and expires_at_ms must be in the future and at most 300,000 ms ahead."
+      }
+    },
+    "request": {
+      "method": "push.confirmation_waiting",
+      "params": {
+        "computer": "22f952e0e97bf8e1ae553cec603b0dc30157d1f6c554c7070286474027ff0800",
+        "computer_name": "Studio",
+        "device": "lab-phone",
+        "event_ms": 1800000000000,
+        "expires_at_ms": 1800000290123,
+        "request_ref": "82cdf5214a2a64dfa82762e704dc3e9c"
+      }
+    },
+    "submits": [],
+    "tag": "device_not_fingerprint"
+  },
+  {
+    "now_ms": 1800000000000,
+    "principal": "reserved:callosum",
+    "reply": {
+      "error": {
+        "code": "invalid_params",
+        "message": "The alert request is malformed: device and request_ref must be 32 lowercase hex characters, computer 64, and expires_at_ms must be in the future and at most 300,000 ms ahead."
+      }
+    },
+    "request": {
+      "method": "push.confirmation_waiting",
+      "params": {
+        "computer": "22f952e0e97bf8e1ae553cec603b0dc30157d1f6c554c7070286474027ff0800",
+        "computer_name": "Studio",
+        "device": "a3c9e1f05b7d2468ac0e13579bdf0246",
+        "event_ms": 1800000000000,
+        "expires_at_ms": 1800000290123,
+        "request_ref": "opaque-reference"
+      }
+    },
+    "submits": [],
+    "tag": "request_ref_not_hex"
+  },
+  {
+    "now_ms": 1800000000000,
+    "principal": "reserved:basal",
+    "reply": {
+      "error": {
+        "code": "caller_not_permitted",
+        "message": "Only Connected Devices' own route may send or withdraw a waiting-confirmation alert."
+      }
+    },
+    "request": {
+      "method": "push.confirmation_waiting",
+      "params": {
+        "computer": "22f952e0e97bf8e1ae553cec603b0dc30157d1f6c554c7070286474027ff0800",
+        "computer_name": "Studio",
+        "device": "a3c9e1f05b7d2468ac0e13579bdf0246",
+        "event_ms": 1800000000000,
+        "expires_at_ms": 1800000290123,
+        "request_ref": "43ed5c457b799abe72e15e5ce5749609"
+      }
+    },
+    "submits": [],
+    "tag": "refused_caller"
+  },
+  {
+    "now_ms": 1800000000001,
+    "principal": null,
+    "reply": {
+      "error": {
+        "code": "caller_not_permitted",
+        "message": "Only Connected Devices' own route may send or withdraw a waiting-confirmation alert."
+      }
+    },
+    "request": {
+      "method": "push.confirmation_ended",
+      "params": {
+        "device": "a3c9e1f05b7d2468ac0e13579bdf0246",
+        "event_ms": 1800000000001,
+        "request_ref": "3f2a9c41d07b5e86a1c4f9e20d6b7a53"
+      }
+    },
+    "submits": [],
+    "tag": "refused_withdrawal_caller"
+  }
+]

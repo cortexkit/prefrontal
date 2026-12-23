@@ -1,0 +1,16 @@
+{
+  "reply": {
+    "code": "operator_carrier_required",
+    "message": "work.row requires an attested operator app route"
+  },
+  "request": {
+    "method": "work.row",
+    "params": {
+      "id": "wi_bg_native"
+    }
+  },
+  "route": {
+    "harness": "opencode",
+    "principal": "unverified"
+  }
+}

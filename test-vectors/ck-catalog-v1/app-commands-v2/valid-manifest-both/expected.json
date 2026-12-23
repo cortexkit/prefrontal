@@ -1,0 +1,1 @@
+{"commands":[{"command":"create_draft","operation":"stage"},{"command":"send","operation":"deliver"}],"kind":"manifest","reach_digest":"sha256:ba0d8ef31ae930020c3d8cf254e94de8bbc5775e56ecb73f4d71d8de98281ecb"}

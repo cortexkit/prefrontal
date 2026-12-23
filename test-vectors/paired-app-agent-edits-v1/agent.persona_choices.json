@@ -1,0 +1,33 @@
+{
+  "frame": "response",
+  "reply": {
+    "result": {
+      "choices": [
+        {
+          "current": true,
+          "default": true,
+          "description": "Default catalog test persona.",
+          "id": "@cortexkit/persona-swe-head",
+          "selectable": true,
+          "source": {
+            "kind": "catalog",
+            "package": "@cortexkit/persona-swe-head",
+            "version": "1.2.3"
+          },
+          "title": "SWE head"
+        }
+      ]
+    }
+  },
+  "request": {
+    "method": "agent.persona_choices",
+    "params": {
+      "agentId": "agent_0000000000000001"
+    }
+  },
+  "route": {
+    "class": "app",
+    "harness": "fed-app:1010101010101010",
+    "principal": "reserved:callosum"
+  }
+}

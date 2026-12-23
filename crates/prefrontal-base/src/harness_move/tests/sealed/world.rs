@@ -1,0 +1,866 @@
+//! Owners that keep state, as the real ones do. Each remembers its answers by
+//! request key, insists that a repeat carries the same content, and refuses what
+//! a real owner refuses. A test can stop the driver at any call, before the
+//! owner acted or after it, so that its reply is lost.
+
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex, MutexGuard},
+};
+
+use async_trait::async_trait;
+use prefrontal_core_store::{
+    dev_descriptor,
+    inbox::InboxTarget,
+    open_migrated_for_tests,
+    runner_head::{
+        switch_harness::{app::AppSwitchStall, SwitchHistory},
+        RunnerHeadBinding,
+    },
+    AlfonsoCoreStore,
+};
+use prefrontal_test_support::ScratchDir;
+use serde::{de::DeserializeOwned, Serialize};
+use serde_json::{json, Value};
+use tokio::sync::Notify;
+
+use super::checks::part;
+use crate::{
+    harness_move::{ports::*, start::runner_module, tests::held_sends::Sends, DriverRegistry},
+    inbox::runner_head::RunnerHeadAdapter,
+    llm_runner_consumer::catalog_policy::CatalogPolicy,
+};
+
+pub const HEAD: &str = "sealed-head";
+pub const FIRST: &str = "ses_first";
+/// Messages the model still sees; the ones before them are closed.
+const IN_USE: u64 = 3;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Stop {
+    BeforeTheOwnerActed,
+    BeforeTheReplyArrived,
+}
+
+/// A chat as its runner has it: the parts, then messages `first` to `last`.
+#[derive(Clone, Debug)]
+pub struct ChatState {
+    pub runner: String,
+    pub parts: Vec<SealedPart>,
+    pub first: u64,
+    pub last: u64,
+    pub frozen_by: Option<String>,
+    pub staged: bool,
+    pub left: bool,
+}
+
+impl ChatState {
+    /// Every message from 1 to the newest exists exactly once.
+    pub fn assert_whole(&self, last: u64) {
+        let mut next = 1;
+        for part in &self.parts {
+            assert_eq!(part.first, next, "{self:?}");
+            next = part.through.ordinal + 1;
+        }
+        assert_eq!((self.first, self.last), (next, last), "{self:?}");
+    }
+}
+
+type Polls = Box<dyn FnMut(u64) -> Option<SealedFreeze> + Send>;
+
+pub struct State {
+    pub calls: Vec<String>,
+    /// Whether the inbox was held when each call was made.
+    pub held: Vec<bool>,
+    pub effects: Vec<String>,
+    answers: BTreeMap<String, (Value, Option<Value>)>,
+    pub chats: BTreeMap<String, ChatState>,
+    /// The freeze answers before the source is frozen and idle.
+    pub polls: Polls,
+    polled: u64,
+    pub stop: Option<(usize, Stop)>,
+    pub seals: bool,
+    pub compaction: bool,
+    /// What the last model request took.
+    pub size: u64,
+    pub limit: Option<u64>,
+    pub freeze_refusal: Option<&'static str>,
+    pub edit_list: Option<fn(&mut Vec<SealedPart>)>,
+    pub import_refusal: Option<&'static str>,
+    /// How the source fails to drop a package.
+    pub release_failure: Option<CallFailure>,
+}
+
+impl State {
+    /// Every request under one key must be the same.
+    fn same_request(&mut self, key: &str, request: &impl Serialize) {
+        let request = json!(request);
+        let (first, _) = self
+            .answers
+            .entry(key.into())
+            .or_insert_with(|| (request.clone(), None));
+        assert_eq!(*first, request, "{key} was reused for another request");
+    }
+
+    /// Act once for a key, and answer every repeat with the first answer.
+    fn once<T: Serialize + DeserializeOwned>(
+        &mut self,
+        key: &str,
+        request: &impl Serialize,
+        act: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        self.same_request(key, request);
+        if let Some(answer) = self.answers[key].1.clone() {
+            return serde_json::from_value(answer).unwrap();
+        }
+        let answer = act(self);
+        self.effects.push(key.into());
+        self.answers.get_mut(key).unwrap().1 = Some(json!(answer));
+        answer
+    }
+
+    fn chat(&mut self, session: &str) -> &mut ChatState {
+        let chat = self.chats.get_mut(session).expect("a known chat");
+        assert!(!chat.left, "{session} was left for good");
+        chat
+    }
+
+    /// Seal every closed message. A runner lets its own last part grow and
+    /// starts a new one after a part of another runner.
+    fn seal(&mut self, session: &str) -> SealedHistory {
+        let (size, limit, edit) = (self.size, self.limit, self.edit_list);
+        let chat = self.chat(session);
+        let border = chat.last - IN_USE;
+        if border >= chat.first {
+            let grows = chat
+                .parts
+                .last()
+                .filter(|part| part.store == chat.runner)
+                .map(|part| part.first);
+            if grows.is_some() {
+                chat.parts.pop();
+            }
+            let first = grows.unwrap_or(chat.first);
+            chat.parts.push(part(&chat.runner, first, border));
+            chat.first = border + 1;
+        }
+        let mut parts = chat.parts.clone();
+        if let Some(edit) = edit {
+            edit(&mut parts);
+        }
+        SealedHistory {
+            parts,
+            fits: limit.is_some_and(|limit| size <= limit),
+            through: NewestMessage {
+                mid: format!("m{}", chat.last),
+                source_entry: chat.last,
+            },
+        }
+    }
+}
+
+pub struct World {
+    store: Arc<AlfonsoCoreStore>,
+    state: Mutex<State>,
+    stopped: Arc<Notify>,
+}
+
+impl World {
+    pub fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap()
+    }
+
+    async fn call<T>(&self, name: &str, act: impl FnOnce(&mut State) -> T) -> T {
+        let held = self
+            .store
+            .inbox_move_hold_active(&InboxTarget::Head(HEAD.into()))
+            .unwrap();
+        let stop = {
+            let mut state = self.state();
+            state.calls.push(name.into());
+            state.held.push(held);
+            let now = state.calls.len();
+            state.stop.take_if(|(at, _)| *at == now)
+        };
+        if matches!(stop, Some((_, Stop::BeforeTheOwnerActed))) {
+            self.stopped.notify_one();
+            std::future::pending::<()>().await;
+        }
+        let answer = act(&mut self.state());
+        if stop.is_some() {
+            self.stopped.notify_one();
+            std::future::pending::<()>().await;
+        }
+        answer
+    }
+}
+
+#[async_trait]
+impl SealedRunner for World {
+    async fn sealed_stores(&self, runner: &str, _: &str) -> CallResult<Option<SealedStores>> {
+        Ok(self.state().seals.then(|| SealedStores {
+            store: runner.into(),
+            reads: vec!["thalamus-harness".into(), "broca".into()],
+        }))
+    }
+
+    async fn freeze_sealed(
+        &self,
+        source: &RunnerHeadBinding,
+        request: &SealedFreezeRequest,
+    ) -> CallResult<Answer<SealedFreeze, Refused>> {
+        Ok(self
+            .call("freeze", |state| {
+                state.same_request(&request.request_key, request);
+                if let Some(code) = state.freeze_refusal {
+                    state.chat(&source.native_session).frozen_by = Some(request.move_id.clone());
+                    return Answer::Refused(Refused {
+                        code: code.into(),
+                        message: "refused".into(),
+                    });
+                }
+                let answered = state.answers[&request.request_key].1.is_some();
+                if !answered {
+                    let polled = state.polled;
+                    state.polled += 1;
+                    if let Some(answer) = (state.polls)(polled) {
+                        if !matches!(answer, SealedFreeze::Sealing { .. }) {
+                            state.chat(&source.native_session).frozen_by =
+                                Some(request.move_id.clone());
+                        }
+                        return Answer::Accepted(answer);
+                    }
+                }
+                let sealed = state.once(&request.request_key, request, |state| {
+                    state.chat(&source.native_session).frozen_by = Some(request.move_id.clone());
+                    (state.size > 0).then(|| state.seal(&source.native_session))
+                });
+                Answer::Accepted(SealedFreeze::Frozen(sealed))
+            })
+            .await)
+    }
+
+    async fn export_sealed(
+        &self,
+        source: &RunnerHeadBinding,
+        request: &SealedExportRequest,
+    ) -> CallResult<Answer<MovePackage, Refused>> {
+        Ok(self
+            .call("export", |state| {
+                let package = state.once(&request.request_key, request, |state| {
+                    let chat = state.chat(&source.native_session);
+                    assert_eq!(chat.frozen_by.as_ref(), Some(&request.move_id));
+                    assert_eq!(request.through_mid, format!("m{}", chat.last));
+                    MovePackage {
+                        runner_module: chat.runner.clone(),
+                        package_id: format!("{}-{}", chat.first, chat.last),
+                        bytes: 10,
+                        sha256: "package".into(),
+                    }
+                });
+                Answer::Accepted(package)
+            })
+            .await)
+    }
+
+    async fn import_sealed(
+        &self,
+        request: &SealedImportRequest,
+    ) -> CallResult<Answer<SealedImport, Refused>> {
+        Ok(self
+            .call("import", |state| {
+                if let Some(code) = state.import_refusal {
+                    return Answer::Refused(Refused {
+                        code: code.into(),
+                        message: "refused".into(),
+                    });
+                }
+                let import = state.once(&request.request_key, request, |state| {
+                    let session = request.session_name.clone();
+                    let (first, last) = request.package.package_id.split_once('-').unwrap();
+                    let staged = ChatState {
+                        runner: request.runner.clone(),
+                        parts: request.parts.clone(),
+                        first: first.parse().unwrap(),
+                        last: last.parse().unwrap(),
+                        frozen_by: None,
+                        staged: true,
+                        left: false,
+                    };
+                    let earlier = state.chats.insert(session.clone(), staged);
+                    assert!(earlier.is_none(), "{session} exists already");
+                    SealedImport {
+                        session_ref_new: format!("ref:{session}"),
+                        // The harness may give the session an id of its own,
+                        // which no route and no binding may ever use.
+                        session_id_new: format!("own:{session}"),
+                        list: MoveList {
+                            id: format!("list-{}", request.move_id),
+                            messages: 3,
+                            bytes: 30,
+                            sha256: "list".into(),
+                        },
+                    }
+                });
+                Answer::Accepted(import)
+            })
+            .await)
+    }
+
+    async fn abort_sealed(
+        &self,
+        chat: &Chat,
+        request: &SealedMoveCall,
+    ) -> CallResult<Answer<(), Refused>> {
+        Ok(self
+            .call("abort", |state| {
+                state.once(&request.request_key, &(chat, request), |state| {
+                    if state
+                        .chats
+                        .get(&chat.session)
+                        .is_some_and(|chat| chat.staged)
+                    {
+                        state.chats.remove(&chat.session);
+                    } else if let Some(chat) = state.chats.get_mut(&chat.session) {
+                        assert!(!chat.left);
+                        chat.frozen_by.take_if(|by| *by == request.move_id);
+                    }
+                });
+                Answer::Accepted(())
+            })
+            .await)
+    }
+
+    async fn install_sealed_view(
+        &self,
+        switch_id: &str,
+        destination: &Chat,
+        request: &InstallViewRequest,
+    ) -> CallResult<Answer<(), Refused>> {
+        Ok(self
+            .call("view", |state| {
+                let key = format!("{switch_id}:view");
+                state.once(&key, &(destination, request), |state| {
+                    assert!(state.chat(&destination.session).staged);
+                });
+                Answer::Accepted(())
+            })
+            .await)
+    }
+
+    async fn release_package(
+        &self,
+        source: &RunnerHeadBinding,
+        package_id: &str,
+    ) -> CallResult<Answer<(), Refused>> {
+        self.call("release_package", |state| {
+            if let Some(failure) = state.release_failure.clone() {
+                return Err(failure);
+            }
+            // The driver asks again when it lost the answer to `leave`, so the
+            // session may have been left already.
+            let chat = &state.chats[&source.native_session];
+            assert_eq!(package_id, format!("{}-{}", chat.first, chat.last));
+            state.once(&format!("release:{package_id}"), &package_id, |_| ());
+            Ok(Answer::Accepted(()))
+        })
+        .await
+    }
+
+    async fn leave(
+        &self,
+        source: &RunnerHeadBinding,
+        request: &SealedMoveCall,
+    ) -> CallResult<Answer<(), Refused>> {
+        Ok(self
+            .call("leave", |state| {
+                state.once(&request.request_key, request, |state| {
+                    let running = state
+                        .chats
+                        .values()
+                        .filter(|chat| !chat.staged && !chat.left)
+                        .count();
+                    assert_eq!(running, 2, "the new chat must run before the old one ends");
+                    let chat = state.chat(&source.native_session);
+                    assert_eq!(chat.frozen_by.as_ref(), Some(&request.move_id));
+                    chat.left = true;
+                });
+                Answer::Accepted(())
+            })
+            .await)
+    }
+}
+
+/// The calls of a copy switch, for a sealed one that starts over as a copy.
+#[async_trait]
+impl Thalamus for World {
+    async fn freeze(&self, switch_id: &str, source: &RunnerHeadBinding) -> CallResult<Freeze> {
+        self.call("copy_freeze", |state| {
+            let chat = state.chat(&source.native_session);
+            assert_eq!(chat.frozen_by, None, "the sealed freeze must be lifted");
+            chat.frozen_by = Some(format!("copy of {switch_id}"));
+        })
+        .await;
+        Ok(Freeze::Frozen)
+    }
+
+    async fn translate(
+        &self,
+        switch_id: &str,
+        source: &RunnerHeadBinding,
+        request: &TranslateRequest,
+    ) -> CallResult<Answer<Translation, TranslateRefusal>> {
+        let session = request
+            .session_name
+            .clone()
+            .unwrap_or_else(|| format!("ses_minted_{switch_id}"));
+        self.call("translate", |state| {
+            let mut copy = state.chat(&source.native_session).clone();
+            assert!(copy.parts.is_empty(), "a copy would lose the sealed parts");
+            copy.staged = true;
+            copy.frozen_by = None;
+            state.chats.insert(session.clone(), copy);
+        })
+        .await;
+        Ok(Answer::Accepted(Translation::Thalamus {
+            session_ref_new: format!("ref:{session}"),
+            session_id_new: session,
+            list: MoveList {
+                id: "copy-list".into(),
+                messages: 1,
+                bytes: 1,
+                sha256: "copy".into(),
+            },
+        }))
+    }
+
+    async fn abort(
+        &self,
+        switch_id: &str,
+        source: &RunnerHeadBinding,
+    ) -> CallResult<Answer<(), Refused>> {
+        self.call("copy_abort", |state| {
+            state.chats.retain(|_, chat| !chat.staged);
+            state
+                .chat(&source.native_session)
+                .frozen_by
+                .take_if(|by| *by == format!("copy of {switch_id}"));
+        })
+        .await;
+        Ok(Answer::Accepted(()))
+    }
+
+    async fn install_view(
+        &self,
+        _: &str,
+        _: &RunnerHeadBinding,
+        _: &str,
+        _: &InstallViewRequest,
+    ) -> CallResult<Answer<(), Refused>> {
+        self.call("copy_view", |_| Ok(Answer::Accepted(()))).await
+    }
+
+    async fn release_source(
+        &self,
+        _: &str,
+        _: &RunnerHeadBinding,
+    ) -> CallResult<Answer<Release, Refused>> {
+        panic!("a sealed switch leaves its source and never releases it")
+    }
+}
+
+#[async_trait]
+impl ModelRunner for World {
+    async fn import(&self, _: &ImportRequest) -> CallResult<Answer<MoveList, ImportRefusal>> {
+        panic!("a sealed switch doesn't import a copy")
+    }
+
+    async fn release(&self, _: &str, _: &Chat) -> CallResult<Answer<Release, Refused>> {
+        panic!("a sealed switch aborts its destination and never releases it")
+    }
+
+    async fn install_view(
+        &self,
+        _: &str,
+        _: &Chat,
+        _: &InstallViewRequest,
+    ) -> CallResult<Answer<(), Refused>> {
+        panic!("a sealed switch installs its view with the sealed call")
+    }
+}
+
+#[async_trait]
+impl MagicContext for World {
+    async fn follows_sealed_history(&self) -> CallResult<bool> {
+        Ok(self.state().compaction)
+    }
+
+    async fn wrapup_start(
+        &self,
+        _: &str,
+        chat: &Chat,
+    ) -> CallResult<Answer<WrapUpStart, WrapUpRefusal>> {
+        Ok(self
+            .call("wrap_up", |state| {
+                let chat = state.chat(&chat.session);
+                assert!(chat.frozen_by.is_some());
+                Answer::Accepted(WrapUpStart::NothingToDo {
+                    through_message_id: Some(format!("m{}", chat.last)),
+                })
+            })
+            .await)
+    }
+
+    async fn summarizer_watch(&self, _: &str, _: &Chat) -> CallResult<Box<dyn SummarizerWatch>> {
+        panic!("the summary needs no wait here")
+    }
+
+    async fn summarizer_read(&self, _: &str, _: &Chat) -> CallResult<SummarizerRead> {
+        panic!("the summary needs no wait here")
+    }
+
+    async fn move_check(&self, request: &MoveRequest) -> CallResult<MoveCheck> {
+        self.call("check", |state| {
+            assert!(state.chat(&request.destination.session).staged);
+            state.same_request(&format!("{}:check", request.switch_id), request);
+        })
+        .await;
+        Ok(MoveCheck::Ok)
+    }
+
+    async fn move_run(&self, request: &MoveRequest) -> CallResult<MoveRun> {
+        self.call("move_run", |state| {
+            state.once(&format!("{}:run", request.switch_id), request, |_| ());
+        })
+        .await;
+        Ok(MoveRun::Done {
+            view: json!({"moved": true}),
+            tag_checkpoint: json!({"floor": 1}),
+            source_advanced: false,
+        })
+    }
+}
+
+#[async_trait]
+impl Aft for World {
+    async fn copy_session(&self, request: &CodeHistoryRequest) -> CallResult<CodeHistoryCopy> {
+        self.call("code_history", |state| {
+            state.once(&request.request_key, request, |_| ());
+        })
+        .await;
+        Ok(CodeHistoryCopy::Done {
+            undo_files: 1,
+            undo_entries: 1,
+            checkpoints: 1,
+            dropped: BTreeMap::new(),
+            already_done: false,
+        })
+    }
+}
+
+#[async_trait]
+impl Start for World {
+    async fn input_limit(&self, _: &str, _: &Value) -> Option<u64> {
+        // Each read finds another limit, as after a catalog update. Only the
+        // first one may ever be sent.
+        self.call("input_limit", |state| {
+            state.limit = state.limit.map(|limit| limit + 1);
+            state.limit
+        })
+        .await
+    }
+
+    /// The runtime's commit path, which for a sealed switch stops before finish.
+    async fn commit_thalamus(&self, switch_id: &str) -> CallResult<()> {
+        let store = &self.store;
+        self.call("commit", |state| {
+            let now = crate::clock::now_ms();
+            let row = store.runner_head_switch(switch_id).unwrap().unwrap();
+            let mut binding = row.destination.unwrap();
+            state.once(&format!("{switch_id}:start"), &(), |state| {
+                state.chat(&binding.native_session).staged = false;
+            });
+            if binding.adopted_at_ms.is_none() {
+                if binding.plan_identity.is_empty() {
+                    binding.plan_identity = format!("plan-{switch_id}");
+                    binding.plan = json!({"items": []});
+                    assert!(store
+                        .pin_runner_head_switch_plan(switch_id, &binding)
+                        .unwrap());
+                }
+                assert!(store.authorize_runner_head_switch_start(switch_id).unwrap());
+                assert!(store
+                    .record_runner_head_switch_host_start(switch_id, &json!({}), now)
+                    .unwrap());
+                assert!(store
+                    .confirm_runner_head_switch_adopted(switch_id, now)
+                    .unwrap());
+            }
+            if row.history == SwitchHistory::Copy {
+                state.chats.retain(|_, chat| chat.frozen_by.is_none());
+                assert!(store.finish_runner_head_switch(switch_id, now).unwrap());
+            }
+        })
+        .await;
+        Ok(())
+    }
+
+    async fn compose_broca(
+        &self,
+        switch_id: &str,
+        _: &RunnerHeadBinding,
+    ) -> CallResult<ComposedPlan> {
+        self.call("compose", |_| ()).await;
+        Ok(ComposedPlan {
+            plan: json!({"items": []}),
+            identity: format!("plan-{switch_id}"),
+            route_projection: None,
+        })
+    }
+
+    async fn first_send(
+        &self,
+        pinned: &RunnerHeadBinding,
+        request: &FirstSend,
+    ) -> CallResult<Answer<Value, Refused>> {
+        self.call("first_send", |state| {
+            state.once(&request.send_id, &(pinned, request), |state| {
+                state.chat(&pinned.native_session).staged = false;
+            });
+        })
+        .await;
+        Ok(Answer::Accepted(json!({"state": "active"})))
+    }
+
+    async fn register(&self, switch_id: &str, destination: &RunnerHeadBinding) -> CallResult<()> {
+        self.call("register", |state| {
+            state.once(
+                &format!("{switch_id}:register"),
+                &Chat::from(destination),
+                |_| (),
+            );
+        })
+        .await;
+        Ok(())
+    }
+
+    async fn end_binding(&self, switch_id: &str, source: &RunnerHeadBinding) -> CallResult<()> {
+        self.call("end_binding", |state| {
+            state.once(
+                &format!("{switch_id}:end_binding"),
+                &Chat::from(source),
+                |_| (),
+            );
+        })
+        .await;
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl Notices for World {
+    async fn person_stuck(&self, id: &str, episode: i64, _: &str) -> CallResult<()> {
+        panic!("{id} got stuck, episode {episode}")
+    }
+
+    async fn alfonso_done(&self, _: &str, key: &str, text: &str) -> CallResult<()> {
+        self.notice(key, text).await
+    }
+
+    async fn person_stalled(&self, id: &str, stall: AppSwitchStall, text: &str) -> CallResult<()> {
+        self.notice(&format!("{id}:{}:person", stall.as_str()), text)
+            .await
+    }
+
+    async fn alfonso_stalled(
+        &self,
+        _: &str,
+        _: AppSwitchStall,
+        key: &str,
+        text: &str,
+    ) -> CallResult<()> {
+        self.notice(key, text).await
+    }
+}
+
+impl World {
+    async fn notice(&self, key: &str, text: &str) -> CallResult<()> {
+        self.call("notice", |state| {
+            state.once(key, &text, |_| ());
+        })
+        .await;
+        Ok(())
+    }
+}
+
+pub struct Rig {
+    _scratch: ScratchDir,
+    pub store: Arc<AlfonsoCoreStore>,
+    pub world: Arc<World>,
+    pub registry: DriverRegistry,
+    pub sends: Arc<Sends>,
+    pub adapter: RunnerHeadAdapter,
+    pub catalog: Option<Arc<CatalogPolicy>>,
+}
+
+impl Rig {
+    /// A chat of ten messages on OpenCode 2 that nothing has moved yet. The
+    /// source seals in two steps and then still runs one accepted message.
+    pub fn new() -> Self {
+        Self::on("opencode2")
+    }
+
+    pub fn on(harness: &str) -> Self {
+        Self::with_catalog(harness, None)
+    }
+
+    pub fn with_catalog(harness: &str, catalog: Option<Arc<CatalogPolicy>>) -> Self {
+        let scratch = ScratchDir::new("sealed-switch");
+        let store = Arc::new(
+            open_migrated_for_tests(&dev_descriptor(
+                "sealed-switch",
+                scratch.join("store.db").to_string_lossy(),
+            ))
+            .unwrap(),
+        );
+        store
+            .register_inbox_test_head(HEAD, harness, FIRST)
+            .unwrap();
+        let source = RunnerHeadBinding {
+            agent_id: HEAD.into(),
+            runner_module: "thalamus-harness".into(),
+            harness: harness.into(),
+            native_session: FIRST.into(),
+            project_root: "/project".into(),
+            model: model(),
+            plan: json!({"items": []}),
+            plan_identity: "source-plan".into(),
+            host_started_at_ms: Some(1),
+            adopted_at_ms: Some(1),
+        };
+        store.record_runner_head_plan(&source, 1).unwrap();
+        assert!(store
+            .mark_runner_head_host_started(HEAD, "source-plan", 1)
+            .unwrap());
+        assert!(store
+            .mark_runner_head_adopted(HEAD, "source-plan", 1)
+            .unwrap());
+        let world = Arc::new(World {
+            store: store.clone(),
+            state: Mutex::new(State {
+                calls: vec![],
+                held: vec![],
+                effects: vec![],
+                answers: BTreeMap::new(),
+                chats: BTreeMap::from([(
+                    FIRST.into(),
+                    ChatState {
+                        runner: "thalamus-harness".into(),
+                        parts: vec![],
+                        first: 1,
+                        last: 10,
+                        frozen_by: None,
+                        staged: false,
+                        left: false,
+                    },
+                )]),
+                polls: Box::new(|poll| match poll {
+                    0 | 1 => Some(SealedFreeze::Sealing {
+                        done: poll * 3,
+                        total: 7,
+                    }),
+                    2 => Some(SealedFreeze::Busy(None)),
+                    _ => None,
+                }),
+                polled: 0,
+                stop: None,
+                seals: true,
+                compaction: true,
+                size: 100,
+                limit: Some(1_000),
+                freeze_refusal: None,
+                edit_list: None,
+                import_refusal: None,
+                release_failure: None,
+            }),
+            stopped: Arc::default(),
+        });
+        let sends = Sends::new(store.clone(), world.stopped.clone());
+        let adapter =
+            RunnerHeadAdapter::new(store.clone(), sends.clone()).with_head_catalog(catalog.clone());
+        let registry = DriverRegistry::new(
+            store.clone(),
+            world.clone(),
+            world.clone(),
+            world.clone(),
+            world.clone(),
+            world.clone(),
+            world.clone(),
+            Arc::new(adapter.clone()),
+        );
+        Self {
+            _scratch: scratch,
+            store,
+            world,
+            registry,
+            sends,
+            adapter,
+            catalog,
+        }
+    }
+
+    pub fn binding(&self) -> RunnerHeadBinding {
+        self.store.runner_head_binding(HEAD).unwrap().unwrap()
+    }
+
+    /// Receipts that reached the inbox for a send already settled another way.
+    pub fn alarms(&self) -> i64 {
+        rusqlite::Connection::open(self._scratch.join("store.db"))
+            .unwrap()
+            .query_row("SELECT count(*) FROM inbox_alarm", [], |r| r.get(0))
+            .unwrap()
+    }
+
+    pub fn held(&self) -> bool {
+        self.store
+            .inbox_move_hold_active(&InboxTarget::Head(HEAD.into()))
+            .unwrap()
+    }
+
+    /// Drive a switch until its driver has nothing left to do, starting a new
+    /// driver whenever the world stopped the last one.
+    pub async fn drive(&self, id: &str, after_a_stop: impl Fn(&Self)) {
+        while let Some(mut task) = self.registry.spawn_or_signal(id) {
+            tokio::select! {
+                done = &mut task => {
+                    done.unwrap();
+                    return;
+                }
+                _ = self.world.stopped.notified() => {
+                    task.abort();
+                    assert!(task.await.unwrap_err().is_cancelled());
+                    after_a_stop(self);
+                }
+            }
+        }
+        panic!("another driver runs this switch");
+    }
+
+    pub fn assert_running_only(&self, session: &str) {
+        for (name, chat) in &self.world.state().chats {
+            assert!(!chat.staged, "{name} was left staged");
+            assert_eq!(chat.left, name != session, "{name}");
+            assert!(name != session || chat.frozen_by.is_none(), "{name}");
+        }
+        assert_eq!(self.binding().native_session, session);
+        assert_eq!(
+            self.binding().runner_module,
+            runner_module(&self.binding().harness)
+        );
+        assert!(!self.held());
+    }
+}
+
+pub fn model() -> Value {
+    json!({"provider": "anthropic", "model": "test"})
+}

@@ -1,0 +1,376 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  # A manual run is a maintainer's signing rehearsal: it builds, signs, notarizes and
+  # verifies without writing to GitHub Releases. It needs the project's Apple credentials,
+  # which are secrets of the `release` environment, and fails in a fork without them.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verify release version and source
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      revision: ${{ steps.source.outputs.revision }}
+      version: ${{ steps.source.outputs.version }}
+      rust-toolchain: ${{ steps.inputs.outputs.rust-toolchain }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check public tree privacy
+        run: python3 scripts/check-public-tree.py
+
+      - name: Read shared tool versions
+        id: inputs
+        run: bash scripts/ci/read-tool-versions.sh
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: ${{ steps.inputs.outputs.rust-toolchain }}
+          components: rustfmt, clippy
+
+      - name: Compare the tag against the prefrontal-core-module crate version
+        id: source
+        shell: bash
+        run: |
+          revision=$(git rev-parse HEAD)
+          [[ "$revision" == "$(git rev-parse --verify "${GITHUB_SHA}^{commit}")" ]]
+          version=$(cargo metadata --locked --no-deps --format-version 1 \
+            | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "prefrontal-core-module"))')
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
+              echo "::error::tag $GITHUB_REF_NAME does not match the prefrontal-core-module crate version $version"
+              exit 1
+            fi
+          fi
+          printf 'revision=%s\nversion=%s\n' "$revision" "$version" >> "$GITHUB_OUTPUT"
+
+      - name: Require a core floor and green push CI for a publishable tag
+        if: github.event_name == 'push'
+        shell: bash
+        env:
+          REVISION: ${{ steps.source.outputs.revision }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          floor=$(python3 scripts/release/assets.py check-floor)
+          # Setup refuses a module on a computer whose core is older than this.
+          if ! gh api "repos/cortexkit/subconscious/releases/tags/subc-core-v$floor" --silent; then
+            echo "::error::core $floor has no public release, so nobody could install this version"
+            exit 1
+          fi
+          # Push CI runs on main. The final rust job verifies all test reports.
+          if ! git merge-base --is-ancestor "$REVISION" origin/main; then
+            echo "::error::$REVISION has not landed on origin/main"
+            exit 1
+          fi
+          runs=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$REVISION" --branch main \
+            --event push --status success --limit 100 --json databaseId --jq '.[].databaseId')
+          for run in $runs; do
+            green=$(gh run view "$run" --repo "$GITHUB_REPOSITORY" --json status,conclusion,event,headBranch,headSha,jobs \
+              | jq --arg revision "$REVISION" '
+                .headSha == $revision and .headBranch == "main" and .event == "push"
+                and .status == "completed" and .conclusion == "success"
+                and ([.jobs[] | select(.name == "rust" and .status == "completed" and .conclusion == "success")
+                      | .steps[] | select(.name == "Verify the completed public test set") | .conclusion] == ["success"])
+              ')
+            if [[ "$green" == true ]]; then
+              echo "Verified push CI run $run for $REVISION"
+              exit 0
+            fi
+          done
+          echo "::error::no successful ci.yml push run on main verified the public test set for $REVISION"
+          exit 1
+
+  build:
+    name: Build ${{ matrix.target }}
+    needs: verify
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    # The signing credentials belong to this environment, which admits only main
+    # and version tags. A workflow changed on another branch can't read them.
+    environment: release
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: darwin-arm64
+            runner: macos-latest
+          - target: linux-x64
+            runner: ubuntu-latest
+            rust_target: x86_64-unknown-linux-gnu
+            zig_sha256: 02aa270f183da276e5b5920b1dac44a63f1a49e55050ebde3aecc9eb82f93239
+            zigbuild_sha256: c636e4f72b6f40a40ddf0414c8c6056f78b87eea3be0edf01f08d65fa028a373
+          - target: linux-arm64
+            runner: ubuntu-24.04-arm
+            rust_target: aarch64-unknown-linux-gnu
+            zig_sha256: 958ed7d1e00d0ea76590d27666efbf7a932281b3d7ba0c6b01b0ff26498f667f
+            zigbuild_sha256: 5917d5416884cba0f23c2653016f7f2df2ec04e74eb6b259598fecc066f8c429
+          - target: windows-x64
+            runner: windows-2025
+            rust_target: x86_64-pc-windows-msvc
+          - target: windows-arm64
+            runner: windows-11-arm
+            rust_target: aarch64-pc-windows-msvc
+    env:
+      RELEASE_TARGET: ${{ matrix.target }}
+      RELEASE_REVISION: ${{ needs.verify.outputs.revision }}
+      RELEASE_VERSION: ${{ needs.verify.outputs.version }}
+      RELEASE_RUST_TARGET: ${{ matrix.rust_target }}
+      RELEASE_DIR: ${{ matrix.rust_target && format('target/{0}/release', matrix.rust_target) || 'target/release' }}
+      RELEASE_PYTHON: ${{ startsWith(matrix.target, 'windows-') && 'python' || 'python3' }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Preserve LF line endings for Git Bash
+        if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.verify.outputs.revision }}
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: ${{ needs.verify.outputs.rust-toolchain }}
+          components: rustfmt, clippy
+
+      - name: Require the native runner and Rust toolchain
+        id: native
+        run: |
+          host=$(rustc --print host-tuple)
+          host=${host%$'\r'}
+          case "$RELEASE_TARGET:$RUNNER_ARCH:$host" in
+            darwin-arm64:ARM64:aarch64-apple-darwin) ;;
+            linux-x64:X64:x86_64-unknown-linux-gnu|linux-arm64:ARM64:aarch64-unknown-linux-gnu) ;;
+            windows-x64:X64:x86_64-pc-windows-msvc|windows-arm64:ARM64:aarch64-pc-windows-msvc) ;;
+            *) echo "::error::$RELEASE_TARGET requires a native runner and Rust toolchain; found $RUNNER_ARCH / $host"; exit 1 ;;
+          esac
+          printf 'target=%s\n' "$host" >> "$GITHUB_OUTPUT"
+
+      - name: Install Zig and cargo-zigbuild
+        if: runner.os == 'Linux'
+        env:
+          ZIG_VERSION: '0.15.2'
+          CARGO_ZIGBUILD_VERSION: '0.23.0'
+          ZIG_SHA256: ${{ matrix.zig_sha256 }}
+          CARGO_ZIGBUILD_SHA256: ${{ matrix.zigbuild_sha256 }}
+        run: |
+          cd "$RUNNER_TEMP"
+          zig="zig-${RELEASE_RUST_TARGET%%-*}-linux-$ZIG_VERSION"
+          zigbuild="cargo-zigbuild-$RELEASE_RUST_TARGET"
+          curl --fail --silent --show-error --location --retry 3 -o "$zig.tar.xz" \
+            "https://ziglang.org/download/$ZIG_VERSION/$zig.tar.xz"
+          curl --fail --silent --show-error --location --retry 3 -o "$zigbuild.tar.xz" \
+            "https://github.com/rust-cross/cargo-zigbuild/releases/download/v$CARGO_ZIGBUILD_VERSION/$zigbuild.tar.xz"
+          sha256sum --check <<EOF
+          $ZIG_SHA256  $zig.tar.xz
+          $CARGO_ZIGBUILD_SHA256  $zigbuild.tar.xz
+          EOF
+          tar -xJf "$zig.tar.xz"
+          tar -xJf "$zigbuild.tar.xz"
+          printf '%s\n' "$RUNNER_TEMP/$zig" "$RUNNER_TEMP/$zigbuild" >> "$GITHUB_PATH"
+
+      - name: Build and check ck-prefrontal
+        run: bash scripts/release-build.sh "$RELEASE_RUST_TARGET"
+
+      - name: Check Linux glibc requirements
+        if: runner.os == 'Linux'
+        run: |
+          helpers=("$RELEASE_DIR"/build/prefrontal-base/*/out/prefrontal-build-slot)
+          if [[ "${#helpers[@]}" != 1 || ! -f "${helpers[0]}" ]]; then
+            echo '::error::expected exactly one embedded prefrontal-build-slot executable'
+            exit 1
+          fi
+          python3 scripts/release/assets.py check-glibc "$RELEASE_DIR/ck-prefrontal" "${helpers[0]}"
+
+      # The release build uses the default Cargo features of this crate.
+      - name: Generate third-party notices
+        uses: cortexkit/commons/.github/actions/third-party-notices@eab5798f49b5b69b9a16d1ea7dd845980ca7ccf0
+        with:
+          manifest-paths: crates/prefrontal-core-module/Cargo.toml
+          # Linux programs are linked by Zig for glibc 2.28 (scripts/release-build.sh),
+          # and the notices name what Zig adds for that version.
+          target: ${{ steps.native.outputs.target }}${{ runner.os == 'Linux' && '.2.28' || '' }}
+          linker: ${{ runner.os == 'Linux' && 'zig' || '' }}
+          program-name: Prefrontal
+          repository: https://github.com/cortexkit/prefrontal
+          output: ${{ env.RELEASE_DIR }}/THIRD-PARTY-NOTICES.md
+
+      - name: Import Developer ID certificate
+        if: runner.os == 'macOS'
+        env:
+          DEVELOPER_ID_APPLICATION_CERTIFICATE_BASE64: ${{ secrets.DEVELOPER_ID_APPLICATION_CERTIFICATE_BASE64 }}
+          DEVELOPER_ID_APPLICATION_CERTIFICATE_PASSWORD: ${{ secrets.DEVELOPER_ID_APPLICATION_CERTIFICATE_PASSWORD }}
+        run: |
+          : "${DEVELOPER_ID_APPLICATION_CERTIFICATE_BASE64:?missing Developer ID certificate}"
+          : "${DEVELOPER_ID_APPLICATION_CERTIFICATE_PASSWORD:?missing Developer ID certificate password}"
+          umask 077
+          keychain="$RUNNER_TEMP/developer-id.keychain-db"
+          password=$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')
+          export CERTIFICATE_PATH="$RUNNER_TEMP/developer-id.p12"
+          python3 -c 'import base64,os; open(os.environ["CERTIFICATE_PATH"], "wb").write(base64.b64decode(os.environ["DEVELOPER_ID_APPLICATION_CERTIFICATE_BASE64"]))'
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$CERTIFICATE_PATH" -k "$keychain" -P "$DEVELOPER_ID_APPLICATION_CERTIFICATE_PASSWORD" -A
+          security list-keychain -d user -s "$keychain"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" >/dev/null
+          rm -f "$CERTIFICATE_PATH"
+
+      - name: Sign, package and notarize the macOS archive
+        if: runner.os == 'macOS'
+        env:
+          APP_STORE_CONNECT_API_KEY: ${{ secrets.APP_STORE_CONNECT_API_KEY }}
+          APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          APP_STORE_CONNECT_API_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
+        run: |
+          : "${APP_STORE_CONNECT_API_KEY:?missing App Store Connect API key}"
+          export APP_STORE_CONNECT_API_KEY_PATH="$RUNNER_TEMP/notary-key.p8"
+          umask 077
+          printf '%s' "$APP_STORE_CONNECT_API_KEY" > "$APP_STORE_CONNECT_API_KEY_PATH"
+          unset APP_STORE_CONNECT_API_KEY
+          bash scripts/release/macos-sign-notarize.sh "$RELEASE_DIR" target/release-assets "$RELEASE_TARGET"
+
+      - name: Remove signing credentials
+        if: always() && runner.os == 'macOS'
+        run: |
+          rm -f "$RUNNER_TEMP/developer-id.p12" "$RUNNER_TEMP/notary-key.p8"
+          keychain="$RUNNER_TEMP/developer-id.keychain-db"
+          if [[ -f "$keychain" ]]; then
+            security delete-keychain "$keychain"
+          fi
+
+      - name: Package the Linux and Windows archives
+        if: runner.os == 'Linux' || runner.os == 'Windows'
+        run: |
+          "$RELEASE_PYTHON" scripts/release/assets.py pack "$RELEASE_DIR" target/release-assets "$RELEASE_TARGET"
+
+      - name: Verify the packaged binary and checksum the final ZIP
+        run: |
+          "$RELEASE_PYTHON" scripts/release/assets.py verify-target target/release-assets "$RELEASE_TARGET" "$RELEASE_VERSION" "$RELEASE_REVISION"
+
+      - name: Check third-party notices in the release ZIP
+        uses: cortexkit/commons/.github/actions/third-party-notices@eab5798f49b5b69b9a16d1ea7dd845980ca7ccf0
+        with:
+          mode: check
+          manifest-paths: crates/prefrontal-core-module/Cargo.toml
+          target: ${{ steps.native.outputs.target }}${{ runner.os == 'Linux' && '.2.28' || '' }}
+          linker: ${{ runner.os == 'Linux' && 'zig' || '' }}
+          program-name: Prefrontal
+          repository: https://github.com/cortexkit/prefrontal
+          archive: target/release-assets/ck-prefrontal-${{ matrix.target }}.zip
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: build-${{ matrix.target }}
+          path: target/release-assets/
+          overwrite: true
+          if-no-files-found: error
+          compression-level: 0
+
+  assemble:
+    name: Verify all assets and generate the release manifest
+    needs: [verify, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.verify.outputs.revision }}
+          persist-credentials: false
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: build-*
+          path: built-assets
+          merge-multiple: true
+
+      - name: Verify inventory, checksums and manifest inputs
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          flags=()
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            flags+=(--dry-run)
+          fi
+          python3 scripts/release/assets.py assemble built-assets release-assets "$RELEASE_VERSION" "${flags[@]}"
+
+      - name: Write the release's title and text
+        uses: cortexkit/commons/.github/actions/release-text@fb38d47a94ec9b57926f247efc2aab981f929244
+        with:
+          module-id: prefrontal
+          version: ${{ needs.verify.outputs.version }}
+          page: docs/module/prefrontal.md
+          manifest: release-assets/release-manifest.json
+          first-version: 0.1.0
+          changes: .cortexkit/release-notes/v${{ needs.verify.outputs.version }}.md
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-assets
+          path: release-assets/
+          overwrite: true
+          if-no-files-found: error
+          compression-level: 0
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-text
+          path: release-text/
+          overwrite: true
+          if-no-files-found: error
+
+  publish:
+    name: Verify uploaded draft and publish release
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [verify, assemble]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: release-assets
+          path: release-assets
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: release-text
+          path: release-text
+
+      - name: Upload to a draft, verify remote bytes, then publish
+        shell: bash
+        env:
+          RELEASE_REVISION: ${{ needs.verify.outputs.revision }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" release-assets/* --draft --verify-tag \
+            --title "$(cat release-text/title.txt)" --notes-file release-text/text.md
+          gh release download "$GITHUB_REF_NAME" --pattern '*' --dir draft-assets
+          diff -r release-assets draft-assets
+          tag_revision=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)
+          if [[ "$tag_revision" != "$RELEASE_REVISION" ]]; then
+            echo "::error::tag $GITHUB_REF_NAME moved; leaving the release as a draft"
+            exit 1
+          fi
+          gh release edit "$GITHUB_REF_NAME" --draft=false --latest

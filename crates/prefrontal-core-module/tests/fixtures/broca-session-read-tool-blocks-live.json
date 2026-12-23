@@ -1,0 +1,73 @@
+{
+  "provenance": {
+    "source": "Synthetic Broca session.read reply",
+    "request": {
+      "limit": 20,
+      "direction": "newest_last"
+    },
+    "note": "A tool call followed by a matching error result, with no call timestamps or state."
+  },
+  "response": {
+    "messages": [
+      {
+        "ordinal": 8,
+        "mid": "m8",
+        "message": {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "tool_call",
+              "tool_call_id": "call_Example00000000000000011",
+              "tool_name": "read",
+              "input": {
+                "endLine": 200,
+                "filePath": ".",
+                "limit": 200,
+                "offset": 1,
+                "startLine": 1
+              }
+            }
+          ],
+          "origin": {
+            "provider_module_id": "openai",
+            "model_id": "example-model"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "mid": "m9",
+        "message": {
+          "role": "tool",
+          "content": [
+            {
+              "type": "tool_result",
+              "tool_call_id": "call_Example00000000000000011",
+              "output": {
+                "kind": "error",
+                "message": "example reader unavailable"
+              },
+              "is_error": true
+            }
+          ]
+        }
+      }
+    ],
+    "head": {
+      "wal_seq": 28,
+      "sub_index": 0
+    },
+    "lineage_state": {
+      "last_run_id": "run-sid-Example000000000000010",
+      "state": "completed",
+      "reason": "completed",
+      "usage": {
+        "input_tokens": 83,
+        "cached_input_tokens": 153,
+        "cache_write_tokens": 0,
+        "output_tokens": 40,
+        "reasoning_tokens": 15
+      }
+    }
+  }
+}

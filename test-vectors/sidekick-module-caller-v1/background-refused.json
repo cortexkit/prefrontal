@@ -1,0 +1,15 @@
+{
+  "content": [
+    {
+      "text": "sidekick_module_background_unsupported: A module session waits for sidekick's answer in the same call. Call it again without `background`.",
+      "type": "text"
+    }
+  ],
+  "errorCode": "sidekick_module_background_unsupported",
+  "isError": true,
+  "structuredContent": {
+    "usage": {
+      "models": []
+    }
+  }
+}

@@ -1,0 +1,3721 @@
+{
+  "ask-answered-hire-partial": {
+    "reply": {
+      "result": {
+        "answer": "Approve",
+        "answerKind": "single",
+        "answerPhotos": true,
+        "answeredAt": 1700000000001,
+        "answeredAtMs": 1700000000001,
+        "answeredBy": "operator:local-direct",
+        "askedAt": 1700000000000,
+        "askerAgentID": "agent_00000002",
+        "askerSessionID": "ses_hire_00000002",
+        "blocking": false,
+        "context": "Purpose: Triage new GitHub issues for this project. Tag: issue-triage.",
+        "deliver": "phone",
+        "hireDecision": {
+          "action": "hire",
+          "harness": "opencode2",
+          "model": {
+            "model": "claude-opus-4-7",
+            "provider": "anthropic"
+          },
+          "name": "partial-alfonso",
+          "persona": "@cortexkit/persona-swe-head",
+          "placement": {
+            "hire": true,
+            "project_id": "project-reef"
+          },
+          "purpose": "Triage new GitHub issues for this project.",
+          "resultAgentId": "agent_00000018",
+          "start_folder": "/work/hire-app/project",
+          "tag": "partial-alfonso"
+        },
+        "materialDamage": false,
+        "options": [
+          {
+            "label": "Approve"
+          },
+          {
+            "label": "Decline"
+          }
+        ],
+        "purpose": "hire_decision",
+        "question": "Hire a new Fonso named Issue Triage?",
+        "recipientKind": "user",
+        "renudgeAttempts": 0,
+        "requestID": "ask-hire-partial",
+        "resolution": "runner_unsupported",
+        "resolutionAtMs": 1700000000002,
+        "urgency": "normal",
+        "whyItMatters": "New issues wait days for a first reply."
+      }
+    },
+    "request": {
+      "method": "ask.get",
+      "params": {
+        "requestID": "ask-hire-partial"
+      }
+    }
+  },
+  "ask-answered-hire-started": {
+    "reply": {
+      "result": {
+        "answer": "Approve",
+        "answerKind": "single",
+        "answerPhotos": true,
+        "answeredAt": 1700000000001,
+        "answeredAtMs": 1700000000001,
+        "answeredBy": "operator:local-direct",
+        "askedAt": 1700000000000,
+        "askerAgentID": "agent_00000002",
+        "askerSessionID": "ses_hire_00000002",
+        "blocking": false,
+        "context": "Purpose: Triage new GitHub issues for this project. Tag: issue-triage.",
+        "deliver": "phone",
+        "hireDecision": {
+          "action": "hire",
+          "harness": "opencode2",
+          "model": {
+            "model": "claude-opus-4-7",
+            "provider": "anthropic"
+          },
+          "name": "proposed-alfonso",
+          "persona": "@cortexkit/persona-swe-head",
+          "placement": {
+            "hire": true,
+            "project_id": "project-reef"
+          },
+          "purpose": "Triage new GitHub issues for this project.",
+          "resultAgentId": "agent_00000017",
+          "start_folder": "/work/hire-app/project",
+          "tag": "proposed-alfonso"
+        },
+        "materialDamage": false,
+        "options": [
+          {
+            "label": "Approve"
+          },
+          {
+            "label": "Decline"
+          }
+        ],
+        "purpose": "hire_decision",
+        "question": "Hire a new Fonso named Issue Triage?",
+        "recipientKind": "user",
+        "renudgeAttempts": 0,
+        "requestID": "ask-hire-started",
+        "resolution": "started",
+        "resolutionAtMs": 1700000000002,
+        "urgency": "normal",
+        "whyItMatters": "New issues wait days for a first reply."
+      }
+    },
+    "request": {
+      "method": "ask.get",
+      "params": {
+        "requestID": "ask-hire-started"
+      }
+    }
+  },
+  "ask-answered-retire": {
+    "reply": {
+      "result": {
+        "answer": "Approve",
+        "answerKind": "single",
+        "answerPhotos": true,
+        "answeredAt": 1700000000001,
+        "answeredAtMs": 1700000000001,
+        "answeredBy": "operator:local-direct",
+        "askedAt": 1700000000000,
+        "askerAgentID": "agent_00000002",
+        "askerSessionID": "ses_hire_00000002",
+        "blocking": false,
+        "context": "Purpose: Triage new GitHub issues for this project. Tag: issue-triage.",
+        "deliver": "phone",
+        "hireDecision": {
+          "action": "retire",
+          "agentId": "agent_00000004",
+          "name": "hiree"
+        },
+        "materialDamage": false,
+        "options": [
+          {
+            "label": "Approve"
+          },
+          {
+            "label": "Decline"
+          }
+        ],
+        "purpose": "hire_decision",
+        "question": "Hire a new Fonso named Issue Triage?",
+        "recipientKind": "user",
+        "renudgeAttempts": 0,
+        "requestID": "ask-retire",
+        "resolution": "retired",
+        "resolutionAtMs": 1700000000002,
+        "urgency": "normal",
+        "whyItMatters": "New issues wait days for a first reply."
+      }
+    },
+    "request": {
+      "method": "ask.get",
+      "params": {
+        "requestID": "ask-retire"
+      }
+    }
+  },
+  "ask-answered-retire-merged": {
+    "reply": {
+      "result": {
+        "answer": "Approve",
+        "answerKind": "single",
+        "answerPhotos": true,
+        "answeredAt": 1700000000001,
+        "answeredAtMs": 1700000000001,
+        "answeredBy": "operator:local-direct",
+        "askedAt": 1700000000000,
+        "askerAgentID": "agent_00000002",
+        "askerSessionID": "ses_hire_00000002",
+        "blocking": false,
+        "context": "Purpose: Triage new GitHub issues for this project. Tag: issue-triage.",
+        "deliver": "phone",
+        "hireDecision": {
+          "action": "retire",
+          "agentId": "agent_00000006",
+          "name": "start-failed"
+        },
+        "materialDamage": false,
+        "options": [
+          {
+            "label": "Approve"
+          },
+          {
+            "label": "Decline"
+          }
+        ],
+        "purpose": "hire_decision",
+        "question": "Hire a new Fonso named Issue Triage?",
+        "recipientKind": "user",
+        "renudgeAttempts": 0,
+        "requestID": "ask-retire-merged",
+        "resolution": "retire_target_merged",
+        "resolutionAtMs": 1700000000002,
+        "urgency": "normal",
+        "whyItMatters": "New issues wait days for a first reply."
+      }
+    },
+    "request": {
+      "method": "ask.get",
+      "params": {
+        "requestID": "ask-retire-merged"
+      }
+    }
+  },
+  "ask-approve-with-reply-refused": {
+    "reply": {
+      "code": "invalid_request",
+      "message": "A reply goes only with answer \"Decline\" on a hire proposal, as plain text of up to 2,000 characters, without photos, form answers or a review round."
+    },
+    "request": {
+      "method": "ask.persist_answer",
+      "params": {
+        "answer": "Approve",
+        "answeredAt": 1700000000001,
+        "reply": "Not yet: wait until the workspace head has settled in.",
+        "requestID": "ask-hire-declined-with-reply"
+      }
+    }
+  },
+  "ask-change-first-resolved-paired-desktop": {
+    "reply": {
+      "result": {
+        "answer": "approved_with_changes",
+        "answerKind": "single",
+        "answerPhotos": true,
+        "answeredAt": 1700000000001,
+        "answeredAtMs": 1700000000001,
+        "answeredBy": "hire-app",
+        "askedAt": 1700000000000,
+        "askerAgentID": "agent_00000002",
+        "askerSessionID": "ses_hire_00000002",
+        "blocking": false,
+        "context": "Purpose: Triage new GitHub issues for this project. Tag: issue-triage.",
+        "deliver": "phone",
+        "hireDecision": {
+          "action": "hire",
+          "harness": "opencode2",
+          "model": {
+            "model": "claude-opus-4-7",
+            "provider": "anthropic"
+          },
+          "name": "paired-desktop-change-fi",
+          "persona": "@cortexkit/persona-swe-head",
+          "placement": {
+            "hire": true,
+            "project_id": "project-reef"
+          },
+          "purpose": "Triage new GitHub issues for this project.",
+          "resultAgentId": "agent_00000021",
+          "start_folder": "/work/hire-app/project",
+          "tag": "paired-desktop-change-fi"
+        },
+        "materialDamage": false,
+        "options": [
+          {
+            "label": "Approve"
+          },
+          {
+            "label": "Decline"
+          }
+        ],
+        "purpose": "hire_decision",
+        "question": "Hire a new Fonso named Issue Triage?",
+        "recipientKind": "user",
+        "renudgeAttempts": 0,
+        "requestID": "ask-paired-desktop-change-first",
+        "resolution": "started",
+        "resolutionAtMs": 1700000000002,
+        "urgency": "normal",
+        "whyItMatters": "New issues wait days for a first reply."
+      }
+    },
+    "request": {
+      "method": "ask.get",
+      "params": {
+        "requestID": "ask-paired-desktop-change-first"
+      }
+    }
+  },
+  "ask-decline-with-reply": {
+    "reply": {
+      "result": {
+        "alreadyAnswered": false,
+        "ok": true,
+        "request": {
+          "answer": "Decline",
+          "answerKind": "single",
+          "answerPhotos": true,
+          "answeredAt": 1700000000001,
+          "answeredAtMs": 1700000000001,
+          "answeredBy": "operator:local-direct",
+          "askedAt": 1700000000000,
+          "askerAgentID": "agent_00000002",
+          "askerSessionID": "ses_hire_00000002",
+          "blocking": false,
+          "context": "Purpose: Triage new GitHub issues for this project. Tag: issue-triage.",
+          "deliver": "phone",
+          "hireDecision": {
+            "action": "hire",
+            "harness": "opencode2",
+            "model": {
+              "model": "claude-opus-4-7",
+              "provider": "anthropic"
+            },
+            "name": "proposed-alfonso",
+            "persona": "@cortexkit/persona-swe-head",
+            "placement": {
+              "hire": true,
+              "project_id": "project-reef"
+            },
+            "purpose": "Triage new GitHub issues for this project.",
+            "reply": "Not yet: wait until the workspace head has settled in.",
+            "start_folder": "/work/hire-app/project",
+            "tag": "proposed-alfonso"
+          },
+          "materialDamage": false,
+          "options": [
+            {
+              "label": "Approve"
+            },
+            {
+              "label": "Decline"
+            }
+          ],
+          "purpose": "hire_decision",
+          "question": "Hire a new Fonso named Issue Triage?",
+          "recipientKind": "user",
+          "renudgeAttempts": 0,
+          "requestID": "ask-hire-declined-with-reply",
+          "urgency": "normal",
+          "whyItMatters": "New issues wait days for a first reply."
+        }
+      }
+    },
+    "request": {
+      "method": "ask.persist_answer",
+      "params": {
+        "answer": "Decline",
+        "answeredAt": 1700000000001,
+        "reply": "  Not yet: wait until the workspace head has settled in.  ",
+        "requestID": "ask-hire-declined-with-reply"
+      }
+    }
+  },
+  "ask-decline-without-reply": {
+    "reply": {
+      "result": {
+        "alreadyAnswered": false,
+        "ok": true,
+        "request": {
+          "answer": "Decline",
+          "answerKind": "single",
+          "answerPhotos": true,
+          "answeredAt": 1700000000001,
+          "answeredAtMs": 1700000000001,
+          "answeredBy": "operator:local-direct",
+          "askedAt": 1700000000000,
+          "askerAgentID": "agent_00000002",
+          "askerSessionID": "ses_hire_00000002",
+          "blocking": false,
+          "context": "Purpose: Triage new GitHub issues for this project. Tag: issue-triage.",
+          "deliver": "phone",
+          "hireDecision": {
+            "action": "hire",
+            "harness": "opencode2",
+            "model": {
+              "model": "claude-opus-4-7",
+              "provider": "anthropic"
+            },
+            "name": "proposed-alfonso",
+            "persona": "@cortexkit/persona-swe-head",
+            "placement": {
+              "hire": true,
+              "project_id": "project-reef"
+            },
+            "purpose": "Triage new GitHub issues for this project.",
+            "start_folder": "/work/hire-app/project",
+            "tag": "proposed-alfonso"
+          },
+          "materialDamage": false,
+          "options": [
+            {
+              "label": "Approve"
+            },
+            {
+              "label": "Decline"
+            }
+          ],
+          "purpose": "hire_decision",
+          "question": "Hire a new Fonso named Issue Triage?",
+          "recipientKind": "user",
+          "renudgeAttempts": 0,
+          "requestID": "ask-hire-declined-without-reply",
+          "urgency": "normal",
+          "whyItMatters": "New issues wait days for a first reply."
+        }
+      }
+    },
+    "request": {
+      "method": "ask.persist_answer",
+      "params": {
+        "answer": "Decline",
+        "answeredAt": 1700000000001,
+        "requestID": "ask-hire-declined-without-reply"
+      }
+    }
+  },
+  "ask-list-open-proposals": {
+    "reply": {
+      "result": [
+        {
+          "answerKind": "single",
+          "answerPhotos": true,
+          "asOf": {
+            "incarnation": "abababababababababababababababab",
+            "seq": 223
+          },
+          "askedAt": 1700000000000,
+          "askerAgentID": "agent_00000002",
+          "askerSessionID": "ses_hire_00000002",
+          "blocking": false,
+          "context": "Purpose: Triage new GitHub issues for this project. Tag: issue-triage.",
+          "deliver": "phone",
+          "hireDecision": {
+            "action": "hire",
+            "harness": "opencode2",
+            "model": {
+              "model": "claude-opus-4-7",
+              "provider": "anthropic"
+            },
+            "name": "proposed-alfonso",
+            "persona": "@cortexkit/persona-swe-head",
+            "placement": {
+              "hire": true,
+              "project_id": "project-reef"
+            },
+            "purpose": "Triage new GitHub issues for this project.",
+            "start_folder": "/work/hire-app/project",
+            "tag": "proposed-alfonso"
+          },
+          "materialDamage": false,
+          "options": [
+            {
+              "label": "Approve"
+            },
+            {
+              "label": "Decline"
+            }
+          ],
+          "purpose": "hire_decision",
+          "question": "Hire a new Fonso named Issue Triage?",
+          "recipientKind": "user",
+          "requestID": "ask-hire-started",
+          "urgency": "normal",
+          "whyItMatters": "New issues wait days for a first reply."
+        },
+        {
+          "answerKind": "single",
+          "answerPhotos": true,
+          "asOf": {
+            "incarnation": "abababababababababababababababab",
+            "seq": 223
+          },
+          "askedAt": 1700000000000,
+          "askerAgentID": "agent_00000002",
+          "askerSessionID": "ses_hire_00000002",
+          "blocking": false,
+          "context": "Purpose: Triage new GitHub issues for this project. Tag: issue-triage.",
+          "deliver": "phone",
+          "hireDecision": {
+            "action": "retire",
+            "agentId": "agent_00000004",
+            "name": "hiree"
+          },
+          "materialDamage": false,
+          "options": [
+            {
+              "label": "Approve"
+            },
+            {
+              "label": "Decline"
+            }
+          ],
+          "purpose": "hire_decision",
+          "question": "Hire a new Fonso named Issue Triage?",
+          "recipientKind": "user",
+          "requestID": "ask-retire",
+          "urgency": "normal",
+          "whyItMatters": "New issues wait days for a first reply."
+        }
+      ]
+    },
+    "request": {
+      "method": "ask.list_pending_for_user",
+      "params": {}
+    }
+  },
+  "ask-ordinary-no-proposal": {
+    "reply": {
+      "result": {
+        "answerKind": "free_form",
+        "answerPhotos": true,
+        "askedAt": 1700000000000,
+        "askerAgentID": "agent_00000002",
+        "askerSessionID": "ses_hire_00000002",
+        "blocking": false,
+        "deliver": "phone",
+        "materialDamage": false,
+        "purpose": "general",
+        "question": "Ship the release today?",
+        "recipientKind": "user",
+        "renudgeAttempts": 0,
+        "requestID": "ask-ordinary",
+        "urgency": "normal"
+      }
+    },
+    "request": {
+      "method": "ask.get",
+      "params": {
+        "requestID": "ask-ordinary"
+      }
+    }
+  },
+  "ask-watch-hire-proposal": {
+    "reply": {
+      "asOf": {
+        "incarnation": "abababababababababababababababab",
+        "seq": 222
+      },
+      "changed": [
+        {
+          "row": {
+            "answerKind": "single",
+            "answerPhotos": true,
+            "askedAt": 1700000000000,
+            "askerAgentID": "agent_00000002",
+            "askerSessionID": "ses_hire_00000002",
+            "blocking": false,
+            "context": "Purpose: Triage new GitHub issues for this project. Tag: issue-triage.",
+            "deliver": "phone",
+            "hireDecision": {
+              "action": "hire",
+              "harness": "opencode2",
+              "model": {
+                "model": "claude-opus-4-7",
+                "provider": "anthropic"
+              },
+              "name": "proposed-alfonso",
+              "persona": "@cortexkit/persona-swe-head",
+              "placement": {
+                "hire": true,
+                "project_id": "project-reef"
+              },
+              "purpose": "Triage new GitHub issues for this project.",
+              "start_folder": "/work/hire-app/project",
+              "tag": "proposed-alfonso"
+            },
+            "materialDamage": false,
+            "options": [
+              {
+                "label": "Approve"
+              },
+              {
+                "label": "Decline"
+              }
+            ],
+            "purpose": "hire_decision",
+            "question": "Hire a new Fonso named Issue Triage?",
+            "recipientKind": "user",
+            "requestID": "ask-hire-started",
+            "urgency": "normal",
+            "whyItMatters": "New issues wait days for a first reply."
+          },
+          "version": 222
+        }
+      ],
+      "cursor": {
+        "incarnation": "abababababababababababababababab",
+        "scope": "b540e1325e216f16d3a5cdb3afee60adba54934bc402ecb05c711774efb5f5c8",
+        "seq": 221
+      },
+      "ids": [
+        "ask-hire-started"
+      ],
+      "kind": "changes"
+    },
+    "request": {
+      "method": "ask.watch_pending_for_user",
+      "params": {}
+    }
+  },
+  "catalog-app-review": {
+    "reply": {
+      "result": {
+        "agent_id": "agent_5f00000000000001",
+        "state": "started"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "catalog-app-review",
+        "persona": {
+          "package": "@cortexkit/hire-persona"
+        },
+        "placement": {
+          "hire": true,
+          "project_id": "project-reef"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "request_key": "catalog-app-review",
+        "tag": "catalog-app-review"
+      }
+    }
+  },
+  "catalog-workspace-head-install-pending": {
+    "reply": {
+      "result": {
+        "agent_id": "agent_5f00000000000001",
+        "state": "started"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "avatar": {
+          "genome": "abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab",
+          "type": "creature.classic",
+          "version": 1
+        },
+        "harness": "broca",
+        "model": {
+          "model": "example-model",
+          "provider": "example"
+        },
+        "name": "Example Head",
+        "persona": {
+          "package": "@example/persona-cto"
+        },
+        "placement": {
+          "role": "workspace_head",
+          "workspace_id": "workspace-ocean"
+        },
+        "purpose": "Coordinate workspace engineering.",
+        "request_key": "workspace-catalog-app",
+        "tag": "Example Head"
+      }
+    }
+  },
+  "catalog-workspace-head-install-started": {
+    "reply": {
+      "result": {
+        "agent_id": "agent_5f00000000000001",
+        "state": "started"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "avatar": {
+          "genome": "abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab",
+          "type": "creature.classic",
+          "version": 1
+        },
+        "harness": "broca",
+        "model": {
+          "model": "example-model",
+          "provider": "example"
+        },
+        "name": "Example Head",
+        "persona": {
+          "package": "@example/persona-cto"
+        },
+        "placement": {
+          "role": "workspace_head",
+          "workspace_id": "workspace-ocean"
+        },
+        "purpose": "Coordinate workspace engineering.",
+        "request_key": "workspace-catalog-app",
+        "tag": "Example Head"
+      }
+    }
+  },
+  "clear-purpose": {
+    "reply": {
+      "result": {
+        "agent_id": "agent_00000003",
+        "purpose": null
+      }
+    },
+    "request": {
+      "method": "agent.set_purpose",
+      "params": {
+        "agent_id": "agent_00000003",
+        "purpose": null
+      }
+    }
+  },
+  "configuration-new-persona-paired-desktop": {
+    "reply": {
+      "result": {
+        "capabilities": [],
+        "flows": [],
+        "options": [],
+        "other": {
+          "capabilities": [
+            {
+              "candidate_tools": {
+                "fixture-conflict": [
+                  {
+                    "name": "web",
+                    "unticked": false
+                  }
+                ],
+                "fixture-read": [
+                  {
+                    "name": "read",
+                    "unticked": false
+                  },
+                  {
+                    "name": "outline",
+                    "unticked": false
+                  }
+                ]
+              },
+              "candidates": [
+                "fixture-conflict",
+                "fixture-read"
+              ],
+              "checked": false,
+              "deliveries": [
+                "direct",
+                "pinned",
+                "search"
+              ],
+              "delivery": "direct",
+              "locked": false,
+              "need": "optional",
+              "served_by": "fixture-read",
+              "state": "served",
+              "summary": "Reads file contents, whole or by line range.",
+              "tag": "code.read/v1",
+              "title": "Code reading",
+              "tools": [
+                {
+                  "name": "read",
+                  "unticked": false
+                },
+                {
+                  "name": "outline",
+                  "unticked": false
+                }
+              ]
+            },
+            {
+              "candidate_tools": {
+                "fixture-search": [
+                  {
+                    "name": "search",
+                    "unticked": false
+                  }
+                ]
+              },
+              "candidates": [
+                "fixture-search"
+              ],
+              "checked": false,
+              "deliveries": [
+                "direct",
+                "pinned",
+                "search"
+              ],
+              "delivery": "direct",
+              "locked": false,
+              "need": "optional",
+              "served_by": "fixture-search",
+              "state": "served",
+              "summary": "Finds code in the project by text, pattern or meaning.",
+              "tag": "code.search/v1",
+              "title": "Code search",
+              "tools": [
+                {
+                  "name": "search",
+                  "unticked": false
+                }
+              ]
+            },
+            {
+              "candidate_tools": {
+                "fixture-shell": [
+                  {
+                    "name": "shell",
+                    "unticked": false
+                  }
+                ]
+              },
+              "candidates": [
+                "fixture-shell"
+              ],
+              "checked": false,
+              "deliveries": [
+                "direct"
+              ],
+              "delivery": "direct",
+              "locked": false,
+              "need": "optional",
+              "served_by": "fixture-shell",
+              "state": "served",
+              "summary": "Runs a command in the project and returns its output and exit status.",
+              "tag": "shell.exec/v1",
+              "title": "Shell commands",
+              "tools": [
+                {
+                  "name": "shell",
+                  "unticked": false
+                }
+              ]
+            },
+            {
+              "candidate_tools": {
+                "fixture-web": [
+                  {
+                    "name": "web",
+                    "unticked": false
+                  }
+                ]
+              },
+              "candidates": [
+                "fixture-web",
+                "fixture-web-unreadable"
+              ],
+              "checked": false,
+              "deliveries": [
+                "direct",
+                "pinned",
+                "search"
+              ],
+              "delivery": "direct",
+              "locked": false,
+              "need": "optional",
+              "served_by": "fixture-web",
+              "state": "served",
+              "summary": "Searches the web and returns results.",
+              "tag": "web.search/v1",
+              "title": "Web search",
+              "tools": [
+                {
+                  "name": "web",
+                  "unticked": false
+                }
+              ]
+            }
+          ],
+          "flows": [
+            {
+              "can_turn_off": false,
+              "can_turn_on": true,
+              "checked": false,
+              "locked": false,
+              "need": "optional",
+              "package": "@cortexkit/flow-memory-keeper-list",
+              "pin": {
+                "version": "2.0.0"
+              },
+              "requires": {
+                "modules": []
+              },
+              "runs": "automatic",
+              "state": "needs_setup",
+              "template_id": "cortexkit--flow-memory-keeper-list",
+              "title": "@cortexkit/flow-memory-keeper-list"
+            }
+          ],
+          "skills": []
+        },
+        "skills": []
+      }
+    },
+    "request": {
+      "method": "agent.configuration",
+      "params": {
+        "newPersona": true
+      }
+    }
+  },
+  "configuration-preview-catalog-persona-paired-desktop": {
+    "reply": {
+      "result": {
+        "capabilities": [
+          {
+            "candidate_tools": {
+              "fixture-conflict": [
+                {
+                  "name": "web",
+                  "unticked": false
+                }
+              ],
+              "fixture-read": [
+                {
+                  "name": "read",
+                  "unticked": false
+                },
+                {
+                  "name": "outline",
+                  "unticked": false
+                }
+              ]
+            },
+            "candidates": [
+              "fixture-conflict",
+              "fixture-read"
+            ],
+            "checked": true,
+            "deliveries": [
+              "direct",
+              "pinned",
+              "search"
+            ],
+            "delivery": "direct",
+            "locked": false,
+            "need": "recommended",
+            "served_by": "fixture-read",
+            "state": "served",
+            "summary": "Reads file contents, whole or by line range.",
+            "tag": "code.read/v1",
+            "title": "Code reading",
+            "tools": [
+              {
+                "name": "read",
+                "unticked": false
+              },
+              {
+                "name": "outline",
+                "unticked": false
+              }
+            ]
+          },
+          {
+            "candidate_tools": {
+              "colliculus": [
+                {
+                  "name": "generate_image",
+                  "unticked": false
+                },
+                {
+                  "name": "generate_video",
+                  "unticked": false
+                }
+              ]
+            },
+            "candidates": [
+              "colliculus"
+            ],
+            "checked": true,
+            "deliveries": [
+              "direct"
+            ],
+            "delivery": "direct",
+            "locked": false,
+            "need": "recommended",
+            "served_by": "colliculus",
+            "state": "served",
+            "summary": "Make images or video.",
+            "tag": "colliculus:media/v1",
+            "title": "Make media",
+            "tools": [
+              {
+                "name": "generate_image",
+                "unticked": false
+              },
+              {
+                "name": "generate_video",
+                "unticked": false
+              }
+            ]
+          },
+          {
+            "candidate_tools": {
+              "prefrontal": [
+                {
+                  "name": "inbox",
+                  "unticked": false
+                }
+              ]
+            },
+            "candidates": [
+              "prefrontal"
+            ],
+            "checked": true,
+            "deliveries": [
+              "direct"
+            ],
+            "delivery": "direct",
+            "locked": false,
+            "need": "recommended",
+            "served_by": "prefrontal",
+            "state": "served",
+            "summary": "Reads and manages what's waiting for the Fonso: messages, results and notices.",
+            "tag": "prefrontal:inbox/v1",
+            "title": "Inbox",
+            "tools": [
+              {
+                "name": "inbox",
+                "unticked": false
+              }
+            ]
+          }
+        ],
+        "flows": [],
+        "options": [],
+        "other": {
+          "capabilities": [
+            {
+              "candidate_tools": {
+                "fixture-search": [
+                  {
+                    "name": "search",
+                    "unticked": false
+                  }
+                ]
+              },
+              "candidates": [
+                "fixture-search"
+              ],
+              "checked": false,
+              "deliveries": [
+                "direct",
+                "pinned",
+                "search"
+              ],
+              "delivery": "direct",
+              "locked": false,
+              "need": "optional",
+              "served_by": "fixture-search",
+              "state": "served",
+              "summary": "Finds code in the project by text, pattern or meaning.",
+              "tag": "code.search/v1",
+              "title": "Code search",
+              "tools": [
+                {
+                  "name": "search",
+                  "unticked": false
+                }
+              ]
+            },
+            {
+              "candidate_tools": {
+                "fixture-shell": [
+                  {
+                    "name": "shell",
+                    "unticked": false
+                  }
+                ]
+              },
+              "candidates": [
+                "fixture-shell"
+              ],
+              "checked": false,
+              "deliveries": [
+                "direct"
+              ],
+              "delivery": "direct",
+              "locked": false,
+              "need": "optional",
+              "served_by": "fixture-shell",
+              "state": "served",
+              "summary": "Runs a command in the project and returns its output and exit status.",
+              "tag": "shell.exec/v1",
+              "title": "Shell commands",
+              "tools": [
+                {
+                  "name": "shell",
+                  "unticked": false
+                }
+              ]
+            },
+            {
+              "candidate_tools": {
+                "fixture-web": [
+                  {
+                    "name": "web",
+                    "unticked": false
+                  }
+                ]
+              },
+              "candidates": [
+                "fixture-web",
+                "fixture-web-unreadable"
+              ],
+              "checked": false,
+              "deliveries": [
+                "direct",
+                "pinned",
+                "search"
+              ],
+              "delivery": "direct",
+              "locked": false,
+              "need": "optional",
+              "served_by": "fixture-web",
+              "state": "served",
+              "summary": "Searches the web and returns results.",
+              "tag": "web.search/v1",
+              "title": "Web search",
+              "tools": [
+                {
+                  "name": "web",
+                  "unticked": false
+                }
+              ]
+            }
+          ],
+          "flows": [
+            {
+              "can_turn_off": false,
+              "can_turn_on": true,
+              "checked": false,
+              "locked": false,
+              "need": "optional",
+              "package": "phone-template",
+              "requires": {
+                "modules": [
+                  "mock",
+                  "plexus"
+                ]
+              },
+              "runs": "on_demand",
+              "state": "served",
+              "title": "Fixture flow"
+            }
+          ],
+          "skills": [
+            {
+              "checked": false,
+              "deliveries": [
+                "pinned",
+                "search"
+              ],
+              "delivery": "pinned",
+              "id": "fixture-extra",
+              "locked": false,
+              "need": "optional",
+              "title": "Extra fixture skill"
+            }
+          ]
+        },
+        "persona": {
+          "id": "@example/configuration-checked-served",
+          "title": "Engineering lead",
+          "version": "1.0.0"
+        },
+        "skills": []
+      }
+    },
+    "request": {
+      "method": "agent.configuration",
+      "params": {
+        "personaId": "@example/configuration-checked-served"
+      }
+    }
+  },
+  "configuration-preview-paired-desktop": {
+    "reply": {
+      "result": {
+        "capabilities": [
+          {
+            "candidate_tools": {},
+            "candidates": [],
+            "checked": true,
+            "deliveries": [
+              "direct"
+            ],
+            "delivery": "direct",
+            "locked": true,
+            "need": "mandatory",
+            "served_by": null,
+            "state": "provider_missing",
+            "tag": "board/v1",
+            "title": "board/v1",
+            "tools": []
+          },
+          {
+            "candidate_tools": {
+              "fixture-conflict": [
+                {
+                  "name": "web",
+                  "unticked": false
+                }
+              ],
+              "fixture-read": [
+                {
+                  "name": "read",
+                  "unticked": false
+                },
+                {
+                  "name": "outline",
+                  "unticked": false
+                }
+              ]
+            },
+            "candidates": [
+              "fixture-conflict",
+              "fixture-read"
+            ],
+            "checked": true,
+            "deliveries": [
+              "direct",
+              "pinned",
+              "search"
+            ],
+            "delivery": "direct",
+            "locked": false,
+            "need": "recommended",
+            "served_by": "fixture-read",
+            "state": "served",
+            "summary": "Reads file contents, whole or by line range.",
+            "tag": "code.read/v1",
+            "title": "Code reading",
+            "tools": [
+              {
+                "name": "read",
+                "unticked": false
+              },
+              {
+                "name": "outline",
+                "unticked": false
+              }
+            ]
+          },
+          {
+            "candidate_tools": {
+              "fixture-shell": [
+                {
+                  "name": "shell",
+                  "unticked": false
+                }
+              ]
+            },
+            "candidates": [
+              "fixture-shell"
+            ],
+            "checked": false,
+            "deliveries": [
+              "direct"
+            ],
+            "delivery": "direct",
+            "locked": false,
+            "need": "optional",
+            "served_by": "fixture-shell",
+            "state": "served",
+            "summary": "Runs a command in the project and returns its output and exit status.",
+            "tag": "shell.exec/v1",
+            "title": "Shell commands",
+            "tools": [
+              {
+                "name": "shell",
+                "unticked": false
+              }
+            ]
+          },
+          {
+            "candidate_tools": {
+              "fixture-web": [
+                {
+                  "name": "web",
+                  "unticked": false
+                }
+              ]
+            },
+            "candidates": [
+              "fixture-web",
+              "fixture-web-unreadable"
+            ],
+            "checked": false,
+            "deliveries": [
+              "direct",
+              "pinned",
+              "search"
+            ],
+            "delivery": "search",
+            "locked": false,
+            "need": "optional",
+            "served_by": "fixture-web",
+            "state": "served",
+            "summary": "Searches the web and returns results.",
+            "tag": "web.search/v1",
+            "title": "Web search",
+            "tools": [
+              {
+                "name": "web",
+                "unticked": false
+              }
+            ]
+          }
+        ],
+        "flows": [
+          {
+            "can_turn_off": false,
+            "can_turn_on": true,
+            "checked": false,
+            "locked": false,
+            "need": "optional",
+            "package": "phone-template",
+            "requires": {
+              "modules": [
+                "mock",
+                "plexus"
+              ]
+            },
+            "runs": "on_demand",
+            "state": "served",
+            "title": "Fixture flow"
+          }
+        ],
+        "options": [
+          {
+            "default": "while_working",
+            "id": "reply_style",
+            "title": "Replies",
+            "value": "while_working",
+            "values": [
+              {
+                "id": "while_working",
+                "title": "Answers while working"
+              },
+              {
+                "id": "end_of_turn",
+                "title": "Answers at the end of the turn"
+              }
+            ]
+          }
+        ],
+        "other": {
+          "capabilities": [
+            {
+              "candidate_tools": {
+                "fixture-search": [
+                  {
+                    "name": "search",
+                    "unticked": false
+                  }
+                ]
+              },
+              "candidates": [
+                "fixture-search"
+              ],
+              "checked": false,
+              "deliveries": [
+                "direct",
+                "pinned",
+                "search"
+              ],
+              "delivery": "direct",
+              "locked": false,
+              "need": "optional",
+              "served_by": "fixture-search",
+              "state": "served",
+              "summary": "Finds code in the project by text, pattern or meaning.",
+              "tag": "code.search/v1",
+              "title": "Code search",
+              "tools": [
+                {
+                  "name": "search",
+                  "unticked": false
+                }
+              ]
+            }
+          ],
+          "flows": [],
+          "skills": [
+            {
+              "checked": false,
+              "deliveries": [
+                "pinned",
+                "search"
+              ],
+              "delivery": "pinned",
+              "id": "fixture-extra",
+              "locked": false,
+              "need": "optional",
+              "title": "Extra fixture skill"
+            }
+          ]
+        },
+        "persona": {
+          "id": "@cortexkit/persona-swe-head",
+          "title": "SWE head",
+          "version": "42.0.0"
+        },
+        "skills": [
+          {
+            "checked": false,
+            "deliveries": [
+              "pinned",
+              "search"
+            ],
+            "delivery": "search",
+            "id": "fixture-notes",
+            "locked": false,
+            "need": "optional",
+            "title": "fixture-notes"
+          },
+          {
+            "checked": true,
+            "deliveries": [
+              "pinned"
+            ],
+            "delivery": "pinned",
+            "id": "fixture-skill",
+            "locked": true,
+            "need": "mandatory",
+            "title": "fixture-skill"
+          }
+        ]
+      }
+    },
+    "request": {
+      "method": "agent.configuration",
+      "params": {
+        "personaId": "@cortexkit/persona-swe-head"
+      }
+    }
+  },
+  "details-purpose-cleared": {
+    "reply": {
+      "result": {
+        "activeCounts": {},
+        "closedAsks": [],
+        "paused": [],
+        "pausedCounts": {},
+        "pendingPlanChanges": 0,
+        "persona": {
+          "id": "@cortexkit/persona-swe-head",
+          "source": {
+            "kind": "catalog",
+            "package": "@cortexkit/persona-swe-head",
+            "version": "42.0.0"
+          },
+          "title": "SWE head"
+        },
+        "reports": [
+          {
+            "agent_id": "agent_00000011",
+            "name": "reports-to"
+          }
+        ],
+        "runnerHeadModel": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic",
+          "service_tier": "standard"
+        },
+        "runnerModule": "thalamus-harness",
+        "running": [],
+        "runningCounts": {},
+        "seat": "workspace_head",
+        "statusHistory": [],
+        "timeline": {
+          "events": []
+        },
+        "work": [],
+        "workCounts": {},
+        "workspace": {
+          "id": "workspace-ocean",
+          "name": "Ocean Lab"
+        }
+      }
+    },
+    "request": {
+      "method": "agent.details",
+      "params": {
+        "agentId": "agent_00000003"
+      }
+    }
+  },
+  "details-supervised-alfonso": {
+    "reply": {
+      "result": {
+        "activeCounts": {},
+        "closedAsks": [],
+        "paused": [],
+        "pausedCounts": {},
+        "pendingPlanChanges": 0,
+        "persona": {
+          "id": "@cortexkit/persona-swe-head",
+          "source": {
+            "kind": "catalog",
+            "package": "@cortexkit/persona-swe-head",
+            "version": "42.0.0"
+          },
+          "title": "SWE head"
+        },
+        "project": {
+          "id": "project-reef",
+          "roots": [
+            "/work/hire-app/project"
+          ],
+          "working_root": "/work/hire-app/project"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "runnerHeadModel": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic",
+          "service_tier": "standard"
+        },
+        "runnerModule": "thalamus-harness",
+        "running": [],
+        "runningCounts": {},
+        "start_folder": "/work/hire-app/project",
+        "statusHistory": [],
+        "supervisorAgentId": "agent_00000002",
+        "timeline": {
+          "events": []
+        },
+        "work": [],
+        "workCounts": {}
+      }
+    },
+    "request": {
+      "method": "agent.details",
+      "params": {
+        "agentId": "agent_00000004"
+      }
+    }
+  },
+  "details-workspace-head": {
+    "reply": {
+      "result": {
+        "activeCounts": {},
+        "closedAsks": [],
+        "paused": [],
+        "pausedCounts": {},
+        "pendingPlanChanges": 0,
+        "persona": {
+          "id": "@cortexkit/persona-swe-head",
+          "source": {
+            "kind": "catalog",
+            "package": "@cortexkit/persona-swe-head",
+            "version": "42.0.0"
+          },
+          "title": "SWE head"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "reports": [
+          {
+            "agent_id": "agent_00000011",
+            "name": "reports-to"
+          }
+        ],
+        "runnerHeadModel": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic",
+          "service_tier": "standard"
+        },
+        "runnerModule": "thalamus-harness",
+        "running": [],
+        "runningCounts": {},
+        "seat": "workspace_head",
+        "statusHistory": [],
+        "timeline": {
+          "events": []
+        },
+        "work": [],
+        "workCounts": {},
+        "workspace": {
+          "id": "workspace-ocean",
+          "name": "Ocean Lab"
+        }
+      }
+    },
+    "request": {
+      "method": "agent.details",
+      "params": {
+        "agentId": "agent_00000003"
+      }
+    }
+  },
+  "fleet-hired-agents": {
+    "reply": {
+      "result": {
+        "agents": [
+          {
+            "activity": "unknown",
+            "agentId": "agent_00000002",
+            "board": {
+              "lanes": [],
+              "truncated": false
+            },
+            "pendingAskCount": 0,
+            "project": {
+              "id": "project-reef",
+              "roots": [
+                "/work/hire-app/project"
+              ],
+              "working_root": "/work/hire-app/project"
+            },
+            "residence": {
+              "harness": "opencode2",
+              "session": "ses_hire_00000002",
+              "state": "active"
+            },
+            "unreadNoticeCount": 0,
+            "waitingModulesKnown": false,
+            "work": {
+              "campaigns": 0,
+              "consults": 0,
+              "masons": 0,
+              "sidekicks": 0
+            }
+          },
+          {
+            "activity": "unknown",
+            "agentId": "agent_00000003",
+            "board": {
+              "lanes": [],
+              "truncated": false
+            },
+            "pendingAskCount": 0,
+            "residence": {
+              "harness": "opencode2",
+              "session": "ses_hire_00000003",
+              "state": "active"
+            },
+            "seat": "workspace_head",
+            "unreadNoticeCount": 0,
+            "waitingModulesKnown": false,
+            "work": {
+              "campaigns": 0,
+              "consults": 0,
+              "masons": 0,
+              "sidekicks": 0
+            },
+            "workspace": {
+              "id": "workspace-ocean",
+              "name": "Ocean Lab"
+            }
+          },
+          {
+            "activity": "unknown",
+            "agentId": "agent_00000004",
+            "board": {
+              "lanes": [],
+              "truncated": false
+            },
+            "pendingAskCount": 0,
+            "project": {
+              "id": "project-reef",
+              "roots": [
+                "/work/hire-app/project"
+              ],
+              "working_root": "/work/hire-app/project"
+            },
+            "residence": {
+              "harness": "opencode2",
+              "session": "ses_hire_00000004",
+              "state": "active"
+            },
+            "supervisorAgentId": "agent_00000002",
+            "unreadNoticeCount": 0,
+            "waitingModulesKnown": false,
+            "work": {
+              "campaigns": 0,
+              "consults": 0,
+              "masons": 0,
+              "sidekicks": 0
+            }
+          },
+          {
+            "activity": "unknown",
+            "agentId": "agent_00000005",
+            "board": {
+              "lanes": [],
+              "truncated": false
+            },
+            "pendingAskCount": 0,
+            "project": {
+              "id": "project-reef",
+              "roots": [
+                "/work/hire-app/project"
+              ],
+              "working_root": "/work/hire-app/project"
+            },
+            "residence": {
+              "harness": "opencode2",
+              "state": "active"
+            },
+            "supervisorAgentId": "agent_00000002",
+            "unreadNoticeCount": 0,
+            "waitingModulesKnown": false,
+            "work": {
+              "campaigns": 0,
+              "consults": 0,
+              "masons": 0,
+              "sidekicks": 0
+            }
+          },
+          {
+            "activity": "unknown",
+            "agentId": "agent_00000006",
+            "board": {
+              "lanes": [],
+              "truncated": false
+            },
+            "pendingAskCount": 0,
+            "project": {
+              "id": "project-reef",
+              "roots": [
+                "/work/hire-app/project"
+              ],
+              "working_root": "/work/hire-app/project"
+            },
+            "residence": {
+              "harness": "opencode2",
+              "session": "ses_hire_00000006",
+              "state": "active"
+            },
+            "supervisorAgentId": "agent_00000002",
+            "unreadNoticeCount": 0,
+            "waitingModulesKnown": false,
+            "work": {
+              "campaigns": 0,
+              "consults": 0,
+              "masons": 0,
+              "sidekicks": 0
+            }
+          },
+          {
+            "activity": "unknown",
+            "agentId": "agent_00000009",
+            "board": {
+              "lanes": [],
+              "truncated": false
+            },
+            "pendingAskCount": 0,
+            "project": {
+              "id": "project-reef",
+              "roots": [
+                "/work/hire-app/project"
+              ],
+              "working_root": "/work/hire-app/recheck-folder-missing"
+            },
+            "residence": {
+              "harness": "opencode2",
+              "state": "active"
+            },
+            "supervisorAgentId": "agent_00000002",
+            "unreadNoticeCount": 0,
+            "waitingModulesKnown": false,
+            "work": {
+              "campaigns": 0,
+              "consults": 0,
+              "masons": 0,
+              "sidekicks": 0
+            }
+          },
+          {
+            "activity": "unknown",
+            "agentId": "agent_0000000a",
+            "board": {
+              "lanes": [],
+              "truncated": false
+            },
+            "pendingAskCount": 0,
+            "project": {
+              "id": "project-reef",
+              "roots": [
+                "/work/hire-app/project"
+              ],
+              "working_root": "/work/hire-app/recheck-folder-not-approved"
+            },
+            "residence": {
+              "harness": "opencode2",
+              "state": "active"
+            },
+            "supervisorAgentId": "agent_00000002",
+            "unreadNoticeCount": 0,
+            "waitingModulesKnown": false,
+            "work": {
+              "campaigns": 0,
+              "consults": 0,
+              "masons": 0,
+              "sidekicks": 0
+            }
+          },
+          {
+            "activity": "unknown",
+            "agentId": "agent_0000000b",
+            "board": {
+              "lanes": [],
+              "truncated": false
+            },
+            "pendingAskCount": 0,
+            "project": {
+              "id": "project-reef",
+              "roots": [
+                "/work/hire-app/project"
+              ],
+              "working_root": "/work/hire-app/recheck-placement-root-changed"
+            },
+            "residence": {
+              "harness": "opencode2",
+              "state": "active"
+            },
+            "supervisorAgentId": "agent_00000002",
+            "unreadNoticeCount": 0,
+            "waitingModulesKnown": false,
+            "work": {
+              "campaigns": 0,
+              "consults": 0,
+              "masons": 0,
+              "sidekicks": 0
+            }
+          },
+          {
+            "activity": "unknown",
+            "agentId": "agent_0000000c",
+            "board": {
+              "lanes": [],
+              "truncated": false
+            },
+            "pendingAskCount": 0,
+            "project": {
+              "id": "project-reef",
+              "roots": [
+                "/work/hire-app/project"
+              ],
+              "working_root": "/work/hire-app/recheck-model-not-offered"
+            },
+            "residence": {
+              "harness": "opencode2",
+              "state": "active"
+            },
+            "supervisorAgentId": "agent_00000002",
+            "unreadNoticeCount": 0,
+            "waitingModulesKnown": false,
+            "work": {
+              "campaigns": 0,
+              "consults": 0,
+              "masons": 0,
+              "sidekicks": 0
+            }
+          },
+          {
+            "activity": "unknown",
+            "agentId": "agent_0000000d",
+            "board": {
+              "lanes": [],
+              "truncated": false
+            },
+            "residence": {
+              "harness": "opencode2",
+              "state": "active"
+            },
+            "seat": "workspace_head",
+            "unreadNoticeCount": 0,
+            "waitingModulesKnown": false,
+            "work": {
+              "campaigns": 0,
+              "consults": 0,
+              "masons": 0,
+              "sidekicks": 0
+            },
+            "workspace": {
+              "id": "recheck-unset",
+              "name": null
+            }
+          },
+          {
+            "activity": "unknown",
+            "agentId": "agent_0000000e",
+            "board": {
+              "lanes": [],
+              "truncated": false
+            },
+            "residence": {
+              "harness": "opencode2",
+              "state": "active"
+            },
+            "seat": "workspace_head",
+            "unreadNoticeCount": 0,
+            "waitingModulesKnown": false,
+            "work": {
+              "campaigns": 0,
+              "consults": 0,
+              "masons": 0,
+              "sidekicks": 0
+            },
+            "workspace": {
+              "id": "recheck-unapproved",
+              "name": null
+            }
+          },
+          {
+            "activity": "unknown",
+            "agentId": "agent_0000000f",
+            "board": {
+              "lanes": [],
+              "truncated": false
+            },
+            "residence": {
+              "harness": "opencode2",
+              "state": "active"
+            },
+            "seat": "workspace_head",
+            "unreadNoticeCount": 0,
+            "waitingModulesKnown": false,
+            "work": {
+              "campaigns": 0,
+              "consults": 0,
+              "masons": 0,
+              "sidekicks": 0
+            },
+            "workspace": {
+              "id": "recheck-remote",
+              "name": null
+            }
+          },
+          {
+            "activity": "unknown",
+            "agentId": "agent_00000010",
+            "board": {
+              "lanes": [],
+              "truncated": false
+            },
+            "pendingAskCount": 0,
+            "project": {
+              "id": "project-reef",
+              "roots": [
+                "/work/hire-app/project"
+              ],
+              "working_root": "/work/hire-app/project"
+            },
+            "residence": {
+              "harness": "opencode2",
+              "session": "ses_hire_00000010",
+              "state": "active"
+            },
+            "supervisorAgentId": "agent_00000002",
+            "unreadNoticeCount": 0,
+            "waitingModulesKnown": false,
+            "work": {
+              "campaigns": 0,
+              "consults": 0,
+              "masons": 0,
+              "sidekicks": 0
+            }
+          },
+          {
+            "activity": "unknown",
+            "agentId": "agent_00000011",
+            "board": {
+              "lanes": [],
+              "truncated": false
+            },
+            "pendingAskCount": 0,
+            "reports_to": {
+              "agent_id": "agent_00000003",
+              "name": "workspace-head"
+            },
+            "residence": {
+              "harness": "opencode2",
+              "session": "ses_hire_00000011",
+              "state": "active"
+            },
+            "seat": "workspace_head",
+            "unreadNoticeCount": 0,
+            "waitingModulesKnown": false,
+            "work": {
+              "campaigns": 0,
+              "consults": 0,
+              "masons": 0,
+              "sidekicks": 0
+            },
+            "workspace": {
+              "id": "workspace-ocean",
+              "name": "Ocean Lab"
+            }
+          },
+          {
+            "activity": "unknown",
+            "agentId": "agent_00000013",
+            "board": {
+              "lanes": [],
+              "truncated": false
+            },
+            "residence": {
+              "harness": "opencode2",
+              "state": "active"
+            },
+            "seat": "workspace_head",
+            "unreadNoticeCount": 0,
+            "waitingModulesKnown": false,
+            "work": {
+              "campaigns": 0,
+              "consults": 0,
+              "masons": 0,
+              "sidekicks": 0
+            },
+            "workspace": {
+              "id": "workspace-ocean",
+              "name": "Ocean Lab"
+            }
+          },
+          {
+            "activity": "unknown",
+            "agentId": "agent_00000014",
+            "board": {
+              "lanes": [],
+              "truncated": false
+            },
+            "residence": {
+              "harness": "opencode2",
+              "state": "active"
+            },
+            "seat": "workspace_head",
+            "unreadNoticeCount": 0,
+            "waitingModulesKnown": false,
+            "work": {
+              "campaigns": 0,
+              "consults": 0,
+              "masons": 0,
+              "sidekicks": 0
+            },
+            "workspace": {
+              "id": "different-workspace",
+              "name": null
+            }
+          },
+          {
+            "activity": "unknown",
+            "agentId": "agent_00000015",
+            "board": {
+              "lanes": [],
+              "truncated": false
+            },
+            "residence": {
+              "harness": "opencode2",
+              "state": "active"
+            },
+            "seat": "workspace_head",
+            "unreadNoticeCount": 0,
+            "waitingModulesKnown": false,
+            "work": {
+              "campaigns": 0,
+              "consults": 0,
+              "masons": 0,
+              "sidekicks": 0
+            },
+            "workspace": {
+              "id": "workspace-ocean",
+              "name": "Ocean Lab"
+            }
+          },
+          {
+            "activity": "unknown",
+            "agentId": "agent_00000016",
+            "board": {
+              "lanes": [],
+              "truncated": false
+            },
+            "residence": {
+              "harness": "opencode2",
+              "state": "active"
+            },
+            "seat": "workspace_head",
+            "unreadNoticeCount": 0,
+            "waitingModulesKnown": false,
+            "work": {
+              "campaigns": 0,
+              "consults": 0,
+              "masons": 0,
+              "sidekicks": 0
+            },
+            "workspace": {
+              "id": "workspace-ocean",
+              "name": "Ocean Lab"
+            }
+          }
+        ],
+        "token": "bcbcbcbcbcbcbcbc:1",
+        "unchanged": false,
+        "unreadNoticeCount": 0
+      }
+    },
+    "request": {
+      "method": "fleet.status",
+      "params": {}
+    }
+  },
+  "hire-abandoned": {
+    "reply": {
+      "result": {
+        "agent_id": "agent_00000007",
+        "code": "hire_abandoned",
+        "state": "abandoned"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "unsupported",
+        "persona": "@cortexkit/persona-swe-head",
+        "placement": {
+          "hire": true,
+          "project_id": "project-reef"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "request_key": "unsupported",
+        "tag": "unsupported"
+      }
+    }
+  },
+  "hire-avatar-classic": {
+    "reply": {
+      "result": {
+        "agent_id": "agent_0000001b",
+        "state": "started"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "avatar": {
+          "genome": "abababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababababab",
+          "type": "creature.classic",
+          "version": 2
+        },
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "avatar-classic",
+        "persona": "@cortexkit/persona-swe-head",
+        "placement": {
+          "role": "workspace_head",
+          "workspace_id": "workspace-ocean"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "request_key": "avatar-classic",
+        "tag": "avatar-classic"
+      }
+    }
+  },
+  "hire-avatar-sprouts": {
+    "reply": {
+      "result": {
+        "agent_id": "agent_0000001f",
+        "state": "started"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "avatar": {
+          "genome": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+          "type": "creature.sprouts",
+          "version": 1
+        },
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "avatar-sprouts",
+        "persona": "@cortexkit/persona-swe-head",
+        "placement": {
+          "role": "workspace_head",
+          "workspace_id": "workspace-ocean"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "request_key": "avatar-sprouts",
+        "tag": "avatar-sprouts"
+      }
+    }
+  },
+  "hire-avatar-wild": {
+    "reply": {
+      "result": {
+        "agent_id": "agent_0000001d",
+        "state": "started"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "avatar": {
+          "type": "creature.wild",
+          "version": 1
+        },
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "avatar-wild",
+        "persona": "@cortexkit/persona-swe-head",
+        "placement": {
+          "role": "workspace_head",
+          "workspace_id": "workspace-ocean"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "request_key": "avatar-wild",
+        "tag": "avatar-wild"
+      }
+    }
+  },
+  "hire-avatar-wrong-length": {
+    "reply": {
+      "result": {
+        "code": "invalid_params",
+        "state": "refused"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "avatar": {
+          "genome": "abc",
+          "type": "creature.classic"
+        },
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "hire-avatar-wrong-length",
+        "persona": "@cortexkit/persona-swe-head",
+        "placement": {
+          "role": "workspace_head",
+          "workspace_id": "workspace-ocean"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "request_key": "hire-avatar-wrong-length",
+        "tag": "hire-avatar-wrong-length"
+      }
+    }
+  },
+  "hire-caller-not-admitted": {
+    "reply": {
+      "result": {
+        "code": "caller_not_admitted",
+        "state": "refused"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "head",
+        "persona": "@cortexkit/persona-swe-head",
+        "placement": {
+          "project_id": "project-reef"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "request_key": "head",
+        "tag": "head"
+      }
+    }
+  },
+  "hire-catalog-change-first-paired-desktop": {
+    "reply": {
+      "result": {
+        "agent_id": "agent_5f00000000000002",
+        "state": "started"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "catalog-triage",
+        "persona": {
+          "package": "@cortexkit/persona-swe-head"
+        },
+        "placement": {
+          "hire": true,
+          "project_id": "project-reef"
+        },
+        "proposal": "ask-paired-desktop-catalog",
+        "purpose": "Triage new GitHub issues for this project.",
+        "request_key": "paired-desktop-catalog",
+        "start_folder": "/work/hire-app/project",
+        "tag": "catalog-triage"
+      }
+    }
+  },
+  "hire-change-first-paired-computer-refused": {
+    "reply": {
+      "result": {
+        "code": "caller_not_admitted",
+        "state": "refused"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "paired-triage",
+        "persona": "@cortexkit/persona-swe-head",
+        "placement": {
+          "hire": true,
+          "project_id": "project-reef"
+        },
+        "proposal": "ask-paired-desktop-change-first",
+        "purpose": "Triage new GitHub issues for this project.",
+        "request_key": "paired-desktop-change-first",
+        "start_folder": "/work/hire-app/project",
+        "tag": "paired-triage"
+      }
+    }
+  },
+  "hire-change-first-paired-desktop": {
+    "reply": {
+      "result": {
+        "agent_id": "agent_00000021",
+        "state": "started"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "paired-triage",
+        "persona": "@cortexkit/persona-swe-head",
+        "placement": {
+          "hire": true,
+          "project_id": "project-reef"
+        },
+        "proposal": "ask-paired-desktop-change-first",
+        "purpose": "Triage new GitHub issues for this project.",
+        "request_key": "paired-desktop-change-first",
+        "start_folder": "/work/hire-app/project",
+        "tag": "paired-triage"
+      }
+    }
+  },
+  "hire-exact-replay": {
+    "reply": {
+      "result": {
+        "agent_id": "agent_00000004",
+        "state": "started"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "hiree",
+        "persona": "@cortexkit/persona-swe-head",
+        "placement": {
+          "hire": true,
+          "project_id": "project-reef"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "request_key": "hiree",
+        "start_folder": "/work/hire-app/project",
+        "tag": "hiree"
+      }
+    }
+  },
+  "hire-first-note-failed": {
+    "reply": {
+      "result": {
+        "agent_id": "agent_00000004",
+        "code": "note_failed",
+        "state": "failed",
+        "step": "e"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "hiree",
+        "persona": "@cortexkit/persona-swe-head",
+        "placement": {
+          "hire": true,
+          "project_id": "project-reef"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "request_key": "hiree",
+        "start_folder": "/work/hire-app/project",
+        "tag": "hiree"
+      }
+    }
+  },
+  "hire-folder-missing": {
+    "reply": {
+      "result": {
+        "code": "folder_missing",
+        "state": "refused"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "missing",
+        "persona": "@cortexkit/persona-swe-head",
+        "placement": {
+          "project_id": "absent"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "request_key": "missing",
+        "tag": "missing"
+      }
+    }
+  },
+  "hire-folder-not-approved": {
+    "reply": {
+      "result": {
+        "code": "folder_not_approved",
+        "state": "refused"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "no-approval",
+        "persona": "@cortexkit/persona-swe-head",
+        "placement": {
+          "hire": true,
+          "project_id": "project-reef"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "request_key": "no-approval",
+        "tag": "no-approval"
+      }
+    }
+  },
+  "hire-harness-not-supported": {
+    "reply": {
+      "result": {
+        "code": "harness_not_supported",
+        "state": "refused"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "harness": "pi",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "hire-harness-not-support",
+        "persona": "@cortexkit/persona-swe-head",
+        "placement": {
+          "hire": true,
+          "project_id": "project-reef"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "request_key": "hire-harness-not-supported",
+        "tag": "hire-harness-not-support"
+      }
+    }
+  },
+  "hire-identity-key-conflict": {
+    "reply": {
+      "result": {
+        "code": "identity_key_conflict",
+        "state": "refused"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "identity-key-conflict",
+        "persona": "@cortexkit/persona-swe-head",
+        "placement": {
+          "hire": true,
+          "project_id": "project-reef"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "request_key": "identity-key-conflict",
+        "tag": "identity-key-conflict"
+      }
+    }
+  },
+  "hire-identity-pending": {
+    "reply": {
+      "result": {
+        "code": "identity_pending",
+        "state": "failed",
+        "step": "b"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "identity-pending",
+        "persona": "@cortexkit/persona-swe-head",
+        "placement": {
+          "hire": true,
+          "project_id": "project-reef"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "request_key": "identity-pending",
+        "tag": "identity-pending"
+      }
+    }
+  },
+  "hire-identity-refused": {
+    "reply": {
+      "result": {
+        "code": "identity_refused",
+        "detail": "name_taken",
+        "state": "refused"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "identity-refused",
+        "persona": "@cortexkit/persona-swe-head",
+        "placement": {
+          "hire": true,
+          "project_id": "project-reef"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "request_key": "identity-refused",
+        "tag": "identity-refused"
+      }
+    }
+  },
+  "hire-invalid-params": {
+    "reply": {
+      "result": {
+        "code": "invalid_params",
+        "state": "refused"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "invalid",
+        "persona": "@cortexkit/persona-swe-head",
+        "placement": {
+          "project_id": "project-reef",
+          "workspace_id": "workspace-ocean"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "request_key": "invalid",
+        "tag": "invalid"
+      }
+    }
+  },
+  "hire-model-not-offered": {
+    "reply": {
+      "result": {
+        "code": "model_not_offered",
+        "state": "refused"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "harness": "opencode2",
+        "model": {
+          "model": "unoffered",
+          "provider": "anthropic"
+        },
+        "name": "hire-model-not-offered",
+        "persona": "@cortexkit/persona-swe-head",
+        "placement": {
+          "hire": true,
+          "project_id": "project-reef"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "request_key": "hire-model-not-offered",
+        "tag": "hire-model-not-offered"
+      }
+    }
+  },
+  "hire-nonlocal-start-folder": {
+    "reply": {
+      "result": {
+        "code": "folder_not_on_this_computer",
+        "detail": "/work/hire-app/checkout-on-another-computer isn't one of this project's folders on this computer. Pick a folder of the project on this computer, or choose the computer that has this folder as the hire's computer.",
+        "state": "refused"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "app-nonlocal-folder",
+        "persona": "@cortexkit/persona-swe-head",
+        "placement": {
+          "hire": true,
+          "project_id": "project-reef"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "request_key": "app-nonlocal-folder",
+        "start_folder": "/work/hire-app/checkout-on-another-computer",
+        "tag": "app-nonlocal-folder"
+      }
+    }
+  },
+  "hire-persona-failed": {
+    "reply": {
+      "result": {
+        "agent_id": "agent_00000005",
+        "code": "hire_catalog_activation_pending",
+        "state": "failed",
+        "step": "c"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "persona-failed",
+        "persona": "@cortexkit/persona-swe-head",
+        "placement": {
+          "hire": true,
+          "project_id": "project-reef"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "request_key": "persona-failed",
+        "tag": "persona-failed"
+      }
+    }
+  },
+  "hire-persona-not-head-persona": {
+    "reply": {
+      "result": {
+        "code": "persona_not_head_persona",
+        "detail": "That isn't a persona name. Give an installed catalog persona's package name, such as @cortexkit/persona-swe-head, or leave persona out for the default.",
+        "state": "refused"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "hire-persona-not-head-pe",
+        "persona": "mason",
+        "placement": {
+          "hire": true,
+          "project_id": "project-reef"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "request_key": "hire-persona-not-head-persona",
+        "tag": "hire-persona-not-head-pe"
+      }
+    }
+  },
+  "hire-placement-taken": {
+    "reply": {
+      "result": {
+        "code": "placement_taken",
+        "state": "refused"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "taken",
+        "persona": "@cortexkit/persona-swe-head",
+        "placement": {
+          "project_id": "project-reef"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "request_key": "taken",
+        "tag": "taken"
+      }
+    }
+  },
+  "hire-project-has-no-head": {
+    "reply": {
+      "result": {
+        "code": "project_has_no_head",
+        "state": "refused"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "no-supervisor",
+        "persona": "@cortexkit/persona-swe-head",
+        "placement": {
+          "hire": true,
+          "project_id": "project-lagoon"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "request_key": "no-supervisor",
+        "tag": "no-supervisor"
+      }
+    }
+  },
+  "hire-project-head": {
+    "reply": {
+      "result": {
+        "agent_id": "agent_00000002",
+        "state": "started"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "head",
+        "persona": "@cortexkit/persona-swe-head",
+        "placement": {
+          "project_id": "project-reef"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "request_key": "head",
+        "tag": "head"
+      }
+    }
+  },
+  "hire-project-without-local-folders": {
+    "reply": {
+      "result": {
+        "code": "folder_not_on_this_computer",
+        "detail": "Project project-reef has no folder on this computer. Add one of its folders on this computer first, or choose a computer that has one as the hire's computer.",
+        "state": "refused"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "app-no-local-folders",
+        "persona": "@cortexkit/persona-swe-head",
+        "placement": {
+          "project_id": "project-reef"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "request_key": "app-no-local-folders",
+        "tag": "app-no-local-folders"
+      }
+    }
+  },
+  "hire-proposal-not-open": {
+    "reply": {
+      "result": {
+        "code": "proposal_not_open",
+        "detail": "This proposal is no longer open. It was already answered or cancelled, or it proposes a retire, which can't be edited into a hire.",
+        "state": "refused"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "hire-proposal-not-open",
+        "persona": "@cortexkit/persona-swe-head",
+        "placement": {
+          "hire": true,
+          "project_id": "project-reef"
+        },
+        "proposal": "ask-no-longer-open",
+        "purpose": "Triage new GitHub issues for this project.",
+        "request_key": "hire-proposal-not-open",
+        "tag": "hire-proposal-not-open"
+      }
+    }
+  },
+  "hire-purpose-required": {
+    "reply": {
+      "result": {
+        "code": "purpose_required",
+        "state": "refused"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "hire-purpose-required",
+        "persona": "@cortexkit/persona-swe-head",
+        "placement": {
+          "hire": true,
+          "project_id": "project-reef"
+        },
+        "purpose": null,
+        "request_key": "hire-purpose-required",
+        "tag": "hire-purpose-required"
+      }
+    }
+  },
+  "hire-purpose-too-long": {
+    "reply": {
+      "result": {
+        "code": "purpose_too_long",
+        "state": "refused"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "hire-purpose-too-long",
+        "persona": "@cortexkit/persona-swe-head",
+        "placement": {
+          "hire": true,
+          "project_id": "project-reef"
+        },
+        "purpose": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "request_key": "hire-purpose-too-long",
+        "tag": "hire-purpose-too-long"
+      }
+    }
+  },
+  "hire-request-key-conflict": {
+    "reply": {
+      "result": {
+        "code": "request_key_conflict",
+        "state": "refused"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "another-name",
+        "persona": "@cortexkit/persona-swe-head",
+        "placement": {
+          "hire": true,
+          "project_id": "project-reef"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "request_key": "hiree",
+        "start_folder": "/work/hire-app/project",
+        "tag": "hiree"
+      }
+    }
+  },
+  "hire-request-key-reserved": {
+    "reply": {
+      "result": {
+        "code": "request_key_reserved",
+        "state": "refused"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "hire-ask:test",
+        "persona": "@cortexkit/persona-swe-head",
+        "placement": {
+          "hire": true,
+          "project_id": "project-reef"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "request_key": "hire-ask:test",
+        "tag": "hire-ask:test"
+      }
+    }
+  },
+  "hire-rootless-project-head": {
+    "reply": {
+      "result": {
+        "agent_id": "agent_00000003",
+        "state": "started"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "rootless-head",
+        "persona": "@cortexkit/persona-swe-head",
+        "placement": {
+          "project_id": "project-cove"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "request_key": "rootless-head",
+        "tag": "rootless-head"
+      }
+    }
+  },
+  "hire-rootless-workspace-unavailable": {
+    "reply": {
+      "result": {
+        "agent_id": "agent_00000002",
+        "code": "rootless_workspace_unavailable",
+        "state": "failed",
+        "step": "d"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "rootless-blocked",
+        "persona": "@cortexkit/persona-swe-head",
+        "placement": {
+          "project_id": "project-islet"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "request_key": "rootless-blocked",
+        "tag": "rootless-blocked"
+      }
+    }
+  },
+  "hire-runner-unsupported": {
+    "reply": {
+      "result": {
+        "agent_id": "agent_00000007",
+        "code": "runner_unsupported",
+        "state": "failed",
+        "step": "d"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "unsupported",
+        "persona": "@cortexkit/persona-swe-head",
+        "placement": {
+          "hire": true,
+          "project_id": "project-reef"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "request_key": "unsupported",
+        "tag": "unsupported"
+      }
+    }
+  },
+  "hire-start-failed": {
+    "reply": {
+      "result": {
+        "agent_id": "agent_00000006",
+        "code": "start_failed",
+        "state": "failed",
+        "step": "d"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "start-failed",
+        "persona": "@cortexkit/persona-swe-head",
+        "placement": {
+          "hire": true,
+          "project_id": "project-reef"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "request_key": "start-failed",
+        "tag": "start-failed"
+      }
+    }
+  },
+  "hire-store-error": {
+    "reply": {
+      "result": {
+        "code": "store_error",
+        "state": "refused"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "store-error",
+        "persona": "@cortexkit/persona-swe-head",
+        "placement": {
+          "hire": true,
+          "project_id": "project-reef"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "request_key": "store-error",
+        "tag": "store-error"
+      }
+    }
+  },
+  "hire-supervised-resumed": {
+    "reply": {
+      "result": {
+        "agent_id": "agent_00000004",
+        "state": "started"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "hiree",
+        "persona": "@cortexkit/persona-swe-head",
+        "placement": {
+          "hire": true,
+          "project_id": "project-reef"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "request_key": "hiree",
+        "start_folder": "/work/hire-app/project",
+        "tag": "hiree"
+      }
+    }
+  },
+  "hire-supervisor-notice-failed": {
+    "reply": {
+      "result": {
+        "agent_id": "agent_00000010",
+        "code": "notice_failed",
+        "state": "failed",
+        "step": "f"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "notice-failed",
+        "persona": "@cortexkit/persona-swe-head",
+        "placement": {
+          "hire": true,
+          "project_id": "project-reef"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "request_key": "notice-failed",
+        "tag": "notice-failed"
+      }
+    }
+  },
+  "hire-workspace-head": {
+    "reply": {
+      "result": {
+        "agent_id": "agent_00000003",
+        "state": "started"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "workspace-head",
+        "persona": "@cortexkit/persona-swe-head",
+        "placement": {
+          "role": "workspace_head",
+          "workspace_id": "workspace-ocean"
+        },
+        "purpose": null,
+        "request_key": "workspace-head",
+        "tag": "workspace-head"
+      }
+    }
+  },
+  "hire-workspace-head-cross-workspace": {
+    "reply": {
+      "result": {
+        "code": "invalid_supervisor",
+        "detail": "Entorhinal refused to set who the new Fonso reports to. Change Reports to on its details page, or ask for help if it refuses again.",
+        "state": "refused"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "cross-workspace",
+        "persona": "@cortexkit/persona-swe-head",
+        "placement": {
+          "reports_to": "agent_00000003",
+          "role": "workspace_head",
+          "workspace_id": "different-workspace"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "request_key": "cross-workspace",
+        "tag": "cross-workspace"
+      }
+    }
+  },
+  "hire-workspace-head-hierarchy-unavailable": {
+    "reply": {
+      "result": {
+        "code": "workspace_head_hierarchy_unavailable",
+        "detail": "A head reporting to another head needs a newer Entorhinal on this computer. Hire it without Reports to, or try again after Entorhinal is updated.",
+        "state": "refused"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "reports-to",
+        "persona": "@cortexkit/persona-swe-head",
+        "placement": {
+          "reports_to": "agent_00000003",
+          "role": "workspace_head",
+          "workspace_id": "workspace-ocean"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "request_key": "reports-to",
+        "tag": "reports-to"
+      }
+    }
+  },
+  "hire-workspace-head-invalid-supervisor": {
+    "reply": {
+      "result": {
+        "code": "invalid_supervisor",
+        "detail": "Entorhinal refused to set who the new Fonso reports to. Change Reports to on its details page, or ask for help if it refuses again.",
+        "state": "refused"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "invalid-supervisor",
+        "persona": "@cortexkit/persona-swe-head",
+        "placement": {
+          "reports_to": "agent_00000002",
+          "role": "workspace_head",
+          "workspace_id": "workspace-ocean"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "request_key": "invalid-supervisor",
+        "tag": "invalid-supervisor"
+      }
+    }
+  },
+  "hire-workspace-head-missing-supervisor-op": {
+    "reply": {
+      "result": {
+        "code": "unknown_op",
+        "detail": "Entorhinal refused to set who the new Fonso reports to. Change Reports to on its details page, or ask for help if it refuses again.",
+        "state": "refused"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "missing-op",
+        "persona": "@cortexkit/persona-swe-head",
+        "placement": {
+          "reports_to": "agent_00000003",
+          "role": "workspace_head",
+          "workspace_id": "workspace-ocean"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "request_key": "missing-op",
+        "tag": "missing-op"
+      }
+    }
+  },
+  "hire-workspace-head-supervisor-cycle": {
+    "reply": {
+      "result": {
+        "code": "supervisor_cycle",
+        "detail": "Entorhinal refused to set who the new Fonso reports to. Change Reports to on its details page, or ask for help if it refuses again.",
+        "state": "refused"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "cycle",
+        "persona": "@cortexkit/persona-swe-head",
+        "placement": {
+          "reports_to": "agent_00000003",
+          "role": "workspace_head",
+          "workspace_id": "workspace-ocean"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "request_key": "cycle",
+        "tag": "cycle"
+      }
+    }
+  },
+  "hire-workspace-head-under-supervisor": {
+    "reply": {
+      "result": {
+        "agent_id": "agent_00000011",
+        "state": "started"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "reports-to",
+        "persona": "@cortexkit/persona-swe-head",
+        "placement": {
+          "reports_to": "agent_00000003",
+          "role": "workspace_head",
+          "workspace_id": "workspace-ocean"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "request_key": "reports-to",
+        "tag": "reports-to"
+      }
+    }
+  },
+  "hire-workspace-root-not-approved": {
+    "reply": {
+      "result": {
+        "code": "workspace_root_not_approved",
+        "state": "refused"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "unapproved",
+        "persona": "@cortexkit/persona-swe-head",
+        "placement": {
+          "role": "workspace_head",
+          "workspace_id": "unapproved"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "request_key": "unapproved",
+        "tag": "unapproved"
+      }
+    }
+  },
+  "hire-workspace-root-remote": {
+    "reply": {
+      "result": {
+        "code": "workspace_root_not_on_this_computer",
+        "state": "refused"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "remote",
+        "persona": "@cortexkit/persona-swe-head",
+        "placement": {
+          "role": "workspace_head",
+          "workspace_id": "remote"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "request_key": "remote",
+        "tag": "remote"
+      }
+    }
+  },
+  "hire-workspace-root-unset": {
+    "reply": {
+      "result": {
+        "code": "workspace_root_unset",
+        "state": "refused"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "unset",
+        "persona": "@cortexkit/persona-swe-head",
+        "placement": {
+          "role": "workspace_head",
+          "workspace_id": "unset"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "request_key": "unset",
+        "tag": "unset"
+      }
+    }
+  },
+  "persona-choices-before-hire": {
+    "reply": {
+      "result": {
+        "choices": [
+          {
+            "default": true,
+            "description": "A persona from the CortexKit catalog.",
+            "id": "@cortexkit/persona-swe-head",
+            "selectable": true,
+            "source": {
+              "kind": "catalog",
+              "package": "@cortexkit/persona-swe-head",
+              "version": "42.0.0"
+            },
+            "title": "SWE head"
+          }
+        ]
+      }
+    },
+    "request": {
+      "method": "agent.persona_choices",
+      "params": {}
+    }
+  },
+  "persona-choices-paired-desktop": {
+    "reply": {
+      "result": {
+        "choices": [
+          {
+            "default": true,
+            "description": "A persona from the CortexKit catalog.",
+            "id": "@cortexkit/persona-swe-head",
+            "selectable": true,
+            "source": {
+              "kind": "catalog",
+              "package": "@cortexkit/persona-swe-head",
+              "version": "42.0.0"
+            },
+            "title": "SWE head"
+          }
+        ]
+      }
+    },
+    "request": {
+      "method": "agent.persona_choices",
+      "params": {}
+    }
+  },
+  "recheck-folder-missing": {
+    "reply": {
+      "result": {
+        "agent_id": "agent_00000009",
+        "code": "folder_missing",
+        "state": "failed",
+        "step": "d"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "folder-missing",
+        "persona": "@cortexkit/persona-swe-head",
+        "placement": {
+          "hire": true,
+          "project_id": "project-reef"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "request_key": "recheck-folder-missing",
+        "tag": "folder-missing"
+      }
+    }
+  },
+  "recheck-folder-not-approved": {
+    "reply": {
+      "result": {
+        "agent_id": "agent_0000000a",
+        "code": "folder_not_approved",
+        "state": "failed",
+        "step": "d"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "folder-not-approved",
+        "persona": "@cortexkit/persona-swe-head",
+        "placement": {
+          "hire": true,
+          "project_id": "project-reef"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "request_key": "recheck-folder-not-approved",
+        "tag": "folder-not-approved"
+      }
+    }
+  },
+  "recheck-model-not-offered": {
+    "reply": {
+      "result": {
+        "agent_id": "agent_0000000c",
+        "code": "model_not_offered",
+        "state": "failed",
+        "step": "d"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "harness": "opencode2",
+        "model": {
+          "model": "lost-offer",
+          "provider": "anthropic"
+        },
+        "name": "model-not-offered",
+        "persona": "@cortexkit/persona-swe-head",
+        "placement": {
+          "hire": true,
+          "project_id": "project-reef"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "request_key": "recheck-model-not-offered",
+        "tag": "model-not-offered"
+      }
+    }
+  },
+  "recheck-placement-root-changed": {
+    "reply": {
+      "result": {
+        "agent_id": "agent_0000000b",
+        "code": "placement_root_changed",
+        "state": "failed",
+        "step": "d"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "placement-root-changed",
+        "persona": "@cortexkit/persona-swe-head",
+        "placement": {
+          "hire": true,
+          "project_id": "project-reef"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "request_key": "recheck-placement-root-changed",
+        "tag": "placement-root-changed"
+      }
+    }
+  },
+  "recheck-workspace-remote": {
+    "reply": {
+      "result": {
+        "agent_id": "agent_0000000f",
+        "code": "workspace_root_not_on_this_computer",
+        "state": "failed",
+        "step": "d"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "workspace-remote",
+        "persona": "@cortexkit/persona-swe-head",
+        "placement": {
+          "role": "workspace_head",
+          "workspace_id": "recheck-remote"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "request_key": "recheck-workspace-remote",
+        "tag": "workspace-remote"
+      }
+    }
+  },
+  "recheck-workspace-unapproved": {
+    "reply": {
+      "result": {
+        "agent_id": "agent_0000000e",
+        "code": "workspace_root_not_approved",
+        "state": "failed",
+        "step": "d"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "workspace-unapproved",
+        "persona": "@cortexkit/persona-swe-head",
+        "placement": {
+          "role": "workspace_head",
+          "workspace_id": "recheck-unapproved"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "request_key": "recheck-workspace-unapproved",
+        "tag": "workspace-unapproved"
+      }
+    }
+  },
+  "recheck-workspace-unset": {
+    "reply": {
+      "result": {
+        "agent_id": "agent_0000000d",
+        "code": "workspace_root_unset",
+        "state": "failed",
+        "step": "d"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "workspace-unset",
+        "persona": "@cortexkit/persona-swe-head",
+        "placement": {
+          "role": "workspace_head",
+          "workspace_id": "recheck-unset"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "request_key": "recheck-workspace-unset",
+        "tag": "workspace-unset"
+      }
+    }
+  },
+  "set-purpose": {
+    "reply": {
+      "result": {
+        "agent_id": "agent_00000003",
+        "purpose": "Triage new GitHub issues for this project."
+      }
+    },
+    "request": {
+      "method": "agent.set_purpose",
+      "params": {
+        "agent_id": "agent_00000003",
+        "purpose": " Triage new GitHub issues for this project. "
+      }
+    }
+  }
+}

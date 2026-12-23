@@ -1,0 +1,1 @@
+{"kind":"control","cursor":{"wal_seq":4,"sub_index":0},"unit":{"type":"paused","run_id":"timed-run","reason":"account_limit","resume_not_before_ms":61000,"error":{"class":"transient","message":"account window exhausted","status":429,"provider_code":"account_limit_exhausted","resets_at_ms":61000,"account_ref":"acct-example-0001","credential_id":"oauth:stub:example"}}}

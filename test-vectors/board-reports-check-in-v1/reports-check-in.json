@@ -1,0 +1,507 @@
+{
+  "delta": {
+    "cursor": "eyJ2ZXJzaW9uIjoxLCJzdXBlcnZpc29yIjoiYWdlbnRfc3VwZXJ2aXNvciIsImJvYXJkcyI6eyJhZ2VudF9lbXB0eSI6eyJzZXEiOjAsIml0ZW1faGlzdG9yeV90aXAiOm51bGx9LCJhZ2VudF9uZXciOnsic2VxIjowLCJpdGVtX2hpc3RvcnlfdGlwIjpudWxsfSwiYWdlbnRfcGluZSI6eyJzZXEiOjUsIml0ZW1faGlzdG9yeV90aXAiOjV9fX0",
+    "reports": [
+      {
+        "agent_id": "agent_new",
+        "asks_to_person": [],
+        "blocked": [],
+        "changed": [],
+        "name": "New report",
+        "omitted": {
+          "asks_to_person": 0,
+          "blocked": 0,
+          "changed": 0,
+          "overdue": 0
+        },
+        "overdue": [],
+        "reset_report": true
+      },
+      {
+        "agent_id": "agent_pine",
+        "asks_to_person": [
+          {
+            "ask_id": "ask_publish",
+            "filed_at_ms": 1799999997500,
+            "question": "Should I publish the notes now?"
+          }
+        ],
+        "blocked": [
+          {
+            "item_id": "it_0000000000000003",
+            "lane": "Launch",
+            "since_ms": 1799999997000,
+            "text": "Confirm staging handoff",
+            "wait": {
+              "label": "Supervisor",
+              "ref": "peer:agent_supervisor"
+            }
+          }
+        ],
+        "changed": [
+          {
+            "changed_at_ms": 1799999999000,
+            "item_id": "it_0000000000000001",
+            "lane": "Launch",
+            "previous_state": "active",
+            "state": "done",
+            "text": "Release notes shipped"
+          },
+          {
+            "changed_at_ms": 1799999999000,
+            "item_id": "it_0000000000000006",
+            "lane": "Launch",
+            "previous_state": null,
+            "state": "pending",
+            "text": "Send announcement"
+          },
+          {
+            "changed_at_ms": 1799999998500,
+            "item_id": "it_0000000000000002",
+            "lane": "Launch",
+            "previous_state": "active",
+            "state": "removed",
+            "text": "Cancel backup task"
+          },
+          {
+            "changed_at_ms": 1799999998500,
+            "item_id": "it_0000000000000004",
+            "lane": "Launch",
+            "previous_state": "active",
+            "state": "active",
+            "text": "Draft is in review"
+          }
+        ],
+        "name": "PINE",
+        "omitted": {
+          "asks_to_person": 0,
+          "blocked": 0,
+          "changed": 0,
+          "overdue": 0
+        },
+        "overdue": []
+      },
+      {
+        "agent_id": "agent_empty",
+        "asks_to_person": [],
+        "blocked": [],
+        "changed": [],
+        "name": "QUIET",
+        "omitted": {
+          "asks_to_person": 0,
+          "blocked": 0,
+          "changed": 0,
+          "overdue": 0
+        },
+        "overdue": []
+      }
+    ],
+    "reset": false
+  },
+  "empty_report": {
+    "agent_id": "agent_empty",
+    "asks_to_person": [],
+    "blocked": [],
+    "changed": [],
+    "name": "QUIET",
+    "omitted": {
+      "asks_to_person": 0,
+      "blocked": 0,
+      "changed": 0,
+      "overdue": 0
+    },
+    "overdue": []
+  },
+  "full_snapshot": {
+    "cursor": "eyJ2ZXJzaW9uIjoxLCJzdXBlcnZpc29yIjoiYWdlbnRfc3VwZXJ2aXNvciIsImJvYXJkcyI6eyJhZ2VudF9lbXB0eSI6eyJzZXEiOjAsIml0ZW1faGlzdG9yeV90aXAiOm51bGx9LCJhZ2VudF9waW5lIjp7InNlcSI6MSwiaXRlbV9oaXN0b3J5X3RpcCI6MX19fQ",
+    "reports": [
+      {
+        "agent_id": "agent_pine",
+        "asks_to_person": [
+          {
+            "ask_id": "ask_publish",
+            "filed_at_ms": 1799999997500,
+            "question": "Should I publish the notes now?"
+          }
+        ],
+        "blocked": [
+          {
+            "item_id": "it_0000000000000003",
+            "lane": "Launch",
+            "since_ms": 1799999997000,
+            "text": "Confirm staging handoff",
+            "wait": {
+              "label": "Supervisor",
+              "ref": "peer:agent_supervisor"
+            }
+          }
+        ],
+        "changed": [],
+        "name": "PINE",
+        "omitted": {
+          "asks_to_person": 0,
+          "blocked": 0,
+          "changed": 0,
+          "overdue": 0
+        },
+        "overdue": [
+          {
+            "eta_ms": 1799999999500,
+            "item_id": "it_0000000000000001",
+            "lane": "Launch",
+            "state": "active",
+            "text": "Ship release notes"
+          },
+          {
+            "eta_ms": 1799999999000,
+            "item_id": "it_0000000000000002",
+            "lane": "Launch",
+            "state": "active",
+            "text": "Cancel backup task"
+          }
+        ]
+      },
+      {
+        "agent_id": "agent_empty",
+        "asks_to_person": [],
+        "blocked": [],
+        "changed": [],
+        "name": "QUIET",
+        "omitted": {
+          "asks_to_person": 0,
+          "blocked": 0,
+          "changed": 0,
+          "overdue": 0
+        },
+        "overdue": []
+      }
+    ],
+    "reset": true
+  },
+  "not_permitted": {
+    "code": "not_permitted",
+    "message": "Only a Fonso's own automation can read its direct reports for the check-in."
+  },
+  "omitted": {
+    "cursor": "eyJ2ZXJzaW9uIjoxLCJzdXBlcnZpc29yIjoiYWdlbnRfc3VwZXJ2aXNvciIsImJvYXJkcyI6eyJhZ2VudF9idWxrIjp7InNlcSI6MSwiaXRlbV9oaXN0b3J5X3RpcCI6MX0sImFnZW50X2VtcHR5Ijp7InNlcSI6MCwiaXRlbV9oaXN0b3J5X3RpcCI6bnVsbH0sImFnZW50X25ldyI6eyJzZXEiOjAsIml0ZW1faGlzdG9yeV90aXAiOm51bGx9LCJhZ2VudF9waW5lIjp7InNlcSI6NSwiaXRlbV9oaXN0b3J5X3RpcCI6NX19fQ",
+    "reports": [
+      {
+        "agent_id": "agent_bulk",
+        "asks_to_person": [
+          {
+            "ask_id": "ask_bulk_1",
+            "filed_at_ms": 1799999999999,
+            "question": "Please confirm the duty schedule"
+          },
+          {
+            "ask_id": "ask_bulk_2",
+            "filed_at_ms": 1799999999998,
+            "question": "Please confirm the duty schedule"
+          },
+          {
+            "ask_id": "ask_bulk_3",
+            "filed_at_ms": 1799999999997,
+            "question": "Please confirm the duty schedule"
+          },
+          {
+            "ask_id": "ask_bulk_4",
+            "filed_at_ms": 1799999999996,
+            "question": "Please confirm the duty schedule"
+          },
+          {
+            "ask_id": "ask_bulk_5",
+            "filed_at_ms": 1799999999995,
+            "question": "Please confirm the duty schedule"
+          },
+          {
+            "ask_id": "ask_bulk_6",
+            "filed_at_ms": 1799999999994,
+            "question": "Please confirm the duty schedule"
+          },
+          {
+            "ask_id": "ask_bulk_7",
+            "filed_at_ms": 1799999999993,
+            "question": "Please confirm the duty schedule"
+          },
+          {
+            "ask_id": "ask_bulk_8",
+            "filed_at_ms": 1799999999992,
+            "question": "Please confirm the duty schedule"
+          },
+          {
+            "ask_id": "ask_bulk_9",
+            "filed_at_ms": 1799999999991,
+            "question": "Please confirm the duty schedule"
+          },
+          {
+            "ask_id": "ask_bulk_10",
+            "filed_at_ms": 1799999999990,
+            "question": "Please confirm the duty schedule"
+          },
+          {
+            "ask_id": "ask_bulk_11",
+            "filed_at_ms": 1799999999989,
+            "question": "Please confirm the duty schedule"
+          },
+          {
+            "ask_id": "ask_bulk_12",
+            "filed_at_ms": 1799999999988,
+            "question": "Please confirm the duty schedule"
+          },
+          {
+            "ask_id": "ask_bulk_13",
+            "filed_at_ms": 1799999999987,
+            "question": "Please confirm the duty schedule"
+          },
+          {
+            "ask_id": "ask_bulk_14",
+            "filed_at_ms": 1799999999986,
+            "question": "Please confirm the duty schedule"
+          },
+          {
+            "ask_id": "ask_bulk_15",
+            "filed_at_ms": 1799999999985,
+            "question": "Please confirm the duty schedule"
+          },
+          {
+            "ask_id": "ask_bulk_16",
+            "filed_at_ms": 1799999999984,
+            "question": "Please confirm the duty schedule"
+          },
+          {
+            "ask_id": "ask_bulk_17",
+            "filed_at_ms": 1799999999983,
+            "question": "Please confirm the duty schedule"
+          },
+          {
+            "ask_id": "ask_bulk_18",
+            "filed_at_ms": 1799999999982,
+            "question": "Please confirm the duty schedule"
+          },
+          {
+            "ask_id": "ask_bulk_19",
+            "filed_at_ms": 1799999999981,
+            "question": "Please confirm the duty schedule"
+          },
+          {
+            "ask_id": "ask_bulk_20",
+            "filed_at_ms": 1799999999980,
+            "question": "Please confirm the duty schedule"
+          }
+        ],
+        "blocked": [],
+        "changed": [],
+        "name": "BULK",
+        "omitted": {
+          "asks_to_person": 2,
+          "blocked": 0,
+          "changed": 0,
+          "overdue": 2
+        },
+        "overdue": [
+          {
+            "eta_ms": 1799999999999,
+            "item_id": "it_0000000000000007",
+            "lane": "Scheduled duties",
+            "state": "active",
+            "text": "Duty 1"
+          },
+          {
+            "eta_ms": 1799999999998,
+            "item_id": "it_0000000000000008",
+            "lane": "Scheduled duties",
+            "state": "active",
+            "text": "Duty 2"
+          },
+          {
+            "eta_ms": 1799999999997,
+            "item_id": "it_0000000000000009",
+            "lane": "Scheduled duties",
+            "state": "active",
+            "text": "Duty 3"
+          },
+          {
+            "eta_ms": 1799999999996,
+            "item_id": "it_000000000000000a",
+            "lane": "Scheduled duties",
+            "state": "active",
+            "text": "Duty 4"
+          },
+          {
+            "eta_ms": 1799999999995,
+            "item_id": "it_000000000000000b",
+            "lane": "Scheduled duties",
+            "state": "active",
+            "text": "Duty 5"
+          },
+          {
+            "eta_ms": 1799999999994,
+            "item_id": "it_000000000000000c",
+            "lane": "Scheduled duties",
+            "state": "active",
+            "text": "Duty 6"
+          },
+          {
+            "eta_ms": 1799999999993,
+            "item_id": "it_000000000000000d",
+            "lane": "Scheduled duties",
+            "state": "active",
+            "text": "Duty 7"
+          },
+          {
+            "eta_ms": 1799999999992,
+            "item_id": "it_000000000000000e",
+            "lane": "Scheduled duties",
+            "state": "active",
+            "text": "Duty 8"
+          },
+          {
+            "eta_ms": 1799999999991,
+            "item_id": "it_000000000000000f",
+            "lane": "Scheduled duties",
+            "state": "active",
+            "text": "Duty 9"
+          },
+          {
+            "eta_ms": 1799999999990,
+            "item_id": "it_0000000000000010",
+            "lane": "Scheduled duties",
+            "state": "active",
+            "text": "Duty 10"
+          },
+          {
+            "eta_ms": 1799999999989,
+            "item_id": "it_0000000000000011",
+            "lane": "Scheduled duties",
+            "state": "active",
+            "text": "Duty 11"
+          },
+          {
+            "eta_ms": 1799999999988,
+            "item_id": "it_0000000000000012",
+            "lane": "Scheduled duties",
+            "state": "active",
+            "text": "Duty 12"
+          },
+          {
+            "eta_ms": 1799999999987,
+            "item_id": "it_0000000000000013",
+            "lane": "Scheduled duties",
+            "state": "active",
+            "text": "Duty 13"
+          },
+          {
+            "eta_ms": 1799999999986,
+            "item_id": "it_0000000000000014",
+            "lane": "Scheduled duties",
+            "state": "active",
+            "text": "Duty 14"
+          },
+          {
+            "eta_ms": 1799999999985,
+            "item_id": "it_0000000000000015",
+            "lane": "Scheduled duties",
+            "state": "active",
+            "text": "Duty 15"
+          },
+          {
+            "eta_ms": 1799999999984,
+            "item_id": "it_0000000000000016",
+            "lane": "Scheduled duties",
+            "state": "active",
+            "text": "Duty 16"
+          },
+          {
+            "eta_ms": 1799999999983,
+            "item_id": "it_0000000000000017",
+            "lane": "Scheduled duties",
+            "state": "active",
+            "text": "Duty 17"
+          },
+          {
+            "eta_ms": 1799999999982,
+            "item_id": "it_0000000000000018",
+            "lane": "Scheduled duties",
+            "state": "active",
+            "text": "Duty 18"
+          },
+          {
+            "eta_ms": 1799999999981,
+            "item_id": "it_0000000000000019",
+            "lane": "Scheduled duties",
+            "state": "active",
+            "text": "Duty 19"
+          },
+          {
+            "eta_ms": 1799999999980,
+            "item_id": "it_000000000000001a",
+            "lane": "Scheduled duties",
+            "state": "active",
+            "text": "Duty 20"
+          }
+        ],
+        "reset_report": true
+      },
+      {
+        "agent_id": "agent_new",
+        "asks_to_person": [],
+        "blocked": [],
+        "changed": [],
+        "name": "New report",
+        "omitted": {
+          "asks_to_person": 0,
+          "blocked": 0,
+          "changed": 0,
+          "overdue": 0
+        },
+        "overdue": []
+      },
+      {
+        "agent_id": "agent_pine",
+        "asks_to_person": [
+          {
+            "ask_id": "ask_publish",
+            "filed_at_ms": 1799999997500,
+            "question": "Should I publish the notes now?"
+          }
+        ],
+        "blocked": [
+          {
+            "item_id": "it_0000000000000003",
+            "lane": "Launch",
+            "since_ms": 1799999997000,
+            "text": "Confirm staging handoff",
+            "wait": {
+              "label": "Supervisor",
+              "ref": "peer:agent_supervisor"
+            }
+          }
+        ],
+        "changed": [],
+        "name": "PINE",
+        "omitted": {
+          "asks_to_person": 0,
+          "blocked": 0,
+          "changed": 0,
+          "overdue": 0
+        },
+        "overdue": []
+      },
+      {
+        "agent_id": "agent_empty",
+        "asks_to_person": [],
+        "blocked": [],
+        "changed": [],
+        "name": "QUIET",
+        "omitted": {
+          "asks_to_person": 0,
+          "blocked": 0,
+          "changed": 0,
+          "overdue": 0
+        },
+        "overdue": []
+      }
+    ],
+    "reset": false
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "operator_route": "phone",
+  "reply": {
+    "error": {
+      "code": "voice_front_unavailable",
+      "detail": {
+        "reason": "module_missing"
+      },
+      "message": "No running module offers live calls (capability head-session-voice-front/v1), so there is nothing to admit."
+    }
+  },
+  "request": {
+    "method": "head_reader.grant",
+    "params": {
+      "agent_id": "head-reader-test",
+      "purpose": "voice_front"
+    }
+  }
+}

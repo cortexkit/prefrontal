@@ -1,0 +1,111 @@
+{
+  "frame": "response",
+  "reply": {
+    "result": {
+      "canAck": true,
+      "canPost": true,
+      "events": [],
+      "pending": [
+        {
+          "createdAt": 1800000004000,
+          "eventId": "ev:17:rm_shared_release:32:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb:1:l:1:4",
+          "kind": "post",
+          "reason": "rate_limited",
+          "sendId": "refused-post",
+          "state": "rejected",
+          "text": "Rate-limited operator post"
+        }
+      ],
+      "servedSeq": 0,
+      "snapshot": {
+        "board": [],
+        "enteredMembers": [
+          {
+            "harness": "opencode",
+            "sessionId": "shared-room-host"
+          }
+        ],
+        "headSeq": 6,
+        "leaseGeneration": 0,
+        "members": [
+          {
+            "ackCursor": 0,
+            "createdAt": 1800000000000,
+            "displayName": null,
+            "identity": {
+              "harness": "opencode",
+              "sessionId": "shared-room-host"
+            },
+            "lastRoute": null,
+            "role": "chair",
+            "roomId": "rm_shared_release",
+            "rsvp": "accepted",
+            "servedSeq": 0,
+            "signalWatermark": 0,
+            "updatedAt": 1800000000000
+          },
+          {
+            "ackCursor": 3,
+            "createdAt": 1800000004000,
+            "displayName": "User",
+            "identity": {
+              "harness": "ck-operator",
+              "sessionId": "operator"
+            },
+            "lastRoute": null,
+            "role": "human",
+            "roomId": "rm_shared_release",
+            "rsvp": "accepted",
+            "servedSeq": 3,
+            "signalWatermark": 3,
+            "updatedAt": 1800000004000
+          }
+        ],
+        "minutes": null,
+        "openPoll": null,
+        "raiseQueue": [],
+        "room": {
+          "adjournDeadlineAnchorAt": null,
+          "adjournDeadlineMs": 1800000,
+          "agendaJson": null,
+          "createdAt": 1800000000000,
+          "createdBy": {
+            "harness": "opencode",
+            "sessionId": "shared-room-host"
+          },
+          "entryGraceMs": 600000,
+          "isPrimary": false,
+          "joinPolicy": "invite_only",
+          "maxMeetingLifetimeMs": 7200000,
+          "meetingStartedAt": null,
+          "minQuorum": 1,
+          "mode": "channel",
+          "roomId": "rm_shared_release",
+          "stageTimeoutMs": 300000,
+          "startDeadlineAt": 1800001800000,
+          "startPolicy": "start_without",
+          "startingAt": null,
+          "state": "active",
+          "stateChangedAt": 1800000000000,
+          "title": "Shared release planning",
+          "updatedAt": 1800000009000
+        },
+        "stage": null,
+        "unservedAtAdjourn": []
+      }
+    }
+  },
+  "request": {
+    "method": "rooms.read_for_user",
+    "params": {
+      "roomId": "rm_shared_release",
+      "sinceSeq": 5
+    }
+  },
+  "route": {
+    "harness": "ck-desktop",
+    "principal": "direct",
+    "scope": null,
+    "session": "ckdesk-install"
+  }
+}

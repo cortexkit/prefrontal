@@ -1,0 +1,18 @@
+{
+  "result": {
+    "plugins": [
+      {
+        "package": "@cortexkit/plugin-linear",
+        "permission_id": "perm_0000000000000001",
+        "state": "granted",
+        "tag": "plugin:cortexkit.linear/v1"
+      },
+      {
+        "package": "@cortexkit/plugin-notion",
+        "permission_id": "perm_0000000000000002",
+        "state": "granted",
+        "tag": "plugin:cortexkit.notion/v1"
+      }
+    ]
+  }
+}

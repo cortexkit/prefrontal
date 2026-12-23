@@ -1,0 +1,11 @@
+# Must NOT match the closed TypeScript segment rules
+projectId
+moduleName
+sessionId
+routeIdentityKey
+identity
+scope
+workspace
+callerSession
+bindingCredential
+aliasRepresentative

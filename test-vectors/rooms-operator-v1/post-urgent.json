@@ -1,0 +1,16 @@
+{
+  "reply": {
+    "eventId": "local-ev:25:rm_operator_vector_urgent:1:4",
+    "roomId": "rm_operator_vector_urgent",
+    "state": "committed"
+  },
+  "request": {
+    "method": "rooms.post",
+    "params": {
+      "roomId": "rm_operator_vector_urgent",
+      "sendId": "operator-urgent-vector",
+      "text": "@all Please review the release now",
+      "urgent": true
+    }
+  }
+}

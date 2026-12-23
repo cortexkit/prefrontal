@@ -1,0 +1,22 @@
+{
+  "request": {
+    "op": "page.read",
+    "params": {
+      "snapshot": "dabed2844d2bd7fa918e1ecc65253a93",
+      "path": "app.js",
+      "offset": 0,
+      "length": 1048577,
+      "harness": "test-harness",
+      "session": "page-session"
+    }
+  },
+  "reply": {
+    "op": "page.read",
+    "status": "error",
+    "data": {
+      "code": "bad_range",
+      "message": "offset must be within the file and length between 1 and 1048576",
+      "detail": {}
+    }
+  }
+}

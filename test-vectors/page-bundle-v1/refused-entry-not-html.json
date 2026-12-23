@@ -1,0 +1,57 @@
+{
+  "provider_frames": [
+    {
+      "module": "aft",
+      "replayed": "collect-refused-entry-not-html",
+      "reply": {
+        "binary": false,
+        "body": {
+          "data": {
+            "code": "entry_not_html",
+            "detail": {
+              "reason": "extension"
+            },
+            "message": "the page is not HTML (extension)"
+          },
+          "op": "page.collect",
+          "status": "error"
+        }
+      },
+      "request": {
+        "op": "page.collect",
+        "params": {
+          "entry": "site/notes.txt",
+          "harness": "opencode",
+          "limits": {
+            "deadline_ms": 5000,
+            "entry_max_bytes": 2097152,
+            "import_depth": 1,
+            "max_file_bytes": 8388608,
+            "max_files": 64,
+            "max_total_bytes": 20971520
+          },
+          "session": "<head-session>"
+        }
+      }
+    }
+  ],
+  "reply": {
+    "code": "entry_not_html",
+    "detail": {
+      "reason": "extension"
+    },
+    "message": "the page is not HTML (extension)"
+  },
+  "request": {
+    "method": "page.bundle",
+    "params": {
+      "harness": "opencode",
+      "path": "site/notes.txt",
+      "session": "<head-session>"
+    }
+  },
+  "route": {
+    "harness": "fed-phone:pages",
+    "principal": "reserved:callosum"
+  }
+}

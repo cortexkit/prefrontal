@@ -1,0 +1,29 @@
+{
+  "reply": {
+    "result": [
+      {
+        "answerKind": "free_form",
+        "answerPhotos": true,
+        "asOf": {
+          "incarnation": "<store-incarnation>",
+          "seq": 5
+        },
+        "askedAt": 1000,
+        "askerAgentID": "<asking-agent>",
+        "askerSessionID": "<asking-session>",
+        "blocking": false,
+        "deliver": "phone",
+        "materialDamage": false,
+        "purpose": "general",
+        "question": "Should I rerun the nightly build?",
+        "recipientKind": "user",
+        "requestID": "ask-never-edited",
+        "urgency": "normal"
+      }
+    ]
+  },
+  "request": {
+    "method": "ask.list_pending_for_user",
+    "params": {}
+  }
+}

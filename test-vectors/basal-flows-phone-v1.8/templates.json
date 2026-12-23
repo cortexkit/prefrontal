@@ -1,0 +1,71 @@
+{
+  "templates": [
+    {
+      "copies": 1,
+      "made_by": {
+        "personas": [
+          "docs"
+        ]
+      },
+      "name": "phone-persona",
+      "params": [],
+      "purpose": "A test flow.",
+      "requires": {
+        "modules": [
+          "mock",
+          "plexus"
+        ]
+      },
+      "title": null,
+      "version": 1
+    },
+    {
+      "copies": 2,
+      "icon": "bell",
+      "made_by": {
+        "agents": true
+      },
+      "name": "phone-template",
+      "params": [
+        {
+          "labels": {
+            "long": "Detailed",
+            "short": "Quick"
+          },
+          "name": "tone",
+          "required": true,
+          "title": "Tone",
+          "type": "enum",
+          "values": [
+            "short",
+            "long"
+          ]
+        },
+        {
+          "max": 5,
+          "min": 1,
+          "name": "limit",
+          "required": true,
+          "title": "Limit",
+          "type": "integer"
+        },
+        {
+          "max_ahead": "1d",
+          "name": "at",
+          "required": true,
+          "title": "When",
+          "type": "timestamp"
+        }
+      ],
+      "purpose": "A test flow.",
+      "requires": {
+        "modules": [
+          "mock",
+          "plexus"
+        ]
+      },
+      "title": null,
+      "version": 2
+    }
+  ]
+}

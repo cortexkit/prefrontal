@@ -1,0 +1,18 @@
+{
+  "blocks": {
+    "evidenceIrContractSha256": "f0db935d34c8a7b7a005e052c1654429a1d4643c66451fd7ad3ec09346acc027",
+    "toolInventorySha256": "71ae23755c0a9bea97e7635d98cbf7418fcef521da385ec636672f507cd16b2a"
+  },
+  "provenance": {
+    "aftRegistered": false,
+    "algorithm": "sha256-utf8",
+    "allowedDelta": "sidekick_gather_allowed_deltas.json",
+    "baselineCapture": "sidekick_lane_context_blocks.json",
+    "note": "Digest input is exactly the rendered Tool inventory and Evidence IR contract section bodies. Method prose and the complete prefix are excluded.",
+    "recordedAt": "2026-09-17",
+    "rootCount": 1,
+    "sourceRole": "sidekick.gather",
+    "sources": "repo"
+  },
+  "schema": "sidekick-prefix-block-digest/v1"
+}

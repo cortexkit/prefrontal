@@ -1,0 +1,10 @@
+{
+  "method": "board.versions",
+  "params": {
+    "agentIds": [
+      "agent_vector_head",
+      "agent_vector_runner",
+      "agent_unknown"
+    ]
+  }
+}

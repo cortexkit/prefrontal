@@ -1,0 +1,48 @@
+[
+  {
+    "cursor": {
+      "sub_index": 0,
+      "wal_seq": 7
+    },
+    "kind": "control",
+    "unit": {
+      "awaits": {
+        "party": "runner",
+        "reason": "spend_limit",
+        "since_ms": 1900000235000
+      },
+      "reason": "spend_limit",
+      "run_id": "example-run",
+      "spend_limit": {
+        "card_id": "example-card",
+        "limit": {
+          "id": "example-project",
+          "limit_nanos": 200000000,
+          "period": "day",
+          "resets_at_ms": 1900000300000,
+          "scope": "project",
+          "spent_nanos": 199000000
+        }
+      },
+      "type": "paused"
+    }
+  },
+  {
+    "cursor": {
+      "sub_index": 0,
+      "wal_seq": 13
+    },
+    "kind": "control",
+    "unit": {
+      "final_step_finish_reason": "stop",
+      "reason": "completed",
+      "retries_used": 0,
+      "run_id": "example-run",
+      "type": "run_finished",
+      "usage": {
+        "input_tokens": 100,
+        "output_tokens": 20
+      }
+    }
+  }
+]

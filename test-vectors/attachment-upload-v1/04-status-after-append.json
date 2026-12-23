@@ -1,0 +1,17 @@
+{
+  "now_ms": 1800000000000,
+  "outcome": "result",
+  "reply": {
+    "landed_offsets": [
+      0
+    ],
+    "next_offset": 5,
+    "state": "staging"
+  },
+  "request": {
+    "method": "attachment.status",
+    "params": {
+      "attachment_id": "att_0000000000000001"
+    }
+  }
+}

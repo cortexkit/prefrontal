@@ -1,0 +1,5 @@
+PMID	FROM	URGENCY	AGE	STATE	MSG
+pm_3	External · external session_id=ses_external	medium	1m ago	unread	middle fallback body
+pm_4	AFT · agent_id=agent_aft	low	1m ago	unread	This body is deliberately longer than fifty charac…
+showing 3-4 of 5 · next: peer_inbox(action="list", offset=4)
+Authoritative for peer messages accepted after 2026-08-28; system notices, room invites, and wake digests are not listed here.

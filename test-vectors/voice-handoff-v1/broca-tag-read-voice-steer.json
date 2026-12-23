@@ -1,0 +1,76 @@
+{
+ "note": "Synthetic records in the shape of session.read of the resolved ordinal with include_display_facts=true, which is what broca's tag read serves as `entry`. Tag 7 = ordinal 4 part 0. 6 is the call-end hand-off for comparison.",
+ "session": {
+  "project_root": "/synthetic/projects/example",
+  "harness": "broca",
+  "session": "ses_Example0000000000000000001"
+ },
+ "entries": {
+  "4": {
+   "as_tag_read_entry": {
+    "send_id": "vf-0000000000000000000000000000000000000000000000000000000000000001-1",
+    "sender": "colliculus",
+    "written_at": 1800000000000,
+    "ordinal": 4,
+    "mid": "g1111111111111111.4",
+    "message": {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "[voice front: The person is on a live call with your voice and hears your reply. Answer with say, reply_to this message, in one to three sentences, then carry on.]"
+      }
+     ]
+    },
+    "run": {
+     "run_id": "run-sid-Example00000000000001",
+     "episode": "run-sid-Example00000000000001",
+     "final": false
+    },
+    "part_keys": [
+     "m3#0"
+    ],
+    "delivered_as": {
+     "mode": "steer"
+    },
+    "created_at": 1800000000000,
+    "role": "user"
+   },
+   "part": 0,
+   "host": "absent (false)"
+  },
+  "6": {
+   "as_tag_read_entry": {
+    "send_id": "vf-0000000000000000000000000000000000000000000000000000000000000001-end",
+    "sender": "colliculus",
+    "written_at": 1800000060000,
+    "ordinal": 6,
+    "mid": "g1111111111111111.6",
+    "message": {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "[voice front: the voice call with the person has ended. The full call is quoted below, both sides, transcribed from speech. Lines marked voice front are what it said on your behalf, not the person's words. The person's requests already reached you as hand-offs; act on this only for a request the person made that never reached you.]"
+      }
+     ]
+    },
+    "run": {
+     "run_id": "run-sid-Example000000000000002",
+     "episode": "run-sid-Example000000000000002",
+     "final": false
+    },
+    "part_keys": [
+     "m5#0"
+    ],
+    "delivered_as": {
+     "mode": "idle_start"
+    },
+    "created_at": 1800000060000,
+    "role": "user"
+   },
+   "part": 0,
+   "host": "absent (false)"
+  }
+ }
+}

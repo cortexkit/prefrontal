@@ -1,0 +1,18 @@
+{
+  "schema": "directory-to-project-wire-tolerance-v1",
+  "id": "wire-tol-project-id-shape-request",
+  "kind": "data_plane",
+  "description": "Post-bind project-id-shape request: defined non-empty project_id, authorized only against the connection's sole active identity-aware binding credential.",
+  "request": {
+    "op": "example.project_scoped",
+    "project_id": "pj-implicit1-deadbeefdeadbeef",
+    "handle": "transport-handle-opaque"
+  },
+  "expected": {
+    "outcome": "dispatch_when_active_credential_matches",
+    "mismatch_token": "binding_project_mismatch",
+    "pre_sentinel_token": "directory_to_project_pre_cutover",
+    "invalid_field_token": "invalid_project_id_request",
+    "path_fallback": false
+  }
+}

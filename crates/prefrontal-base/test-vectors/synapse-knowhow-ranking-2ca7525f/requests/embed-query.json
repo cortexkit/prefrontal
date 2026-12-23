@@ -1,0 +1,7 @@
+{
+  "method": "embed.query",
+  "params": {
+    "model": "qwen3-embedding-0.6b-ane",
+    "text": "Instruct: Given a how-to question, retrieve the skill that answers it\nQuery: how do I start a spec campaign"
+  }
+}

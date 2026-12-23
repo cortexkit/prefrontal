@@ -1,0 +1,71 @@
+{
+  "result": {
+    "dims": 1,
+    "equivalent_to": [],
+    "fingerprint": "f6c27197647b9d6302971dcda763d23391d5c7e7d45e78606e826bdf0bac4c4d",
+    "module_generation": 225,
+    "provenance": {
+      "engine": {
+        "build_flags": {
+          "backend": "metal-mpsgraph",
+          "bucket_policy": "v2",
+          "dtype": "f32",
+          "family": "gte-modernbert",
+          "graph_revision": "4",
+          "rerank_readout": "sigmoid_classifier_logit",
+          "risk_class": "abort_safe"
+        },
+        "engine": "owned-metal",
+        "version": "owned-metal-v1"
+      }
+    },
+    "real_token_counts": [
+      7,
+      23,
+      19,
+      17,
+      15,
+      20
+    ],
+    "scores": [
+      0.9764018654823304,
+      0.5777954459190369,
+      0.6178755164146423,
+      0.37052151560783386,
+      0.6272397637367249
+    ],
+    "table_epoch": 2,
+    "truncation_disclosures": [
+      {
+        "effective_tokens": 7,
+        "submitted_tokens": 7,
+        "truncated": false
+      },
+      {
+        "effective_tokens": 23,
+        "submitted_tokens": 23,
+        "truncated": false
+      },
+      {
+        "effective_tokens": 19,
+        "submitted_tokens": 19,
+        "truncated": false
+      },
+      {
+        "effective_tokens": 17,
+        "submitted_tokens": 17,
+        "truncated": false
+      },
+      {
+        "effective_tokens": 15,
+        "submitted_tokens": 15,
+        "truncated": false
+      },
+      {
+        "effective_tokens": 20,
+        "submitted_tokens": 20,
+        "truncated": false
+      }
+    ]
+  }
+}

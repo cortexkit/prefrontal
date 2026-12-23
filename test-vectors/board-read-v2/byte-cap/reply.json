@@ -1,0 +1,89 @@
+{
+  "boards": [
+    {
+      "agent_id": "ag_a",
+      "board": {
+        "agentId": "ag_a",
+        "blocks": [
+          {
+            "blockId": "status.main",
+            "digest": {
+              "title": "Working"
+            },
+            "kind": "status",
+            "lane": "status",
+            "props": {
+              "text": "Working"
+            },
+            "rev": 1,
+            "updatedAtMs": 10
+          }
+        ],
+        "health": {
+          "kind": "health",
+          "props": {
+            "rung2Counters": {
+              "turnFinalQuestionsWithoutAsk": 0
+            },
+            "rung3Counters": {
+              "nudges": 0,
+              "staleChipShown": false
+            },
+            "statusTruncations": 0
+          }
+        },
+        "laneBlocks": [],
+        "servedBlocks": 1,
+        "servedSeq": 1,
+        "totalBlocks": 1,
+        "version": "bv2-d089a624ed868c5ea6ba877c681b0d9b",
+        "vocabulary": "board-wire-v1"
+      },
+      "name": "ALPHA"
+    },
+    {
+      "agent_id": "ag_b",
+      "board": {
+        "agentId": "ag_b",
+        "blocks": [
+          {
+            "blockId": "status.main",
+            "digest": {
+              "title": "Working"
+            },
+            "kind": "status",
+            "lane": "status",
+            "props": {
+              "text": "Working"
+            },
+            "rev": 1,
+            "updatedAtMs": 10
+          }
+        ],
+        "health": {
+          "kind": "health",
+          "props": {
+            "rung2Counters": {
+              "turnFinalQuestionsWithoutAsk": 0
+            },
+            "rung3Counters": {
+              "nudges": 0,
+              "staleChipShown": false
+            },
+            "statusTruncations": 0
+          }
+        },
+        "laneBlocks": [],
+        "servedBlocks": 1,
+        "servedSeq": 1,
+        "totalBlocks": 1,
+        "version": "bv2-993aa67bf239a9b193e03ebf9029cfa3",
+        "vocabulary": "board-wire-v1"
+      },
+      "name": "BETA"
+    }
+  ],
+  "next_cursor": null,
+  "page_cap": 16,
+  "seq": 4
+}

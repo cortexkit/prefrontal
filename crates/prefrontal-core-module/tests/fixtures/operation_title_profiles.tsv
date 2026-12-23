@@ -1,0 +1,78 @@
+# Example device profiles
+agent.configuration	phone, app
+agent.configuration_watch	phone, app
+agent.configure	phone
+agent.details	phone, phone-secrets, app
+agent.hire	phone
+agent.set_supervisor	phone, app
+artifact.get	phone, phone-secrets
+artifact.list	phone, phone-secrets
+artifact.list_for_user	phone, phone-secrets
+artifact.read	phone, phone-secrets
+artifact.read_range	phone, phone-secrets
+artifact.stat	phone, phone-secrets
+ask.attachment_content	phone, phone-secrets, app
+ask.get	phone, phone-secrets, app
+ask.keep_for_later	app, phone
+ask.list_pending_for_user	phone, phone-secrets, app
+ask.persist_answer	phone, phone-secrets, app
+ask.request_clarification	phone, phone-secrets, app
+ask.resolve_user_ask	phone, phone-secrets
+ask.watch_pending_for_user	phone, phone-secrets, app
+athena.get_consult	phone, phone-secrets
+athena.list_consults	phone, phone-secrets
+athena.spec_status	phone, phone-secrets
+attachment.append	phone, phone-secrets
+attachment.begin	phone, phone-secrets
+attachment.commit	phone, phone-secrets
+attachment.status	phone, phone-secrets
+board.state	phone, phone-secrets, app
+board.versions	phone, phone-secrets, app
+board.versions_watch	phone, phone-secrets, app
+dnd.clear	phone, phone-secrets
+dnd.set	phone, phone-secrets
+fleet.status	phone, phone-secrets, app
+fleet.status_watch	phone, phone-secrets, app
+head_reader.end	phone-secrets
+head_reader.grant	phone-secrets
+head_reader.list	phone-secrets
+notice.dismiss	phone, phone-secrets
+notice.list	phone, phone-secrets
+notice.mute	phone, phone-secrets
+notice.read	phone, phone-secrets
+notice.unmute	phone, phone-secrets
+notice.watch	phone, phone-secrets
+operator.file_read	phone, phone-secrets
+operator.file_status	phone, phone-secrets
+page.bundle	phone, phone-secrets
+peer.thread	phone, phone-secrets
+push.sender_key_ack	phone, phone-secrets
+push.sender_keys	phone, phone-secrets
+review.create	phone, phone-secrets
+review.diff	phone, phone-secrets
+review.get	phone, phone-secrets
+review.list	phone, phone-secrets
+review.respond	phone, phone-secrets
+review.round	phone, phone-secrets
+review.set_state	phone, phone-secrets
+review.watch	phone, phone-secrets
+rooms.ack	phone, phone-secrets
+rooms.adjourn	phone, phone-secrets
+rooms.create	phone, phone-secrets
+rooms.dismiss_rejected	phone, phone-secrets
+rooms.invite	phone, phone-secrets
+rooms.join	phone, phone-secrets
+rooms.leave	phone, phone-secrets
+rooms.list_for_user	phone, phone-secrets
+rooms.mark_read	phone, phone-secrets
+rooms.post	phone, phone-secrets
+rooms.posts_watch	phone, phone-secrets
+rooms.read_for_user	phone, phone-secrets
+rooms.remove	phone, phone-secrets
+rooms.repair	phone, phone-secrets
+rooms.signal	phone, phone-secrets
+rooms.watch_for_user	phone, phone-secrets
+runner_head.set_model	phone, phone-secrets
+work.delegations	phone, phone-secrets
+work.graph	phone, phone-secrets, app
+work.graph_watch	app

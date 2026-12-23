@@ -1,0 +1,69 @@
+{
+  "ask_get_excerpt": {
+    "attachments": [
+      {
+        "byteCount": 89,
+        "index": 0,
+        "mime": "text/html",
+        "title": "report.html"
+      }
+    ],
+    "requestID": "<ask:omitted-reference>"
+  },
+  "manifest": {
+    "agent": "<asking-agent>",
+    "created_at_ms": "<served-at>",
+    "entry": "report.html",
+    "files": {
+      "report.html": {
+        "artifact": "<file:omitted-reference:report.html>",
+        "mime": "text/html",
+        "sha256": "08cc02bad748f4d8bd61f54945ad31d00dc985167c9bd5f6907fe565da3fb8d7",
+        "size": 89
+      }
+    },
+    "network": "unknown",
+    "omitted": [
+      {
+        "path": "missing.js",
+        "reason": "not_in_attachment"
+      },
+      {
+        "path": "https://example.com/logo.png",
+        "reason": "remote"
+      }
+    ],
+    "session": {
+      "harness": "opencode",
+      "session": "<asking-session>"
+    },
+    "version": 1
+  },
+  "reply": {
+    "result": {
+      "bundle": "<bundle:omitted-reference>",
+      "bytes": 89,
+      "entry": "report.html",
+      "files": 1,
+      "omitted": [
+        {
+          "path": "missing.js",
+          "reason": "not_in_attachment"
+        },
+        {
+          "path": "https://example.com/logo.png",
+          "reason": "remote"
+        }
+      ],
+      "reused": false
+    }
+  },
+  "request": {
+    "method": "page.bundle",
+    "params": {
+      "artifact": "0",
+      "ask": "<ask:omitted-reference>"
+    }
+  },
+  "tag": "page-bundle-vectors-v1.1"
+}

@@ -1,0 +1,1 @@
+{"method":"ability_access.grant","params":{"ability":"@cortexkit/ability-calendar","agent_id":"settings-agent","picks":{"calendar":["s77c223629b2459a5a2808aca"]},"reach_digest":"sha256:stale"}}

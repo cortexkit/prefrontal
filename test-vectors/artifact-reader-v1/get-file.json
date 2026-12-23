@@ -1,0 +1,16 @@
+{
+  "reply": "{\"result\":{\"artifact_id\":\"art_0000000000000001\",\"byte_count\":22,\"created_at\":1700000000000,\"digest\":\"f66fa7e2968edfae04e527166158dd51ed80992422bdde39d809b890723eff35\",\"kind\":\"file\",\"mime\":\"text/plain\",\"owner_agent_id\":\"agent_0000000000000001\",\"project_id\":\"phone-reader-project\",\"sealed\":true,\"title\":\"file.txt\"}}",
+  "request": {
+    "method": "artifact.get",
+    "params": {
+      "artifact_id": "art_0000000000000001"
+    },
+    "route": {
+      "harness": "fed-phone:artifact-reader-fixture",
+      "operator": true,
+      "principal": "reserved:callosum",
+      "project_id": "phone-reader-project",
+      "session": "ses_artifact_reader_phone"
+    }
+  }
+}

@@ -1,0 +1,395 @@
+//! Switches that leave a chat's closed messages where they were written.
+//!
+//! The runner that wrote closed messages keeps them in sealed parts. A sealed
+//! switch hands the next runner the list of those parts and moves only the
+//! messages after the last one. The list of the newest committed sealed switch
+//! is the only record of where a chat's older messages are.
+
+use super::{
+    app_switch_steps, initial_step_states, load_app, start_abort, write_call_reply, FreezeBlocker,
+    FreezeReceipt, HarnessSwitch, SwitchCall, SwitchHistory, SwitchPhase, SwitchState, SwitchStep,
+    SwitchStopCode, STALL_WINDOW_MS,
+};
+use crate::runner_head::RunnerHeadBinding;
+use crate::{agent_move::json_error, board_generations, AlfonsoCoreStore, CoreStoreError};
+use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+/// The last message of a part: its number, its id, and the highest `§N§` number
+/// the model had seen up to and including it.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct PartEnd {
+    pub ordinal: u64,
+    pub mid: String,
+    pub tag_checkpoint: u64,
+}
+
+/// Names one run of closed messages in the store of the runner that wrote them.
+/// `locator`, `incarnation` and `position` mean something only to that store.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct SealedPart {
+    pub store: String,
+    pub locator: String,
+    pub incarnation: String,
+    pub position: String,
+    /// The number of the part's first message.
+    pub first: u64,
+    /// The highest `§N§` number before the part's first message.
+    pub tag_before: u64,
+    pub through: PartEnd,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct NewestMessage {
+    pub mid: String,
+    pub source_entry: u64,
+}
+
+/// What a source answers once it froze a chat for a sealed switch.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct SealedHistory {
+    pub parts: Vec<SealedPart>,
+    /// Whether the messages in use fit the new model without another summary.
+    pub fits: bool,
+    pub through: NewestMessage,
+}
+
+pub enum SealedFreezeReply<'a> {
+    /// Not frozen yet: `done` of `total` closed messages are sealed.
+    Sealing { done: u64, total: u64 },
+    /// Frozen, but accepted input is still running.
+    Busy(Option<&'a FreezeBlocker>),
+    /// Frozen and idle. `None` when the source can't seal this chat.
+    Frozen(Option<&'a SealedHistory>),
+}
+
+const BEST_DONE: &str = "_seal_best_done";
+const STALL_DEADLINE: &str = "_seal_stall_deadline_ms";
+
+pub fn sealed_switch_steps() -> impl Iterator<Item = SwitchStep> {
+    use SwitchStep::*;
+    [
+        Seal,
+        Hold,
+        WrapUp,
+        Export,
+        Import,
+        Check,
+        CodeHistory,
+        MoveMemory,
+        FirstView,
+        Start,
+        Leave,
+    ]
+    .into_iter()
+}
+
+/// The pairs a copy switch started from the app can move.
+pub(in crate::runner_head::switch_harness) fn copy_can_move(
+    source: &RunnerHeadBinding,
+    target_harness: &str,
+) -> bool {
+    source.runner_module == "thalamus-harness"
+        && matches!(source.harness.as_str(), "opencode2" | "claude-code")
+        && source.harness != target_harness
+}
+
+/// Whether the chat's older messages exist only in sealed parts, so that a copy
+/// of the chat would lose them: a sealed switch of this chat was committed, or
+/// its runner once refused to move it without its parts.
+pub(crate) fn chat_depends_on_parts(
+    c: &Connection,
+    agent: &str,
+    harness: &str,
+    session: &str,
+) -> rusqlite::Result<bool> {
+    c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM runner_head_harness_switch
+          WHERE agent_id=?1 AND ((phase='committed' AND history='sealed')
+            OR (json_extract(abort_detail_json,'$.code')='sealed_history_required'
+                AND json_extract(source_binding_json,'$.harness')=?2
+                AND json_extract(source_binding_json,'$.native_session')=?3)))",
+        params![agent, harness, session],
+        |row| row.get(0),
+    )
+}
+
+pub(in crate::runner_head::switch_harness) fn source_depends_on_parts(
+    c: &Connection,
+    source: &RunnerHeadBinding,
+) -> rusqlite::Result<bool> {
+    chat_depends_on_parts(c, &source.agent_id, &source.harness, &source.native_session)
+}
+
+fn can_become_copy(c: &Connection, switch: &HarnessSwitch) -> rusqlite::Result<bool> {
+    // No runner translates a whole chat into Pi.
+    Ok(copy_can_move(&switch.source, &switch.target_harness)
+        && switch.target_harness != "pi"
+        && !source_depends_on_parts(c, &switch.source)?)
+}
+
+/// Keep the driver's own numbers out of the progress shown to the person.
+pub(super) fn take_private_progress(progress: &mut Option<Value>) -> Option<i64> {
+    let progress = progress.as_mut()?.as_object_mut()?;
+    progress.remove(BEST_DONE);
+    progress.remove(STALL_DEADLINE)?.as_i64()
+}
+
+fn record_sealing(
+    c: &Connection,
+    id: &str,
+    done: u64,
+    total: u64,
+    now: i64,
+) -> rusqlite::Result<()> {
+    let saved: Option<String> = c.query_row(
+        "SELECT progress_json FROM runner_head_harness_switch WHERE switch_id=?1",
+        [id],
+        |row| row.get(0),
+    )?;
+    let mut progress: Value = saved
+        .as_deref()
+        .map(serde_json::from_str)
+        .transpose()
+        .map_err(json_error)?
+        .unwrap_or_else(|| json!({}));
+    // Only a count above every earlier one is progress. A count that falls and
+    // climbs back would otherwise keep a stuck switch open forever.
+    let best = progress[BEST_DONE].as_u64();
+    if best.is_none_or(|best| done > best) {
+        progress[BEST_DONE] = json!(done);
+        progress[STALL_DEADLINE] = json!(now.saturating_add(STALL_WINDOW_MS));
+    }
+    progress["done"] = json!(done);
+    progress["total"] = json!(total);
+    c.execute(
+        "UPDATE runner_head_harness_switch SET progress_json=?2,
+           step_states_json=json_set(step_states_json,'$.seal','running')
+         WHERE switch_id=?1",
+        params![id, progress.to_string()],
+    )?;
+    Ok(())
+}
+
+impl AlfonsoCoreStore {
+    /// Save what the source answered to a freeze. The first answer that isn't
+    /// `Sealing` means the source refuses sends from now on, so the same write
+    /// moves the switch to `hold` and starts the inbox hold: no message can be
+    /// claimed in between, and none is held while the chat still takes them.
+    ///
+    /// Like every reply, it is saved even when a cancel won meanwhile, because
+    /// the cleanup needs to know whether the chat was frozen. It then changes
+    /// neither the step nor the hold.
+    pub fn record_sealed_freeze_reply(
+        &self,
+        id: &str,
+        reply: SealedFreezeReply<'_>,
+        now: i64,
+    ) -> Result<bool, CoreStoreError> {
+        self.with_conn(|c| {
+            let tx = board_generations::transaction_with_behavior(c, TransactionBehavior::Immediate)?;
+            let Some(switch) = load_app(&tx, id)? else {
+                return Ok(false);
+            };
+            let app = switch.app.as_ref().ok_or(rusqlite::Error::InvalidQuery)?;
+            if switch.history != SwitchHistory::Sealed
+                || switch.state != SwitchState::Running
+                || app.point_of_no_return_at_ms.is_some()
+                || !app.attempted_calls.contains(&SwitchCall::Freeze)
+                || !matches!(app.step, SwitchStep::Seal | SwitchStep::Hold)
+            {
+                return Ok(false);
+            }
+            // A source never thaws a chat by itself. If one that already froze
+            // it reports sealing again, keep the hold and ask it again.
+            let reply = match reply {
+                SealedFreezeReply::Sealing { .. } if app.step == SwitchStep::Hold => {
+                    SealedFreezeReply::Busy(None)
+                }
+                reply => reply,
+            };
+            let (receipt, blocker) = match &reply {
+                SealedFreezeReply::Sealing { .. } => (FreezeReceipt::Sealing, None),
+                SealedFreezeReply::Busy(blocker) => (FreezeReceipt::Busy, *blocker),
+                SealedFreezeReply::Frozen(Some(_)) => (FreezeReceipt::Frozen, None),
+                SealedFreezeReply::Frozen(None) => (FreezeReceipt::Unsealed, None),
+            };
+            let blocker = blocker
+                .map(serde_json::to_string)
+                .transpose()
+                .map_err(json_error)?;
+            if app.abort.is_none() {
+                match &reply {
+                    SealedFreezeReply::Sealing { done, total } => {
+                        record_sealing(&tx, id, *done, *total, now)?;
+                    }
+                    _ if app.step == SwitchStep::Seal => {
+                        tx.execute(
+                            "UPDATE runner_head_harness_switch SET step='hold', until_ms=NULL,
+                               step_states_json=json_set(step_states_json,'$.seal','done','$.hold','running'),
+                               progress_json=nullif(json_remove(progress_json,'$.done','$.total',
+                                 '$._seal_best_done','$._seal_stall_deadline_ms'),'{}')
+                             WHERE switch_id=?1",
+                            [id],
+                        )?;
+                        crate::inbox::establish_agent_move_hold(&tx, &switch.source.agent_id, now)?;
+                    }
+                    _ => {}
+                }
+                if let SealedFreezeReply::Frozen(sealed) = &reply {
+                    tx.execute(
+                        "UPDATE runner_head_harness_switch SET sealed_json=?2,
+                           progress_json=nullif(json_remove(progress_json,'$._freeze_blocker'),'{}')
+                         WHERE switch_id=?1",
+                        params![
+                            id,
+                            sealed
+                                .map(serde_json::to_string)
+                                .transpose()
+                                .map_err(json_error)?
+                        ],
+                    )?;
+                }
+            }
+            write_call_reply(&tx, id, SwitchCall::Freeze, &json!(receipt), blocker)?;
+            tx.commit_at(now)?;
+            Ok(true)
+        })
+    }
+
+    /// Go from `hold` straight to `export`. Only the source knows whether the
+    /// messages in use fit the new model, so this needs its `fits`. The summary
+    /// step leaves the step list, because it never ran.
+    pub fn skip_sealed_switch_summary(&self, id: &str, now: i64) -> Result<bool, CoreStoreError> {
+        self.write_app_switch(now, |tx| {
+            Ok(tx.execute(
+                "UPDATE runner_head_harness_switch SET step='export', until_ms=NULL,
+                   step_states_json=json_remove(
+                     json_set(step_states_json,'$.hold','done','$.export','running'),'$.wrap_up'),
+                   progress_json=nullif(json_remove(progress_json,'$.owner_transport'),'{}')
+                 WHERE switch_id=?1 AND origin='app' AND history='sealed' AND phase='open'
+                   AND state='running' AND step='hold' AND abort_code IS NULL
+                   AND json_extract(sealed_json,'$.fits')=1",
+                [id],
+            )? == 1)
+        })
+    }
+
+    /// Turn a sealed switch into a copy switch after its source answered that it
+    /// can't seal the chat. The source must have confirmed the thaw first. The
+    /// row then looks like a copy switch that just started, except that its
+    /// inbox hold goes on. This can happen only once, since the row is no longer
+    /// a sealed switch, and never for a chat that depends on its parts. The name
+    /// chosen for the new chat goes too, since some harnesses name a copy
+    /// themselves.
+    pub fn restart_sealed_switch_as_copy(
+        &self,
+        id: &str,
+        now: i64,
+    ) -> Result<bool, CoreStoreError> {
+        self.write_app_switch(now, |tx| {
+            let Some(switch) = load_app(tx, id)? else {
+                return Ok(false);
+            };
+            if !can_become_copy(tx, &switch)? {
+                return Ok(false);
+            }
+            let steps = initial_step_states(app_switch_steps(&switch.target_harness))?;
+            Ok(tx.execute(
+                "UPDATE runner_head_harness_switch SET history='copy', sealed_json=NULL, destination_name=NULL,
+                   step='hold', step_states_json=?2, attempted_calls_json='[]',
+                   call_replies_json='{}', progress_json=NULL, until_ms=NULL, retry_deadline_ms=NULL
+                 WHERE switch_id=?1 AND origin='app' AND history='sealed' AND phase='open'
+                   AND state='running' AND step='hold' AND abort_code IS NULL
+                   AND json_extract(call_replies_json,'$.freeze')='Unsealed'
+                   AND json_extract(call_replies_json,'$.abort_source')=1",
+                params![id, steps],
+            )? == 1)
+        })
+    }
+
+    pub fn begin_sealed_switch_abort(
+        &self,
+        id: &str,
+        step: SwitchStep,
+        code: SwitchStopCode,
+        message: &str,
+        detail: &Value,
+        now: i64,
+    ) -> Result<bool, CoreStoreError> {
+        use SwitchStopCode::{SealStalled, SealedHistoryMismatch, SealedHistoryUnavailable};
+        if !matches!(
+            code,
+            SealStalled | SealedHistoryMismatch | SealedHistoryUnavailable
+        ) {
+            return Ok(false);
+        }
+        self.write_app_switch(now, |tx| {
+            start_abort(tx, id, step, code, message, Some(detail), now)
+        })
+    }
+
+    /// Whether a copy of this chat would lose its older messages.
+    pub fn runner_head_chat_depends_on_parts(
+        &self,
+        source: &RunnerHeadBinding,
+    ) -> Result<bool, CoreStoreError> {
+        self.with_read(|c| source_depends_on_parts(c, source))
+    }
+
+    /// Whether a sealed switch that can't be sealed may continue as a copy.
+    pub fn sealed_switch_can_become_copy(&self, id: &str) -> Result<bool, CoreStoreError> {
+        self.with_read(|c| {
+            let Some(switch) = load_app(c, id)? else {
+                return Ok(false);
+            };
+            Ok(switch.phase == SwitchPhase::Open && can_become_copy(c, &switch)?)
+        })
+    }
+
+    /// The sealed parts that hold the agent's older messages, oldest first, or
+    /// `None` when no sealed switch of it was committed. A committed sealed
+    /// switch without its list is an error, never "no parts": a caller that
+    /// took it for none would copy the chat without its older messages.
+    pub fn runner_head_sealed_parts(
+        &self,
+        agent: &str,
+    ) -> Result<Option<Vec<SealedPart>>, CoreStoreError> {
+        self.with_read(|c| {
+            // Every committed switch raised the residence epoch by one.
+            c.query_row(
+                "SELECT sealed_json FROM runner_head_harness_switch
+                 WHERE agent_id=?1 AND phase='committed' AND history='sealed'
+                 ORDER BY source_epoch DESC, rowid DESC LIMIT 1",
+                [agent],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .optional()?
+            .map(|sealed| {
+                let sealed = sealed.ok_or(rusqlite::Error::InvalidQuery)?;
+                let sealed: SealedHistory = serde_json::from_str(&sealed).map_err(json_error)?;
+                Ok(sealed.parts)
+            })
+            .transpose()
+        })
+    }
+
+    /// Every session the agent's chat ran in before its current one, oldest
+    /// first, also those a copy switch left.
+    pub fn runner_head_left_sessions(
+        &self,
+        agent: &str,
+    ) -> Result<Vec<RunnerHeadBinding>, CoreStoreError> {
+        self.with_read(|c| {
+            c.prepare(
+                "SELECT source_binding_json FROM runner_head_harness_switch
+                 WHERE agent_id=?1 AND phase='committed' ORDER BY source_epoch, rowid",
+            )?
+            .query_map([agent], |row| {
+                serde_json::from_str(&row.get::<_, String>(0)?).map_err(json_error)
+            })?
+            .collect()
+        })
+    }
+}

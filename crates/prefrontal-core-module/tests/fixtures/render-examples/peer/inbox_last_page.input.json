@@ -1,0 +1,19 @@
+{
+  "operation": "inbox_list",
+  "messages": [
+    {
+      "id": "pm_5",
+      "fromName": "AFT",
+      "fromAgentID": "agent_aft",
+      "fromSessionID": "ses_aft",
+      "body": "last body",
+      "urgency": "medium",
+      "createdAt": 179000
+    }
+  ],
+  "total": 5,
+  "offset": 4,
+  "otherScopeCount": 0,
+  "otherScopes": [],
+  "now_ms": 180000
+}

@@ -1,0 +1,7 @@
+4 waiting on you
+
+WAITING ON YOU
+settle wi_unmerged (bg_unmerged) · age 1m · delivery: unmerged (2 commits ahead of main) · branch worker/s3 · execution failure: worker_failed
+settle wi_error (bg_error) · age 5s · delivery: error (checkout_failed) · execution failure: checkout_failed
+wi_ask: "Which branch should I use?"
+claim: wi_claim

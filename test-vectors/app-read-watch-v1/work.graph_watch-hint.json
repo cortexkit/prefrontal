@@ -1,0 +1,18 @@
+{
+  "changedHint": {
+    "digest": "b900335e70479ad0e41f4c4a0fd76fa9b090ac5971f31f0174773129a7aefb15",
+    "frame": "hint"
+  },
+  "changedReadBytes": 214910,
+  "hint": {
+    "digest": "8d66e4f04fd52983884433d6b306de162b494938eb20a5d77c4fa19bdea22018",
+    "frame": "hint"
+  },
+  "readBytes": 214910,
+  "request": {
+    "method": "work.graph_watch",
+    "params": {
+      "id": "ct_watch"
+    }
+  }
+}

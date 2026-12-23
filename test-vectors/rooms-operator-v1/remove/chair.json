@@ -1,0 +1,15 @@
+{
+  "error": {
+    "code": "forbidden",
+    "message": "The chair can't be removed from the room."
+  },
+  "request": {
+    "method": "rooms.remove",
+    "params": {
+      "member": {
+        "agent": "Host"
+      },
+      "roomId": "rm_operator_remove_vector_agent_chair"
+    }
+  }
+}

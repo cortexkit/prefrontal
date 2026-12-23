@@ -1,0 +1,12 @@
+{
+  "operation": "create",
+  "now_ms": 1800000000000,
+  "request": {
+    "requestID": "ask_fyi",
+    "question": "Proceed with cleanup?",
+    "silencePolicy": {
+      "mode": "fyi"
+    },
+    "defaultDecision": "delete the cache"
+  }
+}

@@ -1,0 +1,44 @@
+{
+  "reply": {
+    "result": {
+      "items": [
+        {
+          "agentId": "<owner-agent>",
+          "agentName": "Caller",
+          "artifact_id": "art_00000000000000a3",
+          "byte_count": 10,
+          "copies": [
+            {
+              "artifactId": "art_00000000000000a3",
+              "askId": "<ask:second>"
+            },
+            {
+              "artifactId": "art_00000000000000a2",
+              "askId": "<ask:first>"
+            }
+          ],
+          "created_at": 3000,
+          "digest": "0000000000000000000000000000000000000000000000000000000000000002",
+          "kind": "file",
+          "mime": "text/html",
+          "origin": "ask_attachment",
+          "owner_agent_id": "<owner-agent>",
+          "projectId": "pj-caller",
+          "projectRoot": null,
+          "projectRoots": [],
+          "project_id": "pj-caller",
+          "sealed": true,
+          "title": "report.html"
+        }
+      ],
+      "nextCursor": "eyJ2ZXJzaW9uIjoxLCJtZXRob2QiOiJhcnRpZmFjdC5saXN0X2Zvcl91c2VyIiwiZmlsdGVyIjp7IndvcmtzcGFjZUlkIjpudWxsLCJwcm9qZWN0SWQiOm51bGwsImFnZW50SWQiOm51bGx9LCJiZWZvcmUiOnsiY3JlYXRlZF9hdCI6MzAwMCwiaWQiOiJhcnRfMDAwMDAwMDAwMDAwMDBhMyJ9fQ"
+    }
+  },
+  "request": {
+    "method": "artifact.list_for_user",
+    "params": {
+      "limit": 1
+    }
+  },
+  "tag": "artifacts-list-v1"
+}

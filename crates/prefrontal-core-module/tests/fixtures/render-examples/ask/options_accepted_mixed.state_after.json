@@ -1,0 +1,25 @@
+{
+  "rows": [
+    {
+      "answerKind": "single",
+      "askedAt": 1800000000000,
+      "blocking": false,
+      "options": [
+        {
+          "label": "Alpha"
+        },
+        {
+          "label": "Beta"
+        },
+        {
+          "label": "Gamma"
+        }
+      ],
+      "question": "Choose an option",
+      "requestID": "ask_options_ok"
+    }
+  ],
+  "selected_ids": [
+    "ask_options_ok"
+  ]
+}

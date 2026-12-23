@@ -1,0 +1,15 @@
+{
+  "error": {
+    "code": "name_unknown",
+    "message": "Only registry agents can be invited, by agent name or agent id."
+  },
+  "request": {
+    "method": "rooms.invite",
+    "params": {
+      "invitee": {
+        "agent": "Nobody"
+      },
+      "roomId": "rm_operator_invite_vector"
+    }
+  }
+}

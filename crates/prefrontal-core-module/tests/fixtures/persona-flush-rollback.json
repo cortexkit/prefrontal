@@ -1,0 +1,10 @@
+{
+  "resolved": [],
+  "rolled_back": [
+    { "target": "agent:a-good", "status": "rolled_back" },
+    { "target": "agent:b-good", "status": "rolled_back" }
+  ],
+  "skipped": [
+    { "target": "agent:c-missing", "code": "project_directory_absent" }
+  ]
+}

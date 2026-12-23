@@ -1,0 +1,425 @@
+{
+  "persist_answer_conflict": {
+    "code": "conflict",
+    "delivery": {
+      "answer": "- Choose the endpoint route [route]: Split the route\n    between two owners (answered)\n- Name the release [codename]: Harbor\n    second line (answered)\n- Pick the platforms to ship [platforms]: (none) (answered)\n- Set the retry window [retry_window]: 15 minutes (recommended default)",
+      "ask_id": "ask_form_v1_answered",
+      "state": "pending"
+    },
+    "error": "Ask ask_form_v1_answered already has the earlier answer \"- Choose the endpoint route [route]: Split the route\\n    between two owners (answered)\\n- Name the release [codename]: Harbor\\n    second line (answered)\\n- Pick the platforms to ship [platforms]: (none) (answered)\\n- Set the retry window [retry_window]: 15 minutes (recommended default)\"; refusing to replace it. answered ask ask_form_v1_answered; queued; delivery pending. Core's answer-delivery sweep retries until accepted; no delivery receipt yet",
+    "ok": false,
+    "request": {
+      "answer": "- Choose the endpoint route [route]: Split the route\n    between two owners (answered)\n- Name the release [codename]: Harbor\n    second line (answered)\n- Pick the platforms to ship [platforms]: (none) (answered)\n- Set the retry window [retry_window]: 15 minutes (recommended default)",
+      "answerKind": "form",
+      "answerPhotos": true,
+      "answeredAt": 3000,
+      "answeredAtMs": 3000,
+      "askedAt": 2000,
+      "askerSessionID": "ses_ask_form_v1",
+      "blocking": false,
+      "deliver": "phone",
+      "materialDamage": false,
+      "purpose": "general",
+      "question": "Confirm the release plan",
+      "recipientKind": "user",
+      "renudgeAttempts": 0,
+      "requestID": "ask_form_v1_answered",
+      "reversibility": 0.5,
+      "revision": 1,
+      "round": 1,
+      "rounds": [
+        {
+          "answers": {
+            "codename": {
+              "source": "person",
+              "value": "Harbor\nsecond line"
+            },
+            "platforms": {
+              "source": "person",
+              "value": []
+            },
+            "retry_window": {
+              "source": "recommended",
+              "value": 15.0
+            },
+            "route": {
+              "source": "person",
+              "value": "split"
+            }
+          },
+          "questions": [
+            {
+              "id": "route",
+              "kind": "single",
+              "options": [
+                {
+                  "id": "admin",
+                  "label": "Use the admin route"
+                },
+                {
+                  "id": "split",
+                  "label": "Split the route\nbetween two owners"
+                }
+              ],
+              "recommended": "admin",
+              "title": "Choose the endpoint route"
+            },
+            {
+              "id": "codename",
+              "kind": "text",
+              "recommended": "Harbor",
+              "title": "Name the release"
+            },
+            {
+              "id": "platforms",
+              "kind": "multi",
+              "options": [
+                {
+                  "id": "ios",
+                  "label": "Ship on iOS"
+                },
+                {
+                  "id": "mac",
+                  "label": "Ship on Mac"
+                }
+              ],
+              "recommended": [
+                "ios"
+              ],
+              "title": "Pick the platforms to ship"
+            },
+            {
+              "id": "retry_window",
+              "kind": "number",
+              "max": 60,
+              "min": 5,
+              "recommended": 15,
+              "step": 5,
+              "title": "Set the retry window",
+              "unit": "minutes"
+            }
+          ],
+          "round": 1
+        }
+      ],
+      "silencePolicy": {
+        "effectiveAutonomy": 0.0,
+        "mode": "block"
+      },
+      "title": "Confirm the release plan",
+      "urgency": "normal",
+      "whyItMatters": "The release plan sets what ships first."
+    }
+  },
+  "persist_answer_invalid_answers": {
+    "code": "invalid_answers",
+    "errors": [
+      {
+        "question_id": "route",
+        "reason": "not_an_option"
+      },
+      {
+        "question_id": "retry_window",
+        "reason": "off_step"
+      },
+      {
+        "question_id": "ghost",
+        "reason": "unknown_question"
+      }
+    ],
+    "ok": false
+  },
+  "persist_answer_revised": {
+    "code": "ask_revised",
+    "error": "Ask ask_form_v1_two_round changed while you were answering; inspect the current question and choose again.",
+    "ok": false,
+    "request": {
+      "answerKind": "form",
+      "answerPhotos": true,
+      "askedAt": 5000,
+      "askerSessionID": "ses_ask_form_v1",
+      "blocking": false,
+      "deliver": "phone",
+      "materialDamage": false,
+      "purpose": "general",
+      "question": "Schedule the launch",
+      "recipientKind": "user",
+      "renudgeAttempts": 0,
+      "requestID": "ask_form_v1_two_round",
+      "reversibility": 0.5,
+      "revision": 2,
+      "revisions": [
+        {
+          "question": "Schedule the launch",
+          "questions": [
+            {
+              "id": "codename",
+              "kind": "text",
+              "recommended": "Harbor",
+              "title": "Name the release"
+            },
+            {
+              "id": "route",
+              "kind": "single",
+              "options": [
+                {
+                  "id": "admin",
+                  "label": "Use the admin route"
+                },
+                {
+                  "id": "project",
+                  "label": "Use the project route"
+                }
+              ],
+              "recommended": "project",
+              "title": "Choose the endpoint route"
+            }
+          ],
+          "revision": 1,
+          "supersededAtMs": 7000,
+          "title": "Schedule the launch"
+        }
+      ],
+      "round": 2,
+      "rounds": [
+        {
+          "answers": {
+            "codename": {
+              "source": "person",
+              "value": "Lighthouse"
+            },
+            "route": {
+              "source": "recommended",
+              "value": "project"
+            }
+          },
+          "questions": [
+            {
+              "id": "codename",
+              "kind": "text",
+              "recommended": "Harbor",
+              "title": "Name the release"
+            },
+            {
+              "id": "route",
+              "kind": "single",
+              "options": [
+                {
+                  "id": "admin",
+                  "label": "Use the admin route"
+                },
+                {
+                  "id": "project",
+                  "label": "Use the project route"
+                }
+              ],
+              "recommended": "project",
+              "title": "Choose the endpoint route"
+            }
+          ],
+          "round": 1
+        },
+        {
+          "questions": [
+            {
+              "id": "launch_day",
+              "kind": "single",
+              "options": [
+                {
+                  "id": "monday",
+                  "label": "Launch on Monday"
+                },
+                {
+                  "id": "friday",
+                  "label": "Launch on Friday"
+                }
+              ],
+              "recommended": "monday",
+              "title": "Pick the launch day"
+            },
+            {
+              "id": "beta_seats",
+              "integer": true,
+              "kind": "number",
+              "max": 500,
+              "min": 10,
+              "recommended": 100,
+              "title": "Set the beta seat count"
+            }
+          ],
+          "round": 2
+        }
+      ],
+      "silencePolicy": {
+        "effectiveAutonomy": 0.0,
+        "mode": "block"
+      },
+      "title": "Schedule the launch",
+      "updatedAtMs": 7000,
+      "urgency": "normal",
+      "whyItMatters": "The release plan sets what ships first."
+    }
+  },
+  "persist_answer_success": {
+    "alreadyAnswered": false,
+    "ok": true,
+    "request": {
+      "answer": "- Choose the endpoint route [route]: Split the route\n    between two owners (answered)\n- Name the release [codename]: Harbor\n    second line (answered)\n- Pick the platforms to ship [platforms]: (none) (answered)\n- Set the retry window [retry_window]: 15 minutes (recommended default)",
+      "answerKind": "form",
+      "answerPhotos": true,
+      "answeredAt": 3000,
+      "answeredAtMs": 3000,
+      "askedAt": 2000,
+      "askerSessionID": "ses_ask_form_v1",
+      "blocking": false,
+      "deliver": "phone",
+      "materialDamage": false,
+      "purpose": "general",
+      "question": "Confirm the release plan",
+      "recipientKind": "user",
+      "renudgeAttempts": 0,
+      "requestID": "ask_form_v1_answered",
+      "reversibility": 0.5,
+      "revision": 1,
+      "round": 1,
+      "rounds": [
+        {
+          "answers": {
+            "codename": {
+              "source": "person",
+              "value": "Harbor\nsecond line"
+            },
+            "platforms": {
+              "source": "person",
+              "value": []
+            },
+            "retry_window": {
+              "source": "recommended",
+              "value": 15.0
+            },
+            "route": {
+              "source": "person",
+              "value": "split"
+            }
+          },
+          "questions": [
+            {
+              "id": "route",
+              "kind": "single",
+              "options": [
+                {
+                  "id": "admin",
+                  "label": "Use the admin route"
+                },
+                {
+                  "id": "split",
+                  "label": "Split the route\nbetween two owners"
+                }
+              ],
+              "recommended": "admin",
+              "title": "Choose the endpoint route"
+            },
+            {
+              "id": "codename",
+              "kind": "text",
+              "recommended": "Harbor",
+              "title": "Name the release"
+            },
+            {
+              "id": "platforms",
+              "kind": "multi",
+              "options": [
+                {
+                  "id": "ios",
+                  "label": "Ship on iOS"
+                },
+                {
+                  "id": "mac",
+                  "label": "Ship on Mac"
+                }
+              ],
+              "recommended": [
+                "ios"
+              ],
+              "title": "Pick the platforms to ship"
+            },
+            {
+              "id": "retry_window",
+              "kind": "number",
+              "max": 60,
+              "min": 5,
+              "recommended": 15,
+              "step": 5,
+              "title": "Set the retry window",
+              "unit": "minutes"
+            }
+          ],
+          "round": 1
+        }
+      ],
+      "silencePolicy": {
+        "effectiveAutonomy": 0.0,
+        "mode": "block"
+      },
+      "title": "Confirm the release plan",
+      "urgency": "normal",
+      "whyItMatters": "The release plan sets what ships first."
+    }
+  },
+  "persist_answer_unknown_kind_sent": {
+    "code": "invalid_answers",
+    "errors": [
+      {
+        "question_id": "shade",
+        "reason": "wrong_type"
+      }
+    ],
+    "ok": false
+  },
+  "record_invalid_form": {
+    "code": "invalid_form",
+    "errors": [
+      {
+        "field": "questions[0].id",
+        "question_id": null,
+        "reason": "missing_id"
+      },
+      {
+        "field": "questions[1].options",
+        "question_id": "route",
+        "reason": "option_count"
+      },
+      {
+        "field": "questions[1].recommended",
+        "question_id": "route",
+        "reason": "not_an_option"
+      },
+      {
+        "field": "questions[2].max",
+        "question_id": "retry_window",
+        "reason": "bad_range"
+      },
+      {
+        "field": "questions[2].recommended",
+        "question_id": "retry_window",
+        "reason": "out_of_range"
+      },
+      {
+        "field": "questions[3].id",
+        "question_id": "route",
+        "reason": "duplicate_id"
+      },
+      {
+        "field": "questions[3].kind",
+        "question_id": "route",
+        "reason": "unknown_kind"
+      },
+      {
+        "field": "questions[3].recommended",
+        "question_id": "route",
+        "reason": "wrong_type"
+      }
+    ],
+    "ok": false
+  }
+}

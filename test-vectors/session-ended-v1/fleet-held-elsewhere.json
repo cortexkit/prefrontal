@@ -1,0 +1,46 @@
+{
+  "request": {
+    "method": "fleet.status",
+    "params": {}
+  },
+  "route": {
+    "harness": "fed-phone:release-fixture",
+    "principal": "reserved:callosum"
+  },
+  "row": {
+    "activity": "unknown",
+    "agentId": "agent_00000001",
+    "board": {
+      "lanes": [],
+      "truncated": false
+    },
+    "computer": {
+      "id": "22222222222222222222222222222222",
+      "name": "Example Laptop"
+    },
+    "pendingAskCount": 0,
+    "project": {
+      "id": "project-team",
+      "roots": [
+        "/projects/team"
+      ]
+    },
+    "releasedHere": {
+      "atMs": 1700000000100,
+      "detail": {
+        "holderBox": "22222222222222222222222222222222"
+      },
+      "endConfirmed": false,
+      "reason": "held_elsewhere"
+    },
+    "residence": null,
+    "unreadNoticeCount": 0,
+    "waitingModulesKnown": false,
+    "work": {
+      "campaigns": 0,
+      "consults": 0,
+      "masons": 0,
+      "sidekicks": 0
+    }
+  }
+}

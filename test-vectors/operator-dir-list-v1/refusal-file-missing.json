@@ -1,0 +1,15 @@
+{
+  "reply": "{\"error\":{\"code\":\"file_missing\",\"message\":\"file does not exist\"}}",
+  "request": {
+    "method": "operator.dir_list",
+    "params": {
+      "path": "$FIXTURE_ROOT/missing"
+    },
+    "route": {
+      "harness": "fed-phone:operator-file-fixture",
+      "operator": true,
+      "principal": "reserved:callosum",
+      "session": "ckios-operator-file-fixture"
+    }
+  }
+}

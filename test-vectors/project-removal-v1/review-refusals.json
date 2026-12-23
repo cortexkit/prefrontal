@@ -1,0 +1,39 @@
+[
+  {
+    "frame": "error",
+    "reply": {
+      "code": "invalid_params",
+      "detail": {
+        "field": "project_id"
+      },
+      "message": "Send a valid project ID."
+    },
+    "request": {
+      "method": "project.removal_review",
+      "params": {}
+    },
+    "route": {
+      "harness": "ck-desktop",
+      "principal": "direct",
+      "surface": "management"
+    }
+  },
+  {
+    "frame": "error",
+    "reply": {
+      "code": "operator_carrier_required",
+      "message": "Only the Alfonso apps can review a project removal."
+    },
+    "request": {
+      "method": "project.removal_review",
+      "params": {
+        "project_id": "pj-review-example"
+      }
+    },
+    "route": {
+      "harness": "ck-desktop",
+      "principal": "reserved:astrocyte",
+      "surface": "management"
+    }
+  }
+]

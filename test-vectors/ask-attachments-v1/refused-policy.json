@@ -1,0 +1,19 @@
+{
+  "reply": {
+    "code": "attachments_not_supported_for_ask",
+    "message": "Permission answers can't carry photos."
+  },
+  "request": {
+    "method": "ask.persist_answer",
+    "params": {
+      "answer": "allow",
+      "attachments": [
+        {
+          "attachment_id": "<photo-1>",
+          "filename": "first.png"
+        }
+      ],
+      "requestID": "<policy-ask>"
+    }
+  }
+}

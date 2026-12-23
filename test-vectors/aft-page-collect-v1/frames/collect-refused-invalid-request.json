@@ -1,0 +1,27 @@
+{
+  "request_body": {
+    "op": "page.collect",
+    "params": {
+      "harness": "test-harness",
+      "session": "page-session"
+    }
+  },
+  "frame": {
+    "type": "Response",
+    "channel": 12,
+    "epoch": 1,
+    "corr": 1030,
+    "flags": 0,
+    "flags_binary": false,
+    "body_len": 139,
+    "body_json": {
+      "op": "page.collect",
+      "status": "error",
+      "data": {
+        "code": "invalid_request",
+        "message": "page.collect params: missing field `entry`",
+        "detail": {}
+      }
+    }
+  }
+}

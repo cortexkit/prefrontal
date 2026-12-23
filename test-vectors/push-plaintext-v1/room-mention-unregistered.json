@@ -1,0 +1,10 @@
+{
+  "agentName": "Host",
+  "eventAtMs": 6002,
+  "excerpt": "Deploy window moved @operator, please confirm",
+  "kind": "room_mention",
+  "machineId": "machine-from-hello",
+  "postSeq": 6,
+  "roomId": "rm_mention",
+  "roomTitle": "Release planning"
+}

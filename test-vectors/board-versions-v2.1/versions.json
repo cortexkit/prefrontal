@@ -1,0 +1,22 @@
+{
+  "boards": [
+    {
+      "agentId": "agent_vector_head",
+      "session": "ses_dispatch",
+      "version": "bv2-0053c7d3cf63b7d080d248aaf9bda107"
+    },
+    {
+      "agentId": "agent_vector_runner",
+      "session": "ses_runner",
+      "version": "bv2-678ae4c5cd84799e23bbc2843099a8f7"
+    },
+    {
+      "agentId": null,
+      "error": {
+        "code": "not_found",
+        "message": "board room is unavailable until a primary Alfonso session registers it"
+      },
+      "session": "unreadable"
+    }
+  ]
+}

@@ -1,0 +1,81 @@
+{
+  "consumers": [
+    "desktop",
+    "phone"
+  ],
+  "replies": [
+    {
+      "switch": {
+        "agentId": "switch-app-head",
+        "cancellable": false,
+        "endedAtMs": null,
+        "from": {
+          "harness": "opencode2",
+          "model": {
+            "model": "claude",
+            "provider": "anthropic"
+          }
+        },
+        "startedAtMs": 1700000000000,
+        "state": "running",
+        "step": "leave",
+        "steps": [
+          {
+            "name": "seal",
+            "state": "done"
+          },
+          {
+            "name": "hold",
+            "state": "done"
+          },
+          {
+            "name": "export",
+            "state": "done"
+          },
+          {
+            "name": "import",
+            "state": "done"
+          },
+          {
+            "name": "check",
+            "state": "done"
+          },
+          {
+            "name": "code_history",
+            "state": "done"
+          },
+          {
+            "name": "move_memory",
+            "state": "done"
+          },
+          {
+            "name": "first_view",
+            "state": "done"
+          },
+          {
+            "name": "start",
+            "state": "done"
+          },
+          {
+            "name": "leave",
+            "state": "running"
+          }
+        ],
+        "switchId": "00000000000000000000000000000001",
+        "to": {
+          "harness": "claude-code",
+          "model": {
+            "model": "claude",
+            "provider": "anthropic"
+          }
+        }
+      }
+    }
+  ],
+  "request": {
+    "method": "agent.switch_status",
+    "params": {
+      "agentId": "switch-app-head"
+    }
+  }
+}

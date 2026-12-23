@@ -1,0 +1,10 @@
+{
+  "agentId": "agent_host",
+  "agentName": "Host",
+  "eventAtMs": 1800000002000,
+  "excerpt": "The deploy window moved @Operator, please confirm",
+  "kind": "room_mention",
+  "postSeq": 6,
+  "roomId": "rm_read_vector_channel",
+  "roomTitle": "Release planning"
+}

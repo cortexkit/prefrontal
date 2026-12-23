@@ -1,0 +1,1 @@
+{"result":{"generation":0,"applied_at_ms":1,"newest_step":{"at_ms":1795830811943,"reply_mid":"gd2231344b2f5105f.18"},"system":{"text":"Original instructions."},"tools":[{"name":"work","description":"fixture","input_schema":{"type":"object"},"provider":"fixture","tokens":{"count":31,"exact":false}}],"pending":{"generation":1},"as_planned":true}}

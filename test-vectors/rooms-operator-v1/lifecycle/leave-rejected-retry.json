@@ -1,0 +1,15 @@
+{
+  "reply": {
+    "eventId": "ev:19:<forged-room-id>:32:0123456789abcdef0123456789abcdef:1:l:1:9",
+    "reason": "terminal",
+    "roomId": "<forged-room-id>",
+    "state": "rejected"
+  },
+  "request": {
+    "method": "rooms.leave",
+    "params": {
+      "roomId": "<forged-room-id>",
+      "sendId": "leave-refused"
+    }
+  }
+}

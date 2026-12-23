@@ -1,0 +1,19 @@
+{
+  "frame": "error",
+  "reply": {
+    "code": "operator_carrier_required",
+    "message": "A paired computer can't act as the person's app; only their phone or desktop app may call this operation."
+  },
+  "request": {
+    "method": "agent.set_purpose",
+    "params": {
+      "agent_id": "agent_0000000000000001",
+      "purpose": "Review the next release"
+    }
+  },
+  "route": {
+    "class": "computer",
+    "harness": "fed-computer:3030303030303030",
+    "principal": "reserved:callosum"
+  }
+}

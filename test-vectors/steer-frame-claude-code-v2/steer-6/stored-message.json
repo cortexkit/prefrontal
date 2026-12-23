@@ -1,0 +1,4 @@
+{
+  "content": "{{HEAD}}/clear check the logs{{TAIL}}",
+  "role": "system"
+}

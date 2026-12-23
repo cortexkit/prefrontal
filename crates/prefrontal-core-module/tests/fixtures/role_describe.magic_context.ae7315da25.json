@@ -1,0 +1,1 @@
+{"capabilities":["compacting-preflight/v1"],"implementation_version":"ck-mc 0.49.11","majors":[{"ops":["role.describe","tool.catalog"],"stability":"alpha","version":"tool-provider/v1"}]}

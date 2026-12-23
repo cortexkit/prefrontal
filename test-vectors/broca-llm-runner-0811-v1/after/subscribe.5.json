@@ -1,0 +1,1 @@
+{"cursor":{"digest":"5cf675e99586c1af","incarnation":"00000000-0000-4000-8000-0000000003e8","sub_index":1,"wal_seq":3},"event":{"type":"display_reset"},"kind":"control","seq":6,"unit":{"call":{"input":{},"tool_call_id":"sample-carrying-call","tool_name":"work"},"type":"tool_call"}}

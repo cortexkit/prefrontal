@@ -1,0 +1,16 @@
+{
+  "request": {
+    "method": "flow.instance.ensure",
+    "params": {
+      "agent_id": "agent_0123456789abcdef",
+      "generation": 5,
+      "package": "example--flow-watch"
+    }
+  },
+  "response": {
+    "error": {
+      "code": "version_revoked",
+      "message": "version_revoked"
+    }
+  }
+}

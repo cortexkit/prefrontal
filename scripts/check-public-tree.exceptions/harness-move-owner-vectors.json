@@ -1,0 +1,110 @@
+[
+  {
+    "path": "test-vectors/harness-switch-ops-v3/install-view-conflict.request.json",
+    "category": "execution-id",
+    "sha256": "963ceb80be0cb73f3a4b7c42b7bffd64cd27690c60b2376e7c42be8da9eddcda",
+    "reason": "Thalamus synthetic recording with a fixed test session name, per its README."
+  },
+  {
+    "path": "test-vectors/harness-switch-ops-v3/install-view-defect.request.json",
+    "category": "execution-id",
+    "sha256": "a3e3eed2e34eaa0c4e348fb835286df10c19bb91e85bb2478b20b0a7f45e633a",
+    "reason": "Thalamus synthetic recording with a fixed test session name, per its README."
+  },
+  {
+    "path": "test-vectors/harness-switch-ops-v3/install-view-repeat.request.json",
+    "category": "execution-id",
+    "sha256": "c5178ec255e35bc3005c254ce6b5cd083033727be2effb01d4f6ad2941ee235d",
+    "reason": "Thalamus synthetic recording with a fixed test session name, per its README."
+  },
+  {
+    "path": "test-vectors/harness-switch-ops-v3/install-view.request.json",
+    "category": "execution-id",
+    "sha256": "c5178ec255e35bc3005c254ce6b5cd083033727be2effb01d4f6ad2941ee235d",
+    "reason": "Thalamus synthetic recording with a fixed test session name, per its README."
+  },
+  {
+    "path": "test-vectors/harness-switch-ops-v3/translate-busy.request.json",
+    "category": "execution-id",
+    "sha256": "c2d470ced47b7ab83f72f96ee375483e13cecfbcd15b935fb27d820b6cef242a",
+    "reason": "Thalamus synthetic recording with a fixed test session name, per its README."
+  },
+  {
+    "path": "test-vectors/harness-switch-ops-v3/translate-destination-not-fresh.request.json",
+    "category": "execution-id",
+    "sha256": "011bf5a39fa14044cb2bba1b8a64d227bebf13f4cd8ea33fe6031a0013e389ba",
+    "reason": "Thalamus synthetic recording with a fixed test session name, per its README."
+  },
+  {
+    "path": "test-vectors/harness-switch-ops-v3/translate-newer-message.request.json",
+    "category": "execution-id",
+    "sha256": "9c7a7f723c01f6e0dc19eb37334ec37308751494f6adb4010005883e6bfa9e9d",
+    "reason": "Thalamus synthetic recording with a fixed test session name, per its README."
+  },
+  {
+    "path": "test-vectors/harness-switch-ops-v3/translate-newest-has-tools.request.json",
+    "category": "execution-id",
+    "sha256": "5128aae31ca5e713a59e8292d32dd49e02ffe70a3a9695e6682091237fd06ecb",
+    "reason": "Thalamus synthetic recording with a fixed test session name, per its README."
+  },
+  {
+    "path": "test-vectors/harness-switch-ops-v3/translate-newest-not-standalone.request.json",
+    "category": "execution-id",
+    "sha256": "5128aae31ca5e713a59e8292d32dd49e02ffe70a3a9695e6682091237fd06ecb",
+    "reason": "Thalamus synthetic recording with a fixed test session name, per its README."
+  },
+  {
+    "path": "test-vectors/harness-switch-ops-v3/translate-not-frozen.request.json",
+    "category": "execution-id",
+    "sha256": "011bf5a39fa14044cb2bba1b8a64d227bebf13f4cd8ea33fe6031a0013e389ba",
+    "reason": "Thalamus synthetic recording with a fixed test session name, per its README."
+  },
+  {
+    "path": "test-vectors/harness-switch-ops-v3/translate-not-supported.request.json",
+    "category": "execution-id",
+    "sha256": "cfc89124c630872a06a9fdb459af040dfe8d2288782027c8d5c421049d2411ff",
+    "reason": "Thalamus synthetic recording with a fixed test session name, per its README."
+  },
+  {
+    "path": "test-vectors/harness-switch-ops-v3/translate-opencode-with-session-name.request.json",
+    "category": "execution-id",
+    "sha256": "6674e6c566a4036b3973a2d35034393a9c0ad0a323045bf08ef81488cbc476cc",
+    "reason": "Thalamus synthetic recording with a fixed test session name, per its README."
+  },
+  {
+    "path": "test-vectors/harness-switch-ops-v3/translate-other-move.request.json",
+    "category": "execution-id",
+    "sha256": "9c7a7f723c01f6e0dc19eb37334ec37308751494f6adb4010005883e6bfa9e9d",
+    "reason": "Thalamus synthetic recording with a fixed test session name, per its README."
+  },
+  {
+    "path": "test-vectors/harness-switch-ops-v3/translate-repeat.reply.json",
+    "category": "execution-id",
+    "sha256": "4aa93725e6e7178f88925e2f203382031af426944dfde88dd8c9f99f25d3404f",
+    "reason": "Thalamus synthetic recording with a fixed test session name, per its README."
+  },
+  {
+    "path": "test-vectors/harness-switch-ops-v3/translate-repeat.request.json",
+    "category": "execution-id",
+    "sha256": "011bf5a39fa14044cb2bba1b8a64d227bebf13f4cd8ea33fe6031a0013e389ba",
+    "reason": "Thalamus synthetic recording with a fixed test session name, per its README."
+  },
+  {
+    "path": "test-vectors/harness-switch-ops-v3/translate.reply.json",
+    "category": "execution-id",
+    "sha256": "4aa93725e6e7178f88925e2f203382031af426944dfde88dd8c9f99f25d3404f",
+    "reason": "Thalamus synthetic recording with a fixed test session name, per its README."
+  },
+  {
+    "path": "test-vectors/harness-switch-ops-v3/translate.request.json",
+    "category": "execution-id",
+    "sha256": "011bf5a39fa14044cb2bba1b8a64d227bebf13f4cd8ea33fe6031a0013e389ba",
+    "reason": "Thalamus synthetic recording with a fixed test session name, per its README."
+  },
+  {
+    "path": "test-vectors/move-onto-broca-1204/session.send.matching_move.reply.json",
+    "category": "execution-id",
+    "sha256": "f07c901d84a085aa2dc2836550b7d42a98158b65e157a8fad6018a73c6baa52d",
+    "reason": "Model Runner recorded this generated run ID in its synthetic serve test, as documented in the sample README."
+  }
+]

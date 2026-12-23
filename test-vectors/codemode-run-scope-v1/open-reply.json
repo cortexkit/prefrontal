@@ -1,0 +1,35 @@
+{
+  "catalog": [
+    {
+      "module": "aft",
+      "op": "bash",
+      "tool": "bash"
+    },
+    {
+      "module": "aft",
+      "op": "edit",
+      "tool": "edit"
+    },
+    {
+      "module": "basal",
+      "op": "model",
+      "tool": "model"
+    },
+    {
+      "module": "aft",
+      "op": "read",
+      "tool": "read"
+    },
+    {
+      "module": "aft",
+      "op": "write",
+      "tool": "write"
+    }
+  ],
+  "expires_at_ms": 101000,
+  "preset": "head",
+  "scope": {
+    "epoch": 1,
+    "ref": "run:test-run"
+  }
+}

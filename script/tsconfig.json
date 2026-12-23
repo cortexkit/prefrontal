@@ -1,0 +1,16 @@
+{
+  "compilerOptions": {
+    "strict": true,
+    "forceConsistentCasingInFileNames": true,
+    "noEmit": true,
+    "target": "ESNext",
+    "types": ["bun-types"],
+    "lib": ["ESNext"],
+    "skipLibCheck": true,
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
+    "resolveJsonModule": true
+  },
+  "include": ["./lib/**/*.ts", "./check-folder-approval.ts", "./check-room-ids.ts", "./check-room-ids.test.ts"]
+}

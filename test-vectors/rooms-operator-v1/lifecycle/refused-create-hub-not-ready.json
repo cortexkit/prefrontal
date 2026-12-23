@@ -1,0 +1,16 @@
+{
+  "error": {
+    "code": "invalid_state",
+    "detail": {
+      "retry_after_ms": 1000
+    },
+    "message": "Rooms can't be created yet because this computer isn't connected to the shared rooms hub. Try again in a moment. (retry_after_ms=1000)"
+  },
+  "request": {
+    "method": "rooms.create",
+    "params": {
+      "sendId": "create-hub-not-ready",
+      "title": "Channel before the hub"
+    }
+  }
+}

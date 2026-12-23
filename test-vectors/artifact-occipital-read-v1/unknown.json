@@ -1,0 +1,17 @@
+{
+  "frame": {
+    "binary": false,
+    "flags": 2,
+    "type": "error"
+  },
+  "reply": {
+    "code": "artifact_unknown",
+    "message": "artifact art_0000000000000013 failed the existence check"
+  },
+  "request": {
+    "method": "artifact.stat",
+    "params": {
+      "artifactId": "art_0000000000000013"
+    }
+  }
+}

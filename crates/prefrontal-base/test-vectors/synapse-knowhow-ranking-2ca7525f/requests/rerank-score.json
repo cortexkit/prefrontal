@@ -1,0 +1,14 @@
+{
+  "method": "rerank.score",
+  "params": {
+    "model": "gte-reranker-modernbert-base-metal",
+    "query": "how do I start a spec campaign",
+    "candidates": [
+      "spec-campaigns: Start a multi-slice spec campaign from a markdown draft and steer it to settlement.",
+      "turnstile-spin: Set up Cloudflare Turnstile on a signup form.",
+      "codemode-automation: Run many browser or desktop steps as one program.",
+      "board-hygiene: Keep the session board current and retire finished lanes.",
+      "athena-consults: Ask a multi-model panel for a verdict on a design."
+    ]
+  }
+}

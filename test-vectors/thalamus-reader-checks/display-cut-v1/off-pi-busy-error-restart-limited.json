@@ -1,0 +1,165 @@
+{
+  "history_version": 0,
+  "incarnation": "inc_993dc02208fd48689b7a4f2857c0676e",
+  "messages": [
+    {
+      "mid": "3cebda55",
+      "ordinal": 1,
+      "row": {
+        "parts": [
+          {
+            "part": "0",
+            "text": "",
+            "type": "text"
+          }
+        ],
+        "role": "system",
+        "text": ""
+      },
+      "written_at": 1797567555268
+    },
+    {
+      "mid": "c5e63de4",
+      "ordinal": 2,
+      "row": {
+        "parts": [
+          {
+            "part": "0",
+            "text": "NO_PROPERTIES_PROBE error",
+            "type": "text"
+          }
+        ],
+        "role": "user",
+        "sender": "prefrontal-core",
+        "text": "NO_PROPERTIES_PROBE error"
+      },
+      "written_at": 1797567555269
+    },
+    {
+      "mid": "c163f8f0",
+      "ordinal": 3,
+      "row": {
+        "model": "probe",
+        "parts": [
+          {
+            "arguments": "{}",
+            "call_key": "send-started-pi/c163f8f0/call_no_properties",
+            "finished_at": 1797567555392,
+            "name": "probe_no_properties",
+            "part": "0",
+            "schema_pin": "tp1:probe_no_properties:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:1",
+            "started_at": 1797567555390,
+            "tool_call_id": "call_no_properties",
+            "type": "tool_call"
+          }
+        ],
+        "role": "assistant",
+        "text": ""
+      },
+      "written_at": 1797567555377
+    },
+    {
+      "mid": "3e86bf01",
+      "ordinal": 4,
+      "row": {
+        "parts": [
+          {
+            "content": "{\"code\":\"tool_result_too_large\",\"detail\":{\"bytes\":70000,\"limit\":65536,\"reason\":\"tool_result_too_large\"},\"message\":\"The tool ran, but its output exceeded 64 KiB and was discarded. The call must not be repeated just to see the output.\",\"outcome\":\"provider_error\"}",
+            "is_error": true,
+            "part": "0",
+            "tool_call_id": "call_no_properties",
+            "type": "tool_result"
+          }
+        ],
+        "role": "toolResult",
+        "text": ""
+      },
+      "written_at": 1797567555397
+    },
+    {
+      "mid": "fa71fc74",
+      "ordinal": 5,
+      "row": {
+        "model": "probe",
+        "parts": [
+          {
+            "part": "0",
+            "text": "PROBE_DONE",
+            "type": "text"
+          }
+        ],
+        "role": "assistant",
+        "text": "PROBE_DONE"
+      },
+      "written_at": 1797567555448
+    },
+    {
+      "mid": "b7f37980",
+      "ordinal": 6,
+      "row": {
+        "parts": [
+          {
+            "part": "0",
+            "text": "HOLD_TURN replay across a restart",
+            "type": "text"
+          }
+        ],
+        "role": "user",
+        "sender": "prefrontal-core",
+        "text": "HOLD_TURN replay across a restart"
+      },
+      "written_at": 1797567555645
+    },
+    {
+      "mid": "b1179c85",
+      "ordinal": 7,
+      "row": {
+        "model": "probe",
+        "parts": [
+          {
+            "part": "0",
+            "text": "PROBE_DONE",
+            "type": "text"
+          }
+        ],
+        "role": "assistant",
+        "text": "PROBE_DONE"
+      },
+      "written_at": 1797567556408
+    },
+    {
+      "mid": "cd5b7bec",
+      "ordinal": 8,
+      "row": {
+        "parts": [
+          {
+            "part": "0",
+            "text": "Reply with done.",
+            "type": "text"
+          }
+        ],
+        "role": "user",
+        "sender": "prefrontal-core",
+        "text": "Reply with done."
+      },
+      "written_at": 1797567556584
+    },
+    {
+      "mid": "dc276860",
+      "ordinal": 9,
+      "row": {
+        "model": "probe",
+        "parts": [
+          {
+            "part": "0",
+            "text": "PROBE_DONE",
+            "type": "text"
+          }
+        ],
+        "role": "assistant",
+        "text": "PROBE_DONE"
+      },
+      "written_at": 1797567556654
+    }
+  ]
+}

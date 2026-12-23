@@ -1,0 +1,121 @@
+{
+  "clear": {
+    "reply": {
+      "result": {
+        "generation": 7,
+        "incarnation": "0123456789abcdef",
+        "supervisor_agent_id": null
+      }
+    },
+    "request": {
+      "method": "agent.set_supervisor",
+      "params": {
+        "agent_id": "agent_2020202020202020",
+        "request_key": "clear",
+        "supervisor_agent_id": null
+      }
+    }
+  },
+  "confirmation-unavailable": {
+    "reply": {
+      "code": "operator_presence_unavailable",
+      "message": "this needs \"Verify it's you\", but prefrontal core isn't connected to the daemon's prompt yet, so no prompt was shown; nothing was changed. Retry once core has finished starting."
+    },
+    "request": {
+      "method": "agent.set_supervisor",
+      "params": {
+        "agent_id": "agent_00000002",
+        "request_key": "clear",
+        "supervisor_agent_id": null
+      }
+    }
+  },
+  "cycle": {
+    "reply": {
+      "code": "supervisor_cycle",
+      "detail": null,
+      "message": "supervisor link would create a cycle"
+    },
+    "request": {
+      "method": "agent.set_supervisor",
+      "params": {
+        "agent_id": "agent_1010101010101010",
+        "request_key": "cycle",
+        "supervisor_agent_id": "agent_2020202020202020"
+      }
+    }
+  },
+  "invalid-supervisor": {
+    "reply": {
+      "code": "invalid_supervisor",
+      "detail": null,
+      "message": "supervisor must be another live workspace head in the same workspace"
+    },
+    "request": {
+      "method": "agent.set_supervisor",
+      "params": {
+        "agent_id": "agent_1010101010101010",
+        "request_key": "invalid",
+        "supervisor_agent_id": "agent_3030303030303030"
+      }
+    }
+  },
+  "set": {
+    "reply": {
+      "result": {
+        "generation": 6,
+        "incarnation": "0123456789abcdef",
+        "supervisor_agent_id": "agent_1010101010101010"
+      }
+    },
+    "request": {
+      "method": "agent.set_supervisor",
+      "params": {
+        "agent_id": "agent_2020202020202020",
+        "request_key": "set",
+        "supervisor_agent_id": "agent_1010101010101010"
+      }
+    }
+  },
+  "set-declined": {
+    "reply": {
+      "code": "operator_declined",
+      "message": "the operator declined this request at the confirmation prompt; nothing was changed"
+    },
+    "request": {
+      "method": "agent.set_supervisor",
+      "params": {
+        "agent_id": "agent_2020202020202020",
+        "request_key": "set",
+        "supervisor_agent_id": "agent_1010101010101010"
+      }
+    }
+  },
+  "spoof-refused": {
+    "reply": {
+      "code": "caller_not_admitted",
+      "message": "Only the Alfonso app on this computer can change who a Fonso reports to."
+    },
+    "request": {
+      "method": "agent.set_supervisor",
+      "params": {
+        "agent_id": "agent_2020202020202020",
+        "request_key": "set",
+        "supervisor_agent_id": "agent_1010101010101010"
+      }
+    }
+  },
+  "supervisor-field-required": {
+    "reply": {
+      "code": "invalid_params",
+      "message": "agent.set_supervisor needs agent_id, supervisor_agent_id (an agent id, or null to clear it) and request_key."
+    },
+    "request": {
+      "method": "agent.set_supervisor",
+      "params": {
+        "agent_id": "agent_2020202020202020",
+        "request_key": "set"
+      }
+    }
+  }
+}

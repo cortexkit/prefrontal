@@ -1,0 +1,252 @@
+{
+  "reply": {
+    "result": {
+      "activeCounts": {
+        "mason": 3,
+        "sidekick": 2,
+        "spec_campaign": 1
+      },
+      "closedAsks": [],
+      "paused": [],
+      "pausedCounts": {},
+      "running": [
+        {
+          "executions": [
+            {
+              "harness": "opencode",
+              "rawSession": "session-tree-b",
+              "runIds": [],
+              "runner": "opencode",
+              "session": "session-tree-b"
+            }
+          ],
+          "id": "tree-slice-b",
+          "kind": "mason",
+          "parent": {
+            "id": "ct_tree",
+            "kind": "spec_campaign",
+            "title": "Delegation tree"
+          },
+          "pausedTotalMs": 0,
+          "prompt": "Render run chart",
+          "startedAtMs": 400,
+          "status": "running",
+          "title": "Render run chart"
+        },
+        {
+          "executions": [
+            {
+              "harness": "opencode",
+              "rawSession": "session-tree-a-first",
+              "runIds": [],
+              "runner": "opencode",
+              "session": "session-tree-a-first"
+            },
+            {
+              "harness": "opencode",
+              "rawSession": "session-tree-a-retry",
+              "runIds": [],
+              "runner": "opencode",
+              "session": "session-tree-a-retry"
+            }
+          ],
+          "id": "tree-slice-a",
+          "kind": "mason",
+          "parent": {
+            "id": "ct_tree",
+            "kind": "spec_campaign",
+            "title": "Delegation tree"
+          },
+          "pausedTotalMs": 0,
+          "prompt": "Render work tree",
+          "startedAtMs": 320,
+          "status": "running",
+          "title": "Render work tree"
+        },
+        {
+          "id": "tree-detached",
+          "kind": "sidekick",
+          "parent": {
+            "id": "tree-mason",
+            "kind": "mason",
+            "title": "Research the tree UI"
+          },
+          "prompt": "Review tree layout",
+          "startedAtMs": 260,
+          "status": "running",
+          "title": "Review tree layout"
+        },
+        {
+          "id": "tree-ledger",
+          "kind": "sidekick",
+          "parent": {
+            "id": "tree-mason",
+            "kind": "mason",
+            "title": "Research the tree UI"
+          },
+          "prompt": "Map parent links",
+          "startedAtMs": 250,
+          "status": "running",
+          "title": "Map parent links"
+        },
+        {
+          "executions": [
+            {
+              "harness": "opencode",
+              "rawSession": "session-tree-worker",
+              "runIds": [],
+              "runner": "opencode",
+              "session": "session-tree-worker"
+            }
+          ],
+          "id": "tree-mason",
+          "kind": "mason",
+          "pausedTotalMs": 0,
+          "prompt": "Research the tree UI",
+          "startedAtMs": 200,
+          "status": "running",
+          "title": "Research the tree UI"
+        },
+        {
+          "id": "ct_tree",
+          "kind": "spec_campaign",
+          "prompt": "draft: /fixture/tree.md",
+          "startedAtMs": 100,
+          "status": "dispatch",
+          "title": "Delegation tree"
+        }
+      ],
+      "runningCounts": {
+        "mason": 3,
+        "sidekick": 2,
+        "spec_campaign": 1
+      },
+      "statusHistory": [],
+      "timeline": {
+        "events": []
+      },
+      "work": [
+        {
+          "executions": [
+            {
+              "harness": "opencode",
+              "rawSession": "session-tree-b",
+              "runIds": [],
+              "runner": "opencode",
+              "session": "session-tree-b"
+            }
+          ],
+          "id": "tree-slice-b",
+          "kind": "mason",
+          "parent": {
+            "id": "ct_tree",
+            "kind": "spec_campaign",
+            "title": "Delegation tree"
+          },
+          "pausedTotalMs": 0,
+          "prompt": "Render run chart",
+          "startedAtMs": 400,
+          "status": "running",
+          "title": "Render run chart"
+        },
+        {
+          "executions": [
+            {
+              "harness": "opencode",
+              "rawSession": "session-tree-a-first",
+              "runIds": [],
+              "runner": "opencode",
+              "session": "session-tree-a-first"
+            },
+            {
+              "harness": "opencode",
+              "rawSession": "session-tree-a-retry",
+              "runIds": [],
+              "runner": "opencode",
+              "session": "session-tree-a-retry"
+            }
+          ],
+          "id": "tree-slice-a",
+          "kind": "mason",
+          "parent": {
+            "id": "ct_tree",
+            "kind": "spec_campaign",
+            "title": "Delegation tree"
+          },
+          "pausedTotalMs": 0,
+          "prompt": "Render work tree",
+          "startedAtMs": 320,
+          "status": "running",
+          "title": "Render work tree"
+        },
+        {
+          "id": "tree-detached",
+          "kind": "sidekick",
+          "parent": {
+            "id": "tree-mason",
+            "kind": "mason",
+            "title": "Research the tree UI"
+          },
+          "prompt": "Review tree layout",
+          "startedAtMs": 260,
+          "status": "running",
+          "title": "Review tree layout"
+        },
+        {
+          "id": "tree-ledger",
+          "kind": "sidekick",
+          "parent": {
+            "id": "tree-mason",
+            "kind": "mason",
+            "title": "Research the tree UI"
+          },
+          "prompt": "Map parent links",
+          "startedAtMs": 250,
+          "status": "running",
+          "title": "Map parent links"
+        },
+        {
+          "executions": [
+            {
+              "harness": "opencode",
+              "rawSession": "session-tree-worker",
+              "runIds": [],
+              "runner": "opencode",
+              "session": "session-tree-worker"
+            }
+          ],
+          "id": "tree-mason",
+          "kind": "mason",
+          "pausedTotalMs": 0,
+          "prompt": "Research the tree UI",
+          "startedAtMs": 200,
+          "status": "running",
+          "title": "Research the tree UI"
+        },
+        {
+          "id": "ct_tree",
+          "kind": "spec_campaign",
+          "prompt": "draft: /fixture/tree.md",
+          "startedAtMs": 100,
+          "status": "dispatch",
+          "title": "Delegation tree"
+        }
+      ],
+      "workCounts": {
+        "mason": 3,
+        "sidekick": 2,
+        "spec_campaign": 1
+      }
+    }
+  },
+  "request": {
+    "method": "agent.details",
+    "params": {
+      "agentId": "agent_tree"
+    }
+  },
+  "route": {
+    "harness": "fed-phone:details",
+    "principal": "reserved:callosum"
+  }
+}

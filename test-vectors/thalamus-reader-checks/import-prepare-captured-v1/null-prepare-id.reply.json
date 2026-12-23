@@ -1,0 +1,9 @@
+{
+  "error": {
+    "code": "invalid_params",
+    "detail": {
+      "field": "params"
+    },
+    "message": "invalid or unsupported parameter params"
+  }
+}

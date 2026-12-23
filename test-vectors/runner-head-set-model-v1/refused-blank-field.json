@@ -1,0 +1,19 @@
+{
+  "operator": true,
+  "reply": {
+    "code": "invalid_params",
+    "message": "agent_id, provider and model can't be blank, and neither can variant when it's sent."
+  },
+  "request": {
+    "method": "runner_head.set_model",
+    "params": {
+      "agent_id": "agent_00000011",
+      "model": {
+        "model": "claude-opus-5-5",
+        "provider": " ",
+        "service_tier": "fast",
+        "variant": "medium"
+      }
+    }
+  }
+}

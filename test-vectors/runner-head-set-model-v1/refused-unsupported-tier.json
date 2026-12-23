@@ -1,0 +1,23 @@
+{
+  "operator": true,
+  "reply": {
+    "code": "invalid_params",
+    "detail": {
+      "field": "plan.model.service_tier",
+      "reason": "unsupported_tier"
+    },
+    "message": "The head's runner can't run this model at this service tier, so the head keeps its current model and tier."
+  },
+  "request": {
+    "method": "runner_head.set_model",
+    "params": {
+      "agent_id": "agent_00000011",
+      "model": {
+        "model": "claude-opus-5-5",
+        "provider": "anthropic",
+        "service_tier": "ultrafast",
+        "variant": "medium"
+      }
+    }
+  }
+}

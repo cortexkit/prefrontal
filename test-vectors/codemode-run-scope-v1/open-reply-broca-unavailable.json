@@ -1,0 +1,22 @@
+{
+  "catalog": [
+    {
+      "module": "prefrontal",
+      "op": "board",
+      "tool": "board"
+    }
+  ],
+  "expires_at_ms": 101000,
+  "omitted_providers": [
+    {
+      "code": "preflight_admission_retry_exhausted",
+      "message": "broca preflight failed at core call admission: preflight_admission_retry_exhausted: request not sent: route.open admission retry budget exhausted after 2 attempts (10003 ms)",
+      "module": "broca"
+    }
+  ],
+  "preset": "head",
+  "scope": {
+    "epoch": 1,
+    "ref": "run:test-run"
+  }
+}

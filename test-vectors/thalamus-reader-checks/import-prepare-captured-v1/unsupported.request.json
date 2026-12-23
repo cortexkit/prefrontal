@@ -1,0 +1,12 @@
+{
+  "method": "import.prepare",
+  "params": {
+    "import_id": "sample-old-converter",
+    "request_key": "prepare-old",
+    "source": {
+      "harness": "opencode2",
+      "session": "ses_00000000000000000000000000000001"
+    },
+    "tag_floor": 100
+  }
+}

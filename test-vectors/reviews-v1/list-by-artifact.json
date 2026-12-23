@@ -1,0 +1,121 @@
+{
+  "list": {
+    "reply": {
+      "nextCursor": null,
+      "reviews": [
+        {
+          "agentId": "<head-agent-id>",
+          "agentReplies": 0,
+          "askId": null,
+          "createdAtMs": "<served-at>",
+          "id": "<artifact-review-2>",
+          "lastAgentReplyAtMs": null,
+          "notes": 0,
+          "openNotes": 0,
+          "rounds": 1,
+          "subject": {
+            "artifact": "<artifact-1>",
+            "ask": "ask_attachment_design_again",
+            "askRevision": 1,
+            "byte_count": 47628,
+            "kind": "artifact",
+            "mime": "text/markdown",
+            "sha256": "38bab2f378dfba73c1f0c58c4700a6420bb569ccb3acfab20cc422c3777564c7"
+          },
+          "title": "Design notes.md",
+          "updatedAtMs": "<served-at>"
+        },
+        {
+          "agentId": "<head-agent-id>",
+          "agentReplies": 0,
+          "askId": null,
+          "createdAtMs": "<served-at>",
+          "id": "<artifact-review-1>",
+          "lastAgentReplyAtMs": null,
+          "notes": 2,
+          "openNotes": 2,
+          "rounds": 2,
+          "subject": {
+            "artifact": "<artifact-1>",
+            "ask": "ask_attachment_design",
+            "askRevision": 1,
+            "byte_count": 47628,
+            "kind": "artifact",
+            "mime": "text/markdown",
+            "sha256": "38bab2f378dfba73c1f0c58c4700a6420bb569ccb3acfab20cc422c3777564c7"
+          },
+          "title": "Design notes.md",
+          "updatedAtMs": "<served-at>"
+        }
+      ]
+    },
+    "request": {
+      "method": "review.list",
+      "params": {
+        "subject": {
+          "artifact": "<artifact-1>",
+          "kind": "artifact"
+        }
+      }
+    }
+  },
+  "secondReview": {
+    "reply": {
+      "clientNoteIds": {},
+      "replayed": false,
+      "review": {
+        "agentId": "<head-agent-id>",
+        "askId": null,
+        "createdAtMs": "<served-at>",
+        "id": "<artifact-review-2>",
+        "notes": [],
+        "openedBy": {
+          "kind": "user"
+        },
+        "rounds": [
+          {
+            "createdAtMs": "<served-at>",
+            "delivery": null,
+            "hasSnapshot": true,
+            "number": 1,
+            "sendId": "send-artifact-2",
+            "sender": {
+              "kind": "user"
+            },
+            "snapshot": {
+              "artifactId": "<artifact-1>",
+              "sha256": "38bab2f378dfba73c1f0c58c4700a6420bb569ccb3acfab20cc422c3777564c7",
+              "sizeBytes": 47628,
+              "state": "stored"
+            },
+            "version": "38bab2f378dfba73c1f0c58c4700a6420bb569ccb3acfab20cc422c3777564c7"
+          }
+        ],
+        "subject": {
+          "artifact": "<artifact-1>",
+          "ask": "ask_attachment_design_again",
+          "askRevision": 1,
+          "byte_count": 47628,
+          "kind": "artifact",
+          "mime": "text/markdown",
+          "sha256": "38bab2f378dfba73c1f0c58c4700a6420bb569ccb3acfab20cc422c3777564c7"
+        },
+        "updatedAtMs": "<served-at>"
+      },
+      "round": 1
+    },
+    "request": {
+      "method": "review.create",
+      "params": {
+        "notes": [],
+        "sendId": "send-artifact-2",
+        "subject": {
+          "artifact": "<artifact-1>",
+          "ask": "ask_attachment_design_again",
+          "kind": "artifact",
+          "sha256": "38bab2f378dfba73c1f0c58c4700a6420bb569ccb3acfab20cc422c3777564c7"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,45 @@
+{
+  "frame": "response",
+  "reply": {
+    "result": {
+      "ok": true,
+      "request": {
+        "answer": "settled in chat",
+        "answerKind": "free_form",
+        "answerPhotos": true,
+        "askedAt": 1000,
+        "askerSessionID": "ses_head",
+        "blocking": false,
+        "canceledAt": 2000,
+        "deliver": "phone",
+        "materialDamage": false,
+        "purpose": "general",
+        "question": "Should I retry the build?",
+        "recipientKind": "user",
+        "renudgeAttempts": 0,
+        "requestID": "ask-desk-dismiss",
+        "resolution": "dismissed",
+        "resolutionAtMs": 2000,
+        "silencePolicy": {
+          "effectiveAutonomy": 0.0,
+          "mode": "block"
+        },
+        "urgency": "normal"
+      }
+    }
+  },
+  "request": {
+    "method": "ask.resolve_user_ask",
+    "params": {
+      "at": 2000,
+      "requestID": "ask-desk-dismiss",
+      "resolution": "settled in chat"
+    }
+  },
+  "route": {
+    "harness": "ck-desktop",
+    "principal": "direct",
+    "scope": null,
+    "session": "ckdesk-install"
+  }
+}

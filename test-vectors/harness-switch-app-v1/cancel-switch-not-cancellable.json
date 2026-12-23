@@ -1,0 +1,18 @@
+{
+  "consumers": [
+    "desktop",
+    "phone"
+  ],
+  "replies": [
+    {
+      "code": "switch_not_cancellable",
+      "message": "The move is past the point where it can be cancelled; it finishes or stops on its own."
+    }
+  ],
+  "request": {
+    "method": "agent.switch_harness_cancel",
+    "params": {
+      "switchId": "00000000000000000000000000000001"
+    }
+  }
+}

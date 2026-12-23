@@ -1,0 +1,41 @@
+{
+  "consumers": [
+    "desktop"
+  ],
+  "replies": [
+    {
+      "code": "request_key_conflict",
+      "message": "This import was already started with different choices. Open the import screen again."
+    }
+  ],
+  "request": {
+    "method": "import.start",
+    "params": {
+      "projects": [
+        {
+          "head": {
+            "avatar": {
+              "type": "creature.classic",
+              "version": 2
+            },
+            "chat": {
+              "harness": "pi",
+              "session": "chat-049"
+            },
+            "folder": "/import-sample/nested",
+            "model": {
+              "model": "claude",
+              "provider": "anthropic",
+              "variant": "fast"
+            },
+            "name": "Different",
+            "tag": "ADA"
+          },
+          "hires": [],
+          "projectId": "pj-ada"
+        }
+      ],
+      "requestKey": "sample-start"
+    }
+  }
+}

@@ -1,0 +1,64 @@
+{
+  "reply": {
+    "result": {
+      "activeCounts": {},
+      "closedAsks": [],
+      "paused": [],
+      "pausedCounts": {},
+      "pendingPlanChanges": 0,
+      "persona": {
+        "id": "@cortexkit/persona-swe-head",
+        "source": {
+          "kind": "catalog",
+          "package": "@cortexkit/persona-swe-head",
+          "version": "1.2.3"
+        },
+        "title": "SWE head"
+      },
+      "purpose": "Triage new GitHub issues for this project.",
+      "reports": [
+        {
+          "agent_id": "agent_00000004",
+          "name": "alpha"
+        },
+        {
+          "agent_id": "agent_00000005",
+          "name": "project"
+        },
+        {
+          "agent_id": "agent_00000003",
+          "name": "zulu"
+        }
+      ],
+      "runnerHeadModel": {
+        "model": "claude-opus-4-7",
+        "provider": "anthropic",
+        "service_tier": "standard"
+      },
+      "runnerModule": "thalamus-harness",
+      "running": [],
+      "runningCounts": {},
+      "seat": "workspace_head",
+      "statusHistory": [],
+      "timeline": {
+        "events": []
+      },
+      "work": [],
+      "workCounts": {},
+      "workspace": {
+        "id": "workspace-ocean",
+        "name": "Ocean Lab"
+      }
+    }
+  },
+  "request": {
+    "method": "agent.details",
+    "params": {
+      "agentId": "agent_00000002"
+    }
+  },
+  "route": {
+    "harness": "fed-phone:details",
+    "principal": "reserved:callosum"
+  }
+}

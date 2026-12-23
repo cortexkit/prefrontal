@@ -1,0 +1,29 @@
+{
+  "error": {
+    "code": "persona_source_mismatch",
+    "detail": {
+      "persona": {
+        "approved": false,
+        "card": "none",
+        "grew": [],
+        "reason": null
+      }
+    },
+    "message": "persona_source_mismatch"
+  },
+  "method": "flow.instance.ensure",
+  "params": {
+    "agent_id": "agent_1111111111111111",
+    "generation": 1,
+    "package": "persona-sample",
+    "persona": {
+      "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "id": "alfonso",
+      "source": {
+        "kind": "module",
+        "module": "magic-context"
+      }
+    },
+    "version": 1
+  }
+}

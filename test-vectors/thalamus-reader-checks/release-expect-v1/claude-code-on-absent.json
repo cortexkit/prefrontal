@@ -1,0 +1,16 @@
+{
+  "request": {
+    "method": "session.release",
+    "params": {
+      "expect": {
+        "history_version": 0,
+        "incarnation": "missing"
+      }
+    }
+  },
+  "response": {
+    "answer": {
+      "state": "absent"
+    }
+  }
+}

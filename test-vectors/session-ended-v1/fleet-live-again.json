@@ -1,0 +1,38 @@
+{
+  "request": {
+    "method": "fleet.status",
+    "params": {}
+  },
+  "route": {
+    "harness": "fed-phone:release-fixture",
+    "principal": "reserved:callosum"
+  },
+  "row": {
+    "activity": "unknown",
+    "agentId": "agent_00000001",
+    "board": {
+      "lanes": [],
+      "truncated": false
+    },
+    "pendingAskCount": 0,
+    "project": {
+      "id": "project-team",
+      "roots": [
+        "/projects/team"
+      ]
+    },
+    "residence": {
+      "harness": "opencode",
+      "session": "ses_release_example",
+      "state": "active"
+    },
+    "unreadNoticeCount": 0,
+    "waitingModulesKnown": false,
+    "work": {
+      "campaigns": 0,
+      "consults": 0,
+      "masons": 0,
+      "sidekicks": 0
+    }
+  }
+}

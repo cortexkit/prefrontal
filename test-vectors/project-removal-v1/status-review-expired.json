@@ -1,0 +1,28 @@
+{
+  "frame": "response",
+  "reply": {
+    "result": {
+      "computer": "11111111111111111111111111111111",
+      "groups": [
+        {
+          "group": "quick_sessions",
+          "scope": "this_computer",
+          "status": "review_expired"
+        }
+      ],
+      "receipt": "known",
+      "removal_id": "06060606060606060606060606060606"
+    }
+  },
+  "request": {
+    "method": "project.removal_status",
+    "params": {
+      "removal_id": "06060606060606060606060606060606"
+    }
+  },
+  "route": {
+    "harness": "ck-desktop",
+    "principal": "direct",
+    "surface": "management"
+  }
+}

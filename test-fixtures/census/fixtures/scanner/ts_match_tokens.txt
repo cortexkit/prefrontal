@@ -1,0 +1,17 @@
+# Closed TypeScript camelCase/PascalCase segment rules — must match
+directory
+dir
+path
+root
+projectRoot
+projectRootExists
+stableProjectRoot
+rootExisted
+routeProjectRoot
+callerDirectory
+parentDirectory
+toDirectory
+filePath
+configPath
+repoRoot
+canonicalRoot

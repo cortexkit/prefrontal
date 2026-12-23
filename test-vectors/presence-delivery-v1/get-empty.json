@@ -1,0 +1,21 @@
+{
+  "frame": "response",
+  "reply": {
+    "result": {
+      "deliveries": []
+    }
+  },
+  "request": {
+    "method": "presence.delivery_get",
+    "params": {
+      "ids": [],
+      "kind": "card"
+    }
+  },
+  "route": {
+    "harness": "ck-desktop",
+    "principal": "direct",
+    "scope": null,
+    "session": "ckdesk-install"
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "body": {
+    "agent_id": "agent_0123456789abcdef",
+    "card_id": "card:example--flow-watch_fa0c99df808d3088:v1:692f562745b87e95:a1",
+    "flow_id": "example--flow-watch_fa0c99df808d3088",
+    "package": "example--flow-watch",
+    "seq": 2,
+    "state": "declined"
+  },
+  "subject": "ck.account.event.basal.flow_copy_changed.v1"
+}

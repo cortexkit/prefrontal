@@ -1,0 +1,54 @@
+{
+  "answer": {
+    "result": {
+      "list": {
+        "bytes": 5622,
+        "id": "ef3d7ed540e5488493a13ac78fe007d9",
+        "messages": 9,
+        "sha256": "ada4c271b704bd7e7c44e22558c0d602b880e295da433fb936b10f9867996c03"
+      },
+      "session_id_new": "switch-to-claude-code-chat",
+      "session_ref_new": "955c39e3a9cbe33f13690701518df697"
+    }
+  },
+  "request": {
+    "method": "harness_move.import",
+    "params": {
+      "model": {
+        "model": "claude-haiku-5-5",
+        "provider": "anthropic"
+      },
+      "move_id": "switch-to-claude-code",
+      "package": {
+        "bytes": 712,
+        "package_id": "pkg_3fae5145c4b943c79303ba9aa75326fe",
+        "runner_module": "thalamus-harness",
+        "sha256": "3328ab47545a3c60abc113c5e53bea017589c323c0c846a725865cbd1225d643"
+      },
+      "request_key": "switch-to-claude-code/import",
+      "sealed": {
+        "parts": [
+          {
+            "first": 1,
+            "incarnation": "57c48047abb82aa2bf9e8706a4e72012",
+            "locator": "p1.79894dbc2621f799.c12e7ea2cd9d0bb9d36494ab5893a1bb44d6cc2fc2625b5c023c7a9103e52b0d",
+            "position": "s1.49",
+            "store": "thalamus-harness",
+            "tag_before": 0,
+            "through": {
+              "mid": "msg_19e7044881e000rder0000000030",
+              "ordinal": 22,
+              "tag_checkpoint": 22
+            }
+          }
+        ]
+      },
+      "session_name": "switch-to-claude-code-chat",
+      "to": "claude-code"
+    }
+  },
+  "route": {
+    "harness": "claude-code",
+    "session": "switch-to-claude-code-chat"
+  }
+}

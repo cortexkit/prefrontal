@@ -1,0 +1,31 @@
+{
+  "request_body": {
+    "op": "page.read",
+    "params": {
+      "snapshot": "dabed2844d2bd7fa918e1ecc65253a93",
+      "path": "cache.db",
+      "offset": 0,
+      "length": 16,
+      "harness": "test-harness",
+      "session": "page-session"
+    }
+  },
+  "frame": {
+    "type": "Response",
+    "channel": 12,
+    "epoch": 1,
+    "corr": 1005,
+    "flags": 0,
+    "flags_binary": false,
+    "body_len": 133,
+    "body_json": {
+      "op": "page.read",
+      "status": "error",
+      "data": {
+        "code": "not_in_snapshot",
+        "message": "the path is not a file of this snapshot",
+        "detail": {}
+      }
+    }
+  }
+}

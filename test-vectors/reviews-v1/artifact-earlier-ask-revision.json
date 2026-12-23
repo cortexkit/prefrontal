@@ -1,0 +1,304 @@
+{
+  "currentVersion": {
+    "agentMessage": "<system-reminder>\nInbox: 1 notice (1 wake).\n\n## Reviews\nReview <current-artifact-review> of the attachment \"Design notes.md\" (version cd451beabbb8, 1 notes), from your ask ask_replaced_attachment: \"Is the corrected design ready?\"\n\n[n1] Comment on the whole document:\nSample review note on this version.\n\nThis session has no review tool yet, so you can't reply to these notes here. Act on them, then tell the user in chat what you changed.\n</system-reminder>",
+    "create": {
+      "reply": {
+        "clientNoteIds": {},
+        "replayed": false,
+        "review": {
+          "agentId": "<head-agent-id>",
+          "askId": null,
+          "createdAtMs": "<served-at>",
+          "id": "<current-artifact-review>",
+          "notes": [
+            {
+              "anchor": null,
+              "attachments": [],
+              "author": {
+                "kind": "user"
+              },
+              "clientNoteId": null,
+              "createdAtMs": "<served-at>",
+              "id": "n1",
+              "kind": "comment",
+              "reason": null,
+              "replacement": null,
+              "replies": [],
+              "round": 1,
+              "severity": null,
+              "state": "open",
+              "stateAtMs": null,
+              "stateBy": null,
+              "text": "Sample review note on this version."
+            }
+          ],
+          "openedBy": {
+            "kind": "user"
+          },
+          "rounds": [
+            {
+              "createdAtMs": "<served-at>",
+              "delivery": {
+                "state": "pending"
+              },
+              "hasSnapshot": true,
+              "number": 1,
+              "sendId": "notes-revision-2",
+              "sender": {
+                "kind": "user"
+              },
+              "snapshot": {
+                "artifactId": "<current-artifact>",
+                "sha256": "cd451beabbb89cb57c8bbd25f47a005a6a4e9e3f25104f67ff1727dc263f77d0",
+                "sizeBytes": 18,
+                "state": "stored"
+              },
+              "version": "cd451beabbb89cb57c8bbd25f47a005a6a4e9e3f25104f67ff1727dc263f77d0"
+            }
+          ],
+          "subject": {
+            "artifact": "<current-artifact>",
+            "ask": "ask_replaced_attachment",
+            "askRevision": 2,
+            "byte_count": 18,
+            "kind": "artifact",
+            "mime": "text/markdown",
+            "sha256": "cd451beabbb89cb57c8bbd25f47a005a6a4e9e3f25104f67ff1727dc263f77d0"
+          },
+          "updatedAtMs": "<served-at>"
+        },
+        "round": 1
+      },
+      "request": {
+        "method": "review.create",
+        "params": {
+          "notes": [
+            {
+              "kind": "comment",
+              "text": "Sample review note on this version."
+            }
+          ],
+          "sendId": "notes-revision-2",
+          "subject": {
+            "artifact": "<current-artifact>",
+            "ask": "ask_replaced_attachment",
+            "kind": "artifact",
+            "sha256": "cd451beabbb89cb57c8bbd25f47a005a6a4e9e3f25104f67ff1727dc263f77d0"
+          }
+        }
+      }
+    }
+  },
+  "earlierVersion": {
+    "agentMessage": "<system-reminder>\nInbox: 1 notice (1 wake).\n\n## Reviews\nReview <old-artifact-review> of the attachment \"Design notes.md\" (version 1126f48762b1, 1 notes), from your ask ask_replaced_attachment: \"Is the attached design ready to build?\"\nThese notes were written on an earlier version of the file (<old-artifact>, question revision 1). The question now carries revision 2 with <current-artifact>. Apply the notes to the current version.\n\n[n1] Comment on the whole document:\nSample review note on this version.\n\nThis session has no review tool yet, so you can't reply to these notes here. Act on them, then tell the user in chat what you changed.\n</system-reminder>",
+    "create": {
+      "reply": {
+        "clientNoteIds": {},
+        "replayed": false,
+        "review": {
+          "agentId": "<head-agent-id>",
+          "askId": null,
+          "createdAtMs": "<served-at>",
+          "id": "<old-artifact-review>",
+          "notes": [
+            {
+              "anchor": null,
+              "attachments": [],
+              "author": {
+                "kind": "user"
+              },
+              "clientNoteId": null,
+              "createdAtMs": "<served-at>",
+              "id": "n1",
+              "kind": "comment",
+              "reason": null,
+              "replacement": null,
+              "replies": [],
+              "round": 1,
+              "severity": null,
+              "state": "open",
+              "stateAtMs": null,
+              "stateBy": null,
+              "text": "Sample review note on this version."
+            }
+          ],
+          "openedBy": {
+            "kind": "user"
+          },
+          "rounds": [
+            {
+              "createdAtMs": "<served-at>",
+              "delivery": {
+                "state": "pending"
+              },
+              "hasSnapshot": true,
+              "number": 1,
+              "sendId": "notes-revision-1",
+              "sender": {
+                "kind": "user"
+              },
+              "snapshot": {
+                "artifactId": "<old-artifact>",
+                "sha256": "1126f48762b13b2841eca4131c40bf7f879ba639f04031d6344684d8ad0574fa",
+                "sizeBytes": 17,
+                "state": "stored"
+              },
+              "version": "1126f48762b13b2841eca4131c40bf7f879ba639f04031d6344684d8ad0574fa"
+            }
+          ],
+          "subject": {
+            "artifact": "<old-artifact>",
+            "ask": "ask_replaced_attachment",
+            "askRevision": 1,
+            "byte_count": 17,
+            "kind": "artifact",
+            "mime": "text/markdown",
+            "sha256": "1126f48762b13b2841eca4131c40bf7f879ba639f04031d6344684d8ad0574fa"
+          },
+          "updatedAtMs": "<served-at>"
+        },
+        "round": 1
+      },
+      "request": {
+        "method": "review.create",
+        "params": {
+          "notes": [
+            {
+              "kind": "comment",
+              "text": "Sample review note on this version."
+            }
+          ],
+          "sendId": "notes-revision-1",
+          "subject": {
+            "artifact": "<old-artifact>",
+            "ask": "ask_replaced_attachment",
+            "kind": "artifact",
+            "sha256": "1126f48762b13b2841eca4131c40bf7f879ba639f04031d6344684d8ad0574fa"
+          }
+        }
+      }
+    }
+  },
+  "neverAttached": {
+    "error": {
+      "code": "invalid_request",
+      "message": "artifact <unrelated-artifact> failed the ask-association check for ask_replaced_attachment"
+    },
+    "request": {
+      "method": "review.create",
+      "params": {
+        "notes": [
+          {
+            "kind": "comment",
+            "text": "Sample unrelated file note."
+          }
+        ],
+        "sendId": "notes-never-attached",
+        "subject": {
+          "artifact": "<unrelated-artifact>",
+          "ask": "ask_replaced_attachment",
+          "kind": "artifact",
+          "sha256": "80252875742b4a79bf131d8b36a24a0fa46509c6dffaefd1352702755df911ff"
+        }
+      }
+    }
+  },
+  "reads": [
+    {
+      "binary": false,
+      "reply": {
+        "result": {
+          "artifactId": "<current-artifact>",
+          "mime": "text/markdown",
+          "sealed": false,
+          "size": 18,
+          "title": "Design notes.md"
+        }
+      },
+      "request": {
+        "method": "artifact.stat",
+        "params": {
+          "index": 0,
+          "requestID": "ask_replaced_attachment"
+        }
+      }
+    },
+    {
+      "binary": false,
+      "reply": {
+        "result": {
+          "artifactId": "<old-artifact>",
+          "mime": "text/markdown",
+          "sealed": false,
+          "size": 17,
+          "title": "Design notes.md"
+        }
+      },
+      "request": {
+        "method": "artifact.stat",
+        "params": {
+          "artifactId": "<old-artifact>",
+          "requestID": "ask_replaced_attachment"
+        }
+      }
+    },
+    {
+      "binary": false,
+      "reply": {
+        "result": {
+          "artifactId": "<old-artifact>",
+          "byteCount": 17,
+          "contentB64": "T3JpZ2luYWwgZGVzaWduLgo=",
+          "mime": "text/markdown",
+          "nextOffset": 17,
+          "offset": 0,
+          "requestID": "ask_replaced_attachment",
+          "sealed": false,
+          "title": "Design notes.md"
+        }
+      },
+      "request": {
+        "method": "ask.attachment_content",
+        "params": {
+          "artifactID": "<old-artifact>",
+          "requestID": "ask_replaced_attachment"
+        }
+      }
+    },
+    {
+      "binary": false,
+      "reply": {
+        "result": {
+          "artifact_id": "<old-artifact>",
+          "byte_count": 17,
+          "created_at": "<served-at>",
+          "kind": "file",
+          "mime": "text/markdown",
+          "owner_agent_id": "<head-agent-id>",
+          "project_id": null,
+          "sealed": false,
+          "title": "Design notes.md"
+        }
+      },
+      "request": {
+        "method": "artifact.get",
+        "params": {
+          "artifact_id": "<old-artifact>"
+        }
+      }
+    },
+    {
+      "binary": true,
+      "bytes": "Original design.\n",
+      "request": {
+        "method": "artifact.read_range",
+        "params": {
+          "artifactId": "<old-artifact>",
+          "length": 4096,
+          "offset": 0,
+          "requestID": "ask_replaced_attachment"
+        }
+      }
+    }
+  ]
+}

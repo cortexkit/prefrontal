@@ -1,0 +1,85 @@
+{
+  "reply": {
+    "result": {
+      "endedAtMs": 700,
+      "executions": [
+        {
+          "executionId": null,
+          "harness": "broca",
+          "label": "Map the execution history from the app request to the store query. Follow the stored task positions through lane creation and retries, noting which runner session fields remain stable as a request moves through its work items. Then trace the session release pass and show where it records accepted r…",
+          "rawSession": "sidekick-map-first",
+          "released": true,
+          "route": {
+            "model": "mapper",
+            "provider": "fixture",
+            "variant": "high"
+          },
+          "runIds": [],
+          "runner": "broca",
+          "session": "alfonso:sidekick-map-first",
+          "task": 1
+        },
+        {
+          "executionId": null,
+          "harness": "broca",
+          "label": "Map the execution history from the app request to the store query. Follow the stored task positions through lane creation and retries, noting which runner session fields remain stable as a request moves through its work items. Then trace the session release pass and show where it records accepted r…",
+          "rawSession": "sidekick-map-retry",
+          "route": {
+            "model": "team/mapper",
+            "provider": "retry-provider",
+            "variant": "low"
+          },
+          "runIds": [],
+          "runner": "broca",
+          "session": "alfonso:sidekick-map-retry",
+          "task": 1
+        },
+        {
+          "executionId": null,
+          "harness": "broca",
+          "label": "Find tests for the paged work list.",
+          "rawSession": "sidekick-explore-list",
+          "route": {
+            "model": "namespace/explorer",
+            "provider": "fixture"
+          },
+          "runIds": [],
+          "runner": "broca",
+          "session": "alfonso:sidekick-explore-list",
+          "task": 2
+        },
+        {
+          "executionId": null,
+          "harness": "broca",
+          "label": "staged",
+          "rawSession": "sidekick-review-staged",
+          "route": {
+            "model": "reviewer",
+            "provider": "fixture"
+          },
+          "runIds": [],
+          "runner": "broca",
+          "session": "alfonso:sidekick-review-staged",
+          "task": 3
+        }
+      ],
+      "id": "sk_release_demo",
+      "kind": "sidekick",
+      "ownerAgentId": "agent_aaaaaaaa",
+      "prompt": "[{\"map\":\"Map the execution history from the app request to the store query. Follow the stored task positions through lane creation and retries, noting which runner session fields remain stable as a request moves through its work items. Then trace the session release pass and show where it records accepted releases, including any branch that keeps a session while a run is still active.\"},{\"explore\":\"Find tests for the paged work list.\"},{\"review\":\"staged\"}]",
+      "startedAtMs": 525,
+      "status": "answered",
+      "title": "Execution history and release"
+    }
+  },
+  "request": {
+    "method": "work.row",
+    "params": {
+      "id": "sk_release_demo"
+    }
+  },
+  "route": {
+    "harness": "fed-phone:details",
+    "principal": "reserved:callosum"
+  }
+}

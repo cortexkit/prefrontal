@@ -1,0 +1,119 @@
+{
+  "consumers": [
+    "desktop",
+    "phone"
+  ],
+  "notices": [
+    {
+      "canAck": true,
+      "canPost": true,
+      "events": [
+        {
+          "actionable": true,
+          "author": {
+            "harness": "opencode",
+            "kind": "member",
+            "sessionId": "ses_room_host"
+          },
+          "body": {
+            "leaseGeneration": null,
+            "mentions": [],
+            "replyToSeq": null,
+            "requestFingerprint": "{\"replyToSeq\":null,\"text\":\"The user approved the reviewed patch.\",\"verifiedWords\":[{\"answer\":\"Ship only the reviewed patch.\",\"answered_at\":1700000001000,\"ask_id\":\"ask-room-fixture\",\"channel\":\"phone\",\"clarification_count\":0,\"kind\":\"ask\",\"options\":[{\"description\":\"Keep the scope narrow\",\"label\":\"Ship reviewed patch\",\"recommended\":true},{\"label\":\"Wait\"}],\"question\":\"Ship the reviewed patch?\"}]}",
+            "sendId": "fixture-post-0",
+            "text": "The user approved the reviewed patch.",
+            "urgent": false,
+            "verifiedWords": [
+              {
+                "answer": "Ship only the reviewed patch.",
+                "answered_at": 1700000001000,
+                "ask_id": "ask-room-fixture",
+                "channel": "phone",
+                "clarification_count": 0,
+                "kind": "ask",
+                "options": [
+                  {
+                    "description": "Keep the scope narrow",
+                    "label": "Ship reviewed patch",
+                    "recommended": true
+                  },
+                  {
+                    "label": "Wait"
+                  }
+                ],
+                "question": "Ship the reviewed patch?"
+              }
+            ]
+          },
+          "createdAt": 1700000000000,
+          "eventId": "local-ev:17:rm_verified_words:1:4",
+          "kind": "post",
+          "roomId": "rm_verified_words",
+          "seq": 4
+        },
+        {
+          "actionable": true,
+          "author": {
+            "harness": "opencode",
+            "kind": "member",
+            "sessionId": "ses_room_host"
+          },
+          "body": {
+            "leaseGeneration": null,
+            "mentions": [],
+            "replyToSeq": null,
+            "requestFingerprint": "{\"replyToSeq\":null,\"text\":\"The user requested a narrow rollout.\",\"verifiedWords\":[{\"kind\":\"user_message\",\"message_id\":\"app-message-fixture\",\"part_index\":1,\"text\":\"Please keep the rollout small.\\nLeave <scope> unchanged.\"}]}",
+            "sendId": "fixture-post-1",
+            "text": "The user requested a narrow rollout.",
+            "urgent": false,
+            "verifiedWords": [
+              {
+                "kind": "user_message",
+                "message_id": "app-message-fixture",
+                "part_index": 1,
+                "text": "Please keep the rollout small.\nLeave <scope> unchanged."
+              }
+            ]
+          },
+          "createdAt": 1700000000000,
+          "eventId": "local-ev:17:rm_verified_words:1:5",
+          "kind": "post",
+          "roomId": "rm_verified_words",
+          "seq": 5
+        },
+        {
+          "actionable": true,
+          "author": {
+            "harness": "opencode",
+            "kind": "member",
+            "sessionId": "ses_room_host"
+          },
+          "body": {
+            "leaseGeneration": null,
+            "mentions": [],
+            "replyToSeq": null,
+            "requestFingerprint": "{\"replyToSeq\":null,\"text\":\"Ordinary progress update.\"}",
+            "sendId": "fixture-post-2",
+            "text": "Ordinary progress update.",
+            "urgent": false
+          },
+          "createdAt": 1700000000000,
+          "eventId": "local-ev:17:rm_verified_words:1:6",
+          "kind": "post",
+          "roomId": "rm_verified_words",
+          "seq": 6
+        }
+      ],
+      "kind": "changes",
+      "servedSeq": 6
+    }
+  ],
+  "request": {
+    "method": "rooms.posts_watch",
+    "params": {
+      "limit": 3,
+      "roomId": "rm_verified_words",
+      "sinceSeq": 3
+    }
+  }
+}

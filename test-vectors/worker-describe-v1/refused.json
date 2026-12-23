@@ -1,0 +1,16 @@
+{
+  "reply": {
+    "code": "unauthorized_caller",
+    "message": "worker.describe answers only Cingulate."
+  },
+  "request": {
+    "method": "worker.describe",
+    "params": {
+      "scope_ref": "11111111111111111111111111111111"
+    }
+  },
+  "route": {
+    "principal": "reserved:broca",
+    "surface": "management"
+  }
+}

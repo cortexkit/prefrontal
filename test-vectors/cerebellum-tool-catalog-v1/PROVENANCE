@@ -1,0 +1,3 @@
+Source: cerebellum, tag tool-catalog-vectors-2 (commit 98c4e996a943)
+Path: crates/cerebellum/tests/vectors/tool-catalog-v1/
+README.md, SHA256SUMS and the five JSON vectors are unmodified owner recordings.

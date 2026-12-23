@@ -1,0 +1,80 @@
+{
+  "set": "agent-configuration-skills-v1",
+  "files": [
+    {
+      "name": "samples.json",
+      "sums": "SHA256SUMS",
+      "recorded_by": "skill_inventory_read_samples_match_real_handlers",
+      "update_variable": "UPDATE_AGENT_CONFIGURATION_SKILLS_VECTORS",
+      "cases": [
+        "skills",
+        "skills_chosen",
+        "skills_chosen_paired",
+        "skills_plugin_unread",
+        "skills_connections_down"
+      ]
+    },
+    {
+      "name": "skill-saves.json",
+      "sums": "SKILL-SAVES.SHA256SUMS",
+      "recorded_by": "skill_save_samples_match_real_handlers",
+      "update_variable": "UPDATE_AGENT_CONFIGURATION_SAVE_VECTORS",
+      "cases": [
+        "inventory_before_saves",
+        "save_off",
+        "watch_after_save",
+        "watch_after_plugin_change",
+        "save_replayed",
+        "inventory_partial",
+        "stale_save",
+        "save_search",
+        "save_pinned",
+        "ambiguous_file_tick",
+        "save_default",
+        "held_elsewhere",
+        "inventory_pin_limit",
+        "overflow_save_search"
+      ]
+    },
+    {
+      "name": "skill-changes.json",
+      "sums": "SKILL-CHANGES.SHA256SUMS",
+      "recorded_by": "skill_inventory_change_samples_match_real_handlers",
+      "update_variable": "UPDATE_AGENT_CONFIGURATION_SKILL_CHANGES_VECTORS",
+      "cases": [
+        "before_changes",
+        "watch_unchanged",
+        "after_new_skill",
+        "watch_new_skill",
+        "save_mixed",
+        "save_with_used_key",
+        "waiting_for_prompt",
+        "watch_prompt_applied",
+        "prompt_applied",
+        "lookup_by_name",
+        "lookup_by_id",
+        "lookup_by_reference",
+        "lookup_plugin_guide",
+        "lookup_second_copy",
+        "save_turned_off",
+        "waiting_for_removal",
+        "lookup_turned_off",
+        "save_mixed_replayed_later",
+        "watch_removal_applied",
+        "save_option_only",
+        "save_required_skill",
+        "save_after_source_changed",
+        "watch_plugin_changed",
+        "plugin_changed",
+        "save_read_again",
+        "after_reset",
+        "watch_source_unavailable",
+        "source_unavailable",
+        "save_unavailable_skill",
+        "lookup_unavailable",
+        "save_while_partial",
+        "watch_source_back"
+      ]
+    }
+  ]
+}

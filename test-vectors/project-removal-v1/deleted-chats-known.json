@@ -1,0 +1,50 @@
+{
+  "frame": "response",
+  "reply": {
+    "result": {
+      "computer": "11111111111111111111111111111111",
+      "groups": [
+        {
+          "chats": [
+            {
+              "harness": "broca",
+              "incarnation": "example-incarnation",
+              "outcome": "already_gone",
+              "runner": "broca",
+              "session_id": "quick-gone"
+            },
+            {
+              "harness": "broca",
+              "incarnation": "example-incarnation",
+              "outcome": "deleted",
+              "runner": "broca",
+              "session_id": "quick-idle"
+            }
+          ],
+          "group": "quick_sessions",
+          "status": "done"
+        },
+        {
+          "group": "worker_chats",
+          "status": "pending"
+        }
+      ],
+      "project_id": "pj-review-example",
+      "receipt": "known",
+      "removal_id": "08080808080808080808080808080808",
+      "review_digest": "155298922dce6c9813c38835fbd32064351da3505699f2b4feb8b3cea9a5828f",
+      "review_id": "00000000000000000000000000000001"
+    }
+  },
+  "request": {
+    "method": "project.removal_deleted_chats",
+    "params": {
+      "removal_id": "08080808080808080808080808080808"
+    }
+  },
+  "route": {
+    "harness": "occipital",
+    "principal": "reserved:occipital",
+    "surface": "management"
+  }
+}

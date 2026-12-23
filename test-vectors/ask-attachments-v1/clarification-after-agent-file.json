@@ -1,0 +1,41 @@
+{
+  "reply": {
+    "result": {
+      "requestID": "<ask-with-agent-file>",
+      "thread": [
+        {
+          "artifactIds": [
+            "<source-artifact-0>"
+          ],
+          "atMs": 1500,
+          "attachments": [
+            {
+              "artifactId": "<source-artifact-0>",
+              "byteCount": 24,
+              "kind": "file",
+              "mime": "text/plain",
+              "sealed": true,
+              "sourcePath": "/fixture/attached/source.txt",
+              "title": "source.txt"
+            }
+          ],
+          "text": "Here is the migration plan.",
+          "who": "agent"
+        },
+        {
+          "atMs": 2000,
+          "text": "Which tables does it touch?",
+          "who": "user"
+        }
+      ]
+    }
+  },
+  "request": {
+    "method": "ask.request_clarification",
+    "params": {
+      "atMs": 2000,
+      "requestID": "<ask-with-agent-file>",
+      "requestText": "Which tables does it touch?"
+    }
+  }
+}

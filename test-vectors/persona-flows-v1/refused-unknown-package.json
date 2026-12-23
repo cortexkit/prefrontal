@@ -1,0 +1,20 @@
+{
+  "frame": "error",
+  "reply": {
+    "code": "flow_instance_unknown",
+    "message": "prefrontal store: storage backend: Invalid parameter name: flow_instance_unknown"
+  },
+  "request": {
+    "method": "persona.flows.override",
+    "params": {
+      "agent": "agent_sample_sage",
+      "disabled": true,
+      "package": "sample-missing"
+    }
+  },
+  "route": {
+    "operator_app": "alfonso-desktop",
+    "principal": "direct",
+    "surface": "management"
+  }
+}

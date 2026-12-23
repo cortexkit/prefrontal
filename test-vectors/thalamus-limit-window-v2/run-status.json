@@ -1,0 +1,31 @@
+{
+  "awaits": {
+    "next_ms": 1767225720000,
+    "party": "caller",
+    "since_ms": 1767225600000
+  },
+  "error": {
+    "class": "transient",
+    "limit_window": "seven_day",
+    "message": "the account's usage limit is reached; continue the work once it resets",
+    "provider_code": "account_limit_exhausted",
+    "retry_after_secs": 120.0,
+    "routing_code": "account_pool_exhausted"
+  },
+  "final_step_finish_reason": "error",
+  "finish": "error",
+  "state": "error",
+  "undelivered_steers": [],
+  "usage": {
+    "by_model": [
+      {
+        "model": "",
+        "provider": "",
+        "steps": 1,
+        "unreported_steps": 1
+      }
+    ],
+    "steps": 1,
+    "unreported_steps": 1
+  }
+}

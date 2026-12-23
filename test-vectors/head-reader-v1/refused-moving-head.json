@@ -1,0 +1,16 @@
+{
+  "operator_route": "desktop",
+  "reply": {
+    "error": {
+      "code": "head_reader_head_moving",
+      "detail": null,
+      "message": "This agent is moving or its host is restarting. Grant the lease again once it has settled."
+    }
+  },
+  "request": {
+    "method": "head_reader.grant",
+    "params": {
+      "agent_id": "head-reader-test"
+    }
+  }
+}

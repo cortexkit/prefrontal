@@ -1,0 +1,37 @@
+{
+  "template_revision": 7,
+ "record_schema": {
+  "name": "core.room",
+  "revision": 1,
+  "fields": {
+   "roomId": "id",
+   "action": "code",
+   "seq": "integer"
+  }
+ },
+ "reads": [],
+ "template": {
+  "row": {
+   "schema": "occipital.template/1",
+   "profile": "tool_row",
+   "executionDialect": "1.0",
+   "catalog": {
+    "version": "1.1",
+    "digest": "sha256:91c70fc8da7937f8c1acfa4d7b41c0ac4a716fde3a224d14124b65bcaaedc0e1"
+   },
+   "reads": [],
+   "source": "<ToolHeader icon=\"room\" title={input.action == \"post\" ? (input.urgent == true ? \"Room post · urgent\" : \"Room post\") : input.action == \"create\" ? \"Opened a room\" : input.action == \"invite\" ? \"Invited to a room\" : input.action == \"join\" ? \"Joined a room\" : input.action == \"leave\" ? \"Left a room\" : input.action == \"adjourn\" ? \"Closed a room\" : \"Listed rooms\"} subtitle={input.action == \"create\" ? input.title : null}>\n<Slot width=\"narrow\" needs={view.record}>\n{view.record.outcome == \"error\" ? <ToolText tone=\"danger\" text=\"Failed\" /> : input.action == \"post\" && view.record.seq != null ? <ToolText tone=\"muted\" text={\"#\" + Text(view.record.seq)} /> : null}\n</Slot>\n</ToolHeader>\n\n{input.action == \"post\" ? <ToolText markdown={true} maxLines={3} text={input.text ?? \"\"} /> : null}\n"
+  },
+  "page": {
+   "schema": "occipital.template/1",
+   "profile": "tool_page",
+   "executionDialect": "1.0",
+   "catalog": {
+    "version": "1.1",
+    "digest": "sha256:91c70fc8da7937f8c1acfa4d7b41c0ac4a716fde3a224d14124b65bcaaedc0e1"
+   },
+   "reads": [],
+   "source": "<CardHeader title={input.action == \"post\" ? \"Room post\" : \"Room\"} />\n\n<ToolText markdown={true} text={input.text ?? input.title ?? \"\"} />\n"
+  }
+ }
+}

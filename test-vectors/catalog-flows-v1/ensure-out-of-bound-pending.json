@@ -1,0 +1,19 @@
+{
+  "request": {
+    "method": "flow.instance.ensure",
+    "params": {
+      "agent_id": "agent_0123456789abcdef",
+      "generation": 1,
+      "package": "example--flow-watch"
+    }
+  },
+  "response": {
+    "result": {
+      "card_id": "card:example--flow-watch_fa0c99df808d3088:v1:30dc624d2cf7cea7:a1",
+      "flow_id": "example--flow-watch_fa0c99df808d3088",
+      "generation": 1,
+      "seq": 1,
+      "state": "pending"
+    }
+  }
+}

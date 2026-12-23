@@ -1,0 +1,7 @@
+{
+  "code": "invalid_params",
+  "detail": {
+    "field": "system_note"
+  },
+  "message": "system_note is required: the system text changed since the applied plan"
+}

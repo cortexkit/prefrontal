@@ -1,0 +1,27 @@
+{
+  "reply": {
+    "result": {
+      "agent_id": "agent_bbbbbbbb",
+      "persona": {
+        "package": "local:persona-switch-notes",
+        "version": "1512767947d0d51078e748ee75aab1404b8b0b608a71794bcb4c4c721eb3b3eb"
+      },
+      "plan_sent": false
+    }
+  },
+  "request": {
+    "method": "agent.set_persona",
+    "params": {
+      "agent_id": "agent_bbbbbbbb",
+      "apply": "now",
+      "persona": {
+        "package": "local:persona-switch-notes",
+        "version": "1512767947d0d51078e748ee75aab1404b8b0b608a71794bcb4c4c721eb3b3eb"
+      }
+    }
+  },
+  "route": {
+    "harness": "alfonso-desktop",
+    "principal": "direct"
+  }
+}

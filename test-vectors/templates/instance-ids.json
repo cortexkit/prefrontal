@@ -1,0 +1,112 @@
+[
+  {
+    "template": "watch",
+    "agent_id": "agent_0000000000000001",
+    "params": {},
+    "supplied_params": {},
+    "canonical_params": "{}",
+    "hash": "6182d6a5f8b244cac87761950d1060d329e3bb395d94a7934a55cc8ba0e24d97",
+    "flow_id": "watch_6182d6a5f8b244ca"
+  },
+  {
+    "template": "watch",
+    "agent_id": "agent_0000000000000001",
+    "params": {
+      "path": "/work/notes/todo",
+      "interval": "15m"
+    },
+    "supplied_params": {
+      "path": "/work/notes/todo",
+      "interval": "15m"
+    },
+    "canonical_params": "{\"interval\":\"15m\",\"path\":\"/work/notes/todo\"}",
+    "hash": "affd052ec47855a0acd64a942d9fab4c1d359b18cbb4bc40175da4029dc8f4a4",
+    "flow_id": "watch_affd052ec47855a0"
+  },
+  {
+    "template": "watch",
+    "agent_id": "agent_0000000000000002",
+    "params": {
+      "path": "/work/notes/todo",
+      "interval": "15m"
+    },
+    "supplied_params": {
+      "path": "/work/notes/todo",
+      "interval": "15m"
+    },
+    "canonical_params": "{\"interval\":\"15m\",\"path\":\"/work/notes/todo\"}",
+    "hash": "385bcc832da59ca7663e215acad4d67662ac99ceb640555322e628cc720525cf",
+    "flow_id": "watch_385bcc832da59ca7"
+  },
+  {
+    "template": "reminder",
+    "agent_id": "agent_0000000000000001",
+    "params": {
+      "at": "2026-11-01T09:00:00Z",
+      "note": "Grüße, 東京: \"watch\" \\ here",
+      "count": -2
+    },
+    "supplied_params": {
+      "at": "2026-11-01T09:00:00Z",
+      "note": "Grüße, 東京: \"watch\" \\ here",
+      "count": -2
+    },
+    "canonical_params": "{\"at\":\"2026-11-01T09:00:00Z\",\"count\":-2,\"note\":\"Grüße, 東京: \\\"watch\\\" \\\\ here\"}",
+    "hash": "d736df1ae01705ae43c0bb14cbcba95b0c2e6345e86d5961122c8036341c901e",
+    "flow_id": "reminder_d736df1ae01705ae"
+  },
+  {
+    "template": "watch",
+    "agent_id": "agent_0000000000000001",
+    "params": {
+      "path": "/work/notes/todo",
+      "interval": "900s"
+    },
+    "supplied_params": {
+      "path": "/work/notes/todo",
+      "interval": "900s"
+    },
+    "canonical_params": "{\"interval\":\"900s\",\"path\":\"/work/notes/todo\"}",
+    "hash": "627a733222e21ce43e635e012cc0a7a6fda871236c3c233ad46667930785009c",
+    "flow_id": "watch_627a733222e21ce4"
+  },
+  {
+    "template": "reminder",
+    "agent_id": "agent_0000000000000001",
+    "params": {
+      "at": "2026-11-01T09:00:00Z"
+    },
+    "supplied_params": {
+      "at": "2026-11-01T09:00:00Z"
+    },
+    "canonical_params": "{\"at\":\"2026-11-01T09:00:00Z\"}",
+    "hash": "759f9c4434e2f5ca015e38c4b18c05b04b8fe29f9f143b261b10f7d7339e536f",
+    "flow_id": "reminder_759f9c4434e2f5ca"
+  },
+  {
+    "template": "reminder",
+    "agent_id": "agent_0000000000000001",
+    "params": {
+      "at": "2026-11-01T09:00:00Z"
+    },
+    "supplied_params": {
+      "at": "2026-11-01T09:00:00.000+00:00"
+    },
+    "canonical_params": "{\"at\":\"2026-11-01T09:00:00Z\"}",
+    "hash": "759f9c4434e2f5ca015e38c4b18c05b04b8fe29f9f143b261b10f7d7339e536f",
+    "flow_id": "reminder_759f9c4434e2f5ca"
+  },
+  {
+    "template": "reminder",
+    "agent_id": "agent_0000000000000001",
+    "params": {
+      "at": "2026-11-01T09:00:00.100Z"
+    },
+    "supplied_params": {
+      "at": "2026-11-01T09:00:00.1Z"
+    },
+    "canonical_params": "{\"at\":\"2026-11-01T09:00:00.100Z\"}",
+    "hash": "7e2a16d0a23658bb1fdd52d9fc08826fc6fb07ebcdded7e93ba9de2eb1a17589",
+    "flow_id": "reminder_7e2a16d0a23658bb"
+  }
+]

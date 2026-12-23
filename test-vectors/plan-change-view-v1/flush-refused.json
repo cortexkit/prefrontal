@@ -1,0 +1,17 @@
+{
+  "consumers": [
+    "desktop"
+  ],
+  "replies": [
+    {
+      "code": "runner_head_not_runner_head",
+      "message": "agent_id must name a live agent on a runner."
+    }
+  ],
+  "request": {
+    "method": "runner_head.flush",
+    "params": {
+      "agent_id": "agent_00000099"
+    }
+  }
+}

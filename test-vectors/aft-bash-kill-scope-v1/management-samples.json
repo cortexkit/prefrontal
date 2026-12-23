@@ -1,0 +1,131 @@
+{
+  "operation": "bash.kill_scope",
+  "captured_from": "crates/aft/src/subc/kill_scope_wire_samples_tests.rs::capture_bash_kill_scope_wire_samples (AFT commit 9c036103d8), run on the Linux build server; request and reply are the exact frame-body JSON sent to and returned by the subc management route handler handle_management_request -> spawn_bash_kill_scope -> send_management_response",
+  "route": "management surface route (RouteTarget::ManagementSurface); request frame type Request, reply frame type Response with the request's channel, epoch and corr",
+  "generator": "cargo test -p agent-file-tools --lib -- --ignored --nocapture subc::kill_scope_wire_samples_tests  (prints the document between KILL_SCOPE_SAMPLES_BEGIN/END; AFT_KILL_SCOPE_SAMPLES_OUT=<file> also writes it)",
+  "placeholders": {
+    "<LOCAL_TASK_ID>": "AFT background task id of the local task (bash-<16 hex digits>)",
+    "<REMOTE_TASK_ID>": "AFT background task id of the build-server (runon) task",
+    "<REMOTE_JOB_ID>": "the build server's job id (a UUID) for the runon task",
+    "<TASK_ID>": "AFT background task id of the case's one task"
+  },
+  "replaced_fields": [
+    "reply.data.killed[].task_id -> <LOCAL_TASK_ID> / <REMOTE_TASK_ID>",
+    "reply.data.killed[].remote.job_id -> <REMOTE_JOB_ID>",
+    "reply.data.message (kill_scope_failed): the task id inside the text -> <TASK_ID>"
+  ],
+  "not_replaced": "No paths, pids or timestamps appear in any request or reply, so none needed replacing. session_id values and scope refs are the test's own fixed strings.",
+  "ordering_note": "reply.data.killed is sorted by task_id, and task ids are random per run, so local and remote entries may appear in either order.",
+  "samples": [
+    {
+      "case": "success",
+      "note": "One local background task and one accepted build-server (runon) job in the scope; both stopped, the runner's job was sent exec.cancel.",
+      "principal": { "kind": "reserved", "module_id": "prefrontal-core" },
+      "request": {
+        "op": "bash.kill_scope",
+        "params": {
+          "scope": {
+            "owner": { "kind": "reserved", "module_id": "prefrontal-core" },
+            "ref": "worker-pause",
+            "scope_epoch": 1,
+            "kind": "worker",
+            "attributes": {},
+            "owner_authorized": true
+          }
+        }
+      },
+      "reply": {
+        "op": "bash.kill_scope",
+        "status": "ok",
+        "data": {
+          "killed": [
+            {
+              "task_id": "<REMOTE_TASK_ID>",
+              "session_id": "remote-session",
+              "remote": { "job_id": "<REMOTE_JOB_ID>", "cancel": "sent" }
+            },
+            {
+              "task_id": "<LOCAL_TASK_ID>",
+              "session_id": "local-session",
+              "remote": null
+            }
+          ],
+          "already_finished": 0,
+          "not_found": 0
+        }
+      }
+    },
+    {
+      "case": "kill_scope_failed",
+      "note": "A member task was still not finished after the pause (here an earlier bash_kill of it was held in flight); the reply is a typed error naming the task ids, comma-separated.",
+      "principal": { "kind": "reserved", "module_id": "prefrontal-core" },
+      "request": {
+        "op": "bash.kill_scope",
+        "params": {
+          "scope": {
+            "owner": { "kind": "reserved", "module_id": "prefrontal-core" },
+            "ref": "stuck-worker",
+            "scope_epoch": 1,
+            "kind": "worker",
+            "attributes": {},
+            "owner_authorized": true
+          }
+        }
+      },
+      "reply": {
+        "op": "bash.kill_scope",
+        "status": "error",
+        "data": {
+          "code": "kill_scope_failed",
+          "message": "tasks still running after the pause: <TASK_ID>"
+        }
+      }
+    },
+    {
+      "case": "never_had_tasks",
+      "note": "No task was ever stamped with this scope: a plain success with nothing killed, not an error.",
+      "principal": { "kind": "reserved", "module_id": "prefrontal-core" },
+      "request": {
+        "op": "bash.kill_scope",
+        "params": {
+          "scope": {
+            "owner": { "kind": "reserved", "module_id": "prefrontal-core" },
+            "ref": "never-ran",
+            "scope_epoch": 1,
+            "kind": "worker",
+            "attributes": {},
+            "owner_authorized": true
+          }
+        }
+      },
+      "reply": {
+        "op": "bash.kill_scope",
+        "status": "ok",
+        "data": { "killed": [], "already_finished": 0, "not_found": 0 }
+      }
+    },
+    {
+      "case": "already_ended",
+      "note": "The scope ended earlier and its revocation already stopped its one task: success, the task counted in already_finished, nothing killed.",
+      "principal": { "kind": "reserved", "module_id": "prefrontal-core" },
+      "request": {
+        "op": "bash.kill_scope",
+        "params": {
+          "scope": {
+            "owner": { "kind": "reserved", "module_id": "prefrontal-core" },
+            "ref": "ended-worker",
+            "scope_epoch": 1,
+            "kind": "worker",
+            "attributes": {},
+            "owner_authorized": true
+          }
+        }
+      },
+      "reply": {
+        "op": "bash.kill_scope",
+        "status": "ok",
+        "data": { "killed": [], "already_finished": 1, "not_found": 0 }
+      }
+    }
+  ]
+}

@@ -1,0 +1,33 @@
+{
+  "frame": "response",
+  "reply": {
+    "result": {
+      "computer": "11111111111111111111111111111111",
+      "groups": [
+        {
+          "group": "quick_sessions",
+          "scope": "this_computer",
+          "status": "pending"
+        },
+        {
+          "group": "worker_chats",
+          "scope": "this_computer",
+          "status": "pending"
+        }
+      ],
+      "receipt": "known",
+      "removal_id": "01010101010101010101010101010101"
+    }
+  },
+  "request": {
+    "method": "project.removal_status",
+    "params": {
+      "removal_id": "01010101010101010101010101010101"
+    }
+  },
+  "route": {
+    "harness": "ck-desktop",
+    "principal": "direct",
+    "surface": "management"
+  }
+}

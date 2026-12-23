@@ -1,0 +1,11 @@
+{
+  "result": {
+    "blocker": {
+      "code": "run_active",
+      "run_id": "run_590d19b1d805a137cb8b3fe4",
+      "text": "the session has an active or pending run"
+    },
+    "busy": true,
+    "frozen": true
+  }
+}

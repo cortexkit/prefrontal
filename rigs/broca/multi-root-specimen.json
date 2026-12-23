@@ -1,0 +1,8 @@
+{
+  "request": "Compare how the parser, the renderer and the exporter report errors.",
+  "roots": [
+    "/home/example/projects/parser",
+    "/home/example/projects/renderer",
+    "/home/example/projects/exporter"
+  ]
+}

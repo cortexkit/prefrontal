@@ -1,0 +1,12 @@
+{
+  "agents": [
+    {
+      "agentId": "agent_0000000000000007",
+      "removed": true
+    }
+  ],
+  "cursor": "00000000000000000000000000000000:3",
+  "final": true,
+  "kind": "changes",
+  "unreadNoticeCount": 0
+}

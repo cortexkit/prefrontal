@@ -1,0 +1,19 @@
+{
+  "format": 1,
+  "id": "board-tidy",
+  "version": 1,
+  "title": "Tidy this agent's board",
+  "purpose": "Keep this agent's forgotten work and dependencies visible without changing its board.",
+  "explanation": "Tidies this agent's own board by reminding it about stale active, planned and waiting items, passed due times, ended waits, unanswered questions with no ask, completed lanes, and deliveries waiting for review or settlement. It also tells the agent when another agent is waiting on it and the ETA has passed. The reminders go only to this agent and change nothing on any board.",
+  "trigger": {"schedule": {"cron": "*/5 * * * *", "tz": "UTC", "missed": "once"}},
+  "audience": {"kind": "agent", "id": "$self"},
+  "ops": [
+    {"module": "prefrontal", "op": "board.read"},
+    {"module": "prefrontal", "op": "board.waits_on_me"},
+    {"module": "prefrontal", "op": "work.unsettled"}
+  ],
+  "board_read": ["$audience"],
+  "facts": {"targets": ["$self"]},
+  "sinks": [{"agent": "$audience", "digest_max": "wake"}],
+  "deadline": "4m"
+}

@@ -1,0 +1,16 @@
+{
+  "chair_supply": "null",
+  "convergence_assessment": null,
+  "findings": [],
+  "revised_sections": ["constraints"],
+  "ruling_dispositions": [
+    {
+      "disposition": "applied: In constraints, a frost warning pauses all scheduled watering until a gardener clears the warning at the shed panel. The pause does not turn off the display or the reminder bell.",
+      "ruling": "R1"
+    }
+  ],
+  "schema": "spec-aggregator-reply-v1",
+  "slice_plan": null,
+  "summary": "Revised constraints to describe how the Willow Plot watering service handles a frost warning. The intent and acceptance sketch remain unchanged.",
+  "unrevised_sections": null
+}

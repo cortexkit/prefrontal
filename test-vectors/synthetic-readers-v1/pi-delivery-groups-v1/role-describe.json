@@ -1,0 +1,52 @@
+{
+  "capabilities": [
+    "plans",
+    "retract",
+    "interrupt",
+    "user_commands",
+    "streaming",
+    "retention",
+    "send_status",
+    "run_ops",
+    "transcript_reads"
+  ],
+  "delivery_order_modes": [
+    "tool_result",
+    "turn_system_cleared",
+    "steer",
+    "idle_start"
+  ],
+  "implementation_version": "0.1.0",
+  "majors": [
+    {
+      "ops": [
+        "role.describe",
+        "session.baseline",
+        "session.send",
+        "session.send_status",
+        "session.subscribe",
+        "session.retract",
+        "session.user_command",
+        "session.user_command_status",
+        "session.read",
+        "session.head",
+        "run.status",
+        "run.result"
+      ],
+      "stability": "alpha",
+      "version": "llm-runner/v1"
+    }
+  ],
+  "max_bytes": {
+    "default": 1048576,
+    "maximum": 3145728
+  },
+  "retention": {
+    "delete_within_ms": 300000,
+    "max_seconds": 31536000
+  },
+  "session_capabilities_from": "admission",
+  "step_hooks": [
+    "pre_user"
+  ]
+}

@@ -1,0 +1,13 @@
+# Hand-written Rust files over the 5,000-line cap, checked by scripts/file-size-gate.py.
+# One row per file: repo-relative path, line ceiling, and what the file holds.
+# The ceiling is the file's current length and only goes down. Never add a row:
+# split a file that would cross the cap instead.
+crates/prefrontal-base/src/llm_runner_consumer/mod.rs 11958 connects worker sessions to the Broca runner
+crates/prefrontal-base/src/worktree.rs 13102 manages task worktree creation, hydration, and reclamation
+crates/prefrontal-base/src/worktree_runtime/runtime.rs 7248 coordinates task worktree preparation and operation slots
+crates/prefrontal-core-module/src/dispatch.rs 9829 routes wire operations to their domain handlers
+crates/prefrontal-core-module/src/main.rs 8780 wires the core module and admits requests before dispatch
+crates/prefrontal-core-module/src/manager_runtime.rs 15903 holds ManagerRuntime's fields, constructors and manager-op dispatch
+crates/prefrontal-core-store/src/consult.rs 6396 stores consult attempts, validation runs, and snapshots
+crates/prefrontal-core-store/src/rooms.rs 9866 persists room mutations, deadlines, and flow boards
+crates/prefrontal-core-store/src/work_graph.rs 7620 stores work dependencies, execution state, and campaign dispatch

@@ -1,0 +1,34 @@
+{
+  "reply": {
+    "result": {
+      "activeCounts": {},
+      "closedAsks": [],
+      "paused": [],
+      "pausedCounts": {},
+      "reports": [],
+      "running": [],
+      "runningCounts": {},
+      "seat": "workspace_head",
+      "statusHistory": [],
+      "timeline": {
+        "events": []
+      },
+      "work": [],
+      "workCounts": {},
+      "workspace": {
+        "id": "workspace-ocean",
+        "name": "Ocean Lab"
+      }
+    }
+  },
+  "request": {
+    "method": "agent.details",
+    "params": {
+      "agentId": "agent_workspace_head"
+    }
+  },
+  "route": {
+    "harness": "fed-phone:details",
+    "principal": "reserved:callosum"
+  }
+}

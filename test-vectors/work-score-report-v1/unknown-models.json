@@ -1,0 +1,54 @@
+{
+  "reply": {
+    "result": {
+      "rows": [
+        {
+          "count": 1,
+          "max": 15,
+          "median": 15.0,
+          "min": 15,
+          "rejected": 1,
+          "scorer": {
+            "model": "unknown"
+          },
+          "worker": {
+            "model": "mason",
+            "provider": "beta",
+            "variant": "low"
+          }
+        },
+        {
+          "count": 1,
+          "max": 85,
+          "median": 85.0,
+          "min": 85,
+          "rejected": 0,
+          "scorer": {
+            "model": "reader",
+            "provider": "alpha",
+            "variant": "high"
+          },
+          "worker": {
+            "model": "unknown"
+          }
+        }
+      ],
+      "scored_total": 2,
+      "unknown_iq_count": 0,
+      "unknown_scorer_count": 1,
+      "unknown_worker_count": 1
+    }
+  },
+  "request": {
+    "method": "work.score_report",
+    "params": {
+      "from_ms": 500,
+      "split_effort": true,
+      "to_ms": 600
+    }
+  },
+  "route": {
+    "harness": "ck-desktop",
+    "principal": "direct"
+  }
+}

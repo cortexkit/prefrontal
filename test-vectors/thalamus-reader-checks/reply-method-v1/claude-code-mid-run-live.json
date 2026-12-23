@@ -1,0 +1,228 @@
+[
+  {
+    "cursor": {
+      "session": "e64aa76bf68e4d15",
+      "sub_index": 0,
+      "wal_seq": 1
+    },
+    "kind": "control",
+    "lineage_id": "lin_9c2627923f9154bc0bb5f320",
+    "runner_event": "admitted",
+    "seq": 1
+  },
+  {
+    "cursor": {
+      "session": "e64aa76bf68e4d15",
+      "sub_index": 1,
+      "wal_seq": 1
+    },
+    "delivery": "queue",
+    "kind": "control",
+    "run_id": "run_c348e7b375786e5cd51b2072",
+    "runner_event": "send_accepted",
+    "send_id": "[\"prefrontal-core\",\"synthetic-admission\"]",
+    "seq": 2
+  },
+  {
+    "cursor": {
+      "session": "e64aa76bf68e4d15",
+      "sub_index": 0,
+      "wal_seq": 2
+    },
+    "event": {
+      "run_id": "old-run",
+      "type": "run_started"
+    },
+    "kind": "control",
+    "run_id": "old-run",
+    "runner_event": "run_started",
+    "seq": 3
+  },
+  {
+    "cursor": {
+      "session": "e64aa76bf68e4d15",
+      "sub_index": 1,
+      "wal_seq": 2
+    },
+    "event": {
+      "reason": "completed",
+      "run_id": "old-run",
+      "type": "run_finished"
+    },
+    "kind": "control",
+    "run_id": "old-run",
+    "runner_event": "run_ended",
+    "seq": 4,
+    "state": "completed"
+  },
+  {
+    "cursor": {
+      "session": "e64aa76bf68e4d15",
+      "sub_index": 2,
+      "wal_seq": 2
+    },
+    "event": {
+      "reply_method": "say",
+      "run_id": "say-run",
+      "type": "run_started"
+    },
+    "kind": "control",
+    "run_id": "say-run",
+    "runner_event": "run_started",
+    "seq": 5
+  },
+  {
+    "cursor": {
+      "session": "e64aa76bf68e4d15",
+      "sub_index": 3,
+      "wal_seq": 2
+    },
+    "event": {
+      "reason": "completed",
+      "run_id": "say-run",
+      "type": "run_finished"
+    },
+    "kind": "control",
+    "run_id": "say-run",
+    "runner_event": "run_ended",
+    "seq": 6,
+    "state": "completed"
+  },
+  {
+    "cursor": {
+      "session": "e64aa76bf68e4d15",
+      "sub_index": 4,
+      "wal_seq": 2
+    },
+    "event": {
+      "reply_method": "text",
+      "run_id": "text-run",
+      "type": "run_started"
+    },
+    "kind": "control",
+    "run_id": "text-run",
+    "runner_event": "run_started",
+    "seq": 7
+  },
+  {
+    "cursor": {
+      "session": "e64aa76bf68e4d15",
+      "sub_index": 0,
+      "wal_seq": 3
+    },
+    "event": {
+      "reply_method": "say",
+      "type": "reply_method_changed"
+    },
+    "kind": "control",
+    "seq": 8
+  },
+  {
+    "cursor": {
+      "session": "e64aa76bf68e4d15",
+      "sub_index": 1,
+      "wal_seq": 3
+    },
+    "generation": 1,
+    "kind": "control",
+    "reason": "mid_run_history",
+    "restarted": false,
+    "run_id": "text-run",
+    "runner_event": "plan_applied",
+    "seq": 9,
+    "step": "reader-text"
+  },
+  {
+    "cursor": {
+      "session": "e64aa76bf68e4d15",
+      "sub_index": 0,
+      "wal_seq": 4
+    },
+    "event": {
+      "mid": "claude-after-apply",
+      "type": "message_started"
+    },
+    "kind": "control",
+    "seq": 10
+  },
+  {
+    "event": {
+      "delta": "Under the replacement method.",
+      "message_id": "",
+      "mid": "claude-after-apply",
+      "part": "0",
+      "type": "text_delta"
+    },
+    "kind": "display",
+    "seq": 11
+  },
+  {
+    "cursor": {
+      "session": "e64aa76bf68e4d15",
+      "sub_index": 0,
+      "wal_seq": 5
+    },
+    "event": {
+      "reply_method": null,
+      "type": "reply_method_changed"
+    },
+    "kind": "control",
+    "seq": 12
+  },
+  {
+    "cursor": {
+      "session": "e64aa76bf68e4d15",
+      "sub_index": 1,
+      "wal_seq": 5
+    },
+    "generation": 2,
+    "kind": "control",
+    "reason": "mid_run_history",
+    "restarted": false,
+    "run_id": "text-run",
+    "runner_event": "plan_applied",
+    "seq": 13,
+    "step": "claude-after-apply"
+  },
+  {
+    "cursor": {
+      "session": "e64aa76bf68e4d15",
+      "sub_index": 0,
+      "wal_seq": 6
+    },
+    "event": {
+      "mid": "claude-after-clear",
+      "type": "message_started"
+    },
+    "kind": "control",
+    "seq": 14
+  },
+  {
+    "event": {
+      "delta": "Method now unknown.",
+      "message_id": "",
+      "mid": "claude-after-clear",
+      "part": "0",
+      "type": "text_delta"
+    },
+    "kind": "display",
+    "seq": 15
+  },
+  {
+    "cursor": {
+      "session": "e64aa76bf68e4d15",
+      "sub_index": 0,
+      "wal_seq": 7
+    },
+    "event": {
+      "reason": "completed",
+      "run_id": "text-run",
+      "type": "run_finished"
+    },
+    "kind": "control",
+    "run_id": "text-run",
+    "runner_event": "run_ended",
+    "seq": 16,
+    "state": "completed"
+  }
+]

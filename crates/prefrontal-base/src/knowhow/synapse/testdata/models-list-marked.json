@@ -1,0 +1,46 @@
+{
+  "result": {
+    "table_epoch": 1,
+    "models": [
+      {
+        "model_id": "qwen3-embedding-0.6b-metal",
+        "fingerprints": ["test-fingerprint"],
+        "serving_admission": "enabled",
+        "state": "ready",
+        "max_tokens": 8192
+      },
+      {
+        "model_id": "gte-reranker-modernbert-base-metal",
+        "fingerprints": ["gte-rerank-fingerprint"],
+        "serving_admission": "enabled",
+        "state": "ready",
+        "max_tokens": 8192
+      },
+      {
+        "model_id": "gte-embedding-modernbert-base-metal",
+        "fingerprints": ["gte-embed-fingerprint"],
+        "serving_admission": "enabled",
+        "state": "ready",
+        "max_tokens": 1024,
+        "default_for_task": "embed",
+        "inline_budget": {"max_items": 1, "max_tokens": 1024}
+      },
+      {
+        "model_id": "qwen3-reranker-0.6b-metal",
+        "fingerprints": ["qwen-rerank-fingerprint"],
+        "serving_admission": "enabled",
+        "state": "ready",
+        "max_tokens": 2048,
+        "default_for_task": "rerank",
+        "inline_budget": {"max_items": 3, "max_tokens": 512}
+      },
+      {
+        "model_id": "qwen3-embedding-0.6b-ane",
+        "fingerprints": ["ane-fingerprint"],
+        "serving_admission": "enabled",
+        "state": "ready",
+        "max_tokens": 8192
+      }
+    ]
+  }
+}

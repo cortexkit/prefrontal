@@ -1,0 +1,101 @@
+{
+  "as_planned": true,
+  "generation": 1,
+  "system": {
+    "text": ""
+  },
+  "tools": [
+    {
+      "description": "edit from aft",
+      "input_schema": {
+        "properties": {},
+        "type": "object"
+      },
+      "name": "edit",
+      "provider": "aft",
+      "tokens": {
+        "count": 38,
+        "exact": false
+      }
+    },
+    {
+      "description": "read from aft",
+      "input_schema": {
+        "properties": {},
+        "type": "object"
+      },
+      "name": "read",
+      "provider": "aft",
+      "tokens": {
+        "count": 36,
+        "exact": false
+      }
+    },
+    {
+      "description": "ask from prefrontal-core",
+      "input_schema": {
+        "properties": {},
+        "type": "object"
+      },
+      "name": "ask",
+      "provider": "prefrontal-core",
+      "tokens": {
+        "count": 43,
+        "exact": false
+      }
+    },
+    {
+      "description": "browser_use from prefrontal-core",
+      "input_schema": {
+        "properties": {},
+        "type": "object"
+      },
+      "name": "browser_use",
+      "provider": "prefrontal-core",
+      "tokens": {
+        "count": 47,
+        "exact": false
+      }
+    },
+    {
+      "description": "computer_use from prefrontal-core",
+      "input_schema": {
+        "properties": {},
+        "type": "object"
+      },
+      "name": "computer_use",
+      "provider": "prefrontal-core",
+      "tokens": {
+        "count": 47,
+        "exact": false
+      }
+    },
+    {
+      "description": "knowhow from prefrontal-core",
+      "input_schema": {
+        "properties": {},
+        "type": "object"
+      },
+      "name": "knowhow",
+      "provider": "prefrontal-core",
+      "tokens": {
+        "count": 47,
+        "exact": false
+      }
+    },
+    {
+      "description": "sidekick from prefrontal-core",
+      "input_schema": {
+        "properties": {},
+        "type": "object"
+      },
+      "name": "sidekick",
+      "provider": "prefrontal-core",
+      "tokens": {
+        "count": 47,
+        "exact": false
+      }
+    }
+  ],
+  "turn_end_word": "sent"
+}

@@ -1,0 +1,20 @@
+room rm_demo · Design sync · meeting · starting
+you: Chair · role=chair · rsvp=accepted · ack_cursor=0 · signal_watermark=0
+agenda:
+  Review the module boundary.
+served_seq: 2
+transcript:
+[1] starting system: room is starting (rsvps_resolved)
+[2] enter Chair: entered
+board:
+MEMBER	REACTION	HAND	STAGE
+Chair [chair]	-	-	-
+Peer	-	-	-
+raise_queue: empty
+open_poll: none
+stage: none
+next_deadline: entry_grace at 1970-01-01T00:00:10.001Z
+terminal: no
+ack next: room_wait(room_id="rm_demo", ack_through=2)
+ack folded through: 2 when that wait runs
+mechanics: see room tool help

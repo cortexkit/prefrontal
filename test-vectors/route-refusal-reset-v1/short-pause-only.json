@@ -1,0 +1,8 @@
+{
+ "code": "no_route",
+ "detail": {
+  "reason": "accounts_blocked",
+  "reset_at_ms": 1800000020000
+ },
+ "message": "no route meets the request: accounts_blocked: no admissible model route for requirements. Earliest route wall expiry: example-subscription/model-c (until_ms=1800000020000); other fences may remain."
+}

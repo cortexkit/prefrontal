@@ -1,0 +1,146 @@
+{
+  "messages": [
+    {
+      "written_at": 1800000001000,
+      "ordinal": 20,
+      "mid": "m00000002.19",
+      "created_at": 1800000000000,
+      "completed_at": 1800000001000,
+      "message": {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "tool_call",
+            "tool_call_id": "toolu_Example00000000000000004",
+            "tool_name": "edit",
+            "input": {
+              "path": "src/garden.rs",
+              "edits": [
+                {
+                  "content": "    let next = count + 1;",
+                  "endLine": 12,
+                  "startLine": 12
+                }
+              ]
+            }
+          },
+          {
+            "type": "tool_call",
+            "tool_call_id": "toolu_Example00000000000000003",
+            "tool_name": "bash",
+            "input": {
+              "background": true,
+              "command": "[sample completed cargo command]",
+              "runon": "linux,8c,net",
+              "timeout": 3600000
+            }
+          }
+        ]
+      },
+      "tool_times": [
+        {
+          "tool_call_id": "toolu_Example00000000000000004",
+          "started_at": 1800000001100,
+          "finished_at": 1800000001200
+        },
+        {
+          "tool_call_id": "toolu_Example00000000000000003",
+          "started_at": 1800000001100,
+          "finished_at": 1800000002000
+        }
+      ]
+    },
+    {
+      "written_at": 1800000002000,
+      "ordinal": 21,
+      "mid": "m00000002.20",
+      "message": {
+        "role": "tool",
+        "content": [
+          {
+            "type": "tool_result",
+            "tool_call_id": "toolu_Example00000000000000004",
+            "output": {
+              "kind": "text",
+              "text": "Edited (+1/-1)."
+            },
+            "is_error": false
+          },
+          {
+            "type": "tool_result",
+            "tool_call_id": "toolu_Example00000000000000003",
+            "output": {
+              "kind": "text",
+              "text": "[sample completed cargo output]"
+            },
+            "is_error": false
+          }
+        ]
+      }
+    },
+    {
+      "written_at": 1800000003000,
+      "ordinal": 22,
+      "mid": "m00000002.21",
+      "created_at": 1800000002100,
+      "message": {
+        "role": "assistant",
+        "content": [
+          {
+            "type": "tool_call",
+            "tool_call_id": "toolu_Example00000000000000001",
+            "tool_name": "bash",
+            "input": {
+              "background": true,
+              "command": "[sample running remote cargo command]",
+              "runon": "linux,8c,net",
+              "timeout": 5400000
+            }
+          },
+          {
+            "type": "tool_call",
+            "tool_call_id": "toolu_Example00000000000000002",
+            "tool_name": "bash",
+            "input": {
+              "command": "[sample local git diff command]"
+            }
+          }
+        ]
+      },
+      "tool_calls": [
+        {
+          "tool_call_id": "toolu_Example00000000000000001",
+          "call_key": "00000000-0000-4000-8000-000000000002:21",
+          "dispatched_to": "aft",
+          "indeterminate": true
+        },
+        {
+          "tool_call_id": "toolu_Example00000000000000002",
+          "call_key": "00000000-0000-4000-8000-000000000002:22",
+          "dispatched_to": "aft",
+          "indeterminate": true
+        }
+      ],
+      "tool_times": [
+        {
+          "tool_call_id": "toolu_Example00000000000000001",
+          "started_at": 1800000003100
+        },
+        {
+          "tool_call_id": "toolu_Example00000000000000002",
+          "started_at": 1800000003100
+        }
+      ]
+    }
+  ],
+  "head": {
+    "wal_seq": 22,
+    "sub_index": 0
+  },
+  "history_version": 1799999000000,
+  "incarnation": "00000000-0000-4000-8000-000000000002",
+  "lineage_state": {
+    "last_run_id": "run-sid-Example000000000000002",
+    "state": "active"
+  }
+}

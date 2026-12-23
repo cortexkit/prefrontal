@@ -1,0 +1,16 @@
+[
+  {
+    "at_ms": 30000,
+    "body": {
+      "kind": "keepalive"
+    },
+    "type": "PUSH"
+  },
+  {
+    "at_ms": 60000,
+    "body": {
+      "kind": "keepalive"
+    },
+    "type": "PUSH"
+  }
+]

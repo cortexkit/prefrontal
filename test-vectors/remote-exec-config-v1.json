@@ -1,0 +1,58 @@
+{
+  "cases": [
+    {
+      "name": "user authorization uses an authorized project demand",
+      "user": {"remote_exec": {"enabled": true, "default_demand": "linux"}},
+      "project": {"remote_exec": {"enabled": true, "default_demand": "linux-large"}},
+      "resolved": {"enabled": true, "default_demand": "linux-large"}
+    },
+    {
+      "name": "project without demand inherits user demand",
+      "user": {"remote_exec": {"enabled": true, "default_demand": "linux"}},
+      "project": {"remote_exec": {"enabled": true}},
+      "resolved": {"enabled": true, "default_demand": "linux"}
+    },
+    {
+      "name": "project alone cannot authorize remote execution",
+      "user": {},
+      "project": {"remote_exec": {"enabled": true, "default_demand": "linux"}},
+      "resolved": null
+    },
+    {
+      "name": "project opt-out removes the resolved policy",
+      "user": {"remote_exec": {"enabled": true, "default_demand": "linux"}},
+      "project": {"remote_exec": {"enabled": false}},
+      "resolved": null
+    },
+    {
+      "name": "project cannot override disabled user authorization",
+      "user": {"remote_exec": {"enabled": false}},
+      "project": {"remote_exec": {"enabled": true}},
+      "resolved": null
+    },
+    {
+      "name": "project demand cannot introduce an absent user demand",
+      "user": {"remote_exec": {"enabled": true}},
+      "project": {"remote_exec": {"default_demand": "linux-large"}},
+      "resolved": {"enabled": true}
+    },
+    {
+      "name": "user authorization without demand keeps explicit runon available",
+      "user": {"remote_exec": {"enabled": true}},
+      "project": {},
+      "resolved": {"enabled": true}
+    },
+    {
+      "name": "user authorization alone keeps its routing fields",
+      "user": {"remote_exec": {"enabled": true, "default_demand": "linux"}},
+      "project": {},
+      "resolved": {"enabled": true, "default_demand": "linux"}
+    },
+    {
+      "name": "disabled user alone has no resolved policy",
+      "user": {"remote_exec": {"enabled": false}},
+      "project": {},
+      "resolved": null
+    }
+  ]
+}

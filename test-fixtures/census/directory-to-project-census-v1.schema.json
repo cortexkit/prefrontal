@@ -1,0 +1,225 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "directory-to-project-census-v1.schema.json",
+  "title": "directory-to-project-census-v1",
+  "description": "Canonical machine schema for the directory-to-project-id cutover census. Closed objects; unknown keys are rejected.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "entries"],
+  "properties": {
+    "schema": {
+      "type": "string",
+      "const": "directory-to-project-census-v1"
+    },
+    "entries": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/censusEntry" }
+    }
+  },
+  "$defs": {
+    "nonEmptyString": {
+      "type": "string",
+      "minLength": 1
+    },
+    "nullableNonEmptyString": {
+      "type": ["string", "null"],
+      "minLength": 1
+    },
+    "sliceId": {
+      "type": "string",
+      "enum": [
+        "slice-1-census-and-gate",
+        "slice-2-consumer-interfaces",
+        "slice-3-migration-schema",
+        "slice-4-durable-identity-and-coordinator",
+        "slice-5-leases-and-projections",
+        "slice-6-bind-routing-and-barrier",
+        "slice-7-revalidation-scheduling",
+        "slice-8-compat-and-retirement"
+      ]
+    },
+    "retainedPathUse": {
+      "type": ["string", "null"],
+      "enum": [
+        "display",
+        "diagnostics",
+        "migration_input",
+        "opaque_wire_payload",
+        "opaque_transport_pool_key",
+        "filesystem_traversal",
+        "filesystem_layout",
+        "worktree_record_key",
+        "creation_boundary_stamping_input",
+        null
+      ]
+    },
+    "retirementGroup": {
+      "type": ["string", "null"],
+      "enum": [null]
+    },
+    "compatibilityKind": {
+      "type": ["string", "null"],
+      "enum": [null]
+    },
+    "lifetime": {
+      "type": "string",
+      "enum": [
+        "durable_sql_role",
+        "embedded_worktree",
+        "runtime_binding",
+        "ephemeral_runtime",
+        "migration_sql",
+        "inventory_only",
+        "removed_site"
+      ]
+    },
+    "persistenceBoundary": {
+      "type": "string",
+      "enum": [
+        "sql_column",
+        "json_blob_field",
+        "binding_record",
+        "wire_payload",
+        "in_memory_only",
+        "none"
+      ]
+    },
+    "createUpdateClassification": {
+      "type": "string",
+      "enum": [
+        "create_only_stamp",
+        "create_only_copy",
+        "update_preserves",
+        "read_predicate",
+        "mutation_predicate",
+        "remove",
+        "migration_backfill",
+        "retained_path_only",
+        "n_a"
+      ]
+    },
+    "provisionalOwner": {
+      "type": ["string", "null"],
+      "enum": ["role", "binding", "none", null]
+    },
+    "revalidation": {
+      "type": "string",
+      "enum": ["eligible", "ineligible", "n_a"]
+    },
+    "restartBehavior": {
+      "type": "string",
+      "enum": ["survives_restart", "connection_local", "n_a"]
+    },
+    "nullability": {
+      "type": "string",
+      "enum": [
+        "project_id_non_null_origin_non_null",
+        "project_id_non_null_origin_nullable",
+        "owner_scope_all_null_or_all_populated",
+        "legacy_nullable_reviewed",
+        "not_applicable"
+      ]
+    },
+    "markerKind": {
+      "type": ["string", "null"],
+      "enum": [
+        "project_id_provisional_mint",
+        "project_id_registry_unavailable",
+        "project_id_registry_restored",
+        "project_id_revalidation_mismatch",
+        "project_id_provisional_stuck",
+        "none",
+        null
+      ]
+    },
+    "sqlClassification": {
+      "type": ["string", "null"],
+      "enum": [
+        "identity_column",
+        "identity_predicate",
+        "identity_index",
+        "retained_origin_column",
+        "migration_rewrite",
+        "unrelated_path_text",
+        null
+      ]
+    },
+    "censusEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "stable_id",
+        "owner",
+        "file",
+        "symbol",
+        "old_path_symbol",
+        "replacement_id_symbol",
+        "lifetime",
+        "persistence_boundary",
+        "create_update_classification",
+        "provisional_owner",
+        "revalidation",
+        "restart_behavior",
+        "retained_path_use",
+        "nullability",
+        "marker_kind",
+        "test_id",
+        "writing_slice",
+        "retirement_group",
+        "compatibility_kind",
+        "lifecycle_source_id",
+        "legacy_scope_source",
+        "caller_module_id",
+        "call_chain_source_ids",
+        "sql_classification"
+      ],
+      "properties": {
+        "stable_id": { "$ref": "#/$defs/nonEmptyString" },
+        "owner": { "$ref": "#/$defs/nonEmptyString" },
+        "file": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[^\\\\]+$"
+        },
+        "symbol": { "$ref": "#/$defs/nonEmptyString" },
+        "old_path_symbol": { "$ref": "#/$defs/nullableNonEmptyString" },
+        "replacement_id_symbol": { "$ref": "#/$defs/nullableNonEmptyString" },
+        "lifetime": { "$ref": "#/$defs/lifetime" },
+        "persistence_boundary": { "$ref": "#/$defs/persistenceBoundary" },
+        "create_update_classification": { "$ref": "#/$defs/createUpdateClassification" },
+        "provisional_owner": { "$ref": "#/$defs/provisionalOwner" },
+        "revalidation": { "$ref": "#/$defs/revalidation" },
+        "restart_behavior": { "$ref": "#/$defs/restartBehavior" },
+        "retained_path_use": { "$ref": "#/$defs/retainedPathUse" },
+        "nullability": { "$ref": "#/$defs/nullability" },
+        "marker_kind": { "$ref": "#/$defs/markerKind" },
+        "test_id": { "$ref": "#/$defs/nullableNonEmptyString" },
+        "writing_slice": {
+          "type": ["string", "null"],
+          "enum": [
+            "slice-1-census-and-gate",
+            "slice-2-consumer-interfaces",
+            "slice-3-migration-schema",
+            "slice-4-durable-identity-and-coordinator",
+            "slice-5-leases-and-projections",
+            "slice-6-bind-routing-and-barrier",
+            "slice-7-revalidation-scheduling",
+            "slice-8-compat-and-retirement",
+            null
+          ]
+        },
+        "retirement_group": { "$ref": "#/$defs/retirementGroup" },
+        "compatibility_kind": { "$ref": "#/$defs/compatibilityKind" },
+        "lifecycle_source_id": { "$ref": "#/$defs/nullableNonEmptyString" },
+        "legacy_scope_source": { "$ref": "#/$defs/nullableNonEmptyString" },
+        "caller_module_id": { "$ref": "#/$defs/nullableNonEmptyString" },
+        "call_chain_source_ids": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/nonEmptyString" },
+          "uniqueItems": true
+        },
+        "sql_classification": { "$ref": "#/$defs/sqlClassification" }
+      }
+    }
+  }
+}

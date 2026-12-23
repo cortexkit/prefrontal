@@ -1,0 +1,19 @@
+{
+  "frame": "error",
+  "reply": {
+    "code": "agent_not_found",
+    "message": "No live Fonso has this id on this computer."
+  },
+  "request": {
+    "method": "agent.set_purpose",
+    "params": {
+      "agent_id": "agent_0000000000000002",
+      "purpose": "Review the next release"
+    }
+  },
+  "route": {
+    "class": "app",
+    "harness": "fed-app:1010101010101010",
+    "principal": "reserved:callosum"
+  }
+}

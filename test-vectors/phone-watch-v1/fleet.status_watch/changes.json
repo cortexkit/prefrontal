@@ -1,0 +1,19 @@
+{
+  "agents": [
+    {
+      "agentId": "agent_0000000000000007",
+      "board": {
+        "lanes": [],
+        "statusState": "focused",
+        "statusText": "Watching",
+        "truncated": false,
+        "updatedAtMs": 1700000000000
+      },
+      "latestActivityMs": 1700000000000
+    }
+  ],
+  "cursor": "00000000000000000000000000000000:2",
+  "final": true,
+  "kind": "changes",
+  "unreadNoticeCount": 0
+}

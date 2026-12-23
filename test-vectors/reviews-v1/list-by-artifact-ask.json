@@ -1,0 +1,39 @@
+{
+  "reply": {
+    "nextCursor": null,
+    "reviews": [
+      {
+        "agentId": "<head-agent-id>",
+        "agentReplies": 0,
+        "askId": null,
+        "createdAtMs": "<served-at>",
+        "id": "<artifact-review-1>",
+        "lastAgentReplyAtMs": null,
+        "notes": 2,
+        "openNotes": 2,
+        "rounds": 2,
+        "subject": {
+          "artifact": "<artifact-1>",
+          "ask": "ask_attachment_design",
+          "askRevision": 1,
+          "byte_count": 47628,
+          "kind": "artifact",
+          "mime": "text/markdown",
+          "sha256": "38bab2f378dfba73c1f0c58c4700a6420bb569ccb3acfab20cc422c3777564c7"
+        },
+        "title": "Design notes.md",
+        "updatedAtMs": "<served-at>"
+      }
+    ]
+  },
+  "request": {
+    "method": "review.list",
+    "params": {
+      "subject": {
+        "artifact": "<artifact-1>",
+        "ask": "ask_attachment_design",
+        "kind": "artifact"
+      }
+    }
+  }
+}

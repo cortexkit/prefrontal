@@ -1,0 +1,30 @@
+{
+  "frame": "response",
+  "reply": {
+    "result": {
+      "deliveries": [
+        {
+          "decided_at_ms": 6000,
+          "deliver": "phone",
+          "id": "room_mention:rm_release:7"
+        }
+      ]
+    }
+  },
+  "request": {
+    "method": "presence.delivery_get",
+    "params": {
+      "ids": [
+        "room_mention:rm_release:7",
+        "missing"
+      ],
+      "kind": "mention"
+    }
+  },
+  "route": {
+    "harness": "ck-desktop",
+    "principal": "direct",
+    "scope": null,
+    "session": "ckdesk-install"
+  }
+}

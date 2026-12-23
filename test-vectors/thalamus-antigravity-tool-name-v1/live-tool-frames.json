@@ -1,0 +1,80 @@
+[
+  {
+    "cursor": {
+      "session": "b4a23d79216825fd",
+      "sub_index": 0,
+      "wal_seq": 3
+    },
+    "event": {
+      "arguments": "{\"text\":\"sample text\",\"toolSummary\":\"Echo text\"}",
+      "arguments_truncated": false,
+      "call_key": "step-1/e968f8a5-f2cc-403e-8347-7229c8aa359e",
+      "mid": "step-1",
+      "name": "echo",
+      "schema_pin": "tp1:echo:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:1",
+      "started_at": 1797757585618,
+      "tool_call_id": "e968f8a5-f2cc-403e-8347-7229c8aa359e",
+      "type": "tool_started"
+    },
+    "kind": "control",
+    "seq": 6
+  },
+  {
+    "cursor": {
+      "session": "b4a23d79216825fd",
+      "sub_index": 1,
+      "wal_seq": 3
+    },
+    "event": {
+      "call_key": "step-1/e968f8a5-f2cc-403e-8347-7229c8aa359e",
+      "finished_at": 1797757585620,
+      "mid": "step-1",
+      "outcome": "ok",
+      "output_bytes": 14,
+      "schema_pin": "tp1:echo:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:1",
+      "tool_call_id": "e968f8a5-f2cc-403e-8347-7229c8aa359e",
+      "type": "tool_finished"
+    },
+    "kind": "control",
+    "seq": 7
+  },
+  {
+    "cursor": {
+      "session": "b4a23d79216825fd",
+      "sub_index": 0,
+      "wal_seq": 7
+    },
+    "event": {
+      "arguments": "{\"text\":\"sample text\",\"toolSummary\":\"Echo text\"}",
+      "arguments_truncated": false,
+      "call_key": "step-5/250dcbee-3c8a-4a39-a37b-19e17d4df9eb",
+      "mid": "step-5",
+      "name": "echo",
+      "schema_pin": "tp1:echo:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:1",
+      "started_at": 1797757585820,
+      "tool_call_id": "250dcbee-3c8a-4a39-a37b-19e17d4df9eb",
+      "type": "tool_started"
+    },
+    "kind": "control",
+    "seq": 14
+  },
+  {
+    "cursor": {
+      "session": "b4a23d79216825fd",
+      "sub_index": 0,
+      "wal_seq": 8
+    },
+    "event": {
+      "call_key": "step-5/250dcbee-3c8a-4a39-a37b-19e17d4df9eb",
+      "finished_at": 1797757585821,
+      "mid": "step-5",
+      "outcome": "error",
+      "output_bytes": 48,
+      "schema_pin": "tp1:echo:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:1",
+      "tool_call_id": "250dcbee-3c8a-4a39-a37b-19e17d4df9eb",
+      "type": "tool_finished"
+    },
+    "kind": "control",
+    "seq": 16
+  }
+]

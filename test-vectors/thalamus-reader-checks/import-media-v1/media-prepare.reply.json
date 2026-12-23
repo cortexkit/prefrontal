@@ -1,0 +1,10 @@
+{
+  "error": {
+    "code": "unsupported",
+    "detail": {
+      "code": "opencode_media_blob",
+      "entry": "msg_media"
+    },
+    "message": "the source chat cannot be imported"
+  }
+}

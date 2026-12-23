@@ -1,0 +1,1 @@
+{"cursor":{"session":"ff79e0a8e289b777","sub_index":0,"wal_seq":8},"event":{"awaits":{"party":"person","person":{"action":"sign_in"},"since_ms":1796346107855},"reason":"error","run_id":"run_eb1910117f1f15515ab94662","type":"run_finished"},"kind":"control","run_id":"run_eb1910117f1f15515ab94662","runner_event":"run_ended","seq":10,"state":"error"}

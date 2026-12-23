@@ -1,0 +1,9 @@
+{
+  "cardKind": "config_plan",
+  "elicitationId": "el_reopened",
+  "eventAtMs": 8000,
+  "kind": "elicitation",
+  "machineId": "machine-from-hello",
+  "subject": "Grace in project CortexKit",
+  "notificationId": "el_reopened.a033b79e34025474"
+}

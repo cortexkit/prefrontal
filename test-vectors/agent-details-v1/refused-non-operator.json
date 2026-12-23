@@ -1,0 +1,16 @@
+{
+  "reply": {
+    "code": "operator_carrier_required",
+    "message": "agent.details is admitted only for the desktop app the daemon trusts; trust this build with `ck app trust`"
+  },
+  "request": {
+    "method": "agent.details",
+    "params": {
+      "agentId": "agent_aaaaaaaa"
+    }
+  },
+  "route": {
+    "harness": "fed-phone:spoof",
+    "principal": "direct"
+  }
+}

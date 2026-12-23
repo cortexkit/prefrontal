@@ -1,0 +1,5 @@
+Open (1):
+ct_running · verdict · running (fanout) · 1m
+Recent finished (1 of 1):
+ct_validation · spec · done · 2m · S1-rejected: missing acceptance evidence · output: /tmp/ct_validation/report.json
+Open one for its panel, seats and full reason: athena(action="show", consult_id="ct_...").

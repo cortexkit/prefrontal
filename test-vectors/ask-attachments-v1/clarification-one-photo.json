@@ -1,0 +1,41 @@
+{
+  "reply": {
+    "result": {
+      "requestID": "<ask>",
+      "thread": [
+        {
+          "artifactIds": [
+            "<artifact-1>"
+          ],
+          "atMs": 1500,
+          "attachments": [
+            {
+              "artifactId": "<artifact-1>",
+              "byteCount": 24,
+              "kind": "file",
+              "mime": "image/webp",
+              "sealed": true,
+              "title": "detail.webp"
+            }
+          ],
+          "text": "Which part of this photo?",
+          "who": "user"
+        }
+      ]
+    }
+  },
+  "request": {
+    "method": "ask.request_clarification",
+    "params": {
+      "atMs": 1500,
+      "attachments": [
+        {
+          "attachment_id": "<clarification-photo>",
+          "filename": "detail.webp"
+        }
+      ],
+      "requestID": "<ask>",
+      "requestText": "Which part of this photo?"
+    }
+  }
+}

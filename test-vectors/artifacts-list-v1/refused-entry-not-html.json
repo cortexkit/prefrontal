@@ -1,0 +1,16 @@
+{
+  "reply": {
+    "code": "entry_not_html",
+    "detail": {
+      "artifact": "<artifact:refused-entry-not-html>"
+    },
+    "message": "page.bundle: artifact <artifact:refused-entry-not-html> is text/css, not text/html"
+  },
+  "request": {
+    "method": "page.bundle",
+    "params": {
+      "artifact": "<artifact:refused-entry-not-html>"
+    }
+  },
+  "tag": "artifacts-list-v1"
+}

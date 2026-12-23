@@ -1,0 +1,126 @@
+{
+  "capability": "rich-ui-carrier/v1",
+  "catalog_list": {
+    "modules": [
+      {
+        "capabilities": {
+          "provides": [
+            "rich-ui-carrier/v1"
+          ]
+        },
+        "module_id": "occipital",
+        "nonce_verified": true
+      }
+    ]
+  },
+  "log": [],
+  "scopes": [
+    {
+      "carriers": [
+        {
+          "principal": {
+            "kind": "reserved",
+            "module_id": "broca"
+          }
+        },
+        {
+          "principal": {
+            "kind": "reserved",
+            "module_id": "aft"
+          },
+          "targets": [
+            "plexus",
+            "prefrontal",
+            "cingulate",
+            "claustrum",
+            "broca"
+          ]
+        },
+        {
+          "principal": {
+            "kind": "reserved",
+            "module_id": "plexus"
+          },
+          "targets": [
+            "prefrontal",
+            "cingulate",
+            "striatum"
+          ]
+        },
+        {
+          "principal": {
+            "kind": "reserved",
+            "module_id": "cerebellum"
+          },
+          "targets": [
+            "cingulate"
+          ]
+        },
+        {
+          "principal": {
+            "kind": "reserved",
+            "module_id": "colliculus"
+          },
+          "targets": [
+            "striatum",
+            "prefrontal",
+            "cingulate"
+          ]
+        },
+        {
+          "principal": {
+            "kind": "reserved",
+            "module_id": "occipital"
+          },
+          "targets": [
+            "broca"
+          ]
+        }
+      ],
+      "hosting_runner": "broca",
+      "rich_ui_carrier": {
+        "principal": {
+          "kind": "reserved",
+          "module_id": "occipital"
+        },
+        "targets": [
+          "broca"
+        ]
+      },
+      "scope": "<scope 1>",
+      "session": {
+        "harness": "broca",
+        "kind": "worker",
+        "task_id": "bg_worker"
+      },
+      "tools": {
+        "plan": {
+          "composition": {
+            "providers": [
+              {
+                "provider": "aft",
+                "tools": [
+                  {
+                    "capabilities": [
+                      "code.read/v1"
+                    ],
+                    "name": "read"
+                  }
+                ]
+              },
+              {
+                "provider": "occipital",
+                "tools": [
+                  {
+                    "capabilities": [],
+                    "name": "show_ui"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

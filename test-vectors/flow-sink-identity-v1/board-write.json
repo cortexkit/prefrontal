@@ -1,0 +1,1 @@
+{"agent":"ag_synapse","operation":{"op":"append","text":"Example task"},"receipt_key":"bk1-47a5c3237de473aa8418009bb89570efe2f9f75a","stamp":{"agent_id":"ag_synapse","code_hash":"0d2bb2c406b6482b98076bbc8e4d76e54a833f89d2420bb6954e107185cb0d13","flow_id":"instance-flow","flow_install_id":"install-instance-flow","flow_version":1}}

@@ -1,0 +1,6 @@
+{
+  "method": "resolve",
+  "params": {
+    "canonicalRoot": "/projects/example"
+  }
+}

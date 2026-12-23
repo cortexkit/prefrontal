@@ -1,0 +1,15 @@
+room rm_demo · Design sync · meeting · active
+you: Peer · role=member · rsvp=accepted · ack_cursor=5 · signal_watermark=1
+agenda:
+  Review the module boundary.
+served_seq: 5
+transcript: none
+board:
+MEMBER	REACTION	HAND	STAGE
+Peer	-	-	-
+Peer	-	-	-
+raise_queue: empty
+open_poll: none
+stage: none
+terminal: no
+mechanics: see room tool help

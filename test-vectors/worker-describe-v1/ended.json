@@ -1,0 +1,22 @@
+{
+  "reply": {
+    "result": {
+      "ended": true,
+      "head_agent_id": "agent_eeeeeeee",
+      "head_name": "Worker owner",
+      "kind": "sidekick",
+      "scope_ref": "22222222222222222222222222222222",
+      "title": "Trace the retry queue. Then report."
+    }
+  },
+  "request": {
+    "method": "worker.describe",
+    "params": {
+      "scope_ref": "22222222222222222222222222222222"
+    }
+  },
+  "route": {
+    "principal": "reserved:cingulate",
+    "surface": "management"
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "identity": [
+    {"agentId": "agent-dormant", "name": "Dormant"},
+    {"agentId": "agent-missing", "name": "Identity only"},
+    {"agentId": "agent-project", "name": "Project"},
+    {"agentId": "agent-session", "name": "Session"}
+  ],
+  "residence": [
+    {"agentId": "agent-core-only", "residence": null, "activity": "unknown", "board": {"lanes": [], "truncated": false}, "work": {"masons": 0, "sidekicks": 0, "consults": 0}},
+    {"agentId": "agent-dormant", "residence": null, "activity": "unknown", "board": {"lanes": [], "truncated": false}, "work": {"masons": 0, "sidekicks": 0, "consults": 0}},
+    {"agentId": "agent-project", "project": {"id": "project-team", "roots": ["/projects/team"]}, "residence": {"harness": "opencode", "state": "active", "session": "session-current"}, "board": {"statusText": "Working the fleet wire", "statusState": "focused", "updatedAtMs": 5000, "lanes": [], "truncated": false}, "pendingAskCount": 1, "latestActivityMs": 6000, "activity": "unknown", "work": {"masons": 0, "sidekicks": 0, "consults": 0}},
+    {"agentId": "agent-session", "residence": {"harness": "opencode", "state": "active", "session": "session-unscoped"}, "pendingAskCount": 1, "latestActivityMs": 7000, "activity": "unknown", "board": {"lanes": [], "truncated": false}, "work": {"masons": 0, "sidekicks": 0, "consults": 0}}
+  ],
+  "joined": [
+    {"agentId": "agent-dormant", "name": "Dormant", "residence": null, "activity": "unknown", "board": {"lanes": [], "truncated": false}, "work": {"masons": 0, "sidekicks": 0, "consults": 0}},
+    {"agentId": "agent-missing", "name": "Identity only"},
+    {"agentId": "agent-project", "name": "Project", "project": {"id": "project-team", "roots": ["/projects/team"]}, "residence": {"harness": "opencode", "state": "active", "session": "session-current"}, "board": {"statusText": "Working the fleet wire", "statusState": "focused", "updatedAtMs": 5000, "lanes": [], "truncated": false}, "pendingAskCount": 1, "latestActivityMs": 6000, "activity": "unknown", "work": {"masons": 0, "sidekicks": 0, "consults": 0}},
+    {"agentId": "agent-session", "name": "Session", "residence": {"harness": "opencode", "state": "active", "session": "session-unscoped"}, "pendingAskCount": 1, "latestActivityMs": 7000, "activity": "unknown", "board": {"lanes": [], "truncated": false}, "work": {"masons": 0, "sidekicks": 0, "consults": 0}}
+  ],
+  "asks": [
+    {"recipientKind": "user", "askerSessionID": "dead-rotated-session", "taskID": "task-rotated", "question": "Approve project work?", "askedAt": 6000},
+    {"recipientKind": "user", "askerSessionID": "session-unscoped", "question": "Approve unscoped work?", "askedAt": 7000}
+  ],
+  "placement": {"watermark": "17", "last_success_ms": 100, "lag_ms": 0, "projects": [{"project_id": "project-team", "workspace_id": "moved-workspace", "roots": ["/projects/team"]}]},
+  "task_directory": "/projects/team",
+  "duplicate_error": "duplicate agentId",
+  "one_side_failure": "retain_previous_complete_join"
+}

@@ -1,0 +1,149 @@
+{
+  "frame": "response",
+  "reply": {
+    "result": {
+      "agent_id": "agent_sample_sage",
+      "flows": [
+        {
+          "can_turn_off": false,
+          "can_turn_on": false,
+          "declared_version": 1,
+          "flow_ids": [],
+          "kind": "instance",
+          "need": "optional",
+          "off": false,
+          "package": "@a/b",
+          "pinned_version": null,
+          "reason": "unregistered",
+          "state": "pending",
+          "template_id": "a--b"
+        },
+        {
+          "can_turn_off": false,
+          "can_turn_on": false,
+          "declared_version": 1,
+          "flow_ids": [],
+          "kind": "instance",
+          "need": "optional",
+          "off": false,
+          "package": "@cortexkit/a-very-long-package-name-that-needs-hashing",
+          "pinned_version": null,
+          "reason": "unregistered",
+          "state": "pending",
+          "template_id": "cortexkit--a-very-long-packag_6c425ad00b478de3"
+        },
+        {
+          "can_turn_off": true,
+          "can_turn_on": false,
+          "declared_version": 1,
+          "flow_ids": [
+            "sample-calendar_61666885b4a4d111"
+          ],
+          "kind": "instance",
+          "need": "optional",
+          "off": false,
+          "package": "sample-calendar",
+          "pinned_version": null,
+          "reason": null,
+          "state": "on"
+        },
+        {
+          "can_turn_off": false,
+          "can_turn_on": true,
+          "declared_version": 1,
+          "flow_ids": [],
+          "kind": "instance",
+          "need": "mandatory",
+          "off": true,
+          "package": "sample-cleanup",
+          "pinned_version": null,
+          "reason": null,
+          "state": "off"
+        },
+        {
+          "can_turn_off": false,
+          "can_turn_on": false,
+          "declared_version": 1,
+          "flow_ids": [
+            "sample-mandatory_5b89cb424c27c333"
+          ],
+          "kind": "instance",
+          "need": "mandatory",
+          "off": false,
+          "package": "sample-mandatory",
+          "pinned_version": null,
+          "reason": null,
+          "state": "on"
+        },
+        {
+          "can_turn_off": false,
+          "can_turn_on": true,
+          "declared_version": 1,
+          "flow_ids": [],
+          "kind": "instance",
+          "need": "optional",
+          "off": true,
+          "package": "sample-optional-off",
+          "pinned_version": null,
+          "reason": null,
+          "state": "off"
+        },
+        {
+          "can_turn_off": false,
+          "can_turn_on": false,
+          "declared_version": 1,
+          "flow_ids": [
+            "sample-proposals-copy"
+          ],
+          "kind": "instance",
+          "need": "optional",
+          "off": false,
+          "package": "sample-proposals",
+          "pinned_version": null,
+          "reason": null,
+          "state": "on"
+        },
+        {
+          "can_turn_off": true,
+          "can_turn_on": false,
+          "declared_version": 1,
+          "flow_ids": [],
+          "kind": "instance",
+          "need": "optional",
+          "off": false,
+          "package": "sample-reminder",
+          "pinned_version": null,
+          "reason": "pending",
+          "state": "pending"
+        },
+        {
+          "can_turn_off": false,
+          "can_turn_on": false,
+          "declared_version": 1,
+          "kind": "template",
+          "need": "optional",
+          "off": false,
+          "package": "sample-watch",
+          "pinned_version": null,
+          "reason": null,
+          "state": "on"
+        }
+      ],
+      "persona": {
+        "id": "sample-sage",
+        "sha256": "abb421b4591d56de8c709aa3690a6935c7028efc894dc9301c9350601ef024f6"
+      }
+    }
+  },
+  "request": {
+    "method": "persona.flows.list",
+    "params": {
+      "agent": "agent_sample_sage"
+    }
+  },
+  "route": {
+    "operator_app": "alfonso-desktop",
+    "principal": "direct",
+    "surface": "management"
+  }
+}

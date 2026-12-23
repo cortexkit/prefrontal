@@ -1,0 +1,189 @@
+{
+  "reply": {
+    "result": {
+      "id": "ct_wg_grouped",
+      "kind": "campaign",
+      "nodes": [
+        {
+          "endedAtMs": 1800000090190,
+          "id": "attempt:ct_wg_grouped:gather:-1::1:0",
+          "kind": "gather",
+          "label": "Gather",
+          "model": "fixture/reader",
+          "parents": [],
+          "session": null,
+          "startedAtMs": 1800000090105,
+          "state": "done"
+        },
+        {
+          "detail": "failed: provider timeout",
+          "endedAtMs": 1800000091090,
+          "group": "round:ct_wg_grouped:0",
+          "id": "attempt:ct_wg_grouped:fanout:0:slot0-fixture-reviewer:1:0",
+          "kind": "seat",
+          "label": "Seat 1",
+          "model": "fixture/reviewer",
+          "parents": [
+            "round:ct_wg_grouped:0"
+          ],
+          "session": null,
+          "startedAtMs": 1800000091005,
+          "state": "failed"
+        },
+        {
+          "detail": "1 of 1 seats",
+          "endedAtMs": 1800000091390,
+          "id": "round:ct_wg_grouped:0",
+          "kind": "round",
+          "label": "Round 1",
+          "parents": [
+            "attempt:ct_wg_grouped:gather:-1::1:0"
+          ],
+          "session": null,
+          "startedAtMs": 1800000091005,
+          "state": "done"
+        },
+        {
+          "endedAtMs": 1800000091190,
+          "group": "round:ct_wg_grouped:0",
+          "id": "attempt:ct_wg_grouped:fanout:0:slot0-fixture-reviewer:2:0",
+          "kind": "seat",
+          "label": "Seat 1 · attempt 2",
+          "model": "fixture/reviewer",
+          "parents": [
+            "round:ct_wg_grouped:0"
+          ],
+          "session": null,
+          "startedAtMs": 1800000091105,
+          "state": "done"
+        },
+        {
+          "endedAtMs": 1800000091390,
+          "group": "round:ct_wg_grouped:0",
+          "id": "attempt:ct_wg_grouped:merge:0:spec-aggregator:1:0",
+          "kind": "aggregate",
+          "label": "Aggregate",
+          "model": "fixture/aggregator",
+          "parents": [
+            "attempt:ct_wg_grouped:fanout:0:slot0-fixture-reviewer:2:0"
+          ],
+          "session": null,
+          "startedAtMs": 1800000091305,
+          "state": "done"
+        },
+        {
+          "detail": "answered",
+          "endedAtMs": 1800000091900,
+          "group": "round:ct_wg_grouped:0",
+          "id": "ask:opaque-convergence-question",
+          "kind": "decision",
+          "label": "Convergence decision",
+          "parents": [
+            "attempt:ct_wg_grouped:merge:0:spec-aggregator:1:0"
+          ],
+          "session": null,
+          "startedAtMs": 1800000091800,
+          "state": "done"
+        },
+        {
+          "endedAtMs": 1800000092090,
+          "group": "round:ct_wg_grouped:1",
+          "id": "attempt:ct_wg_grouped:fanout:1:slot0-fixture-reviewer:1:0",
+          "kind": "seat",
+          "label": "Seat 1",
+          "model": "fixture/reviewer",
+          "parents": [
+            "attempt:ct_wg_grouped:merge:0:spec-aggregator:1:0"
+          ],
+          "session": null,
+          "startedAtMs": 1800000092005,
+          "state": "done"
+        },
+        {
+          "detail": "1 of 1 seats",
+          "endedAtMs": 1800000092390,
+          "id": "round:ct_wg_grouped:1",
+          "kind": "round",
+          "label": "Round 2",
+          "parents": [
+            "attempt:ct_wg_grouped:merge:0:spec-aggregator:1:0"
+          ],
+          "session": null,
+          "startedAtMs": 1800000092005,
+          "state": "done"
+        },
+        {
+          "endedAtMs": 1800000092390,
+          "group": "round:ct_wg_grouped:1",
+          "id": "attempt:ct_wg_grouped:merge:1:spec-aggregator:1:0",
+          "kind": "aggregate",
+          "label": "Aggregate",
+          "model": "fixture/aggregator",
+          "parents": [
+            "attempt:ct_wg_grouped:fanout:1:slot0-fixture-reviewer:1:0"
+          ],
+          "session": null,
+          "startedAtMs": 1800000092305,
+          "state": "done"
+        },
+        {
+          "detail": "relaunched",
+          "endedAtMs": 1800000093200,
+          "group": "item:grouped-slice",
+          "id": "execution:grouped-execution-first",
+          "kind": "execution",
+          "label": "Mason",
+          "model": "anthropic/claude-opus-5-5",
+          "parents": [
+            "item:grouped-slice"
+          ],
+          "pausedTotalMs": 0,
+          "session": null,
+          "startedAtMs": 1800000093100,
+          "state": "failed",
+          "variant": "high"
+        },
+        {
+          "group": "item:grouped-slice",
+          "id": "execution:grouped-execution-retry",
+          "kind": "execution",
+          "label": "Mason · attempt 2",
+          "model": "anthropic/claude-opus-5-5",
+          "parents": [
+            "item:grouped-slice"
+          ],
+          "pausedTotalMs": 0,
+          "session": null,
+          "startedAtMs": 1800000093300,
+          "state": "running",
+          "variant": "high"
+        },
+        {
+          "detail": "2 runs",
+          "id": "item:grouped-slice",
+          "kind": "slice",
+          "label": "Slice 1: Draw the delegation tree",
+          "parents": [
+            "attempt:ct_wg_grouped:merge:1:spec-aggregator:1:0"
+          ],
+          "session": null,
+          "startedAtMs": 1800000093300,
+          "state": "running"
+        }
+      ],
+      "state": "running",
+      "title": "Render delegated work as a tree",
+      "version": "68acab61fd2ef4503a1b32e6"
+    }
+  },
+  "request": {
+    "method": "work.graph",
+    "params": {
+      "id": "ct_wg_grouped"
+    }
+  },
+  "route": {
+    "harness": "fed-phone:graph",
+    "principal": "reserved:callosum"
+  }
+}

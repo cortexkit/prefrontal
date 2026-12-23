@@ -1,0 +1,1225 @@
+use super::*;
+use crate::callosum_consumer::{decode_targets_reply, PushDeviceReadResult};
+use crate::push_auth::OP_SENDER_KEY_ACK;
+use crate::push_sender::{PushFuture, PushSubmission, PushTransport};
+use crate::runtime_tests::others::push_auth::{
+    lab_phone, open_v2, test_store, Capture, ClientVaultTarget, LabVault, Roster,
+    MAC_SENDER_KEY_ID, MAC_SENDER_PK,
+};
+use prefrontal_core_store::ScratchDir;
+use serde_json::{json, Value};
+use std::sync::Mutex;
+
+#[path = "user_notice_push_tests.rs"]
+mod user_notice_tests;
+
+const ASK_ID: &str = "ask_redispatch";
+const DELIVERY_KEY: &str = "ask_redispatch:revision:1:round:1";
+
+/// Refuses submissions to the targets in `refused` with a terminal error, and
+/// accepts the rest.
+#[derive(Default)]
+struct Transport {
+    capture: Capture,
+    refused: Mutex<HashSet<String>>,
+    retryable: Mutex<HashSet<String>>,
+    retryable_reply: Mutex<Option<Value>>,
+    refuse_notice_kind: std::sync::atomic::AtomicBool,
+}
+
+impl PushTransport for Transport {
+    fn submit<'a>(&'a self, submission: PushSubmission) -> PushFuture<'a, Value> {
+        let refused = self
+            .refused
+            .lock()
+            .unwrap()
+            .contains(&submission.target_x25519_pubkey_hex);
+        let retryable = self
+            .retryable
+            .lock()
+            .unwrap()
+            .contains(&submission.target_x25519_pubkey_hex);
+        let refused_kind = matches!(submission.kind, PushKind::Notice | PushKind::NoticeSummary)
+            && self.refuse_notice_kind.load(Ordering::SeqCst);
+        let retryable_reply = self.retryable_reply.lock().unwrap().clone();
+        self.capture.0.lock().unwrap().push(submission);
+        Box::pin(async move {
+            tokio::task::yield_now().await;
+            if refused_kind {
+                json!({"code":"fed_bad_request","message":"params.kind is unknown"})
+            } else if retryable {
+                retryable_reply
+                    .unwrap_or_else(|| json!({"ok":false,"retryable":true,"error":"unavailable"}))
+            } else if refused {
+                json!({"ok": false, "retryable": false, "error": "fed_bad_request"})
+            } else {
+                json!({"ok": true})
+            }
+        })
+    }
+}
+
+impl Transport {
+    fn take(&self) -> Vec<PushSubmission> {
+        std::mem::take(&mut *self.capture.0.lock().unwrap())
+    }
+}
+
+struct Rig {
+    _dir: ScratchDir,
+    manager: ManagerRuntime,
+    vault: Arc<LabVault>,
+    transport: Arc<Transport>,
+    roster: Arc<Roster>,
+}
+
+fn target_of(fingerprint: &str) -> String {
+    lab_phone(fingerprint, "", 1).target_x25519_pubkey_hex
+}
+
+async fn rig(name: &str, phones: &[(&str, &str)]) -> Rig {
+    let (dir, store) = test_store(name);
+    let path = dir.join("store.sqlite");
+    let mut manager =
+        ManagerRuntime::new_for_tests(store, dir.join("subc.json"), path, dir.join("project"));
+    let vault = LabVault::new();
+    manager.push_auth().replace_vault_for_test(vault.clone());
+    let transport = Arc::new(Transport::default());
+    // Both phones share one Callosum peer name; only fingerprints tell them apart.
+    let roster = Arc::new(Roster(Mutex::new(
+        phones
+            .iter()
+            .map(|(fingerprint, name)| lab_phone(fingerprint, name, 1))
+            .collect(),
+    )));
+    manager.configure_push_sender_transport_for_test(roster.clone(), transport.clone());
+    Rig {
+        _dir: dir,
+        manager,
+        vault,
+        transport,
+        roster,
+    }
+}
+
+async fn acknowledge(rig: &Rig, phone: &str) {
+    rig.manager
+        .push_auth()
+        .serve_phone_op(
+            OP_SENDER_KEY_ACK,
+            &json!({"keyIds": [MAC_SENDER_KEY_ID]}),
+            Some(phone),
+            1,
+        )
+        .await
+        .unwrap();
+}
+
+fn record_ask(rig: &Rig) -> prefrontal_core::ask::types::AskRequest {
+    record_ask_with_urgency(rig, "normal", true)
+}
+
+fn record_ask_with_urgency(
+    rig: &Rig,
+    urgency: &str,
+    blocking: bool,
+) -> prefrontal_core::ask::types::AskRequest {
+    record_ask_with_policy(
+        rig,
+        urgency,
+        blocking,
+        json!({"mode": "block", "effectiveAutonomy": 0.0}),
+    )
+}
+
+fn record_ask_with_policy(
+    rig: &Rig,
+    urgency: &str,
+    blocking: bool,
+    policy: Value,
+) -> prefrontal_core::ask::types::AskRequest {
+    let input = serde_json::from_value(json!({
+        "requestID": ASK_ID, "recipientKind": "user",
+        "askerSessionID": "ses_head", "question": "Release plan", "askedAt": 1000,
+        "urgency": urgency, "blocking": blocking,
+        "silencePolicy": policy
+    }))
+    .unwrap();
+    rig.manager
+        .store
+        .record_form_with_attachments_and_artifacts(
+            &input,
+            &json!("Release plan"),
+            &json!([{"id":"route", "kind":"text", "title":"Route", "recommended":""}]),
+            &[],
+            &[],
+            0,
+        )
+        .unwrap()
+}
+
+/// The keyed delivery `ask.record` plans, sent the way its dispatch sends it.
+async fn deliver(rig: &Rig, ask: &prefrontal_core::ask::types::AskRequest, now: i64) {
+    let result = json!({"request": rig.manager.store.ask_wire_projection(ask).unwrap()});
+    let plans = crate::push_sender::plan_ask_push_transitions(
+        "ask.record",
+        &Value::Null,
+        &result,
+        |id| rig.manager.store.get(id).unwrap(),
+        |_, _| false,
+    );
+    assert_eq!(plans[0].delivery_key.as_deref(), Some(DELIVERY_KEY));
+    rig.manager.push_ask_transition(&plans[0], now).await;
+}
+
+fn due_at(rig: &Rig, now: i64) -> usize {
+    rig.manager
+        .store
+        .due_push_redispatches(now, 100)
+        .unwrap()
+        .len()
+}
+
+fn statuses(rig: &Rig, device: &str) -> Vec<String> {
+    rig.manager
+        .store
+        .ask_push_receipts(ASK_ID)
+        .unwrap()
+        .into_iter()
+        .filter(|receipt| receipt.device == device)
+        .map(|receipt| receipt.apns_status)
+        .collect()
+}
+
+const LOOKUP_ERROR: &str = "fed_target_unavailable: could not read push device state";
+
+fn fail_lookup(rig: &Rig, phone: &str) {
+    let mut targets = rig.roster.0.lock().unwrap();
+    let target = targets
+        .iter_mut()
+        .find(|target| target.fingerprint == phone)
+        .unwrap();
+    target.push = decode_targets_reply(Ok(json!({"targets":[{
+        "fingerprint": phone, "name": target.name,
+        "target_x25519_pubkey_hex": target.target_x25519_pubkey_hex,
+        "error": {"code": "fed_target_unavailable", "message": "could not read push device state"}
+    }]})))
+    .unwrap()
+    .remove(0)
+    .push;
+    assert!(matches!(target.push, PushDeviceReadResult::LookupFailed(_)));
+}
+
+#[tokio::test]
+async fn lookup_retry_stops_after_four_attempts() {
+    let rig = rig("lookup-retry-cap", &[("phone-a", "A")]).await;
+    let ask = record_ask(&rig);
+    fail_lookup(&rig, "phone-a");
+    deliver(&rig, &ask, 1_000).await;
+    for now in [31_000, 91_000, 211_000] {
+        assert_eq!(due_at(&rig, now - 1), 0);
+        assert_eq!(due_at(&rig, now), 1);
+        assert_eq!(rig.manager.redispatch_due_pushes(now).await, 1);
+    }
+    assert_eq!(statuses(&rig, "phone-a"), vec![LOOKUP_ERROR; 4]);
+    assert_eq!(due_at(&rig, 212_000), 0);
+    assert_eq!(rig.manager.redispatch_due_pushes(500_000).await, 0);
+    assert_eq!(statuses(&rig, "phone-a").len(), 4);
+    assert!(rig.transport.take().is_empty());
+}
+
+#[tokio::test]
+async fn lookup_retries_skip_settled_or_expired_asks() {
+    for change in [
+        "answered_at",
+        "canceled_at",
+        "auto_proceeded_at",
+        "deadline",
+    ] {
+        let rig = rig("lookup-settled-ask", &[("phone-a", "A")]).await;
+        acknowledge(&rig, "phone-a").await;
+        let ask = record_ask(&rig);
+        fail_lookup(&rig, "phone-a");
+        deliver(&rig, &ask, 1_000).await;
+        assert_eq!(due_at(&rig, 31_000), 1);
+        let conn = rusqlite::Connection::open(rig._dir.join("store.sqlite")).unwrap();
+        if change == "deadline" {
+            conn.execute(
+                "UPDATE ask_requests SET silence_policy_json=?1 WHERE request_id=?2",
+                rusqlite::params![
+                    json!({"mode":"veto_window","waitUntil":2000,"effectiveAutonomy":0.5})
+                        .to_string(),
+                    ASK_ID
+                ],
+            )
+            .unwrap();
+        } else {
+            conn.execute(
+                &format!("UPDATE ask_requests SET {change}=2000 WHERE request_id=?1"),
+                [ASK_ID],
+            )
+            .unwrap();
+        }
+        *rig.roster.0.lock().unwrap() = vec![lab_phone("phone-a", "A", 1)];
+        assert_eq!(
+            rig.manager.redispatch_due_pushes(31_000).await,
+            0,
+            "{change}"
+        );
+        assert!(rig.transport.take().is_empty(), "{change}");
+        assert_eq!(due_at(&rig, 31_000), 0, "{change}");
+    }
+}
+
+#[tokio::test]
+async fn device_states_and_invalid_lookup_replies_never_schedule_retries() {
+    for push in [
+        Some(json!({"state":"no_device"})),
+        Some(json!({"state":"needs_reenrollment"})),
+        Some(json!({"state":"no_route"})),
+        Some(json!({"state":"unknown"})),
+        None,
+    ] {
+        let rig = rig("lookup-nonretryable", &[("phone-a", "A")]).await;
+        let ask = record_ask(&rig);
+        rig.roster.0.lock().unwrap()[0].push = decode_targets_reply(Ok(json!({"targets":[{
+            "fingerprint":"phone-a", "name":"A", "target_x25519_pubkey_hex":target_of("phone-a"), "push":push
+        }]}))).unwrap().remove(0).push;
+        deliver(&rig, &ask, 1_000).await;
+        assert_eq!(due_at(&rig, 31_000), 0, "{push:?}");
+        assert!(rig.transport.take().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn missing_first_delivery_is_swept_once_only_after_sixty_seconds() {
+    let rig = rig("push-missing-first", &[("phone-a", "iPhone")]).await;
+    acknowledge(&rig, "phone-a").await;
+    record_ask_with_urgency(&rig, "normal", false);
+    assert!(rig
+        .manager
+        .store
+        .ask_push_receipts(ASK_ID)
+        .unwrap()
+        .is_empty());
+    for now in [60_999, 61_000] {
+        assert_eq!(rig.manager.redispatch_due_pushes(now).await, 0);
+        assert!(rig.transport.take().is_empty());
+    }
+    assert_eq!(rig.manager.redispatch_due_pushes(61_001).await, 1);
+    let sent = rig.transport.take();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(open_v2(&sent[0], MAC_SENDER_PK)["askId"], ASK_ID);
+    assert_eq!(statuses(&rig, "phone-a"), ["200"]);
+    assert_eq!(rig.manager.redispatch_due_pushes(10_000_000).await, 0);
+    assert!(rig.transport.take().is_empty());
+}
+
+#[tokio::test]
+async fn low_nonblocking_missing_first_delivery_is_never_swept() {
+    let rig = rig("push-missing-low", &[("phone-a", "iPhone")]).await;
+    acknowledge(&rig, "phone-a").await;
+    record_ask_with_urgency(&rig, "low", false);
+    for now in [61_001, 10_000_000] {
+        assert_eq!(rig.manager.redispatch_due_pushes(now).await, 0);
+    }
+    assert!(rig.transport.take().is_empty());
+    assert!(rig
+        .manager
+        .store
+        .ask_push_receipts(ASK_ID)
+        .unwrap()
+        .is_empty());
+}
+
+#[tokio::test]
+async fn answered_or_cancelled_missing_first_deliveries_are_not_swept() {
+    for answered in [false, true] {
+        let rig = rig("push-missing-settled", &[("phone-a", "iPhone")]).await;
+        acknowledge(&rig, "phone-a").await;
+        record_ask(&rig);
+        if answered {
+            rig.manager
+                .store
+                .persist_form_answers_by_at_revision(
+                    ASK_ID,
+                    &json!({"route": "ship"}),
+                    2000,
+                    None,
+                    Some(1),
+                )
+                .unwrap();
+            assert_eq!(
+                rig.manager.store.get(ASK_ID).unwrap().unwrap().answered_at,
+                Some(2000)
+            );
+        } else {
+            AskStore::mark_canceled_by_request_id(rig.manager.store.as_ref(), ASK_ID, 2000)
+                .unwrap();
+        }
+        assert_eq!(rig.manager.redispatch_due_pushes(61_001).await, 0);
+        assert!(rig.transport.take().is_empty());
+        assert!(rig
+            .manager
+            .store
+            .ask_push_receipts(ASK_ID)
+            .unwrap()
+            .is_empty());
+    }
+}
+
+#[tokio::test]
+async fn expired_missing_first_delivery_is_not_swept_before_auto_proceed_is_recorded() {
+    let rig = rig("push-missing-expired", &[("phone-a", "iPhone")]).await;
+    acknowledge(&rig, "phone-a").await;
+    record_ask_with_policy(
+        &rig,
+        "normal",
+        false,
+        json!({"mode": "veto_window", "waitUntil": 61_001, "effectiveAutonomy": 0.5}),
+    );
+    assert_eq!(rig.manager.redispatch_due_pushes(61_001).await, 0);
+    assert!(rig.transport.take().is_empty());
+    assert!(rig
+        .manager
+        .store
+        .ask_push_receipts(ASK_ID)
+        .unwrap()
+        .is_empty());
+}
+
+#[tokio::test]
+async fn missing_first_sweep_racing_the_first_send_delivers_once() {
+    let rig = rig("push-missing-race", &[("phone-a", "iPhone")]).await;
+    acknowledge(&rig, "phone-a").await;
+    let ask = record_ask(&rig);
+    let ((), recovered) = tokio::join!(
+        biased;
+        deliver(&rig, &ask, 61_001),
+        rig.manager.redispatch_due_pushes(61_001),
+    );
+    assert!(recovered <= 1);
+    assert_eq!(
+        rig.vault.seals.load(Ordering::SeqCst),
+        2,
+        "both paths prepared before either receipt was committed"
+    );
+    assert_eq!(rig.transport.take().len(), 1);
+    assert_eq!(statuses(&rig, "phone-a"), ["200"]);
+    assert_eq!(rig.manager.redispatch_due_pushes(10_000_000).await, 0);
+    assert!(rig.transport.take().is_empty());
+}
+
+#[test]
+fn delivery_no_submission_paths_log_one_reason_per_revision() {
+    let output = std::process::Command::new(prefrontal_test_support::current_test_exe().unwrap())
+        .args([
+            "--exact",
+            "push_redispatch::tests::delivery_no_submission_logging_fixture",
+            "--ignored",
+            "--nocapture",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    let lines = stderr
+        .lines()
+        .filter(|line| line.starts_with("[push] delivery "))
+        .collect::<Vec<_>>();
+    assert_eq!(lines.len(), 5, "{stderr}");
+    for (revision, reason) in [
+        (1, "receipt_read_failed"),
+        (2, "form_read_failed"),
+        (3, "empty_roster"),
+        (4, "seal_unavailable:vault_unavailable"),
+        (5, "receipt_write_failed"),
+    ] {
+        let key = format!("{ASK_ID}:revision:{revision}:round:1");
+        let matching = lines
+            .iter()
+            .filter(|line| line.contains(&key))
+            .collect::<Vec<_>>();
+        assert_eq!(matching.len(), 1, "{stderr}");
+        assert!(matching[0].contains(reason), "{stderr}");
+    }
+}
+
+#[tokio::test]
+#[ignore = "subprocess fixture for stderr assertions"]
+async fn delivery_no_submission_logging_fixture() {
+    static DENIED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    for revision in 1..=5 {
+        let phones = if revision == 3 {
+            &[][..]
+        } else {
+            &[("phone-a", "iPhone")][..]
+        };
+        let rig = rig("push-no-submission-log", phones).await;
+        acknowledge(&rig, "phone-a").await;
+        let ask = record_ask(&rig);
+        match revision {
+            1 => rig
+                .manager
+                .store
+                .deny_sql_table_read("ask_push_delivery", &DENIED),
+            2 => rig
+                .manager
+                .store
+                .deny_sql_table_read("ask_requests", &DENIED),
+            4 => rig.vault.down.store(true, Ordering::SeqCst),
+            5 => rig
+                .manager
+                .store
+                .fail_ask_push_receipt_writes_for_test()
+                .unwrap(),
+            _ => (),
+        }
+        let key = crate::push_sender::ask_delivery_key(ASK_ID, revision, 1);
+        for now in [1000, 2000] {
+            rig.manager
+                .push_ask_to_devices(
+                    &ask,
+                    PushKind::Delivery,
+                    1000,
+                    now,
+                    Some(&key),
+                    None,
+                    None,
+                    Some(
+                        &prefrontal_core_store::presence_delivery::AskPresenceTarget::Revision(
+                            revision,
+                        ),
+                    ),
+                    None,
+                )
+                .await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_unacknowledged_phone_schedules_no_retry_then_receives_a_later_v2_push() {
+    let rig = rig("push-unacknowledged-no-retry", &[("phone-a", "iPhone")]).await;
+    let ask = record_ask(&rig);
+    deliver(&rig, &ask, 1000).await;
+    assert!(rig.transport.take().is_empty());
+    assert_eq!(
+        statuses(&rig, "phone-a"),
+        ["seal_unavailable:sender_key_unacknowledged"]
+    );
+    assert_eq!(due_at(&rig, i64::MAX), 0);
+    assert_eq!(rig.manager.redispatch_due_pushes(10_000_000).await, 0);
+    assert_eq!(statuses(&rig, "phone-a").len(), 1);
+    assert_eq!(rig.vault.reads.load(Ordering::SeqCst), 0);
+    assert_eq!(rig.vault.seals.load(Ordering::SeqCst), 0);
+
+    acknowledge(&rig, "phone-a").await;
+    deliver(&rig, &ask, 10_000_001).await;
+    let sent = rig.transport.take();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].sealed_payload[0], 2);
+    assert_eq!(open_v2(&sent[0], MAC_SENDER_PK)["askId"], ASK_ID);
+    assert_eq!(due_at(&rig, i64::MAX), 0);
+}
+
+#[tokio::test]
+async fn a_vault_outage_then_recovery_delivers_exactly_once_to_the_acknowledged_phone() {
+    let rig = rig("push-redispatch-recovery", &[("phone-a", "iPhone")]).await;
+    acknowledge(&rig, "phone-a").await;
+    let ask = record_ask(&rig);
+    rig.vault.down.store(true, Ordering::SeqCst);
+    deliver(&rig, &ask, 1000).await;
+    assert!(rig.transport.take().is_empty(), "nothing is sent in Base");
+    assert_eq!(
+        statuses(&rig, "phone-a"),
+        ["seal_unavailable:vault_unavailable"]
+    );
+
+    assert_eq!(rig.manager.redispatch_due_pushes(30_999).await, 0);
+    rig.vault.down.store(false, Ordering::SeqCst);
+    assert_eq!(rig.manager.redispatch_due_pushes(31_000).await, 1);
+    let sent = rig.transport.take();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(open_v2(&sent[0], MAC_SENDER_PK)["askId"], ASK_ID);
+
+    assert_eq!(rig.manager.redispatch_due_pushes(10_000_000).await, 0);
+    deliver(&rig, &ask, 10_000_000).await;
+    assert!(
+        rig.transport.take().is_empty(),
+        "the phone already accepted it"
+    );
+}
+
+#[tokio::test]
+async fn retryable_seal_failure_calls_vault_once_and_leaves_push_due_for_redispatch() {
+    let rig = rig("push-client-single-seal", &[("phone-a", "iPhone")]).await;
+    let target = ClientVaultTarget::new(rig.vault.clone());
+    rig.manager
+        .push_auth()
+        .replace_vault_for_test(target.sender_vault());
+    acknowledge(&rig, "phone-a").await;
+    let ask = record_ask(&rig);
+
+    target.retryable_failure.store(true, Ordering::SeqCst);
+    deliver(&rig, &ask, 1000).await;
+    assert_eq!(
+        target.calls.load(Ordering::SeqCst),
+        1,
+        "seal must not retry in-call"
+    );
+    assert_eq!(
+        statuses(&rig, "phone-a"),
+        ["seal_unavailable:vault_unavailable"]
+    );
+    assert!(rig.transport.take().is_empty(), "no Base fallback");
+    assert_eq!(due_at(&rig, 30_999), 0);
+    assert_eq!(due_at(&rig, 31_000), 1);
+    assert_eq!(rig.manager.redispatch_due_pushes(30_999).await, 0);
+    assert_eq!(target.calls.load(Ordering::SeqCst), 1);
+
+    target.retryable_failure.store(false, Ordering::SeqCst);
+    assert_eq!(rig.manager.redispatch_due_pushes(31_000).await, 1);
+    assert_eq!(target.calls.load(Ordering::SeqCst), 2);
+    let sent = rig.transport.take();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(open_v2(&sent[0], MAC_SENDER_PK)["askId"], ASK_ID);
+    assert_eq!(due_at(&rig, i64::MAX), 0);
+}
+
+#[tokio::test]
+async fn malformed_published_seal_reply_keeps_vault_reply_invalid_receipt() {
+    use base64::Engine as _;
+    let encode = |bytes: &[u8]| base64::engine::general_purpose::STANDARD.encode(bytes);
+    // Missing fields, short encapsulated keys, short tags, and malformed key
+    // IDs are retryable vault reply failures, not payload errors.
+    for reply in [
+        json!({}),
+        json!({"enc_b64": "AA==", "ciphertext_b64": "AA==", "key_id": MAC_SENDER_KEY_ID}),
+        json!({"enc_b64": encode(&[0; 32]), "ciphertext_b64": "AA==", "key_id": MAC_SENDER_KEY_ID}),
+        json!({"enc_b64": encode(&[0; 32]), "ciphertext_b64": encode(&[0; 16]), "key_id": "bad-key-id"}),
+    ] {
+        let rig = rig("push-client-malformed-seal", &[("phone-a", "iPhone")]).await;
+        let target = ClientVaultTarget::new(rig.vault.clone());
+        rig.manager
+            .push_auth()
+            .replace_vault_for_test(target.sender_vault());
+        acknowledge(&rig, "phone-a").await;
+        *target.seal_reply.lock().unwrap() = Some(reply);
+        let ask = record_ask(&rig);
+        deliver(&rig, &ask, 1000).await;
+        assert_eq!(
+            statuses(&rig, "phone-a").last().unwrap(),
+            "seal_unavailable:vault_reply_invalid"
+        );
+        assert!(rig.transport.take().is_empty());
+        assert_eq!(due_at(&rig, i64::MAX), 1);
+        assert_eq!(target.calls.load(Ordering::SeqCst), 1);
+    }
+}
+
+/// A roster that can fail its read, the way an absent or timed-out Callosum does.
+struct FlakyRoster {
+    inner: Arc<Roster>,
+    down: std::sync::atomic::AtomicBool,
+}
+
+impl crate::callosum_consumer::PushTargetsLookup for FlakyRoster {
+    fn read(&self) -> crate::callosum_consumer::PushTargetsLookupFuture<'_> {
+        if self.down.load(Ordering::SeqCst) {
+            return Box::pin(async { Err("Callosum absent".to_owned()) });
+        }
+        crate::callosum_consumer::PushTargetsLookup::read(self.inner.as_ref())
+    }
+}
+
+fn flaky_roster(rig: &mut Rig) -> Arc<FlakyRoster> {
+    let roster = Arc::new(FlakyRoster {
+        inner: rig.roster.clone(),
+        down: std::sync::atomic::AtomicBool::new(false),
+    });
+    rig.manager
+        .configure_push_sender_transport_for_test(roster.clone(), rig.transport.clone());
+    roster
+}
+
+#[tokio::test]
+async fn a_failed_roster_read_on_first_send_leaves_the_ask_to_the_first_send_sweep() {
+    let mut rig = rig("push-roster-down-first", &[("phone-a", "iPhone")]).await;
+    let roster = flaky_roster(&mut rig);
+    acknowledge(&rig, "phone-a").await;
+    let ask = record_ask(&rig);
+    roster.down.store(true, Ordering::SeqCst);
+    deliver(&rig, &ask, 1000).await;
+    assert!(rig.transport.take().is_empty());
+    assert!(
+        rig.manager
+            .store
+            .ask_push_receipts(ASK_ID)
+            .unwrap()
+            .is_empty(),
+        "no phone was tried, so no receipt may end first-send recovery"
+    );
+    roster.down.store(false, Ordering::SeqCst);
+    assert_eq!(rig.manager.redispatch_due_pushes(61_001).await, 1);
+    assert_eq!(rig.transport.take().len(), 1);
+    assert_eq!(statuses(&rig, "phone-a"), ["200"]);
+}
+
+#[tokio::test]
+async fn a_failed_roster_read_during_a_retry_keeps_the_phone_due() {
+    let mut rig = rig("push-roster-down-retry", &[("phone-a", "iPhone")]).await;
+    let roster = flaky_roster(&mut rig);
+    acknowledge(&rig, "phone-a").await;
+    let ask = record_ask(&rig);
+    rig.vault.down.store(true, Ordering::SeqCst);
+    deliver(&rig, &ask, 1000).await;
+    rig.vault.down.store(false, Ordering::SeqCst);
+    roster.down.store(true, Ordering::SeqCst);
+    assert_eq!(rig.manager.redispatch_due_pushes(31_000).await, 0);
+    assert!(rig.transport.take().is_empty());
+    assert_eq!(
+        due_at(&rig, 31_000),
+        1,
+        "the retry survives the failed read"
+    );
+    roster.down.store(false, Ordering::SeqCst);
+    assert_eq!(rig.manager.redispatch_due_pushes(31_000).await, 1);
+    assert_eq!(rig.transport.take().len(), 1);
+    assert_eq!(due_at(&rig, i64::MAX), 0);
+}
+
+#[tokio::test]
+async fn a_delivery_planned_before_its_ask_settled_is_not_sent() {
+    use prefrontal_core::ask::store::AskStore;
+    let rig = rig("push-settled-before-send", &[("phone-a", "iPhone")]).await;
+    acknowledge(&rig, "phone-a").await;
+    let ask = record_ask(&rig);
+    let result = json!({"request": rig.manager.store.ask_wire_projection(&ask).unwrap()});
+    let plans = crate::push_sender::plan_ask_push_transitions(
+        "ask.record",
+        &Value::Null,
+        &result,
+        |id| rig.manager.store.get(id).unwrap(),
+        |_, _| false,
+    );
+    AskStore::mark_canceled_by_request_id(rig.manager.store.as_ref(), ASK_ID, 2000).unwrap();
+    rig.manager.push_ask_transition(&plans[0], 3000).await;
+    assert!(
+        rig.transport.take().is_empty(),
+        "no banner for a settled ask"
+    );
+    assert_eq!(due_at(&rig, i64::MAX), 0);
+}
+
+/// Accepts every push, and cancels the ask while its delivery is submitted.
+struct SettlingTransport {
+    store: Arc<prefrontal_core_store::AlfonsoCoreStore>,
+    capture: Capture,
+}
+
+impl PushTransport for SettlingTransport {
+    fn submit<'a>(&'a self, submission: PushSubmission) -> PushFuture<'a, Value> {
+        if submission.kind == PushKind::Delivery {
+            prefrontal_core::ask::store::AskStore::mark_canceled_by_request_id(
+                self.store.as_ref(),
+                ASK_ID,
+                2000,
+            )
+            .unwrap();
+        }
+        self.capture.0.lock().unwrap().push(submission);
+        Box::pin(async { json!({"ok": true}) })
+    }
+}
+
+#[tokio::test]
+async fn a_delivery_accepted_after_its_ask_settled_is_retracted_at_once() {
+    let mut rig = rig("push-settled-during-send", &[("phone-a", "iPhone")]).await;
+    let transport = Arc::new(SettlingTransport {
+        store: rig.manager.store.clone(),
+        capture: Capture::default(),
+    });
+    rig.manager
+        .configure_push_sender_transport_for_test(rig.roster.clone(), transport.clone());
+    acknowledge(&rig, "phone-a").await;
+    let ask = record_ask(&rig);
+    deliver(&rig, &ask, 1000).await;
+    let kinds: Vec<_> = transport
+        .capture
+        .0
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|submission| submission.kind)
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            PushKind::Delivery,
+            PushKind::Retraction,
+            PushKind::AskResolved
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_desktop_routed_ask_is_rechecked_at_most_every_five_minutes() {
+    let rig = rig("push-desktop-recheck", &[("phone-a", "iPhone")]).await;
+    acknowledge(&rig, "phone-a").await;
+    let ask = record_ask(&rig);
+    let presence = &rig.manager.status_line_holder().presence;
+    let at = |location| cortexkit_presence::Summary {
+        location,
+        watching: vec![],
+    };
+    presence.set_get_for_test(at(cortexkit_presence::Where::Computer), i64::MAX);
+    deliver(&rig, &ask, 1000).await;
+    assert!(rig.transport.take().is_empty(), "routed to the desktop");
+    let decided = || {
+        rig.manager
+            .store
+            .presence_deliveries("ask", &[ASK_ID.to_owned()])
+            .unwrap()[0]
+            .decided_at_ms
+    };
+    assert_eq!(decided(), 1000);
+    rig.manager.redispatch_due_pushes(61_001).await;
+    assert_eq!(
+        decided(),
+        1000,
+        "presence is not asked again within five minutes"
+    );
+    rig.manager.redispatch_due_pushes(301_000).await;
+    assert_eq!(decided(), 301_000);
+    assert!(rig.transport.take().is_empty());
+    // The person walks away: the next check after five minutes reaches the phone.
+    presence.set_get_for_test(at(cortexkit_presence::Where::Away), i64::MAX);
+    rig.manager.redispatch_due_pushes(361_000).await;
+    assert!(rig.transport.take().is_empty());
+    rig.manager.redispatch_due_pushes(601_000).await;
+    assert_eq!(rig.transport.take().len(), 1);
+}
+
+#[tokio::test]
+async fn a_presence_held_retry_reaches_the_phone_at_the_next_recheck() {
+    let rig = rig("push-retry-presence", &[("phone-a", "iPhone")]).await;
+    acknowledge(&rig, "phone-a").await;
+    let ask = record_ask(&rig);
+    set_presence(&rig, cortexkit_presence::Where::Away);
+    rig.vault.down.store(true, Ordering::SeqCst);
+    deliver(&rig, &ask, 1_000).await;
+    assert_eq!(due_at(&rig, 31_000), 1);
+
+    rig.vault.down.store(false, Ordering::SeqCst);
+    set_presence(&rig, cortexkit_presence::Where::Computer);
+    assert_eq!(rig.manager.redispatch_due_pushes(31_000).await, 0);
+    assert!(rig.transport.take().is_empty());
+    assert_eq!(
+        statuses(&rig, "phone-a"),
+        ["seal_unavailable:vault_unavailable"],
+        "holding a retry must not record a failed attempt"
+    );
+
+    set_presence(&rig, cortexkit_presence::Where::Away);
+    assert_eq!(rig.manager.redispatch_due_pushes(330_999).await, 0);
+    assert!(rig.transport.take().is_empty());
+    assert_eq!(rig.manager.redispatch_due_pushes(331_000).await, 1);
+    assert_eq!(rig.transport.take().len(), 1);
+    assert_eq!(
+        statuses(&rig, "phone-a"),
+        ["seal_unavailable:vault_unavailable", "200"]
+    );
+    assert_eq!(due_at(&rig, i64::MAX), 0);
+}
+
+fn set_presence(rig: &Rig, location: cortexkit_presence::Where) {
+    rig.manager.status_line_holder().presence.set_get_for_test(
+        cortexkit_presence::Summary {
+            location,
+            watching: vec![],
+        },
+        i64::MAX,
+    );
+}
+
+async fn plan_follow_up(rig: &Rig) -> crate::push_sender::PlannedAskPush {
+    acknowledge(rig, "phone-a").await;
+    let ask = record_ask(rig);
+    set_presence(rig, cortexkit_presence::Where::Away);
+    deliver(rig, &ask, 1_000).await;
+    assert_eq!(rig.transport.take().len(), 1);
+    rig.manager
+        .store
+        .persist_form_answers_by_at_revision(
+            ASK_ID,
+            &json!({"route": "ship"}),
+            2_000,
+            None,
+            Some(1),
+        )
+        .unwrap();
+    let updated = rig
+        .manager
+        .store
+        .follow_up_user_ask_form(
+            ASK_ID,
+            "ses_head",
+            &json!([{"id":"route_two", "kind":"text", "title":"Second route", "recommended":""}]),
+            Some(1),
+            None,
+            3_000,
+        )
+        .unwrap();
+    let prefrontal_core_store::UpdateUserAskResult::Updated(reopened) = updated else {
+        panic!("expected a follow-up round");
+    };
+    let result = json!({"status": "updated", "followUp": true,
+        "request": rig.manager.store.ask_wire_projection(&reopened).unwrap()});
+    let mut plans = crate::push_sender::plan_ask_push_transitions(
+        "ask.update_user_ask",
+        &Value::Null,
+        &result,
+        |id| rig.manager.store.get(id).unwrap(),
+        |_, _| false,
+    );
+    assert_eq!(plans.len(), 1);
+    let plan = plans.pop().unwrap();
+    assert_eq!(
+        plan.delivery_key.as_deref(),
+        Some("ask_redispatch:revision:2:round:2")
+    );
+    plan
+}
+
+#[tokio::test]
+async fn a_presence_held_follow_up_round_reaches_the_phone_once() {
+    let rig = rig("push-follow-up-presence", &[("phone-a", "iPhone")]).await;
+    let plan = plan_follow_up(&rig).await;
+    set_presence(&rig, cortexkit_presence::Where::Computer);
+    rig.manager.push_ask_transition(&plan, 3_000).await;
+    assert!(rig.transport.take().is_empty());
+    assert_eq!(
+        statuses(&rig, "phone-a"),
+        ["200"],
+        "only round one reached the phone"
+    );
+
+    set_presence(&rig, cortexkit_presence::Where::Away);
+    assert_eq!(rig.manager.redispatch_due_pushes(302_999).await, 0);
+    assert!(rig.transport.take().is_empty());
+    assert_eq!(rig.manager.redispatch_due_pushes(303_000).await, 1);
+    assert_eq!(rig.transport.take().len(), 1);
+    assert_eq!(statuses(&rig, "phone-a"), ["200", "200"]);
+    assert_eq!(rig.manager.redispatch_due_pushes(603_000).await, 0);
+    assert!(
+        rig.transport.take().is_empty(),
+        "the phone already has round two"
+    );
+}
+
+#[tokio::test]
+async fn a_follow_up_round_is_recovered_after_a_roster_outage() {
+    let mut rig = rig("push-follow-up-roster", &[("phone-a", "iPhone")]).await;
+    let roster = flaky_roster(&mut rig);
+    let plan = plan_follow_up(&rig).await;
+    roster.down.store(true, Ordering::SeqCst);
+    rig.manager.push_ask_transition(&plan, 3_000).await;
+    assert!(rig.transport.take().is_empty());
+    assert_eq!(statuses(&rig, "phone-a"), ["200"]);
+
+    roster.down.store(false, Ordering::SeqCst);
+    assert_eq!(rig.manager.redispatch_due_pushes(63_001).await, 1);
+    assert_eq!(rig.transport.take().len(), 1);
+    assert_eq!(statuses(&rig, "phone-a"), ["200", "200"]);
+}
+
+#[tokio::test]
+async fn a_settled_ask_is_never_retried() {
+    use prefrontal_core::ask::store::AskStore;
+    let rig = rig("push-redispatch-settled", &[("phone-a", "iPhone")]).await;
+    acknowledge(&rig, "phone-a").await;
+    let ask = record_ask(&rig);
+    rig.vault.down.store(true, Ordering::SeqCst);
+    deliver(&rig, &ask, 1000).await;
+    set_presence(&rig, cortexkit_presence::Where::Computer);
+    assert_eq!(rig.manager.redispatch_due_pushes(31_000).await, 0);
+    assert_eq!(due_at(&rig, 331_000), 1);
+    AskStore::mark_canceled_by_request_id(rig.manager.store.as_ref(), ASK_ID, 32_000).unwrap();
+    rig.vault.down.store(false, Ordering::SeqCst);
+    set_presence(&rig, cortexkit_presence::Where::Away);
+    assert_eq!(rig.manager.redispatch_due_pushes(331_000).await, 0);
+    assert!(rig.transport.take().is_empty());
+    assert_eq!(
+        due_at(&rig, i64::MAX),
+        0,
+        "the retry is dropped once settled"
+    );
+}
+
+#[tokio::test]
+async fn a_retry_racing_an_ordinary_redispatch_sends_once() {
+    let rig = rig("push-redispatch-race", &[("phone-a", "iPhone")]).await;
+    acknowledge(&rig, "phone-a").await;
+    let ask = record_ask(&rig);
+    rig.vault.down.store(true, Ordering::SeqCst);
+    deliver(&rig, &ask, 1000).await;
+    rig.vault.down.store(false, Ordering::SeqCst);
+    let (resent, ()) = tokio::join!(
+        rig.manager.redispatch_due_pushes(31_000),
+        deliver(&rig, &ask, 31_000),
+    );
+    assert!(resent <= 1);
+    assert_eq!(rig.transport.take().len(), 1);
+    assert_eq!(due_at(&rig, i64::MAX), 0);
+}
+
+#[tokio::test]
+async fn retries_back_off_over_consecutive_failures() {
+    let rig = rig("push-redispatch-backoff", &[("phone-a", "iPhone")]).await;
+    acknowledge(&rig, "phone-a").await;
+    let ask = record_ask(&rig);
+    rig.vault.down.store(true, Ordering::SeqCst);
+    deliver(&rig, &ask, 1000).await;
+    // 30 s after the first failure, then 60 s, then 120 s.
+    let mut failed_at = 1000;
+    for wait in [30_000, 60_000, 120_000] {
+        assert_eq!(
+            due_at(&rig, failed_at + wait - 1),
+            0,
+            "not due before {wait} ms"
+        );
+        assert_eq!(due_at(&rig, failed_at + wait), 1, "due after {wait} ms");
+        failed_at += wait;
+        rig.manager.redispatch_due_pushes(failed_at).await;
+    }
+    assert_eq!(statuses(&rig, "phone-a").len(), 4);
+    assert!(rig.transport.take().is_empty());
+}
+
+#[tokio::test]
+async fn phones_sharing_a_peer_name_keep_separate_receipts() {
+    let rig = rig(
+        "push-redispatch-shared-name",
+        &[("phone-a", "iPhone"), ("phone-b", "iPhone")],
+    )
+    .await;
+    acknowledge(&rig, "phone-a").await;
+    acknowledge(&rig, "phone-b").await;
+    let ask = record_ask(&rig);
+    rig.transport
+        .refused
+        .lock()
+        .unwrap()
+        .insert(target_of("phone-b"));
+    deliver(&rig, &ask, 1000).await;
+    assert_eq!(rig.transport.take().len(), 2);
+    rig.transport.refused.lock().unwrap().clear();
+    // Phone B's failure is its own: the same-named phone A's acceptance does
+    // not cover it.
+    deliver(&rig, &ask, 2000).await;
+    let sent = rig.transport.take();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].target_x25519_pubkey_hex, target_of("phone-b"));
+    assert_eq!(statuses(&rig, "phone-a"), ["200"]);
+    assert_eq!(statuses(&rig, "phone-b").len(), 2);
+}
+
+fn notice(id: &str) -> crate::session_notice::Notice {
+    crate::session_notice::Notice {
+        round: 0,
+        elicitation_id: id.into(),
+        purpose: "escalated".into(),
+        asker: Some(crate::session_notice::SessionRef {
+            scope_ref: "scope-asker".into(),
+            scope_epoch: 1,
+        }),
+        head: Some(crate::session_notice::SessionRef {
+            scope_ref: "scope-head".into(),
+            scope_epoch: 1,
+        }),
+        fields: json!({}),
+    }
+}
+
+#[tokio::test]
+async fn an_elicitation_accepted_on_phone_a_still_reaches_phone_b() {
+    let rig = rig(
+        "push-redispatch-elicitation",
+        &[("phone-a", "iPhone"), ("phone-b", "iPad")],
+    )
+    .await;
+    acknowledge(&rig, "phone-a").await;
+    acknowledge(&rig, "phone-b").await;
+    let notice = notice("acc_redispatch");
+    rig.transport
+        .refused
+        .lock()
+        .unwrap()
+        .insert(target_of("phone-b"));
+    rig.manager
+        .push_tool_permission_notice_to(&notice, None)
+        .await;
+    assert_eq!(rig.transport.take().len(), 2);
+    rig.transport.refused.lock().unwrap().clear();
+    rig.manager
+        .push_tool_permission_notice_to(&notice, None)
+        .await;
+    let sent = rig.transport.take();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].target_x25519_pubkey_hex, target_of("phone-b"));
+}
+
+#[tokio::test]
+async fn reopened_elicitation_redispatch_uses_the_receipts_round() {
+    for round_one_closed in [false, true] {
+        let rig = rig("push-redispatch-reopened", &[("phone-a", "iPhone")]).await;
+        acknowledge(&rig, "phone-a").await;
+        rig.vault.down.store(true, Ordering::SeqCst);
+        for round in [0, 1] {
+            let notice = crate::session_notice::Notice::parse(json!({
+                "elicitation_id":"el_retry_rounds", "purpose":"escalated", "round":round,
+                "fields":{"card_kind":"config_plan","subject":"Grace in project CortexKit"}
+            }))
+            .unwrap();
+            let body = serde_json::to_string(&notice).unwrap();
+            rig.manager
+                .store
+                .record_tool_permission_notice(
+                    "el_retry_rounds",
+                    "escalated",
+                    &body,
+                    None,
+                    None,
+                    &[],
+                    1,
+                )
+                .unwrap();
+            rig.manager
+                .push_tool_permission_notice_to(&notice, None)
+                .await;
+            if round == 0 || round_one_closed {
+                let body = json!({"elicitation_id":"el_retry_rounds","purpose":"settled","round":round,"fields":{"outcome":"answered"}}).to_string();
+                rig.manager
+                    .store
+                    .record_tool_permission_notice(
+                        "el_retry_rounds",
+                        "settled",
+                        &body,
+                        None,
+                        None,
+                        &[],
+                        2,
+                    )
+                    .unwrap();
+            }
+        }
+        assert!(rig.transport.take().is_empty());
+        assert_eq!(due_at(&rig, i64::MAX), 2);
+        rig.vault.down.store(false, Ordering::SeqCst);
+        assert_eq!(
+            rig.manager.redispatch_due_pushes(i64::MAX - 1).await,
+            usize::from(!round_one_closed)
+        );
+        assert_eq!(rig.transport.take().len(), usize::from(!round_one_closed));
+        let key = crate::session_notice::elicitation_push_key_in_round(
+            "el_retry_rounds",
+            PushKind::Delivery,
+            1,
+        );
+        assert_eq!(
+            rig.manager
+                .store
+                .ask_accepted_push_devices_for_key("el_retry_rounds", &key)
+                .unwrap()
+                .len(),
+            usize::from(!round_one_closed)
+        );
+        assert_eq!(due_at(&rig, i64::MAX), 0);
+    }
+}
+
+#[tokio::test]
+async fn a_pending_elicitation_is_retried_until_it_settles() {
+    let rig = rig(
+        "push-redispatch-elicitation-retry",
+        &[("phone-a", "iPhone")],
+    )
+    .await;
+    acknowledge(&rig, "phone-a").await;
+    let id = "acc_retry";
+    let body = serde_json::to_string(&notice(id)).unwrap();
+    rig.manager
+        .store
+        .record_tool_permission_notice(id, "escalated", &body, None, None, &[], 1)
+        .unwrap();
+    rig.vault.down.store(true, Ordering::SeqCst);
+    rig.manager
+        .push_tool_permission_notice_to(&notice(id), None)
+        .await;
+    assert!(rig.transport.take().is_empty());
+    let due = rig
+        .manager
+        .store
+        .due_push_redispatches(i64::MAX, 10)
+        .unwrap();
+    assert_eq!(due.len(), 1);
+    rig.vault.down.store(false, Ordering::SeqCst);
+    assert_eq!(rig.manager.redispatch_due_pushes(i64::MAX - 1).await, 1);
+    assert_eq!(rig.transport.take().len(), 1);
+    assert_eq!(due_at(&rig, i64::MAX), 0);
+}
+
+/// Recovers a failed device lookup while desktop presence holds its first retry.
+async fn lookup_failure_then_desktop(name: &str) -> Rig {
+    let rig = rig(name, &[("phone-a", "iPhone")]).await;
+    acknowledge(&rig, "phone-a").await;
+    let ask = record_ask(&rig);
+    set_presence(&rig, cortexkit_presence::Where::Away);
+    fail_lookup(&rig, "phone-a");
+    deliver(&rig, &ask, 1_000).await;
+    assert_eq!(statuses(&rig, "phone-a"), [LOOKUP_ERROR]);
+    assert_eq!(due_at(&rig, 31_000), 1);
+    // The device lookup recovers, but the person is at the computer.
+    *rig.roster.0.lock().unwrap() = vec![lab_phone("phone-a", "iPhone", 1)];
+    set_presence(&rig, cortexkit_presence::Where::Computer);
+    assert_eq!(rig.manager.redispatch_due_pushes(31_000).await, 0);
+    assert!(rig.transport.take().is_empty());
+    rig
+}
+
+fn ask_deliveries(rig: &Rig) -> usize {
+    rig.transport
+        .take()
+        .into_iter()
+        .filter(|submission| submission.kind == PushKind::Delivery)
+        .count()
+}
+
+#[tokio::test]
+async fn lookup_retry_held_briefly_reaches_the_phone() {
+    let rig = lookup_failure_then_desktop("lookup-presence-brief").await;
+    set_presence(&rig, cortexkit_presence::Where::Away);
+    rig.manager.redispatch_due_pushes(331_000).await;
+    assert_eq!(ask_deliveries(&rig), 1);
+}
+
+#[tokio::test]
+async fn lookup_retry_held_past_its_expiry_still_reaches_the_phone() {
+    let rig = lookup_failure_then_desktop("lookup-presence-expired").await;
+    // The last desktop check runs late, and after the original 901_000 expiry.
+    for now in [331_000, 631_000, 938_000] {
+        assert_eq!(rig.manager.redispatch_due_pushes(now).await, 0);
+    }
+    assert_eq!(ask_deliveries(&rig), 0);
+    set_presence(&rig, cortexkit_presence::Where::Away);
+    assert_eq!(rig.manager.redispatch_due_pushes(1_237_999).await, 0);
+    assert_eq!(ask_deliveries(&rig), 0);
+    // The first check after the retry is due can also land late.
+    assert_eq!(rig.manager.redispatch_due_pushes(1_245_000).await, 1);
+    assert_eq!(ask_deliveries(&rig), 1);
+}

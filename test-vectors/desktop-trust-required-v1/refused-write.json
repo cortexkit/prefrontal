@@ -1,0 +1,21 @@
+{
+  "frame": "error",
+  "reply": {
+    "code": "operator_carrier_required",
+    "message": "ask.persist_answer is admitted only for the desktop app the daemon trusts; trust this build with `ck app trust`"
+  },
+  "request": {
+    "method": "ask.persist_answer",
+    "params": {
+      "answer": "Yes",
+      "answeredAt": 2000,
+      "requestID": "ask-trust-desktop"
+    }
+  },
+  "route": {
+    "harness": "ck-desktop",
+    "principal": "direct",
+    "scope": null,
+    "session": "ckdesk-install"
+  }
+}

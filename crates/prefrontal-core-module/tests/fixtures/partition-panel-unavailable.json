@@ -1,0 +1,36 @@
+{
+  "panel": [{"routeKey":"openai/gpt-6-astra","promptParams":{"variant":"xhigh"},"family":"gpt","temperature":null,"maxOutputTokens":64000,"contextWindow":572000}],
+  "shortfall": {
+    "code":"size_reduced",
+    "detail":"only 1 of 4 requested panel slots can be served",
+    "causes":[
+      {"detail":"wall for 360000s more (until_ms=1700360000000, now_ms=1700000000000)","model":"kimi-code-plan-global/k3","reason":"quota_exhausted","reset_at_ms":1700360000000},
+      {"detail":"wall for 350000s more (until_ms=1700350000000, now_ms=1700000000000)","model":"xai/grok-4.7","reason":"quota_exhausted","reset_at_ms":1700350000000},
+      {"detail":"weekly headroom is reserved for heads","model":"anthropic/claude-opus-5-5","reason":"quota_exhausted","reset_at_ms":1700200000000}
+    ]
+  },
+  "assessment": {
+    "schema_version":1,
+    "partition_id":1,
+    "generation":0,
+    "fence_digest":"1111111111111111111111111111111111111111111111111111111111111111",
+    "matrix":{"citation_health":[],"claim_overlap":[],"disagreement_ratio":0.0,"stance_edges":[],"synthesis_sentinels":[],"unresolved_targets":[]},
+    "residual_gaps":[],
+    "sentinels":[{"reason":"member_died","sentinel":"child_failed"}],
+    "truncation":{"claims_dropped":0,"matrix_entries_dropped":0,"residual_gaps_dropped":0,"text_bytes_dropped":0,"verdicts_dropped":0},
+    "verdicts":[]
+  },
+  "legacyParentResult": {
+    "label":"partition_parent",
+    "partitionCount":4,
+    "partitionCapped":true,
+    "notes":["partition_capped","degraded_partitions"],
+    "narrative":"### Partition 1\nPartition 1 failed (panel_unavailable)\n\n### Partition 2\nPartition 2 failed (panel_unavailable)\n\n### Partition 3\nPartition 3 failed (panel_unavailable)\n\n### Partition 4\nPartition 4 failed (panel_unavailable)",
+    "partitions":[
+      {"partitionId":1,"generation":0,"childConsultId":"ct-audit-p1-g0","phase":"failed","terminalReason":"panel_unavailable","fileFence":["src/a.ts"],"narrative":"Partition 1 failed (panel_unavailable)","outputPath":""},
+      {"partitionId":2,"generation":0,"childConsultId":"ct-audit-p2-g0","phase":"failed","terminalReason":"panel_unavailable","fileFence":["src/b.ts"],"narrative":"Partition 2 failed (panel_unavailable)","outputPath":""},
+      {"partitionId":3,"generation":0,"childConsultId":"ct-audit-p3-g0","phase":"failed","terminalReason":"panel_unavailable","fileFence":["src/c.ts"],"narrative":"Partition 3 failed (panel_unavailable)","outputPath":""},
+      {"partitionId":4,"generation":0,"childConsultId":"ct-audit-p4-g0","phase":"failed","terminalReason":"panel_unavailable","fileFence":["src/d.ts"],"narrative":"Partition 4 failed (panel_unavailable)","outputPath":""}
+    ]
+  }
+}

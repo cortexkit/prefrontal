@@ -1,0 +1,17 @@
+{
+  "operator_route": "desktop",
+  "reply": {
+    "error": {
+      "code": "invalid_params",
+      "detail": null,
+      "message": "Send only agent_id, naming the agent. head_reader.list also accepts no agent_id, to list every agent's leases."
+    }
+  },
+  "request": {
+    "method": "head_reader.grant",
+    "params": {
+      "agent_id": "head-reader-test",
+      "callerOperatorAuthenticated": true
+    }
+  }
+}

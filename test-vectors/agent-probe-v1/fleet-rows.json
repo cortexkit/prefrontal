@@ -1,0 +1,67 @@
+{
+  "request": {
+    "method": "fleet.status",
+    "params": {}
+  },
+  "route": {
+    "harness": "fed-phone:probe-fixture",
+    "principal": "reserved:callosum"
+  },
+  "rows": [
+    {
+      "activity": "unknown",
+      "agentId": "agent_aabb0001",
+      "board": {
+        "lanes": [],
+        "truncated": false
+      },
+      "pendingAskCount": 0,
+      "probe": true,
+      "project": {
+        "id": "project-team",
+        "roots": [
+          "/projects/team"
+        ],
+        "working_root": "/fixture"
+      },
+      "residence": {
+        "harness": "opencode",
+        "session": "ses_probe",
+        "state": "active"
+      },
+      "unreadNoticeCount": 0,
+      "waitingModulesKnown": false,
+      "work": {
+        "campaigns": 0,
+        "consults": 0,
+        "masons": 0,
+        "sidekicks": 0
+      }
+    },
+    {
+      "activity": "unknown",
+      "agentId": "agent_aabb0002",
+      "board": {
+        "lanes": [],
+        "truncated": false
+      },
+      "pendingAskCount": 0,
+      "project": {
+        "id": "project-other"
+      },
+      "residence": {
+        "harness": "opencode",
+        "session": "ses_normal",
+        "state": "active"
+      },
+      "unreadNoticeCount": 0,
+      "waitingModulesKnown": false,
+      "work": {
+        "campaigns": 0,
+        "consults": 0,
+        "masons": 0,
+        "sidekicks": 0
+      }
+    }
+  ]
+}

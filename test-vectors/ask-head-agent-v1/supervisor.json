@@ -1,0 +1,127 @@
+{
+  "answer": {
+    "ok": true,
+    "request": {
+      "answer": "Continue",
+      "answerKind": "single",
+      "answerPhotos": true,
+      "answeredAt": 2000,
+      "answeredAtMs": 2000,
+      "answeredBy": "agent_bbbbbbbb",
+      "askedAt": 1001,
+      "askerAgentID": "agent_aaaaaaaa",
+      "askerSessionID": "ses_parent",
+      "blocking": false,
+      "context": "Checks are green.",
+      "materialDamage": false,
+      "options": [
+        {
+          "label": "Continue",
+          "recommended": true
+        },
+        {
+          "label": "Wait"
+        }
+      ],
+      "purpose": "general",
+      "question": "Should I continue?",
+      "recipientAgentID": "agent_bbbbbbbb",
+      "recipientKind": "supervisor",
+      "renudgeAttempts": 0,
+      "requestID": "ask_hire",
+      "urgency": "normal"
+    }
+  },
+  "escalate": {
+    "escalatedAtMs": 2000,
+    "ok": true,
+    "request": {
+      "answerKind": "single",
+      "answerPhotos": true,
+      "askedAt": 1001,
+      "askerAgentID": "agent_aaaaaaaa",
+      "askerSessionID": "ses_parent",
+      "blocking": false,
+      "context": "Checks are green.\n\nNote from the Fonso it reports to:\nPlease choose before the next change.",
+      "deliver": "phone",
+      "materialDamage": false,
+      "options": [
+        {
+          "label": "Continue",
+          "recommended": true
+        },
+        {
+          "label": "Wait"
+        }
+      ],
+      "purpose": "general",
+      "question": "Should I continue?",
+      "recipientKind": "user",
+      "renudgeAttempts": 0,
+      "requestID": "ask_escalated",
+      "silencePolicy": {
+        "effectiveAutonomy": 0.0,
+        "mode": "block"
+      },
+      "urgency": "normal"
+    }
+  },
+  "list_pending_for_user": [],
+  "recorded": {
+    "answerKind": "single",
+    "answerPhotos": true,
+    "askedAt": 1001,
+    "askerAgentID": "agent_aaaaaaaa",
+    "askerSessionID": "ses_parent",
+    "blocking": false,
+    "context": "Checks are green.",
+    "materialDamage": false,
+    "options": [
+      {
+        "label": "Continue",
+        "recommended": true
+      },
+      {
+        "label": "Wait"
+      }
+    ],
+    "purpose": "general",
+    "question": "Should I continue?",
+    "recipientAgentID": "agent_bbbbbbbb",
+    "recipientKind": "supervisor",
+    "renudgeAttempts": 0,
+    "requestID": "ask_hire",
+    "urgency": "normal"
+  },
+  "supervisor_inbox_item": {
+    "family": "ask_wake",
+    "notice": {
+      "attention": "wake",
+      "content": {
+        "text": "Hire, a Fonso that reports to you, asks you (ask ask_hire):\nShould I continue?\nChecks are green.\nOptions: [{\"label\":\"Continue\",\"recommended\":true},{\"label\":\"Wait\"}]\nAnswer it with ask(action:\"answer\", id:\"ask_hire\") when you can decide. When only the user can, escalate it with ask(action:\"escalate\", id:\"ask_hire\", note) to pass it on with your note."
+      },
+      "data": {
+        "full_source_hash": "654ae4c3bab27fcc048692d852d02b873e03ae9324c17ff9f2a6912c4fa9dbf7"
+      },
+      "idempotency_key": "supervisor-ask:ask_hire:1",
+      "replace_key": "supervisor-ask:ask_hire"
+    },
+    "source": {
+      "currentness": {
+        "answered": false,
+        "kind": "ask",
+        "request_id": "ask_hire",
+        "revision": 1
+      },
+      "full_text": "Hire, a Fonso that reports to you, asks you (ask ask_hire):\nShould I continue?\nChecks are green.\nOptions: [{\"label\":\"Continue\",\"recommended\":true},{\"label\":\"Wait\"}]\nAnswer it with ask(action:\"answer\", id:\"ask_hire\") when you can decide. When only the user can, escalate it with ask(action:\"escalate\", id:\"ask_hire\", note) to pass it on with your note.",
+      "key": "ask_hire",
+      "revision": 1,
+      "supervisor_question": true
+    },
+    "target": {
+      "id": "agent_bbbbbbbb",
+      "kind": "head"
+    }
+  },
+  "tag": "ask-head-agent-v1"
+}

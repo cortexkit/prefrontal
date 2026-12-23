@@ -1,0 +1,134 @@
+{
+  "history_version": 1,
+  "incarnation": "inc_0709133781134e5bb43075ef4f6c76ad",
+  "messages": [
+    {
+      "mid": "reader-user",
+      "ordinal": 1,
+      "row": {
+        "parts": [
+          {
+            "part": "0",
+            "text": "Please summarize this.",
+            "type": "text"
+          }
+        ],
+        "role": "user",
+        "text": "Please summarize this."
+      },
+      "written_at": 1000
+    },
+    {
+      "mid": "reader-say",
+      "ordinal": 2,
+      "row": {
+        "output_refs": {
+          "count": 0,
+          "dialect": "rich-ui/1",
+          "digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+          "mid": "reader-say",
+          "set_id": "empty-reply:reader-say"
+        },
+        "parts": [
+          {
+            "part": "0",
+            "text": "I am checking the report.",
+            "type": "text"
+          }
+        ],
+        "role": "assistant",
+        "text": "I am checking the report."
+      },
+      "written_at": 1000
+    },
+    {
+      "mid": "reader-steer",
+      "ordinal": 3,
+      "row": {
+        "parts": [
+          {
+            "part": "0",
+            "text": "Focus on the results.",
+            "type": "text"
+          }
+        ],
+        "role": "user",
+        "text": "Focus on the results."
+      },
+      "written_at": 1000
+    },
+    {
+      "mid": "reader-tool",
+      "ordinal": 4,
+      "row": {
+        "parts": [],
+        "role": "user",
+        "text": ""
+      },
+      "written_at": 1000
+    },
+    {
+      "mid": "reader-text",
+      "ordinal": 5,
+      "row": {
+        "output_refs": {
+          "count": 0,
+          "dialect": "rich-ui/1",
+          "digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+          "mid": "reader-text",
+          "set_id": "empty-reply:reader-text"
+        },
+        "parts": [
+          {
+            "part": "0",
+            "text": "The results are ready.",
+            "type": "text"
+          }
+        ],
+        "role": "assistant",
+        "text": "The results are ready."
+      },
+      "written_at": 1000
+    },
+    {
+      "mid": "reader-old",
+      "ordinal": 6,
+      "row": {
+        "output_refs": {
+          "count": 0,
+          "dialect": "rich-ui/1",
+          "digest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+          "mid": "reader-old",
+          "set_id": "empty-reply:reader-old"
+        },
+        "parts": [
+          {
+            "part": "0",
+            "text": "An earlier unstamped answer.",
+            "type": "text"
+          }
+        ],
+        "role": "assistant",
+        "text": "An earlier unstamped answer."
+      },
+      "written_at": 1000
+    },
+    {
+      "mid": "m0003",
+      "ordinal": 7,
+      "row": {
+        "parts": [
+          {
+            "part": "0",
+            "text": "first prompt",
+            "type": "text"
+          }
+        ],
+        "role": "user",
+        "sender": "prefrontal-core",
+        "text": "first prompt"
+      },
+      "written_at": 3
+    }
+  ]
+}

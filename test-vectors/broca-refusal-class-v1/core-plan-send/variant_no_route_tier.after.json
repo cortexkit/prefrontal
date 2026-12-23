@@ -1,0 +1,1 @@
+{"code":"variant_unsupported","message":"open failed: run resolution failed: model 'google/antigravity-gemini-3.8-flash' cannot use variant 'minimal': route.reasoning_wire_ids has no tier 'minimal'; available tiers are [low, high]","detail":{"class":"permanent","defined":["minimal","low","high"],"model":"google/antigravity-gemini-3.8-flash","variant":"minimal"}}

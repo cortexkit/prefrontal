@@ -1,0 +1,16 @@
+{
+  "reply": {
+    "code": "not_found",
+    "message": "no delegated work matches this id; it may never have existed here, or its record has been removed"
+  },
+  "request": {
+    "method": "work.row",
+    "params": {
+      "id": "wi_missing"
+    }
+  },
+  "route": {
+    "harness": "ckdesk",
+    "principal": "direct"
+  }
+}

@@ -1,0 +1,78 @@
+{
+  "reply": {
+    "result": {
+      "answer": "- Target [target]: Staging (answered)\n- Release note [note]: Preview only. (answered)",
+      "answerKind": "form",
+      "answerPhotos": true,
+      "answeredAt": 2000,
+      "answeredAtMs": 2000,
+      "answeredBy": "operator:local-direct",
+      "askedAt": 1000,
+      "askerAgentID": "<asking-agent>",
+      "askerSessionID": "<asking-session>",
+      "blocking": false,
+      "deliver": "phone",
+      "materialDamage": false,
+      "purpose": "general",
+      "question": "Release plan",
+      "recipientKind": "user",
+      "renudgeAttempts": 0,
+      "requestID": "ask-form",
+      "resolution": "answered_delivered",
+      "resolutionAtMs": 3000,
+      "revision": 1,
+      "round": 1,
+      "rounds": [
+        {
+          "answers": {
+            "note": {
+              "source": "person",
+              "value": "Preview only."
+            },
+            "target": {
+              "source": "person",
+              "value": "staging"
+            }
+          },
+          "questions": [
+            {
+              "id": "target",
+              "kind": "single",
+              "options": [
+                {
+                  "id": "staging",
+                  "label": "Staging"
+                },
+                {
+                  "id": "production",
+                  "label": "Production"
+                }
+              ],
+              "recommended": "staging",
+              "title": "Target"
+            },
+            {
+              "id": "note",
+              "kind": "text",
+              "recommended": "",
+              "title": "Release note"
+            }
+          ],
+          "round": 1
+        }
+      ],
+      "silencePolicy": {
+        "effectiveAutonomy": 0.0,
+        "mode": "block"
+      },
+      "title": "Release plan",
+      "urgency": "normal"
+    }
+  },
+  "request": {
+    "method": "ask.get",
+    "params": {
+      "requestID": "ask-form"
+    }
+  }
+}

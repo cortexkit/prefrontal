@@ -1,0 +1,43 @@
+{
+  "reply": {
+    "result": {
+      "choices": [
+        {
+          "current": false,
+          "default": true,
+          "description": "Default catalog test persona.",
+          "id": "@cortexkit/persona-swe-head",
+          "selectable": true,
+          "source": {
+            "kind": "catalog",
+            "package": "@cortexkit/persona-swe-head",
+            "version": "1.2.3"
+          },
+          "title": "SWE head"
+        },
+        {
+          "current": true,
+          "description": "Catalog persona. Second line.",
+          "id": "@example/persona",
+          "selectable": true,
+          "source": {
+            "kind": "catalog",
+            "package": "@example/persona",
+            "version": "1.2.3"
+          },
+          "title": "@example/persona"
+        }
+      ]
+    }
+  },
+  "request": {
+    "method": "agent.persona_choices",
+    "params": {
+      "agentId": "agent_aaaaaaaa"
+    }
+  },
+  "route": {
+    "harness": "alfonso-desktop",
+    "principal": "direct"
+  }
+}

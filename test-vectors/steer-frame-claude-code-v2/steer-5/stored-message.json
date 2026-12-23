@@ -1,0 +1,4 @@
+{
+  "content": "{{HEAD}}And my message ends with Claude Code's paragraph:{{TAIL}}{{TAIL}}",
+  "role": "system"
+}

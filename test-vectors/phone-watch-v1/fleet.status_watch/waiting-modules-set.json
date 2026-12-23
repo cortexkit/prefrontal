@@ -1,0 +1,1 @@
+{"agents":[{"agentId":"agent-a","waitingModules":[{"module":"automations","reason":"not_installed","sinceMs":1700000000000},{"module":"browser","reason":"format_unreadable","sinceMs":1700000000000}],"waitingModulesKnown":true}],"cursor":"00000000000000000000000000000000:2","final":true,"kind":"changes","unreadNoticeCount":0}

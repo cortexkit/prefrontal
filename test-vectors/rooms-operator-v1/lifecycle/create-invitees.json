@@ -1,0 +1,19 @@
+{
+  "reply": {
+    "eventId": "ev:19:<invited-room-id>:32:0123456789abcdef0123456789abcdef:1:l:1:2",
+    "roomId": "<invited-room-id>",
+    "state": "sending"
+  },
+  "request": {
+    "method": "rooms.create",
+    "params": {
+      "invitees": [
+        {
+          "agent": "Scout"
+        }
+      ],
+      "sendId": "create-phone-2",
+      "title": "Fleet with agents"
+    }
+  }
+}

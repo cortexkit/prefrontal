@@ -1,0 +1,4 @@
+{
+  "content": "{{HEAD}}first line\nsecond line\n\nfourth line after a blank{{TAIL}}",
+  "role": "system"
+}

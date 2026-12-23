@@ -1,0 +1,76 @@
+{
+  "consumers": [
+    "desktop",
+    "phone"
+  ],
+  "replies": [
+    {
+      "agents": [
+        {
+          "activity": "unknown",
+          "agentId": "agent_*",
+          "board": {
+            "lanes": [],
+            "truncated": false
+          },
+          "pendingAskCount": 0,
+          "project": {
+            "id": "pj-caller"
+          },
+          "residence": {
+            "harness": "opencode",
+            "session": "ses_caller",
+            "state": "active"
+          },
+          "unreadNoticeCount": 0,
+          "waitingModulesKnown": false,
+          "work": {
+            "campaigns": 0,
+            "consults": 0,
+            "masons": 0,
+            "sidekicks": 0
+          }
+        }
+      ],
+      "cursor": null,
+      "final": true,
+      "kind": "resync",
+      "unreadNoticeCount": 0
+    },
+    {
+      "agents": [
+        {
+          "agentId": "agent_*",
+          "unreadNoticeCount": 1
+        }
+      ],
+      "cursor": null,
+      "final": true,
+      "kind": "changes",
+      "unreadNoticeCount": 1
+    },
+    {
+      "agents": [
+        {
+          "agentId": "agent_*",
+          "unreadNoticeCount": 0
+        }
+      ],
+      "cursor": null,
+      "final": true,
+      "kind": "changes",
+      "unreadNoticeCount": 0
+    },
+    {
+      "agents": [],
+      "cursor": null,
+      "final": true,
+      "kind": "changes",
+      "unreadNoticeCount": 1
+    }
+  ],
+  "request": {
+    "method": "fleet.status_watch",
+    "params": {}
+  }
+}

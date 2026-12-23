@@ -1,0 +1,25 @@
+{
+  "frame": "error",
+  "reply": {
+    "code": "persona_not_installed",
+    "detail": {
+      "slot": 2
+    },
+    "message": "That persona isn't installed on this computer. Install it from the Catalog, or pick another."
+  },
+  "request": {
+    "method": "session.set_personas",
+    "params": {
+      "personas": [
+        "@example/session-custom",
+        "@cortexkit/persona-session-code-web",
+        "@example/missing"
+      ]
+    }
+  },
+  "route": {
+    "harness": "fed-app:example",
+    "principal": "reserved:callosum",
+    "surface": "management"
+  }
+}

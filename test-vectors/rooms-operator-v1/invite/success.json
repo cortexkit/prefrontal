@@ -1,0 +1,16 @@
+{
+  "reply": {
+    "eventId": "local-ev:25:rm_operator_invite_vector:1:4",
+    "roomId": "rm_operator_invite_vector",
+    "state": "committed"
+  },
+  "request": {
+    "method": "rooms.invite",
+    "params": {
+      "invitee": {
+        "agent": "Scout"
+      },
+      "roomId": "rm_operator_invite_vector"
+    }
+  }
+}

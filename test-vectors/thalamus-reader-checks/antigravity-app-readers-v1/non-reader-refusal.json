@@ -1,0 +1,10 @@
+{
+  "error": {
+    "code": "scope_owner_mismatch",
+    "message": "only the session's owner may do this"
+  },
+  "request": {
+    "method": "session.head",
+    "params": {}
+  }
+}

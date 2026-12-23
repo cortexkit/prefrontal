@@ -1,0 +1,7 @@
+{
+  "elicitationId": "el_secret",
+  "eventAtMs": 7002,
+  "kind": "retraction",
+  "machineId": "machine-from-hello",
+  "notificationId": "el_secret.a033b79e34025474"
+}

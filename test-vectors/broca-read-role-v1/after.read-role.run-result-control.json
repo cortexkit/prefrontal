@@ -1,0 +1,1 @@
+{"result":{"usage":{"steps":2,"unreported_steps":2,"by_model":[{"provider":"fake","model":"fake","steps":2,"unreported_steps":2}]},"run_id":"run-sid-Example0000000000003e8","state":"completed","final_message":{"ordinal":4,"mid":"m3","text":"synthetic role answer"}}}

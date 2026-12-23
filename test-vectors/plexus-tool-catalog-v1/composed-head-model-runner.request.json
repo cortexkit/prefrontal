@@ -1,0 +1,7 @@
+{
+  "preset": "head",
+  "params": {
+    "capabilities": ["code.search.public/v1"],
+    "tools": ["code_search"]
+  }
+}

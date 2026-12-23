@@ -1,0 +1,20 @@
+{
+  "reply": "{\"result\":{\"artifact_id\":\"art_0000000000000011\",\"byte_count\":35,\"created_at\":1700000000000,\"digest\":\"cbcfc118a879a0dacc5adb2cf48eb84001d891398904452159135418e78eed7d\",\"kind\":\"file\",\"mime\":\"text/plain\",\"owner_agent_id\":\"agent_0000000000000011\",\"project_id\":\"chat-agent-project\",\"sealed\":true,\"title\":\"agent-project-report.txt\"}}",
+  "request": {
+    "method": "artifact.get",
+    "params": {
+      "artifact_id": "art_0000000000000011",
+      "callerDirectory": "/tmp/artifact-reader-v1.1-phone-app",
+      "harness": "ck-app",
+      "session": "ckios-00000000-0000-0000-0000-000000000001",
+      "sessionId": "ckios-00000000-0000-0000-0000-000000000001"
+    },
+    "route": {
+      "harness": "fed-phone:artifact-reader-fixture",
+      "operator": true,
+      "principal": "reserved:callosum",
+      "project_id": null,
+      "session": "ses_artifact_reader_phone"
+    }
+  }
+}

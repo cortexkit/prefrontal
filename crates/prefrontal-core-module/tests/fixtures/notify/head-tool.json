@@ -1,0 +1,414 @@
+[
+  {
+    "caller": "head",
+    "label": "created",
+    "reply": {
+      "content": [
+        {
+          "text": "Notice 1 sent as info.",
+          "type": "text"
+        }
+      ],
+      "isError": false,
+      "structuredContent": {
+        "deliveredSeverity": "info",
+        "id": 1,
+        "outcome": "created",
+        "rateLimited": "none"
+      }
+    },
+    "request": {
+      "action": "send",
+      "severity": "info",
+      "title": "Release 0.4 build failed"
+    }
+  },
+  {
+    "caller": "head",
+    "label": "keyed",
+    "reply": {
+      "content": [
+        {
+          "text": "Notice 2 sent as urgent.",
+          "type": "text"
+        }
+      ],
+      "isError": false,
+      "structuredContent": {
+        "deliveredSeverity": "urgent",
+        "id": 2,
+        "outcome": "created",
+        "rateLimited": "none"
+      }
+    },
+    "request": {
+      "action": "send",
+      "key": "release:1",
+      "severity": "urgent",
+      "title": "Release 0.4 build failed"
+    }
+  },
+  {
+    "caller": "head",
+    "label": "updated",
+    "reply": {
+      "content": [
+        {
+          "text": "Notice 2 updated as info.",
+          "type": "text"
+        }
+      ],
+      "isError": false,
+      "structuredContent": {
+        "deliveredSeverity": "info",
+        "id": 2,
+        "outcome": "updated",
+        "rateLimited": "none"
+      }
+    },
+    "request": {
+      "action": "send",
+      "key": "release:1",
+      "severity": "info",
+      "title": "Release 0.4 is published"
+    }
+  },
+  {
+    "caller": "head",
+    "label": "list",
+    "reply": {
+      "content": [
+        {
+          "text": "Your notices, newest first (2):\n- 2 [info, unread, key release:1] Release 0.4 is published\n- 1 [info, unread] Release 0.4 build failed",
+          "type": "text"
+        }
+      ],
+      "isError": false,
+      "structuredContent": {
+        "notices": [
+          {
+            "id": 2,
+            "key": "release:1",
+            "severity": "info",
+            "state": "unread",
+            "title": "Release 0.4 is published",
+            "updatedAt": 1000
+          },
+          {
+            "id": 1,
+            "key": null,
+            "severity": "info",
+            "state": "unread",
+            "title": "Release 0.4 build failed",
+            "updatedAt": 1000
+          }
+        ]
+      }
+    },
+    "request": {
+      "action": "list"
+    }
+  },
+  {
+    "caller": "head",
+    "label": "resolved",
+    "reply": {
+      "content": [
+        {
+          "text": "Notice 2 is resolved.",
+          "type": "text"
+        }
+      ],
+      "isError": false,
+      "structuredContent": {
+        "id": 2,
+        "resolution": "Fixed in 0.4.1",
+        "state": "resolved"
+      }
+    },
+    "request": {
+      "action": "resolve",
+      "key": "release:1",
+      "resolution": "Fixed in 0.4.1"
+    }
+  },
+  {
+    "caller": "head",
+    "label": "repeat-resolve",
+    "reply": {
+      "content": [
+        {
+          "text": "Notice 2 is resolved.",
+          "type": "text"
+        }
+      ],
+      "isError": false,
+      "structuredContent": {
+        "id": 2,
+        "resolution": "Fixed in 0.4.1",
+        "state": "resolved"
+      }
+    },
+    "request": {
+      "action": "resolve",
+      "id": 2,
+      "resolution": "Retried by hand"
+    }
+  },
+  {
+    "caller": "head",
+    "label": "reopened",
+    "reply": {
+      "content": [
+        {
+          "text": "Notice 2 reopened as attention.",
+          "type": "text"
+        }
+      ],
+      "isError": false,
+      "structuredContent": {
+        "deliveredSeverity": "attention",
+        "id": 2,
+        "outcome": "reopened",
+        "rateLimited": "none"
+      }
+    },
+    "request": {
+      "action": "send",
+      "key": "release:1",
+      "severity": "attention",
+      "title": "Release 0.4 build failed again"
+    }
+  },
+  {
+    "caller": "worker",
+    "label": "notice.not_a_head",
+    "reply": {
+      "content": [
+        {
+          "text": "Only a head can send notices to the user. A worker reports to its head, and the head decides whether to tell the user.",
+          "type": "text"
+        }
+      ],
+      "errorCode": "notice_not_a_head",
+      "isError": true,
+      "structuredContent": {
+        "code": "notice.not_a_head",
+        "message": "Only a head can send notices to the user. A worker reports to its head, and the head decides whether to tell the user."
+      }
+    },
+    "request": {
+      "action": "send",
+      "severity": "info",
+      "title": "Release 0.4 build failed"
+    }
+  },
+  {
+    "caller": "head",
+    "label": "notice.title_invalid",
+    "reply": {
+      "content": [
+        {
+          "text": "title must be one line of 1 to 120 characters.",
+          "type": "text"
+        }
+      ],
+      "errorCode": "notice_title_invalid",
+      "isError": true,
+      "structuredContent": {
+        "code": "notice.title_invalid",
+        "message": "title must be one line of 1 to 120 characters."
+      }
+    },
+    "request": {
+      "action": "send",
+      "severity": "info",
+      "title": ""
+    }
+  },
+  {
+    "caller": "head",
+    "label": "notice.body_too_long",
+    "reply": {
+      "content": [
+        {
+          "text": "body must be text of at most 2,000 characters.",
+          "type": "text"
+        }
+      ],
+      "errorCode": "notice_body_too_long",
+      "isError": true,
+      "structuredContent": {
+        "code": "notice.body_too_long",
+        "message": "body must be text of at most 2,000 characters."
+      }
+    },
+    "request": {
+      "action": "send",
+      "body": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "severity": "info",
+      "title": "Release 0.4 build failed"
+    }
+  },
+  {
+    "caller": "head",
+    "label": "notice.severity_invalid",
+    "reply": {
+      "content": [
+        {
+          "text": "severity must be info, attention or urgent.",
+          "type": "text"
+        }
+      ],
+      "errorCode": "notice_severity_invalid",
+      "isError": true,
+      "structuredContent": {
+        "code": "notice.severity_invalid",
+        "message": "severity must be info, attention or urgent."
+      }
+    },
+    "request": {
+      "action": "send",
+      "severity": "bad",
+      "title": "Release 0.4 build failed"
+    }
+  },
+  {
+    "caller": "head",
+    "label": "notice.key_invalid",
+    "reply": {
+      "content": [
+        {
+          "text": "key must be 1 to 128 characters of letters, digits, '.', '_', ':' and '-'.",
+          "type": "text"
+        }
+      ],
+      "errorCode": "notice_key_invalid",
+      "isError": true,
+      "structuredContent": {
+        "code": "notice.key_invalid",
+        "message": "key must be 1 to 128 characters of letters, digits, '.', '_', ':' and '-'."
+      }
+    },
+    "request": {
+      "action": "send",
+      "key": "!",
+      "severity": "info",
+      "title": "Release 0.4 build failed"
+    }
+  },
+  {
+    "caller": "head",
+    "label": "notice.client_id_invalid",
+    "reply": {
+      "content": [
+        {
+          "text": "clientId must be 1 to 128 printable ASCII characters.",
+          "type": "text"
+        }
+      ],
+      "errorCode": "notice_client_id_invalid",
+      "isError": true,
+      "structuredContent": {
+        "code": "notice.client_id_invalid",
+        "message": "clientId must be 1 to 128 printable ASCII characters."
+      }
+    },
+    "request": {
+      "action": "send",
+      "clientId": ""
+    }
+  },
+  {
+    "caller": "head",
+    "label": "notice.attachment_invalid",
+    "reply": {
+      "content": [
+        {
+          "text": "attachments must be a list. Each entry is a file path, a URL or an artifact id: either as a string, or as an object with exactly one of path, url or artifact_id. A path or url object may add title and mime.",
+          "type": "text"
+        }
+      ],
+      "errorCode": "notice_attachment_invalid",
+      "isError": true,
+      "structuredContent": {
+        "code": "notice.attachment_invalid",
+        "message": "attachments must be a list. Each entry is a file path, a URL or an artifact id: either as a string, or as an object with exactly one of path, url or artifact_id. A path or url object may add title and mime."
+      }
+    },
+    "request": {
+      "action": "send",
+      "attachments": [
+        false
+      ],
+      "severity": "info",
+      "title": "Release 0.4 build failed"
+    }
+  },
+  {
+    "caller": "head",
+    "label": "notice.resolution_invalid",
+    "reply": {
+      "content": [
+        {
+          "text": "resolution must be one line of at most 120 characters.",
+          "type": "text"
+        }
+      ],
+      "errorCode": "notice_resolution_invalid",
+      "isError": true,
+      "structuredContent": {
+        "code": "notice.resolution_invalid",
+        "message": "resolution must be one line of at most 120 characters."
+      }
+    },
+    "request": {
+      "action": "resolve",
+      "id": 1,
+      "resolution": "first\nsecond"
+    }
+  },
+  {
+    "caller": "head",
+    "label": "notice.target_missing",
+    "reply": {
+      "content": [
+        {
+          "text": "resolve needs the notice's id or its key.",
+          "type": "text"
+        }
+      ],
+      "errorCode": "notice_target_missing",
+      "isError": true,
+      "structuredContent": {
+        "code": "notice.target_missing",
+        "message": "resolve needs the notice's id or its key."
+      }
+    },
+    "request": {
+      "action": "resolve"
+    }
+  },
+  {
+    "caller": "head",
+    "label": "notice.not_found",
+    "reply": {
+      "content": [
+        {
+          "text": "None of your notices has that id or key, or it has expired. notify(action=\"list\") shows your notices.",
+          "type": "text"
+        }
+      ],
+      "errorCode": "notice_not_found",
+      "isError": true,
+      "structuredContent": {
+        "code": "notice.not_found",
+        "message": "None of your notices has that id or key, or it has expired. notify(action=\"list\") shows your notices."
+      }
+    },
+    "request": {
+      "action": "resolve",
+      "id": 999
+    }
+  }
+]

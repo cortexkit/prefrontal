@@ -1,0 +1,16 @@
+{
+  "operator_route": "desktop",
+  "reply": {
+    "error": {
+      "code": "head_reader_unavailable",
+      "detail": null,
+      "message": "No running module offers to read agent chats (capability head-session-read/v1), so there is nothing to admit."
+    }
+  },
+  "request": {
+    "method": "head_reader.grant",
+    "params": {
+      "agent_id": "head-reader-test"
+    }
+  }
+}

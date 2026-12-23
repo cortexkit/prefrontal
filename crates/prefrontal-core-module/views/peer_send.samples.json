@@ -1,0 +1,28 @@
+[
+ {
+  "input": {
+   "agent": "Gardener",
+   "message": "The garden map replaces both drafts. Archive the drafts.",
+   "urgency": "medium"
+  },
+  "record": {
+   "outcome": "success",
+   "toAgent": "agent_0000000000000041",
+   "messageId": "pm_0000000000000041",
+   "state": "sent",
+   "durationMs": 12
+  }
+ },
+ {
+  "input": {
+   "agent": "Surveyor",
+   "message": "short",
+   "urgency": "high"
+  },
+  "record": {
+   "outcome": "error",
+   "reason": "refused",
+   "durationMs": 12
+  }
+ }
+]

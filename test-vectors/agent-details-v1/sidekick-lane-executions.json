@@ -1,0 +1,186 @@
+{
+  "reply": {
+    "result": {
+      "activeCounts": {
+        "sidekick": 2
+      },
+      "closedAsks": [],
+      "paused": [],
+      "pausedCounts": {},
+      "running": [
+        {
+          "executions": [
+            {
+              "harness": "broca",
+              "label": "staged",
+              "rawSession": "sidekick-review-single",
+              "route": {
+                "model": "reviewer",
+                "provider": "fixture"
+              },
+              "runIds": [],
+              "runner": "broca",
+              "session": "alfonso:sidekick-review-single"
+            }
+          ],
+          "id": "sk_lane_single",
+          "kind": "sidekick",
+          "prompt": "[{\"review\":\"staged\"}]",
+          "session": {
+            "harness": "broca",
+            "runner": "broca",
+            "session": "alfonso:sidekick-review-single"
+          },
+          "startedAtMs": 600,
+          "status": "running",
+          "title": "Comment review: staged changes"
+        },
+        {
+          "executions": [
+            {
+              "harness": "broca",
+              "label": "Map the reader.",
+              "rawSession": "sidekick-map-z-first",
+              "route": {
+                "model": "accounts/mapper",
+                "provider": "fixture",
+                "variant": "high"
+              },
+              "runIds": [],
+              "runner": "broca",
+              "session": "alfonso:sidekick-map-z-first"
+            },
+            {
+              "harness": "broca",
+              "label": "Map the reader.",
+              "rawSession": "sidekick-map-a-retry",
+              "route": {
+                "model": "retry",
+                "provider": "fixture",
+                "variant": "low"
+              },
+              "runIds": [],
+              "runner": "broca",
+              "session": "alfonso:sidekick-map-a-retry"
+            },
+            {
+              "harness": "broca",
+              "label": "Explore its retry policy.",
+              "rawSession": "sidekick-explore-first",
+              "route": {
+                "model": "namespace/explorer",
+                "provider": "fixture"
+              },
+              "runIds": [],
+              "runner": "broca",
+              "session": null
+            }
+          ],
+          "id": "sk_lane_executions",
+          "kind": "sidekick",
+          "prompt": "[{\"map\":\"Map the reader.\"},{\"explore\":\"Explore its retry policy.\"}]",
+          "startedAtMs": 500,
+          "status": "running",
+          "title": "Reader lane sessions"
+        }
+      ],
+      "runningCounts": {
+        "sidekick": 2
+      },
+      "statusHistory": [],
+      "timeline": {
+        "events": []
+      },
+      "work": [
+        {
+          "executions": [
+            {
+              "harness": "broca",
+              "label": "staged",
+              "rawSession": "sidekick-review-single",
+              "route": {
+                "model": "reviewer",
+                "provider": "fixture"
+              },
+              "runIds": [],
+              "runner": "broca",
+              "session": "alfonso:sidekick-review-single"
+            }
+          ],
+          "id": "sk_lane_single",
+          "kind": "sidekick",
+          "prompt": "[{\"review\":\"staged\"}]",
+          "session": {
+            "harness": "broca",
+            "runner": "broca",
+            "session": "alfonso:sidekick-review-single"
+          },
+          "startedAtMs": 600,
+          "status": "running",
+          "title": "Comment review: staged changes"
+        },
+        {
+          "executions": [
+            {
+              "harness": "broca",
+              "label": "Map the reader.",
+              "rawSession": "sidekick-map-z-first",
+              "route": {
+                "model": "accounts/mapper",
+                "provider": "fixture",
+                "variant": "high"
+              },
+              "runIds": [],
+              "runner": "broca",
+              "session": "alfonso:sidekick-map-z-first"
+            },
+            {
+              "harness": "broca",
+              "label": "Map the reader.",
+              "rawSession": "sidekick-map-a-retry",
+              "route": {
+                "model": "retry",
+                "provider": "fixture",
+                "variant": "low"
+              },
+              "runIds": [],
+              "runner": "broca",
+              "session": "alfonso:sidekick-map-a-retry"
+            },
+            {
+              "harness": "broca",
+              "label": "Explore its retry policy.",
+              "rawSession": "sidekick-explore-first",
+              "route": {
+                "model": "namespace/explorer",
+                "provider": "fixture"
+              },
+              "runIds": [],
+              "runner": "broca",
+              "session": null
+            }
+          ],
+          "id": "sk_lane_executions",
+          "kind": "sidekick",
+          "prompt": "[{\"map\":\"Map the reader.\"},{\"explore\":\"Explore its retry policy.\"}]",
+          "startedAtMs": 500,
+          "status": "running",
+          "title": "Reader lane sessions"
+        }
+      ],
+      "workCounts": {
+        "sidekick": 2
+      }
+    }
+  },
+  "request": {
+    "method": "agent.details",
+    "params": {
+      "agentId": "agent_eeeeeeee"
+    }
+  },
+  "route": {
+    "harness": "fed-phone:details",
+    "principal": "reserved:callosum"
+  }
+}

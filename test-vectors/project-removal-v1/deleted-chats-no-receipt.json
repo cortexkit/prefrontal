@@ -1,0 +1,22 @@
+{
+  "frame": "response",
+  "reply": {
+    "result": {
+      "computer": "11111111111111111111111111111111",
+      "groups": [],
+      "receipt": "none",
+      "removal_id": "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a"
+    }
+  },
+  "request": {
+    "method": "project.removal_deleted_chats",
+    "params": {
+      "removal_id": "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a"
+    }
+  },
+  "route": {
+    "harness": "occipital",
+    "principal": "reserved:occipital",
+    "surface": "management"
+  }
+}

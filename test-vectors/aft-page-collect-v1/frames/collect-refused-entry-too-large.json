@@ -1,0 +1,39 @@
+{
+  "request_body": {
+    "op": "page.collect",
+    "params": {
+      "harness": "test-harness",
+      "session": "page-session",
+      "entry": "site/big.html",
+      "limits": {
+        "entry_max_bytes": 32,
+        "max_files": 64,
+        "max_file_bytes": 8388608,
+        "max_total_bytes": 20971520,
+        "import_depth": 1,
+        "deadline_ms": 5000
+      }
+    }
+  },
+  "frame": {
+    "type": "Response",
+    "channel": 12,
+    "epoch": 1,
+    "corr": 1013,
+    "flags": 0,
+    "flags_binary": false,
+    "body_len": 161,
+    "body_json": {
+      "op": "page.collect",
+      "status": "error",
+      "data": {
+        "code": "entry_too_large",
+        "message": "the page is 77 bytes, over the 32-byte limit",
+        "detail": {
+          "size": 77,
+          "limit": 32
+        }
+      }
+    }
+  }
+}

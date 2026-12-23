@@ -1,0 +1,40 @@
+{
+  "operation": "list",
+  "now_ms": 1000000,
+  "reply": {
+    "consults": [
+      {
+        "consultId": "ct_running",
+        "kind": "verdict",
+        "phase": "fanout",
+        "callerSession": "ses_primary",
+        "startedAtMs": 940000,
+        "verdictCount": 1,
+        "evidenceCount": 4,
+        "panelSeating": {
+          "summary": "panel=4 requested, 2 seated: size_reduced"
+        }
+      },
+      {
+        "consultId": "ct_validation",
+        "phase": "done",
+        "validationOnly": true,
+        "callerSessionId": "ses_primary",
+        "startedAtMs": 880000,
+        "slices": [
+          {
+            "id": "wi:ct_validation:1:s1",
+            "title": "S1-rejected",
+            "dispatch": {
+              "failureReason": "missing acceptance evidence"
+            }
+          }
+        ],
+        "verdictCount": 0,
+        "evidenceCount": 2,
+        "outputPath": "/tmp/ct_validation/report.json"
+      }
+    ],
+    "nextCursor": "consult:41"
+  }
+}

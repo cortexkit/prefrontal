@@ -1,0 +1,7 @@
+{
+  "code": "harness_move_plan_mismatch",
+  "detail": {
+    "field": "model"
+  },
+  "message": "model differs from the translated head's compaction Setup"
+}

@@ -1,0 +1,15 @@
+{
+  "reply": {
+    "code": "invalid_request",
+    "message": "page.bundle: unknown field `agent`, expected `ask` or `artifact`"
+  },
+  "request": {
+    "method": "page.bundle",
+    "params": {
+      "agent": "forged",
+      "artifact": "0",
+      "ask": "ask-never-filed"
+    }
+  },
+  "tag": "page-bundle-vectors-v1.1"
+}

@@ -1,0 +1,41 @@
+{
+  "frame": "response",
+  "reply": {
+    "result": {
+      "agents": [
+        {
+          "activity": "unknown",
+          "agentId": "agent_desktop_unresident",
+          "board": {
+            "lanes": [],
+            "truncated": false
+          },
+          "latestActivityMs": 1001,
+          "pendingAskCount": 1,
+          "residence": null,
+          "unreadNoticeCount": 0,
+          "waitingModulesKnown": false,
+          "work": {
+            "campaigns": 0,
+            "consults": 0,
+            "masons": 0,
+            "sidekicks": 0
+          }
+        }
+      ],
+      "token": "<token>",
+      "unchanged": false,
+      "unreadNoticeCount": 0
+    }
+  },
+  "request": {
+    "method": "fleet.status",
+    "params": {}
+  },
+  "route": {
+    "harness": "ck-desktop",
+    "principal": "direct",
+    "scope": null,
+    "session": "ckdesk-install"
+  }
+}

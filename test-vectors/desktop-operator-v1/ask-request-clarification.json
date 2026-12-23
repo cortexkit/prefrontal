@@ -1,0 +1,29 @@
+{
+  "frame": "response",
+  "reply": {
+    "result": {
+      "requestID": "ask-desk-clarify",
+      "thread": [
+        {
+          "atMs": 2000,
+          "text": "Which tables does it touch?",
+          "who": "user"
+        }
+      ]
+    }
+  },
+  "request": {
+    "method": "ask.request_clarification",
+    "params": {
+      "atMs": 2000,
+      "requestID": "ask-desk-clarify",
+      "requestText": "Which tables does it touch?"
+    }
+  },
+  "route": {
+    "harness": "ck-desktop",
+    "principal": "direct",
+    "scope": null,
+    "session": "ckdesk-install"
+  }
+}

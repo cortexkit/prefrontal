@@ -1,0 +1,11 @@
+{
+  "request": {
+    "method": "session.release",
+    "params": {}
+  },
+  "response": {
+    "answer": {
+      "state": "absent"
+    }
+  }
+}

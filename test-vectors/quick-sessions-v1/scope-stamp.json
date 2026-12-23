@@ -1,0 +1,12 @@
+{
+  "kind": "head",
+  "owner": {
+    "kind": "reserved",
+    "module_id": "prefrontal"
+  },
+  "owner_authorized": false,
+  "project_id": "proj_example",
+  "ref": "00000000000000000000000000000001",
+  "scope_epoch": 1,
+  "workdir": "/Projects/Example"
+}

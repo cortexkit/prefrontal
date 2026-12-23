@@ -1,0 +1,42 @@
+{
+  "reply": {
+    "items": [
+      {
+        "agent_id": "ag_other",
+        "eta_ms": 21600200,
+        "item_id": "62968ff2",
+        "lane_title": "Review",
+        "name": "OTHER",
+        "text": "Confirm the handoff",
+        "wait_ref": "peer:ag_test",
+        "waited_ms": 300
+      },
+      {
+        "agent_id": "ag_other",
+        "eta_ms": 21600200,
+        "item_id": "ac54ea9d",
+        "lane_title": "Review",
+        "name": "OTHER",
+        "text": "Get a review",
+        "wait_ref": "peer:test",
+        "waited_ms": 300
+      }
+    ],
+    "next_cursor": null,
+    "page_cap": 16
+  },
+  "request": {
+    "method": "board.waits_on_me",
+    "params": {
+      "cursor": "[\"ag_other\",\"ln_0000000000000001\",\"caaa87c5\"]",
+      "limit": 2,
+      "stamp": {
+        "agent_id": "ag_test",
+        "code_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+        "flow_id": "agent-flow",
+        "flow_install_id": "daily-install",
+        "flow_version": 1
+      }
+    }
+  }
+}

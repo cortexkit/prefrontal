@@ -1,0 +1,16 @@
+{
+  "reply": {
+    "code": "agent_not_found",
+    "message": "No agent has this id on this computer."
+  },
+  "request": {
+    "method": "agent.open_work",
+    "params": {
+      "agentId": "agent_cccccccc"
+    }
+  },
+  "route": {
+    "harness": "ckdesk",
+    "principal": "direct"
+  }
+}

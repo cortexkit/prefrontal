@@ -1,0 +1,41 @@
+{
+  "reply": {
+    "result": {
+      "endedAtMs": 350,
+      "executions": [
+        {
+          "executionId": null,
+          "harness": "broca",
+          "label": "Repository worktree: /fixture/repo Find the design constraints for the agent page. Cite the files you read.",
+          "rawSession": "sidekick-lead",
+          "runIds": [],
+          "runner": "broca",
+          "session": "alfonso:sidekick-lead"
+        }
+      ],
+      "id": "sk_research",
+      "kind": "sidekick",
+      "model": "fixture/reader",
+      "ownerAgentId": "agent_aaaaaaaa",
+      "prompt": "Repository worktree: /fixture/repo\nFind the design constraints for the agent page. Cite the files you read.",
+      "session": {
+        "harness": "broca",
+        "runner": "broca",
+        "session": "alfonso:sidekick-lead"
+      },
+      "startedAtMs": 250,
+      "status": "answered",
+      "title": "Find the design constraints for the agent page."
+    }
+  },
+  "request": {
+    "method": "work.row",
+    "params": {
+      "id": "sk_research"
+    }
+  },
+  "route": {
+    "harness": "ckdesk",
+    "principal": "direct"
+  }
+}

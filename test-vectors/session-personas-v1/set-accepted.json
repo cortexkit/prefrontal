@@ -1,0 +1,45 @@
+{
+  "frame": "response",
+  "reply": {
+    "result": {
+      "slots": [
+        {
+          "description": "A person's own quick-session persona.",
+          "persona": "@example/session-custom",
+          "state": "ready",
+          "title": "My code helper",
+          "version": "1.0.0"
+        },
+        {
+          "description": "A quick-session persona for tests.",
+          "persona": "@cortexkit/persona-session-code-web",
+          "state": "ready",
+          "title": "@cortexkit/persona-session-code-web",
+          "version": "1.0.0"
+        },
+        {
+          "description": "A quick-session persona for tests.",
+          "persona": "@cortexkit/persona-session-code",
+          "state": "ready",
+          "title": "@cortexkit/persona-session-code",
+          "version": "1.0.0"
+        }
+      ]
+    }
+  },
+  "request": {
+    "method": "session.set_personas",
+    "params": {
+      "personas": [
+        "@example/session-custom",
+        "@cortexkit/persona-session-code-web",
+        "@cortexkit/persona-session-code"
+      ]
+    }
+  },
+  "route": {
+    "harness": "fed-phone:example",
+    "principal": "reserved:callosum",
+    "surface": "management"
+  }
+}

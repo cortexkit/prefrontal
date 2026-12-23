@@ -1,0 +1,12 @@
+{
+  "reply": {
+    "dismissed": true
+  },
+  "request": {
+    "method": "rooms.dismiss_rejected",
+    "params": {
+      "roomId": "rm_shared_release",
+      "sendId": "dismiss-post"
+    }
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "cursors": [
+    {
+      "id": "bg_dead",
+      "index": 0,
+      "resume_required": true,
+      "source": "detached",
+      "status": "running",
+      "terminal": false
+    }
+  ],
+  "decision": "resume",
+  "remaining_ids": [
+    "bg_dead"
+  ],
+  "resume_ids": [
+    "bg_dead"
+  ],
+  "wait": {
+    "deadline_ms": 1788869400000,
+    "poll_interval_ms": 1000,
+    "requested_timeout_ms": 900000,
+    "started_at_ms": 1788868800000,
+    "timeout_ms": 600000
+  }
+}

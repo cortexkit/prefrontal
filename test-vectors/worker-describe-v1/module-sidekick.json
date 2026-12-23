@@ -1,0 +1,20 @@
+{
+  "reply": {
+    "result": {
+      "kind": "sidekick",
+      "module_id": "fixture-module",
+      "scope_ref": "33333333333333333333333333333333",
+      "title": "Read the retry policy"
+    }
+  },
+  "request": {
+    "method": "worker.describe",
+    "params": {
+      "scope_ref": "33333333333333333333333333333333"
+    }
+  },
+  "route": {
+    "principal": "reserved:cingulate",
+    "surface": "management"
+  }
+}

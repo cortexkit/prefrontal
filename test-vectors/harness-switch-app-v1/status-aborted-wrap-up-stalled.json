@@ -1,0 +1,87 @@
+{
+  "consumers": [
+    "desktop",
+    "phone"
+  ],
+  "replies": [
+    {
+      "switch": {
+        "agentId": "switch-app-head",
+        "cancellable": false,
+        "endedAtMs": 1700003600002,
+        "from": {
+          "harness": "opencode2",
+          "model": {
+            "model": "claude",
+            "provider": "anthropic"
+          }
+        },
+        "startedAtMs": 1700000000000,
+        "state": "aborted",
+        "step": "wrap_up",
+        "steps": [
+          {
+            "name": "hold",
+            "state": "done"
+          },
+          {
+            "name": "wrap_up",
+            "progress": {
+              "state": "waiting",
+              "wrapup": {
+                "done_messages": 0,
+                "total_messages": 2
+              }
+            },
+            "state": "failed"
+          },
+          {
+            "name": "translate",
+            "state": "pending"
+          },
+          {
+            "name": "check",
+            "state": "pending"
+          },
+          {
+            "name": "code_history",
+            "state": "pending"
+          },
+          {
+            "name": "move_memory",
+            "state": "pending"
+          },
+          {
+            "name": "first_view",
+            "state": "pending"
+          },
+          {
+            "name": "start",
+            "state": "pending"
+          }
+        ],
+        "stopped": {
+          "code": "wrap_up_stalled",
+          "detail": {
+            "reason": "no_progress"
+          },
+          "message": "Magic Context's summary of this chat's history made no progress for an hour. Nothing moved; try again later."
+        },
+        "switchId": "00000000000000000000000000000001",
+        "to": {
+          "harness": "claude-code",
+          "model": {
+            "model": "claude",
+            "provider": "anthropic"
+          }
+        }
+      }
+    }
+  ],
+  "request": {
+    "method": "agent.switch_status",
+    "params": {
+      "agentId": "switch-app-head"
+    }
+  }
+}

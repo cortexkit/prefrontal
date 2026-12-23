@@ -1,0 +1,303 @@
+use super::*;
+use crate::{dev_descriptor, open_cut_migrated_for_tests, open_migrated_for_tests, ScratchDir};
+use serde_json::json;
+
+const BINDING_FRAME: &[u8] = br#"{"table":"runner_head_binding","row":{
+    "agent_id":"head","runner_module":"runner","native_session":"session","harness":"broca"
+}}"#;
+
+fn header() -> MoveHeader {
+    MoveHeader {
+        format: FORMAT_V3.into(),
+        agent_id: "head".into(),
+        cut_id: "cut".into(),
+        origin_machine_id: "origin".into(),
+        providers: vec![],
+        generation: 1,
+        project_id: "project".into(),
+        runner_module: "runner".into(),
+        harness: "broca".into(),
+        native_session: "session".into(),
+        residence_epoch: 1,
+        residence_address: json!({}),
+        entorhinal_epoch: 1,
+        inbox_cutoff: 0,
+        inbox_hold_started_at_ms: None,
+        counts: BTreeMap::from([("runner_head_binding".into(), 1)]),
+    }
+}
+
+#[test]
+fn legacy_v3_configuration_rows_fit_the_migrated_schema() {
+    let mut header = header();
+    header.counts.insert("agent_configuration".into(), 1);
+    header.counts.insert("agent_configuration_item".into(), 1);
+    let content = MoveContent::decode(&header, [
+        BINDING_FRAME,
+        br#"{"table":"agent_configuration","row":{"agent_id":"head","persona_id":"@example/persona",
+             "persona_version":"1.0.0","revision":1,"updated_at_ms":1,"updated_by":"person"}}"#,
+        br#"{"table":"agent_configuration_item","row":{"agent_id":"head","kind":"skill",
+             "item_id":"fixture-extra","checked":1,"delivery":"search","served_by":null,
+             "unticked_tools_json":null,"settings_json":null}}"#,
+    ]).unwrap();
+    assert_eq!(
+        content.rows[2].values.get("legacy_catalog_flow"),
+        Some(&json!(0))
+    );
+
+    let dir = ScratchDir::new("legacy-v3-config");
+    let db = open_migrated_for_tests(&dev_descriptor(
+        "legacy-v3-config",
+        dir.join("db.sqlite").to_string_lossy(),
+    ))
+    .unwrap();
+    db.with_conn(|conn| {
+        let tx = conn.unchecked_transaction()?;
+        for row in &content.rows[1..] {
+            let mut columns = wire_columns(&tx, row.table)?;
+            if row.table.name == "agent_configuration" {
+                assert!(columns.remove("options_json"));
+            }
+            assert_eq!(row.values.keys().cloned().collect::<BTreeSet<_>>(), columns);
+            row.insert(&tx, &row.values)?;
+        }
+        tx.commit()
+    })
+    .unwrap();
+    let saved = db.agent_configuration("head").unwrap().unwrap();
+    assert_eq!(saved.persona_id, "@example/persona");
+    assert_eq!(saved.persona_incarnation, None);
+    assert_eq!(saved.autonomy_level, None);
+    assert!(!saved.autonomy_only);
+    assert_eq!(saved.items[0].item_id, "fixture-extra");
+    assert_eq!(saved.items[0].incarnation, None);
+    assert!(db.agent_persona_options("head").unwrap().is_empty());
+}
+
+#[test]
+fn carried_asks_restore_omitted_routing_fields_and_keep_escalation() {
+    let dir = ScratchDir::new("carried-ask-routing");
+    let open = |name| {
+        open_cut_migrated_for_tests(&dev_descriptor(
+            name,
+            dir.join(format!("{name}.sqlite")).to_string_lossy(),
+        ))
+        .unwrap()
+    };
+    let origin = open("ask-routing-origin");
+    let destination = open("ask-routing-destination");
+    let mut header = header();
+    header.counts.insert("ask_requests".into(), 2);
+    let frames = origin
+        .with_conn(|conn| {
+            conn.execute_batch(
+                "INSERT INTO runner_head_binding(agent_id,runner_module,harness,native_session,
+                    project_root,model_json,plan_json,plan_identity,created_at_ms,updated_at_ms)
+                 VALUES ('head','runner','broca','session','/origin','{}','{}','plan',1,1);
+                 INSERT INTO ask_requests(request_id,recipient_kind,asker_session_id,asker_agent_id,
+                    question,asked_at,supervisor_agent_id,escalated_at)
+                 VALUES ('ordinary','user','session','head','Continue?',2,NULL,NULL),
+                        ('escalated','user','session','head','Continue?',2,'supervisor',3);",
+            )?;
+            [
+                ("runner_head_binding", r#"["head"]"#),
+                ("ask_requests", r#"["ordinary"]"#),
+                ("ask_requests", r#"["escalated"]"#),
+            ]
+            .into_iter()
+            .map(|(name, key)| {
+                let values = membership::project(conn, membership::table(name)?, key)?;
+                if key == r#"["ordinary"]"# {
+                    assert!(!values.contains_key("supervisor_agent_id"));
+                    assert!(!values.contains_key("escalated_at"));
+                }
+                membership::encode_row(name, values)
+            })
+            .collect::<rusqlite::Result<Vec<_>>>()
+        })
+        .unwrap();
+    let content = MoveContent::decode(&header, frames.iter().map(Vec::as_slice)).unwrap();
+    destination
+        .with_conn(|conn| {
+            let tx = conn.unchecked_transaction()?;
+            let plan = MoveBindingPlan {
+                project_root: "/destination",
+                plan_json: "{}",
+                plan_identity: "plan",
+            };
+            content.apply(&tx, &plan, 5)?.unwrap();
+            let routing =
+                |id: &str| {
+                    tx.query_row(
+                    "SELECT supervisor_agent_id,escalated_at FROM ask_requests WHERE request_id=?1",
+                    [id],
+                    |row| Ok((row.get::<_, Option<String>>(0)?, row.get::<_, Option<i64>>(1)?)),
+                )
+                };
+            assert_eq!(routing("ordinary")?, (None, None));
+            assert_eq!(routing("escalated")?, (Some("supervisor".into()), Some(3)));
+            tx.commit()
+        })
+        .unwrap();
+}
+
+#[test]
+fn v3_carries_flow_intent_outcomes_and_done_mark_without_a_configuration_row() {
+    let dir = ScratchDir::new("v3-flow-configuration");
+    let db = open_cut_migrated_for_tests(&dev_descriptor(
+        "v3-flow-config",
+        dir.join("db.sqlite").to_string_lossy(),
+    ))
+    .unwrap();
+    let mut header = header();
+    db.with_conn(|conn| {
+        conn.execute_batch(
+            "INSERT INTO agent_catalog_flow_desired
+                 (agent_id,package,desired,generation,answered,pending_request_key,pending_expected_revision)
+                 VALUES ('head','@example/flow','on',5,0,'pending',0);
+             INSERT INTO agent_catalog_flow_outcome VALUES
+                 ('head','first','{\"code\":\"not_installed\"}'),
+                 ('head','second','{\"code\":\"not_installed\"}'),
+                 ('other','first','{}');
+             INSERT INTO agent_legacy_flow_rewrite VALUES ('head');
+             INSERT INTO agent_catalog_hire_fence VALUES ('head','hire','@example/persona','1.0.0',12);",
+        )?;
+        let selected = membership::select(conn, &header)?.unwrap();
+        assert_eq!(selected, [
+            ("agent_catalog_flow_desired", r#"["head","@example/flow"]"#.into()),
+            ("agent_catalog_flow_outcome", r#"["head","first"]"#.into()),
+            ("agent_catalog_flow_outcome", r#"["head","second"]"#.into()),
+            ("agent_legacy_flow_rewrite", r#"["head"]"#.into()),
+        ]);
+        let mut frames = vec![BINDING_FRAME.to_vec()];
+        for (name, key) in selected {
+            let row = membership::project(conn, membership::table(name)?, &key)?;
+            frames.push(membership::encode_row(name, row)?);
+            *header.counts.entry(name.into()).or_insert(0) += 1;
+        }
+        let content = MoveContent::decode(&header, frames.iter().map(Vec::as_slice))?;
+        assert_eq!(content.rows[1].values["pending_request_key"], "pending");
+        assert_eq!(content.rows[1].values["generation"], 5);
+        assert_eq!(content.rows[2].values["request_key"], "first");
+        assert_eq!(content.rows[3].values["request_key"], "second");
+        Ok(())
+    }).unwrap();
+}
+
+/// The carried binding and persona of `head`, whose revision `fixture-persona`
+/// was first stored at the origin at time 3.
+fn carried_persona(dir: &ScratchDir) -> MoveContent {
+    let origin = open_cut_migrated_for_tests(&dev_descriptor(
+        "persona-origin",
+        dir.join("origin.sqlite").to_string_lossy(),
+    ))
+    .unwrap();
+    let mut header = header();
+    header.counts.insert("persona_source_revision".into(), 1);
+    header.counts.insert("persona_active_revision".into(), 1);
+    let frames = origin
+        .with_conn(|conn| {
+            conn.execute_batch(
+                "INSERT INTO runner_head_binding(agent_id,runner_module,harness,native_session,
+                    project_root,model_json,plan_json,plan_identity,created_at_ms,updated_at_ms)
+                 VALUES ('head','runner','broca','session','/origin','{}','{}','plan',1,1);
+                 INSERT INTO persona_source_content(digest,source_utf8) VALUES('fixture-template','{}');
+                 INSERT INTO persona_source_revision(source_revision_hash,role,payload_json,template_bundle_digest,created_at)
+                 VALUES('fixture-persona','head','{}','fixture-template',3);
+                 INSERT INTO persona_activation_event(activation_id,actor_subject,actor_id,selector,created_at,reason)
+                 VALUES('fixture-activation','operator','person','agent:head',4,'fixture');
+                 INSERT INTO persona_active_revision(target,role,source_revision_hash,activation_id,updated_at)
+                 VALUES('agent:head','head','fixture-persona','fixture-activation',4);",
+            )?;
+            [
+                ("runner_head_binding", r#"["head"]"#),
+                ("persona_source_revision", r#"["fixture-persona"]"#),
+                ("persona_active_revision", r#"["agent:head"]"#),
+            ]
+            .into_iter()
+            .map(|(name, key)| {
+                membership::encode_row(name, membership::project(conn, membership::table(name)?, key)?)
+            })
+            .collect::<rusqlite::Result<Vec<_>>>()
+        })
+        .unwrap();
+    MoveContent::decode(&header, frames.iter().map(Vec::as_slice)).unwrap()
+}
+
+/// A destination where another agent already uses revision `fixture-persona`,
+/// stored here at time 99 with `payload`.
+fn destination_with_revision(dir: &ScratchDir, payload: &str) -> crate::AlfonsoCoreStore {
+    let destination = open_cut_migrated_for_tests(&dev_descriptor(
+        "persona-destination",
+        dir.join("destination.sqlite").to_string_lossy(),
+    ))
+    .unwrap();
+    destination
+        .with_conn(|conn| {
+            conn.execute_batch(
+                "INSERT INTO persona_source_content(digest,source_utf8) VALUES('fixture-template','{}');
+                 INSERT INTO persona_activation_event(activation_id,actor_subject,actor_id,selector,created_at,reason)
+                 VALUES('other-activation','operator','person','agent:other',98,'fixture');",
+            )?;
+            conn.execute(
+                "INSERT INTO persona_source_revision(source_revision_hash,role,payload_json,template_bundle_digest,created_at)
+                 VALUES('fixture-persona','head',?1,'fixture-template',99)",
+                [payload],
+            )?;
+            conn.execute_batch(
+                "INSERT INTO persona_active_revision(target,role,source_revision_hash,activation_id,updated_at)
+                 VALUES('agent:other','head','fixture-persona','other-activation',99);",
+            )
+        })
+        .unwrap();
+    destination
+}
+
+#[test]
+fn shared_persona_revision_stored_at_another_time_does_not_collide_and_stays_local() {
+    let dir = ScratchDir::new("persona-revision-created-at");
+    let content = carried_persona(&dir);
+    let destination = destination_with_revision(&dir, "{}");
+    destination
+        .with_conn(|conn| {
+            assert_eq!(content.check_collisions(conn)?, None);
+            let tx = conn.unchecked_transaction()?;
+            let plan = MoveBindingPlan {
+                project_root: "/destination",
+                plan_json: "{}",
+                plan_identity: "plan",
+            };
+            content.apply(&tx, &plan, 5)?.unwrap();
+            let created_at: i64 = tx.query_row(
+                "SELECT created_at FROM persona_source_revision WHERE source_revision_hash='fixture-persona'",
+                [],
+                |r| r.get(0),
+            )?;
+            assert_eq!(created_at, 99, "the local revision row is kept");
+            let active: String = tx.query_row(
+                "SELECT source_revision_hash FROM persona_active_revision WHERE target='agent:head'",
+                [],
+                |r| r.get(0),
+            )?;
+            assert_eq!(active, "fixture-persona");
+            tx.commit()
+        })
+        .unwrap();
+}
+
+#[test]
+fn shared_persona_revision_hash_with_another_payload_collides() {
+    let dir = ScratchDir::new("persona-revision-payload");
+    let content = carried_persona(&dir);
+    let destination = destination_with_revision(&dir, r#"{"tone":"other"}"#);
+    let collision = destination
+        .with_conn(|conn| content.check_collisions(conn))
+        .unwrap();
+    assert_eq!(
+        collision,
+        Some(MoveCollision {
+            table: "persona_source_revision",
+            key: r#"["fixture-persona"]"#.into(),
+        })
+    );
+}

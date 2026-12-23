@@ -1,0 +1,55 @@
+{
+  "roomId": "rm_board_external_waits",
+  "sessionId": "ses_board_external_waits",
+  "vocabulary": "board-wire-v1",
+  "servedSeq": 7,
+  "lanes": ["asks", "status", "artifacts", "work"],
+  "laneBlocks": [
+    {
+      "id": "ln_75839844",
+      "title": "External waits",
+      "status": "Waiting for events outside the fleet",
+      "updated_at_ms": 1791932929219,
+      "items": [
+        {
+          "id": "d8143fa6",
+          "text": "Follow up on the issue",
+          "state": "blocked",
+          "wait": {
+            "on": "robin-example",
+            "ref": "external:GitHub issue cortexkit/aft#1, reply from robin-example",
+            "since_ms": 1791932929219,
+            "ref_state": "pending"
+          },
+          "eta_ms": 1791940129206,
+          "eta_source": "manual",
+          "changed_at_ms": 1791932929219
+        },
+        {
+          "id": "31b89dfd",
+          "text": "Check the CI run",
+          "state": "blocked",
+          "wait": {
+            "on": "CI",
+            "ref": "external:CI run 1000000001 on example/repo",
+            "since_ms": 1791932929219,
+            "ref_state": "pending"
+          },
+          "eta_ms": 1791940129206,
+          "eta_source": "manual",
+          "changed_at_ms": 1791932929219
+        }
+      ]
+    }
+  ],
+  "blocks": [],
+  "servedBlocks": 0,
+  "totalBlocks": 0,
+  "health": {
+    "kind": "health",
+    "props": {
+      "rung2Counters": { "turnFinalQuestionsWithoutAsk": 0 },
+      "rung3Counters": { "nudges": 0, "staleChipShown": false }
+    }
+  }
+}

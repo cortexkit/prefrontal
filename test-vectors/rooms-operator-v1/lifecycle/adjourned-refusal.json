@@ -1,0 +1,13 @@
+{
+  "error": {
+    "code": "terminal",
+    "message": "terminal rooms accept only read and ack"
+  },
+  "request": {
+    "method": "rooms.adjourn",
+    "params": {
+      "roomId": "rm_foreign_lifecycle",
+      "sendId": "adjourn-phone-2"
+    }
+  }
+}

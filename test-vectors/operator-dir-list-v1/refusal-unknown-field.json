@@ -1,0 +1,16 @@
+{
+  "reply": "{\"error\":{\"code\":\"invalid_params\",\"message\":\"unknown field `unexpected`\"}}",
+  "request": {
+    "method": "operator.dir_list",
+    "params": {
+      "path": "$FIXTURE_ROOT/field-notes",
+      "unexpected": true
+    },
+    "route": {
+      "harness": "fed-phone:operator-file-fixture",
+      "operator": true,
+      "principal": "reserved:callosum",
+      "session": "ckios-operator-file-fixture"
+    }
+  }
+}

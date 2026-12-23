@@ -1,0 +1,93 @@
+//! Readings of the host itself: its one-minute load, read by the worktree
+//! pool's load gate, and how long the person has been idle at it.
+
+use super::ManagerRuntime;
+
+impl ManagerRuntime {
+    /// One-minute load in load-average units. An unknown reading counts as
+    /// loaded, so the pool skips audits and refill on that tick.
+    pub(crate) fn host_load_1m(&self) -> f64 {
+        #[cfg(windows)]
+        return self
+            .pool_load_probe
+            .lock()
+            .unwrap()
+            .current_load()
+            .unwrap_or(f64::INFINITY);
+        #[cfg(unix)]
+        unix_load_1m()
+    }
+}
+
+#[cfg(unix)]
+fn unix_load_1m() -> f64 {
+    if let Ok(content) = std::fs::read_to_string("/proc/loadavg") {
+        return content
+            .split_whitespace()
+            .next()
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(f64::INFINITY);
+    }
+    if let Ok(output) = prefrontal_process::Command::new("sysctl")
+        .args(["-n", "vm.loadavg"])
+        .output()
+    {
+        let value = String::from_utf8_lossy(&output.stdout)
+            .trim_matches(|ch: char| ch == '{' || ch == '}' || ch.is_whitespace())
+            .split_whitespace()
+            .next()
+            .and_then(|value| value.parse().ok());
+        return value.unwrap_or(f64::INFINITY);
+    }
+    f64::INFINITY
+}
+
+pub(super) async fn read_local_idle_seconds() -> Option<f64> {
+    #[cfg(any(test, feature = "test-support"))]
+    if let Ok(raw) = std::env::var("ALFONSO_CORE_TEST_IDLE_SECONDS") {
+        return raw.parse::<f64>().ok();
+    }
+    read_local_idle_seconds_platform().await
+}
+
+#[cfg(target_os = "macos")]
+async fn read_local_idle_seconds_platform() -> Option<f64> {
+    let task = tokio::task::spawn_blocking(|| {
+        prefrontal_process::Command::new("ioreg")
+            .args(["-c", "IOHIDSystem", "-d", "4", "-r"])
+            .output()
+    });
+    let output = tokio::time::timeout(std::time::Duration::from_secs(2), task)
+        .await
+        .ok()?
+        .ok()?
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    parse_hid_idle_nanos(&stdout).map(|nanos| nanos as f64 / 1_000_000_000.0)
+}
+
+#[cfg(not(target_os = "macos"))]
+async fn read_local_idle_seconds_platform() -> Option<f64> {
+    None
+}
+
+// `ioreg` is a macOS-only source, so non-macOS builds never need this parser.
+#[cfg(target_os = "macos")]
+fn parse_hid_idle_nanos(stdout: &str) -> Option<u64> {
+    let idx = stdout.find("\"HIDIdleTime\"")?;
+    let after = &stdout[idx..];
+    let eq = after.find('=')?;
+    let digits: String = after[eq + 1..]
+        .chars()
+        .skip_while(|c| c.is_whitespace())
+        .take_while(|c| c.is_ascii_digit())
+        .collect();
+    if digits.is_empty() {
+        None
+    } else {
+        digits.parse().ok()
+    }
+}

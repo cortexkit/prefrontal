@@ -1,0 +1,90 @@
+{
+  "aad": "0x02 || key_id",
+  "auth_info_utf8": "cortexkit-push-seal/v2/auth",
+  "cases": [
+    {
+      "envelope_hex": "02d19bf3f082782c87e7f04e1a47daa409edc2b161785516192b62fcd99e8b5a6b7c1c56b94086627d58693fcf6ee91d556a2dddfc4df8e75eff2e972f9680e1459e78abfe659b0b5c8b07ada2f7d016253236f2085219dc8fadeef3393b729d1813a209d7697c48d8634a83253f89e376936b98f674939c1595ad21a9dff918345ba3309bbc21ce739dbb5fa90bee047b872b640ab30975e8e430d418402aa9e09bfe265f21b025782bd75e51ed0dcab8e280e9307a62b45b878ea2a3a9771014",
+      "expect": "opens",
+      "name": "v2-ask-delivery",
+      "plaintext_sample": "push-plaintext-v1/ask-delivery.jcs",
+      "plaintext_sha256": "e5f3d4a53f4f6281582796c2ecaae37ac239528e76ef45678c58276cab9292d3",
+      "recipient": "phone_recipient",
+      "sender": "mac_sender"
+    },
+    {
+      "envelope_hex": "02d19bf3f082782c87ede3efc02f96c6e93517590df312b36906d1ded02a2b7854af7d82a4b2c1f636b40446d734f94b5909978caa2bcc8212aff497919c96060ae81a4a38f341fe4bcf1cf31ba1d7b955b4ee2499e244cfa33a4c0a655803ba69c8278ecbc2059664b5a22aca13fb164c2fce01b3d2b3330bcbf2a5729646d3e660a4a25e30a3cacbc7a04932872cb2e2b14136f3895b4508d4db57ee5e6f49b6610e22392ca27f1bc0e99109a84e19a3d8b960f969fa1fb088d9f96edad3987e989fe3bb56abc9653bbee2228bea",
+      "expect": "opens",
+      "name": "v2-ask-delivery-question",
+      "plaintext_sample": "push-plaintext-v1/ask-delivery-question.jcs",
+      "plaintext_sha256": "26589aeaabe2c0c60c698ad5ae85b6163749a569a135750ba801f8716dd35853",
+      "recipient": "phone_recipient",
+      "sender": "mac_sender"
+    },
+    {
+      "envelope_hex": "02d19bf3f082782c8757f6ee8a1e1a8ad0d50ba905fd6490d2331cfc5d053a0ad3fdfe4b0c0e0ac5621de246bd4976a19a12efe6f0d43bd514c68fb38dd93cbacf6e5e2a1789352c1ccc27b7c858ed93744e75a64e266a8431b8cb6f09f3c04fc78cc4c29082bcbeb92153ecee798fc2d76d7ca5aab639d36b6dee741abb836dbfe3d355f35760d0e7bcb37fca785b0cabb0278bc43185811eafe029f40144fde2b97dda474800482539ed782769318265948d6f0a685585543610cb19349d80adee0393b11bedcad4b21ceef735a65e842ff4fc1556ca3d238e9e3d1c0fa5c33110f447347dd0ac504b11d5a4c30dfed13d2a9aa2662cbb3eafeedeecd67519958c7c98de0995bf89cab925e248498ab59b04fa31b515528967d8d96ae324b132afeb637f1d9ec86f4cf70d01c0992c5a8ff202885d3a25a1f403659164011116e5",
+      "expect": "opens",
+      "name": "v2-ask-delivery-question-cut",
+      "plaintext_sample": "push-plaintext-v1/ask-delivery-question-cut.jcs",
+      "plaintext_sha256": "7e325628edeef3f66530bb8e4f9d510a17212ee91a0a39e1c3b9e1a56bd49916",
+      "recipient": "phone_recipient",
+      "sender": "mac_sender"
+    },
+    {
+      "envelope_hex": "02d19bf3f082782c87e8e8cb708b94e3afee621ca83240cd520b634bd815bec2ef2f35c533ac990f5cbfddcea5db3d1f34cd2ad2606a530b6908f75efb064c7b93074080f6442ae4cfbeb92cdcc31fd637fcb54133e4014fedaa2ecebf6e6a8b8d601fb5dba9bfa35d16aec398fc94942e9763ca3ccf5bbec4bd43accf5a553d8c6606fe629d356b402fae7deec3e6a235a74650e7a4207f8ae0393bd8c7c64feaef2cdd9163a230a3beea04686e9cae9d0a62e6bd4559d8225c0fa8a946e4a32fe9c87f8a3bdab5d64306b3ebc22c7d981faa49d26d34ad7894fd6fb1ecbacc6076d7b3bc6ae821937408dc7fc23fab63122f0a085cd27557731fc6efea13742034dc50ad2908957cfb715e0105d2bd9527034394b29551aa8b2d8ff5f91c3341264cf956d0b7fc3004d1",
+      "expect": "opens",
+      "name": "v2-ask-thread-update",
+      "plaintext_sample": "push-plaintext-v1/ask-thread-update.jcs",
+      "plaintext_sha256": "40895e3f94b4ec58319ad6e02af0ba6b580b85b51ee8a6af23ceb3dbae7ab854",
+      "recipient": "phone_recipient",
+      "sender": "mac_sender"
+    },
+    {
+      "envelope_hex": "02d19bf3f082782c87a99ae6c1055b8ddb4445a8dcdc0a2ca95128a7b67b0dcd804b73aec4c99cb956067aa19a213b3534c70ff275d90fa3d50fc9905ee75a4ef30158be95d477ede5155acd8319506f8189b6ced9b0930ad8ebbe96c38c368cd9139bfeba92f2940daf82b40e20ec62fa947d94a9e6e1892317ae6a135a9c8edd32874fcac73a51f398432a0d82c173f4b5f67da56624d823c3413058c5f9b7da6e76970def2f4a77eba197e637e3813bda3ba68ad526187ae441ca02f0da5ec70728b99a2ad27dd10d43e3ac6b80699006bf779c2cbd9f9adbb5a975578e41477692459ddffb690d5f0ee5d529ec6c986910",
+      "expect": "opens",
+      "name": "v2-elicitation-delivery",
+      "plaintext_sample": "push-plaintext-v1/elicitation-delivery.jcs",
+      "plaintext_sha256": "061494a3d1a45bc2b07a84569c6b1e9d3d5cb2cd00c3fb30a3c807ff0c13b9cc",
+      "recipient": "phone_recipient",
+      "sender": "mac_sender"
+    },
+    {
+      "envelope_hex": "02d19bf3f082782c8765b98c65dd6c8478d132884e8ac087de2550412f50941a1890626e5f7c77fe4ed434983b3faf2416365188f06098849ac18c0a21a5a12a078114aca2463dcc11265f341da6f17162636fe413f73781ee4f4e39dd5dd278e2b9a093f293bdef3ca2c099907add084a151c2a375af257ec29b00d29148aae209700728ef9768c4b0da6490a0ee53081188d18993e2584a77390",
+      "expect": "opens",
+      "name": "v2-ask-retraction",
+      "plaintext_sample": "push-plaintext-v1/ask-retraction.jcs",
+      "plaintext_sha256": "e8463f67ff5b217ab8702f7c9704e59d39d707b58840b602eafb9028864522c9",
+      "recipient": "phone_recipient",
+      "sender": "mac_sender"
+    },
+    {
+      "envelope_hex": "02d19bf3f082782c87296c32ea28e2532a24ec3d240825070067dab1c8627e4090efe14917d6f5181da1d044a7e2695d981cdf405196271e3246eb7441f92546ad3a416610786b8458f530a260a6e40f8eef2f3a15dc0fac6c3c1e9d2b5ed2b28daf76c46152d4f6cbe492f0244760d0ef71e249027901136c8d7244ff40687c29cd5d5afd0894519ce9d10574c7aaa47df7226c036a43e52184e590c795e0861fada08df5592a947c1d29b9bca22c6d8467293d581d771a6adeb032a05a16653b3b26372531cfad0c4b94e1ac085b0dbef0a22de83dbe3d157367a0af996e9920735b89ab0b4e4974d13596ba136a5683cc3b00ff984d8d533f5228c27476ecb72b8535c37f789688aeb04bc7f75ae4cd68c5689979cf35cefe7978977d92d81fdea92f5b294e08fc295d9839751c711dbe24fcb4004916084aa6edbcc53dd1ba956ca385febe2d9d673c747fff03d059a62ff291b9ca6916e975",
+      "expect": "opens",
+      "name": "v2-card-sandbox-escape-worker-delivery",
+      "plaintext_sample": "push-plaintext-v1/card-sandbox-escape-worker-delivery.jcs",
+      "plaintext_sha256": "2e2641967e5abd65d46fe53c8204bcc2cb74bf4388db2ac840d24bf2211b811b",
+      "recipient": "phone_recipient",
+      "sender": "mac_sender"
+    },
+    {
+      "envelope_hex": "02d19bf3f082782c875c6296cb2001cb4a2eb71fb98e7d18942a5f5261621bafdec33ffe8912abb103d1948c349c5040e0738bbd09136aab5bbdb13ca4540f4f6aea8b0e5e17dcb6c410def7b2729d28a88dca905ab5f0a85fd171c6d15bb59a316526a0de24148add504f75a8f4054443aaff782c9b9216f96f4e6456a3fe4095c980bc1186d0390e4f5a1785f267bd4beaccb7d2249bb08cb065bebf2e9ec284273c3f7f7ec051ad331bc6b1c5b9ed06a20bea7a9d1e01fab5c845509740a2d90ca9336837944b59f5db442de90e7ab3aea769e372171f7b40947307caa29180cd8099e9fc5dcf5f0baa177002580d22217b86a22ad9d9a4eabe42b289e2f685bab84b5df7c41d14265ced28bd4d7384686ad8a51c3dbb637482cb7d1a4c2c665a4e8ac77ba16faf66d388bac43c63cdc6d1292a8d62c2f7f7d02c31e819e2dfc41f96cf2b",
+      "expect": "opens",
+      "name": "v2-card-sandbox-escape-head-delivery",
+      "plaintext_sample": "push-plaintext-v1/card-sandbox-escape-head-delivery.jcs",
+      "plaintext_sha256": "68f9b761754a74e83b3b6cb4948842c2b84257e09696827a4db074a3046cd5a8",
+      "recipient": "phone_recipient",
+      "sender": "mac_sender"
+    }
+  ],
+  "envelope": "0x02 || key_id(8) || enc(32) || ciphertext",
+  "keys": {
+    "mac_sender": {
+      "key_id_hex": "d19bf3f082782c87",
+      "pk_hex": "7b4e909bbe7ffe44c465a220037d608ee35897d31ef972f07f74892cb0f73f13",
+      "sk_hex": "1111111111111111111111111111111111111111111111111111111111111111"
+    },
+    "phone_recipient": {
+      "pk_hex": "0faa684ed28867b97f4a6a2dee5df8ce974e76b7018e3f22a1c4cf2678570f20",
+      "sk_hex": "2222222222222222222222222222222222222222222222222222222222222222"
+    }
+  }
+}

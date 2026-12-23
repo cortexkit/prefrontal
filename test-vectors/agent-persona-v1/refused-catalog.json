@@ -1,0 +1,18 @@
+{
+  "reply": {
+    "code": "unknown_persona",
+    "message": "No installed persona has that name."
+  },
+  "request": {
+    "method": "agent.set_persona",
+    "params": {
+      "agent_id": "agent_aaaaaaaa",
+      "apply": "now",
+      "persona": "@example/base"
+    }
+  },
+  "route": {
+    "harness": "alfonso-desktop",
+    "principal": "direct"
+  }
+}

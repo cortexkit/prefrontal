@@ -1,0 +1,26 @@
+{
+  "reply": {
+    "result": {
+      "agent_id": "agent_bbbbbbbb",
+      "persona": {
+        "package": "local:persona-switch-notes",
+        "version": "3ca2e5936997be87e34c0bcb30be8229ff7cb10558603cc2771244eb3eb116cc"
+      },
+      "plan_sent": false
+    }
+  },
+  "request": {
+    "method": "agent.set_persona",
+    "params": {
+      "agent_id": "agent_bbbbbbbb",
+      "apply": "next_refresh",
+      "persona": {
+        "package": "local:persona-switch-notes"
+      }
+    }
+  },
+  "route": {
+    "harness": "alfonso-desktop",
+    "principal": "direct"
+  }
+}

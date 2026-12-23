@@ -1,0 +1,3 @@
+Worker(s) are not alive: their runtime stopped (e.g. an OpenCode restart) and they were recovered as detached. They will never complete on their own. Resume each with work(action="prompt", id=...) (omit prompt for the default resume nudge), then wait again, or cancel it with work(action="cancel", id=...).
+needs resume: bg_dead
+remaining: bg_dead

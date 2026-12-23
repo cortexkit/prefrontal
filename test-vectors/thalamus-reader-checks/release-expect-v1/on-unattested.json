@@ -1,0 +1,17 @@
+{
+  "request": {
+    "method": "session.release",
+    "params": {
+      "expect": {
+        "history_version": 0,
+        "incarnation": "inc_be4585030dc64dc483de5314ec25d42f"
+      }
+    }
+  },
+  "response": {
+    "refusal": {
+      "code": "scope_owner_mismatch",
+      "message": "only the session's owner may do this"
+    }
+  }
+}

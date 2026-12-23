@@ -1,0 +1,186 @@
+{
+  "reply": {
+    "result": {
+      "id": "ct_wg_multi_campaign",
+      "kind": "campaign",
+      "nodes": [
+        {
+          "endedAtMs": 1800000050190,
+          "id": "attempt:ct_wg_multi_campaign:gather:-1::1:0",
+          "kind": "gather",
+          "label": "Gather",
+          "model": "anthropic/claude-opus-5-5",
+          "parents": [],
+          "session": null,
+          "startedAtMs": 1800000050105,
+          "state": "done"
+        },
+        {
+          "endedAtMs": 1800000050390,
+          "group": "round:ct_wg_multi_campaign:0",
+          "id": "attempt:ct_wg_multi_campaign:fanout:0:spec-aggregator-ruling-application:1:0",
+          "kind": "aggregate",
+          "label": "Ruling application",
+          "model": "openai/gpt-6-luna",
+          "parents": [
+            "round:ct_wg_multi_campaign:0"
+          ],
+          "session": {
+            "harness": "broca",
+            "runner": "broca",
+            "session": "alfonso:consult-ct_wg_multi_campaign-fanout-0-spec-aggregator-ruling-application-1-0"
+          },
+          "startedAtMs": 1800000050305,
+          "state": "done"
+        },
+        {
+          "detail": "2 of 2 seats",
+          "endedAtMs": 1800000051390,
+          "id": "round:ct_wg_multi_campaign:0",
+          "kind": "round",
+          "label": "Round 1",
+          "parents": [
+            "attempt:ct_wg_multi_campaign:gather:-1::1:0"
+          ],
+          "session": null,
+          "startedAtMs": 1800000050305,
+          "state": "done"
+        },
+        {
+          "endedAtMs": 1800000051090,
+          "group": "round:ct_wg_multi_campaign:0",
+          "id": "attempt:ct_wg_multi_campaign:fanout:0:slot0-openai-gpt-6-astra:1:0",
+          "kind": "seat",
+          "label": "Seat 1",
+          "model": "openai/gpt-6-astra",
+          "parents": [
+            "attempt:ct_wg_multi_campaign:fanout:0:spec-aggregator-ruling-application:1:0"
+          ],
+          "session": null,
+          "startedAtMs": 1800000051005,
+          "state": "done"
+        },
+        {
+          "endedAtMs": 1800000051100,
+          "group": "round:ct_wg_multi_campaign:0",
+          "id": "attempt:ct_wg_multi_campaign:fanout:0:slot1-anthropic-claude-opus-5-5:1:0",
+          "kind": "seat",
+          "label": "Seat 2",
+          "model": "anthropic/claude-opus-5-5",
+          "parents": [
+            "attempt:ct_wg_multi_campaign:fanout:0:spec-aggregator-ruling-application:1:0"
+          ],
+          "session": null,
+          "startedAtMs": 1800000051015,
+          "state": "done"
+        },
+        {
+          "endedAtMs": 1800000051390,
+          "group": "round:ct_wg_multi_campaign:0",
+          "id": "attempt:ct_wg_multi_campaign:merge:0:spec-aggregator:1:0",
+          "kind": "aggregate",
+          "label": "Aggregate",
+          "model": "openai/gpt-6-luna",
+          "parents": [
+            "attempt:ct_wg_multi_campaign:fanout:0:slot0-openai-gpt-6-astra:1:0",
+            "attempt:ct_wg_multi_campaign:fanout:0:slot1-anthropic-claude-opus-5-5:1:0"
+          ],
+          "session": {
+            "harness": "broca",
+            "runner": "broca",
+            "session": "alfonso:consult-ct_wg_multi_campaign-merge-0-spec-aggregator-1-0"
+          },
+          "startedAtMs": 1800000051305,
+          "state": "done"
+        },
+        {
+          "endedAtMs": 1800000051690,
+          "group": "round:ct_wg_multi_campaign:1",
+          "id": "attempt:ct_wg_multi_campaign:fanout:1:spec-evidence-regather:1:0",
+          "kind": "gather",
+          "label": "Regather",
+          "model": "anthropic/claude-opus-5-5",
+          "parents": [
+            "attempt:ct_wg_multi_campaign:merge:0:spec-aggregator:1:0"
+          ],
+          "session": {
+            "harness": "broca",
+            "runner": "broca",
+            "session": "alfonso:consult-ct_wg_multi_campaign-fanout-1-spec-evidence-regather-1-0"
+          },
+          "startedAtMs": 1800000051605,
+          "state": "done"
+        },
+        {
+          "detail": "2 of 2 seats",
+          "endedAtMs": 1800000052390,
+          "id": "round:ct_wg_multi_campaign:1",
+          "kind": "round",
+          "label": "Round 2",
+          "parents": [
+            "attempt:ct_wg_multi_campaign:merge:0:spec-aggregator:1:0"
+          ],
+          "session": null,
+          "startedAtMs": 1800000051605,
+          "state": "done"
+        },
+        {
+          "endedAtMs": 1800000052090,
+          "group": "round:ct_wg_multi_campaign:1",
+          "id": "attempt:ct_wg_multi_campaign:fanout:1:slot0-openai-gpt-6-astra:1:0",
+          "kind": "seat",
+          "label": "Seat 1",
+          "model": "openai/gpt-6-astra",
+          "parents": [
+            "attempt:ct_wg_multi_campaign:fanout:1:spec-evidence-regather:1:0"
+          ],
+          "session": null,
+          "startedAtMs": 1800000052005,
+          "state": "done"
+        },
+        {
+          "endedAtMs": 1800000052100,
+          "group": "round:ct_wg_multi_campaign:1",
+          "id": "attempt:ct_wg_multi_campaign:fanout:1:slot1-anthropic-claude-opus-5-5:1:0",
+          "kind": "seat",
+          "label": "Seat 2",
+          "model": "anthropic/claude-opus-5-5",
+          "parents": [
+            "attempt:ct_wg_multi_campaign:fanout:1:spec-evidence-regather:1:0"
+          ],
+          "session": null,
+          "startedAtMs": 1800000052015,
+          "state": "done"
+        },
+        {
+          "endedAtMs": 1800000052390,
+          "group": "round:ct_wg_multi_campaign:1",
+          "id": "attempt:ct_wg_multi_campaign:merge:1:spec-aggregator:1:0",
+          "kind": "aggregate",
+          "label": "Aggregate",
+          "model": "openai/gpt-6-luna",
+          "parents": [
+            "attempt:ct_wg_multi_campaign:fanout:1:slot0-openai-gpt-6-astra:1:0",
+            "attempt:ct_wg_multi_campaign:fanout:1:slot1-anthropic-claude-opus-5-5:1:0"
+          ],
+          "session": null,
+          "startedAtMs": 1800000052305,
+          "state": "done"
+        }
+      ],
+      "state": "running",
+      "title": "Review the routing loader over two spec rounds",
+      "version": "f24cd5692e860bb99a77dd91"
+    }
+  },
+  "request": {
+    "method": "work.graph",
+    "params": {
+      "id": "ct_wg_multi_campaign"
+    }
+  },
+  "route": {
+    "harness": "fed-phone:graph",
+    "principal": "reserved:callosum"
+  }
+}

@@ -1,0 +1,72 @@
+{
+  "consumers": [
+    "desktop",
+    "phone"
+  ],
+  "replies": [
+    {
+      "code": "move_unavailable",
+      "detail": {
+        "missing": [
+          {
+            "module": "thalamus-harness",
+            "operation": "harness_move.freeze"
+          },
+          {
+            "module": "thalamus-harness",
+            "operation": "harness_move.translate"
+          },
+          {
+            "module": "thalamus-harness",
+            "operation": "harness_move.list_page"
+          },
+          {
+            "module": "thalamus-harness",
+            "operation": "harness_move.abort"
+          },
+          {
+            "module": "magic-context",
+            "operation": "wrapup.start"
+          },
+          {
+            "module": "magic-context",
+            "operation": "summarizer.read"
+          },
+          {
+            "module": "magic-context",
+            "operation": "summarizer.watch"
+          },
+          {
+            "module": "magic-context",
+            "operation": "move.check"
+          },
+          {
+            "module": "magic-context",
+            "operation": "move.run"
+          },
+          {
+            "module": "aft",
+            "operation": "agent_data.copy_session"
+          },
+          {
+            "module": "thalamus-harness",
+            "operation": "harness_move.install_view"
+          }
+        ],
+        "retryable": false
+      },
+      "message": "A module the move needs isn't running, so the move can't start."
+    }
+  ],
+  "request": {
+    "method": "agent.switch_harness",
+    "params": {
+      "agentId": "switch-app-head",
+      "harness": "claude-code",
+      "model": {
+        "model": "claude",
+        "provider": "anthropic"
+      }
+    }
+  }
+}

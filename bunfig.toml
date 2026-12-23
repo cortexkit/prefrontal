@@ -1,0 +1,8 @@
+[test]
+preload = ["./test-setup.ts"]
+# Cargo build output can hold symlinks to sibling checkouts (the pinned Broca build
+# links ../subconscious and ../commons), and their tests are not ours to run.
+pathIgnorePatterns = [
+  "target/**",
+  "**/target/**",
+]

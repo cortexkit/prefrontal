@@ -1,0 +1,1 @@
+{"kind":"control","cursor":{"wal_seq":5,"sub_index":0},"unit":{"type":"message_boundary","mid":"m1"},"seq":9,"event":{"type":"tool_started","mid":"m1","tool_call_id":"sample-carrying-call","name":"work","arguments":"{}","started_at":1793909757658,"call_key":"00000000-0000-4000-8000-0000000003ed:5"}}

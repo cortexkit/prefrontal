@@ -1,0 +1,75 @@
+{
+  "reply": {
+    "result": {
+      "choices": [
+        {
+          "default": true,
+          "description": "Default catalog test persona.",
+          "id": "@cortexkit/persona-swe-head",
+          "selectable": true,
+          "source": {
+            "kind": "catalog",
+            "package": "@cortexkit/persona-swe-head",
+            "version": "1.2.3"
+          },
+          "title": "SWE head"
+        },
+        {
+          "description": "A persona from the catalog.",
+          "id": "@cortexkit/persona-with-title",
+          "selectable": true,
+          "source": {
+            "kind": "catalog",
+            "package": "@cortexkit/persona-with-title",
+            "version": "1.0.0"
+          },
+          "title": "Catalog choice"
+        },
+        {
+          "description": "A persona from the catalog.",
+          "id": "@cortexkit/persona-without-title",
+          "selectable": true,
+          "source": {
+            "kind": "catalog",
+            "package": "@cortexkit/persona-without-title",
+            "version": "1.0.0"
+          },
+          "title": "@cortexkit/persona-without-title"
+        },
+        {
+          "description": "A persona from the catalog.",
+          "id": "@example/persona-external",
+          "selectable": true,
+          "source": {
+            "kind": "catalog",
+            "package": "@example/persona-external",
+            "version": "1.0.0"
+          },
+          "title": "Outside choice"
+        },
+        {
+          "description": "A persona made on this computer, outside the catalog.",
+          "id": "local:persona-notes",
+          "selectable": true,
+          "selector": {
+            "package": "local:persona-notes",
+            "version": "3d26f47210527aab52c30b54d4cd85ea92060f770f5ccb73d497443f921addbc"
+          },
+          "source": {
+            "digest": "3d26f47210527aab52c30b54d4cd85ea92060f770f5ccb73d497443f921addbc",
+            "kind": "local"
+          },
+          "title": "local:persona-notes"
+        }
+      ]
+    }
+  },
+  "request": {
+    "method": "agent.persona_choices",
+    "params": {}
+  },
+  "route": {
+    "harness": "alfonso-desktop",
+    "principal": "direct"
+  }
+}

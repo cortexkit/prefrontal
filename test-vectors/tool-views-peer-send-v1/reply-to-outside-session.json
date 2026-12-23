@@ -1,0 +1,13 @@
+{
+  "input": {
+    "message": "A reply to the outside session.",
+    "reply_to_pmid": "pm_00000000000000ee",
+    "urgency": "medium"
+  },
+  "record": {
+    "durationMs": 0,
+    "messageId": "pm_0000000000000044",
+    "outcome": "success",
+    "state": "sent"
+  }
+}

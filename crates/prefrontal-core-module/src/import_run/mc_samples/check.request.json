@@ -1,0 +1,10 @@
+{
+  "method": "import.check",
+  "params": {
+    "import_id": "import-example",
+    "source": {
+      "harness": "opencode2",
+      "session": "ses_legacy_example"
+    }
+  }
+}

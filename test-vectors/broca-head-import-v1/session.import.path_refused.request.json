@@ -1,0 +1,1 @@
+{"method":"session.import","params":{"import_id":"wire-synthetic-head","origin":{"kind":"import","source_ref":"opencode1:ses_synthetic"},"source":{"harness":"opencode1","path":"/tmp/example/synthetic-outside.db","session":"ses_synthetic","sha256":"6341de62045d2b311b8b31820ffbec27a405a8efd833b20556a1e9869b656de3"},"tag_floor":40}}

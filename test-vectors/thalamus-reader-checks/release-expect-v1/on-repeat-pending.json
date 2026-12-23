@@ -1,0 +1,16 @@
+{
+  "request": {
+    "method": "session.release",
+    "params": {
+      "expect": {
+        "history_version": 19,
+        "incarnation": "previous"
+      }
+    }
+  },
+  "response": {
+    "answer": {
+      "state": "pending"
+    }
+  }
+}

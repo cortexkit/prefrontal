@@ -1,0 +1,29 @@
+[package]
+name = "prefrontal-core"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "Pure, wire-agnostic core for the Alfonso-specific domains: domain types + store traits (work-graph first; hires/ask/initiation/peer to follow). Knows nothing about subc or SQLite."
+
+[dependencies]
+cortexkit-occipital-refs = { workspace = true }
+cortexkit-role-routing = { workspace = true }
+regex = "1"
+serde = { workspace = true }
+serde_json = { workspace = true }
+# The wake plan types derive the JSON Schema the wake-author one-shot sends as its reply contract.
+schemars = { workspace = true }
+sha2 = { workspace = true }
+tokio = { workspace = true, features = ["sync"] }
+prefrontal-process = { path = "../prefrontal-process" }
+
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }
+
+[dev-dependencies]
+prefrontal-test-support = { path = "../prefrontal-test-support" }
+proptest = "1"
+# The fetch-plan vector test checks relay call keys with subc-protocol's own
+# `call_key` validator rather than a copy of its rule.
+subc-protocol = { workspace = true }

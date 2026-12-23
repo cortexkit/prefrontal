@@ -1,0 +1,207 @@
+use std::future::Future;
+
+use prefrontal_base::agent_hire::persona::{self, Package};
+use prefrontal_base::persona::catalog::loader::{
+    head_persona_package, legacy_swe_head_package, local_parent_package, DEFAULT_HEAD_PERSONA,
+};
+use prefrontal_core_store::catalog_reconcile::SwitchAgentPersona;
+use serde_json::{json, Value};
+use subc_protocol::ErrorBody;
+
+use super::{refuse, ManagerRuntime};
+use crate::agent_configuration::{refusal, write_refusal};
+use crate::runner_head_refresh::{head_lock, Policy, RefreshAction, RefreshOutcome};
+
+fn default_apply() -> Value {
+    json!("next_refresh")
+}
+
+const INVALID_PERSONA_PARAMS: &str =
+    "Send `agent_id` and a persona name or package, or null for the default persona.";
+
+impl ManagerRuntime {
+    pub async fn agent_set_persona(
+        &self,
+        params: Value,
+        operator: Option<&str>,
+    ) -> Result<Value, ErrorBody> {
+        self.agent_set_persona_using(params, operator, |agent_id, policy| async move {
+            self.refresh_runner_head(&agent_id, policy, true, false)
+                .await
+        })
+        .await
+    }
+
+    pub(crate) async fn agent_set_persona_using<F>(
+        &self,
+        params: Value,
+        operator: Option<&str>,
+        refresh: impl FnOnce(String, Option<Policy>) -> F,
+    ) -> Result<Value, ErrorBody>
+    where
+        F: Future<Output = Result<RefreshOutcome, ErrorBody>>,
+    {
+        operator.ok_or_else(|| refuse("operator_required", "agent.set_persona needs an operator route, such as the desktop or a local operator script. Nothing changed."))?;
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Request {
+            agent_id: String,
+            persona: Value,
+            #[serde(default = "default_apply")]
+            apply: Value,
+        }
+        let request: Request = serde_json::from_value(params)
+            .map_err(|_| refuse("invalid_params", INVALID_PERSONA_PARAMS))?;
+        let policy = match request.apply.as_str() {
+            Some("now") => Some(Policy::Immediately),
+            Some("next_refresh") => None,
+            _ => {
+                return Err(refuse(
+                    "invalid_request",
+                    "apply must be \"now\" or \"next_refresh\"",
+                ))
+            }
+        };
+        let package = match &request.persona {
+            Value::Null | Value::String(_) => None,
+            Value::Object(_) => Some(
+                serde_json::from_value::<Package>(request.persona.clone())
+                    .map_err(|_| refuse("invalid_params", INVALID_PERSONA_PARAMS))?,
+            ),
+            _ => return Err(refuse("invalid_params", INVALID_PERSONA_PARAMS)),
+        };
+        let agent_id = &request.agent_id;
+        let _guard = head_lock(agent_id).await;
+        if self
+            .store
+            .agent_hire_in_progress(agent_id)
+            .map_err(|_| refusal("store_error"))?
+        {
+            return Err(refusal("hire_in_progress"));
+        }
+        let (changed, local_digest) =
+            self.record_agent_persona(agent_id, request.persona.as_str(), package.as_ref())?;
+        let mut plan_sent = false;
+        if policy.is_some() && (changed || self.store.catalog_plan_is_pending(agent_id)
+            .map_err(|_| refusal("store_error"))?) && self.store
+        .runner_head_binding(agent_id)
+        .map_err(|_| refuse("store_error", "The persona is stored, but prefrontal couldn't check whether a runner hosts this head. It applies at the head's next start."))?
+        .is_some_and(|binding| binding.adopted_at_ms.is_some()) {
+            let outcome = refresh(agent_id.clone(), policy)
+                .await
+                .map_err(|error| refuse(&error.code, "The persona is stored, but sending the head its new plan failed. Set it again to retry."))?;
+            match outcome.action {
+                RefreshAction::FixedMemberPending | RefreshAction::FixedMemberChanged => {
+                    return Err(refuse("runner_head_plan_unavailable", "The persona is stored, but the runner hasn't accepted the new plan yet. Set it again to retry."));
+                }
+                RefreshAction::Sent => plan_sent = true,
+                RefreshAction::Unchanged | RefreshAction::AlreadyPending | RefreshAction::Reconciled => {}
+            }
+        }
+        let persona = if let (Some(digest), Some(selector)) = (local_digest, package) {
+            json!({"package": selector.package, "version": digest})
+        } else {
+            request.persona
+        };
+        Ok(json!({"agent_id": agent_id, "persona": persona, "plan_sent": plan_sent}))
+    }
+
+    fn record_agent_persona(
+        &self,
+        agent_id: &str,
+        requested: Option<&str>,
+        selector: Option<&Package>,
+    ) -> Result<(bool, Option<String>), ErrorBody> {
+        let id = selector
+            .map(|selector| selector.package.as_str())
+            .or(requested)
+            .unwrap_or(DEFAULT_HEAD_PERSONA);
+        let id = legacy_swe_head_package(id).unwrap_or_else(|| local_parent_package(id));
+        let (_, projection_version) = self.store.catalog_projection_version();
+        let installed = self.installed_packages();
+        let local = selector
+            .filter(|selector| selector.package.starts_with("local:"))
+            .map(|selector| persona::resolve_private(&self.store, selector))
+            .transpose()?;
+        let local_digest = local.as_ref().map(|(bytes, _)| bytes.digest.clone());
+        let incoming_flows = if let Some((_, package)) = &local {
+            prefrontal_base::persona::private::verify_dependencies(package, &installed)?;
+            crate::agent_configuration::listed_private_flows(package)?
+        } else {
+            crate::agent_configuration::listed_catalog_flows(&installed, id)
+        };
+        let incarnation = if local.is_some() {
+            None
+        } else {
+            Some(
+                    installed
+                        .persona_pin(id)
+                        .filter(|_| installed.persona(id).is_some())
+                        .filter(|pin| {
+                            selector
+                                .and_then(|selector| selector.version.as_deref())
+                                .is_none_or(|version| version == pin.version)
+                        })
+                        .and_then(|pin| pin.incarnation.as_deref())
+                        .ok_or_else(|| {
+                            if id == DEFAULT_HEAD_PERSONA {
+                                refuse(
+                                    "persona_not_ready",
+                                    "The default persona, @cortexkit/persona-swe-head, isn't installed on this computer. Install it from the catalog first.",
+                                )
+                            } else {
+                                refusal("unknown_persona")
+                            }
+                        })?,
+                )
+        };
+        let expected = self
+            .store
+            .catalog_plan_inputs(agent_id)
+            .map_err(|_| refusal("store_error"))?;
+        let fallback_persona = head_persona_package(expected.persona_ref.as_deref());
+        let flows = if expected.local_digest.is_none() {
+            self.store
+                .agent_configuration(agent_id)
+                .map_err(|_| refusal("store_error"))?
+                .filter(|row| !row.autonomy_only)
+                .and_then(|row| installed.persona(&row.persona_id))
+                .map(|material| {
+                    material
+                        .flows
+                        .iter()
+                        .map(|flow| (flow.mapped_id.as_str(), flow.package.as_str()))
+                        .collect()
+                })
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        self.store
+            .switch_agent_persona(SwitchAgentPersona {
+                agent_id,
+                expected: &expected,
+                fallback_persona,
+                persona: id,
+                incarnation,
+                local_digest: local_digest.as_deref(),
+                builtin_ref: None,
+                outgoing_flows: &flows,
+                incoming_flows: &incoming_flows,
+                projection_version,
+                now: crate::clock::now_ms(),
+            })
+            .map_err(|error| match error.configuration_code() {
+                "agent_not_head" => refuse(
+                    "agent_not_head",
+                    "That agent isn't a head, and only heads take a persona. Nothing changed.",
+                ),
+                "private_persona_missing" => persona::private_persona_missing(&Package {
+                    package: id.to_owned(),
+                    version: local_digest.clone(),
+                }),
+                _ => write_refusal(error),
+            })
+            .map(|changed| (changed, local_digest))
+    }
+}

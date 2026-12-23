@@ -1,0 +1,83 @@
+{
+  "agentId": "agent_project_02",
+  "details": {
+    "activeCounts": {},
+    "closedAsks": [],
+    "paused": [],
+    "pausedCounts": {},
+    "project": {
+      "id": "pj-no-remote",
+      "name": "Local project",
+      "roots": [
+        "/projects/no-remote"
+      ]
+    },
+    "reports": [],
+    "running": [],
+    "runningCounts": {},
+    "statusHistory": [],
+    "timeline": {
+      "events": []
+    },
+    "work": [],
+    "workCounts": {}
+  },
+  "fleet": {
+    "activity": "unknown",
+    "agentId": "agent_project_02",
+    "board": {
+      "lanes": [],
+      "truncated": false
+    },
+    "pendingAskCount": 0,
+    "project": {
+      "id": "pj-no-remote",
+      "name": "Local project",
+      "roots": [
+        "/projects/no-remote"
+      ]
+    },
+    "residence": {
+      "harness": "broca",
+      "session": "ses_project_02",
+      "state": "active"
+    },
+    "unreadNoticeCount": 0,
+    "waitingModulesKnown": false,
+    "work": {
+      "campaigns": 0,
+      "consults": 0,
+      "masons": 0,
+      "sidekicks": 0
+    }
+  },
+  "watch": {
+    "activity": "unknown",
+    "agentId": "agent_project_02",
+    "board": {
+      "lanes": [],
+      "truncated": false
+    },
+    "pendingAskCount": 0,
+    "project": {
+      "id": "pj-no-remote",
+      "name": "Local project",
+      "roots": [
+        "/projects/no-remote"
+      ]
+    },
+    "residence": {
+      "harness": "broca",
+      "session": "ses_project_02",
+      "state": "active"
+    },
+    "unreadNoticeCount": 0,
+    "waitingModulesKnown": false,
+    "work": {
+      "campaigns": 0,
+      "consults": 0,
+      "masons": 0,
+      "sidekicks": 0
+    }
+  }
+}

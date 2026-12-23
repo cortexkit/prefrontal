@@ -1,0 +1,102 @@
+{
+  "agentMessage": "<system-reminder>\nInbox: 1 notice (1 wake).\n\n## Reviews\nReview <artifact-review-1> of the attachment \"Design notes.md\" (version 43a0a2e15bb1, 1 notes), from your ask ask_attachment_design: \"Is the attached design ready to build?\"\n\n[n1] Question on line 2: \"First phase.\"\nHow long does the first phase take?\n\nThis session has no review tool yet, so you can't reply to these notes here. Act on them, then tell the user in chat what you changed.\n</system-reminder>",
+  "create": {
+    "reply": {
+      "clientNoteIds": {
+        "a1": "n1"
+      },
+      "replayed": false,
+      "review": {
+        "agentId": "<head-agent-id>",
+        "askId": null,
+        "createdAtMs": "<served-at>",
+        "id": "<artifact-review-1>",
+        "notes": [
+          {
+            "anchor": {
+              "endLine": 2,
+              "exact": "First phase.",
+              "startLine": 2
+            },
+            "attachments": [],
+            "author": {
+              "kind": "user"
+            },
+            "clientNoteId": "a1",
+            "createdAtMs": "<served-at>",
+            "id": "n1",
+            "kind": "question",
+            "reason": null,
+            "replacement": null,
+            "replies": [],
+            "round": 1,
+            "severity": null,
+            "state": "open",
+            "stateAtMs": null,
+            "stateBy": null,
+            "text": "How long does the first phase take?"
+          }
+        ],
+        "openedBy": {
+          "kind": "user"
+        },
+        "rounds": [
+          {
+            "createdAtMs": "<served-at>",
+            "delivery": {
+              "state": "pending"
+            },
+            "hasSnapshot": true,
+            "number": 1,
+            "sendId": "send-artifact-1",
+            "sender": {
+              "kind": "user"
+            },
+            "snapshot": {
+              "artifactId": "<artifact-1>",
+              "sha256": "43a0a2e15bb1fe51df3cc8e8c7a395019bf012c4b3443bd5ff18dffcfcfa0536",
+              "sizeBytes": 47613,
+              "state": "stored"
+            },
+            "version": "43a0a2e15bb1fe51df3cc8e8c7a395019bf012c4b3443bd5ff18dffcfcfa0536"
+          }
+        ],
+        "subject": {
+          "artifact": "<artifact-1>",
+          "ask": "ask_attachment_design",
+          "askRevision": 1,
+          "byte_count": 47613,
+          "kind": "artifact",
+          "mime": "text/markdown",
+          "sha256": "43a0a2e15bb1fe51df3cc8e8c7a395019bf012c4b3443bd5ff18dffcfcfa0536"
+        },
+        "updatedAtMs": "<served-at>"
+      },
+      "round": 1
+    },
+    "request": {
+      "method": "review.create",
+      "params": {
+        "notes": [
+          {
+            "anchor": {
+              "endLine": 2,
+              "exact": "First phase.",
+              "startLine": 2
+            },
+            "clientNoteId": "a1",
+            "kind": "question",
+            "text": "How long does the first phase take?"
+          }
+        ],
+        "sendId": "send-artifact-1",
+        "subject": {
+          "artifact": "<artifact-1>",
+          "ask": "ask_attachment_design",
+          "kind": "artifact",
+          "sha256": "43a0a2e15bb1fe51df3cc8e8c7a395019bf012c4b3443bd5ff18dffcfcfa0536"
+        }
+      }
+    }
+  }
+}

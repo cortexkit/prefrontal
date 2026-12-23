@@ -1,0 +1,137 @@
+[
+  {
+    "cursor": {
+      "session": "00e01c18b76c0892",
+      "sub_index": 0,
+      "wal_seq": 1
+    },
+    "kind": "control",
+    "lineage_id": "lin_f6f647359b1fb4c65640c279",
+    "runner_event": "admitted",
+    "seq": 1
+  },
+  {
+    "cursor": {
+      "session": "00e01c18b76c0892",
+      "sub_index": 1,
+      "wal_seq": 1
+    },
+    "delivery": "queue",
+    "kind": "control",
+    "run_id": "run_f571d3e6098cd663fe6ff62e",
+    "runner_event": "send_accepted",
+    "send_id": "[\"prefrontal-core\",\"synthetic-admission\"]",
+    "seq": 2
+  },
+  {
+    "cursor": {
+      "session": "00e01c18b76c0892",
+      "sub_index": 0,
+      "wal_seq": 2
+    },
+    "event": {
+      "run_id": "old-run",
+      "type": "run_started"
+    },
+    "kind": "control",
+    "run_id": "old-run",
+    "runner_event": "run_started",
+    "seq": 3
+  },
+  {
+    "cursor": {
+      "session": "00e01c18b76c0892",
+      "sub_index": 1,
+      "wal_seq": 2
+    },
+    "event": {
+      "reason": "completed",
+      "run_id": "old-run",
+      "type": "run_finished"
+    },
+    "kind": "control",
+    "run_id": "old-run",
+    "runner_event": "run_ended",
+    "seq": 4,
+    "state": "completed"
+  },
+  {
+    "cursor": {
+      "session": "00e01c18b76c0892",
+      "sub_index": 2,
+      "wal_seq": 2
+    },
+    "event": {
+      "reply_method": "say",
+      "run_id": "say-run",
+      "type": "run_started"
+    },
+    "kind": "control",
+    "run_id": "say-run",
+    "runner_event": "run_started",
+    "seq": 5
+  },
+  {
+    "cursor": {
+      "session": "00e01c18b76c0892",
+      "sub_index": 3,
+      "wal_seq": 2
+    },
+    "event": {
+      "reason": "completed",
+      "run_id": "say-run",
+      "type": "run_finished"
+    },
+    "kind": "control",
+    "run_id": "say-run",
+    "runner_event": "run_ended",
+    "seq": 6,
+    "state": "completed"
+  },
+  {
+    "cursor": {
+      "session": "00e01c18b76c0892",
+      "sub_index": 4,
+      "wal_seq": 2
+    },
+    "event": {
+      "reply_method": "text",
+      "run_id": "text-run",
+      "type": "run_started"
+    },
+    "kind": "control",
+    "run_id": "text-run",
+    "runner_event": "run_started",
+    "seq": 7
+  },
+  {
+    "cursor": {
+      "session": "00e01c18b76c0892",
+      "sub_index": 0,
+      "wal_seq": 3
+    },
+    "event": {
+      "mid": "m0003",
+      "type": "message_started"
+    },
+    "kind": "control",
+    "seq": 8
+  },
+  {
+    "cursor": {
+      "session": "00e01c18b76c0892",
+      "sub_index": 1,
+      "wal_seq": 3
+    },
+    "event": {
+      "mid": "m0003",
+      "type": "message_finished"
+    },
+    "kind": "control",
+    "mid": "m0003",
+    "ordinal": 7,
+    "role": "user",
+    "runner_event": "message",
+    "seq": 9
+  }
+]

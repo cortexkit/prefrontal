@@ -1,0 +1,34 @@
+{
+  "model_fallback": {
+    "answered": "claude-opus-4-8",
+    "requested": "claude-fable-5-2"
+  },
+  "parts": [
+    {
+      "host": true,
+      "host_code": "server_fallback",
+      "part": "0",
+      "text": "⁠",
+      "type": "reasoning"
+    },
+    {
+      "part": "1",
+      "text": "Ordinary thinking.",
+      "type": "reasoning"
+    },
+    {
+      "part": "2",
+      "text": "Synthetic reply.",
+      "type": "text"
+    },
+    {
+      "host": true,
+      "host_code": "server_fallback",
+      "part": "3",
+      "text": "⁠⁠",
+      "type": "reasoning"
+    }
+  ],
+  "role": "assistant",
+  "text": "Synthetic reply."
+}

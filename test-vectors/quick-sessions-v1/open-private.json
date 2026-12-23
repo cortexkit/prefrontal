@@ -1,0 +1,53 @@
+{
+  "frame": "response",
+  "reply": {
+    "result": {
+      "session": {
+        "computer": {
+          "id": "example-computer",
+          "name": "Example Computer"
+        },
+        "created_at_ms": 1800000000000,
+        "folder": "/Projects/Example",
+        "harness": "broca",
+        "id": "qs_open-private",
+        "model": {
+          "model": "example-model",
+          "provider": "example"
+        },
+        "open_request_key": "open-private",
+        "persona": "local:persona-private-session@5a2415f826c53a0bd2474d05f515444ade545b7e633701b05832d16ba5fc64fb",
+        "persona_incarnation": "5a2415f826c53a0bd2474d05f515444ade545b7e633701b05832d16ba5fc64fb",
+        "persona_version": "5a2415f826c53a0bd2474d05f515444ade545b7e633701b05832d16ba5fc64fb",
+        "project_id": "proj_example",
+        "runner": "broca",
+        "session": "quick-session-open-private"
+      }
+    }
+  },
+  "request": {
+    "method": "session.open",
+    "params": {
+      "host": {
+        "harness": "broca",
+        "runner": "broca"
+      },
+      "message": {
+        "client_message_id": "message-example",
+        "text": "Hello"
+      },
+      "model": {
+        "model": "example-model",
+        "provider": "example"
+      },
+      "persona": "local:persona-private-session@5a2415f826c53a0bd2474d05f515444ade545b7e633701b05832d16ba5fc64fb",
+      "project_id": "proj_example",
+      "request_key": "open-private"
+    }
+  },
+  "route": {
+    "harness": "ck-desktop",
+    "principal": "direct",
+    "surface": "management"
+  }
+}

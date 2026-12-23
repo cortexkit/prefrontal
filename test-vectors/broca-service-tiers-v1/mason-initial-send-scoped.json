@@ -1,0 +1,20 @@
+{
+  "send_id": "initial-prompt-bg_00000000000003e8",
+  "request": {
+    "conversation_key": "core-session:1111111111111111111111111111111111111111111111111111111111111111",
+    "model": {
+      "model": "gpt-6.1-sol",
+      "provider": "openai",
+      "variant": "xhigh"
+    },
+    "prompt": "Sample prompt text.",
+    "send_id": "initial-prompt-bg_00000000000003e8",
+    "service_tier": "fast",
+    "session_class": "mason"
+  },
+  "project_root": "/work/repo",
+  "scope": {
+    "scope_epoch": 1,
+    "scope_ref": "22222222222222222222222222222222"
+  }
+}

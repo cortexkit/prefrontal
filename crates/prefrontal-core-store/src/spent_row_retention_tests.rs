@@ -1,0 +1,222 @@
+use super::*;
+use crate::entorhinal_session_sync::{EntorhinalSyncOutcome, EphemeralSessionKind};
+
+const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+const NOW: i64 = 100 * DAY_MS;
+
+fn fixture(label: &str) -> (crate::ScratchDir, AlfonsoCoreStore) {
+    let dir = crate::ScratchDir::new(label);
+    let store = crate::open_migrated_for_tests(&crate::dev_descriptor(
+        label,
+        dir.join("store.sqlite").to_string_lossy(),
+    ))
+    .unwrap();
+    (dir, store)
+}
+
+fn ephemeral(store: &AlfonsoCoreStore, session: &str, registered: i64, settled: bool) {
+    store
+        .record_entorhinal_ephemeral_session(
+            session,
+            EphemeralSessionKind::Sidekick,
+            "an-earlier-process",
+            registered,
+        )
+        .unwrap();
+    if settled {
+        store
+            .record_entorhinal_ephemeral_outcome(
+                session,
+                &EntorhinalSyncOutcome::Ended {
+                    ended_at_ms: registered + 1,
+                },
+                None,
+                registered + 1,
+            )
+            .unwrap();
+    }
+}
+
+fn sessions(store: &AlfonsoCoreStore) -> Vec<String> {
+    store
+        .with_read(|c| {
+            c.prepare("SELECT session FROM entorhinal_ephemeral_session ORDER BY session")?
+                .query_map([], |row| row.get(0))?
+                .collect()
+        })
+        .unwrap()
+}
+
+#[test]
+fn only_settled_ephemeral_sessions_past_thirty_days_are_deleted() {
+    let (_dir, store) = fixture("spent-ephemeral");
+    ephemeral(&store, "alfonso:old-settled", NOW - 31 * DAY_MS, true);
+    ephemeral(&store, "alfonso:old-unsettled", NOW - 31 * DAY_MS, false);
+    ephemeral(&store, "alfonso:recent-settled", NOW - 29 * DAY_MS, true);
+
+    assert_eq!(store.prune_settled_ephemeral_sessions(NOW).unwrap(), 0);
+    assert_eq!(
+        sessions(&store).len(),
+        3,
+        "retention waits for the index build"
+    );
+    store.prepare_deferred_migration_indexes().unwrap();
+    assert_eq!(store.prune_settled_ephemeral_sessions(NOW).unwrap(), 1);
+    assert_eq!(
+        sessions(&store),
+        ["alfonso:old-unsettled", "alfonso:recent-settled"]
+    );
+}
+
+#[test]
+fn a_finished_sweep_waits_for_its_interval_before_reading_again() {
+    let (_dir, store) = fixture("spent-ephemeral-interval");
+    store.prepare_deferred_migration_indexes().unwrap();
+    ephemeral(&store, "alfonso:first", NOW - 31 * DAY_MS, true);
+    assert_eq!(store.prune_settled_ephemeral_sessions(NOW).unwrap(), 1);
+
+    ephemeral(&store, "alfonso:second", NOW - 31 * DAY_MS, true);
+    assert_eq!(store.prune_settled_ephemeral_sessions(NOW + 1).unwrap(), 0);
+    assert_eq!(
+        store
+            .prune_settled_ephemeral_sessions(NOW + SWEEP_INTERVAL_MS)
+            .unwrap(),
+        1
+    );
+    assert!(sessions(&store).is_empty());
+}
+
+#[test]
+fn ephemeral_sweep_seeks_only_due_rows_and_resumes_with_equal_timestamps() {
+    let (_dir, store) = fixture("spent-ephemeral-bounded");
+    let cutoff = NOW - EPHEMERAL_RETENTION_MS;
+    store
+        .with_conn(|conn| {
+            conn.execute(
+                "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<12000)
+                 INSERT INTO entorhinal_ephemeral_session
+                     (session, kind, incarnation, registered_at, outcome, updated_at)
+                 SELECT printf('fresh-%05d', i), 'sidekick', 'old', ?1+i, 'ended', ?1 FROM n
+                 UNION ALL
+                 SELECT printf('pending-%05d', i), 'sidekick', 'old', ?1-1, NULL, ?1 FROM n",
+                [cutoff],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    ephemeral(&store, "boundary", cutoff, true);
+    let due: Vec<_> = (0..6).map(|i| format!("due-{i}")).collect();
+    for session in &due {
+        ephemeral(&store, session, cutoff - 1, true);
+    }
+    store.prepare_deferred_migration_indexes().unwrap();
+
+    let select = |after_at, after_session| {
+        store
+            .with_read(|conn| {
+                let args = params![after_at, cutoff, after_session, SCAN_ROWS];
+                let plan: Vec<String> = conn
+                    .prepare(&format!("EXPLAIN QUERY PLAN {EPHEMERAL_PAGE_SQL}"))?
+                    .query_map(args, |row| row.get(3))?
+                    .collect::<rusqlite::Result<_>>()?;
+                assert_eq!(plan.len(), 1, "{plan:?}");
+                assert!(
+                    plan[0].starts_with("SEARCH e USING ")
+                        && plan[0]
+                            .contains("INDEX entorhinal_ephemeral_session_settled_retention_idx"),
+                    "{plan:?}"
+                );
+                assert!(plan[0].contains("registered_at<?"), "{plan:?}");
+                let mut query = conn.prepare(EPHEMERAL_PAGE_SQL)?;
+                let keys = query
+                    .query_map(args, |row| row.get::<_, String>(1))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                let steps = query.get_status(rusqlite::StatementStatus::VmStep);
+                assert!(steps < 300, "{steps} VM steps for {} due rows", keys.len());
+                Ok(keys)
+            })
+            .unwrap()
+    };
+    assert_eq!(select(i64::MIN, ""), due);
+    assert_eq!(select(cutoff - 1, "due-3"), due[4..]);
+
+    // A zero time budget guarantees one candidate per writer transaction.
+    let prune = |now| {
+        store
+            .prune_settled_ephemeral_sessions_with_budget(now, Duration::ZERO)
+            .unwrap()
+    };
+    assert_eq!(prune(NOW), WRITES_PER_PASS);
+    assert_eq!(prune(NOW), 2);
+    assert!(select(i64::MIN, "").is_empty());
+    assert_eq!(sessions(&store).len(), 24_001);
+    let writers = store.writer_access_call_count();
+    // Keep the cutoff fixed but make a new sweep eligible.
+    store
+        .spent_row_retention
+        .ephemeral
+        .lock()
+        .unwrap()
+        .next_sweep_at = NOW;
+    assert_eq!(prune(NOW), 0);
+    assert_eq!(store.writer_access_call_count(), writers);
+}
+
+fn post_rows(store: &AlfonsoCoreStore) -> Vec<(String, i64)> {
+    store
+        .with_read(|c| {
+            c.prepare(
+                "SELECT agent_id, post_seq FROM inbox_room_mandatory_post
+                 ORDER BY room_id, agent_id, post_seq",
+            )?
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect()
+        })
+        .unwrap()
+}
+
+#[test]
+fn mandatory_posts_at_or_below_the_member_cursor_are_deleted() {
+    let (_dir, store) = fixture("spent-mandatory");
+    store
+        .register_inbox_test_head("head", "opencode", "session-head")
+        .unwrap();
+    store
+        .with_conn(|c| {
+            c.execute_batch(
+                "INSERT INTO rooms(room_id,mode,title,created_by_harness,created_by_session_id,state,
+                    min_quorum,start_deadline_at,entry_grace_ms,stage_timeout_ms,adjourn_deadline_ms,
+                    max_meeting_lifetime_ms,start_policy,created_at,updated_at,state_changed_at)
+                 VALUES('room','meeting','room','opencode','chair','active',1,0,0,0,0,7200000,'start_without',1,1,1);
+                 INSERT INTO room_members(room_id,harness,session_id,agent_id,role,rsvp,created_at,updated_at,
+                    member_key,ack_cursor,inbox_delivered_seq)
+                 VALUES('room','opencode','session-head','head','member','accepted',1,1,'agent:4:head',2,3);
+                 INSERT INTO inbox_room_mandatory_post(room_id,agent_id,post_seq)
+                 VALUES('room','head',2),('room','head',3),('room','head',4),('room','gone',1);",
+            )
+        })
+        .unwrap();
+
+    // The head's cursor is max(2, 3) = 3: posts 2 and 3 are spent, 4 still
+    // waits, and a head with no member row keeps its row.
+    assert_eq!(store.prune_spent_room_mandatory_posts(NOW).unwrap(), 2);
+    assert_eq!(post_rows(&store), [("gone".into(), 1), ("head".into(), 4)]);
+}
+
+#[test]
+fn mandatory_post_pages_seek_the_primary_key() {
+    let (_dir, store) = fixture("spent-row-plans");
+    let plan = |sql: &str, params: &[&dyn rusqlite::ToSql]| {
+        store
+            .with_read(|c| {
+                c.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?
+                    .query_map(params, |row| row.get::<_, String>(3))?
+                    .collect::<rusqlite::Result<Vec<_>>>()
+            })
+            .unwrap()
+            .join("\n")
+    };
+    let plan = plan(MANDATORY_PAGE_SQL, params!["", "", 0, 1]);
+    assert!(plan.contains("SEARCH"), "{plan}");
+    assert!(!plan.contains("TEMP B-TREE"), "{plan}");
+}

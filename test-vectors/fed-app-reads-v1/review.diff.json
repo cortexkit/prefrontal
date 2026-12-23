@@ -1,0 +1,51 @@
+{
+  "frame": "response",
+  "reply": {
+    "result": {
+      "base": "ed8aa699c029a0891bc531ef7a2018bf554fc268",
+      "fileCount": 3,
+      "files": [
+        {
+          "confidence": null,
+          "hunks": "@@ -1 +1,3 @@\n-fn a() {}\n+fn a() {\n+    b();\n+}",
+          "oldPath": null,
+          "path": "a.rs",
+          "reason": null,
+          "status": "modified"
+        },
+        {
+          "confidence": null,
+          "hunks": "@@ -0,0 +1 @@\n+# C",
+          "oldPath": null,
+          "path": "c.md",
+          "reason": null,
+          "status": "added"
+        },
+        {
+          "confidence": null,
+          "hunks": "",
+          "oldPath": "old.txt",
+          "path": "new.txt",
+          "reason": null,
+          "status": "renamed"
+        }
+      ],
+      "head": "1a202a39a90c0ca38ecef5fce54355bd42ca2159",
+      "nextFileCursor": null,
+      "repository": "<scratch>/repo",
+      "review": "<review-id>",
+      "round": 1
+    }
+  },
+  "request": {
+    "method": "review.diff",
+    "params": {
+      "review": "<review-id>",
+      "round": 1
+    }
+  },
+  "route": {
+    "harness": "fed-app:1010101010101010",
+    "principal": "reserved:callosum"
+  }
+}

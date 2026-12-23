@@ -1,0 +1,109 @@
+{
+  "catalog_digest": "c60e5c294b2fae2c02c5af65c5046f161d563e5cf3728ab1c72b2e2a04f4686a",
+  "generation": "f4c282b0f724eb01d14a064c46666635e45d2cad6371f2441414fb9f4ac38b27",
+  "tools": [
+    {
+      "capabilities": [
+        "prefrontal:sidekick.research/v1"
+      ],
+      "description": "Read-only research in up to six parallel tasks; the answers come back in task order. Each task is one kind. explore answers a question with citations: {explore: \"How are retries bounded?\"}. map returns the code excerpts needed to make a change: {map: \"The retry path in the worker loop\"}. review checks the comments and prose in a change: {review: \"uncommitted\"}. A review names staged, uncommitted, one commit, or a range A..B, meaning the commits after A up to B; files narrows it to repository-relative paths. Every task reads the current checkout; to read a sibling repository instead, set root to that checkout's absolute path. Sidekick cannot edit, run builds or tests, inspect live state, or judge correctness. A call has 30 minutes for all its tasks, and a map task returns about 10,000 tokens of excerpts by default. A task that asks for every place across a large codebase may end without an answer, so split it by directory or file. A call waits up to 100 seconds; after that it replies with a requestId, and the answers arrive later in one notice. Pass background: true to get the requestId at once.",
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "background": {
+            "type": "boolean"
+          },
+          "tasks": {
+            "items": {
+              "oneOf": [
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "files": {
+                      "items": {
+                        "minLength": 1,
+                        "pattern": "\\S",
+                        "type": "string"
+                      },
+                      "minItems": 1,
+                      "type": "array"
+                    },
+                    "review": {
+                      "minLength": 1,
+                      "pattern": "\\S",
+                      "type": "string"
+                    },
+                    "root": {
+                      "minLength": 1,
+                      "pattern": "^/",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "review"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "map": {
+                      "minLength": 1,
+                      "pattern": "\\S",
+                      "type": "string"
+                    },
+                    "root": {
+                      "minLength": 1,
+                      "pattern": "^/",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "map"
+                  ],
+                  "type": "object"
+                },
+                {
+                  "additionalProperties": false,
+                  "properties": {
+                    "explore": {
+                      "minLength": 1,
+                      "pattern": "\\S",
+                      "type": "string"
+                    },
+                    "root": {
+                      "minLength": 1,
+                      "pattern": "^/",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "explore"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            "maxItems": 6,
+            "minItems": 1,
+            "type": "array"
+          },
+          "title": {
+            "description": "Optional short label for this request, shown in the apps (at most 80 characters). Without it, the first task supplies the title.",
+            "maxLength": 80,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "tasks"
+        ],
+        "type": "object"
+      },
+      "name": "sidekick",
+      "schema_digest": "8c7cb0d028c249a7638459bbc3ff1c52fed757fbee35c2312e027a4123a9a360",
+      "semantics": 1,
+      "version": "1.0.0"
+    }
+  ]
+}

@@ -1,0 +1,4 @@
+PMID	FROM	URGENCY	AGE	STATE	MSG
+pm_5	AFT · agent_id=agent_aft	medium	1s ago	unread	last body
+showing 5-5 of 5
+Authoritative for peer messages accepted after 2026-08-28; system notices, room invites, and wake digests are not listed here.

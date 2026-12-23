@@ -1,0 +1,16 @@
+{
+  "reply": "{\"error\":{\"code\":\"range_invalid\",\"message\":\"offset exceeds file size\"}}",
+  "request": {
+    "method": "operator.file_read",
+    "params": {
+      "offset": 4,
+      "path": "$FIXTURE_ROOT/small.txt"
+    },
+    "route": {
+      "harness": "fed-phone:operator-file-fixture",
+      "operator": true,
+      "principal": "reserved:callosum",
+      "session": "ckios-operator-file-fixture"
+    }
+  }
+}

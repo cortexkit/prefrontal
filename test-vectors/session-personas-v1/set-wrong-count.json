@@ -1,0 +1,21 @@
+{
+  "frame": "error",
+  "reply": {
+    "code": "invalid_params",
+    "message": "Give exactly three persona names, one for each slot."
+  },
+  "request": {
+    "method": "session.set_personas",
+    "params": {
+      "personas": [
+        "@cortexkit/persona-session-chat",
+        "@cortexkit/persona-session-code"
+      ]
+    }
+  },
+  "route": {
+    "harness": "fed-app:example",
+    "principal": "reserved:callosum",
+    "surface": "management"
+  }
+}

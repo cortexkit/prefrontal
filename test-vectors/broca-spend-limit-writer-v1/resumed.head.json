@@ -1,0 +1,39 @@
+{
+  "first_ordinal": 1,
+  "head": {
+    "digest": "84b2897b8061b67c",
+    "incarnation": "1836a419e45c510010d47ef74d14fe36",
+    "sub_index": 0,
+    "wal_seq": 13
+  },
+  "history_version": 1,
+  "incarnation": "1836a419e45c510010d47ef74d14fe36",
+  "last_ordinal": 2,
+  "last_run_state": {
+    "reason": "completed",
+    "run_id": "example-run",
+    "state": "completed"
+  },
+  "model": {
+    "model": "m",
+    "provider": "stub"
+  },
+  "updated_at": 1900000300000,
+  "usage": {
+    "by_model": [
+      {
+        "input_tokens": 100,
+        "model": "m",
+        "output_tokens": 20,
+        "provider": "stub",
+        "steps": 1,
+        "unreported_steps": 0
+      }
+    ],
+    "input_tokens": 100,
+    "output_tokens": 20,
+    "since": "example-run",
+    "steps": 1,
+    "unreported_steps": 0
+  }
+}

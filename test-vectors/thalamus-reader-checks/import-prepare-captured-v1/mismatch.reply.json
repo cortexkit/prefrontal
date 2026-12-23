@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "prepare_mismatch",
+    "message": "the prepared chat does not match this install"
+  }
+}

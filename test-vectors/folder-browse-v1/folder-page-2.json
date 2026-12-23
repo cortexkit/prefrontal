@@ -1,0 +1,43 @@
+{
+  "frame": "response",
+  "reply": {
+    "result": {
+      "folders": [
+        {
+          "link_target": {
+            "name": "Zulu",
+            "path": "/Projects/Zulu"
+          },
+          "name": "Link",
+          "path": "/Projects/Link"
+        },
+        {
+          "name": "Zulu",
+          "path": "/Projects/Zulu"
+        }
+      ],
+      "name": "Projects",
+      "parents": [
+        {
+          "name": "File System",
+          "path": "/"
+        }
+      ],
+      "path": "/Projects",
+      "total": 3
+    }
+  },
+  "request": {
+    "method": "folder.browse",
+    "params": {
+      "cursor": "QWxwaGE",
+      "limit": 2,
+      "path": "/Projects"
+    }
+  },
+  "route": {
+    "harness": "fed-app:example",
+    "principal": "reserved:callosum",
+    "surface": "management"
+  }
+}

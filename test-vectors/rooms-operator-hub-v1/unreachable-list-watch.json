@@ -1,0 +1,34 @@
+{
+  "notice": {
+    "changed": [],
+    "cursor": {
+      "incarnation": "<incarnation>",
+      "scope": "3bd775a64b92e1c253e36a2691749e59d66f45c45aa9988a7ffb160268183a33",
+      "seq": 2
+    },
+    "hub": {
+      "state": "unreachable"
+    },
+    "ids": [
+      "rm_local_hub_state",
+      "rm_shared_release"
+    ],
+    "kind": "changes",
+    "pending": [
+      {
+        "eventId": "ev:19:<pending-room-id>:32:0123456789abcdef0123456789abcdef:1:l:1:2",
+        "kind": "channel",
+        "roomId": "<pending-room-id>",
+        "sendId": "hub-state-create",
+        "state": "sending",
+        "title": "Hub move plan",
+        "waiting": "unreachable"
+      }
+    ],
+    "removed": []
+  },
+  "request": {
+    "method": "rooms.watch_for_user",
+    "params": {}
+  }
+}

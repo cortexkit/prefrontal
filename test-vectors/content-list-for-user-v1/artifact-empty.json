@@ -1,0 +1,15 @@
+{
+  "caller": "operator",
+  "request": {
+    "method": "artifact.list_for_user",
+    "params": {
+      "projectId": "missing"
+    }
+  },
+  "reply": {
+    "result": {
+      "items": [],
+      "nextCursor": null
+    }
+  }
+}

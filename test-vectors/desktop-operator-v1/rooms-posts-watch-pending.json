@@ -1,0 +1,25 @@
+{
+  "method": "rooms.posts_watch",
+  "notice": {
+    "canAck": true,
+    "canPost": true,
+    "events": [],
+    "kind": "changes",
+    "pending": [
+      {
+        "createdAt": 1800000004000,
+        "eventId": "ev:17:rm_shared_release:32:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb:1:l:1:4",
+        "kind": "post",
+        "reason": "rate_limited",
+        "sendId": "refused-post",
+        "state": "rejected",
+        "text": "Rate-limited operator post"
+      }
+    ],
+    "servedSeq": 5
+  },
+  "params": {
+    "roomId": "rm_shared_release",
+    "sinceSeq": 5
+  }
+}

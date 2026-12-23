@@ -1,0 +1,83 @@
+{
+  "history_version": 0,
+  "incarnation": "inc_29e5ad92fab8ac168e3fe7e0e8548e84",
+  "messages": [
+    {
+      "mid": "step-0",
+      "ordinal": 1,
+      "row": {
+        "parts": [
+          {
+            "part": "0",
+            "text": "ANTIGRAVITY_READER_SAMPLE: Please echo the sample text.",
+            "type": "text"
+          }
+        ],
+        "role": "user",
+        "sender": "prefrontal-core",
+        "text": "ANTIGRAVITY_READER_SAMPLE: Please echo the sample text."
+      },
+      "written_at": 1700000000100
+    },
+    {
+      "mid": "step-1",
+      "ordinal": 2,
+      "row": {
+        "model": "example/reader",
+        "parts": [
+          {
+            "part": "0",
+            "text": "I will echo the sample text.",
+            "type": "text"
+          },
+          {
+            "arguments": "{\"text\":\"sample text\",\"toolSummary\":\"Echo text\"}",
+            "call_key": "step-1/29e5ad92-fab8-ac16-8e3f-e7e0e8548e84",
+            "name": "echo",
+            "part": "1",
+            "tool_call_id": "29e5ad92-fab8-ac16-8e3f-e7e0e8548e84",
+            "type": "tool_call"
+          }
+        ],
+        "role": "assistant",
+        "text": "I will echo the sample text."
+      },
+      "written_at": 1700000000200
+    },
+    {
+      "mid": "step-2",
+      "ordinal": 3,
+      "row": {
+        "parts": [
+          {
+            "content": "{\"code\":\"tool_result_too_large\",\"outcome\":\"provider_error\",\"message\":\"Example result exceeded the previous limit.\"}",
+            "is_error": true,
+            "part": "0",
+            "tool_call_id": "29e5ad92-fab8-ac16-8e3f-e7e0e8548e84",
+            "type": "tool_result"
+          }
+        ],
+        "role": "tool",
+        "text": ""
+      },
+      "written_at": 1700000000300
+    },
+    {
+      "mid": "step-3",
+      "ordinal": 4,
+      "row": {
+        "model": "example/reader",
+        "parts": [
+          {
+            "part": "0",
+            "text": "The echo is complete.",
+            "type": "text"
+          }
+        ],
+        "role": "assistant",
+        "text": "The echo is complete."
+      },
+      "written_at": 1700000000400
+    }
+  ]
+}

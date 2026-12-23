@@ -1,0 +1,40 @@
+{
+  "agentId": "agent_vector_runner",
+  "blocks": [],
+  "health": {
+    "kind": "health",
+    "props": {
+      "cleanup": {
+        "lastArtifactRetired": 0,
+        "lastBoardsExamined": 0,
+        "lastChatMatched": 0,
+        "lastRefusal": "zero boards examined",
+        "lastTotalLiveBlocks": 0,
+        "nullTimestampSkips": 0,
+        "refusals": 1
+      },
+      "rung2Counters": {
+        "turnFinalQuestionsWithoutAsk": 0
+      },
+      "rung3Counters": {
+        "nudges": 0,
+        "staleChipShown": false
+      },
+      "statusTruncations": 0
+    }
+  },
+  "laneBlocks": [],
+  "lanes": [
+    "asks",
+    "status",
+    "artifacts",
+    "work"
+  ],
+  "roomId": "rm_board_ses_runner",
+  "servedBlocks": 0,
+  "servedSeq": 0,
+  "sessionId": "ses_runner",
+  "totalBlocks": 0,
+  "version": "bv2-678ae4c5cd84799e23bbc2843099a8f7",
+  "vocabulary": "board-wire-v1"
+}

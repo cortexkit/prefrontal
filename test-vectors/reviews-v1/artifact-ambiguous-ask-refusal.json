@@ -1,0 +1,18 @@
+{
+  "error": {
+    "code": "ambiguous_attachment_ask",
+    "message": "This attachment is on several questions (ask_attachment_design_again, ask_attachment_design); name the one the notes are about with subject.ask."
+  },
+  "request": {
+    "method": "review.create",
+    "params": {
+      "notes": [],
+      "sendId": "send-artifact-ambiguous",
+      "subject": {
+        "artifact": "<artifact-1>",
+        "kind": "artifact",
+        "sha256": "38bab2f378dfba73c1f0c58c4700a6420bb569ccb3acfab20cc422c3777564c7"
+      }
+    }
+  }
+}

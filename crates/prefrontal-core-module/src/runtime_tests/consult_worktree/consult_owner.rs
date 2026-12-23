@@ -1,0 +1,809 @@
+use crate::clock::now_ms;
+use crate::llm_runner_consumer::{LlmRunnerLineageRunState, LlmRunnerStatusSnapshot};
+use crate::manager_runtime::tests::runtime;
+use crate::manager_runtime::ManagerRuntime;
+use crate::runtime_tests::consult_worktree::consult::{
+    consult_with_due_classify_attempt, create_runtime_consult,
+    seed_canceling_fanout_attempt_for_sweep, valid_fanout_verdict_reply,
+};
+use crate::runtime_tests::runner::llm_runner_consumer_ephemeral_route::ScriptedBroca;
+use crate::runtime_tests::spec_campaign::campaign_scaffolding::install_cancel_probe_script;
+use crate::schedule_driver_contract;
+use prefrontal_campaign::consult::runtime::CONSULT_CANCEL_GRACE_MS;
+use prefrontal_core::consult::store::ConsultStore;
+use prefrontal_core::consult::types::{
+    ConsultPhase, LlmAttemptState, MergeRoundInput, PanelRoundInput,
+};
+use serde_json::{json, Value};
+use std::sync::Arc;
+use std::time::Duration;
+
+macro_rules! consult_owner_tests_items {
+    () => {
+    struct ConsultOwnerTestClock {
+        epoch: i64,
+        start: tokio::time::Instant,
+    }
+
+    impl schedule_driver_contract::RecoveryClock for ConsultOwnerTestClock {
+        fn now_ms(&self) -> i64 {
+            self.epoch + self.start.elapsed().as_millis() as i64
+        }
+    }
+
+    fn consult_owner_runtime() -> Arc<ManagerRuntime> {
+        let mut rt = runtime();
+        Arc::get_mut(&mut rt).unwrap().shared_ctx.clock = Arc::new(ConsultOwnerTestClock {
+            epoch: now_ms(), start: tokio::time::Instant::now(),
+        });
+        rt
+    }
+
+    async fn flush_consult_owner() {
+        for _ in 0..200 { tokio::task::yield_now().await; }
+    }
+
+    fn consult_owner_deadline(rt: &ManagerRuntime) -> Option<i64> {
+        rt.store.background_pass_checkpoint(prefrontal_core_store::background_pass::PassOwner::Consult)
+            .unwrap().next_due_ms
+    }
+
+    #[tokio::test]
+    async fn quiet_consult_owner_reuses_the_empty_late_verdict_page() {
+        let rt = runtime();
+        let budget = schedule_driver_contract::RecoveryBudget::new(std::num::NonZeroUsize::new(8).unwrap());
+        let before = rt.store.connection_access_call_count();
+        assert_eq!(rt.campaign.run_consult_recovery_rows(rt.owned_campaign_ports(), budget).await, 0);
+        assert_eq!(rt.campaign.consult_owner_next_action_at(rt.campaign_ports()).unwrap(), None);
+        let expected = rt.store.connection_access_call_count() - before;
+
+        let before = rt.store.connection_access_call_count();
+        assert_eq!(rt.campaign.run_consult_owner_pass(rt.owned_campaign_ports()).await.unwrap(), None);
+        assert_eq!(rt.store.connection_access_call_count() - before, expected,
+            "an unchanged quiet pass needs the recovery reads and deadline reads, but no second due page");
+    }
+
+    #[tokio::test]
+    async fn consult_recovery_dispatch_repairs_use_one_read_per_campaign() {
+        let rt = runtime();
+        let conn = rusqlite::Connection::open(&rt.core_ctx.sqlite_path).unwrap();
+        // Several campaigns with mixed item and execution fan-out exercise idle
+        // recovery. None is an accepted or rejected delivery, so repair must only read.
+        let shapes: &[&[usize]] = &[&[1], &[1], &[7], &[1], &[3,4,3], &[1], &[2]];
+        for (campaign, items) in shapes.iter().enumerate() {
+            for (item, &executions) in items.iter().enumerate() {
+                let item_id = format!("repair-item-{campaign}-{item}");
+                conn.execute("INSERT INTO work_items(id,type,title,status,campaign_id,campaign_revision,campaign_role,created_at,updated_at)
+                    VALUES (?1,'task','slice','in_progress',?2,0,?1,1,1)",
+                    rusqlite::params![item_id, format!("repair-campaign-{campaign}")]).unwrap();
+                for execution in 0..executions {
+                    let task = format!("repair-task-{campaign}-{item}-{execution}");
+                    conn.execute("INSERT INTO manager_task(background_task_id,task_state,status_snapshot,time_created,time_updated)
+                        VALUES (?1,'running','running',1,1)", [&task]).unwrap();
+                    conn.execute("INSERT INTO work_item_executions(id,work_item_id,background_task_id,created_at)
+                        VALUES (?1,?2,?1,1)", rusqlite::params![task,item_id]).unwrap();
+                }
+            }
+        }
+        let before = rt.store.connection_access_call_count();
+        for campaign in 0..shapes.len() {
+            assert!(!rt.campaign.repair_spec_dispatch_deliveries(rt.campaign_ports(), &format!("repair-campaign-{campaign}")).await.unwrap());
+        }
+        assert_eq!(rt.store.connection_access_call_count()-before, 7,
+            "idle dispatch repair must not list each item's executions, read each task evaluation or check out the writer for a no-op settlement (previously 55 calls)");
+    }
+
+    #[test]
+    fn consult_recovery_preflight_batches_readiness_pause_and_routing() {
+        let rt = runtime();
+        for i in 0..11 { create_runtime_consult(&rt, &format!("preflight-{i}"), &[]); }
+        let conn = rusqlite::Connection::open(&rt.core_ctx.sqlite_path).unwrap();
+        conn.execute("UPDATE consult SET fire_state='committed' WHERE consult_id='preflight-0'", []).unwrap();
+        conn.execute("UPDATE consult SET routing_wait_json='{}' WHERE consult_id='preflight-1'", []).unwrap();
+        conn.execute("INSERT INTO consult_pause(pause_id,consult_id,paused_by,paused_at,reason)
+            VALUES ('pause-preflight','preflight-2','test',1,'waiting')", []).unwrap();
+        let before = rt.store.connection_access_call_count();
+        for i in 0..11 {
+            let (consult, ready, paused, wait) = rt.store.consult_drive_preflight(&format!("preflight-{i}")).unwrap().unwrap();
+            assert_eq!(consult.consult_id, format!("preflight-{i}"));
+            assert_eq!(ready, i != 0);
+            assert_eq!(paused, i == 2);
+            assert_eq!(wait.as_deref(), (i == 1).then_some("{}"));
+        }
+        assert_eq!(rt.store.connection_access_call_count()-before, 11,
+            "four drive gates must share one read, not 44 separate checkouts");
+        assert!(rt.store.consult_drive_preflight("preflight-missing").unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn consult_recovery_pass_batches_admission_reads_for_phase_candidates() {
+        let rt = runtime();
+        let mut claims = Vec::new();
+        for i in 0..11 {
+            let id = format!("page-input-{i:02}");
+            create_runtime_consult(&rt, &id, &[]);
+            claims.push(rt.campaign.consult.claim_drive(&id).unwrap());
+        }
+        let before = rt.store.connection_access_call_count();
+        let (_, progress) = rt.campaign.run_consult_recovery(rt.owned_campaign_ports()).await;
+        let calls = rt.store.connection_access_call_count()-before;
+        assert_eq!(progress, 0);
+        assert!(calls <= 15, "one finite pass with 11 claimed phase candidates used {calls} store calls; admission must be part of its two pages, not 11 extra reads");
+        drop(claims);
+    }
+
+    #[test]
+    fn consult_drive_retry_holds_only_the_phase_epoch_that_failed() {
+        let rt = runtime();
+        let now = rt.shared_ctx.clock.now_ms();
+        let id = "ct-phase-retry";
+        let consult = create_runtime_consult(&rt, id, &[]);
+        rt.campaign.consult.defer_drive_retry(id, consult.phase_epoch, now + 30_000);
+        assert!(rt.campaign.consult_is_drive_cooled(rt.campaign_ports(), id, now + 29_999));
+        assert_eq!(rt.campaign.consult.recovery_deadline(now), Some(now + 30_000));
+
+        rt.store.enter_fanout(
+            ConsultPhase::Classify,
+            consult.phase_epoch,
+            &PanelRoundInput {
+                consult_id: id.into(), round: 0,
+                panel_json: "[]".into(), runner_up_json: "[]".into(),
+                admission_snapshot_ref: "test-phase-retry".into(),
+                shortfall_json: None, selection_meta_json: None,
+            },
+            now,
+        ).unwrap();
+        assert!(!rt.campaign.consult_is_drive_cooled(rt.campaign_ports(), id, now));
+        assert_eq!(rt.campaign.consult.recovery_deadline(now), None);
+
+        let fanout = rt.store.get_consult(id).unwrap().unwrap();
+        rt.campaign.consult.defer_drive_retry(id, fanout.phase_epoch, now + 30_000);
+        assert!(rt.campaign.consult_is_drive_cooled(rt.campaign_ports(), id, now));
+        rt.store.enter_merge(
+            ConsultPhase::Fanout,
+            fanout.phase_epoch,
+            &MergeRoundInput {
+                consult_id: id.into(), round: 0,
+                resolved_requests_json: "[]".into(), budget_json: "{}".into(), requests: vec![],
+            },
+            now,
+        ).unwrap();
+        assert!(!rt.campaign.consult_is_drive_cooled(rt.campaign_ports(), id, now));
+        assert_eq!(rt.campaign.consult.recovery_deadline(now), None);
+
+        let merge = rt.store.get_consult(id).unwrap().unwrap();
+        rt.campaign.consult.defer_drive_retry(id, merge.phase_epoch, now + 30_000);
+        assert!(rt.campaign.consult_is_drive_cooled(rt.campaign_ports(), id, now + 29_999));
+        assert!(!rt.campaign.consult_is_drive_cooled(rt.campaign_ports(), id, now + 30_000));
+        assert_eq!(rt.campaign.consult.recovery_deadline(now), None);
+    }
+
+
+    #[tokio::test(start_paused = true)]
+    async fn consult_owner_unchanged_overdue_rows_finish_one_finite_cycle() {
+        use prefrontal_core_store::background_pass::PassOwner;
+        let rt = consult_owner_runtime();
+        let now = rt.shared_ctx.clock.now_ms();
+        let mut claims = Vec::new();
+        for i in 0..19 {
+            let id = format!("ct-owner-idle-{i:02}");
+            consult_with_due_classify_attempt(&rt, &id, &format!("idle-{i:02}"));
+            claims.push(rt.campaign.consult.claim_drive(&id).unwrap());
+        }
+        rusqlite::Connection::open(&rt.core_ctx.sqlite_path).unwrap().execute("UPDATE llm_attempt SET next_action_at=?1", [now-1]).unwrap();
+        let mut owner = crate::background_owner::OwnerLoop::new(PassOwner::Consult);
+        assert!(owner.run_if_due(&rt.store, now, || rt.campaign.run_consult_owner_pass(rt.owned_campaign_ports())).await.unwrap());
+        let (_, progress) = rt.campaign.run_consult_recovery(rt.owned_campaign_ports()).await;
+        assert_eq!(progress, 0, "visiting live rows and losing claims is not progress");
+        assert!(!owner.run_if_due(&rt.store, now, || rt.campaign.run_consult_owner_pass(rt.owned_campaign_ports())).await.unwrap());
+        tokio::time::advance(Duration::from_secs(60)).await;
+        assert!(!owner.run_if_due(&rt.store, rt.shared_ctx.clock.now_ms(), || rt.campaign.run_consult_owner_pass(rt.owned_campaign_ports())).await.unwrap());
+        assert_eq!(consult_owner_deadline(&rt), None);
+        drop(claims);
+    }
+
+    async fn consult_owner_orphan_clock_case(kind: &str) {
+        let rt = consult_owner_runtime();
+        let now = rt.shared_ctx.clock.now_ms();
+        let id = "ct-owner-orphan";
+        seed_canceling_fanout_attempt_for_sweep(&rt, id, "orphan", now-600_000, now-1, now);
+        let conn = rusqlite::Connection::open(&rt.core_ctx.sqlite_path).unwrap();
+        conn.execute("UPDATE llm_attempt SET sent_at=NULL,next_action_at=?1 WHERE attempt_id='orphan'", [now+3_600_000]).unwrap();
+        install_cancel_probe_script(&rt, Some(LlmRunnerLineageRunState::Paused), None, now);
+        let delay = match kind {
+            "runner" => {
+                rt.campaign.consult_probe_script.lock().unwrap().as_mut().unwrap().status.deadline_ms = Some((now+10_000) as u64);
+                10_000
+            }
+            "account" => {
+                let mut script = rt.campaign.consult_probe_script.lock().unwrap();
+                let status = &mut script.as_mut().unwrap().status;
+                status.pause_reason = Some(crate::llm_runner_consumer::LlmRunnerPauseReason::AccountLimit);
+                status.resume_not_before_ms = Some((now-590_000) as u64);
+                10_000
+            }
+            "active" => {
+                rt.campaign.consult_probe_script.lock().unwrap().as_mut().unwrap().status.state = Some(LlmRunnerLineageRunState::Active);
+                1_000
+            }
+            "held" => {
+                rt.campaign.consult_probe_script.lock().unwrap().as_mut().unwrap().status =
+                    crate::llm_runner_consumer::decode_run_status_with_held_calls_for_test(json!({
+                        "state":"paused", "held_calls":[{"call_key":"c","tool":"read","provider":"p","reason":"future_wait","held_at_ms":1}]
+                    }), true);
+                30_000
+            }
+            "orphan-grace" => {
+                conn.execute("UPDATE llm_attempt SET cancel_requested_at=?1 WHERE attempt_id='orphan'", [now]).unwrap();
+                rt.campaign.consult_probe_script.lock().unwrap().as_mut().unwrap().status.state = Some(LlmRunnerLineageRunState::Idle);
+                300_000
+            }
+            "sent-grace" => {
+                conn.execute("UPDATE llm_attempt SET sent_at=?1,cancel_grace_at=?2 WHERE attempt_id='orphan'", rusqlite::params![now, now+10_000]).unwrap();
+                rt.campaign.consult_probe_script.lock().unwrap().as_mut().unwrap().status.state = Some(LlmRunnerLineageRunState::Idle);
+                10_000
+            }
+            _ => unreachable!(),
+        };
+        // Keep the ordinary phase drive out of this fixture: the orphan sweep
+        // owns the unstamped row even when a foreground drive holds its claim.
+        let _claim = rt.campaign.consult.claim_drive(id).unwrap();
+        let owner = rt.campaign.spawn_consult_owner(rt.owned_campaign_ports());
+        flush_consult_owner().await;
+        let due = consult_owner_deadline(&rt).expect("runner wait must expose its boundary");
+        assert_eq!(due, now+delay);
+        assert_eq!(rt.store.get_llm_attempt("orphan").unwrap().unwrap().state, LlmAttemptState::Canceling);
+        if matches!(kind, "active" | "held") {
+            // Only the remote status changes. No table write or explicit owner
+            // signal is available to announce the end of this runner hold.
+            rt.campaign.consult_probe_script.lock().unwrap().as_mut().unwrap().status = LlmRunnerStatusSnapshot {
+                state: Some(LlmRunnerLineageRunState::Idle), ..Default::default()
+            };
+        }
+        tokio::time::advance(Duration::from_millis((due-now) as u64)).await;
+        flush_consult_owner().await;
+        assert_ne!(rt.store.get_llm_attempt("orphan").unwrap().unwrap().state, LlmAttemptState::Canceling);
+        owner.abort();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn consult_owner_orphan_runner_deadline_needs_no_input_change() {
+        consult_owner_orphan_clock_case("runner").await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn consult_owner_orphan_account_allowance_needs_no_input_change() {
+        consult_owner_orphan_clock_case("account").await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn consult_owner_orphan_active_retry_needs_no_input_change() {
+        consult_owner_orphan_clock_case("active").await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn consult_owner_orphan_held_call_retry_needs_no_input_change() {
+        consult_owner_orphan_clock_case("held").await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn consult_owner_unstamped_orphan_grace_needs_no_input_change() {
+        consult_owner_orphan_clock_case("orphan-grace").await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn consult_owner_sent_cancel_grace_needs_no_input_change() {
+        consult_owner_orphan_clock_case("sent-grace").await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn consult_owner_cooldown_wakes_without_a_table_change() {
+        use prefrontal_core_store::background_pass::PassOwner;
+        let rt = consult_owner_runtime();
+        let now = rt.shared_ctx.clock.now_ms();
+        let id = "ct-owner-cooldown";
+        consult_with_due_classify_attempt(&rt, id, "cooldown");
+        rusqlite::Connection::open(&rt.core_ctx.sqlite_path).unwrap().execute("UPDATE llm_attempt SET next_action_at=?1", [now-1]).unwrap();
+        for _ in 0..3 { rt.campaign.consult.note_drive_cap(id, now); }
+        let mut owner = crate::background_owner::OwnerLoop::new(PassOwner::Consult);
+        owner.run_if_due(&rt.store, now, || rt.campaign.run_consult_owner_pass(rt.owned_campaign_ports())).await.unwrap();
+        assert_eq!(consult_owner_deadline(&rt), Some(now+30_000));
+        assert!(rt.campaign.consult.is_drive_cooled(id, now));
+        tokio::time::advance(Duration::from_millis(29_999)).await;
+        assert!(!owner.run_if_due(&rt.store, rt.shared_ctx.clock.now_ms(), || rt.campaign.run_consult_owner_pass(rt.owned_campaign_ports())).await.unwrap());
+        tokio::time::advance(Duration::from_millis(1)).await;
+        assert!(owner.run_if_due(&rt.store, rt.shared_ctx.clock.now_ms(), || rt.campaign.run_consult_owner_pass(rt.owned_campaign_ports())).await.unwrap());
+        assert!(!rt.campaign.consult.is_drive_cooled(id, rt.shared_ctx.clock.now_ms()));
+        assert_eq!(rt.store.get_llm_attempt("cooldown").unwrap().unwrap().state, LlmAttemptState::Sent);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn consult_owner_claim_release_cannot_be_lost_before_or_after_registration() {
+        for release_before_pass in [false, true] {
+            let rt = consult_owner_runtime();
+            let now = rt.shared_ctx.clock.now_ms();
+            let id = "ct-owner-claim";
+            consult_with_due_classify_attempt(&rt, id, "claim");
+            rusqlite::Connection::open(&rt.core_ctx.sqlite_path).unwrap().execute("UPDATE llm_attempt SET next_action_at=?1", [now-1]).unwrap();
+            let claim = rt.campaign.consult.claim_drive(id).unwrap();
+            let owner = rt.campaign.spawn_consult_owner(rt.owned_campaign_ports());
+            if !release_before_pass {
+                flush_consult_owner().await;
+                assert_eq!(rt.store.get_llm_attempt("claim").unwrap().unwrap().state, LlmAttemptState::Prepared);
+                assert_eq!(consult_owner_deadline(&rt), None);
+            }
+            drop(claim);
+            flush_consult_owner().await;
+            tokio::time::advance(Duration::from_millis(30_000)).await;
+            flush_consult_owner().await;
+            assert_eq!(rt.store.get_llm_attempt("claim").unwrap().unwrap().state, LlmAttemptState::Sent);
+            owner.abort();
+        }
+    }
+
+
+
+    };
+}
+
+consult_owner_tests_items!();
+
+fn canceling_attempt_runner(
+    rt: &ManagerRuntime,
+    status: &'static str,
+    result: impl Fn() -> Result<Value, Value> + Send + Sync + 'static,
+) -> Arc<ScriptedBroca> {
+    let result = Arc::new(result);
+    let runner = ScriptedBroca::new(Arc::new(move |_, request| {
+        let result = result.clone();
+        Box::pin(async move {
+            match request["method"].as_str().unwrap() {
+                "session.send_status" if status == "active" => {
+                    Ok(json!({"state": "active", "run_id": "canceling-run"}))
+                }
+                "session.send_status" => Ok(
+                    json!({"state": "finished", "run_id": "canceling-run", "reason": "completed"}),
+                ),
+                "run.status" => Ok(json!({"state": status, "run_id": "canceling-run"})),
+                "run.result" => result(),
+                other => panic!("unexpected runner call during cancel grace: {other}"),
+            }
+        })
+    }));
+    *runner.description.lock().unwrap() = json!({
+        "majors": [{"version": "llm-runner/v1", "ops": ["session.send_status", "run.status", "run.result"]}],
+        "capabilities": ["send_status"]
+    });
+    rt.work
+        .set_llm_runner_consumer_for_test(runner.consumer_with_store(rt.store.clone()));
+    runner
+}
+
+fn canceling_run_result(text: &str) -> Value {
+    json!({"state": "completed", "run_id": "canceling-run",
+        "final_message": {"mid": "canceling-reply", "ordinal": 1, "text": text}})
+}
+
+fn seed_due_canceling_attempt(rt: &ManagerRuntime, now: i64) {
+    seed_canceling_fanout_attempt_for_sweep(
+        rt,
+        "ct-cancel-recovery",
+        "canceling-seat",
+        now,
+        now + CONSULT_CANCEL_GRACE_MS,
+        now,
+    );
+    rt.store
+        .reschedule_llm_attempt("canceling-seat", now, now)
+        .unwrap();
+}
+
+fn assert_one_canceling_harvest(runner: &ScriptedBroca) {
+    let calls = runner.calls.lock().unwrap();
+    let methods: Vec<_> = calls
+        .iter()
+        .filter_map(|(_, _, frame)| frame["method"].as_str())
+        .filter(|&method| method != "role.describe")
+        .collect();
+    assert_eq!(
+        methods,
+        ["session.send_status", "run.status", "run.result"],
+        "one drive should observe the send, probe the run, and harvest its result once"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn consult_prepared_send_waits_for_outer_concurrency_full_reset() {
+    let rt = consult_owner_runtime();
+    let now = rt.shared_ctx.clock.now_ms();
+    let reset = now + 60_000;
+    let id = "capacity-classifier";
+    consult_with_due_classify_attempt(&rt, "ct-send-capacity", id);
+    let attempt = || rt.store.get_llm_attempt(id).unwrap().unwrap();
+    let prepared = attempt();
+    let refusal = prefrontal_base::llm_runner_consumer::mapped_module_error(
+        "session.send",
+        subc_protocol::ErrorBody::new("concurrency_full", "capacity occupied")
+            .with_detail(json!({"resets_at_ms":reset, "retry_after_secs":2})),
+    );
+    rt.campaign
+        .settle_failed_consult_send(
+            rt.owned_campaign_ports(),
+            &prepared,
+            &prepared,
+            refusal,
+            now,
+        )
+        .await;
+    let waiting = attempt();
+    assert_eq!(waiting.state, LlmAttemptState::Prepared);
+    assert_eq!(waiting.next_action_at, reset);
+    rt.campaign
+        .consult_runtime_drive_due_consult_attempt(rt.owned_campaign_ports(), &waiting, reset - 1)
+        .await;
+    assert_eq!(attempt().state, LlmAttemptState::Prepared);
+    rt.campaign
+        .consult_runtime_drive_due_consult_attempt(rt.owned_campaign_ports(), &waiting, reset)
+        .await;
+    let sent = attempt();
+    assert_eq!(sent.state, LlmAttemptState::Sent);
+    assert_eq!(sent.send_id, prepared.send_id);
+}
+
+#[tokio::test(start_paused = true)]
+async fn consult_recovery_canceling_seat_starts_grace_even_without_a_stop_confirmation() {
+    use prefrontal_base::llm_runner_consumer::SendStopTarget;
+    for (status_code, settled) in [("send_retracted", true), ("transient", false)] {
+        let rt = consult_owner_runtime();
+        let now = rt.shared_ctx.clock.now_ms();
+        seed_due_canceling_attempt(&rt, now);
+        rusqlite::Connection::open(&rt.core_ctx.sqlite_path)
+            .unwrap()
+            .execute(
+                "UPDATE llm_attempt SET cancel_grace_at=NULL WHERE attempt_id='canceling-seat'",
+                [],
+            )
+            .unwrap();
+        let runner = ScriptedBroca::new(Arc::new(move |_, request| {
+            Box::pin(async move {
+                match request["method"].as_str().unwrap() {
+                    "session.send_status" => Err(json!({"code":status_code,"message":status_code})),
+                    "session.retract" => Ok(json!({"state":"not_pending"})),
+                    method => panic!("unexpected call while stopping a queued send: {method}"),
+                }
+            })
+        }));
+        *runner.description.lock().unwrap() = json!({
+            "majors": [{"version":"llm-runner/v1","ops":["session.send_status","session.retract"]}],
+            "capabilities": ["send_status", "retract"],
+        });
+        rt.work
+            .set_llm_runner_consumer_for_test(runner.consumer_with_store(rt.store.clone()));
+        let attempt = || rt.store.get_llm_attempt("canceling-seat").unwrap().unwrap();
+        if settled {
+            let row = attempt();
+            let pending = json!(SendStopTarget::Pending("submission".into()));
+            assert!(rt
+                .store
+                .checkpoint_consult_send_stop(&row, &row.send_id, &pending)
+                .unwrap());
+        }
+
+        rt.campaign
+            .consult_runtime_drive_canceling_consult_attempt(
+                rt.owned_campaign_ports(),
+                &attempt(),
+                now,
+            )
+            .await;
+        let grace_at = now + CONSULT_CANCEL_GRACE_MS;
+        let row = attempt();
+        assert_eq!(row.cancel_grace_at, Some(grace_at), "{status_code}");
+        let context: Value =
+            serde_json::from_str(row.registry_context_json.as_deref().unwrap()).unwrap();
+        assert_eq!(
+            context["sendStop"]["target"] == json!(SendStopTarget::Settled),
+            settled
+        );
+        assert_eq!(
+            runner
+                .calls
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|(_, _, frame)| frame["method"] == "session.retract")
+                .count(),
+            usize::from(settled)
+        );
+
+        let _claim = rt
+            .campaign
+            .consult
+            .claim_drive("ct-cancel-recovery")
+            .unwrap();
+        assert_eq!(
+            rt.campaign
+                .run_cancel_grace_sweep(rt.owned_campaign_ports(), grace_at - 1)
+                .await,
+            0
+        );
+        assert_eq!(
+            rt.campaign
+                .run_cancel_grace_sweep(rt.owned_campaign_ports(), grace_at)
+                .await,
+            1
+        );
+        let row = attempt();
+        assert_eq!(row.state, LlmAttemptState::Superseded);
+        assert_eq!(
+            prefrontal_campaign::consult::query_items::attempt_error_code(&row).as_deref(),
+            Some(if settled {
+                "cancel_grace_missing_run_superseded"
+            } else {
+                "cancel_grace_unqueryable_run_superseded"
+            })
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn consult_recovery_canceling_seat_harvests_once_and_still_rearms_at_grace() {
+    let rt = consult_owner_runtime();
+    let now = rt.shared_ctx.clock.now_ms();
+    let runner = canceling_attempt_runner(&rt, "completed", || Ok(canceling_run_result("")));
+    seed_due_canceling_attempt(&rt, now);
+    rusqlite::Connection::open(&rt.core_ctx.sqlite_path)
+        .unwrap()
+        .execute(
+            "UPDATE llm_attempt_body SET send_payload_json=?1 WHERE attempt_id='canceling-seat'",
+            [r#"{"prompt":"preserve this frozen request"}"#],
+        )
+        .unwrap();
+    let baseline = rt
+        .store
+        .get_llm_attempt("canceling-seat")
+        .unwrap()
+        .unwrap()
+        .probe_attempts;
+
+    rt.campaign
+        .run_consult_recovery(rt.owned_campaign_ports())
+        .await;
+
+    assert_one_canceling_harvest(&runner);
+    let attempt = rt.store.get_llm_attempt("canceling-seat").unwrap().unwrap();
+    assert_eq!(attempt.state, LlmAttemptState::Canceling);
+    assert_eq!(attempt.cancel_grace_at, Some(now + CONSULT_CANCEL_GRACE_MS));
+    assert_eq!(attempt.next_action_at, now + CONSULT_CANCEL_GRACE_MS);
+    assert_eq!(attempt.probe_attempts, baseline + 1);
+
+    for advance_ms in [1_000, 12_000, 46_000] {
+        tokio::time::advance(Duration::from_millis(advance_ms)).await;
+        rt.campaign
+            .run_consult_recovery(rt.owned_campaign_ports())
+            .await;
+        assert_one_canceling_harvest(&runner);
+        let current = rt.store.get_llm_attempt("canceling-seat").unwrap().unwrap();
+        assert_eq!(current.next_action_at, attempt.next_action_at);
+        assert_eq!(current.probe_attempts, attempt.probe_attempts);
+    }
+    // The expiry sweep must rearm the seat even when a foreground claim keeps
+    // the new attempt from being sent in this pass.
+    let _claim = rt
+        .campaign
+        .consult
+        .claim_drive("ct-cancel-recovery")
+        .unwrap();
+    tokio::time::advance(Duration::from_millis(1_000)).await;
+    rt.campaign
+        .run_consult_recovery(rt.owned_campaign_ports())
+        .await;
+
+    let snapshot = rt
+        .store
+        .get_consult_snapshot("ct-cancel-recovery")
+        .unwrap()
+        .unwrap();
+    let predecessor = snapshot
+        .attempts
+        .iter()
+        .find(|row| row.attempt_id == "canceling-seat")
+        .unwrap();
+    assert_eq!(predecessor.state, LlmAttemptState::Superseded);
+    assert_eq!(
+        prefrontal_campaign::consult::query_items::attempt_error_code(predecessor).as_deref(),
+        Some("cancel_grace_terminal_without_result_superseded")
+    );
+    assert_eq!(snapshot.attempts.len(), 2);
+    let replacement = snapshot
+        .attempts
+        .iter()
+        .find(|row| row.attempt_id != "canceling-seat")
+        .unwrap();
+    let payload: Value = serde_json::from_str(
+        &rt.store
+            .get_llm_attempt_payload(&replacement.attempt_id)
+            .unwrap()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(payload["prompt"], "preserve this frozen request");
+    assert!(snapshot
+        .attempts
+        .iter()
+        .any(|row| row.phase == ConsultPhase::Fanout
+            && row.subject_key == predecessor.subject_key
+            && row.attempt_n == 2
+            && row.state == LlmAttemptState::Prepared));
+}
+
+#[tokio::test(start_paused = true)]
+async fn consult_recovery_canceling_seat_adopts_reply_seen_at_final_probe() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let rt = consult_owner_runtime();
+    let now = rt.shared_ctx.clock.now_ms();
+    let late = Arc::new(AtomicBool::new(false));
+    let visible = late.clone();
+    let runner = canceling_attempt_runner(&rt, "completed", move || {
+        let text = if visible.load(Ordering::Relaxed) {
+            valid_fanout_verdict_reply()
+        } else {
+            String::new()
+        };
+        Ok(canceling_run_result(&text))
+    });
+    seed_due_canceling_attempt(&rt, now);
+    rt.campaign
+        .run_consult_recovery(rt.owned_campaign_ports())
+        .await;
+    assert_one_canceling_harvest(&runner);
+    let _claim = rt
+        .campaign
+        .consult
+        .claim_drive("ct-cancel-recovery")
+        .unwrap();
+    runner.calls.lock().unwrap().clear();
+    // Reread even if the earlier terminal observation appeared definitive.
+    late.store(true, Ordering::Relaxed);
+    tokio::time::advance(Duration::from_millis(CONSULT_CANCEL_GRACE_MS as u64)).await;
+    rt.campaign
+        .run_consult_recovery(rt.owned_campaign_ports())
+        .await;
+
+    let snapshot = rt
+        .store
+        .get_consult_snapshot("ct-cancel-recovery")
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        snapshot.attempts.len(),
+        1,
+        "no replacement should be launched"
+    );
+    assert_eq!(snapshot.attempts[0].state, LlmAttemptState::Replied);
+    assert_eq!(snapshot.member_verdicts.len(), 1);
+    assert_eq!(snapshot.member_verdicts[0].attempt_id, "canceling-seat");
+    let calls = runner.calls.lock().unwrap();
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|(_, _, frame)| frame["method"] == "run.result")
+            .count(),
+        1
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn consult_recovery_canceling_seat_keeps_retrying_inconclusive_observations() {
+    for status in ["active", "completed"] {
+        let rt = consult_owner_runtime();
+        let now = rt.shared_ctx.clock.now_ms();
+        let runner = canceling_attempt_runner(&rt, status, || {
+            Err(json!({"code": "read_failed", "message": "run result temporarily unreadable"}))
+        });
+        seed_due_canceling_attempt(&rt, now);
+        for at in [now, now + 1_000] {
+            let attempt = rt.store.get_llm_attempt("canceling-seat").unwrap().unwrap();
+            assert_eq!(attempt.next_action_at, at);
+            let reads = prefrontal_core_store::AlfonsoCoreStore::attempt_body_reads_for_test();
+            rt.campaign
+                .drive_canceling_consult_attempt(rt.owned_campaign_ports(), &attempt, at)
+                .await;
+            if status == "active" {
+                assert_eq!(
+                    prefrontal_core_store::AlfonsoCoreStore::attempt_body_reads_for_test(),
+                    reads,
+                    "metadata-only probe must not read the frozen body"
+                );
+            }
+            let attempt = rt.store.get_llm_attempt("canceling-seat").unwrap().unwrap();
+            assert_eq!(attempt.state, LlmAttemptState::Canceling);
+            assert_eq!(attempt.next_action_at, at + 1_000, "{status}");
+        }
+        let calls = runner.calls.lock().unwrap();
+        assert_eq!(
+            calls
+                .iter()
+                .filter(|(_, _, frame)| frame["method"] == "run.status")
+                .count(),
+            2
+        );
+        assert_eq!(
+            calls
+                .iter()
+                .filter(|(_, _, frame)| frame["method"] == "run.result")
+                .count(),
+            if status == "active" { 0 } else { 2 }
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn consult_recovery_canceling_seat_does_not_defer_a_changed_turn() {
+    let rt = consult_owner_runtime();
+    let now = rt.shared_ctx.clock.now_ms();
+    let store = rt.store.clone();
+    let runner = canceling_attempt_runner(&rt, "completed", move || {
+        store
+            .with_board_write_for_test(|conn| {
+                conn.execute(
+                    "UPDATE llm_attempt SET send_id='new-turn' WHERE attempt_id='canceling-seat'",
+                    [],
+                )
+            })
+            .unwrap();
+        Ok(canceling_run_result(""))
+    });
+    seed_due_canceling_attempt(&rt, now);
+    let attempt = rt.store.get_llm_attempt("canceling-seat").unwrap().unwrap();
+    rt.campaign
+        .drive_canceling_consult_attempt(rt.owned_campaign_ports(), &attempt, now)
+        .await;
+
+    assert_one_canceling_harvest(&runner);
+    let attempt = rt.store.get_llm_attempt("canceling-seat").unwrap().unwrap();
+    assert_eq!(attempt.send_id, "new-turn");
+    assert_eq!(attempt.next_action_at, now + 1_000);
+}
+
+#[tokio::test(start_paused = true)]
+async fn consult_recovery_canceling_seat_still_harvests_from_the_page_during_routing_wait() {
+    let rt = consult_owner_runtime();
+    let now = rt.shared_ctx.clock.now_ms();
+    let runner = canceling_attempt_runner(&rt, "completed", || {
+        Ok(json!({"state": "completed", "run_id": "canceling-run"}))
+    });
+    seed_due_canceling_attempt(&rt, now);
+
+    // The consult drive returns before reading attempts while routing is on hold.
+    // A due cancellation still needs its page probe, independent of routing.
+    let retry_at = now + 30_000;
+    let wait = crate::routing_wait::RoutingWait {
+        reason: "selection_unavailable".into(),
+        retry_at,
+        deadline: now + 90_000,
+        refused_probes: 0,
+        provider_gave_no_reset: false,
+        reading_resets_at_ms: None,
+        provider_resets_at_ms: None,
+        pinned_route: None,
+        review_hold: None,
+    };
+    rt.store
+        .defer_consult_routing(
+            "ct-cancel-recovery",
+            Some(&wait.error_json()),
+            Some(retry_at),
+        )
+        .unwrap();
+
+    rt.campaign
+        .run_consult_recovery(rt.owned_campaign_ports())
+        .await;
+
+    assert_one_canceling_harvest(&runner);
+    let attempt = rt.store.get_llm_attempt("canceling-seat").unwrap().unwrap();
+    assert_eq!(attempt.state, LlmAttemptState::Canceling);
+    assert!(attempt.next_action_at > now && attempt.next_action_at < retry_at);
+}

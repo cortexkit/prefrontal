@@ -1,0 +1,31 @@
+{
+  "persona": {"name": "Robin Example", "handle": "robin-example", "email": "robin@example.com"},
+  "account_fields": ["account_ref", "account_id", "accountId", "machine_fingerprint", "userId"],
+  "account_placeholders": ["oauth-account", "undefined"],
+  "home_placeholders": ["example", "tester", "user", "me", "agent", "fixture"],
+  "prefixes": {
+    "ses_": [
+      {"alphabet": "hex", "widths": [32], "marker": "000000"},
+      {"alphabet": "alnum", "widths": [24, 26], "marker": "Example"}
+    ],
+    "run-sid-": [{"alphabet": "alnum", "widths": [21, 22, 25], "marker": "Example"}],
+    "toolu_": [{"alphabet": "alnum", "widths": [24, 26], "marker": "Example"}],
+    "bg_": [{"alphabet": "hex", "widths": [16], "marker": "000000"}],
+    "bg_dispatch_": [{"alphabet": "hex", "widths": [24], "marker": "000000"}],
+    "ask_": [{"alphabet": "hex", "widths": [16], "marker": "000000"}],
+    "ask_tool_": [{"alphabet": "hex", "widths": [16], "marker": "000000"}],
+    "sk_": [{"alphabet": "hex", "widths": [32], "marker": "000000"}],
+    "sk_worker_": [
+      {"alphabet": "uuid", "widths": [36], "marker": "000000"},
+      {"alphabet": "hex", "widths": [32], "marker": "000000"}
+    ],
+    "pm_": [{"alphabet": "hex", "widths": [16, 32], "marker": "000000"}],
+    "wi_": [{"alphabet": "hex", "widths": [16, 32], "marker": "000000"}],
+    "agent_": [{"alphabet": "hex", "widths": [16, 32], "marker": "000000"}],
+    "req_": [{"alphabet": "alnum", "widths": [24], "marker": "Example"}],
+    "request_": [{"alphabet": "uuid", "widths": [36], "marker": "000000"}],
+    "worker_": [{"alphabet": "uuid", "widths": [36], "marker": "000000"}],
+    "acct_": [{"alphabet": "hex", "widths": [16, 32], "marker": "000000"}],
+    "ct_": [{"alphabet": "uuid", "widths": [36], "marker": "000000"}]
+  }
+}

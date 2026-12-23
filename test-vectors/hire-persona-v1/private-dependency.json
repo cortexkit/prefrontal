@@ -1,0 +1,35 @@
+{
+  "reply": {
+    "result": {
+      "code": "persona_dependency_missing",
+      "dependency": {
+        "package": "@example/flow-inherited",
+        "version": "1.2.3"
+      },
+      "detail": "The persona needs `@example/flow-inherited` at `1.2.3`, which isn't installed on this computer.",
+      "state": "refused"
+    }
+  },
+  "request": {
+    "method": "agent.hire",
+    "params": {
+      "harness": "opencode2",
+      "model": {
+        "model": "claude-opus-4-7",
+        "provider": "anthropic"
+      },
+      "name": "local-missing-flow",
+      "persona": {
+        "package": "local:persona-private-fixture",
+        "version": "20f54e382cd8e1dcace285f01a5d83ea3132711c6c126a4c92bbcb60339edc68"
+      },
+      "placement": {
+        "role": "workspace_head",
+        "workspace_id": "workspace-ocean"
+      },
+      "purpose": "Triage new GitHub issues for this project.",
+      "request_key": "local-missing-flow",
+      "tag": "local-missing-flow"
+    }
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "reply": {
+    "code": "invalid_request",
+    "message": "expectedRevision is required: send the revision of the question you showed, a positive whole number (1 when the question has no revision). Nothing was dismissed."
+  },
+  "request": {
+    "method": "ask.resolve_user_ask_checked",
+    "params": {
+      "at": 2000,
+      "expectedRevision": 0,
+      "requestID": "ask-revised",
+      "resolution": "Not needed."
+    }
+  }
+}

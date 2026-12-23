@@ -1,0 +1,21 @@
+{
+  "reply": {
+    "result": {
+      "head_agent_id": "agent_eeeeeeee",
+      "head_name": "Worker owner",
+      "kind": "consult_seat",
+      "scope_ref": "66666666666666666666666666666666",
+      "title": "Check the queue. · Follow-up reader"
+    }
+  },
+  "request": {
+    "method": "worker.describe",
+    "params": {
+      "scope_ref": "66666666666666666666666666666666"
+    }
+  },
+  "route": {
+    "principal": "reserved:cingulate",
+    "surface": "management"
+  }
+}

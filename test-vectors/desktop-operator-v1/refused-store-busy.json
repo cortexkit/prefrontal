@@ -1,0 +1,20 @@
+{
+  "frame": "error",
+  "reply": {
+    "code": "store_busy",
+    "detail": {
+      "retry_after_ms": 2000
+    },
+    "message": "ask store: prefrontal store: storage backend: sqlite read pool exhausted (4 readers): timed out after 5s"
+  },
+  "request": {
+    "method": "ask.list_pending_for_user",
+    "params": {}
+  },
+  "route": {
+    "harness": "ck-desktop",
+    "principal": "direct",
+    "scope": null,
+    "session": "ckdesk-install"
+  }
+}

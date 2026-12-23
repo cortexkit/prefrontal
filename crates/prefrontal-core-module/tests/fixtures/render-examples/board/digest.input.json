@@ -1,0 +1,104 @@
+{
+  "args": {
+    "verb": "show",
+    "digest": true
+  },
+  "reply": {
+    "state": {
+      "roomId": "rm_board_ses_corpus",
+      "sessionId": "ses_corpus",
+      "vocabulary": "board-wire-v1",
+      "servedSeq": 21,
+      "lanes": [
+        "asks",
+        "status",
+        "artifacts",
+        "work"
+      ],
+      "laneBlocks": [],
+      "blocks": [
+        {
+          "blockId": "status.main",
+          "lane": "status",
+          "kind": "status",
+          "rev": 3,
+          "props": {
+            "text": "Building.",
+            "waits": [
+              {
+                "label": "operator answer",
+                "on": "user"
+              },
+              {
+                "label": 7,
+                "on": "ignored"
+              }
+            ]
+          },
+          "digest": {
+            "title": "Building",
+            "badge": "active"
+          }
+        },
+        {
+          "blockId": "ask-123",
+          "lane": "asks",
+          "kind": "question",
+          "rev": 1,
+          "props": {
+            "status": "pending"
+          },
+          "digest": {
+            "title": "Choose route",
+            "line2": "2 options",
+            "badge": "ask",
+            "urgency": "high"
+          }
+        },
+        {
+          "blockId": "artifact:report",
+          "lane": "artifacts",
+          "kind": "show",
+          "rev": 2,
+          "props": {
+            "body": "SECRET BODY"
+          },
+          "digest": {
+            "title": "Report",
+            "line2": "text · 12 lines",
+            "badge": "show"
+          }
+        },
+        {
+          "blockId": "work:wi_1",
+          "lane": "work",
+          "kind": "task",
+          "rev": 4,
+          "props": {
+            "status": "in_progress"
+          },
+          "digest": {
+            "title": "Board slice",
+            "line2": "running",
+            "badge": "work"
+          }
+        }
+      ],
+      "health": {
+        "kind": "health",
+        "props": {
+          "rung2Counters": {
+            "turnFinalQuestionsWithoutAsk": 0
+          },
+          "rung3Counters": {
+            "nudges": 0,
+            "staleChipShown": false
+          }
+        }
+      },
+      "servedBlocks": 4,
+      "totalBlocks": 7
+    }
+  },
+  "now_ms": 4102444800000
+}

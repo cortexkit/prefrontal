@@ -1,0 +1,26 @@
+{
+  "provider_frames": [],
+  "reply": {
+    "code": "no_page_provider",
+    "detail": {
+      "candidates": [
+        "aft",
+        "second-reader"
+      ],
+      "file_readers": null
+    },
+    "message": "several modules provide page-collect/v1 and core cannot tie one to the session: aft, second-reader"
+  },
+  "request": {
+    "method": "page.bundle",
+    "params": {
+      "harness": "opencode",
+      "path": "site/index.html",
+      "session": "<head-session>"
+    }
+  },
+  "route": {
+    "harness": "fed-phone:pages",
+    "principal": "reserved:callosum"
+  }
+}

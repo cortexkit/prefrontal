@@ -1,0 +1,59 @@
+{
+  "frame": "response",
+  "reply": {
+    "result": {
+      "computer": "11111111111111111111111111111111",
+      "created_at_ms": 1800000000000,
+      "expires_at_ms": 1802592000000,
+      "groups": [
+        {
+          "chats": [
+            {
+              "harness": "broca",
+              "runner": "broca",
+              "session_id": "quick-idle"
+            }
+          ],
+          "counts": {
+            "chats": 1
+          },
+          "group": "quick_sessions",
+          "label": "1 quick session chat",
+          "scope": "this_computer"
+        },
+        {
+          "chats": [
+            {
+              "harness": "broca",
+              "runner": "broca",
+              "session_id": "alfonso:bg_review_done"
+            }
+          ],
+          "counts": {
+            "chats": 1
+          },
+          "group": "worker_chats",
+          "label": "1 worker chat",
+          "scope": "this_computer"
+        }
+      ],
+      "held": {
+        "quick_sessions": 1,
+        "worker_chats": 2
+      },
+      "review_digest": "853e30bb4366050cae979c12b954a0933bf367b4bcdbb0561711681a8bdb976f",
+      "review_id": "00000000000000000000000000000001"
+    }
+  },
+  "request": {
+    "method": "project.removal_review",
+    "params": {
+      "project_id": "pj-review-example"
+    }
+  },
+  "route": {
+    "harness": "ck-desktop",
+    "principal": "direct",
+    "surface": "management"
+  }
+}

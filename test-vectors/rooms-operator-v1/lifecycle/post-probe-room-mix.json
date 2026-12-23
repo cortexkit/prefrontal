@@ -1,0 +1,19 @@
+{
+  "error": {
+    "code": "forbidden",
+    "detail": {
+      "probe": "TRIALPROBE-B",
+      "probe_agent_id": "<probe-agent-id>",
+      "reason": "probe_room_mix"
+    },
+    "message": "A scenario probe can only post in rooms whose members are all in its scratch workspace.; your post was NOT recorded"
+  },
+  "request": {
+    "method": "rooms.post",
+    "params": {
+      "roomId": "rm_probe_legacy_mix",
+      "sendId": "probe-post",
+      "text": "Refused mixed room post"
+    }
+  }
+}

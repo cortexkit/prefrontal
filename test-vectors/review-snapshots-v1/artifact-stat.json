@@ -1,0 +1,23 @@
+{
+  "frame": {
+    "binary": false,
+    "flags": 2,
+    "type": "response"
+  },
+  "reply": {
+    "result": {
+      "artifactId": "<snapshot-artifact-1>",
+      "mime": "application/octet-stream",
+      "sealed": true,
+      "sha256": "d2725e79a450c49dd540b513b0ef9065b20c27edeeea273280494edbcd84ad88",
+      "size": 51,
+      "title": "review file snapshot"
+    }
+  },
+  "request": {
+    "method": "artifact.stat",
+    "params": {
+      "artifactId": "<snapshot-artifact-1>"
+    }
+  }
+}

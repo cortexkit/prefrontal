@@ -1,0 +1,21 @@
+{
+  "ask_get_excerpt": {
+    "attachments": null,
+    "requestID": "<ask:refused-foreign-artifact>"
+  },
+  "reply": {
+    "code": "artifact_not_on_ask",
+    "detail": {
+      "ask": "<ask:refused-foreign-artifact>"
+    },
+    "message": "page.bundle: the ask carries attachments [], not <attachment-artifact>"
+  },
+  "request": {
+    "method": "page.bundle",
+    "params": {
+      "artifact": "<attachment-artifact>",
+      "ask": "<ask:refused-foreign-artifact>"
+    }
+  },
+  "tag": "page-bundle-vectors-v1.1"
+}

@@ -1,0 +1,16 @@
+{
+  "operator": true,
+  "reply": {
+    "code": "invalid_params",
+    "message": "Send agent_ids with 1 to 50 distinct, non-empty agent ids. Don't also send agent_id. The other fields allowed are when: \"now\" or \"next_view\", and pending_generation as an object mapping agent ids in this batch to integer generations."
+  },
+  "request": {
+    "method": "runner_head.flush",
+    "params": {
+      "agent_id": "agent_00000011",
+      "agent_ids": [
+        "agent_00000011"
+      ]
+    }
+  }
+}

@@ -1,0 +1,55 @@
+{
+  "ask_get_excerpt": {
+    "attachments": [
+      {
+        "artifactId": "<attachment-artifact>",
+        "attachedAtMs": 1000,
+        "byteCount": 32,
+        "kind": "file",
+        "mime": "text/html",
+        "sealed": true,
+        "sha256": "ff373993749e64fa7592766cc81f54800e89c22203854bee0e08620d51ae40c6",
+        "title": "artifact.html"
+      }
+    ],
+    "requestID": "<ask:artifact-entry>"
+  },
+  "manifest": {
+    "agent": "<asking-agent>",
+    "created_at_ms": "<served-at>",
+    "entry": "artifact.html",
+    "files": {
+      "artifact.html": {
+        "artifact": "<file:artifact-entry:artifact.html>",
+        "mime": "text/html",
+        "sha256": "ff373993749e64fa7592766cc81f54800e89c22203854bee0e08620d51ae40c6",
+        "size": 32
+      }
+    },
+    "network": "unknown",
+    "omitted": [],
+    "session": {
+      "harness": "opencode",
+      "session": "<asking-session>"
+    },
+    "version": 1
+  },
+  "reply": {
+    "result": {
+      "bundle": "<bundle:artifact-entry>",
+      "bytes": 32,
+      "entry": "artifact.html",
+      "files": 1,
+      "omitted": [],
+      "reused": false
+    }
+  },
+  "request": {
+    "method": "page.bundle",
+    "params": {
+      "artifact": "<attachment-artifact>",
+      "ask": "<ask:artifact-entry>"
+    }
+  },
+  "tag": "page-bundle-vectors-v1.1"
+}

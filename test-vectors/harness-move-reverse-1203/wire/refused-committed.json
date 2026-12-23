@@ -1,0 +1,4 @@
+{
+  "code": "harness_move_committed",
+  "message": "scoped harness.host_start consumed the pending import; retry session.adopt"
+}

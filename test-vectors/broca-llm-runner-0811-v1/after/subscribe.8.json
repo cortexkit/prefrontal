@@ -1,0 +1,1 @@
+{"cursor":{"digest":"fa8fa874503a31ee","incarnation":"00000000-0000-4000-8000-0000000003e8","sub_index":0,"wal_seq":5},"event":{"arguments":"{}","call_key":"00000000-0000-4000-8000-0000000003e8:5","mid":"m1","name":"work","started_at":1794020091415,"tool_call_id":"sample-carrying-call","type":"tool_started"},"kind":"control","seq":9,"unit":{"mid":"m1","type":"message_boundary"}}

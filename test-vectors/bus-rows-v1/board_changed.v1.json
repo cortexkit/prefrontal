@@ -1,0 +1,9 @@
+{
+  "body": "{\"agent_id\":\"ag_board_sample\",\"seq\":2}",
+  "headers": {
+    "Ck-Content-Digest": "dc184564ce11192defcdfa343e1ac3b8d07c6fd6e4ff6ee5b0c43b78d17da84a",
+    "Ck-Kind": "board_changed.v1",
+    "Nats-Msg-Id": "board:ag_board_sample:2"
+  },
+  "subject": "ck.box_test.event.prefrontal.board_changed.v1"
+}

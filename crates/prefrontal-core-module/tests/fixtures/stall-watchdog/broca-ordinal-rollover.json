@@ -1,0 +1,247 @@
+{
+  "provenance": {
+    "source": "Synthetic read rollover and delayed-result sequence",
+    "run_id": "run-sid-Example000000000000001",
+    "wal_file": "0000000000000001.wal",
+    "dispatch_seq": 584,
+    "result_seq": 590,
+    "note": "A version-3 dispatch intent and version-1 result surround the page rollover."
+  },
+  "dispatch": {
+    "requires": [
+      "dispatch-module/v1"
+    ],
+    "record": {
+      "type": "tool_dispatch_intent",
+      "batch_id": "run-sid-Example000000000000001-b49",
+      "tool_call_id": "call_Example00000000000000002",
+      "tool_name": "read",
+      "args": {
+        "endLine": 17297,
+        "filePath": "src/garden.rs",
+        "startLine": 17255
+      },
+      "module_id": "aft"
+    }
+  },
+  "result": {
+    "type": "tool_result",
+    "batch_id": "run-sid-Example000000000000001-b49",
+    "result": {
+      "tool_call_id": "call_Example00000000000000002",
+      "output": {
+        "kind": "text",
+        "text": "12:     let rows = read_inventory();\n13:     report(rows);\n"
+      },
+      "is_error": false
+    },
+    "outcome": "completed"
+  },
+  "response": {
+    "messages": [
+      {
+        "ordinal": 99,
+        "mid": "m99",
+        "message": {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "tool_call",
+              "tool_call_id": "call_Example00000000000000002",
+              "tool_name": "read",
+              "input": {
+                "endLine": 17297,
+                "filePath": "src/garden.rs",
+                "startLine": 17255
+              }
+            }
+          ],
+          "origin": {
+            "provider_module_id": "openai",
+            "model_id": "example-model"
+          }
+        },
+        "tool_calls": [
+          {
+            "tool_call_id": "call_Example00000000000000002",
+            "call_key": "00000000-0000-4000-8000-000000000001:584",
+            "dispatched_to": "aft",
+            "indeterminate": false
+          }
+        ]
+      },
+      {
+        "ordinal": 100,
+        "mid": "m100",
+        "message": {
+          "role": "tool",
+          "content": [
+            {
+              "type": "tool_result",
+              "tool_call_id": "call_Example00000000000000002",
+              "output": {
+                "kind": "text",
+                "text": "12:     let rows = read_inventory();\n13:     report(rows);\n"
+              },
+              "is_error": false
+            }
+          ]
+        }
+      },
+      {
+        "ordinal": 182,
+        "mid": "m182",
+        "message": {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "tool_call",
+              "tool_call_id": "call_Example00000000000000004",
+              "tool_name": "read",
+              "input": {
+                "endLine": 560,
+                "filePath": "src/garden.rs",
+                "startLine": 529
+              }
+            }
+          ],
+          "origin": {
+            "provider_module_id": "openai",
+            "model_id": "example-model"
+          }
+        },
+        "tool_calls": [
+          {
+            "tool_call_id": "call_Example00000000000000004",
+            "call_key": "00000000-0000-4000-8000-000000000001:992",
+            "dispatched_to": "aft",
+            "indeterminate": false
+          }
+        ]
+      },
+      {
+        "ordinal": 183,
+        "mid": "m183",
+        "message": {
+          "role": "tool",
+          "content": [
+            {
+              "type": "tool_result",
+              "tool_call_id": "call_Example00000000000000004",
+              "output": {
+                "kind": "text",
+                "text": "529: }\n530: \n531: #[test]\n"
+              },
+              "is_error": false
+            }
+          ]
+        }
+      },
+      {
+        "ordinal": 184,
+        "mid": "m184",
+        "message": {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "tool_call",
+              "tool_call_id": "call_Example00000000000000001",
+              "tool_name": "apply_patch",
+              "input": {
+                "patchText": "*** Begin Patch\n*** Update File: src/garden.rs\n@@\n-count = 1\n+count = 2\n*** End Patch"
+              }
+            }
+          ],
+          "origin": {
+            "provider_module_id": "openai",
+            "model_id": "example-model"
+          }
+        },
+        "tool_calls": [
+          {
+            "tool_call_id": "call_Example00000000000000001",
+            "call_key": "00000000-0000-4000-8000-000000000001:1000",
+            "dispatched_to": "aft",
+            "indeterminate": false
+          }
+        ]
+      },
+      {
+        "ordinal": 185,
+        "mid": "m185",
+        "message": {
+          "role": "tool",
+          "content": [
+            {
+              "type": "tool_result",
+              "tool_call_id": "call_Example00000000000000001",
+              "output": {
+                "kind": "text",
+                "text": "Updated crates/prefrontal-core-store/tests/it/work_graph_store.rs"
+              },
+              "is_error": false
+            }
+          ]
+        }
+      },
+      {
+        "ordinal": 186,
+        "mid": "m186",
+        "message": {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "tool_call",
+              "tool_call_id": "call_Example00000000000000003",
+              "tool_name": "bash",
+              "input": {
+                "command": "cargo check --locked -p garden-inventory",
+                "description": "Check store guidance pins and final persona contracts",
+                "timeout": 1800000,
+                "wait": true
+              }
+            }
+          ],
+          "origin": {
+            "provider_module_id": "openai",
+            "model_id": "example-model"
+          }
+        },
+        "tool_calls": [
+          {
+            "tool_call_id": "call_Example00000000000000003",
+            "call_key": "00000000-0000-4000-8000-000000000001:1008",
+            "dispatched_to": "aft",
+            "indeterminate": false
+          }
+        ]
+      },
+      {
+        "ordinal": 187,
+        "mid": "m187",
+        "message": {
+          "role": "tool",
+          "content": [
+            {
+              "type": "tool_result",
+              "tool_call_id": "call_Example00000000000000003",
+              "output": {
+                "kind": "text",
+                "text": "   Compiling prefrontal-core-store v0.1.0 ("
+              },
+              "is_error": false
+            }
+          ]
+        }
+      }
+    ],
+    "head": {
+      "wal_seq": 1057,
+      "sub_index": 0
+    },
+    "lineage_state": {
+      "last_run_id": "run-sid-Example000000000000001",
+      "state": "active"
+    }
+  }
+}

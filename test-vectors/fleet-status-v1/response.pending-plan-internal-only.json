@@ -1,0 +1,45 @@
+{
+  "agents": [
+    {
+      "activity": "unknown",
+      "agentId": "switch-app-head",
+      "board": {
+        "lanes": [],
+        "truncated": false
+      },
+      "pendingAskCount": 0,
+      "plan": {
+        "applies": "rebuild",
+        "apply_mode": "free_points",
+        "internal_only": true,
+        "model_change": false,
+        "pending": 1,
+        "pending_generation": 1,
+        "since_ms": 1700000000000
+      },
+      "project": {
+        "id": "switch-app-project",
+        "roots": [
+          "/fixture"
+        ],
+        "working_root": "/fixture"
+      },
+      "residence": {
+        "harness": "opencode2",
+        "session": "ses_switch_app_source",
+        "state": "active"
+      },
+      "unreadNoticeCount": 0,
+      "waitingModulesKnown": false,
+      "work": {
+        "campaigns": 0,
+        "consults": 0,
+        "masons": 0,
+        "sidekicks": 0
+      }
+    }
+  ],
+  "token": "opaque-view-token",
+  "unchanged": false,
+  "unreadNoticeCount": 0
+}

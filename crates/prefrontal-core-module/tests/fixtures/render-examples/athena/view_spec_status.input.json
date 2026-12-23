@@ -1,0 +1,43 @@
+{
+  "operation": "spec_status",
+  "now_ms": 1000000,
+  "reply": {
+    "consults": [
+      {
+        "consultId": "ct_status",
+        "kind": "spec",
+        "phase": "dispatch",
+        "callerSessionId": "ses_primary",
+        "startedAtMs": 880000,
+        "holding": "holding: waiting for the active slice",
+        "slices": [
+          {
+            "id": "wi:ct_status:1:s1",
+            "title": "S1-running",
+            "status": "in_progress",
+            "dispatch": {
+              "backgroundTaskId": "bg_running",
+              "taskState": "running"
+            }
+          },
+          {
+            "id": "wi:ct_status:1:s2",
+            "title": "S2-undispatched",
+            "status": "open",
+            "dispatch": null
+          },
+          {
+            "id": "wi:ct_status:1:s3",
+            "title": "S3-rejected",
+            "status": "open",
+            "dispatch": {
+              "backgroundTaskId": "bg_rejected",
+              "taskState": "rejected",
+              "failureReason": "rejected delivery"
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

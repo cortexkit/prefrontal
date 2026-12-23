@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "prepare_gone",
+    "message": "prepare the source chat again"
+  }
+}

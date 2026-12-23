@@ -1,0 +1,83 @@
+{
+  "consumers": [
+    "desktop",
+    "phone"
+  ],
+  "replies": [
+    {
+      "switch": {
+        "agentId": "switch-app-head",
+        "cancellable": true,
+        "endedAtMs": null,
+        "from": {
+          "harness": "opencode2",
+          "model": {
+            "model": "claude",
+            "provider": "anthropic"
+          }
+        },
+        "startedAtMs": 1700000000000,
+        "state": "running",
+        "step": "hold",
+        "steps": [
+          {
+            "blocker": {
+              "code": "tool_call_in_flight",
+              "since_ms": 1699999999000,
+              "text": "the session has a held or in-flight tool call",
+              "tool": "peer_send"
+            },
+            "name": "hold",
+            "state": "waiting"
+          },
+          {
+            "name": "wrap_up",
+            "state": "pending"
+          },
+          {
+            "name": "translate",
+            "state": "pending"
+          },
+          {
+            "name": "import",
+            "state": "pending"
+          },
+          {
+            "name": "check",
+            "state": "pending"
+          },
+          {
+            "name": "code_history",
+            "state": "pending"
+          },
+          {
+            "name": "move_memory",
+            "state": "pending"
+          },
+          {
+            "name": "first_view",
+            "state": "pending"
+          },
+          {
+            "name": "start",
+            "state": "pending"
+          }
+        ],
+        "switchId": "00000000000000000000000000000001",
+        "to": {
+          "harness": "broca",
+          "model": {
+            "model": "claude",
+            "provider": "anthropic"
+          }
+        }
+      }
+    }
+  ],
+  "request": {
+    "method": "agent.switch_status",
+    "params": {
+      "agentId": "switch-app-head"
+    }
+  }
+}

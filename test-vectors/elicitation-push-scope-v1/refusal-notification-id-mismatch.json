@@ -1,0 +1,13 @@
+{
+  "collapse_id": "acc_012345678901234567890123456789012345678901.a033b79e34025474",
+  "plaintext": {
+    "cardKind": "config_plan",
+    "elicitationId": "acc_012345678901234567890123456789012345678901",
+    "eventAtMs": 1700000000000,
+    "kind": "elicitation",
+    "machineId": "machine-from-hello",
+    "notificationId": "acc_012345678901234567890123456789012345678901.a033b79e34025470",
+    "subject": "Grace in project CortexKit"
+  },
+  "refusal": "notification_id_mismatch"
+}

@@ -1,0 +1,13 @@
+{
+  "result": {
+    "canonicalRoot": "/fixture/openai-auth",
+    "generation": 3,
+    "gone": false,
+    "incarnation": "0123456789abcdef",
+    "projectId": "pj-openai-auth",
+    "projectName": "openai-auth",
+    "via": "root",
+    "workspaceId": null,
+    "workspaceRoot": null
+  }
+}

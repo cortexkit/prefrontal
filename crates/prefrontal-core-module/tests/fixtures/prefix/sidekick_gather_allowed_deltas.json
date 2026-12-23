@@ -1,0 +1,9 @@
+{
+  "constraints": [],
+  "provenance": {
+    "baseline": "sidekick_lane_context_blocks.json",
+    "recordedAt": "2026-09-17",
+    "targetRole": "sidekick.gather"
+  },
+  "schema": "sidekick-prefix-allowed-delta/v1"
+}

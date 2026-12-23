@@ -1,0 +1,45 @@
+{
+  "agent": {
+    "name": null,
+    "agent_id": null,
+    "project": "spec-fixture",
+    "workspace": null,
+    "role": "spec.aggregator"
+  },
+  "model": {
+    "provider": "openai",
+    "id": "gpt-5.6",
+    "family": "gpt-5",
+    "variant": "standard"
+  },
+  "harness": {
+    "id": "opencode",
+    "capabilities": {
+      "steer_native": true,
+      "enqueue_native": true
+    }
+  },
+  "tools": {
+    "emit_section": true
+  },
+  "mcp": {},
+  "demand": {
+    "iq": 100,
+    "eq": 90
+  },
+  "config": {
+    "tools": { "mode": "work" },
+    "board": { "enabled": true },
+    "athena": { "enabled": true },
+    "status_line": { "gh": true },
+    "substrates": {
+      "default": "local",
+      "workloads": {}
+    }
+  },
+  "env": {
+    "os": "darwin",
+    "timezone": "UTC",
+    "locale": "en-US"
+  }
+}

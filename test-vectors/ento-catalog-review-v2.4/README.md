@@ -1,0 +1,104 @@
+# Install review v2
+
+These files are exchanges with the real catalog review and hire handlers, recorded
+by `crates/entorhinal-module/src/catalog_install_target/review_v2_tests.rs`
+through `ProjectsHandler` on the local operator route (`Direct`), a paired
+desktop (`app`), a paired phone (`phone`), and `reserved:prefrontal` for hires.
+Each row has the case name,
+the exact request bytes, `response` or `error`, and the exact reply bytes.
+Random review ids, review-local source handles and connection handles are
+replaced by `<review-N>`, `<source-N>`, and `<connect-ref-N>` in order of first
+appearance. Everything else is byte for byte except the digests of reviews
+with an existing install. Those digests bind randomly allocated installation
+identities. The recorder uses `<review-digest-N>` in files with such reviews:
+`cto-pair.json`, `compare.json`, `in-use.json`, `phone.json`, `removal.json`,
+`sections.json`, and `states.json`.
+
+These served exchanges use stand-in consumers. The
+[recorded Automations replies](../../crates/entorhinal-module/tests/fixtures/catalog-flow-view-v2/)
+are exercised separately through the same consumer decoder and review builder.
+Automations (`basal`)
+answers `catalog_consumer.check {review: "compact/v2"}` with one typed flow
+view per requested flow (no script text, `source: {language, member, sha256,
+bytes}`), and Agent Coordination (`prefrontal`) answers the old shape, so its
+`card_section` text becomes its section `{module_id, label, text, packages}`.
+
+- `cto-pair.json`: the CTO persona with board-tidy (a 20,033-byte script,
+  already installed, so `present`) and remind-at (new). Prepare, read the
+  same review, read board-tidy's script in two chunks, an unknown
+  `source_ref`, apply with one device check, `catalog.review_status`, and
+  `catalog.installed` on a paired desktop showing mixed readiness: board-tidy
+  `active`, the new packages `waiting` for their consumers.
+- `plain-skill.json`: a plain skill with no consumer facts, prepared and
+  applied on a paired phone (the phone confirms like
+  `catalog.install_target_set`). The same request key answers the same reply
+  again; status by review id, and `unknown` for a key never sent.
+- `outside-publisher.json`: a root-certified package that depends on a
+  package from another publisher; only the root has `first_party: true`.
+- `subject-titles.json`: titled and untitled subjects, including a titled persona
+  from `@example`. Package rows keep their original shape.
+- `refusals.json`: a change after the review (`review_changed` with the new
+  review in `detail`, no prompt, and the same reply for the same key),
+  `review_replaced`, `request_key_conflict`, a consumer naming a script the
+  signed manifest does not identify as the executable (`consumer_contract_violation`), a consumer
+  reply over 1 MiB (`review_too_large` with `detail.packages`), a flow
+  consumer answering the old shape (`consumer_unavailable`), the replace race
+  and `replace_mismatch`, `source_mismatch` on read, and `review_expired`.
+- `compare.json`: an update review with `from`/`to` `{version,
+  archive_sha256}` rows and `catalog.review_compare` over those archives.
+- `in-use.json`: paired desktop and phone update reviews of the same
+  board-tidy flow as `phone.json`, with use reported by Automations through
+  `catalog.use_sync`. First both Alfonsos are listed (`used_by_total: 2`).
+  Then 257 Alfonsos use the flow: prepare and `catalog.review_compare` show
+  the first 256, the real list cap, with `used_by_total: 257` and
+  `truncated: true`.
+- `hire.json`: `catalog.hire_prepare {review: "v2", requested_by}` from
+  prefrontal, the app refused with `review_bound_to_proposal` and able to read
+  it, `agent.create` with the wrong requester refused, and the hire created
+  through `install: {review_id, review_digest, requested_by}`. Includes a
+  second prepare and create using `workspace_id` for a workspace head.
+- `hire-person.json`: Prefrontal relays the person's own hire with legacy
+  reviews retired. Prepare and create omit `requested_by`, and create sends
+  no approval marker. Adding a requester to a person hire, or omitting the
+  requester from a proposed hire, refuses `invalid_request`. A root-certified
+  persona without picks installs without another prompt. For a review with
+  picks, declining the computer confirmation writes nothing; approving the
+  same create installs the persona and creates the Alfonso.
+- `hire-person-workspace.json`: the same person hire for a workspace head.
+  Prepare sends `workspace_id` without `requested_by` for a persona that is not
+  installed yet; `agent.create` with role `workspace_head` and the review's id
+  and digest creates it.
+- `old-client.json`: with legacy reviews retired on the server, `agent.create`'s old
+  `install.ask_id` form refuses `review_required`.
+- `phone.json`: on the paired phone, prepare and get the CTO review with
+  board-tidy already installed, read its script in two chunks, and apply with
+  confirmation on the phone route. Read status by request key and
+  `catalog.installed` on the same route: board-tidy is `active`, but the phone
+  confirmation does not approve the new third-party packages for activation
+  on this computer. Then prepare and compare an update to board-tidy that
+  adds a README without changing the script.
+- `removal.json`: prepare and apply removal of the hello-skill root, which
+  stays `present` as a dependency of alpha-skill. Then review and apply
+  removal of alpha-skill, after which both packages are removed.
+- `sections.json`: the same cases on the paired desktop (`app`) and paired
+  phone (`phone`). Service Connections (`plexus`) replays the
+  [recorded plugin replies](../../crates/entorhinal-module/tests/fixtures/plugin-review-v2/):
+  a reviewed connector with zero writes, a `from_server` connector with a
+  resource-scoped connection need, and an update that changes the connector
+  URL. Browser and Computer Use (`cerebellum`) answers with `card_section`
+  text for an ability, as does Magic Context (`magic-context`) for a project
+  memory pack. The assembled sections carry `text` and `packages`, not a
+  `facts` array. An Automations flow install and update offer calendar and
+  destination picks, including their package versions, bounds and options.
+  The install is applied with selections on each route.
+- `states.json`: replacement is refused with `review_applying` while the
+  apply waits for phone confirmation. With no flow consumer, prepare returns
+  `complete: false` and apply refuses `review_incomplete`. Source reads and
+  comparisons refuse replaced or expired reviews even when their archives
+  are missing. After an apply commits but its reply is lost, status by the
+  same request key and an apply retry return `applied` with the original
+  generation and no new confirmation.
+
+Regenerate with
+`ENTO_WRITE_SERVED_VECTORS=1 cargo test --workspace --all-targets --locked -- catalog_review_v2`,
+then `shasum -a 256 README.md *.json > SHA256SUMS` in this folder.

@@ -1,0 +1,17 @@
+{
+  "operation": "peer_list",
+  "peers": [
+    {
+      "name": "AFT",
+      "agentID": "agent_aft",
+      "sessionID": "ses_hidden",
+      "tag": "Engineer",
+      "residenceHarness": "opencode",
+      "residenceState": "dormant"
+    },
+    {
+      "name": "Outside",
+      "sessionID": "ses_external"
+    }
+  ]
+}

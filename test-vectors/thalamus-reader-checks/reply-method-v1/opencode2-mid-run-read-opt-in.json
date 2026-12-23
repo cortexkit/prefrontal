@@ -1,0 +1,210 @@
+{
+  "head": {
+    "session": "00e01c18b76c0892",
+    "sub_index": 0,
+    "wal_seq": 12
+  },
+  "history_version": 0,
+  "incarnation": "inc_01496730c8344f84bbe5c7fb8ef40ce5",
+  "messages": [
+    {
+      "delivered_as": {
+        "mode": "idle_start"
+      },
+      "message": {
+        "id": "m0003",
+        "text": "first prompt",
+        "time": {
+          "created": 3
+        },
+        "type": "user"
+      },
+      "mid": "m0003",
+      "ordinal": 1,
+      "role": "user",
+      "run": {
+        "episode": "1",
+        "final": false,
+        "run_id": "run_3e23cafd5945de8e60b80dbb"
+      },
+      "time": {
+        "created": 3
+      },
+      "tool_calls": [],
+      "written_at": 3
+    },
+    {
+      "message": {
+        "content": [
+          {
+            "id": "prior",
+            "name": "bash",
+            "state": {
+              "input": {
+                "command": "first"
+              },
+              "status": "running"
+            },
+            "type": "tool"
+          }
+        ],
+        "finish": "tool-calls",
+        "id": "first-model-reply",
+        "time": {
+          "completed": 1000000,
+          "created": 1000000
+        },
+        "type": "assistant"
+      },
+      "mid": "first-model-reply",
+      "ordinal": 2,
+      "reply_method": "say",
+      "role": "assistant",
+      "run": {
+        "episode": "1",
+        "final": false,
+        "run_id": "run_3e23cafd5945de8e60b80dbb"
+      },
+      "time": {
+        "completed": 1000000,
+        "created": 1000000
+      },
+      "tool_calls": [
+        {
+          "call_key": "first-model-reply/prior",
+          "indeterminate": false,
+          "tool_call_id": "prior"
+        }
+      ],
+      "written_at": 1000000
+    },
+    {
+      "message": {
+        "content": [
+          {
+            "text": "second-model-reply",
+            "type": "text"
+          },
+          {
+            "id": "call-second-model-reply",
+            "name": "read",
+            "state": {
+              "input": {
+                "path": "synthetic.txt"
+              },
+              "status": "running"
+            },
+            "type": "tool"
+          }
+        ],
+        "finish": "tool-calls",
+        "id": "second-model-reply",
+        "time": {
+          "completed": 1000001,
+          "created": 1000001
+        },
+        "type": "assistant"
+      },
+      "mid": "second-model-reply",
+      "ordinal": 3,
+      "reply_method": "text",
+      "role": "assistant",
+      "run": {
+        "episode": "1",
+        "final": false,
+        "run_id": "run_3e23cafd5945de8e60b80dbb"
+      },
+      "time": {
+        "completed": 1000001,
+        "created": 1000001
+      },
+      "tool_calls": [
+        {
+          "call_key": "second-model-reply/call-second-model-reply",
+          "indeterminate": false,
+          "tool_call_id": "call-second-model-reply"
+        }
+      ],
+      "written_at": 1000001
+    },
+    {
+      "message": {
+        "content": [
+          {
+            "text": "third-model-reply",
+            "type": "text"
+          },
+          {
+            "id": "call-third-model-reply",
+            "name": "read",
+            "state": {
+              "input": {
+                "path": "synthetic.txt"
+              },
+              "status": "running"
+            },
+            "type": "tool"
+          }
+        ],
+        "finish": "tool-calls",
+        "id": "third-model-reply",
+        "time": {
+          "completed": 1000002,
+          "created": 1000002
+        },
+        "type": "assistant"
+      },
+      "mid": "third-model-reply",
+      "ordinal": 4,
+      "role": "assistant",
+      "run": {
+        "episode": "1",
+        "final": false,
+        "run_id": "run_3e23cafd5945de8e60b80dbb"
+      },
+      "time": {
+        "completed": 1000002,
+        "created": 1000002
+      },
+      "tool_calls": [
+        {
+          "call_key": "third-model-reply/call-third-model-reply",
+          "indeterminate": false,
+          "tool_call_id": "call-third-model-reply"
+        }
+      ],
+      "written_at": 1000002
+    },
+    {
+      "message": {
+        "content": [
+          {
+            "text": "final words after clear",
+            "type": "text"
+          }
+        ],
+        "finish": "stop",
+        "id": "m0005",
+        "time": {
+          "completed": 5,
+          "created": 5
+        },
+        "type": "assistant"
+      },
+      "mid": "m0005",
+      "ordinal": 5,
+      "role": "assistant",
+      "run": {
+        "episode": "1",
+        "final": true,
+        "run_id": "run_3e23cafd5945de8e60b80dbb"
+      },
+      "time": {
+        "completed": 5,
+        "created": 5
+      },
+      "tool_calls": [],
+      "written_at": 5
+    }
+  ]
+}

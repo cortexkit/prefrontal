@@ -1,0 +1,24 @@
+{
+  "ability": "@cortexkit/ability-calendar",
+  "action": "events.list",
+  "result": {
+    "items": [
+      {
+        "all_day": null,
+        "calendar": "bound",
+        "end_date": null,
+        "end_ms": 15,
+        "id": "event-a",
+        "location": null,
+        "notes": null,
+        "recurring": null,
+        "start_date": null,
+        "start_ms": 10,
+        "title": "Fixture event-a",
+        "truncated": []
+      }
+    ],
+    "next_cursor": "eyJ2ZXJzaW9uIjoxLCJkaWdlc3QiOiJoN2k3NWV5SmtJeURVemRYdGREQkhTTHdHOGNYWlBLcUJQMl9BVmM2VkFJIiwibGFzdCI6eyJ0aW1lX21zIjoxMCwiaWQiOiJldmVudC1hIn19"
+  },
+  "version": "1.0.0"
+}

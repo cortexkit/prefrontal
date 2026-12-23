@@ -1,0 +1,32 @@
+{
+  "answer": {
+    "result": {
+      "idle": false,
+      "queued": 0,
+      "sealing": {
+        "done": 0,
+        "total": 22
+      }
+    }
+  },
+  "request": {
+    "method": "harness_move.freeze",
+    "params": {
+      "move_id": "switch-to-antigravity",
+      "request_key": "switch-to-antigravity/freeze",
+      "sealed": {
+        "to": {
+          "harness": "antigravity",
+          "model": {
+            "model": "antigravity-gemini-4-neon",
+            "provider": "google"
+          }
+        }
+      }
+    }
+  },
+  "route": {
+    "harness": "opencode2",
+    "session": "ses_harness_move_border"
+  }
+}

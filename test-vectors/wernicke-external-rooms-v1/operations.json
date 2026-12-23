@@ -1,0 +1,381 @@
+{
+  "comment": "Requests Agent Coordination sends to Chat Bots' chat.* management operations and the real handler's replies. Room refs are placeholders and retry_at_ms is fixed; see README.md.",
+  "samples": [
+    {
+      "name": "rooms",
+      "reply": {
+        "rooms": [
+          {
+            "can_read": true,
+            "kind": "channel",
+            "platform": "discord",
+            "room": "ext:wernicke:sampleroomaaaaaaaaaaaaaaaa",
+            "title": "#general"
+          },
+          {
+            "can_read": false,
+            "kind": "channel",
+            "missing_permission": "READ_MESSAGE_HISTORY",
+            "platform": "discord",
+            "room": "ext:wernicke:sampleroomaaaaaaaaaaaaaaab",
+            "title": "#announcements"
+          },
+          {
+            "can_read": true,
+            "kind": "channel",
+            "platform": "slack",
+            "room": "ext:wernicke:sampleroomaaaaaaaaaaaaaaac",
+            "title": "#general"
+          },
+          {
+            "can_read": false,
+            "kind": "channel",
+            "missing_permission": "groups:history",
+            "platform": "slack",
+            "room": "ext:wernicke:sampleroomaaaaaaaaaaaaaaad",
+            "title": "#leads"
+          },
+          {
+            "can_read": true,
+            "kind": "channel",
+            "platform": "slack",
+            "room": "ext:wernicke:sampleroomaaaaaaaaaaaaaaae",
+            "title": "group DM"
+          },
+          {
+            "can_read": false,
+            "kind": "channel",
+            "missing_permission": "ChannelMessage.Read.Group",
+            "platform": "teams",
+            "room": "ext:wernicke:sampleroomaaaaaaaaaaaaaaaf",
+            "title": "Teams conversation"
+          }
+        ]
+      },
+      "request": {
+        "agent_id": "agent_fonso00000000000000",
+        "kind": "chat.rooms"
+      }
+    },
+    {
+      "name": "read_channel_page",
+      "reply": {
+        "messages": [
+          {
+            "author": {
+              "bot": true,
+              "external": true,
+              "name": "Fonso",
+              "ref": "8kTfD27tWdbal3ak",
+              "self": true
+            },
+            "message": "ext:wernicke:sampleroomaaaaaaaaaaaaaaac.1797000300.000600",
+            "sent_at_ms": 1797000300000,
+            "text": "Deploy finished."
+          },
+          {
+            "author": {
+              "external": true,
+              "name": "Bob",
+              "ref": "BGHVEfU6kC1UL6Ao"
+            },
+            "edited": true,
+            "message": "ext:wernicke:sampleroomaaaaaaaaaaaaaaac.1797000200.000500",
+            "sent_at_ms": 1797000200000,
+            "text": "looks good to me"
+          },
+          {
+            "author": {
+              "account": "01KYACCOUNTALICE0000000000"
+            },
+            "message": "ext:wernicke:sampleroomaaaaaaaaaaaaaaac.1797000100.000400",
+            "sent_at_ms": 1797000100000,
+            "text": "Did the deploy go out?",
+            "thread": {
+              "message": "ext:wernicke:sampleroomaaaaaaaaaaaaaaac.1797000100.000400",
+              "replies": 2
+            }
+          },
+          {
+            "deleted": true,
+            "message": "ext:wernicke:sampleroomaaaaaaaaaaaaaaac.1797000010.000100",
+            "sent_at_ms": 1797000010000,
+            "text": "",
+            "thread": {
+              "message": "ext:wernicke:sampleroomaaaaaaaaaaaaaaac.1797000010.000100",
+              "replies": 1
+            }
+          }
+        ],
+        "next_before": "ext:wernicke:sampleroomaaaaaaaaaaaaaaac.1797000010.000100"
+      },
+      "request": {
+        "agent_id": "agent_fonso00000000000000",
+        "kind": "chat.room.read",
+        "limit": 4,
+        "room": "ext:wernicke:sampleroomaaaaaaaaaaaaaaac"
+      }
+    },
+    {
+      "name": "read_thread",
+      "reply": {
+        "messages": [
+          {
+            "author": {
+              "bot": true,
+              "external": true,
+              "name": "Fonso",
+              "ref": "8kTfD27tWdbal3ak",
+              "self": true
+            },
+            "message": "ext:wernicke:sampleroomaaaaaaaaaaaaaaac.1797000120.000420",
+            "sent_at_ms": 1797000120000,
+            "text": "Confirmed."
+          },
+          {
+            "author": {
+              "external": true,
+              "name": "Bob",
+              "ref": "BGHVEfU6kC1UL6Ao"
+            },
+            "message": "ext:wernicke:sampleroomaaaaaaaaaaaaaaac.1797000110.000410",
+            "sent_at_ms": 1797000110000,
+            "text": "Yes, at 10:02."
+          }
+        ]
+      },
+      "request": {
+        "agent_id": "agent_fonso00000000000000",
+        "kind": "chat.room.read",
+        "room": "ext:wernicke:sampleroomaaaaaaaaaaaaaaac",
+        "thread": "ext:wernicke:sampleroomaaaaaaaaaaaaaaac.1797000100.000400"
+      }
+    },
+    {
+      "name": "read_direct",
+      "reply": {
+        "messages": [
+          {
+            "author": {
+              "bot": true,
+              "external": true,
+              "name": "fonso",
+              "ref": "6oRUXO1jpK81cTU3",
+              "self": true
+            },
+            "message": "ext:wernicke:sampleroomaaaaaaaaaaaaaaag.1300000000000000003",
+            "sent_at_ms": 1797588120000,
+            "text": "I'll look into it."
+          },
+          {
+            "author": {
+              "external": true,
+              "name": "Carol",
+              "ref": "1QjFCNSpz2-5IVid"
+            },
+            "message": "ext:wernicke:sampleroomaaaaaaaaaaaaaaag.1300000000000000002",
+            "sent_at_ms": 1797588060000,
+            "text": "Can you check the build?"
+          }
+        ]
+      },
+      "request": {
+        "agent_id": "agent_fonso00000000000000",
+        "kind": "chat.room.read",
+        "room": "ext:wernicke:sampleroomaaaaaaaaaaaaaaag"
+      }
+    },
+    {
+      "name": "read_teams_unavailable",
+      "reply": {
+        "unavailable": {
+          "missing_permission": "ChannelMessage.Read.Group",
+          "reason": "needs_microsoft_graph_permission"
+        }
+      },
+      "request": {
+        "agent_id": "agent_fonso00000000000000",
+        "kind": "chat.room.read",
+        "room": "ext:wernicke:sampleroomaaaaaaaaaaaaaaaf"
+      }
+    },
+    {
+      "name": "read_telegram_history_unavailable",
+      "reply": {
+        "unavailable": {
+          "reason": "history_unavailable"
+        }
+      },
+      "request": {
+        "agent_id": "agent_fonso00000000000000",
+        "kind": "chat.room.read",
+        "room": "ext:wernicke:sampleroomaaaaaaaaaaaaaaah"
+      }
+    },
+    {
+      "name": "members",
+      "reply": {
+        "members": [
+          {
+            "account": "01KYACCOUNTALICE0000000000"
+          },
+          {
+            "external": true,
+            "name": "Bob",
+            "ref": "BGHVEfU6kC1UL6Ao"
+          },
+          {
+            "bot": true,
+            "external": true,
+            "name": "Fonso",
+            "ref": "8kTfD27tWdbal3ak",
+            "self": true
+          }
+        ],
+        "partial": false
+      },
+      "request": {
+        "agent_id": "agent_fonso00000000000000",
+        "kind": "chat.room.members",
+        "room": "ext:wernicke:sampleroomaaaaaaaaaaaaaaac"
+      }
+    },
+    {
+      "name": "post_channel",
+      "reply": {
+        "message": "ext:wernicke:sampleroomaaaaaaaaaaaaaaac.1797000400.000700"
+      },
+      "request": {
+        "agent_id": "agent_fonso00000000000000",
+        "call_key": "call-1",
+        "kind": "chat.room.post",
+        "room": "ext:wernicke:sampleroomaaaaaaaaaaaaaaac",
+        "text": "Deploy is green."
+      }
+    },
+    {
+      "name": "post_thread_reply",
+      "reply": {
+        "message": "ext:wernicke:sampleroomaaaaaaaaaaaaaaac.1797000400.000701"
+      },
+      "request": {
+        "agent_id": "agent_fonso00000000000000",
+        "call_key": "call-2",
+        "kind": "chat.room.post",
+        "reply_to": "ext:wernicke:sampleroomaaaaaaaaaaaaaaac.1797000100.000400",
+        "room": "ext:wernicke:sampleroomaaaaaaaaaaaaaaac",
+        "text": "It went out at 10:02."
+      }
+    },
+    {
+      "name": "post_direct",
+      "reply": {
+        "message": "ext:wernicke:sampleroomaaaaaaaaaaaaaaag.1300000000000000010"
+      },
+      "request": {
+        "agent_id": "agent_fonso00000000000000",
+        "call_key": "call-3",
+        "kind": "chat.room.post",
+        "room": "ext:wernicke:sampleroomaaaaaaaaaaaaaaag",
+        "text": "The build passed."
+      }
+    },
+    {
+      "name": "post_duplicate_call_key",
+      "reply": {
+        "message": "ext:wernicke:sampleroomaaaaaaaaaaaaaaac.1797000400.000700"
+      },
+      "request": {
+        "agent_id": "agent_fonso00000000000000",
+        "call_key": "call-1",
+        "kind": "chat.room.post",
+        "room": "ext:wernicke:sampleroomaaaaaaaaaaaaaaac",
+        "text": "Deploy is green."
+      }
+    },
+    {
+      "name": "post_not_owner",
+      "reply": {
+        "error": {
+          "code": "not_owner",
+          "message": "This room belongs to a bot another agent owns."
+        }
+      },
+      "request": {
+        "agent_id": "agent_other00000000000000",
+        "call_key": "call-4",
+        "kind": "chat.room.post",
+        "room": "ext:wernicke:sampleroomaaaaaaaaaaaaaaac",
+        "text": "Hello."
+      }
+    },
+    {
+      "name": "post_message_deleted",
+      "reply": {
+        "error": {
+          "code": "message_deleted",
+          "message": "The message this replies to has been deleted; nothing was posted."
+        }
+      },
+      "request": {
+        "agent_id": "agent_fonso00000000000000",
+        "call_key": "call-5",
+        "kind": "chat.room.post",
+        "reply_to": "ext:wernicke:sampleroomaaaaaaaaaaaaaaac.1797000999.000900",
+        "room": "ext:wernicke:sampleroomaaaaaaaaaaaaaaac",
+        "text": "Replying."
+      }
+    },
+    {
+      "name": "read_retry_at",
+      "reply": {
+        "retry_at_ms": 1797000030000
+      },
+      "request": {
+        "agent_id": "agent_fonso00000000000000",
+        "kind": "chat.room.read",
+        "room": "ext:wernicke:sampleroomaaaaaaaaaaaaaaai"
+      }
+    },
+    {
+      "name": "rooms_incomplete",
+      "reply": {
+        "incomplete": [
+          {
+            "platform": "slack",
+            "reason": "missing_permission"
+          }
+        ],
+        "rooms": [
+          {
+            "can_read": true,
+            "kind": "channel",
+            "platform": "discord",
+            "room": "ext:wernicke:sampleroomaaaaaaaaaaaaaaaj",
+            "title": "#general"
+          },
+          {
+            "can_read": false,
+            "kind": "channel",
+            "missing_permission": "READ_MESSAGE_HISTORY",
+            "platform": "discord",
+            "room": "ext:wernicke:sampleroomaaaaaaaaaaaaaaak",
+            "title": "#announcements"
+          },
+          {
+            "can_read": false,
+            "kind": "channel",
+            "missing_permission": "ChannelMessage.Read.Group",
+            "platform": "teams",
+            "room": "ext:wernicke:sampleroomaaaaaaaaaaaaaaal",
+            "title": "Teams conversation"
+          }
+        ]
+      },
+      "request": {
+        "agent_id": "agent_fonso00000000000000",
+        "kind": "chat.rooms"
+      }
+    }
+  ]
+}

@@ -1,0 +1,350 @@
+use std::{collections::BTreeMap, future::Future, sync::Mutex, time::Duration};
+
+use prefrontal_core_store::{
+    runner_head::switch_harness::{app::*, HarnessSwitch},
+    AlfonsoCoreStore, CoreStoreError,
+};
+use serde::{de::DeserializeOwned, Serialize};
+use serde_json::Value;
+use tokio::{
+    sync::{watch, Notify},
+    time::Instant,
+};
+
+use super::{registry::Shared, start::runner_module};
+
+mod abort;
+mod forward;
+mod hold;
+mod notices;
+mod owner;
+mod postpoint;
+mod sealed;
+mod wrap_up;
+
+use owner::Owner;
+use sealed::is_sealed;
+
+const STOP_MESSAGE: &str = "The move to another harness stopped before it finished.";
+
+#[derive(Clone, Copy)]
+enum Path {
+    Forward,
+    Abort,
+    Postpoint,
+}
+
+pub(super) struct Driver<'a> {
+    shared: &'a Shared,
+    id: &'a str,
+    pub wake: watch::Receiver<()>,
+    notice_due: Notify,
+    owner_calls: Mutex<BTreeMap<SwitchCall, owner::CallHealth>>,
+}
+
+impl<'a> Driver<'a> {
+    pub fn new(shared: &'a Shared, id: &'a str, wake: watch::Receiver<()>) -> Self {
+        Self {
+            shared,
+            id,
+            wake,
+            notice_due: Notify::new(),
+            owner_calls: Mutex::default(),
+        }
+    }
+
+    pub async fn drive(&mut self) {
+        self.wake.borrow_and_update();
+        let notice_saved = Notify::new();
+        // Notice delivery and cutover share a lease but neither waits for the
+        // other's RPCs. The lease retires only when both kinds of work are clear.
+        tokio::select! {
+            _ = self.drive_steps(&notice_saved) => {},
+            _ = self.deliver_notices(&notice_saved) => {},
+        }
+    }
+
+    async fn drive_steps(&self, notice_saved: &Notify) {
+        let mut wake = self.wake.clone();
+        loop {
+            wake.borrow_and_update();
+            match self.tick().await {
+                Ok(Tick::Progress) => {}
+                Ok(Tick::Idle) => return,
+                Ok(Tick::NoticesPending) => {
+                    self.notice_due.notify_one();
+                    tokio::select! {
+                        _ = wake.changed() => {},
+                        _ = notice_saved.notified() => {},
+                    }
+                }
+                Err(error) => {
+                    tracing::warn!(switch_id = self.id, %error, "harness switch store failure");
+                    tokio::select! {
+                        _ = wake.changed() => {},
+                        _ = tokio::time::sleep(Duration::from_secs(5)) => {},
+                    }
+                }
+            }
+        }
+    }
+
+    async fn tick(&self) -> Result<Tick, CoreStoreError> {
+        let Some(row) = self.row()? else {
+            return Ok(Tick::Idle);
+        };
+        if row.state != SwitchState::Running {
+            return Ok(if notices::next_notice(&row).is_some() {
+                Tick::NoticesPending
+            } else {
+                Tick::Idle
+            });
+        }
+        let app = progress(&row);
+        if app.abort.is_some() && is_sealed(&row) {
+            self.abort_sealed(&row).await?;
+        } else if app.abort.is_some() {
+            self.abort(&row).await?;
+        } else if app.point_of_no_return_at_ms.is_some() {
+            self.after_point_of_no_return(&row).await?;
+        } else if row.source_received {
+            self.begin_abort(app.step, SwitchStopCode::SourceReceived)?;
+        } else {
+            match app.step {
+                SwitchStep::Seal => self.seal(&row).await?,
+                SwitchStep::Hold => self.hold(&row).await?,
+                SwitchStep::WrapUp => self.wrap_up(&row).await?,
+                SwitchStep::Translate => self.translate(&row).await?,
+                SwitchStep::Export => self.export(&row).await?,
+                SwitchStep::Import if is_sealed(&row) => self.import_sealed(&row).await?,
+                SwitchStep::Import => self.import(&row).await?,
+                SwitchStep::Check => self.check(&row).await?,
+                _ => return Err(inconsistent("unentered point of no return")),
+            }
+        }
+        Ok(Tick::Progress)
+    }
+
+    fn store(&self) -> &AlfonsoCoreStore {
+        &self.shared.store
+    }
+
+    fn now(&self) -> i64 {
+        self.shared.now()
+    }
+
+    fn row(&self) -> Result<Option<HarnessSwitch>, CoreStoreError> {
+        self.store().app_runner_head_switch(self.id)
+    }
+
+    fn begin_abort(&self, step: SwitchStep, code: SwitchStopCode) -> Result<(), CoreStoreError> {
+        self.store().begin_app_runner_head_switch_abort(
+            self.id,
+            step,
+            code,
+            STOP_MESSAGE,
+            self.now(),
+        )?;
+        Ok(())
+    }
+
+    fn set_step(
+        &self,
+        expected: SwitchStep,
+        step: SwitchStep,
+        state: SwitchStepState,
+        until_ms: Option<i64>,
+    ) -> Result<(), CoreStoreError> {
+        self.store().set_app_runner_head_switch_step(
+            self.id,
+            expected,
+            step,
+            state,
+            until_ms,
+            self.now(),
+        )?;
+        Ok(())
+    }
+
+    fn advance(&self, from: SwitchStep, to: SwitchStep) -> Result<(), CoreStoreError> {
+        self.set_step(from, to, SwitchStepState::Running, None)
+    }
+
+    fn active(&self, path: Path) -> Result<bool, CoreStoreError> {
+        let Some(row) = self.row()? else {
+            return Ok(false);
+        };
+        if row.state != SwitchState::Running || progress(&row).point_of_no_return_at_ms.is_some() {
+            return Ok(matches!(path, Path::Postpoint) && row.state == SwitchState::Running);
+        }
+        let app = progress(&row);
+        match path {
+            Path::Forward => Ok(app.abort.is_none() && !row.source_received),
+            Path::Postpoint => Ok(false),
+            Path::Abort => {
+                if app.abort.is_none() {
+                    return Ok(false);
+                }
+                if app
+                    .retry_deadline_ms
+                    .is_some_and(|deadline| deadline <= self.now())
+                {
+                    self.expire_abort()?;
+                    return Ok(false);
+                }
+                Ok(true)
+            }
+        }
+    }
+
+    fn prepare(&self, path: Path, call: SwitchCall) -> Result<bool, CoreStoreError> {
+        if !self.active(path)? || !self.prepare_owner(call)? {
+            return Ok(false);
+        }
+        if matches!((path, call), (Path::Forward, SwitchCall::Freeze)) {
+            // A busy freeze may be polled again. Distinguish a lost reply to
+            // that poll from the previous confirmed busy reply on restart.
+            self.save(call, &Value::Null)?;
+        }
+        self.active(path)
+    }
+
+    fn save(&self, call: SwitchCall, answer: &impl Serialize) -> Result<(), CoreStoreError> {
+        let reply =
+            serde_json::to_value(answer).map_err(|error| CoreStoreError::new(error.to_string()))?;
+        self.store()
+            .record_app_runner_head_switch_call_reply(self.id, call, &reply, self.now())?;
+        Ok(())
+    }
+
+    async fn pause(&self, path: Path, duration: Duration) -> Result<bool, CoreStoreError> {
+        let mut wake = self.wake.clone();
+        let mut until = Instant::now() + duration;
+        loop {
+            if !self.active(path)? {
+                return Ok(false);
+            }
+            if let Path::Abort = path {
+                if let Some(deadline) = self.abort_deadline() {
+                    until = until.min(deadline);
+                }
+            }
+            tokio::select! {
+                _ = tokio::time::sleep_until(until) => return self.active(path),
+                _ = wake.changed() => {},
+            }
+        }
+    }
+
+    async fn await_rpc<T>(&self, future: impl Future<Output = T>) -> T {
+        // On a wake, reread the row without dropping the pending owner call.
+        // In particular a cancel cannot let cleanup overtake its reply.
+        let mut wake = self.wake.clone();
+        let mut deadline = self.abort_deadline();
+        tokio::pin!(future);
+        loop {
+            tokio::select! {
+                reply = &mut future => return reply,
+                _ = wake.changed() => deadline = self.abort_deadline(),
+                _ = sleep_optional(deadline) => {
+                    if let Err(error) = self.expire_abort() {
+                        tracing::warn!(switch_id = self.id, %error, "could not expire harness switch abort");
+                    }
+                    deadline = None;
+                }
+            }
+        }
+    }
+
+    fn abort_deadline(&self) -> Option<Instant> {
+        let row = self.row().ok()??;
+        let app = progress(&row);
+        if row.state == SwitchState::Running && app.abort.is_some() {
+            let remaining = app.retry_deadline_ms?.saturating_sub(self.now()).max(0);
+            Some(Instant::now() + Duration::from_millis(remaining as u64))
+        } else {
+            None
+        }
+    }
+
+    fn expire_abort(&self) -> Result<(), CoreStoreError> {
+        self.mark_stuck(SwitchStopCode::AbortUnconfirmed)
+    }
+
+    fn mark_stuck(&self, code: SwitchStopCode) -> Result<(), CoreStoreError> {
+        if self.store().mark_app_runner_head_switch_stuck(
+            self.id,
+            code,
+            STOP_MESSAGE,
+            self.now(),
+        )? {
+            self.notice_due.notify_one();
+        }
+        Ok(())
+    }
+}
+
+enum Tick {
+    Progress,
+    NoticesPending,
+    Idle,
+}
+
+async fn sleep_optional(until: Option<Instant>) {
+    if let Some(until) = until {
+        tokio::time::sleep_until(until).await;
+    } else {
+        std::future::pending::<()>().await;
+    }
+}
+
+fn remaining(deadline: i64, now: i64) -> Duration {
+    Duration::from_millis(deadline.saturating_sub(now).max(0) as u64)
+}
+
+fn progress(row: &HarnessSwitch) -> &AppSwitchProgress {
+    row.app.as_ref().expect("an app switch has progress")
+}
+
+fn reply<T: DeserializeOwned>(
+    row: &HarnessSwitch,
+    call: SwitchCall,
+) -> Result<Option<T>, CoreStoreError> {
+    progress(row)
+        .call_replies
+        .get(&call)
+        .filter(|reply| !reply.is_null())
+        .map(|reply| {
+            serde_json::from_value(reply.clone())
+                .map_err(|error| CoreStoreError::new(error.to_string()))
+        })
+        .transpose()
+}
+
+fn unsettled(row: &HarnessSwitch, call: SwitchCall) -> bool {
+    let app = progress(row);
+    app.attempted_calls.contains(&call) && app.call_replies.get(&call).is_none_or(Value::is_null)
+}
+
+fn inconsistent(field: &str) -> CoreStoreError {
+    CoreStoreError::new(format!("harness switch missing {field}"))
+}
+
+struct Backoff(Duration);
+
+impl Default for Backoff {
+    fn default() -> Self {
+        Self(Self::MIN)
+    }
+}
+
+impl Backoff {
+    const MIN: Duration = Duration::from_secs(5);
+    const MAX: Duration = Duration::from_secs(300);
+
+    fn next(&mut self) -> Duration {
+        let duration = self.0;
+        self.0 = (duration * 2).min(Self::MAX);
+        duration
+    }
+}

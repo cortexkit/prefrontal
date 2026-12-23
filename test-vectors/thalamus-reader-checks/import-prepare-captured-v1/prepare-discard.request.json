@@ -1,0 +1,12 @@
+{
+  "method": "import.prepare",
+  "params": {
+    "import_id": "import-example",
+    "request_key": "prepare-discard",
+    "source": {
+      "harness": "pi",
+      "session": "00000000-0000-4000-8000-000000000022"
+    },
+    "tag_floor": 4821
+  }
+}

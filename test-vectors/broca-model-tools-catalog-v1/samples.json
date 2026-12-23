@@ -1,0 +1,1085 @@
+{
+  "catalog-direct-without-tools": {
+    "refusal": {
+      "code": "invalid_request",
+      "detail": {
+        "field": "params.direct"
+      },
+      "message": "direct requires params.tools"
+    },
+    "request": {
+      "arguments": {
+        "params": {
+          "direct": []
+        }
+      },
+      "name": "tool.catalog"
+    }
+  },
+  "catalog-full": {
+    "answer": {
+      "capabilities": {
+        "late_results": true
+      },
+      "catalog_digest": "1a99bf84e9d8bc3172cda5cb90a0e8c2806f03cbe9283c5aeb0b86df1ebf503a",
+      "generation": "096d680771de6722de5f9189cfb80f25374c2635646473fe3a61626e44f72fac",
+      "tools": [
+        {
+          "capabilities": [
+            "llm.classify/v1"
+          ],
+          "description": "Classify one item with a decision model.",
+          "input_schema": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "additionalProperties": false,
+            "properties": {
+              "item": {
+                "additionalProperties": false,
+                "properties": {
+                  "images": {
+                    "items": {
+                      "oneOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "base64": {
+                              "type": "string"
+                            },
+                            "content_type": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "content_type",
+                            "base64"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "handle": {
+                              "pattern": "^[A-Za-z0-9._:-]{1,128}$",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "handle"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    },
+                    "type": "array"
+                  },
+                  "state": {
+                    "type": [
+                      "string",
+                      "object",
+                      "array"
+                    ]
+                  }
+                },
+                "required": [
+                  "state"
+                ],
+                "type": "object"
+              },
+              "max_cost_usd": {
+                "minimum": 0,
+                "type": "number"
+              },
+              "model": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "questions": {
+                "additionalProperties": {
+                  "additionalProperties": false,
+                  "allOf": [
+                    {
+                      "if": {
+                        "properties": {
+                          "type": {
+                            "const": "noul"
+                          }
+                        }
+                      },
+                      "then": {
+                        "properties": {
+                          "criteria": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "false": {
+                                "type": "string"
+                              },
+                              "true": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "true",
+                              "false"
+                            ],
+                            "type": "object"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "if": {
+                        "properties": {
+                          "type": {
+                            "const": "choice"
+                          }
+                        }
+                      },
+                      "then": {
+                        "properties": {
+                          "criteria": {
+                            "maxProperties": 255,
+                            "minProperties": 2,
+                            "type": "object"
+                          }
+                        },
+                        "required": [
+                          "criteria"
+                        ]
+                      }
+                    },
+                    {
+                      "if": {
+                        "properties": {
+                          "type": {
+                            "const": "score"
+                          }
+                        }
+                      },
+                      "then": {
+                        "properties": {
+                          "criteria": {
+                            "maxItems": 10,
+                            "minItems": 2,
+                            "type": "array"
+                          }
+                        },
+                        "required": [
+                          "criteria"
+                        ]
+                      }
+                    }
+                  ],
+                  "properties": {
+                    "criteria": {
+                      "anyOf": [
+                        {
+                          "type": "object"
+                        },
+                        {
+                          "type": "array"
+                        }
+                      ]
+                    },
+                    "instructions": {
+                      "anyOf": [
+                        {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        {
+                          "type": "object"
+                        },
+                        {
+                          "type": "array"
+                        }
+                      ]
+                    },
+                    "type": {
+                      "enum": [
+                        "noul",
+                        "choice",
+                        "score"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "instructions"
+                  ],
+                  "type": "object"
+                },
+                "minProperties": 1,
+                "propertyNames": {
+                  "pattern": "^[a-z0-9_-]{1,64}$"
+                },
+                "type": "object"
+              }
+            },
+            "required": [
+              "questions",
+              "item",
+              "max_cost_usd"
+            ],
+            "type": "object"
+          },
+          "modes": [
+            "codemode",
+            "flow"
+          ],
+          "name": "llm_classify",
+          "result_format": "tool-result/v1",
+          "schema_digest": "4d95b8b8bcc81fa321180c1619e4cd8e7772c42b35a1b347c5396078975309e5",
+          "semantics": 1
+        },
+        {
+          "capabilities": [
+            "llm.complete/v1"
+          ],
+          "description": "Ask a model routing picks for your demand to complete one prompt, as text or as JSON matching a schema.",
+          "input_schema": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "additionalProperties": false,
+            "properties": {
+              "demand": {
+                "additionalProperties": false,
+                "properties": {
+                  "eq": {
+                    "maximum": 100,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "iq": {
+                    "maximum": 100,
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "iq"
+                ],
+                "type": "object"
+              },
+              "max_cost_usd": {
+                "minimum": 0,
+                "type": "number"
+              },
+              "max_output_tokens": {
+                "maximum": 18446744073709551615,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "output_schema": {
+                "type": "object"
+              },
+              "prompt": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "system": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "demand",
+              "prompt",
+              "max_output_tokens",
+              "max_cost_usd"
+            ],
+            "type": "object"
+          },
+          "modes": [
+            "codemode",
+            "flow"
+          ],
+          "name": "llm_complete",
+          "result_format": "tool-result/v1",
+          "schema_digest": "e5ad653efe3b0ec0cc7e71a6e8ba7400e60597157acaa44769c4f8ce33610de6",
+          "semantics": 1
+        },
+        {
+          "capabilities": [
+            "llm.extract/v1"
+          ],
+          "description": "Extract typed fields from one item.",
+          "input_schema": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "additionalProperties": false,
+            "properties": {
+              "fields": {
+                "additionalProperties": {
+                  "oneOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "instructions": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "null_threshold": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 1,
+                          "type": "number"
+                        },
+                        "type": {
+                          "const": "text"
+                        }
+                      },
+                      "required": [
+                        "type"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "decimals": {
+                          "maximum": 6,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "instructions": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "integer": {
+                          "type": "boolean"
+                        },
+                        "null_threshold": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 1,
+                          "type": "number"
+                        },
+                        "type": {
+                          "const": "number"
+                        },
+                        "unit": {
+                          "minLength": 1,
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "type"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "instructions": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "null_threshold": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 1,
+                          "type": "number"
+                        },
+                        "type": {
+                          "const": "date"
+                        }
+                      },
+                      "required": [
+                        "type"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "instructions": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "null_threshold": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 1,
+                          "type": "number"
+                        },
+                        "type": {
+                          "const": "time"
+                        }
+                      },
+                      "required": [
+                        "type"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "instructions": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "null_threshold": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 1,
+                          "type": "number"
+                        },
+                        "type": {
+                          "const": "datetime"
+                        }
+                      },
+                      "required": [
+                        "type"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "decimals": {
+                          "maximum": 6,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "instructions": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "integer": {
+                          "type": "boolean"
+                        },
+                        "null_threshold": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 1,
+                          "type": "number"
+                        },
+                        "type": {
+                          "const": "duration"
+                        },
+                        "unit": {
+                          "enum": [
+                            "seconds",
+                            "minutes",
+                            "hours",
+                            "days",
+                            "weeks",
+                            "months",
+                            "years"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "type"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "decimals": {
+                          "maximum": 6,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "instructions": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "items": {
+                          "enum": [
+                            "text",
+                            "number",
+                            "date"
+                          ]
+                        },
+                        "null_threshold": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 1,
+                          "type": "number"
+                        },
+                        "type": {
+                          "const": "list"
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "items"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "instructions": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "max": {
+                          "type": [
+                            "number",
+                            "string"
+                          ]
+                        },
+                        "min": {
+                          "type": [
+                            "number",
+                            "string"
+                          ]
+                        },
+                        "null_threshold": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 1,
+                          "type": "number"
+                        },
+                        "scale": {
+                          "enum": [
+                            "linear",
+                            "log"
+                          ]
+                        },
+                        "step": {
+                          "anyOf": [
+                            {
+                              "exclusiveMinimum": 0,
+                              "type": "number"
+                            },
+                            {
+                              "const": "month"
+                            }
+                          ]
+                        },
+                        "type": {
+                          "const": "estimate"
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "min",
+                        "max"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "horizon": {
+                          "maximum": 64,
+                          "minimum": 1,
+                          "type": "integer"
+                        },
+                        "instructions": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "interval": {
+                          "enum": [
+                            "step",
+                            "minute",
+                            "hour",
+                            "day",
+                            "week",
+                            "month",
+                            "quarter",
+                            "year"
+                          ]
+                        },
+                        "max": {
+                          "type": "number"
+                        },
+                        "min": {
+                          "type": "number"
+                        },
+                        "null_threshold": {
+                          "exclusiveMinimum": 0,
+                          "maximum": 1,
+                          "type": "number"
+                        },
+                        "scale": {
+                          "enum": [
+                            "linear",
+                            "log"
+                          ]
+                        },
+                        "step": {
+                          "exclusiveMinimum": 0,
+                          "type": "number"
+                        },
+                        "type": {
+                          "const": "forecast"
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "min",
+                        "max",
+                        "horizon",
+                        "interval"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                },
+                "minProperties": 1,
+                "propertyNames": {
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$"
+                },
+                "type": "object"
+              },
+              "item": {
+                "additionalProperties": false,
+                "anyOf": [
+                  {
+                    "properties": {
+                      "state": {
+                        "minLength": 1
+                      }
+                    }
+                  },
+                  {
+                    "required": [
+                      "images"
+                    ]
+                  }
+                ],
+                "properties": {
+                  "images": {
+                    "items": {
+                      "oneOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "base64": {
+                              "type": "string"
+                            },
+                            "content_type": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "content_type",
+                            "base64"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "handle": {
+                              "pattern": "^[A-Za-z0-9._:-]{1,128}$",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "handle"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    },
+                    "minItems": 1,
+                    "type": "array"
+                  },
+                  "reference_date": {
+                    "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+                    "type": "string"
+                  },
+                  "state": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "state"
+                ],
+                "type": "object"
+              },
+              "max_cost_usd": {
+                "minimum": 0,
+                "type": "number"
+              },
+              "model": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "options": {
+                "additionalProperties": false,
+                "properties": {
+                  "quantiles": {
+                    "type": "boolean"
+                  },
+                  "state_text": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [],
+                "type": "object"
+              }
+            },
+            "required": [
+              "model",
+              "fields",
+              "item",
+              "max_cost_usd"
+            ],
+            "type": "object"
+          },
+          "modes": [
+            "codemode",
+            "flow"
+          ],
+          "name": "llm_extract",
+          "result_format": "tool-result/v1",
+          "schema_digest": "0e65c08a3889b0a59cd4aaccaff8204d716091ea6fac9c106ae18ab591bc716b",
+          "semantics": 1
+        }
+      ]
+    },
+    "request": {
+      "arguments": {
+        "params": {}
+      },
+      "name": "tool.catalog"
+    }
+  },
+  "catalog-one-with-omitted": {
+    "answer": {
+      "capabilities": {
+        "late_results": true
+      },
+      "catalog_digest": "7f78b11b269247b6c3171c61987620d1d4955baf9c1d9fb0ea04ee1d413678df",
+      "generation": "096d680771de6722de5f9189cfb80f25374c2635646473fe3a61626e44f72fac",
+      "omitted": [
+        "llm_gone"
+      ],
+      "tools": [
+        {
+          "capabilities": [
+            "llm.classify/v1"
+          ],
+          "description": "Classify one item with a decision model.",
+          "input_schema": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "additionalProperties": false,
+            "properties": {
+              "item": {
+                "additionalProperties": false,
+                "properties": {
+                  "images": {
+                    "items": {
+                      "oneOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "base64": {
+                              "type": "string"
+                            },
+                            "content_type": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "content_type",
+                            "base64"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "handle": {
+                              "pattern": "^[A-Za-z0-9._:-]{1,128}$",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "handle"
+                          ],
+                          "type": "object"
+                        }
+                      ]
+                    },
+                    "type": "array"
+                  },
+                  "state": {
+                    "type": [
+                      "string",
+                      "object",
+                      "array"
+                    ]
+                  }
+                },
+                "required": [
+                  "state"
+                ],
+                "type": "object"
+              },
+              "max_cost_usd": {
+                "minimum": 0,
+                "type": "number"
+              },
+              "model": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "questions": {
+                "additionalProperties": {
+                  "additionalProperties": false,
+                  "allOf": [
+                    {
+                      "if": {
+                        "properties": {
+                          "type": {
+                            "const": "noul"
+                          }
+                        }
+                      },
+                      "then": {
+                        "properties": {
+                          "criteria": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "false": {
+                                "type": "string"
+                              },
+                              "true": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "true",
+                              "false"
+                            ],
+                            "type": "object"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "if": {
+                        "properties": {
+                          "type": {
+                            "const": "choice"
+                          }
+                        }
+                      },
+                      "then": {
+                        "properties": {
+                          "criteria": {
+                            "maxProperties": 255,
+                            "minProperties": 2,
+                            "type": "object"
+                          }
+                        },
+                        "required": [
+                          "criteria"
+                        ]
+                      }
+                    },
+                    {
+                      "if": {
+                        "properties": {
+                          "type": {
+                            "const": "score"
+                          }
+                        }
+                      },
+                      "then": {
+                        "properties": {
+                          "criteria": {
+                            "maxItems": 10,
+                            "minItems": 2,
+                            "type": "array"
+                          }
+                        },
+                        "required": [
+                          "criteria"
+                        ]
+                      }
+                    }
+                  ],
+                  "properties": {
+                    "criteria": {
+                      "anyOf": [
+                        {
+                          "type": "object"
+                        },
+                        {
+                          "type": "array"
+                        }
+                      ]
+                    },
+                    "instructions": {
+                      "anyOf": [
+                        {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        {
+                          "type": "object"
+                        },
+                        {
+                          "type": "array"
+                        }
+                      ]
+                    },
+                    "type": {
+                      "enum": [
+                        "noul",
+                        "choice",
+                        "score"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "instructions"
+                  ],
+                  "type": "object"
+                },
+                "minProperties": 1,
+                "propertyNames": {
+                  "pattern": "^[a-z0-9_-]{1,64}$"
+                },
+                "type": "object"
+              }
+            },
+            "required": [
+              "questions",
+              "item",
+              "max_cost_usd"
+            ],
+            "type": "object"
+          },
+          "modes": [
+            "codemode",
+            "flow"
+          ],
+          "name": "llm_classify",
+          "result_format": "tool-result/v1",
+          "schema_digest": "4d95b8b8bcc81fa321180c1619e4cd8e7772c42b35a1b347c5396078975309e5",
+          "semantics": 1
+        }
+      ]
+    },
+    "request": {
+      "arguments": {
+        "params": {
+          "tools": [
+            "llm_classify",
+            "llm_gone"
+          ],
+          "tools_missing": "omit"
+        }
+      },
+      "name": "tool.catalog"
+    }
+  },
+  "catalog-programs-only": {
+    "answer": {
+      "capabilities": {
+        "late_results": true
+      },
+      "catalog_digest": "c509b31cf65778224aeae22b239abd9d16e7ea88ca16bf7411108c2ec00735c0",
+      "generation": "096d680771de6722de5f9189cfb80f25374c2635646473fe3a61626e44f72fac",
+      "omitted": [],
+      "tools": []
+    },
+    "request": {
+      "arguments": {
+        "params": {
+          "direct": [],
+          "tools": [
+            "llm_classify",
+            "llm_complete",
+            "llm_extract"
+          ],
+          "tools_missing": "omit"
+        }
+      },
+      "name": "tool.catalog"
+    }
+  },
+  "catalog-programs-only-digest": {
+    "answer": {
+      "catalog_digest": "c509b31cf65778224aeae22b239abd9d16e7ea88ca16bf7411108c2ec00735c0",
+      "generation": "096d680771de6722de5f9189cfb80f25374c2635646473fe3a61626e44f72fac"
+    },
+    "request": {
+      "arguments": {
+        "digest_only": true,
+        "params": {
+          "direct": [],
+          "tools": [
+            "llm_classify",
+            "llm_complete",
+            "llm_extract"
+          ],
+          "tools_missing": "omit"
+        }
+      },
+      "name": "tool.catalog"
+    }
+  },
+  "catalog-unknown-name": {
+    "refusal": {
+      "code": "invalid_request",
+      "detail": {
+        "field": "params.tools[0]"
+      },
+      "message": "this request does not serve the named tool"
+    },
+    "request": {
+      "arguments": {
+        "params": {
+          "tools": [
+            "llm_gone"
+          ]
+        }
+      },
+      "name": "tool.catalog"
+    }
+  },
+  "classic-call": {
+    "refusal": {
+      "code": "call_mode_unsupported",
+      "detail": {
+        "mode": "classic",
+        "no_spend": true,
+        "tool": "llm_classify"
+      },
+      "message": "llm_classify can be called only from a program or an automation, not by the model directly"
+    },
+    "request": {
+      "arguments": {
+        "model": "typesafe/jev-1.13.0"
+      },
+      "name": "llm_classify"
+    }
+  },
+  "role-describe": {
+    "answer": {
+      "capabilities": [
+        "tool-catalog-direct/v1",
+        "tool-catalog-tools-omit/v1",
+        "tool-catalog-tools/v1"
+      ],
+      "implementation_version": "0.4.272",
+      "majors": [
+        {
+          "ops": [
+            "role.describe",
+            "tool.catalog",
+            "late_results",
+            "late_results.ack"
+          ],
+          "stability": "alpha",
+          "version": "tool-provider/v1"
+        }
+      ]
+    },
+    "request": {
+      "arguments": {},
+      "name": "role.describe"
+    }
+  }
+}

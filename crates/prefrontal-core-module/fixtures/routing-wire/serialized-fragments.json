@@ -1,0 +1,469 @@
+{
+  "fragments": [
+    {
+      "encoded": "{\"accountRef\":\"catalog-credential-example-provider-apikey\",\"credentialId\":\"catalog-credential-example-provider-apikey\",\"resetsAtMs\":1800000600000}",
+      "input": {
+        "accountRef": "catalog-credential-example-provider-apikey",
+        "credentialId": "catalog-credential-example-provider-apikey",
+        "resetsAtMs": 1800000600000
+      },
+      "kind": "provider",
+      "path": "core-provider-future-reset/1/params/providerOutcome"
+    },
+    {
+      "encoded": "{\"accountRef\":\"catalog-credential-example-provider-apikey\",\"credentialId\":\"catalog-credential-example-provider-apikey\",\"resetsAtMs\":1799999999999}",
+      "input": {
+        "accountRef": "catalog-credential-example-provider-apikey",
+        "credentialId": "catalog-credential-example-provider-apikey",
+        "resetsAtMs": 1799999999999
+      },
+      "kind": "provider",
+      "path": "core-provider-past-reset/1/params/providerOutcome"
+    },
+    {
+      "encoded": "{\"accountRef\":\"catalog-credential-example-provider-apikey\",\"credentialId\":\"catalog-credential-example-provider-apikey\",\"resetsAtMs\":1802592000000}",
+      "input": {
+        "accountRef": "catalog-credential-example-provider-apikey",
+        "credentialId": "catalog-credential-example-provider-apikey",
+        "resetsAtMs": 1802592000000
+      },
+      "kind": "provider",
+      "path": "core-provider-monthly-reset/1/params/providerOutcome"
+    },
+    {
+      "encoded": "{\"accountRef\":\"catalog-credential-example-provider-apikey\",\"credentialId\":\"catalog-credential-example-provider-apikey\",\"credentialRefusal\":{\"code\":\"ENTITLEMENT_ERROR\",\"credentialId\":\"catalog-credential-example-provider-apikey\",\"providerId\":\"example-provider\"},\"resetsAtMs\":null}",
+      "input": {
+        "accountRef": "catalog-credential-example-provider-apikey",
+        "credentialId": "catalog-credential-example-provider-apikey",
+        "credentialRefusal": {
+          "code": "ENTITLEMENT_ERROR",
+          "credentialId": "catalog-credential-example-provider-apikey",
+          "providerId": "example-provider"
+        },
+        "resetsAtMs": null
+      },
+      "kind": "provider",
+      "path": "core-provider-credential-refused/1/params/providerOutcome"
+    },
+    {
+      "encoded": "{\"accountRef\":\"catalog-credential-example-provider-apikey\",\"credentialId\":\"catalog-credential-example-provider-apikey\",\"resetsAtMs\":1800000600000}",
+      "input": {
+        "accountRef": "catalog-credential-example-provider-apikey",
+        "credentialId": "catalog-credential-example-provider-apikey",
+        "resetsAtMs": 1800000600000
+      },
+      "kind": "provider",
+      "path": "core-provider-second-run-reset/2/params/providerOutcome"
+    },
+    {
+      "encoded": "{\"accountRef\":\"catalog-credential-example-provider-apikey\",\"credentialId\":\"catalog-credential-example-provider-apikey\",\"credentialRefusal\":{\"code\":\"billing_exhausted\",\"credentialId\":\"catalog-credential-example-provider-apikey\",\"providerId\":\"example-provider\"},\"resetsAtMs\":null}",
+      "input": {
+        "accountRef": "catalog-credential-example-provider-apikey",
+        "credentialId": "catalog-credential-example-provider-apikey",
+        "credentialRefusal": {
+          "code": "billing_exhausted",
+          "credentialId": "catalog-credential-example-provider-apikey",
+          "providerId": "example-provider"
+        },
+        "resetsAtMs": null
+      },
+      "kind": "provider",
+      "path": "core-provider-second-run-credential-refused/2/params/providerOutcome"
+    },
+    {
+      "encoded": "{\"model\":\"model-b\",\"module\":\"broca\",\"provider\":\"example-provider\"}",
+      "input": {
+        "model": "model-b",
+        "module": "broca",
+        "provider": "example-provider",
+        "route": {
+          "model": "model-b",
+          "provider": "example-provider"
+        }
+      },
+      "kind": "runner",
+      "path": "explicit-tier-consumer/0/reply/result/runner"
+    },
+    {
+      "encoded": "{\"model\":\"model-b\",\"module\":\"broca\",\"provider\":\"example-provider\"}",
+      "input": {
+        "model": "model-b",
+        "module": "broca",
+        "provider": "example-provider",
+        "route": {
+          "model": "model-b",
+          "provider": "example-provider"
+        }
+      },
+      "kind": "runner",
+      "path": "slot-tier-consumer/0/reply/result/runner"
+    },
+    {
+      "encoded": "{\"model\":\"model-b\",\"module\":\"broca\",\"provider\":\"example-provider\"}",
+      "input": {
+        "model": "model-b",
+        "module": "broca",
+        "provider": "example-provider",
+        "route": {
+          "model": "model-b",
+          "provider": "example-provider"
+        }
+      },
+      "kind": "runner",
+      "path": "consumer-tier-default/0/reply/result/runner"
+    },
+    {
+      "encoded": "{\"model\":\"model-b\",\"module\":\"broca\",\"provider\":\"example-provider\"}",
+      "input": {
+        "model": "model-b",
+        "module": "broca",
+        "provider": "example-provider",
+        "route": {
+          "model": "model-b",
+          "provider": "example-provider"
+        }
+      },
+      "kind": "runner",
+      "path": "core-pin-fallback-absent/0/reply/result/runner"
+    },
+    {
+      "encoded": "{\"model\":\"model-b\",\"module\":\"broca\",\"provider\":\"example-provider\"}",
+      "input": {
+        "model": "model-b",
+        "module": "broca",
+        "provider": "example-provider",
+        "route": {
+          "model": "model-b",
+          "provider": "example-provider"
+        }
+      },
+      "kind": "runner",
+      "path": "core-pin-fallback-none/0/reply/result/runner"
+    },
+    {
+      "encoded": "{\"model\":\"model-b\",\"module\":\"broca\",\"provider\":\"example-provider\"}",
+      "input": {
+        "model": "model-b",
+        "module": "broca",
+        "provider": "example-provider",
+        "route": {
+          "model": "model-b",
+          "provider": "example-provider"
+        }
+      },
+      "kind": "runner",
+      "path": "core-pin-fallback-route/0/reply/result/runner"
+    },
+    {
+      "encoded": "{\"model\":\"model-b\",\"module\":\"broca\",\"provider\":\"example-provider\"}",
+      "input": {
+        "model": "model-b",
+        "module": "broca",
+        "provider": "example-provider",
+        "route": {
+          "model": "model-b",
+          "provider": "example-provider"
+        }
+      },
+      "kind": "runner",
+      "path": "core-explicit-model-pin/0/reply/result/runner"
+    },
+    {
+      "encoded": "{\"model\":\"model-b\",\"module\":\"broca\",\"provider\":\"example-provider\"}",
+      "input": {
+        "model": "model-b",
+        "module": "broca",
+        "provider": "example-provider",
+        "route": {
+          "model": "model-b",
+          "provider": "example-provider"
+        }
+      },
+      "kind": "runner",
+      "path": "core-retained-catalog-credential-example-provider-apikey/0/reply/result/runner"
+    },
+    {
+      "encoded": "{\"contextWindow\":128000,\"family\":\"other\",\"maxOutputTokens\":16000,\"promptParams\":{},\"routeKey\":\"example-provider/model-b\",\"temperature\":0.1}",
+      "input": {
+        "contextWindow": 128000,
+        "family": "other",
+        "harness": "broca",
+        "maxOutputTokens": 16000,
+        "promptParams": {},
+        "routeKey": "example-provider/model-b",
+        "temperature": 0.1
+      },
+      "kind": "member",
+      "path": "core-panel-AUDIT/0"
+    },
+    {
+      "encoded": "{\"contextWindow\":100000,\"family\":\"other\",\"maxOutputTokens\":8000,\"phase\":\"topK\",\"promptParams\":{},\"routeKey\":\"example-subscription/model-d\",\"temperature\":null}",
+      "input": {
+        "contextWindow": 100000,
+        "family": "other",
+        "maxOutputTokens": 8000,
+        "phase": "topK",
+        "promptParams": {},
+        "routeKey": "example-subscription/model-d"
+      },
+      "kind": "spare",
+      "path": "core-panel-AUDIT/0"
+    },
+    {
+      "encoded": "{\"contextWindow\":200000,\"family\":\"other\",\"maxOutputTokens\":32000,\"phase\":\"topK\",\"promptParams\":{},\"routeKey\":\"example-provider/model-a\",\"temperature\":null}",
+      "input": {
+        "contextWindow": 200000,
+        "family": "other",
+        "maxOutputTokens": 32000,
+        "phase": "topK",
+        "promptParams": {},
+        "routeKey": "example-provider/model-a"
+      },
+      "kind": "spare",
+      "path": "core-panel-AUDIT/0"
+    },
+    {
+      "encoded": "{\"contextWindow\":200000,\"family\":\"other\",\"maxOutputTokens\":64000,\"phase\":\"topK\",\"promptParams\":{},\"routeKey\":\"example-subscription/model-c\",\"temperature\":null}",
+      "input": {
+        "contextWindow": 200000,
+        "family": "other",
+        "maxOutputTokens": 64000,
+        "phase": "topK",
+        "promptParams": {},
+        "routeKey": "example-subscription/model-c"
+      },
+      "kind": "spare",
+      "path": "core-panel-AUDIT/0"
+    },
+    {
+      "encoded": "{\"contextWindow\":128000,\"family\":\"other\",\"maxOutputTokens\":16000,\"promptParams\":{},\"routeKey\":\"example-provider/model-b\",\"temperature\":0.1}",
+      "input": {
+        "contextWindow": 128000,
+        "family": "other",
+        "harness": "broca",
+        "maxOutputTokens": 16000,
+        "promptParams": {},
+        "routeKey": "example-provider/model-b",
+        "temperature": 0.1
+      },
+      "kind": "member",
+      "path": "core-panel-SPEC/0"
+    },
+    {
+      "encoded": "{\"contextWindow\":100000,\"family\":\"other\",\"maxOutputTokens\":8000,\"phase\":\"topK\",\"promptParams\":{},\"routeKey\":\"example-subscription/model-d\",\"temperature\":null}",
+      "input": {
+        "contextWindow": 100000,
+        "family": "other",
+        "maxOutputTokens": 8000,
+        "phase": "topK",
+        "promptParams": {},
+        "routeKey": "example-subscription/model-d"
+      },
+      "kind": "spare",
+      "path": "core-panel-SPEC/0"
+    },
+    {
+      "encoded": "{\"contextWindow\":200000,\"family\":\"other\",\"maxOutputTokens\":32000,\"phase\":\"topK\",\"promptParams\":{},\"routeKey\":\"example-provider/model-a\",\"temperature\":null}",
+      "input": {
+        "contextWindow": 200000,
+        "family": "other",
+        "maxOutputTokens": 32000,
+        "phase": "topK",
+        "promptParams": {},
+        "routeKey": "example-provider/model-a"
+      },
+      "kind": "spare",
+      "path": "core-panel-SPEC/0"
+    },
+    {
+      "encoded": "{\"contextWindow\":200000,\"family\":\"other\",\"maxOutputTokens\":64000,\"phase\":\"topK\",\"promptParams\":{},\"routeKey\":\"example-subscription/model-c\",\"temperature\":null}",
+      "input": {
+        "contextWindow": 200000,
+        "family": "other",
+        "maxOutputTokens": 64000,
+        "phase": "topK",
+        "promptParams": {},
+        "routeKey": "example-subscription/model-c"
+      },
+      "kind": "spare",
+      "path": "core-panel-SPEC/0"
+    },
+    {
+      "encoded": "{\"accountKey\":null,\"agent\":\"mason\",\"cacheWriteTokens\":null,\"cachedReadTokens\":null,\"completedMs\":1800000000000.0,\"createdMs\":1800000000001.0,\"inputTokens\":null,\"messageID\":\"broca-run:project-B-task\",\"modelID\":\"model-a\",\"outputTokens\":40.0,\"providerID\":\"example-provider\",\"reasoningTokens\":null,\"toolElapsedMs\":null,\"variant\":null,\"workloadClass\":null}",
+      "input": {
+        "accountKey": null,
+        "agent": "mason",
+        "cacheWriteTokens": null,
+        "cachedReadTokens": null,
+        "completedMs": 1800000000000.0,
+        "createdMs": 1800000000001.0,
+        "inputTokens": null,
+        "messageID": "broca-run:project-B-task",
+        "modelID": "model-a",
+        "outputTokens": 40.0,
+        "providerID": "example-provider",
+        "reasoningTokens": null,
+        "toolElapsedMs": null,
+        "variant": null,
+        "workloadClass": null
+      },
+      "kind": "native_usage",
+      "path": "difference-14-core-A-task-B/1"
+    },
+    {
+      "encoded": "{\"accountKey\":null,\"agent\":\"mason\",\"cacheWriteTokens\":null,\"cachedReadTokens\":null,\"completedMs\":1800000000000.0,\"createdMs\":1800000000001.0,\"inputTokens\":120.0,\"messageID\":\"broca-run:replay-mason\",\"modelID\":\"model-b\",\"outputTokens\":40.0,\"providerID\":\"example-provider\",\"reasoningTokens\":10.0,\"toolElapsedMs\":null,\"variant\":null,\"workloadClass\":null}",
+      "input": {
+        "accountKey": null,
+        "agent": "mason",
+        "cacheWriteTokens": null,
+        "cachedReadTokens": null,
+        "completedMs": 1800000000000.0,
+        "createdMs": 1800000000001.0,
+        "inputTokens": 120.0,
+        "messageID": "broca-run:replay-mason",
+        "modelID": "model-b",
+        "outputTokens": 40.0,
+        "providerID": "example-provider",
+        "reasoningTokens": 10.0,
+        "toolElapsedMs": null,
+        "variant": null,
+        "workloadClass": null
+      },
+      "kind": "native_usage",
+      "path": "core-usage-mason/0"
+    },
+    {
+      "encoded": "{\"accountKey\":null,\"agent\":\"sidekick-research\",\"cacheWriteTokens\":null,\"cachedReadTokens\":null,\"completedMs\":1800000000000.0,\"createdMs\":1800000000001.0,\"inputTokens\":120.0,\"messageID\":\"broca-run:replay-sidekick-research\",\"modelID\":\"model-b\",\"outputTokens\":40.0,\"providerID\":\"example-provider\",\"reasoningTokens\":10.0,\"toolElapsedMs\":null,\"variant\":null,\"workloadClass\":null}",
+      "input": {
+        "accountKey": null,
+        "agent": "sidekick-research",
+        "cacheWriteTokens": null,
+        "cachedReadTokens": null,
+        "completedMs": 1800000000000.0,
+        "createdMs": 1800000000001.0,
+        "inputTokens": 120.0,
+        "messageID": "broca-run:replay-sidekick-research",
+        "modelID": "model-b",
+        "outputTokens": 40.0,
+        "providerID": "example-provider",
+        "reasoningTokens": 10.0,
+        "toolElapsedMs": null,
+        "variant": null,
+        "workloadClass": null
+      },
+      "kind": "native_usage",
+      "path": "core-usage-sidekick-research/0"
+    },
+    {
+      "encoded": "{\"accountKey\":null,\"agent\":\"athena\",\"cacheWriteTokens\":null,\"cachedReadTokens\":null,\"completedMs\":1800000000000.0,\"createdMs\":1800000000001.0,\"inputTokens\":120.0,\"messageID\":\"broca-run:replay-athena\",\"modelID\":\"model-b\",\"outputTokens\":40.0,\"providerID\":\"example-provider\",\"reasoningTokens\":10.0,\"toolElapsedMs\":null,\"variant\":null,\"workloadClass\":null}",
+      "input": {
+        "accountKey": null,
+        "agent": "athena",
+        "cacheWriteTokens": null,
+        "cachedReadTokens": null,
+        "completedMs": 1800000000000.0,
+        "createdMs": 1800000000001.0,
+        "inputTokens": 120.0,
+        "messageID": "broca-run:replay-athena",
+        "modelID": "model-b",
+        "outputTokens": 40.0,
+        "providerID": "example-provider",
+        "reasoningTokens": 10.0,
+        "toolElapsedMs": null,
+        "variant": null,
+        "workloadClass": null
+      },
+      "kind": "native_usage",
+      "path": "core-usage-athena/0"
+    },
+    {
+      "encoded": "{\"accountKey\":null,\"agent\":\"spec\",\"cacheWriteTokens\":null,\"cachedReadTokens\":null,\"completedMs\":1800000000000.0,\"createdMs\":1800000000001.0,\"inputTokens\":120.0,\"messageID\":\"broca-run:replay-spec\",\"modelID\":\"model-b\",\"outputTokens\":40.0,\"providerID\":\"example-provider\",\"reasoningTokens\":10.0,\"toolElapsedMs\":null,\"variant\":null,\"workloadClass\":null}",
+      "input": {
+        "accountKey": null,
+        "agent": "spec",
+        "cacheWriteTokens": null,
+        "cachedReadTokens": null,
+        "completedMs": 1800000000000.0,
+        "createdMs": 1800000000001.0,
+        "inputTokens": 120.0,
+        "messageID": "broca-run:replay-spec",
+        "modelID": "model-b",
+        "outputTokens": 40.0,
+        "providerID": "example-provider",
+        "reasoningTokens": 10.0,
+        "toolElapsedMs": null,
+        "variant": null,
+        "workloadClass": null
+      },
+      "kind": "native_usage",
+      "path": "core-usage-spec/0"
+    },
+    {
+      "encoded": "{\"accountKey\":null,\"agent\":\"lab\",\"cacheWriteTokens\":null,\"cachedReadTokens\":null,\"completedMs\":1800000000000.0,\"createdMs\":1800000000001.0,\"inputTokens\":120.0,\"messageID\":\"broca-run:replay-lab\",\"modelID\":\"model-b\",\"outputTokens\":40.0,\"providerID\":\"example-provider\",\"reasoningTokens\":10.0,\"toolElapsedMs\":null,\"variant\":null,\"workloadClass\":null}",
+      "input": {
+        "accountKey": null,
+        "agent": "lab",
+        "cacheWriteTokens": null,
+        "cachedReadTokens": null,
+        "completedMs": 1800000000000.0,
+        "createdMs": 1800000000001.0,
+        "inputTokens": 120.0,
+        "messageID": "broca-run:replay-lab",
+        "modelID": "model-b",
+        "outputTokens": 40.0,
+        "providerID": "example-provider",
+        "reasoningTokens": 10.0,
+        "toolElapsedMs": null,
+        "variant": null,
+        "workloadClass": null
+      },
+      "kind": "native_usage",
+      "path": "core-usage-lab/0"
+    },
+    {
+      "encoded": "{\"accountKey\":null,\"agent\":\"oneshot\",\"cacheWriteTokens\":null,\"cachedReadTokens\":null,\"completedMs\":1800000000000.0,\"createdMs\":1800000000001.0,\"inputTokens\":120.0,\"messageID\":\"broca-run:replay-oneshot\",\"modelID\":\"model-b\",\"outputTokens\":40.0,\"providerID\":\"example-provider\",\"reasoningTokens\":10.0,\"toolElapsedMs\":null,\"variant\":null,\"workloadClass\":null}",
+      "input": {
+        "accountKey": null,
+        "agent": "oneshot",
+        "cacheWriteTokens": null,
+        "cachedReadTokens": null,
+        "completedMs": 1800000000000.0,
+        "createdMs": 1800000000001.0,
+        "inputTokens": 120.0,
+        "messageID": "broca-run:replay-oneshot",
+        "modelID": "model-b",
+        "outputTokens": 40.0,
+        "providerID": "example-provider",
+        "reasoningTokens": 10.0,
+        "toolElapsedMs": null,
+        "variant": null,
+        "workloadClass": null
+      },
+      "kind": "native_usage",
+      "path": "core-usage-oneshot/0"
+    },
+    {
+      "encoded": "{\"accountKey\":null,\"agent\":\"gather\",\"cacheWriteTokens\":null,\"cachedReadTokens\":null,\"completedMs\":1800000000000.0,\"createdMs\":1800000000001.0,\"inputTokens\":120.0,\"messageID\":\"broca-run:replay-gather\",\"modelID\":\"model-b\",\"outputTokens\":40.0,\"providerID\":\"example-provider\",\"reasoningTokens\":10.0,\"toolElapsedMs\":null,\"variant\":null,\"workloadClass\":null}",
+      "input": {
+        "accountKey": null,
+        "agent": "gather",
+        "cacheWriteTokens": null,
+        "cachedReadTokens": null,
+        "completedMs": 1800000000000.0,
+        "createdMs": 1800000000001.0,
+        "inputTokens": 120.0,
+        "messageID": "broca-run:replay-gather",
+        "modelID": "model-b",
+        "outputTokens": 40.0,
+        "providerID": "example-provider",
+        "reasoningTokens": 10.0,
+        "toolElapsedMs": null,
+        "variant": null,
+        "workloadClass": null
+      },
+      "kind": "native_usage",
+      "path": "core-usage-gather/0"
+    }
+  ],
+  "source": "prefrontal-routing-module/fixtures/replay/core.golden.json"
+}

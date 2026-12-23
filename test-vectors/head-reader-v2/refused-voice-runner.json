@@ -1,0 +1,19 @@
+{
+  "operator_route": "phone",
+  "reply": {
+    "error": {
+      "code": "voice_front_unavailable",
+      "detail": {
+        "reason": "fork_answer_missing"
+      },
+      "message": "This agent's runner can't answer quick side questions about a running chat (capability fork_answer), so a live call can't use it."
+    }
+  },
+  "request": {
+    "method": "head_reader.grant",
+    "params": {
+      "agent_id": "head-reader-test",
+      "purpose": "voice_front"
+    }
+  }
+}

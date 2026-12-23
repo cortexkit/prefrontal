@@ -1,0 +1,20 @@
+{
+  "method": "embed.batch",
+  "params": {
+    "model": "qwen3-embedding-0.6b-ane",
+    "items": [
+      {
+        "id": "spec-campaigns",
+        "text": "spec-campaigns: Start a multi-slice spec campaign from a markdown draft and steer it to settlement."
+      },
+      {
+        "id": "turnstile-spin",
+        "text": "turnstile-spin: Set up Cloudflare Turnstile on a signup form."
+      },
+      {
+        "id": "codemode-automation",
+        "text": "codemode-automation: Run many browser or desktop steps as one program."
+      }
+    ]
+  }
+}

@@ -1,0 +1,54 @@
+[package]
+name = "prefrontal-core-store"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "SQLite backends for the prefrontal-core domains over the shared cortexkit-store lib (one DB, per-namespace migration lineages). The pure prefrontal-core crate stays rusqlite-free; the backends live here. A postgres sibling is a clean drop-in later."
+
+[dependencies]
+cortexkit-lease = "=0.1.10"
+cortexkit-role-agent-inbox = { workspace = true }
+cortexkit-role-agent-orchestrator = { workspace = true }
+prefrontal-core = { path = "../prefrontal-core" }
+cortexkit-store = { workspace = true }
+cortexkit-store-types = { workspace = true }
+cortexkit-role-tool-provider = { workspace = true }
+# Same rusqlite (bundled) cortexkit-store uses, so the Connection types match.
+# `hooks` exposes the commit and rollback hooks the change feed
+# (src/change_feed.rs) uses to drop rolled-back changes and publish commits.
+rusqlite = { workspace = true, features = ["bundled", "functions", "hooks"] }
+serde = { workspace = true }
+serde_json = { workspace = true, features = ["raw_value"] }
+tracing = { workspace = true }
+sha2 = { workspace = true }
+base64 = { workspace = true }
+serde_jcs = "0.2"
+cortexkit-bus-naming = { workspace = true }
+blake3 = { workspace = true }
+chrono = { workspace = true }
+chrono-tz = { workspace = true }
+icu_casemap = "=1.5.0"
+icu_normalizer = "=1.5.0"
+
+# Generates the store schema baseline and checks store copies against it. It
+# shares examples/support/live_stores.rs, which refuses the live store's path;
+# that file's own unit tests already run with the examples, so the binary has
+# no tests of its own.
+[[bin]]
+name = "store_baseline"
+path = "src/bin/store_baseline.rs"
+test = false
+
+[features]
+test-support = []
+# Test-only seams for SQLite authorizer denial and fixed elicitation IDs, so
+# dependent crate tests can inject faults or pin served-record vectors. Never
+# enabled by a binary target.
+fault-seams = []
+
+[dev-dependencies]
+proc-macro2 = "1"
+syn = "2"
+prefrontal-test-support = { path = "../prefrontal-test-support" }
+prefrontal-core-store = { path = ".", features = ["fault-seams", "test-support"] }

@@ -1,0 +1,233 @@
+[
+ {
+  "input": {
+   "question": "Ship TestFlight 417 with today's ten phone fixes?",
+   "options": [
+    "Ship 417",
+    "Hold 417"
+   ]
+  },
+  "record": {
+   "outcome": "success",
+   "askId": "ask_0123456789abcdef",
+   "action": "create",
+   "durationMs": 12
+  }
+ },
+ {
+  "input": {
+   "question": "Ship TestFlight 417 with today's ten phone fixes?",
+   "options": [
+    "Ship 417",
+    "Hold 417"
+   ]
+  },
+  "record": {
+   "outcome": "success",
+   "askId": "ask_0123456789abcdef",
+   "action": "create",
+   "durationMs": 12
+  },
+  "completion": {
+   "outcome": "success",
+   "state": "answered",
+   "option": 0,
+   "durationMs": 0
+  }
+ },
+ {
+  "input": {
+   "question": "Ship TestFlight 417 with today's ten phone fixes?",
+   "options": [
+    "Ship 417",
+    "Hold 417"
+   ]
+  },
+  "record": {
+   "outcome": "success",
+   "askId": "ask_0123456789abcdef",
+   "action": "create",
+   "durationMs": 12
+  },
+  "completion": {
+   "outcome": "success",
+   "state": "answered",
+   "durationMs": 0
+  }
+ },
+ {
+  "input": {
+   "question": "Ship TestFlight 417 with today's ten phone fixes?",
+   "options": [
+    "Ship 417",
+    "Hold 417"
+   ]
+  },
+  "record": {
+   "outcome": "success",
+   "askId": "ask_0123456789abcdef",
+   "action": "create",
+   "durationMs": 12
+  },
+  "completion": {
+   "outcome": "success",
+   "state": "default",
+   "option": 1,
+   "durationMs": 0
+  }
+ },
+ {
+  "input": {
+   "question": "Ship TestFlight 417 with today's ten phone fixes?",
+   "options": [
+    "Ship 417",
+    "Hold 417"
+   ]
+  },
+  "record": {
+   "outcome": "success",
+   "askId": "ask_0123456789abcdef",
+   "action": "create",
+   "durationMs": 12
+  },
+  "completion": {
+   "outcome": "success",
+   "state": "dismissed",
+   "durationMs": 0
+  }
+ },
+ {
+  "input": {
+   "question": "Ship TestFlight 417 with today's ten phone fixes?",
+   "options": [
+    "Ship 417",
+    "Hold 417"
+   ]
+  },
+  "record": {
+   "outcome": "success",
+   "askId": "ask_0123456789abcdef",
+   "action": "create",
+   "durationMs": 12
+  },
+  "completion": {
+   "outcome": "success",
+   "state": "cancelled",
+   "durationMs": 0
+  }
+ },
+ {
+  "input": {
+   "title": "One framework for how tool calls and wakes look",
+   "questions": [
+    {
+     "id": "verdict",
+     "kind": "single",
+     "title": "Is this the right direction?",
+     "options": [
+      {
+       "id": "approve",
+       "label": "Approve"
+      },
+      {
+       "id": "changes",
+       "label": "Request changes"
+      }
+     ],
+     "recommended": "approve"
+    },
+    {
+     "id": "extras_place",
+     "kind": "text",
+     "title": "Where should the extras sit?",
+     "recommended": "Under the row"
+    },
+    {
+     "id": "same_file",
+     "kind": "text",
+     "title": "How many rows per file?",
+     "recommended": "One per edit"
+    }
+   ]
+  },
+  "record": {
+   "outcome": "success",
+   "askId": "ask_0123456789abcdef",
+   "action": "create",
+   "durationMs": 12,
+   "formQuestions": 3
+  }
+ },
+ {
+  "input": {
+   "title": "One framework for how tool calls and wakes look",
+   "questions": [
+    {
+     "id": "verdict",
+     "kind": "single",
+     "title": "Is this the right direction?",
+     "options": [
+      {
+       "id": "approve",
+       "label": "Approve"
+      },
+      {
+       "id": "changes",
+       "label": "Request changes"
+      }
+     ],
+     "recommended": "approve"
+    },
+    {
+     "id": "extras_place",
+     "kind": "text",
+     "title": "Where should the extras sit?",
+     "recommended": "Under the row"
+    },
+    {
+     "id": "same_file",
+     "kind": "text",
+     "title": "How many rows per file?",
+     "recommended": "One per edit"
+    }
+   ]
+  },
+  "record": {
+   "outcome": "success",
+   "askId": "ask_0123456789abcdef",
+   "action": "create",
+   "durationMs": 12,
+   "formQuestions": 3
+  },
+  "completion": {
+   "outcome": "success",
+   "state": "answered",
+   "answered": 3,
+   "durationMs": 0
+  }
+ },
+ {
+  "input": {
+   "action": "update",
+   "id": "ask_0123456789abcdef"
+  },
+  "record": {
+   "outcome": "success",
+   "askId": "ask_0123456789abcdef",
+   "action": "update",
+   "durationMs": 12
+  }
+ },
+ {
+  "input": {
+   "action": "dismiss",
+   "id": "ask_0123456789abcdef"
+  },
+  "record": {
+   "outcome": "success",
+   "askId": "ask_0123456789abcdef",
+   "action": "dismiss",
+   "durationMs": 12
+  }
+ }
+]

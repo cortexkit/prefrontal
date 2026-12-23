@@ -1,0 +1,21 @@
+{
+  "error": {
+    "code": "invalid_cursor",
+    "detail": {
+      "reason": "filter_mismatch"
+    },
+    "message": "cursor is not one review.list returned"
+  },
+  "request": {
+    "method": "review.list",
+    "params": {
+      "agent": "documents-agent",
+      "cursor": "eyJ2ZXJzaW9uIjoxLCJmaWx0ZXIiOnsiZmlsZSI6bnVsbCwiYXJ0aWZhY3QiOm51bGwsImFydGlmYWN0X2FzayI6bnVsbCwic3ViamVjdF9raW5kIjpudWxsLCJhZ2VudF9pZCI6ImRvY3VtZW50cy1hZ2VudCIsIm9wZW4iOnRydWV9LCJiZWZvcmUiOnsiY3JlYXRlZF9hdF9tcyI6MTcwMDAwMDAwMDAwMSwicmV2aWV3X2lkIjoicnZfZG9jdW1lbnRzX25ld2VyIn19",
+      "open": false
+    }
+  },
+  "tags": [
+    "review.list",
+    "cursor-filter-refusal"
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "boards": [
+    {
+      "session": "ses_dispatch",
+      "version": "bv2-0053c7d3cf63b7d080d248aaf9bda107"
+    },
+    {
+      "session": "ses_runner",
+      "version": "bv2-678ae4c5cd84799e23bbc2843099a8f7"
+    },
+    {
+      "error": {
+        "code": "not_found",
+        "message": "board room is unavailable until a primary Alfonso session registers it"
+      },
+      "session": "unreadable"
+    }
+  ]
+}

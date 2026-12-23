@@ -1,0 +1,30 @@
+{
+  "notices": [
+    {
+      "changed": [],
+      "version": 0
+    },
+    {
+      "changed": [
+        "qs_chat"
+      ],
+      "version": 1
+    }
+  ],
+  "reconnect": [
+    {
+      "changed": [],
+      "version": 3
+    },
+    {
+      "deleted": [
+        "qs_chat"
+      ],
+      "version": 4
+    }
+  ],
+  "request": {
+    "method": "session.watch",
+    "params": {}
+  }
+}

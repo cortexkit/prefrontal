@@ -1,0 +1,21 @@
+{
+  "kind": "wake_delivery",
+  "effect_type": "prompt_session",
+  "payload": {
+    "target_session_id": "ses_parent",
+    "transport": "in_process",
+    "no_reply": false,
+    "parts": [
+      {
+        "type": "text",
+        "text": "<system-reminder>\nBackground task `bg_d6af614a` asks:\n\nReply with `background_prompt(\"bg_d6af614a\", \"<your answer>\")`.\n</system-reminder>"
+      },
+      {
+        "type": "file",
+        "mime": "text/plain",
+        "filename": "evidence.txt",
+        "url": "data:text/plain;base64,QQ=="
+      }
+    ]
+  }
+}

@@ -1,0 +1,44 @@
+[
+  {
+    "name": "Pi coding agent (prompt text and tool descriptions in the test samples under test-vectors/pi-shared-groups-v1)",
+    "version": "1.6.0",
+    "license": "MIT",
+    "source": "https://github.com/earendil-works/pi/tree/v1.6.0/packages/coding-agent",
+    "text_file": "pi-1.6.txt"
+  },
+  {
+    "name": "Pi coding agent (prompt text and tool descriptions in the test samples under test-vectors/thalamus-tool-result-errors-v1)",
+    "version": "1.10.0",
+    "license": "MIT",
+    "source": "https://github.com/earendil-works/pi/tree/v1.10.0/packages/coding-agent",
+    "text_file": "pi-1.10.txt"
+  },
+  {
+    "name": "OpenAI Codex (description of the apply_patch tool in the test samples test-vectors/fetch-plan-v1/providers/aft-default.0.10.4.json, test-vectors/aft-notice-templates-v1/{head,worker}.catalog.json, test-vectors/aft-catalog-tp2-batch24/head-gpt.catalog.json and crates/prefrontal-core-module/src/agent_configuration/plan/tests/fixtures/protected-head-plans/{builtin-base,builtin-swe-head,catalog-cto,catalog-embedded-base,catalog-swe-head,stored-local-saved-checked,stored-local-saved-non-defaults,stored-local-unsaved}.json)",
+    "version": "main branch",
+    "license": "Apache-2.0",
+    "source": "https://github.com/openai/codex",
+    "text_file": "openai-codex.txt"
+  },
+  {
+    "name": "pi-iso from oh-my-pi (the copy-on-write file cloning in crates/cortexkit-cow is adapted from it)",
+    "version": "14.9.8",
+    "license": "MIT",
+    "source": "https://github.com/can1357/oh-my-pi/tree/d37d48d11d86cf9c9c5456d862d4ef887514fbf6/crates/pi-iso",
+    "text_file": "oh-my-pi.txt"
+  },
+  {
+    "name": "oh-my-opencode (descriptions of the ast_search and ast_replace tools in the test samples test-vectors/fetch-plan-v1/providers/aft-default.0.10.4.json, test-vectors/aft-notice-templates-v1/{head,worker}.catalog.json, test-vectors/aft-catalog-tp2-batch24/{head,head-gpt}.catalog.json and crates/prefrontal-core-module/src/agent_configuration/plan/tests/fixtures/protected-head-plans/{builtin-base,builtin-swe-head,catalog-cto,catalog-embedded-base,catalog-swe-head,stored-local-saved-checked,stored-local-saved-non-defaults,stored-local-unsaved}.json)",
+    "version": "2.5.1",
+    "license": "MIT",
+    "source": "https://github.com/code-yeongyu/oh-my-openagent/tree/ace15cfe399f790de4056820c528daad2912dd48",
+    "text_file": "oh-my-opencode.txt"
+  },
+  {
+    "name": "OpenCode (sentences it sends to a model, in the test samples under test-vectors/thalamus-host-rows-v2 and test-vectors/thalamus-output-limit-v1)",
+    "version": "2.x",
+    "license": "MIT",
+    "source": "https://github.com/anomalyco/opencode",
+    "text_file": "opencode.txt"
+  }
+]

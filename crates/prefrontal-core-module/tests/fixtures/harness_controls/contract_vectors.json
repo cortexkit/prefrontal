@@ -1,0 +1,85 @@
+{
+  "_comment": "Producer-minted harness.capabilities vectors. The fixture test executes every request against the live harness-controls dispatch and compares the serialized reply or typed refusal byte-for-byte. All sessions report part_delta as unsupported.",
+  "vectors": [
+    {
+      "name": "opencode_capabilities",
+      "request": {
+        "session_id": "ses_opencode"
+      },
+      "reply": {
+        "session_id": "ses_opencode",
+        "controls": {
+          "abort": {
+            "kind": "native"
+          },
+          "model_switch": {
+            "kind": "native"
+          },
+          "enqueue": {
+            "kind": "emulated",
+            "strategy": "enqueue_next_turn"
+          },
+          "steer": {
+            "kind": "native"
+          },
+          "prompt": {
+            "kind": "native"
+          }
+        },
+        "part_delta": {
+          "kind": "unsupported"
+        }
+      }
+    },
+    {
+      "name": "broca_capabilities",
+      "request": {
+        "session_id": "ses_broca"
+      },
+      "reply": {
+        "session_id": "ses_broca",
+        "controls": {
+          "abort": {
+            "kind": "native"
+          },
+          "model_switch": {
+            "kind": "native"
+          },
+          "enqueue": {
+            "kind": "native"
+          },
+          "steer": {
+            "kind": "emulated",
+            "strategy": "enqueue_next_turn"
+          },
+          "prompt": {
+            "kind": "native"
+          }
+        },
+        "part_delta": {
+          "kind": "unsupported"
+        }
+      }
+    },
+    {
+      "name": "harness_unknown_refusal",
+      "request": {
+        "session_id": "ses_unknown"
+      },
+      "error": {
+        "code": "harness_unknown",
+        "message": "session 'ses_unknown' does not have a classifiable harness record"
+      }
+    },
+    {
+      "name": "malformed_request_refusal",
+      "request": {
+        "session_id": 42
+      },
+      "error": {
+        "code": "invalid_request",
+        "message": "harness.capabilities requires non-empty string 'session_id'"
+      }
+    }
+  ]
+}

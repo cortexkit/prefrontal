@@ -1,0 +1,15 @@
+{
+  "withdrawn_send": {"state":"not_delivered","run_id":"run-8","reason":"withdrawn"},
+  "handover_errors": [
+    {"class":"handover_failed","message":"prompt hand-over failed","provider_code":"provider_error","cause":"host_unreachable"},
+    {"class":"handover_failed","message":"prompt hand-over failed","provider_code":"provider_error","cause":"nothing_written"},
+    {"class":"handover_failed","message":"prompt hand-over failed","provider_code":"provider_error","cause":"no_stdin"},
+    {"class":"handover_failed","message":"prompt hand-over failed","provider_code":"provider_error","cause":"host_exited"}
+  ],
+  "unknown_tag": {"code":"unknown_tag","message":"tag number cannot be established","detail":{"cause":"numbers_unknown"}},
+  "pending_send": {"state":"pending","run_id":"run-8","submission_id":"sub-4"},
+  "stopped_runs": [
+    {"run_id":"running-turn","state":"interrupted","reason":"interrupted"},
+    {"run_id":"running-turn","state":"cancelled","reason":"cancelled"}
+  ]
+}

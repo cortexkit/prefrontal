@@ -1,0 +1,9 @@
+{
+  "body": "{\"flow_id\":\"flow_sample\",\"seq\":6}",
+  "headers": {
+    "Ck-Content-Digest": "97aa05d7eda438e7b25fce6ec6f901daed3160de86448b79df490bdaa6b3fd07",
+    "Ck-Kind": "flow_install_changed.v1",
+    "Nats-Msg-Id": "flow_install:flow_sample:6"
+  },
+  "subject": "ck.box_test.event.prefrontal.flow_install_changed.v1"
+}

@@ -1,0 +1,26 @@
+{
+  "frame": "error",
+  "reply": {
+    "code": "session_delivery_unsupported",
+    "detail": {
+      "capability": "code.read/v1",
+      "slot": 0
+    },
+    "message": "Quick sessions give every tool directly, but this persona sets a tool to Pinned or Search. Pick another persona."
+  },
+  "request": {
+    "method": "session.set_personas",
+    "params": {
+      "personas": [
+        "@example/session-search",
+        "@cortexkit/persona-session-code-web",
+        "@cortexkit/persona-session-code"
+      ]
+    }
+  },
+  "route": {
+    "harness": "fed-app:example",
+    "principal": "reserved:callosum",
+    "surface": "management"
+  }
+}

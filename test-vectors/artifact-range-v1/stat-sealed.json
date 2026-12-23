@@ -1,0 +1,23 @@
+{
+  "frame": {
+    "binary": false,
+    "flags": 2,
+    "type": "response"
+  },
+  "reply": {
+    "result": {
+      "artifactId": "art_0000000000000001",
+      "mime": "application/octet-stream",
+      "sealed": true,
+      "sha256": "e0ab1f1008d53ce20fa9136b001344ea28f6a64f59bb05da38823a236be0250f",
+      "size": 1048613,
+      "title": "range.bin"
+    }
+  },
+  "request": {
+    "method": "artifact.stat",
+    "params": {
+      "artifactId": "art_0000000000000001"
+    }
+  }
+}

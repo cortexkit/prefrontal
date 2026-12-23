@@ -1,0 +1,17 @@
+{
+  "consumers": [
+    "desktop"
+  ],
+  "replies": [
+    {
+      "code": "import_not_found",
+      "message": "That import no longer exists. Open the import screen again."
+    }
+  ],
+  "request": {
+    "method": "import.watch",
+    "params": {
+      "importId": "missing"
+    }
+  }
+}

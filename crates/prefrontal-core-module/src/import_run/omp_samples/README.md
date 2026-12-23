@@ -1,0 +1,1 @@
+Copied from Model Runner tag broca-omp-import-samples-v2 (top-level SHA256SUMS e78ce770...ba87). The omp.import pair comes from its move-row-numbers-v1 set; the refusals from import-omp-v1. v2 added the `pi` member to sealed Oh My Pi rows; the import reply changed only its list id, bytes and digest.

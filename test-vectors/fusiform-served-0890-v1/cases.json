@@ -1,0 +1,1654 @@
+{
+ "catalog.get \u2014 chat and per-kind media grades": {
+  "request": {
+   "arguments": {
+    "fact_prefixes": [
+     "model.type",
+     "quality."
+    ],
+    "model_id": "synthetic-multimodal",
+    "provider_id": "openai"
+   },
+   "name": "catalog.get"
+  },
+  "response": {
+   "catalog_version": -1,
+   "models": {
+    "openai/synthetic-multimodal": {
+     "model.type": "chat",
+     "quality.elo": 1500,
+     "quality.eq": 1600,
+     "quality.grade.image": 95.0,
+     "quality.grade.speech": 95.0,
+     "quality.grade.transcription": 95.0,
+     "quality.grade.video": 95.0
+    }
+   },
+   "overrides": [
+    {
+     "fact": "quality.elo",
+     "key": "openai/synthetic-multimodal",
+     "local": 1500,
+     "published": null,
+     "reason": "synthetic chat evaluation",
+     "set_at_ms": 123
+    },
+    {
+     "fact": "quality.eq",
+     "key": "openai/synthetic-multimodal",
+     "local": 1600,
+     "published": null,
+     "reason": "synthetic chat evaluation",
+     "set_at_ms": 123
+    },
+    {
+     "fact": "quality.grade.image",
+     "key": "openai/synthetic-multimodal",
+     "local": 95.0,
+     "published": null,
+     "reason": "synthetic media evaluation",
+     "set_at_ms": 124
+    },
+    {
+     "fact": "quality.grade.speech",
+     "key": "openai/synthetic-multimodal",
+     "local": 95.0,
+     "published": null,
+     "reason": "synthetic media evaluation",
+     "set_at_ms": 124
+    },
+    {
+     "fact": "quality.grade.transcription",
+     "key": "openai/synthetic-multimodal",
+     "local": 95.0,
+     "published": null,
+     "reason": "synthetic media evaluation",
+     "set_at_ms": 124
+    },
+    {
+     "fact": "quality.grade.video",
+     "key": "openai/synthetic-multimodal",
+     "local": 95.0,
+     "published": null,
+     "reason": "synthetic media evaluation",
+     "set_at_ms": 124
+    }
+   ],
+   "quality_scores": {
+    "graded_at_ms": -1,
+    "graded_by": "operator"
+   },
+   "resolved_at_ms": -1,
+   "source": "models.dev"
+  }
+ },
+ "catalog.get \u2014 marked and unmarked rows": {
+  "request": {
+   "arguments": {
+    "fact_prefixes": [
+     "existence",
+     "quality."
+    ],
+    "provider_id": "synthetic"
+   },
+   "name": "catalog.get"
+  },
+  "response": {
+   "catalog_version": -1,
+   "models": {
+    "synthetic/model": {
+     "existence": "present",
+     "quality.decommissioned": true
+    },
+    "synthetic/unmarked": {
+     "existence": "present"
+    }
+   },
+   "overrides": [
+    {
+     "fact": "quality.decommissioned",
+     "key": "synthetic/model",
+     "local": true,
+     "published": null,
+     "reason": "routing veto",
+     "set_at_ms": -1
+    }
+   ],
+   "quality_scores": {
+    "graded_at_ms": -1,
+    "graded_by": "operator"
+   },
+   "resolved_at_ms": -1,
+   "source": "models.dev"
+  }
+ },
+ "catalog.get \u2014 operator decision grade": {
+  "request": {
+   "arguments": {
+    "fact_prefixes": [
+     "model.kind",
+     "limit.",
+     "quality."
+    ],
+    "model_id": "gpt-6-luna-decisions",
+    "provider_id": "openai"
+   },
+   "name": "catalog.get"
+  },
+  "response": {
+   "catalog_version": -1,
+   "curated": [
+    {
+     "auth_methods": [
+      "apikey"
+     ],
+     "model": "openai/gpt-6-luna-decisions",
+     "review_by_ms": 1798934400000,
+     "source_ref": "OpenAI's Decisions API: POST /v1/decisions with model gpt-6-luna. This row is that endpoint, not the gpt-6-luna chat row. Read 2026-11-04 at https://developers.openai.com/api/docs/guides/decisions: \"Send requests to `POST /v1/decisions` using `gpt-6-luna`, the only currently supported model.\"; \"The Decisions API evaluates text, images, and JSON and returns typed answers\"; \"Files, audio, and item references aren't supported.\"; \"Provide images as inline base64 data URLs or publicly accessible HTTP or HTTPS URLs.\"; \"With `gpt-6-luna`, uncached input costs **$0.10 per 1M tokens**. Prompt cache hits receive discounted input pricing; cache writes are charged. Cache-read and cache-write rates match the standard `gpt-6-luna` prompt caching rates. Output tokens are not charged.\"; \"Regional processing premiums and long-context input pricing multipliers apply.\" https://developers.openai.com/api/docs/pricing, standard table, row gpt-6-luna: short context cached input $0.01, short context 30m write $0.125, 12h write $0.25. Served: the short-context rates and the 30-minute cache write. Not served: the 12-hour cache write, long-context rates above 272K input tokens, and regional premiums, so a long-context or regional request costs more than these rates. The page states no context window or image size limits."
+    }
+   ],
+   "models": {
+    "openai/gpt-6-luna-decisions": {
+     "limit.images_per_request": 1500,
+     "limit.temperature_max": 2,
+     "limit.temperature_min": 0,
+     "model.kind": "decision",
+     "quality.grade.decision": 83.0
+    }
+   },
+   "overrides": [
+    {
+     "fact": "quality.grade.decision",
+     "key": "openai/gpt-6-luna-decisions",
+     "local": 83.0,
+     "published": null,
+     "reason": "synthetic decision evaluation",
+     "set_at_ms": 127
+    }
+   ],
+   "quality_scores": {
+    "graded_at_ms": -1,
+    "graded_by": "operator"
+   },
+   "resolved_at_ms": -1,
+   "source": "models.dev"
+  }
+ },
+ "catalog.get \u2014 operator search grade": {
+  "request": {
+   "arguments": {
+    "fact_prefixes": [
+     "model.type",
+     "quality."
+    ],
+    "model_id": "search",
+    "provider_id": "exa"
+   },
+   "name": "catalog.get"
+  },
+  "response": {
+   "catalog_version": -1,
+   "curated": [
+    {
+     "auth_methods": [
+      "apikey"
+     ],
+     "model": "exa/search",
+     "review_by_ms": 1799884800000,
+     "source_ref": "Read 2026-11-15. https://exa.ai/pricing: \"Each endpoint has a base price per request that includes up to 10 results.\" The `/search` (`auto`, `fast`) row states \"$7 / 1k requests\" as its base price and \"$1 / 1k results\" for each result above 10. Results above 10 incur that additional charge, which is not served as a rate. https://docs.exa.ai/reference/search, `type`: \"The search mode to use. Defaults to `auto`, a balanced mode recommended for most applications.\" Text and highlights inside `/search` have no separate published charge. https://exa.ai/docs/search/quickstart sets `type=\"auto\"` and `contents={\"highlights\": True}`; its example response itemises `\"costDollars\": { \"total\": 0.007, \"search\": { \"neural\": 0.007 } }`, the base $0.007. AI page summaries are separately priced, not included in this rate. No increment or minimum is stated, so both are unknown."
+    }
+   ],
+   "models": {
+    "exa/search": {
+     "model.type": "search",
+     "quality.grade.search": 85.0
+    }
+   },
+   "overrides": [
+    {
+     "fact": "quality.grade.search",
+     "key": "exa/search",
+     "local": 85.0,
+     "published": null,
+     "reason": "synthetic search evaluation",
+     "set_at_ms": 126
+    }
+   ],
+   "quality_scores": {
+    "graded_at_ms": -1,
+    "graded_by": "operator"
+   },
+   "resolved_at_ms": -1,
+   "source": "models.dev"
+  }
+ },
+ "catalog.get \u2014 operator transcription grade": {
+  "request": {
+   "arguments": {
+    "fact_prefixes": [
+     "model.type",
+     "quality."
+    ],
+    "model_id": "gpt-transcribe",
+    "provider_id": "openai"
+   },
+   "name": "catalog.get"
+  },
+  "response": {
+   "catalog_version": -1,
+   "models": {
+    "openai/gpt-transcribe": {
+     "model.type": "transcription",
+     "quality.grade.transcription": 87.5
+    }
+   },
+   "overrides": [
+    {
+     "fact": "quality.grade.transcription",
+     "key": "openai/gpt-transcribe",
+     "local": 87.5,
+     "published": null,
+     "reason": "synthetic media evaluation",
+     "set_at_ms": -1
+    }
+   ],
+   "quality_scores": {
+    "graded_at_ms": -1,
+    "graded_by": "operator"
+   },
+   "resolved_at_ms": -1,
+   "source": "models.dev"
+  }
+ },
+ "catalog.get \u2014 synthetic operator quality scores": {
+  "request": {
+   "arguments": {
+    "fact_prefixes": [
+     "quality.",
+     "workload."
+    ],
+    "provider_id": "synthetic-quality-reseller"
+   },
+   "name": "catalog.get"
+  },
+  "response": {
+   "catalog_version": 123,
+   "models": {
+    "synthetic-quality-reseller/synthetic-excluded": {
+     "workload.code.excluded": true
+    },
+    "synthetic-quality-reseller/synthetic-model": {
+     "quality.elo": 1284,
+     "quality.elo.effort.low": 1200,
+     "quality.eq": 1599.8,
+     "quality.eq.effort.low": 1400,
+     "quality.graded_effort": "high",
+     "workload.code.effort_default": "high",
+     "workload.code.effort_minimum": "low",
+     "workload.lookup.effort_default": "high",
+     "workload.lookup.effort_minimum": "low",
+     "workload.quick.effort_default": "high",
+     "workload.quick.effort_minimum": "low",
+     "workload.reason.effort_default": "high",
+     "workload.reason.effort_minimum": "low",
+     "workload.synthesize.effort_default": "high",
+     "workload.synthesize.effort_minimum": "low"
+    },
+    "synthetic-quality-reseller/synthetic-model-no-effort": {
+     "quality.elo": 1284,
+     "quality.eq": 1599.8,
+     "workload.code.effort_minimum": "low",
+     "workload.lookup.effort_minimum": "low",
+     "workload.quick.effort_minimum": "low",
+     "workload.reason.effort_minimum": "low",
+     "workload.synthesize.effort_minimum": "low"
+    }
+   },
+   "overrides": [
+    {
+     "fact": "workload.code.excluded",
+     "key": "synthetic-lab/synthetic-excluded",
+     "local": true,
+     "published": null,
+     "reason": "synthetic routing exclusion",
+     "set_at_ms": 100
+    },
+    {
+     "fact": "quality.elo",
+     "key": "synthetic-lab/synthetic-model",
+     "local": 1284,
+     "published": null,
+     "reason": "synthetic routing grades",
+     "set_at_ms": 123
+    },
+    {
+     "fact": "quality.elo.effort.low",
+     "key": "synthetic-lab/synthetic-model",
+     "local": 1200,
+     "published": null,
+     "reason": "synthetic routing grade",
+     "set_at_ms": 110
+    },
+    {
+     "fact": "quality.eq",
+     "key": "synthetic-lab/synthetic-model",
+     "local": 1599.8,
+     "published": null,
+     "reason": "synthetic routing grades",
+     "set_at_ms": 123
+    },
+    {
+     "fact": "quality.eq.effort.low",
+     "key": "synthetic-lab/synthetic-model",
+     "local": 1400,
+     "published": null,
+     "reason": "synthetic routing grade",
+     "set_at_ms": 110
+    },
+    {
+     "fact": "quality.graded_effort",
+     "key": "synthetic-lab/synthetic-model",
+     "local": "high",
+     "published": null,
+     "reason": "synthetic routing grades",
+     "set_at_ms": 123
+    },
+    {
+     "fact": "workload.code.effort_default",
+     "key": "synthetic-lab/synthetic-model",
+     "local": "high",
+     "published": null,
+     "reason": "synthetic routing effort",
+     "set_at_ms": 100
+    },
+    {
+     "fact": "workload.code.effort_minimum",
+     "key": "synthetic-lab/synthetic-model",
+     "local": "low",
+     "published": null,
+     "reason": "synthetic routing effort",
+     "set_at_ms": 100
+    },
+    {
+     "fact": "workload.lookup.effort_default",
+     "key": "synthetic-lab/synthetic-model",
+     "local": "high",
+     "published": null,
+     "reason": "synthetic routing effort",
+     "set_at_ms": 100
+    },
+    {
+     "fact": "workload.lookup.effort_minimum",
+     "key": "synthetic-lab/synthetic-model",
+     "local": "low",
+     "published": null,
+     "reason": "synthetic routing effort",
+     "set_at_ms": 100
+    },
+    {
+     "fact": "workload.quick.effort_default",
+     "key": "synthetic-lab/synthetic-model",
+     "local": "high",
+     "published": null,
+     "reason": "synthetic routing effort",
+     "set_at_ms": 100
+    },
+    {
+     "fact": "workload.quick.effort_minimum",
+     "key": "synthetic-lab/synthetic-model",
+     "local": "low",
+     "published": null,
+     "reason": "synthetic routing effort",
+     "set_at_ms": 100
+    },
+    {
+     "fact": "workload.reason.effort_default",
+     "key": "synthetic-lab/synthetic-model",
+     "local": "high",
+     "published": null,
+     "reason": "synthetic routing effort",
+     "set_at_ms": 100
+    },
+    {
+     "fact": "workload.reason.effort_minimum",
+     "key": "synthetic-lab/synthetic-model",
+     "local": "low",
+     "published": null,
+     "reason": "synthetic routing effort",
+     "set_at_ms": 100
+    },
+    {
+     "fact": "workload.synthesize.effort_default",
+     "key": "synthetic-lab/synthetic-model",
+     "local": "high",
+     "published": null,
+     "reason": "synthetic routing effort",
+     "set_at_ms": 100
+    },
+    {
+     "fact": "workload.synthesize.effort_minimum",
+     "key": "synthetic-lab/synthetic-model",
+     "local": "low",
+     "published": null,
+     "reason": "synthetic routing effort",
+     "set_at_ms": 100
+    }
+   ],
+   "quality_scores": {
+    "graded_at_ms": 123,
+    "graded_by": "operator"
+   },
+   "resolved_at_ms": -1,
+   "source": "models.dev"
+  }
+ },
+ "catalog.status": {
+  "request": {
+   "arguments": {
+    "polls": 3
+   },
+   "name": "catalog.status"
+  },
+  "response": {
+   "bus_last_error": null,
+   "bus_publish_failures": 0,
+   "bus_published_version": null,
+   "catalog_version": 0,
+   "era_count": 482,
+   "failures": {
+    "ever": 1,
+    "last_at_ms": 2000,
+    "last_class": "http_status",
+    "polls_back": 1
+   },
+   "history_begins_at_ms": 1000,
+   "model_count": 20,
+   "models_priced": 14,
+   "rates_version": 0,
+   "recent_polls": [
+    {
+     "detail": "upstream returned 503",
+     "duration_ms": 87,
+     "failure_class": "http_status",
+     "observation_id": 3,
+     "observed_at_ms": 2000,
+     "outcome": "failed"
+    },
+    {
+     "changes": {
+      "eras": 2,
+      "facts_changed": 1,
+      "models_arrived": 0,
+      "models_withdrawn": 1
+     },
+     "duration_ms": 210,
+     "observation_id": 2,
+     "observed_at_ms": 1500,
+     "outcome": "changed"
+    },
+    {
+     "duration_ms": 12,
+     "observation_id": 1,
+     "observed_at_ms": 1000,
+     "outcome": "seeded"
+    }
+   ],
+   "served_facts": [
+    "model.mode_of",
+    "route.mode_wire_ids",
+    "route.mode_labels",
+    "quality.decommissioned",
+    "quality.elo",
+    "quality.eq",
+    "quality.graded_effort",
+    "quality.elo.effort.<effort>",
+    "quality.eq.effort.<effort>",
+    "workload.reason.effort_default",
+    "workload.reason.effort_minimum",
+    "workload.code.effort_default",
+    "workload.code.effort_minimum",
+    "workload.synthesize.effort_default",
+    "workload.synthesize.effort_minimum",
+    "workload.lookup.effort_default",
+    "workload.lookup.effort_minimum",
+    "workload.quick.effort_default",
+    "workload.quick.effort_minimum",
+    "workload.<name>.excluded",
+    "quality.grade.transcription",
+    "quality.grade.speech",
+    "quality.grade.image",
+    "quality.grade.video",
+    "quality.grade.search",
+    "quality.grade.decision",
+    "model.name",
+    "model.lineage",
+    "provider.name",
+    "route.reasoning_wire_ids",
+    "route.reasoning_default",
+    "successor",
+    "wire.family",
+    "wire.npm",
+    "wire.api",
+    "wire.shape",
+    "existence",
+    "limit.audio_tokens_per_second",
+    "limit.images_per_request",
+    "limit.image_bytes",
+    "limit.image_long_edge_px",
+    "limit.image_long_edge_px.above_images.<n>",
+    "limit.document_pages",
+    "limit.document_bytes",
+    "limit.output_audio_tokens_per_second",
+    "limit.output_duration_ms",
+    "limit.output_video_tokens_per_second.resolution.360p",
+    "limit.output_video_tokens_per_second.resolution.720p",
+    "limit.output_video_tokens_per_second.resolution.1080p",
+    "limit.output_video_tokens_per_second.resolution.4k",
+    "limit.context",
+    "limit.temperature_min",
+    "limit.temperature_max",
+    "limit.output",
+    "capability.reasoning",
+    "capability.reasoning_options",
+    "capability.cache_lifetimes",
+    "capability.structured_output",
+    "capability.temperature",
+    "capability.tool_call",
+    "capability.server_side_fallback",
+    "capability.allowed_fallback_models",
+    "capability.effort_change_cache",
+    "route.refusal_fallback.bio",
+    "route.refusal_fallback.cyber",
+    "capability.mid_conversation_system",
+    "capability.reasoning_default",
+    "capability.attachment",
+    "capability.input_modalities",
+    "capability.output_modalities",
+    "capability.aspect_ratios",
+    "capability.output_audio",
+    "model.family",
+    "model.open_weights",
+    "model.canonical_id",
+    "model.status",
+    "model.type",
+    "model.kind",
+    "rate.input",
+    "rate.output",
+    "rate.cache_read",
+    "rate.cache_write",
+    "rate.reasoning",
+    "rate.input_audio",
+    "rate.cached_input_audio",
+    "rate.output_audio",
+    "rate.input_image",
+    "rate.output_image",
+    "rate.output_video"
+   ],
+   "source": "models.dev"
+  }
+ },
+ "catalog.status \u2014 normalization findings": {
+  "request": {
+   "arguments": {
+    "polls": 0
+   },
+   "name": "catalog.status"
+  },
+  "response": {
+   "bus_last_error": null,
+   "bus_publish_failures": 0,
+   "bus_published_version": null,
+   "catalog_version": 1000,
+   "era_count": 14,
+   "history_begins_at_ms": 1000,
+   "model_count": 1,
+   "models_priced": 0,
+   "normalization_findings": {
+    "counts": {
+     "refused_price": 1
+    },
+    "observation_id": 1
+   },
+   "rates_version": 1000,
+   "recent_polls": [],
+   "served_facts": [
+    "model.mode_of",
+    "route.mode_wire_ids",
+    "route.mode_labels",
+    "quality.decommissioned",
+    "quality.elo",
+    "quality.eq",
+    "quality.graded_effort",
+    "quality.elo.effort.<effort>",
+    "quality.eq.effort.<effort>",
+    "workload.reason.effort_default",
+    "workload.reason.effort_minimum",
+    "workload.code.effort_default",
+    "workload.code.effort_minimum",
+    "workload.synthesize.effort_default",
+    "workload.synthesize.effort_minimum",
+    "workload.lookup.effort_default",
+    "workload.lookup.effort_minimum",
+    "workload.quick.effort_default",
+    "workload.quick.effort_minimum",
+    "workload.<name>.excluded",
+    "quality.grade.transcription",
+    "quality.grade.speech",
+    "quality.grade.image",
+    "quality.grade.video",
+    "quality.grade.search",
+    "quality.grade.decision",
+    "model.name",
+    "model.lineage",
+    "provider.name",
+    "route.reasoning_wire_ids",
+    "route.reasoning_default",
+    "successor",
+    "wire.family",
+    "wire.npm",
+    "wire.api",
+    "wire.shape",
+    "existence",
+    "limit.audio_tokens_per_second",
+    "limit.images_per_request",
+    "limit.image_bytes",
+    "limit.image_long_edge_px",
+    "limit.image_long_edge_px.above_images.<n>",
+    "limit.document_pages",
+    "limit.document_bytes",
+    "limit.output_audio_tokens_per_second",
+    "limit.output_duration_ms",
+    "limit.output_video_tokens_per_second.resolution.360p",
+    "limit.output_video_tokens_per_second.resolution.720p",
+    "limit.output_video_tokens_per_second.resolution.1080p",
+    "limit.output_video_tokens_per_second.resolution.4k",
+    "limit.context",
+    "limit.temperature_min",
+    "limit.temperature_max",
+    "limit.output",
+    "capability.reasoning",
+    "capability.reasoning_options",
+    "capability.cache_lifetimes",
+    "capability.structured_output",
+    "capability.temperature",
+    "capability.tool_call",
+    "capability.server_side_fallback",
+    "capability.allowed_fallback_models",
+    "capability.effort_change_cache",
+    "route.refusal_fallback.bio",
+    "route.refusal_fallback.cyber",
+    "capability.mid_conversation_system",
+    "capability.reasoning_default",
+    "capability.attachment",
+    "capability.input_modalities",
+    "capability.output_modalities",
+    "capability.aspect_ratios",
+    "capability.output_audio",
+    "model.family",
+    "model.open_weights",
+    "model.canonical_id",
+    "model.status",
+    "model.type",
+    "model.kind",
+    "rate.input",
+    "rate.output",
+    "rate.cache_read",
+    "rate.cache_write",
+    "rate.reasoning",
+    "rate.input_audio",
+    "rate.cached_input_audio",
+    "rate.output_audio",
+    "rate.input_image",
+    "rate.output_image",
+    "rate.output_video"
+   ],
+   "source": "models.dev"
+  }
+ },
+ "catalog.status \u2014 previous models.dev database archived": {
+  "request": {
+   "arguments": {
+    "polls": 0
+   },
+   "name": "catalog.status"
+  },
+  "response": {
+   "bus_last_error": null,
+   "bus_publish_failures": 0,
+   "bus_published_version": null,
+   "catalog_version": 2000,
+   "era_count": 0,
+   "legacy_store_moved_to": "store.models-dev-20231114T221320Z.db",
+   "model_count": 0,
+   "models_priced": 0,
+   "rates_version": 2000,
+   "recent_polls": [],
+   "served_facts": [
+    "model.mode_of",
+    "route.mode_wire_ids",
+    "route.mode_labels",
+    "quality.decommissioned",
+    "quality.elo",
+    "quality.eq",
+    "quality.graded_effort",
+    "quality.elo.effort.<effort>",
+    "quality.eq.effort.<effort>",
+    "workload.reason.effort_default",
+    "workload.reason.effort_minimum",
+    "workload.code.effort_default",
+    "workload.code.effort_minimum",
+    "workload.synthesize.effort_default",
+    "workload.synthesize.effort_minimum",
+    "workload.lookup.effort_default",
+    "workload.lookup.effort_minimum",
+    "workload.quick.effort_default",
+    "workload.quick.effort_minimum",
+    "workload.<name>.excluded",
+    "quality.grade.transcription",
+    "quality.grade.speech",
+    "quality.grade.image",
+    "quality.grade.video",
+    "quality.grade.search",
+    "quality.grade.decision",
+    "model.name",
+    "model.lineage",
+    "provider.name",
+    "route.reasoning_wire_ids",
+    "route.reasoning_default",
+    "successor",
+    "wire.family",
+    "wire.npm",
+    "wire.api",
+    "wire.shape",
+    "existence",
+    "limit.audio_tokens_per_second",
+    "limit.images_per_request",
+    "limit.image_bytes",
+    "limit.image_long_edge_px",
+    "limit.image_long_edge_px.above_images.<n>",
+    "limit.document_pages",
+    "limit.document_bytes",
+    "limit.output_audio_tokens_per_second",
+    "limit.output_duration_ms",
+    "limit.output_video_tokens_per_second.resolution.360p",
+    "limit.output_video_tokens_per_second.resolution.720p",
+    "limit.output_video_tokens_per_second.resolution.1080p",
+    "limit.output_video_tokens_per_second.resolution.4k",
+    "limit.context",
+    "limit.temperature_min",
+    "limit.temperature_max",
+    "limit.output",
+    "capability.reasoning",
+    "capability.reasoning_options",
+    "capability.cache_lifetimes",
+    "capability.structured_output",
+    "capability.temperature",
+    "capability.tool_call",
+    "capability.server_side_fallback",
+    "capability.allowed_fallback_models",
+    "capability.effort_change_cache",
+    "route.refusal_fallback.bio",
+    "route.refusal_fallback.cyber",
+    "capability.mid_conversation_system",
+    "capability.reasoning_default",
+    "capability.attachment",
+    "capability.input_modalities",
+    "capability.output_modalities",
+    "capability.aspect_ratios",
+    "capability.output_audio",
+    "model.family",
+    "model.open_weights",
+    "model.canonical_id",
+    "model.status",
+    "model.type",
+    "model.kind",
+    "rate.input",
+    "rate.output",
+    "rate.cache_read",
+    "rate.cache_write",
+    "rate.reasoning",
+    "rate.input_audio",
+    "rate.cached_input_audio",
+    "rate.output_audio",
+    "rate.input_image",
+    "rate.output_image",
+    "rate.output_video"
+   ],
+   "source": "models.dev",
+   "store": {
+    "applied_at_ms": 2000,
+    "curation_hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "release": 1,
+    "state_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "url": "https://models.example/"
+   }
+  }
+ },
+ "plan.prices \u2014 every curated row": {
+  "request": {
+   "arguments": {},
+   "name": "plan.prices"
+  },
+  "response": {
+   "prices": [
+    {
+     "boundary_at_ms": 1789689600000,
+     "established_at_ms": 1789776000000,
+     "established_by": "fusiform",
+     "price": {
+      "currency": "USD",
+      "exponent": 2,
+      "minor_units": 20000,
+      "period": "month"
+     },
+     "provider_id": "anthropic",
+     "quota_value": {
+      "refusal_reason": "Not measured yet.",
+      "review_by_ms": 1796774400000,
+      "state": "not_established"
+     },
+     "review_by_ms": 1797552000000,
+     "source_ref": "https://support.claude.com/en/articles/17728952-what-is-the-ultra-plan",
+     "tier": "max_20x"
+    },
+    {
+     "boundary_at_ms": 1789689600000,
+     "established_at_ms": 1789776000000,
+     "established_by": "fusiform",
+     "price": {
+      "currency": "USD",
+      "exponent": 2,
+      "minor_units": 10000,
+      "period": "month"
+     },
+     "provider_id": "anthropic",
+     "quota_value": {
+      "refusal_reason": "Not measured yet.",
+      "review_by_ms": 1797552000000,
+      "state": "not_established"
+     },
+     "review_by_ms": 1797552000000,
+     "source_ref": "https://support.claude.com/en/articles/11049741-what-is-the-max-plan",
+     "tier": "max_5x"
+    },
+    {
+     "boundary_at_ms": 1789689600000,
+     "established_at_ms": 1789776000000,
+     "established_by": "fusiform",
+     "price": {
+      "currency": "USD",
+      "exponent": 2,
+      "minor_units": 2000,
+      "period": "month"
+     },
+     "provider_id": "anthropic",
+     "quota_value": {
+      "refusal_reason": "Not measured yet.",
+      "review_by_ms": 1797552000000,
+      "state": "not_established"
+     },
+     "review_by_ms": 1797552000000,
+     "source_ref": "https://www.anthropic.com/pricing",
+     "tier": "pro"
+    },
+    {
+     "boundary_at_ms": 1792886400000,
+     "established_at_ms": 1792886400000,
+     "established_by": "fusiform",
+     "price": {
+      "currency": "USD",
+      "exponent": 2,
+      "minor_units": 9999,
+      "period": "month"
+     },
+     "provider_id": "google",
+     "quota_value": {
+      "refusal_reason": "Not measured yet.",
+      "review_by_ms": 1798070400000,
+      "state": "not_established"
+     },
+     "review_by_ms": 1798070400000,
+     "source_ref": "https://one.google.com/about/google-ai-plans/",
+     "tier": "ultra_5x"
+    },
+    {
+     "boundary_at_ms": 1793145600000,
+     "established_at_ms": 1793145600000,
+     "established_by": "fusiform",
+     "price": {
+      "currency": "USD",
+      "exponent": 2,
+      "minor_units": 9900,
+      "period": "month"
+     },
+     "provider_id": "kimi-code-plan-global",
+     "quota_value": {
+      "refusal_reason": "Not measured yet.",
+      "review_by_ms": 1798329600000,
+      "state": "not_established"
+     },
+     "review_by_ms": 1798329600000,
+     "service_tiers": {
+      "established_at_ms": 1794700800000,
+      "established_by": "fusiform",
+      "review_by_ms": 1799884800000,
+      "source_ref": "https://www.kimi.com/code/docs/en/kimi-code/models.html: K3.1 Pro Highspeed has 'identical model capabilities' and 'approximately 2\u20133\u00d7 speed, 2\u00d7 quota usage'. https://www.kimi.com/code/docs/en/kimi-code/membership.html: 'HighSpeed access (including K3.1 Pro Highspeed and K2.7 Code HighSpeed) | Allegretto and above | Pro and above'. https://www.kimi.com/zh-hans/resources/kimi-k2-7-code-pricing: recorded first-party row 'Monthly price | Moderato: $19/month | Allegretto: $39/month | Allegro: $99/month | Vivace: $199/month'. https://www.kimi.com/en/help/membership/membership-pricing: 'Andante, Moderato, Allegretto, and Allegro are legacy plans.' Allegro's ordering above Allegretto rests on the recorded price row because the live pricing page now shows only the new plans. The fast entitlement and 2\u00d7 quota usage apply to K3.1 Pro Highspeed; no purchased-credit rate is stated.",
+      "state": "established",
+      "tiers": [
+       {
+        "included_usage_rate": {
+         "exponent": 0,
+         "units": 2
+        },
+        "tier": "fast"
+       }
+      ]
+     },
+     "source_ref": "https://www.kimi.com/zh-hans/resources/kimi-k2-7-code-pricing",
+     "tier": "allegro"
+    },
+    {
+     "boundary_at_ms": 1791849600000,
+     "established_at_ms": 1791849600000,
+     "established_by": "fusiform",
+     "price": {
+      "currency": "USD",
+      "exponent": 2,
+      "minor_units": 5000,
+      "period": "month"
+     },
+     "provider_id": "meta",
+     "quota_value": {
+      "refusal_reason": "Not measured yet.",
+      "review_by_ms": 1797033600000,
+      "state": "not_established"
+     },
+     "review_by_ms": 1797033600000,
+     "source_ref": "https://dev.meta.ai/products/muse-code",
+     "tier": "power_usage"
+    },
+    {
+     "boundary_at_ms": 1794614400000,
+     "established_at_ms": 1794614400000,
+     "established_by": "fusiform",
+     "price": {
+      "currency": "USD",
+      "exponent": 2,
+      "minor_units": 0,
+      "period": "month"
+     },
+     "provider_id": "ollama-cloud",
+     "quota_value": {
+      "refusal_reason": "Not measured yet.",
+      "review_by_ms": 1799798400000,
+      "state": "not_established"
+     },
+     "review_by_ms": 1799798400000,
+     "source_ref": "https://ollama.com/blog/transparent-pricing",
+     "tier": "free"
+    },
+    {
+     "boundary_at_ms": 1791504000000,
+     "established_at_ms": 1791504000000,
+     "established_by": "fusiform",
+     "price": {
+      "currency": "USD",
+      "exponent": 2,
+      "minor_units": 2000,
+      "period": "month"
+     },
+     "provider_id": "openai",
+     "quota_value": {
+      "refusal_reason": "Not measured yet.",
+      "review_by_ms": 1797552000000,
+      "state": "not_established"
+     },
+     "review_by_ms": 1797552000000,
+     "service_tiers": {
+      "established_at_ms": 1793404800000,
+      "established_by": "fusiform",
+      "review_by_ms": 1795996800000,
+      "source_ref": "https://developers.openai.com/codex/pricing: 'Fast mode' is 'Available' for ChatGPT Plus and ChatGPT Pro; 'Ultrafast (Pro $500 and eligible Enterprise/Edu plans)'. https://help.openai.com/en/articles/9793128-about-chatgpt-pro-tiers: 'Ultrafast is available only on Pro 500.' https://developers.openai.com/codex/agent-configuration/speed: 'For supported models, Fast mode uses included subscription limits at 2.5x the Standard rate. Purchased credits and Enterprise pay-as-you-go usage are billed at 2x the Standard rate.'",
+      "state": "established",
+      "tiers": [
+       {
+        "credit_rate": {
+         "exponent": 0,
+         "units": 2
+        },
+        "included_usage_rate": {
+         "exponent": 1,
+         "units": 25
+        },
+        "tier": "fast"
+       }
+      ]
+     },
+     "source_ref": "https://help.openai.com/en/articles/6950777-what-is-chatgpt-plus",
+     "tier": "plus"
+    },
+    {
+     "boundary_at_ms": 1791504000000,
+     "established_at_ms": 1791504000000,
+     "established_by": "fusiform",
+     "provider_id": "openai",
+     "refusal_reason": "\"pro\" is an API plan string, not a vendor tier name. OpenAI publishes Pro 100 ($100), Pro 200 ($200) and Pro 500 ($500); the API plan string does not establish which an account holds, so this key cannot carry one price. The tier rows are openai/pro_100, openai/pro_200 and openai/pro_500; the account's tier is a fact about the account.",
+     "review_by_ms": 1797552000000,
+     "source_ref": "https://help.openai.com/en/articles/9793128-about-chatgpt-pro-tiers",
+     "tier": "pro"
+    },
+    {
+     "boundary_at_ms": 1791504000000,
+     "established_at_ms": 1791504000000,
+     "established_by": "fusiform",
+     "price": {
+      "currency": "USD",
+      "exponent": 2,
+      "minor_units": 10000,
+      "period": "month"
+     },
+     "provider_id": "openai",
+     "quota_value": {
+      "refusal_reason": "Not measured yet.",
+      "review_by_ms": 1797552000000,
+      "state": "not_established"
+     },
+     "review_by_ms": 1797552000000,
+     "service_tiers": {
+      "established_at_ms": 1793404800000,
+      "established_by": "fusiform",
+      "review_by_ms": 1795996800000,
+      "source_ref": "https://developers.openai.com/codex/pricing: 'Fast mode' is 'Available' for ChatGPT Plus and ChatGPT Pro. https://help.openai.com/en/articles/9793128-about-chatgpt-pro-tiers: 'Pro 100 | $100 | Not included' (Ultrafast); 'Ultrafast is available only on Pro 500.' https://developers.openai.com/codex/agent-configuration/speed: 'For supported models, Fast mode uses included subscription limits at 2.5x the Standard rate. Purchased credits and Enterprise pay-as-you-go usage are billed at 2x the Standard rate.'",
+      "state": "established",
+      "tiers": [
+       {
+        "credit_rate": {
+         "exponent": 0,
+         "units": 2
+        },
+        "included_usage_rate": {
+         "exponent": 1,
+         "units": 25
+        },
+        "tier": "fast"
+       }
+      ]
+     },
+     "source_ref": "https://help.openai.com/en/articles/9793128-about-chatgpt-pro-tiers",
+     "tier": "pro_100"
+    },
+    {
+     "boundary_at_ms": 1791504000000,
+     "established_at_ms": 1791504000000,
+     "established_by": "fusiform",
+     "price": {
+      "currency": "USD",
+      "exponent": 2,
+      "minor_units": 20000,
+      "period": "month"
+     },
+     "provider_id": "openai",
+     "quota_value": {
+      "as_of_ms": 1793491200000,
+      "basis": "Example of a plan value range; these numbers are invented and not measured from real spending.",
+      "established_by": "example",
+      "high": {
+       "exponent": 1,
+       "units": 120
+      },
+      "low": {
+       "exponent": 1,
+       "units": 100
+      },
+      "review_by_ms": 1796083200000,
+      "source_ref": "Invented example values",
+      "state": "measured",
+      "token_mix": "Agentic coding."
+     },
+     "review_by_ms": 1797552000000,
+     "service_tiers": {
+      "established_at_ms": 1793404800000,
+      "established_by": "fusiform",
+      "review_by_ms": 1795996800000,
+      "source_ref": "https://developers.openai.com/codex/pricing: 'Fast mode' is 'Available' for ChatGPT Plus and ChatGPT Pro. https://help.openai.com/en/articles/9793128-about-chatgpt-pro-tiers: 'Pro 200 | $200 | Not included' (Ultrafast); 'Ultrafast is available only on Pro 500.' https://developers.openai.com/codex/agent-configuration/speed: 'For supported models, Fast mode uses included subscription limits at 2.5x the Standard rate. Purchased credits and Enterprise pay-as-you-go usage are billed at 2x the Standard rate.'",
+      "state": "established",
+      "tiers": [
+       {
+        "credit_rate": {
+         "exponent": 0,
+         "units": 2
+        },
+        "included_usage_rate": {
+         "exponent": 1,
+         "units": 25
+        },
+        "tier": "fast"
+       }
+      ]
+     },
+     "source_ref": "https://help.openai.com/en/articles/9793128-about-chatgpt-pro-tiers",
+     "tier": "pro_200"
+    },
+    {
+     "boundary_at_ms": 1791504000000,
+     "established_at_ms": 1791504000000,
+     "established_by": "fusiform",
+     "price": {
+      "currency": "USD",
+      "exponent": 2,
+      "minor_units": 50000,
+      "period": "month"
+     },
+     "provider_id": "openai",
+     "quota_value": {
+      "refusal_reason": "Not measured yet.",
+      "review_by_ms": 1797552000000,
+      "state": "not_established"
+     },
+     "review_by_ms": 1797552000000,
+     "service_tiers": {
+      "established_at_ms": 1793404800000,
+      "established_by": "fusiform",
+      "review_by_ms": 1795996800000,
+      "source_ref": "https://developers.openai.com/codex/pricing: 'Fast mode' is 'Available' for ChatGPT Plus and ChatGPT Pro; 'Ultrafast (Pro $500 and eligible Enterprise/Edu plans)'. https://help.openai.com/en/articles/9793128-about-chatgpt-pro-tiers: 'Pro 500 | $500 | Included' (Ultrafast). https://developers.openai.com/codex/agent-configuration/speed: 'For supported models, Fast mode uses included subscription limits at 2.5x the Standard rate. Purchased credits and Enterprise pay-as-you-go usage are billed at 2x the Standard rate.' 'Ultrafast mode bills purchased credits and Enterprise pay-as-you-go usage at 6x the Standard rate. Ultrafast uses included subscription limits at 8x the Standard rate.'",
+      "state": "established",
+      "tiers": [
+       {
+        "credit_rate": {
+         "exponent": 0,
+         "units": 2
+        },
+        "included_usage_rate": {
+         "exponent": 1,
+         "units": 25
+        },
+        "tier": "fast"
+       },
+       {
+        "credit_rate": {
+         "exponent": 0,
+         "units": 6
+        },
+        "included_usage_rate": {
+         "exponent": 0,
+         "units": 8
+        },
+        "tier": "ultrafast"
+       }
+      ]
+     },
+     "source_ref": "https://help.openai.com/en/articles/9793128-about-chatgpt-pro-tiers",
+     "tier": "pro_500"
+    },
+    {
+     "boundary_at_ms": 1792627200000,
+     "established_at_ms": 1792627200000,
+     "established_by": "fusiform",
+     "price": {
+      "currency": "USD",
+      "exponent": 2,
+      "minor_units": 1000,
+      "period": "month"
+     },
+     "provider_id": "opencode-go",
+     "quota_value": {
+      "refusal_reason": "Not measured yet.",
+      "review_by_ms": 1797811200000,
+      "state": "not_established"
+     },
+     "review_by_ms": 1797811200000,
+     "source_ref": "https://opencode.ai/v2/docs/console/go/",
+     "tier": "go"
+    },
+    {
+     "boundary_at_ms": 1795478400000,
+     "established_at_ms": 1795478400000,
+     "established_by": "fusiform",
+     "price": {
+      "currency": "USD",
+      "exponent": 2,
+      "minor_units": 3000,
+      "period": "month"
+     },
+     "provider_id": "xai",
+     "quota_value": {
+      "refusal_reason": "Not measured yet.",
+      "review_by_ms": 1800662400000,
+      "state": "not_established"
+     },
+     "review_by_ms": 1800662400000,
+     "source_ref": "https://docs.x.ai/x-subscription/pricing",
+     "tier": "premium"
+    }
+   ],
+   "quota_pools": [
+    {
+     "established_at_ms": 1795651200000,
+     "models": [
+      "anthropic/claude-fable-5",
+      "anthropic/claude-fable-5-1",
+      "anthropic/claude-fable-5-2"
+     ],
+     "pool_id": "Fable",
+     "provider_id": "anthropic",
+     "quote": "Max and Ultra plans also have a separate weekly limit for Fable. ... a Fable limit reset only restores usage spent on Fable models. ... Every Fable model: Fable 5.2, Fable 5.1, and Fable 5.",
+     "review_by_ms": 1800835200000,
+     "source_ref": "https://support.claude.com/en/articles/12429409-manage-usage-credits-for-paid-claude-plans; https://support.claude.com/en/articles/17506494-claude-fable-5-2-launch-offers"
+    },
+    {
+     "established_at_ms": 1795651200000,
+     "models": [
+      "google/antigravity-gemini-3.8-flash",
+      "google/antigravity-gemini-4-argon",
+      "google/antigravity-gemini-4-carbon",
+      "google/antigravity-gemini-4-hydrogen",
+      "google/antigravity-gemini-4-neon"
+     ],
+     "pool_id": "gemini-5h",
+     "provider_id": "google",
+     "quote": "Google's quota summary groups the gemini-5h and gemini-weekly buckets as \"Gemini Models\". The plugin counts every Antigravity Gemini model against them; Hydrogen and Carbon count there by its default unless the summary lists a separate bucket for them.",
+     "review_by_ms": 1800835200000,
+     "source_ref": "https://github.com/cortexkit/antigravity-auth/blob/6616c84d/packages/core/src/quota-manager.ts#L655-L668 (bucket ids to pools), https://github.com/cortexkit/antigravity-auth/blob/6616c84d/packages/core/src/model-registry.ts#L612-L642 (getQuotaGroupForModel), https://github.com/cortexkit/antigravity-auth/blob/6616c84d/packages/core/src/__fixtures__/quota/pro-ruqs.json (Google's quota summary groups)"
+    },
+    {
+     "established_at_ms": 1795651200000,
+     "models": [
+      "google/antigravity-gemini-3.8-flash",
+      "google/antigravity-gemini-4-argon",
+      "google/antigravity-gemini-4-carbon",
+      "google/antigravity-gemini-4-hydrogen",
+      "google/antigravity-gemini-4-neon"
+     ],
+     "pool_id": "gemini-weekly",
+     "provider_id": "google",
+     "quote": "Google's quota summary groups the gemini-5h and gemini-weekly buckets as \"Gemini Models\". The plugin counts every Antigravity Gemini model against them; Hydrogen and Carbon count there by its default unless the summary lists a separate bucket for them.",
+     "review_by_ms": 1800835200000,
+     "source_ref": "https://github.com/cortexkit/antigravity-auth/blob/6616c84d/packages/core/src/quota-manager.ts#L655-L668 (bucket ids to pools), https://github.com/cortexkit/antigravity-auth/blob/6616c84d/packages/core/src/model-registry.ts#L612-L642 (getQuotaGroupForModel), https://github.com/cortexkit/antigravity-auth/blob/6616c84d/packages/core/src/__fixtures__/quota/pro-ruqs.json (Google's quota summary groups)"
+    },
+    {
+     "established_at_ms": 1795651200000,
+     "models": [
+      "google/antigravity-gemini-3.8-flash",
+      "google/antigravity-gemini-4-argon",
+      "google/antigravity-gemini-4-carbon",
+      "google/antigravity-gemini-4-hydrogen",
+      "google/antigravity-gemini-4-neon"
+     ],
+     "pool_id": "Gemini Models",
+     "provider_id": "google",
+     "quote": "Google's quota summary groups the gemini-5h and gemini-weekly buckets as \"Gemini Models\". The plugin counts every Antigravity Gemini model against them; Hydrogen and Carbon count there by its default unless the summary lists a separate bucket for them.",
+     "review_by_ms": 1800835200000,
+     "source_ref": "https://github.com/cortexkit/antigravity-auth/blob/6616c84d/packages/core/src/quota-manager.ts#L655-L668 (bucket ids to pools), https://github.com/cortexkit/antigravity-auth/blob/6616c84d/packages/core/src/model-registry.ts#L612-L642 (getQuotaGroupForModel), https://github.com/cortexkit/antigravity-auth/blob/6616c84d/packages/core/src/__fixtures__/quota/pro-ruqs.json (Google's quota summary groups)"
+    },
+    {
+     "established_at_ms": 1795651200000,
+     "models": [
+      "google/antigravity-claude-opus-5-5",
+      "google/antigravity-claude-sonnet-5-5"
+     ],
+     "pool_id": "3p-5h",
+     "provider_id": "google",
+     "quote": "Google's quota summary groups the 3p-5h and 3p-weekly buckets as \"Claude and GPT models\"; the plugin maps models containing claude or gpt-oss to them.",
+     "review_by_ms": 1800835200000,
+     "source_ref": "https://github.com/cortexkit/antigravity-auth/blob/6616c84d/packages/core/src/quota-manager.ts#L655-L668 (bucket ids to pools), https://github.com/cortexkit/antigravity-auth/blob/6616c84d/packages/core/src/model-registry.ts#L612-L642 (getQuotaGroupForModel), https://github.com/cortexkit/antigravity-auth/blob/6616c84d/packages/core/src/__fixtures__/quota/pro-ruqs.json (Google's quota summary groups)"
+    },
+    {
+     "established_at_ms": 1795651200000,
+     "models": [
+      "google/antigravity-claude-opus-5-5",
+      "google/antigravity-claude-sonnet-5-5"
+     ],
+     "pool_id": "3p-weekly",
+     "provider_id": "google",
+     "quote": "Google's quota summary groups the 3p-5h and 3p-weekly buckets as \"Claude and GPT models\"; the plugin maps models containing claude or gpt-oss to them.",
+     "review_by_ms": 1800835200000,
+     "source_ref": "https://github.com/cortexkit/antigravity-auth/blob/6616c84d/packages/core/src/quota-manager.ts#L655-L668 (bucket ids to pools), https://github.com/cortexkit/antigravity-auth/blob/6616c84d/packages/core/src/model-registry.ts#L612-L642 (getQuotaGroupForModel), https://github.com/cortexkit/antigravity-auth/blob/6616c84d/packages/core/src/__fixtures__/quota/pro-ruqs.json (Google's quota summary groups)"
+    },
+    {
+     "established_at_ms": 1795651200000,
+     "models": [
+      "google/antigravity-claude-opus-5-5",
+      "google/antigravity-claude-sonnet-5-5"
+     ],
+     "pool_id": "Claude and GPT models",
+     "provider_id": "google",
+     "quote": "Google's quota summary groups the 3p-5h and 3p-weekly buckets as \"Claude and GPT models\"; the plugin maps models containing claude or gpt-oss to them.",
+     "review_by_ms": 1800835200000,
+     "source_ref": "https://github.com/cortexkit/antigravity-auth/blob/6616c84d/packages/core/src/quota-manager.ts#L655-L668 (bucket ids to pools), https://github.com/cortexkit/antigravity-auth/blob/6616c84d/packages/core/src/model-registry.ts#L612-L642 (getQuotaGroupForModel), https://github.com/cortexkit/antigravity-auth/blob/6616c84d/packages/core/src/__fixtures__/quota/pro-ruqs.json (Google's quota summary groups)"
+    },
+    {
+     "established_at_ms": 1795651200000,
+     "models": [
+      "google/antigravity-gemini-4-argon"
+     ],
+     "pool_id": "gemini-argon-wtu-weekly",
+     "provider_id": "google",
+     "quote": "The gemini-argon-wtu-weekly bucket is Gemini 4 Argon's own weekly allowance; it appears only on Pro plans, per a user report in the plugin's issue tracker. On plans without it, Argon counts in the shared Gemini limit.",
+     "review_by_ms": 1800835200000,
+     "source_ref": "https://github.com/cortexkit/antigravity-auth/blob/6616c84d/packages/core/src/quota-manager.ts#L655-L668, https://github.com/cortexkit/antigravity-auth/blob/6616c84d/packages/core/src/model-registry.ts#L623-L628; https://github.com/cortexkit/antigravity-auth/issues/43"
+    }
+   ],
+   "resolved_at_ms": -1,
+   "tier_vocabulary": "The tier is the VENDOR'S OWN TIER NAME, never an API plan string. OpenAI's Pro 100, Pro 200 and Pro 500 are pro_100, pro_200 and pro_500 here. A consumer holding an API string must map it to a tier itself, with knowledge of the account.",
+   "unit_policy": "US list price, monthly-billed, web subscription. An operator on an annual term, in another country, or subscribed through an app store pays something else, and this plane cannot see which."
+  }
+ },
+ "quality-grades-prefix-v1/local-two-entries.json": {
+  "request": {
+   "arguments": {
+    "prefix": "local:"
+   },
+   "name": "quality.grades"
+  },
+  "response": {
+   "grades": [
+    {
+     "elo": null,
+     "eq": null,
+     "grade": 59,
+     "graded_by": "user",
+     "kind": "transcription",
+     "model": "local:apple/phone-transcriber",
+     "reason": "Synthetic local engine evaluation",
+     "recorded_at_ms": 1000,
+     "withdrawn": false
+    },
+    {
+     "elo": null,
+     "eq": null,
+     "grade": 72.5,
+     "graded_by": "user",
+     "kind": "speech",
+     "model": "local:example/offline-speaker",
+     "reason": "Synthetic local engine evaluation",
+     "recorded_at_ms": 1001,
+     "withdrawn": false
+    }
+   ]
+  }
+ },
+ "quality.decommission \u2014 commit": {
+  "request": {
+   "arguments": {
+    "dry_run": false,
+    "model": "synthetic/model",
+    "reason": "routing veto"
+   },
+   "name": "quality.decommission"
+  },
+  "response": {
+   "affected_count": 1,
+   "affected_ids": [
+    "synthetic/model"
+   ],
+   "current": null,
+   "dry_run": false,
+   "model": "synthetic/model",
+   "new": {
+    "decommissioned": true,
+    "marked_by": "user",
+    "model": "synthetic/model",
+    "reason": "routing veto",
+    "recorded_at_ms": -1
+   }
+  }
+ },
+ "quality.decommission \u2014 preview": {
+  "request": {
+   "arguments": {
+    "model": "synthetic/model",
+    "reason": "routing veto"
+   },
+   "name": "quality.decommission"
+  },
+  "response": {
+   "affected_count": 1,
+   "affected_ids": [
+    "synthetic/model"
+   ],
+   "current": null,
+   "dry_run": true,
+   "model": "synthetic/model",
+   "new": {
+    "decommissioned": true,
+    "marked_by": "user",
+    "model": "synthetic/model",
+    "reason": "routing veto",
+    "recorded_at_ms": -1
+   }
+  }
+ },
+ "quality.grade \u2014 effort preview": {
+  "request": {
+   "arguments": {
+    "effort_grade": "low",
+    "elo": 1400,
+    "eq": 1500.0,
+    "model": "synthetic/model",
+    "reason": "derived evaluation"
+   },
+   "name": "quality.grade"
+  },
+  "response": {
+   "affected_count": 1,
+   "affected_ids": [
+    "synthetic/model"
+   ],
+   "current": null,
+   "dry_run": true,
+   "model": "synthetic/model",
+   "new": {
+    "effort_grade": "low",
+    "elo": 1400,
+    "eq": 1500.0,
+    "graded_by": "user",
+    "model": "synthetic/model",
+    "reason": "derived evaluation",
+    "recorded_at_ms": -1,
+    "withdrawn": false
+   }
+  }
+ },
+ "quality.grade \u2014 preview": {
+  "request": {
+   "arguments": {
+    "elo": 1500,
+    "eq": 1600.5,
+    "graded_effort": "high",
+    "model": "synthetic/model",
+    "reason": "new evaluation"
+   },
+   "name": "quality.grade"
+  },
+  "response": {
+   "affected_count": 1,
+   "affected_ids": [
+    "synthetic/model"
+   ],
+   "current": {
+    "elo": 1284,
+    "eq": 1599.8,
+    "graded_by": "user",
+    "model": "synthetic/model",
+    "reason": "initial evaluation",
+    "recorded_at_ms": 123,
+    "withdrawn": false
+   },
+   "dry_run": true,
+   "model": "synthetic/model",
+   "new": {
+    "elo": 1500,
+    "eq": 1600.5,
+    "graded_by": "user",
+    "graded_effort": "high",
+    "model": "synthetic/model",
+    "reason": "new evaluation",
+    "recorded_at_ms": -1,
+    "withdrawn": false
+   }
+  }
+ },
+ "quality.grade \u2014 transcription commit": {
+  "request": {
+   "arguments": {
+    "dry_run": false,
+    "grade": 87.5,
+    "kind": "transcription",
+    "model": "openai/gpt-transcribe",
+    "reason": "synthetic media evaluation"
+   },
+   "name": "quality.grade"
+  },
+  "response": {
+   "affected_count": 1,
+   "affected_ids": [
+    "openai/gpt-transcribe"
+   ],
+   "current": null,
+   "dry_run": false,
+   "model": "openai/gpt-transcribe",
+   "new": {
+    "elo": null,
+    "eq": null,
+    "grade": 87.5,
+    "graded_by": "user",
+    "kind": "transcription",
+    "model": "openai/gpt-transcribe",
+    "reason": "synthetic media evaluation",
+    "recorded_at_ms": -1,
+    "withdrawn": false
+   }
+  }
+ },
+ "quality.grades \u2014 decision prefix": {
+  "request": {
+   "arguments": {
+    "prefix": "openai/gpt-6-luna-decisions"
+   },
+   "name": "quality.grades"
+  },
+  "response": {
+   "grades": [
+    {
+     "elo": null,
+     "eq": null,
+     "grade": 83.0,
+     "graded_by": "user",
+     "kind": "decision",
+     "model": "openai/gpt-6-luna-decisions",
+     "reason": "synthetic decision evaluation",
+     "recorded_at_ms": 127,
+     "withdrawn": false
+    }
+   ]
+  }
+ },
+ "quality.grades \u2014 history": {
+  "request": {
+   "arguments": {
+    "model": "synthetic/model"
+   },
+   "name": "quality.grades"
+  },
+  "response": {
+   "grades": [
+    {
+     "elo": null,
+     "eq": null,
+     "graded_by": "user",
+     "model": "synthetic/model",
+     "reason": "evaluation withdrawn",
+     "recorded_at_ms": -1,
+     "withdrawn": true
+    },
+    {
+     "elo": 1284,
+     "eq": 1599.8,
+     "graded_by": "user",
+     "model": "synthetic/model",
+     "reason": "initial evaluation",
+     "recorded_at_ms": 123,
+     "withdrawn": false
+    }
+   ]
+  }
+ },
+ "quality.grades \u2014 local prefix": {
+  "request": {
+   "arguments": {
+    "prefix": "local:"
+   },
+   "name": "quality.grades"
+  },
+  "response": {
+   "grades": [
+    {
+     "elo": null,
+     "eq": null,
+     "grade": 90.0,
+     "graded_by": "user",
+     "kind": "transcription",
+     "model": "local:apple/phone-transcriber",
+     "reason": "synthetic local evaluation",
+     "recorded_at_ms": 125,
+     "withdrawn": false
+    }
+   ]
+  }
+ },
+ "quality.marks \u2014 history": {
+  "request": {
+   "arguments": {
+    "model": "synthetic/model"
+   },
+   "name": "quality.marks"
+  },
+  "response": {
+   "marks": [
+    {
+     "decommissioned": true,
+     "marked_by": "user",
+     "model": "synthetic/model",
+     "reason": "routing veto",
+     "recorded_at_ms": -1
+    }
+   ]
+  }
+ },
+ "quality.withdraw \u2014 commit": {
+  "request": {
+   "arguments": {
+    "dry_run": false,
+    "model": "synthetic/model",
+    "reason": "evaluation withdrawn"
+   },
+   "name": "quality.withdraw"
+  },
+  "response": {
+   "affected_count": 1,
+   "affected_ids": [
+    "synthetic/model"
+   ],
+   "current": {
+    "elo": 1284,
+    "eq": 1599.8,
+    "graded_by": "user",
+    "model": "synthetic/model",
+    "reason": "initial evaluation",
+    "recorded_at_ms": 123,
+    "withdrawn": false
+   },
+   "dry_run": false,
+   "model": "synthetic/model",
+   "new": {
+    "elo": null,
+    "eq": null,
+    "graded_by": "user",
+    "model": "synthetic/model",
+    "reason": "evaluation withdrawn",
+    "recorded_at_ms": -1,
+    "withdrawn": true
+   }
+  }
+ }
+}

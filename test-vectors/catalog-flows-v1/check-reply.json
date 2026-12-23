@@ -1,0 +1,111 @@
+{
+  "check": {
+    "request": {
+      "method": "catalog_consumer.check",
+      "params": {
+        "packages": [
+          {
+            "archive_sha256": "98ba531edc692254f2f8ae851d92fc1c86420e16356419ec80e3af6fdb42425d",
+            "capabilities": [],
+            "has_scripts": false,
+            "kind": "flow",
+            "manifest_sha256": "348c78e2c58c5284ce8bab8494341b3870b8802f689b91c564826c40a754c5e6",
+            "name": "@example/flow-watch",
+            "publisher_fingerprint": "0303030303030303030303030303030303030303030303030303030303030303",
+            "range": "=1.1.0",
+            "root": true,
+            "root_certified": false,
+            "trust": "trusted",
+            "version": "1.1.0"
+          },
+          {
+            "archive_sha256": "cbb016b6e73d63d52bd6db3490a2ebbd7fbe2aeeefa763a799e663faf3c8cbd9",
+            "capabilities": [],
+            "has_scripts": false,
+            "kind": "flow",
+            "manifest_sha256": "b429127264ca1c75aa16720d96773762d4af8d9b0e5f92d96f0b984c05d739bf",
+            "name": "@example/flow-note",
+            "publisher_fingerprint": "0303030303030303030303030303030303030303030303030303030303030303",
+            "range": null,
+            "root": false,
+            "root_certified": false,
+            "trust": "trusted",
+            "version": "2.0.0"
+          }
+        ],
+        "plan_id": "plan:catalog-consumer-fixture"
+      }
+    },
+    "response": {
+      "result": {
+        "card_facts": {
+          "@example/flow-note": {
+            "basal_id": "example--flow-note",
+            "code_hash": "b1935c196327e535f7d731fab409e6c589fe97da168a9e55e6878407872a1aa2",
+            "version": 3
+          },
+          "@example/flow-watch": {
+            "basal_id": "example--flow-watch",
+            "code_hash": "ea00b1c8928f1fc8cd0b0964d4e85c7a67479bd18cdb04b70bd1e3d9ff2e2f87",
+            "update": {
+              "clears_values": true,
+              "growth": [
+                {
+                  "item": "example.com",
+                  "kind": "web_host_added"
+                }
+              ],
+              "wider": true
+            },
+            "version": 2
+          }
+        },
+        "card_section": "Flow update\nUpdate “Catalog fixture” to version 2?\nPackage: example--flow-watch\nVersion: 2\nUpgrade warning: Upgrading clears stored values for every instance whose epoch differs.\nRuns as: nothing runs until you turn it on for an Alfonso\nWhat it does: An automation for checking the install target. It does not run when installed.\nUpdates version 1, installed on your computers\nScript: + New version. The source view shows it.\nSource (JavaScript)\n```javascript\nreturn 2;\n```\n\nNew flow\nInstall “Catalog fixture”?\nPackage: example--flow-note\nVersion: 3\nRuns as: nothing runs until you turn it on for an Alfonso\nWhat it does: An automation for checking the install target. It does not run when installed.\nRuns: Every minute\nCan read: Nothing\nCan change: Nothing\nNotifies: Nothing\nSource (JavaScript)\n```javascript\nreturn 'dependency';\n```",
+        "ok": true
+      }
+    }
+  },
+  "prefetch": {
+    "request": {
+      "method": "catalog_consumer.prefetch",
+      "params": {
+        "packages": [
+          {
+            "archive_sha256": "98ba531edc692254f2f8ae851d92fc1c86420e16356419ec80e3af6fdb42425d",
+            "capabilities": [],
+            "has_scripts": false,
+            "kind": "flow",
+            "manifest_sha256": "348c78e2c58c5284ce8bab8494341b3870b8802f689b91c564826c40a754c5e6",
+            "name": "@example/flow-watch",
+            "publisher_fingerprint": "0303030303030303030303030303030303030303030303030303030303030303",
+            "range": "=1.1.0",
+            "root": true,
+            "root_certified": false,
+            "trust": "trusted",
+            "version": "1.1.0"
+          },
+          {
+            "archive_sha256": "cbb016b6e73d63d52bd6db3490a2ebbd7fbe2aeeefa763a799e663faf3c8cbd9",
+            "capabilities": [],
+            "has_scripts": false,
+            "kind": "flow",
+            "manifest_sha256": "b429127264ca1c75aa16720d96773762d4af8d9b0e5f92d96f0b984c05d739bf",
+            "name": "@example/flow-note",
+            "publisher_fingerprint": "0303030303030303030303030303030303030303030303030303030303030303",
+            "range": null,
+            "root": false,
+            "root_certified": false,
+            "trust": "trusted",
+            "version": "2.0.0"
+          }
+        ],
+        "plan_id": "plan:catalog-consumer-fixture"
+      }
+    },
+    "response": {
+      "result": {
+        "ready": true
+      }
+    }
+  }
+}

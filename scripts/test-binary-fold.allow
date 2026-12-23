@@ -1,0 +1,19 @@
+# Repository-relative entry point<TAB>reason for retaining its own process.
+crates/prefrontal-build-slot/tests/it/main.rs	Consolidated integration harness.
+crates/prefrontal-bus-rig/tests/it/main.rs	Consolidated integration harness.
+crates/prefrontal-campaign/tests/it/main.rs	Consolidated integration harness.
+crates/prefrontal-core-module/tests/it/main.rs	Consolidated integration harness.
+crates/prefrontal-core-store/tests/it/main.rs	Consolidated integration harness.
+crates/prefrontal-core/tests/it/main.rs	Consolidated integration harness.
+crates/prefrontal-process/tests/it/main.rs	Consolidated integration harness.
+crates/prefrontal-core-module/tests/e2e.rs	Explicit real-daemon harness; nested fences mutate HOME/XDG_DATA_HOME, helpers remove launch variables, and crash tests re-execute current_exe() with exact test names.
+crates/prefrontal-core-module/tests/persona_composition_retention.rs	Mutates HOME and clears process-wide persona caches under its own lock.
+crates/prefrontal-core-module/tests/persona_contract.rs	Its coherence submodule mutates HOME and clears persona caches under a private lock.
+crates/prefrontal-core-module/tests/persona_material_contract.rs	Swaps HOME under the library's knowhow lock, which does not coordinate with other suites' private locks.
+crates/prefrontal-core-module/tests/review_persona_plane_two.rs	Swaps HOME and clears persona caches under a suite-local lock.
+crates/prefrontal-core-module/tests/review_persona_plane_three.rs	Swaps HOME and clears persona caches under a different suite-local lock.
+crates/prefrontal-core-module/tests/role_check/main.rs	Changes HOME and clears persona caches; its included plane-four helper also swaps HOME.
+crates/prefrontal-core-module/tests/role_pinning/main.rs	Lifecycle/workspace submodules change HOME under the target's own lock.
+crates/prefrontal-core-module/tests/role_last_good/main.rs	Swaps HOME and clears shared history, degraded-notice, and served-role caches.
+crates/prefrontal-core-module/tests/role_migration_spec/main.rs	Four tests clear the process-wide served-role map used by other role suites.
+crates/prefrontal-process/tests/no_fork.rs	Registers a process-wide pthread_atfork counter and asserts no fork() happens anywhere in the process while it spawns (fork observation over process-wide spawn state); any other test forking in the same process would break the count.

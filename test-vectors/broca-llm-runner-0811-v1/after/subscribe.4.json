@@ -1,0 +1,1 @@
+{"cursor":{"digest":"5cf675e99586c1af","incarnation":"00000000-0000-4000-8000-0000000003e8","sub_index":0,"wal_seq":3},"event":{"mid":"m1","type":"message_finished"},"kind":"control","seq":5,"unit":{"message":{"content":[{"input":{},"tool_call_id":"sample-carrying-call","tool_name":"work","type":"tool_call"}],"message_id":"m"},"type":"assistant_message"}}

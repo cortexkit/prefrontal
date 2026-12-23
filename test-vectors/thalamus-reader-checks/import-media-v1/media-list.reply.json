@@ -1,0 +1,28 @@
+{
+  "result": {
+    "next": null,
+    "sessions": [
+      {
+        "created_at_ms": 100,
+        "folder": "/fixture/open-code",
+        "installed": null,
+        "message_count": 1,
+        "session": "ses_00000000000000000000000000000001",
+        "subagent": "no",
+        "supported": false,
+        "title": "Split fixture",
+        "unsupported": {
+          "code": "opencode_media_blob",
+          "entry": "msg_media"
+        },
+        "updated_at_ms": 100,
+        "writer_version": "2.6.2"
+      }
+    ],
+    "source": {
+      "location": "/tmp/.tmpDMtYHr/opencode/opencode.db",
+      "skipped": 0,
+      "state": "ok"
+    }
+  }
+}

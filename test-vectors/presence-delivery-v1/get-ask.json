@@ -1,0 +1,30 @@
+{
+  "frame": "response",
+  "reply": {
+    "result": {
+      "deliveries": [
+        {
+          "decided_at_ms": 5000,
+          "deliver": "none",
+          "id": "card-desktop"
+        }
+      ]
+    }
+  },
+  "request": {
+    "method": "presence.delivery_get",
+    "params": {
+      "ids": [
+        "card-desktop",
+        "missing"
+      ],
+      "kind": "ask"
+    }
+  },
+  "route": {
+    "harness": "ck-desktop",
+    "principal": "direct",
+    "scope": null,
+    "session": "ckdesk-install"
+  }
+}

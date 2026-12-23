@@ -1,0 +1,26 @@
+{
+  "snapshot": {
+    "incarnation": "0123456789abcdef", "generation": 7,
+    "agents": [
+      {"agent_id":"agent_00000001","name":"Ada","name_version":1,"name_normalization_version":1,"tag":"head","labels":[],"role":"head","project_id":"project-a","workspace_id":null,"avatar":null,"github_identity":null,"status":"live","merged_into":null,"supervisor_agent_id":null,"request_key":null,"created_at_ms":1,"updated_at_ms":1,"terminal_at_ms":null,"agent_generation":4},
+      {"agent_id":"agent_00000002","name":"Old","name_version":1,"name_normalization_version":1,"tag":"retired","labels":["history"],"role":"assistant","project_id":null,"workspace_id":null,"avatar":null,"github_identity":null,"status":"retired","merged_into":null,"supervisor_agent_id":null,"request_key":null,"created_at_ms":1,"updated_at_ms":5,"terminal_at_ms":5,"agent_generation":2}
+    ],
+    "claims": [
+      {"claim_id":1,"agent_id":"agent_00000001","namespace_kind":"workspace","namespace_key":"ws-a","normalized_name":"ada","name_normalization_version":1,"display_name":"Ada","claimed_at_ms":1,"released_at_ms":null},
+      {"claim_id":2,"agent_id":"agent_00000002","namespace_kind":"assistant","namespace_key":"global","normalized_name":"old","name_normalization_version":1,"display_name":"Old","claimed_at_ms":1,"released_at_ms":5}
+    ]
+  },
+  "page": {
+    "incarnation":"0123456789abcdef", "generation":20, "cursor":11,
+    "entries":[
+      {"seq":8,"op":"agent.create","agent_id":"agent_00000003","agent_generation":1,"row":{"agent_id":"agent_00000003","name":"New","name_version":1,"name_normalization_version":1,"tag":"worker","labels":[],"role":"assistant","project_id":null,"workspace_id":null,"avatar":null,"github_identity":null,"status":"live","merged_into":null,"supervisor_agent_id":null,"request_key":"create-key","created_at_ms":8,"updated_at_ms":8,"terminal_at_ms":null,"agent_generation":1},"claims":[{"claim_id":3,"agent_id":"agent_00000003","namespace_kind":"assistant","namespace_key":"global","normalized_name":"new","name_normalization_version":1,"display_name":"New","claimed_at_ms":8,"released_at_ms":null}],"old_display_name":null,"new_display_name":null,"status":null,"merged_into":null},
+      {"seq":9,"op":"agent.rename","agent_id":"agent_00000003","agent_generation":2,"row":{"agent_id":"agent_00000003","name":"Renamed","name_version":2,"name_normalization_version":1,"tag":"worker","labels":[],"role":"assistant","project_id":null,"workspace_id":null,"avatar":null,"github_identity":null,"status":"live","merged_into":null,"supervisor_agent_id":null,"request_key":"create-key","created_at_ms":8,"updated_at_ms":9,"terminal_at_ms":null,"agent_generation":2},"claims":[{"claim_id":3,"agent_id":"agent_00000003","namespace_kind":"assistant","namespace_key":"global","normalized_name":"new","name_normalization_version":1,"display_name":"New","claimed_at_ms":8,"released_at_ms":9},{"claim_id":4,"agent_id":"agent_00000003","namespace_kind":"assistant","namespace_key":"global","normalized_name":"renamed","name_normalization_version":1,"display_name":"Renamed","claimed_at_ms":9,"released_at_ms":null}],"old_display_name":"New","new_display_name":"Renamed","status":null,"merged_into":null},
+      {"seq":11,"op":"agent.dispose","agent_id":"agent_00000003","agent_generation":3,"row":{"agent_id":"agent_00000003","name":"Renamed","name_version":2,"name_normalization_version":1,"tag":"worker","labels":[],"role":"assistant","project_id":null,"workspace_id":null,"avatar":null,"github_identity":null,"status":"retired","merged_into":null,"supervisor_agent_id":null,"request_key":"create-key","created_at_ms":8,"updated_at_ms":11,"terminal_at_ms":11,"agent_generation":3},"claims":[{"claim_id":4,"agent_id":"agent_00000003","namespace_kind":"assistant","namespace_key":"global","normalized_name":"renamed","name_normalization_version":1,"display_name":"Renamed","claimed_at_ms":9,"released_at_ms":11}],"old_display_name":null,"new_display_name":null,"status":"retired","merged_into":null}
+    ]
+  },
+  "expected": {
+    "agents":[["agent_00000001","Ada",4,null],["agent_00000002","Old",2,5],["agent_00000003","Renamed",3,11]],
+    "claims":[[1,"Ada",null],[2,"Old",5],[3,"New",9],[4,"Renamed",11]],
+    "cursor":11
+  }
+}

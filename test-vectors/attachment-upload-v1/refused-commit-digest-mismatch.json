@@ -1,0 +1,14 @@
+{
+  "now_ms": 1800000000000,
+  "outcome": "error",
+  "reply": {
+    "code": "attachment_digest_mismatch",
+    "message": "attachment att_0000000000000003 digest does not match its declaration"
+  },
+  "request": {
+    "method": "attachment.commit",
+    "params": {
+      "attachment_id": "att_0000000000000003"
+    }
+  }
+}

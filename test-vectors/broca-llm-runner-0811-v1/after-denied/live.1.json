@@ -1,0 +1,1 @@
+{"cursor":{"digest":"d2a661489ecc0355","incarnation":"00000000-0000-4000-8000-0000000003ec","sub_index":1,"wal_seq":5},"event":{"call_key":"00000000-0000-4000-8000-0000000003ec:5","finished_at":1794020090518,"mid":"m1","outcome":"denied","output_bytes":12,"tool_call_id":"denied-first","type":"tool_finished"},"kind":"control","seq":11,"unit":{"mid":"m1","type":"message_boundary"}}

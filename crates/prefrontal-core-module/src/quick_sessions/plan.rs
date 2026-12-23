@@ -1,0 +1,127 @@
+use prefrontal_base::fetch_plan::{
+    app_server, context_provider,
+    plan::{build_plan, PlanItem, PlanSpec, RunnerCapabilities, ToolItem},
+    preflight::{PreflightPort, Preflighter},
+};
+use prefrontal_base::{
+    catalog_install::revision_capabilities, fetch_plan::head_tool_groups::is_prefrontal_tag,
+    persona::manifest::PersonaNeed,
+};
+use serde_json::{json, Value};
+use std::path::Path;
+use subc_protocol::ErrorBody;
+
+use super::{personas, refusal, row_model};
+
+pub(super) const PRESET: &str = "session";
+
+pub(super) async fn compose<P: PreflightPort>(
+    preflighter: &Preflighter<P>,
+    session: &super::StoredSession,
+    modules: &[Value],
+    describe: &Value,
+) -> Result<Value, ErrorBody> {
+    let reader = app_server::select(modules).ok_or_else(|| refusal("host_unavailable"))?;
+    let root = Path::new(&session.folder);
+    let context = context_provider::select(
+        modules,
+        &preflighter.cache,
+        preflighter.key(&session.runner, root, PRESET, &Default::default()),
+        |message| tracing::debug!(message),
+    )
+    .ok_or_else(|| refusal("persona_unavailable"))?;
+    let ordinary: Vec<_> = modules
+        .iter()
+        // Prefrontal can advertise tools with other tags. Do not match them at all.
+        .filter(|entry| {
+            entry["module_id"] != prefrontal_core::MODULE_ID && !context_provider::claims(entry)
+        })
+        .cloned()
+        .collect();
+    let mut capabilities = revision_capabilities(&personas::revision(session)?)
+        .map_err(|_| refusal("session_store_unavailable"))?;
+    capabilities.retain(|item| !is_prefrontal_tag(&item.capability));
+    let tools: &[&str] = if capabilities
+        .iter()
+        .all(|capability| capability.need == PersonaNeed::Optional)
+    {
+        &["ctx_keep"]
+    } else {
+        &["ctx_keep", "ctx_reduce", "ctx_expand"]
+    };
+    let mut context = PlanItem::new(context, PRESET, json!({"compacting":true,"tools":tools}));
+    preflighter
+        .cache
+        .omit_unserved_tools(&context.provider, &mut context.params);
+    let manifest = preflighter
+        .manifest(&context.provider, root, PRESET, &context.params, false)
+        .await
+        .map_err(|_| refusal("persona_unavailable"))?;
+    if !manifest.tools.iter().any(|tool| tool.name == "ctx_keep")
+        || manifest
+            .tools
+            .iter()
+            .any(|tool| !tools.contains(&tool.name.as_str()))
+    {
+        return Err(refusal("persona_unavailable"));
+    }
+    let mut selected = prefrontal_core_module::agent_configuration::compose_persona_direct_tools(
+        capabilities,
+        preflighter,
+        &ordinary,
+        root,
+    )
+    .await
+    .map_err(|error| {
+        tracing::debug!(code = %error.code, "quick session tool selection refused");
+        refusal("persona_unavailable")
+    })?;
+    selected.push(ToolItem {
+        item: context.clone(),
+        tools: manifest.tools,
+    });
+    assemble(session, selected, context, reader, describe)
+}
+
+fn assemble(
+    session: &super::StoredSession,
+    tool_items: Vec<ToolItem>,
+    context: PlanItem,
+    app: &str,
+    describe: &Value,
+) -> Result<Value, ErrorBody> {
+    use cortexkit_role_llm_runner::{capabilities, delivery_order::PlanSender};
+    let group = |name| {
+        describe["capabilities"]
+            .as_array()
+            .is_some_and(|groups| groups.iter().any(|group| group == name))
+    };
+    let spec = PlanSpec {
+        system_text_items: vec![
+            PlanItem::new(prefrontal_core::MODULE_ID, PRESET, json!({})),
+            context.clone(),
+        ],
+        compaction_item: Some(context),
+        readers: vec![app.into()],
+        senders: vec![PlanSender::new(app).with_idle_start().with_interrupt()],
+        tool_items,
+        runner_capabilities: RunnerCapabilities {
+            declares_compaction: true,
+            declares_delivery_order: group(capabilities::DELIVERY_ORDER),
+            declares_app_readers: group(capabilities::APP_READERS),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut plan = build_plan(&spec)
+        .map_err(|error| {
+            tracing::warn!(%error, "quick session plan refused by runner capabilities");
+            refusal("host_unavailable")
+        })?
+        .value;
+    // The stored model has the same fields `agent.hire` accepts, and the
+    // runner-head plan carries its model the same way, so build this plan's
+    // model from the stored parts without splitting strings.
+    plan["model"] = row_model(session).selection();
+    Ok(plan)
+}

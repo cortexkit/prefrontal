@@ -1,0 +1,1 @@
+{"mode":"final_text","name":"athena_synthesis","schema":{"$schema":"https://json-schema.org/draft/2020-12/schema","additionalProperties":false,"properties":{"narrative":{"type":"string"},"recommendation":{"items":{"type":"string"},"type":"array"}},"required":["narrative","recommendation"],"title":"SynthesisReply","type":"object"}}

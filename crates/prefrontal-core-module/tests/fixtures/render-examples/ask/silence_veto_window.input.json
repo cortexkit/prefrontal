@@ -1,0 +1,13 @@
+{
+  "operation": "create",
+  "now_ms": 1800000000000,
+  "request": {
+    "requestID": "ask_veto",
+    "question": "Deploy after the window?",
+    "silencePolicy": {
+      "mode": "veto_window",
+      "waitUntil": 1800001800000
+    },
+    "defaultDecision": "deploy"
+  }
+}

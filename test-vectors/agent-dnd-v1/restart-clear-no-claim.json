@@ -1,0 +1,1 @@
+{"request":{"method":"dnd.clear","params":{"scope":{"agent_id":"agent_*","kind":"agent_move"}}},"result":{"cleared":false,"held":true,"held_by":[{"claim":"person"}],"ok":true}}

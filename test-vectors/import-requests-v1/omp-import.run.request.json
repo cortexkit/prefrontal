@@ -1,0 +1,26 @@
+{
+  "method": "import.run",
+  "params": {
+    "agent_id": "agent-example",
+    "destination": {
+      "harness": "broca",
+      "runner": "broca",
+      "session": "ses_00000000000000000000000000000042",
+      "session_ref": "1c1dd5f81900e40c01a83b35d081ca45"
+    },
+    "floor": 33,
+    "import_id": "import-example",
+    "list": {
+      "bytes": 1260,
+      "id": "ed5f9ad16b16fd33c28d84ef9821f289",
+      "messages": 4,
+      "served_by": "destination",
+      "sha256": "aab8a83b49efb5db70338a694d990d0b5eb5bd5b5a570fbe5192a606b3a613ef"
+    },
+    "project_id": "pj-example",
+    "source": {
+      "harness": "oh-my-pi",
+      "session": "legacy-omp-session"
+    }
+  }
+}

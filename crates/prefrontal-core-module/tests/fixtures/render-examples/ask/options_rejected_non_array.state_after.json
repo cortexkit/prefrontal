@@ -1,0 +1,14 @@
+{
+  "rows": [
+    {
+      "answerKind": "free_form",
+      "askedAt": 1800000000000,
+      "blocking": false,
+      "question": "Choose an option",
+      "requestID": "ask_options_non_array"
+    }
+  ],
+  "selected_ids": [
+    "ask_options_non_array"
+  ]
+}

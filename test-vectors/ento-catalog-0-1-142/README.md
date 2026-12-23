@@ -1,0 +1,72 @@
+# Install review v2
+
+These files are exchanges with the real `catalog.review_*` handler, recorded
+by `crates/entorhinal-module/src/catalog_install_target/review_v2_tests.rs`
+through `ProjectsHandler` on the local operator route (`Direct`), a paired
+desktop (`app`) and a paired phone (`phone`). Each row has the case name,
+the exact request bytes, `response` or `error`, and the exact reply bytes.
+Random review ids and review-local source handles are replaced by
+`<review-N>` and `<source-N>` in order of first appearance; everything else is
+byte for byte except the digests of reviews with an existing install. Those
+digests bind randomly allocated installation identities. The recorder uses
+`<review-digest-N>` in files with such reviews: `cto-pair.json`, `compare.json`,
+`phone.json`, `removal.json`, and `states.json`.
+
+These served exchanges use stand-in consumers. The
+[recorded Automations replies](../../crates/entorhinal-module/tests/fixtures/catalog-flow-view-v2/)
+are exercised separately through the same consumer decoder and review builder.
+Automations (`basal`)
+answers `catalog_consumer.check {review: "compact/v2"}` with one typed flow
+view per requested flow (no script text, `source: {language, member, sha256,
+bytes}`), and Agent Coordination (`prefrontal`) answers the old shape, so its
+`card_section` text becomes its section `{module_id, label, text, packages}`.
+
+- `cto-pair.json`: the CTO persona with board-tidy (a 20,033-byte script,
+  already installed, so `present`) and remind-at (new). Prepare, read the
+  same review, read board-tidy's script in two chunks, an unknown
+  `source_ref`, apply with one device check, `catalog.review_status`, and
+  `catalog.installed` on a paired desktop showing mixed readiness: board-tidy
+  `active`, the new packages `waiting` for their consumers.
+- `plain-skill.json`: a plain skill with no consumer facts, prepared and
+  applied on a paired phone (the phone confirms like
+  `catalog.install_target_set`). The same request key answers the same reply
+  again; status by review id, and `unknown` for a key never sent.
+- `outside-publisher.json`: a root-certified package that depends on a
+  package from another publisher; only the root has `first_party: true`.
+- `refusals.json`: a change after the review (`review_changed` with the new
+  review in `detail`, no prompt, and the same reply for the same key),
+  `review_replaced`, `request_key_conflict`, a consumer naming a script the
+  signed manifest does not identify as the executable (`consumer_contract_violation`), a consumer
+  reply over 1 MiB (`review_too_large` with `detail.packages`), a flow
+  consumer answering the old shape (`consumer_unavailable`), the replace race
+  and `replace_mismatch`, `source_mismatch` on read, and `review_expired`.
+- `compare.json`: an update review with `from`/`to` `{version,
+  archive_sha256}` rows and `catalog.review_compare` over those archives.
+- `hire.json`: `catalog.hire_prepare {review: "v2", requested_by}` from
+  prefrontal, the app refused with `review_bound_to_proposal` and able to read
+  it, `agent.create` with the wrong requester refused, and the hire created
+  through `install: {review_id, review_digest, requested_by}`. Includes a
+  second prepare and create using `workspace_id` for a workspace head.
+- `old-client.json`: with legacy reviews retired on the server, `agent.create`'s old
+  `install.ask_id` form refuses `review_required`.
+- `phone.json`: on the paired phone, prepare and get the CTO review with
+  board-tidy already installed, read its script in two chunks, and apply with
+  confirmation on the phone route. Read status by request key and
+  `catalog.installed` on the same route: board-tidy is `active`, but the phone
+  confirmation does not approve the new third-party packages for activation
+  on this computer. Then prepare and compare an update to board-tidy that
+  adds a README without changing the script.
+- `removal.json`: prepare and apply removal of the hello-skill root, which
+  stays `present` as a dependency of alpha-skill. Then review and apply
+  removal of alpha-skill, after which both packages are removed.
+- `states.json`: replacement is refused with `review_applying` while the
+  apply waits for phone confirmation. With no flow consumer, prepare returns
+  `complete: false` and apply refuses `review_incomplete`. Source reads and
+  comparisons refuse replaced or expired reviews even when their archives
+  are missing. After an apply commits but its reply is lost, status by the
+  same request key and an apply retry return `applied` with the original
+  generation and no new confirmation.
+
+Regenerate with
+`ENTO_WRITE_SERVED_VECTORS=1 cargo test --workspace --all-targets --locked -- catalog_review_v2`,
+then `shasum -a 256 README.md *.json > SHA256SUMS` in this folder.

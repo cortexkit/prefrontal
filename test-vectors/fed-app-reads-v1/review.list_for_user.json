@@ -1,0 +1,41 @@
+{
+  "frame": "response",
+  "reply": {
+    "result": {
+      "nextCursor": null,
+      "reviews": [
+        {
+          "agentId": "<agent-id>",
+          "agentName": "Caller",
+          "agentReplies": 0,
+          "askId": null,
+          "createdAtMs": 1800000000000,
+          "id": "<review-id>",
+          "lastAgentReplyAtMs": null,
+          "notes": 1,
+          "openNotes": 1,
+          "projectId": "pj-caller",
+          "projectRoot": null,
+          "projectRoots": [],
+          "rounds": 1,
+          "subject": {
+            "base": "ed8aa699c029a0891bc531ef7a2018bf554fc268",
+            "head": "1a202a39a90c0ca38ecef5fce54355bd42ca2159",
+            "kind": "diff",
+            "repository": "<scratch>/repo"
+          },
+          "title": "repo ed8aa69..1a202a3",
+          "updatedAtMs": 1800000000000
+        }
+      ]
+    }
+  },
+  "request": {
+    "method": "review.list_for_user",
+    "params": {}
+  },
+  "route": {
+    "harness": "fed-app:1010101010101010",
+    "principal": "reserved:callosum"
+  }
+}

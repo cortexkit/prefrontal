@@ -1,0 +1,6 @@
+{
+  "method": "harness_move.abort",
+  "params": {
+    "session_ref": "3aa609f3ac1432148c52a5c695c991b4"
+  }
+}

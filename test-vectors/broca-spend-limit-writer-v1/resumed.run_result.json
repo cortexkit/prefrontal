@@ -1,0 +1,26 @@
+{
+  "auth_selection": "credential-first-sign-in",
+  "final_message": {
+    "mid": "g5908717ab742d2c3.6",
+    "ordinal": 2,
+    "text": "The run continued."
+  },
+  "run_id": "example-run",
+  "state": "completed",
+  "usage": {
+    "by_model": [
+      {
+        "input_tokens": 100,
+        "model": "m",
+        "output_tokens": 20,
+        "provider": "stub",
+        "steps": 1,
+        "unreported_steps": 0
+      }
+    ],
+    "input_tokens": 100,
+    "output_tokens": 20,
+    "steps": 1,
+    "unreported_steps": 0
+  }
+}

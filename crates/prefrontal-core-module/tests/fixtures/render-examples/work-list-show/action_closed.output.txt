@@ -1,0 +1,2 @@
+id: wi_closed
+ok: true

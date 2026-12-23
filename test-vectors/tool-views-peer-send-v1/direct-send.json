@@ -1,0 +1,14 @@
+{
+  "input": {
+    "agent": "SampleRecipient",
+    "message": "A direct sample send to a registry Alfonso.",
+    "urgency": "medium"
+  },
+  "record": {
+    "durationMs": 0,
+    "messageId": "pm_0000000000000041",
+    "outcome": "success",
+    "state": "sent",
+    "toAgent": "agent_0000000000000041"
+  }
+}

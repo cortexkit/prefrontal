@@ -1,0 +1,11 @@
+[package]
+name = "ck-prefrontal-harness"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "Environment variables that core sets on or removes from the processes it spawns."
+
+[lib]
+name = "ck_prefrontal_harness"
+path = "src/lib.rs"

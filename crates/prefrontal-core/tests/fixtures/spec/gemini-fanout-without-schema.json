@@ -1,0 +1,33 @@
+{
+  "findings": [
+    {
+      "category": "coherence",
+      "section": "constraints",
+      "blocking": true,
+      "detail": "The draft promises insertion order but uses labels as sort keys. Two entries with opposite label and insertion order would violate the promise."
+    },
+    {
+      "category": "downstream_usability",
+      "section": "constraints",
+      "blocking": true,
+      "detail": "The consumer cannot reconstruct insertion order after a restart unless the saved records include an ordinal."
+    },
+    {
+      "category": "scope_honesty",
+      "section": "constraints",
+      "blocking": true,
+      "detail": "The sketch assumes a retry scheduler that the draft does not include. Limit this change to queue ordering and persistence."
+    },
+    {
+      "category": "coherence",
+      "section": "acceptance_sketch",
+      "blocking": true,
+      "detail": "The example inserts entries in alphabetical order, so it cannot distinguish insertion order from label order."
+    }
+  ],
+  "proposed_sections": {
+    "acceptance_sketch": "- Insert `zebra` and then `apple`.\n- Assert that the reader returns `zebra` first, both before and after a restart.",
+    "constraints": "- Store an ordinal at insertion.\n- Read by ordinal, not label.\n- Leave retry scheduling unchanged."
+  },
+  "summary": "Four blocking findings about an example queue; replacement sections preserve the insertion-order contract."
+}

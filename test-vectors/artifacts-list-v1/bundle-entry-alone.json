@@ -1,0 +1,49 @@
+{
+  "manifest": {
+    "agent": "<owner-agent>",
+    "created_at_ms": "<served-at>",
+    "entry": "report.html",
+    "files": {
+      "report.html": {
+        "artifact": "<file:bundle-entry-alone:report.html>",
+        "mime": "text/html",
+        "sha256": "08c40383e63e76629395fa606004e19295d5b20853acd25ff52117b24a1f2dc1",
+        "size": 64
+      }
+    },
+    "network": "unknown",
+    "omitted": [
+      {
+        "path": "style.css",
+        "reason": "source_missing"
+      }
+    ],
+    "session": {
+      "harness": "opencode",
+      "session": "<owner-session>"
+    },
+    "version": 1
+  },
+  "reply": {
+    "result": {
+      "bundle": "<bundle:bundle-entry-alone>",
+      "bytes": 64,
+      "entry": "report.html",
+      "files": 1,
+      "omitted": [
+        {
+          "path": "style.css",
+          "reason": "source_missing"
+        }
+      ],
+      "reused": false
+    }
+  },
+  "request": {
+    "method": "page.bundle",
+    "params": {
+      "artifact": "<artifact:bundle-entry-alone>"
+    }
+  },
+  "tag": "artifacts-list-v1"
+}

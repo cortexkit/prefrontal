@@ -1,0 +1,27 @@
+{
+  "request": {
+    "agent_id": "agent_00000001"
+  },
+  "result": {
+    "contracts": [
+      {
+        "contract": "prefrontal/worker.swe@1",
+        "role": null,
+        "source": null,
+        "state": "unknown"
+      },
+      {
+        "contract": "prefrontal/reader@1",
+        "role": null,
+        "source": null,
+        "state": "unknown"
+      },
+      {
+        "contract": "prefrontal/panelist@1",
+        "role": null,
+        "source": null,
+        "state": "unknown"
+      }
+    ]
+  }
+}

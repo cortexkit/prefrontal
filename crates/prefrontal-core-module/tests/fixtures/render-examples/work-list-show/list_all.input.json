@@ -1,0 +1,23 @@
+{
+  "now_ms": 1800000000000,
+  "value": {
+    "items": [
+      {
+        "workItem": {
+          "id": "wi_all_1",
+          "status": "in_progress",
+          "title": "A title deliberately longer than one hundred and ten characters so the list renderer exercises its established single-line truncation boundary without changing bytes",
+          "type": "task"
+        },
+        "workItemId": "ignored"
+      },
+      {
+        "workItem": {
+          "status": "open",
+          "title": "Fallback identifier"
+        },
+        "workItemId": "wi_all_2"
+      }
+    ]
+  }
+}

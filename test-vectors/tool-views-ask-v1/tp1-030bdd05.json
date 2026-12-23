@@ -1,0 +1,290 @@
+{
+  "reads": [],
+  "record_schema": {
+    "fields": {
+      "action": "code",
+      "answered": "integer",
+      "askId": "id",
+      "formQuestions": "integer",
+      "listed": "integer",
+      "option": "integer",
+      "state": "code"
+    },
+    "name": "core.ask",
+    "revision": 2
+  },
+  "template": {
+    "page": {
+      "catalog": {
+        "digest": "sha256:91c70fc8da7937f8c1acfa4d7b41c0ac4a716fde3a224d14124b65bcaaedc0e1",
+        "version": "1.1"
+      },
+      "executionDialect": "1.0",
+      "profile": "tool_page",
+      "reads": [],
+      "schema": "occipital.template/1",
+      "source": "<AppPage id={view.record.askId ?? \"\"} />\n"
+    },
+    "row": {
+      "catalog": {
+        "digest": "sha256:91c70fc8da7937f8c1acfa4d7b41c0ac4a716fde3a224d14124b65bcaaedc0e1",
+        "version": "1.1"
+      },
+      "executionDialect": "1.0",
+      "profile": "tool_row",
+      "reads": [],
+      "schema": "occipital.template/1",
+      "source": "<ToolHeader icon=\"question\" title={input.action == \"update\" ? \"Updated the ask\" : input.action == \"append\" ? \"Answered your note on the ask\" : input.action == \"dismiss\" ? \"Closed the ask\" : input.action == \"list\" ? \"Listed asks\" : input.action == \"read\" ? \"Read an ask\" : \"Asked you\"}>\n<Slot width=\"long\" needs={view.record}>\n{view.record.outcome == \"error\" ? <ToolText tone=\"danger\" text=\"Not sent\" /> : input.action != null && input.action != \"create\" ? null : view.completion == null ? <ToolText tone=\"warning\" text=\"Waiting for you\" /> : view.completion.state == \"answered\" ? <ToolText tone=\"success\" text={view.completion.option != null ? \"You answered: \" + (input.options ?? [])[view.completion.option] : view.completion.answered != null ? \"You answered \" + Text(view.completion.answered) + \" of \" + Text(Count(input.questions ?? [])) : \"You answered in your own words\"} /> : view.completion.state == \"default\" ? <ToolText tone=\"muted\" text={view.completion.option != null ? \"No answer · went ahead with \" + (input.options ?? [])[view.completion.option] : \"No answer · the default applied\"} /> : view.completion.state == \"cancelled\" ? <ToolText tone=\"muted\" text=\"Cancelled · the work it was for ended\" /> : <ToolText tone=\"muted\" text=\"Dismissed\" />}\n</Slot>\n</ToolHeader>\n\n{input.action == null || input.action == \"create\" ? <ToolText font=\"serif\" maxLines={3} text={input.title ?? input.question ?? \"\"} /> : null}\n"
+    }
+  },
+  "template_revision": 6,
+  "tool": {
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "description": "Actions: create, list, read, update, dismiss, append. Default: create.",
+          "enum": [
+            "create",
+            "list",
+            "read",
+            "update",
+            "dismiss",
+            "append"
+          ],
+          "type": "string"
+        },
+        "attachments": {
+          "description": "Attach everything the user would open to decide: the GitHub issue or PR the ask is about, a draft, diff, log, report or screenshot, using file paths, URLs or artifact ids as strings, or objects ({path} or {url}, optionally with title and mime, or {artifact_id}). Issue and pull request links and URLs in the text are added automatically, but files must be attached. An attached file is a copy: when you write on the ask again, the file's current version is attached if it changed.",
+          "items": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "mime": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "path"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "mime": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "url": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "url"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "artifact_id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "artifact_id"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "type": "array"
+        },
+        "context": {
+          "description": "Optional background/rationale for the decision.",
+          "type": "string"
+        },
+        "default_decision": {
+          "description": "The answer to use if no answer arrives. Copy one option word for word.\nExample: \"Keep the current design\"",
+          "type": "string"
+        },
+        "follow_up": {
+          "description": "update only: reopen an answered user form with 1..3 new questions and no other form fields. At most 6 questions across all rounds.",
+          "type": "boolean"
+        },
+        "id": {
+          "description": "Question id; required for read, update, dismiss and append, for example ask_1a2b3c4d.",
+          "type": "string"
+        },
+        "material_damage": {
+          "description": "True for high-stakes irreversible operations (credentials, payments, destructive/production changes). These never auto-proceed on silence unless the user has explicitly opted into maximum autonomy.",
+          "type": "boolean"
+        },
+        "options": {
+          "description": "Complete answers that can be tapped. Keep each answer short. Do not use I, me, we or you, or ask for more text.\nExample: [\"Keep the current design\", \"Use the simpler design\"]",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "question": {
+          "description": "The question of a single-question ask (required for single create; omitted on update keeps the stored question), at most 240 Unicode scalar values. For forms use title and questions instead. Self-contained: answerable by someone with no prior context. Put supporting evidence in attachments and background detail in context.",
+          "type": "string"
+        },
+        "questions": {
+          "description": "Typed form questions with stable ids and recommended answers. Every field is validated. On update replaces only the open round; omitted keeps its questions.",
+          "items": {
+            "additionalProperties": true,
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "integer": {
+                "type": "boolean"
+              },
+              "kind": {
+                "enum": [
+                  "single",
+                  "multi",
+                  "text",
+                  "long_text",
+                  "number"
+                ],
+                "type": "string"
+              },
+              "max": {
+                "type": "number"
+              },
+              "min": {
+                "type": "number"
+              },
+              "options": {
+                "items": {
+                  "additionalProperties": true,
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "label"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "recommended": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                ]
+              },
+              "step": {
+                "type": "number"
+              },
+              "subtitle": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "unit": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "title",
+              "recommended"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "recommended": {
+          "description": "The option the asker prefers. Copy one option word for word. It may differ from default_decision, which is what happens on silence.",
+          "type": "string"
+        },
+        "resolution": {
+          "description": "dismiss only: what was decided, kept for the record (e.g. the option the user chose).",
+          "type": "string"
+        },
+        "reversibility": {
+          "description": "How undoable this is, 0..1. Anchors: rename a local variable ≈ 0.95, delete an uncommitted file ≈ 0.3, force-push ≈ 0.05, charge a card or rotate a credential ≈ 0.0. Score a new action by analogy.",
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "scope": {
+          "description": "The blast radius: what range of things this affects.",
+          "type": "string"
+        },
+        "state": {
+          "description": "list only: open (default), answered, or all.",
+          "enum": [
+            "open",
+            "answered",
+            "all"
+          ],
+          "type": "string"
+        },
+        "text": {
+          "description": "append only: the clarification response for the user.",
+          "type": "string"
+        },
+        "title": {
+          "description": "Form headline, 1..200 Unicode scalar values. Required on create; omitted on update keeps the stored title.",
+          "type": "string"
+        },
+        "urgency": {
+          "description": "How aggressively to notify the user (user-asks only).",
+          "enum": [
+            "low",
+            "normal",
+            "high"
+          ],
+          "type": "string"
+        },
+        "why_it_matters": {
+          "description": "What concretely changes depending on the answer (the consequence, not the process).",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "ask",
+    "semantics": 1
+  }
+}

@@ -1,0 +1,143 @@
+[package]
+name = "prefrontal-base"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "Domain and service modules shared by the Prefrontal runtime."
+
+[features]
+heap-profile = ["dep:tikv-jemallocator"]
+fault-seams = ["prefrontal-core-store/fault-seams"]
+test-support = ["cortexkit-role-llm-runner/test-vectors", "dep:rusqlite", "dep:cortexkit-bus-inmemory", "dep:prefrontal-test-support", "prefrontal-core-store/test-support"]
+
+[build-dependencies]
+sha2 = { workspace = true }
+
+[dependencies]
+rusqlite = { workspace = true, optional = true }
+cortexkit-bus-inmemory = { workspace = true, optional = true }
+tikv-jemallocator = { version = "0.7", features = ["profiling"], optional = true }
+tempfile = { workspace = true }
+prefrontal-test-support = { path = "../prefrontal-test-support", optional = true }
+cortexkit-presence = { workspace = true }
+cortexkit-role-agent-inbox = { workspace = true }
+cortexkit-role-agent-orchestrator = { workspace = true }
+async-nats = { workspace = true, default-features = false, features = ["jetstream", "kv", "nkeys", "nuid", "ring", "server_2_10"] }
+cortexkit-bus-naming = { workspace = true }
+cortexkit-bus-trait = { workspace = true }
+cortexkit-bus-nats = { workspace = true }
+async-trait = { workspace = true }
+ck-prefrontal-harness = { path = "../ck-prefrontal-harness" }
+cortexkit-claustrum-client = { workspace = true }
+prefrontal-core = { path = "../prefrontal-core" }
+prefrontal-process = { path = "../prefrontal-process" }
+prefrontal-core-store = { path = "../prefrontal-core-store" }
+cortexkit-cow = { path = "../cortexkit-cow" }
+arc-swap = { workspace = true }
+libc = { workspace = true }
+glob = "0.3"
+futures-util = { workspace = true }
+cortexkit-store-types = { workspace = true }
+fusiform-protocol = { workspace = true }
+cortexkit-paths = { workspace = true }
+cortexkit-project-identity = { workspace = true }
+cortexkit-agent-identity = { workspace = true }
+cortexkit-push-seal = { workspace = true }
+cortexkit-worktree-include = "0.1.0"
+image = { workspace = true }
+cortexkit-persona = "=0.2.1"
+minijinja = { workspace = true }
+semver = { workspace = true }
+base64 = { workspace = true }
+blake3 = { workspace = true }
+chrono = { workspace = true }
+chrono-tz = { workspace = true }
+# socks: people behind a proxy may name a SOCKS one in the usual variables.
+reqwest = { workspace = true, features = ["socks"] }
+# GitHub skills arrive as a gzipped tar archive and are read as a stream.
+flate2 = "1.1"
+tar = { version = "0.4.47", default-features = false }
+similar = "3.2"
+regex = "1"
+rand_core = { workspace = true }
+subc-protocol = { workspace = true }
+subc-transport = { workspace = true }
+subc-client-rs = { workspace = true }
+subc-config = { workspace = true }
+subc-control = { workspace = true }
+subc-os = { workspace = true }
+subc-jsonc = { workspace = true }
+cortexkit-role-tool-provider = { workspace = true }
+cortexkit-role-tool-display = { workspace = true }
+cortexkit-role-budget = { workspace = true }
+cortexkit-role-llm-runner = { workspace = true }
+cortexkit-role-compaction = { workspace = true }
+cortexkit-role-step-transform-provider = { workspace = true }
+# The routing/v1 contract: core declares its routing consumers in its manifest's
+# role_declarations slot with this crate's typed, validated ConsumerDeclarations.
+cortexkit-role-routing = { workspace = true }
+serde = { workspace = true }
+# raw_value: the Pi transcript index probes records without building a JSON tree.
+serde_json = { workspace = true, features = ["raw_value"] }
+serde_jcs = "0.2"
+# Flow sink refusals name the path to the field serde rejected.
+serde_path_to_error = "0.1"
+# One-shot JSON contracts send a JSON Schema generated from the type their reply decodes into.
+schemars = { workspace = true }
+# Program calls validate the same JSON Schemas the head host publishes.
+jsonschema = { version = "=0.58.6", default-features = false }
+sha2 = { workspace = true }
+zeroize = "1"
+tokio = { workspace = true }
+tracing = { workspace = true }
+toml = { version = "1.1.6", default-features = false, features = ["std", "parse", "serde"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = [
+    "Wdk_Foundation",
+    "Wdk_Storage_FileSystem",
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Console",
+    "Win32_System_IO",
+    "Win32_System_Ioctl",
+    "Win32_System_Pipes",
+    "Win32_System_SystemServices",
+    "Win32_System_Threading",
+    "Win32_System_Time",
+] }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = [
+    'cfg(compile_fail_probe_attachments)',
+    'cfg(compile_fail_probe_wake_external_events)',
+] }
+
+[dev-dependencies]
+rustls = { workspace = true }
+cortexkit-role-agent-orchestrator = { workspace = true, features = ["test-vectors"] }
+cortexkit-role-routing = { workspace = true, features = ["test-vectors"] }
+cortexkit-role-tool-display = { workspace = true, features = ["test-vectors"] }
+cortexkit-role-llm-runner = { workspace = true, features = ["test-vectors"] }
+cortexkit-role-llm-runner-conformance = { workspace = true }
+cortexkit-role-step-transform-provider = { workspace = true, features = ["test-vectors"] }
+cortexkit-role-agent-data = "=0.4.2"
+subc-daemon = { workspace = true }
+subc-client-rs = { workspace = true, features = ["test-support"] }
+cortexkit-bus-inmemory = { workspace = true }
+prefrontal-bus-rig = { path = "../prefrontal-bus-rig" }
+syn = { version = "2", features = ["full", "visit"] }
+quote = "1"
+proc-macro2 = { version = "1", features = ["span-locations"] }
+prefrontal-test-support = { path = "../prefrontal-test-support" }
+prefrontal-core-store = { path = "../prefrontal-core-store", features = ["fault-seams", "test-support"] }
+tokio = { workspace = true, features = ["macros", "rt", "time", "test-util"] }
+ed25519-dalek = { workspace = true }
+rusqlite = { workspace = true }
+cortexkit-role-tool-provider-conformance = { workspace = true }
+# The shared held-reply/v1 vector bytes pin core's held-reply recognition.
+cortexkit-role-tool-provider = { workspace = true, features = ["test-vectors"] }
+cortexkit-role-harness = { workspace = true }

@@ -1,0 +1,293 @@
+[
+  {
+    "frame": "error",
+    "reply": {
+      "code": "project_not_found",
+      "message": "This project isn't registered on this computer."
+    },
+    "request": {
+      "method": "session.open",
+      "params": {
+        "host": {
+          "harness": "broca",
+          "runner": "broca"
+        },
+        "message": {
+          "client_message_id": "message-example",
+          "text": "Hello"
+        },
+        "model": {
+          "model": "example-model",
+          "provider": "example"
+        },
+        "persona": "@cortexkit/persona-session-chat",
+        "project_id": "missing",
+        "request_key": "refusal-project_not_found"
+      }
+    },
+    "route": {
+      "harness": "fed-app:example",
+      "principal": "reserved:callosum",
+      "surface": "management"
+    }
+  },
+  {
+    "frame": "error",
+    "reply": {
+      "code": "session_needs_folder",
+      "message": "A quick session works in a folder, and this project has none. Choose a project that has a folder."
+    },
+    "request": {
+      "method": "session.open",
+      "params": {
+        "host": {
+          "harness": "broca",
+          "runner": "broca"
+        },
+        "message": {
+          "client_message_id": "message-example",
+          "text": "Hello"
+        },
+        "model": {
+          "model": "example-model",
+          "provider": "example"
+        },
+        "persona": "@cortexkit/persona-session-chat",
+        "project_id": "proj_no_folder",
+        "request_key": "refusal-session_needs_folder"
+      }
+    },
+    "route": {
+      "harness": "fed-app:example",
+      "principal": "reserved:callosum",
+      "surface": "management"
+    }
+  },
+  {
+    "frame": "error",
+    "reply": {
+      "code": "folder_not_approved",
+      "message": "That folder isn't one of this project's approved folders on this computer."
+    },
+    "request": {
+      "method": "session.open",
+      "params": {
+        "folder": "/Other",
+        "host": {
+          "harness": "broca",
+          "runner": "broca"
+        },
+        "message": {
+          "client_message_id": "message-example",
+          "text": "Hello"
+        },
+        "model": {
+          "model": "example-model",
+          "provider": "example"
+        },
+        "persona": "@cortexkit/persona-session-chat",
+        "project_id": "proj_example",
+        "request_key": "refusal-folder_not_approved"
+      }
+    },
+    "route": {
+      "harness": "fed-app:example",
+      "principal": "reserved:callosum",
+      "surface": "management"
+    }
+  },
+  {
+    "frame": "error",
+    "reply": {
+      "code": "persona_not_installed",
+      "message": "That persona isn't installed on this computer. Install it from the Catalog, or pick another."
+    },
+    "request": {
+      "method": "session.open",
+      "params": {
+        "host": {
+          "harness": "broca",
+          "runner": "broca"
+        },
+        "message": {
+          "client_message_id": "message-example",
+          "text": "Hello"
+        },
+        "model": {
+          "model": "example-model",
+          "provider": "example"
+        },
+        "persona": "@example/missing",
+        "project_id": "proj_example",
+        "request_key": "refusal-persona_not_installed"
+      }
+    },
+    "route": {
+      "harness": "fed-app:example",
+      "principal": "reserved:callosum",
+      "surface": "management"
+    }
+  },
+  {
+    "frame": "error",
+    "reply": {
+      "code": "not_a_session_persona",
+      "message": "That persona is for Fonsos, not quick sessions. Pick a quick-session persona."
+    },
+    "request": {
+      "method": "session.open",
+      "params": {
+        "host": {
+          "harness": "broca",
+          "runner": "broca"
+        },
+        "message": {
+          "client_message_id": "message-example",
+          "text": "Hello"
+        },
+        "model": {
+          "model": "example-model",
+          "provider": "example"
+        },
+        "persona": "@example/persona-alfonso",
+        "project_id": "proj_example",
+        "request_key": "refusal-not_a_session_persona"
+      }
+    },
+    "route": {
+      "harness": "fed-app:example",
+      "principal": "reserved:callosum",
+      "surface": "management"
+    }
+  },
+  {
+    "frame": "error",
+    "reply": {
+      "code": "host_unavailable",
+      "message": "The chosen runner can't host a quick session right now."
+    },
+    "request": {
+      "method": "session.open",
+      "params": {
+        "host": {
+          "harness": "broca",
+          "runner": "unavailable"
+        },
+        "message": {
+          "client_message_id": "message-example",
+          "text": "Hello"
+        },
+        "model": {
+          "model": "example-model",
+          "provider": "example"
+        },
+        "persona": "@cortexkit/persona-session-chat",
+        "project_id": "proj_example",
+        "request_key": "refusal-host_unavailable"
+      }
+    },
+    "route": {
+      "harness": "fed-app:example",
+      "principal": "reserved:callosum",
+      "surface": "management"
+    }
+  },
+  {
+    "frame": "error",
+    "reply": {
+      "code": "model_unavailable",
+      "message": "The chosen model isn't offered for this runner."
+    },
+    "request": {
+      "method": "session.open",
+      "params": {
+        "host": {
+          "harness": "broca",
+          "runner": "broca"
+        },
+        "message": {
+          "client_message_id": "message-example",
+          "text": "Hello"
+        },
+        "model": {
+          "model": "unavailable",
+          "provider": "example"
+        },
+        "persona": "@cortexkit/persona-session-chat",
+        "project_id": "proj_example",
+        "request_key": "refusal-model_unavailable"
+      }
+    },
+    "route": {
+      "harness": "fed-app:example",
+      "principal": "reserved:callosum",
+      "surface": "management"
+    }
+  },
+  {
+    "frame": "error",
+    "reply": {
+      "code": "session_parts_unsupported",
+      "message": "A session's first message must be text. Send attachments in the next message."
+    },
+    "request": {
+      "method": "session.open",
+      "params": {
+        "host": {
+          "harness": "broca",
+          "runner": "broca"
+        },
+        "message": {
+          "client_message_id": "message-example",
+          "parts": [],
+          "text": "Hello"
+        },
+        "model": {
+          "model": "example-model",
+          "provider": "example"
+        },
+        "persona": "@cortexkit/persona-session-chat",
+        "project_id": "proj_example",
+        "request_key": "refusal-session_parts_unsupported"
+      }
+    },
+    "route": {
+      "harness": "fed-app:example",
+      "principal": "reserved:callosum",
+      "surface": "management"
+    }
+  },
+  {
+    "frame": "error",
+    "reply": {
+      "code": "request_key_reused",
+      "message": "This request key was already used for a different request. Use a new key."
+    },
+    "request": {
+      "method": "session.open",
+      "params": {
+        "host": {
+          "harness": "broca",
+          "runner": "broca"
+        },
+        "message": {
+          "client_message_id": "message-example",
+          "text": "Hello"
+        },
+        "model": {
+          "model": "example-model",
+          "provider": "example"
+        },
+        "persona": "@cortexkit/persona-session-chat",
+        "project_id": "proj_example",
+        "request_key": "open-chat",
+        "title": "A different title"
+      }
+    },
+    "route": {
+      "harness": "ck-desktop",
+      "principal": "direct",
+      "surface": "management"
+    }
+  }
+]

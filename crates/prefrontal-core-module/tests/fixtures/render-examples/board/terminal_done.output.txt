@@ -1,0 +1,2 @@
+[terminal_done] (ln_terminal_done) Shipping the module renderer. (upd 5m)
+  ⏸ terminal_done wait [it_terminal_done] wait: Nora consult:ct_1 10m (DONE)

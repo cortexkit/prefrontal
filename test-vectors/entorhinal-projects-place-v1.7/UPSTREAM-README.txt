@@ -1,0 +1,183 @@
+# Projects & Workspaces and Alfonso details v1
+
+These records come from entorhinal's real served `ProjectsHandler`, using
+scratch stores. The desktop calls its agents Alfonsos. It opens module
+**`entorhinal`**, on the **management surface**, and sends
+`{ "method": ..., "params": ... }`. Each file contains
+records with a `case` label, the full `request`, the bound `principal`, and the
+`reply`. Successful replies embed the handler's UTF-8 bytes, including the
+`result` envelope. Refusals record the handler's error outcome as `code`,
+`message`, and `detail` (`null` when the handler did not provide detail).
+
+## List fields
+
+`list.json` has one record per method from the same store. Studio has an
+approved workspace folder and a workspace head. Atlas is in Studio and has
+an approved project folder, a project head and one hiree, a domain, and a
+memory-pack pin. Field Notes has no workspace, an unapproved project folder,
+and neither a domain nor a pack. Its reads in [field-notes.json](field-notes.json)
+return `result.domain: null` and `result.state: "unset"`, respectively.
+
+| Screen field | Method | JSON path / interpretation |
+| --- | --- | --- |
+| Workspace ID and name | `enumerate` | `$.result.workspaces[*].workspaceId`, `.name` |
+| Workspace folder and approval | `enumerate` | `$.result.workspaces[*].root`, `.approval.state`, `.approval.journalSeq`; a workspace without a folder has `root: null` and no `approval` |
+| Project ID, name, and workspace | `enumerate` | `$.result.projects[*].projectId`, `.name`, `.workspaceId`; join to workspace ID, or list separately when `workspaceId` is absent |
+| Project folders and approval | `enumerate` | `$.result.projects[*].roots[*]`; `$.result.projects[*].rootRecords[*].root`, `.approval.state`, `.approval.journalSeq` |
+| Project without any folder | `enumerate` | `$.result.projects[*].rootless` is `true` only for a project registered without folders, not for one missing a local checkout |
+| Search by name and folder | `enumerate` | Filter the returned `.name` and `.roots[*]` locally; the unfiltered call sends `{}` |
+| Project domain | `context.project` | `$.result.domain`, with `$.result.project_id` identifying the project; the request uses `folder` |
+| Project memory pack | `project.get_pack` | `$.result.state`, `.pack`, `.local`, `.status`; the request uses `project_id` |
+| Pick a domain | `catalog.defaults` | `$.result.defaults[*].domain`; entries are sorted by domain |
+| Default pack for a domain | `catalog.defaults` | `$.result.defaults[*].pack` on the entry with the selected `.domain` |
+| Workspace head | `agent.fleet_identity` | `$.result.agents[*]` with `.role == "workspace_head"` and `.workspace.id` matching `workspaceId`; use `.agentId` and `.displayName` |
+| Project head and hirees | `agent.fleet_identity` | `$.result.agents[*]` with `.project.id` matching `projectId`; show `.role == "head"` first, then `.role == "hiree"` in the same project, using `.agentId` and `.displayName` |
+
+A hiree can only have its project's live head as supervisor. The supervisor
+ID is not served in the app identity reads; the desktop groups by
+`project.id` and orders by role rather than reading a separate supervisor
+link. No watch is a notification that the `enumerate` list changed.
+`agent.fleet_identity_watch` covers fleet identity, not the project and
+workspace listing. Re-read `enumerate` to refresh that listing.
+
+[`catalog-defaults.json`](catalog-defaults.json) shows `catalog.defaults {}`
+both without a held statement and with a verified statement from the
+`@cortexkit` registry. The query never fetches a list. No read browses packs
+beyond the defaults; `project.get_pack` reports `.local` for the project's
+actual pack, not for a defaults entry.
+
+## Writes and admission
+
+A plain local `Direct` bind is sufficient for the admitted operations below.
+Entorhinal does not require a daemon application stamp. An admitted write may
+still require a presence prompt before it can commit. The list reads and
+`catalog.defaults` also admit non-Direct principals and do not prompt.
+
+| Desktop action | Method | Admitted caller and presence | Sample outcomes |
+| --- | --- | --- | --- |
+| Add a project from a folder | `register` | Direct only; prompts | In a workspace and unplaced, including a plain folder that stays unapproved; root already owned by another project, repository already owned, conflicting workspace, missing folder, stale approval, non-Direct, and prompt outcomes below |
+| New personal project | `register` with `roots: []` | Direct only; `ck` prompts, trusted Alfonso Desktop does not | [Rootless project registration and head creation](rootless-projects.json); [shared fleet refusals](rootless-sharing.json); [registration with a kind and default pack](rootless-default-pack.json) |
+| Add a folder to the selected project | `add_root` | Direct only; prompts after preflight | [Confirmed add, cancel, unavailable prompt, timeout, folder already registered to another project, missing folder, and stale approval](folder-writes.json) |
+| Remove a folder from the selected project | `remove_root` | Direct or reserved executive; no prompt | [Remove the second or first listed folder, and refuse the last folder with sharing off](folder-writes.json); [remove the last local folder with sharing on](shared-folder-removal.json) |
+| Create a workspace | `register`, then `assign_workspace` | Direct; `register` prompts, assignment without live agent name claims does not | [Create Garden with its first project; join Garden without renaming it](create-workspace.json) |
+| (note) | | | An unapproved folder's `folderApprovals[].reason` is the operating system's own error text and differs by system. The samples record the Unix wording. Show it as text; never match on it. |
+| Rename a project | `register` | Direct only; prompts even without roots | Send its existing `projectId` with the new `name` and omit `roots` and `workspaceId`. `result.roots` in this reply reflects the empty input; the existing folders and workspace are kept. A name already held by another project is accepted; stale approval is refused. |
+| Approve one project folder | `approve_root` | Direct only; prompts | Approves a bound checkout; repeat is a no-op; unbound, replaced, stale, and non-Direct refusals |
+| Assign or move a project | `assign_workspace` | Direct; prompts when carrying live agent name claims. The reserved executive (`prefrontal`) may write without prompting. | Assign and move; unknown project, conflicting agent name, stale approval, and an unrelated reserved principal refused |
+| Clear project placement | `assign_workspace` with `workspaceId: null` | Direct; prompts for a change. The reserved executive may write without prompting. | `unassign`, `unassign-noop`, `assign-null` (live project agents), `unassign-fleet-not-ready` |
+| Set or clear a workspace folder | `set_workspace_root` | Direct only; prompts on set, not clear | Set and clear (`root: null`); non-Direct, unknown workspace, relative/missing path, path naming a file, and stale approval |
+| Change domain | `project.set_domain` | Direct with presence, or reserved executive without presence | [Set, change, clear (`domain: null`), unknown project, invalid domain, stale approval, and cancellation](domain-writes.json). A non-null domain must be a canonical catalog package name (`@scope/name`). |
+| Change pack (set) | `project.set_pack` | Direct only; prompts before a change | Existing [confirmed set reply](../memory-pack-v1/set-pack-reply.json) and [pre-confirmation refusals](../memory-pack-v1/README.md). [Request-key refusals](pack-request-keys.json) cover changed arguments (`request_key_conflict`) and a key already used by another operation (`request_key_reused_across_ops`). |
+| Change pack (clear) | `project.clear_pack` | Direct only; prompts before a change | Existing [confirmed clear reply](../memory-pack-v1/clear-pack-reply.json). An already-unset pack is a no-op. |
+| Rename an Alfonso | `agent.rename` | Direct with presence, or reserved executive without presence | Confirmed rename; unknown or retired agent, workspace name taken, invalid name, stale approval, and unrelated reserved principal; prompt outcomes below |
+| Retire an Alfonso | `agent.dispose` | Direct with presence, or reserved executive without presence | Confirmed retirement. A new request for an already-retired agent succeeds with the same `gone` value and a new generation. Unknown agent, stale approval, and unrelated reserved principal refused. |
+| Set an Alfonso's avatar (`creature.wild`) | `agent.set_avatar` | Direct with presence, or reserved executive without presence | Confirmed avatar change; stale approval, declined or unavailable prompt, unknown or retired agent, and invalid genome refused. |
+
+There is no standalone project rename method. `register` is an upsert, not an
+existence check: a new explicit project ID can register a new project rather
+than return an unknown-project refusal. There is no unique project-name
+constraint; the name conflict on `assign_workspace` is about an agent's
+name claim in the destination workspace.
+
+Clearing a placement keeps the project's folders, approvals, kind and pack.
+Omitting `workspaceId` is still `invalid_params`; an empty string is not a clear
+operation. The `assign-null` sample previously returned `invalid_params` and
+now returns `workspace_required` because Atlas has a live head. The refusal
+lists up to 20 live heads and hirees in agent ID order. A shared clear also
+refuses `fleet_not_ready` until every computer advertises support.
+
+To create a named workspace, mint an ID in the app and check `enumerate` to
+make sure it is unused. It must be nonempty and at most 512 bytes after
+trimming; otherwise `assign_workspace` returns `invalid_workspace_id`.
+Send `register` without `workspaceId`, then `assign_workspace` with the
+project ID, new `workspaceId`, and `workspaceName`. Passing a new ID to
+`register` would name the workspace after its ID. Assigning to an existing
+ID joins that workspace and ignores `workspaceName`. Workspace names need
+not be unique, and there is no workspace rename method.
+
+For `register` and `agent.rename`, cancel and the handler's 270-second
+deadline both return `operator_declined` with the same message and no
+detail. When the prompt cannot be shown, the handler returns
+`operator_presence_unavailable`, also with no detail. There are two codes,
+not three: the timeout is indistinguishable from cancel. A second `register`
+while another prompt is held returns `operator_confirmation_busy`.
+
+## Project folders
+
+For **Add a folder…** on an existing project, send `add_root` with `projectId`
+and `root`. The confirmed sample adds a checkout and approves it in the same
+write. `preview_attach_root` and `attach_root` are a separate flow that matches
+a checkout to an existing shared root key. They require the
+[shared identity log](../../docs/sharing.md) and are not needed to add a folder
+to the selected project.
+
+An already registered folder returns `root_conflict`, with the owning project
+ID (`pj-notes` in the sample) in `detail.project_id`.
+A missing folder returns `root_not_found`. Both are refused before prompting.
+A checkout that changes during confirmation can return `operator_approval_stale`
+even after the operator approves. As with `register`, timeout and cancel both
+return `operator_declined`; a prompt that cannot be shown returns
+`operator_presence_unavailable`.
+
+Refresh with `enumerate {}` after either write. `roots` and `rootRecords` are
+both sorted by canonical path, not by when the folder was added. The added
+`/fixture/a-atlas` sorts before the two existing folders. There is no primary
+folder or protection for the first listed folder in `remove_root`. Both the
+second and the first listed folder can be removed while another remains.
+With the shared identity log off, removing the last folder returns `last_root`.
+With the log on, the last local folder can be removed; the project stays listed
+with empty `roots` and `rootRecords` arrays.
+
+`remove_root` takes `projectId` and `root`. None of the recorded removals asks
+for confirmation; the recorder checks that the presence prompt was not called.
+A successful removal retires the folder's binding, deletes its approval, and
+revokes worker container registrations attached to that binding. It does not
+release a shared repository key or mark the project rootless.
+
+## Rootless projects
+
+Use `register {name, roots: [], workspaceId}` for an existing workspace. For
+a newly named workspace, omit `workspaceId` and then call `assign_workspace`
+with the returned project ID, the new workspace ID, and `workspaceName`.
+`register` and `enumerate` show `rootless: true`. `agent.create` uses the
+project ID and its placement, not a local path. Rootless projects cannot
+acquire folders: `add_root`, `attach_root`, and `register` with a folder
+against that ID refuse `project_rootless`.
+
+With sharing off, repeating the same registration can reuse the project.
+A different workspace conflicts; an unrelated project occupying the derived
+ID also conflicts. A rooted project with the same name but a different ID
+can coexist. The sharing sample records refusal both when a member has not
+advertised `project.rootless` and when a second machine already has the
+project with the derived ID. Use the existing project rather than retrying
+registration in that case.
+
+`register` can also receive a `domain` and confirms the kind in the same
+prompt. The default-pack samples call `project.set_default_pack` by project
+ID before and after the registry supplies a signed supported default. The
+pack read also uses the project ID; no folder is needed.
+
+## Reproduce and verify
+
+The test fixes the clock and the per-process `incarnation` token, seeds
+project and agent IDs, and writes fixed checkout markers. To make records
+portable, it substitutes
+`/fixture/...` paths, fixed filesystem IDs, and fixed registration epochs for
+the corresponding scratch values without reserializing the served reply.
+The placeholder epochs are numbered per reply; do not compare them across
+records to determine whether a binding changed. The `agent.create` record
+in `rootless-projects.json` substitutes a fixed ID for the allocated agent ID
+and draws a fixed test avatar.
+Each recorder test uses a separate scratch store; `list.json` and
+`field-notes.json` come from the same test. `SHA256SUMS` lists the digests
+of the JSON files relative to this directory.
+
+From the repository root, regenerate with:
+
+```sh
+ENTO_WRITE_SERVED_VECTORS=1 cargo test --workspace --all-targets --locked -- served_vectors::projects_place:: --nocapture
+```
+
+Refresh the manifest with `sha256sum *.json > SHA256SUMS` in this directory.
+Without `ENTO_WRITE_SERVED_VECTORS=1`, the same test filter byte-compares the
+records with the published files.

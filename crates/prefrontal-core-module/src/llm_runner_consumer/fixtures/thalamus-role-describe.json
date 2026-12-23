@@ -1,0 +1,86 @@
+{
+  "result": {
+    "capabilities": [
+      "transcript_reads",
+      "host_history",
+      "history_display",
+      "run_ops",
+      "run_status",
+      "held_calls",
+      "run_cancel",
+      "queue",
+      "steer",
+      "interrupt",
+      "retract",
+      "streaming",
+      "live_events",
+      "plans",
+      "retention",
+      "delivery_order",
+      "send_status",
+      "run_tool_calls",
+      "run_usage",
+      "turn_directives",
+      "interrupt_reason",
+      "tags",
+      "compaction",
+      "tag_checkpoint",
+      "user_commands",
+      "attachments",
+      "adopt",
+      "max_steps",
+      "max_output_tokens",
+      "no_tools"
+    ],
+    "delivery_order_modes": [
+      "tool_result",
+      "steer",
+      "idle_start"
+    ],
+    "extensions": [
+      "harness.delete",
+      "harness.host_start"
+    ],
+    "implementation_version": "0.1.0",
+    "majors": [
+      {
+        "ops": [
+          "role.describe",
+          "session.baseline",
+          "session.send",
+          "send.status",
+          "session.read",
+          "session.history",
+          "session.head",
+          "run.result",
+          "run.status",
+          "run.cancel",
+          "session.retract",
+          "session.subscribe",
+          "run.tool_calls",
+          "session.resolve",
+          "session.user_command",
+          "session.user_command_status",
+          "session.upload_begin",
+          "session.upload_append",
+          "session.upload_status",
+          "session.upload_commit",
+          "session.media_read",
+          "session.adopt"
+        ],
+        "stability": "alpha",
+        "version": "llm-runner/v1"
+      }
+    ],
+    "max_bytes": {
+      "default": 1048576,
+      "maximum": 3145728
+    },
+    "retention": {
+      "delete_within_ms": 300000,
+      "max_seconds": 31536000
+    },
+    "session_capabilities_from": "admission",
+    "steer_receipt": "confirm"
+  }
+}

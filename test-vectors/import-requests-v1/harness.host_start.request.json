@@ -1,0 +1,49 @@
+{
+  "method": "harness.host_start",
+  "params": {
+    "model": {
+      "model": "claude",
+      "provider": "anthropic",
+      "variant": "fast"
+    },
+    "plan": {
+      "compaction_item": {
+        "params": {},
+        "preset": "head",
+        "provider": "magic-context"
+      },
+      "composition": {
+        "compaction": {
+          "provider": "magic-context"
+        },
+        "providers": [
+          {
+            "provider": "magic-context",
+            "tools": []
+          },
+          {
+            "provider": "prefrontal",
+            "tools": []
+          }
+        ],
+        "step_transform_items": []
+      },
+      "composition_digest": "0a92f675ef5860be4d6b2029009d402c86f9330fa2c24817de97a77c143d8e07",
+      "step_transform_items": [],
+      "system_text_items": [
+        {
+          "params": {
+            "model": {
+              "id": "claude",
+              "provider": "anthropic"
+            }
+          },
+          "preset": "head",
+          "provider": "prefrontal"
+        }
+      ],
+      "tool_items": []
+    },
+    "send_id": "import:import-example:row-head:harness.host_start:0"
+  }
+}

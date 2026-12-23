@@ -1,0 +1,15 @@
+{
+  "error": {
+    "code": "forbidden",
+    "message": "You can remove members only from a meeting you're in."
+  },
+  "request": {
+    "method": "rooms.remove",
+    "params": {
+      "member": {
+        "agent": "Scout"
+      },
+      "roomId": "rm_operator_remove_vector_meeting"
+    }
+  }
+}

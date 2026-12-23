@@ -1,0 +1,42 @@
+{
+  "error": {
+    "code": "note_not_found",
+    "detail": {
+      "index": 0,
+      "part": "replies"
+    },
+    "message": "replies[0]: Review <review-id> has no note n99."
+  },
+  "request": {
+    "method": "review.round",
+    "params": {
+      "notes": [
+        {
+          "clientNoteId": "c3",
+          "kind": "comment",
+          "text": "Add a heading above the checklist."
+        }
+      ],
+      "replies": [
+        {
+          "note": "n99",
+          "text": "Thanks for clarifying."
+        }
+      ],
+      "review": "<review-id>",
+      "sendId": "refused-reply",
+      "states": [
+        {
+          "note": "n1",
+          "state": "done"
+        },
+        {
+          "note": "n2",
+          "reason": "The link is in the introduction.",
+          "state": "wont_fix"
+        }
+      ],
+      "version": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    }
+  }
+}
