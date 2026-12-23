@@ -96,7 +96,10 @@ pub struct SealedImport {
     pub session_id_new: String,
     pub session_ref_new: String,
     /// The move list, which the destination serves and Magic Context reads.
-    pub list: MoveList,
+    /// `None` when the old session had no compaction provider: there is no
+    /// memory to move then. It never means that something went wrong.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub list: Option<MoveList>,
 }
 
 /// Names a move to a runner that only has to end or undo something for it.

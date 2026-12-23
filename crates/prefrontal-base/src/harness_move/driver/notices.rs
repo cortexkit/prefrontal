@@ -1,7 +1,7 @@
 use super::*;
 use crate::harness_move::ports::CallResult;
 
-pub(super) const DONE_TEXT: &str = "The person moved you to another harness. Your conversation and memory came with you, so carry on where you left off.";
+pub(super) const DONE_TEXT: &str = "The person moved you to another harness. Your conversation came with you, so carry on where you left off.";
 const STUCK_TEXT: &str = "Moving this Fonso to another harness stopped before it finished. Open its details page to see why and try again.";
 const PERSON_WRAP_UP_STALLED_TEXT: &str = "Moving this Fonso to another harness stopped: Magic Context's summary of its history made no progress for an hour. Nothing moved, and the Fonso gets its messages again. Try the move again later.";
 const ALFONSO_WRAP_UP_STALLED_TEXT: &str = "The person's move of you to another harness stopped before anything moved, because summarizing your history stalled. You stay where you are, so carry on.";

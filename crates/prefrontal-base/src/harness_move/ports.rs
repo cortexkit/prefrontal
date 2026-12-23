@@ -465,6 +465,15 @@ pub struct ComposedPlan {
     pub route_projection: Option<prefrontal_core_store::runner_head_typed::RouteProjection>,
 }
 
+/// How far the runtime's own commit path came.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Commit {
+    Committed,
+    /// Nothing started: the plan names a compaction provider, but the chat was
+    /// imported without a move list.
+    MemoryLeftBehind,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct FirstSend {
     pub send_id: String,
@@ -478,11 +487,17 @@ pub trait Start: Send + Sync {
     /// The input tokens `model` accepts, or `None` when that isn't known.
     async fn input_limit(&self, harness: &str, model: &Value) -> Option<u64>;
 
+    /// Whether the plan the staged session would be started with now names a
+    /// compaction provider. Composes that plan and keeps nothing of it. While a
+    /// module that decides this is away, the answer is a transport failure and
+    /// never "no".
+    async fn plans_compaction(&self, staged: &RunnerHeadBinding) -> CallResult<bool>;
+
     /// Run the shared commit path against the app's staged destination. Return
     /// success only after finish; a retry must not roll back the scope. For a
     /// switch with sealed history, stop before finish: the driver still has to
     /// close the old session, and finishes the switch itself.
-    async fn commit_thalamus(&self, switch_id: &str) -> CallResult<()>;
+    async fn commit_thalamus(&self, switch_id: &str) -> CallResult<Commit>;
 
     async fn compose_broca(
         &self,

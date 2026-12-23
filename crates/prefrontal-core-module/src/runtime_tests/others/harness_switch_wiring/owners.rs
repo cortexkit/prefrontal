@@ -64,6 +64,8 @@ pub(super) struct Owners {
     script: Mutex<Option<Script>>,
     /// Magic Context can follow a chat with sealed parts.
     pub follows_sealed_history: AtomicBool,
+    /// Both runners and Magic Context declare that a head can compact.
+    pub compacts: AtomicBool,
     thalamus_describes: Mutex<BTreeMap<String, Value>>,
     mc_starts: Mutex<VecDeque<Result<Value, Value>>>,
     mc_reads: Mutex<VecDeque<Value>>,
@@ -257,6 +259,16 @@ impl Owners {
                                     catalog["modules"][1]["capabilities"] =
                                         json!({"provides":["compaction-sealed-history/v1"]});
                                 }
+                                if self.compacts.load(Ordering::SeqCst) {
+                                    for runner in [0, 2] {
+                                        catalog["modules"][runner]["capabilities"] =
+                                            json!({"provides":["compaction-runner/v1"]});
+                                    }
+                                    catalog["modules"][1]["capabilities"] = json!({"provides":[
+                                        "tool-provider/v1", "compaction-provider/v2",
+                                        "compaction-sealed-history/v1"
+                                    ]});
+                                }
                                 catalog["modules"].as_array_mut().unwrap().extend([
                                     json!({"module_id":"striatum", "roles":[], "control_ops":[], "capabilities":{"provides":["routing/v1"]}}),
                                 ]);
@@ -394,6 +406,18 @@ impl Owners {
                     catalog["presets"] = json!(["head"]);
                 }
                 return Ok(catalog);
+            }
+            ("magic-context", "role.describe") => {
+                return Ok(serde_json::from_str(include_str!(
+                    "../../../../tests/fixtures/role_describe.magic_context.ae7315da25.json"
+                ))
+                .unwrap())
+            }
+            ("magic-context", "tool.catalog") => {
+                return Ok(prefrontal_core_module::fetch_plan::synthetic_role_catalog(
+                    json!({"tools":[{"name":"ctx_memory","capabilities":[]}], "system_text":"memory"}),
+                    &request["arguments"],
+                ))
             }
             ("entorhinal", "agent.where") => {
                 json!({"known":true,"status":"unclaimed","epoch":0,"holder":null,"stale":false})

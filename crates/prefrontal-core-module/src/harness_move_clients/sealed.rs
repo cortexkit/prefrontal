@@ -12,7 +12,7 @@ use cortexkit_role_llm_runner::{
     ops,
     sealed::{
         ExportAnswer, ExportRequest, FreezeAnswer, FreezeDestination, FreezeRequest,
-        FreezeSealedRequest, ImportAnswer, ImportPackage, ImportRequest as WireImport, LeaveAnswer,
+        FreezeSealedRequest, ImportPackage, ImportReply, ImportRequest as WireImport, LeaveAnswer,
         LeaveRequest, SealedParts,
     },
 };
@@ -336,14 +336,17 @@ pub(super) fn decode_import(reply: WireReply) -> CallResult<Answer<SealedImport,
         errors::MESSAGE_ID_REPEATED,
     ];
     answer(reply, FINAL, |result| {
-        let import: ImportAnswer = parse(result)?;
+        let import: ImportReply = parse(result)?;
         if import.session_id_new.is_empty() || import.session_ref_new.is_empty() {
             return Err(CallFailure::UnreadableReply);
         }
         Ok(SealedImport {
             session_id_new: import.session_id_new,
             session_ref_new: import.session_ref_new,
-            list: move_list(value(import.list)?)?,
+            list: match import.list {
+                Some(list) => Some(move_list(value(list)?)?),
+                None => None,
+            },
         })
     })
 }

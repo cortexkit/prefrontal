@@ -285,6 +285,76 @@ async fn a_round_sends_the_contracts_requests_on_the_right_routes_for_each_kind_
     }
 }
 
+/// The old session has no compaction provider, and its messages in use fit.
+fn answer_without_list(call: &Call) -> Option<Reply> {
+    let sample = match call.method.as_str() {
+        ops::HARNESS_MOVE_FREEZE => "freeze-fits.json",
+        ops::HARNESS_MOVE_IMPORT => "import-answer-no-list.json",
+        _ => return answer(call),
+    };
+    Some(Reply::Answer(Ok(json!({ "result": recorded(sample) }))))
+}
+
+#[tokio::test]
+async fn a_round_without_a_list_sends_nothing_to_magic_context_and_installs_no_view() {
+    for (from, to) in PAIRS.into_iter().chain([("opencode2", "antigravity")]) {
+        let rig = Rig::new(from, false).await;
+        rig.owners.script(answer_without_list);
+        open(&rig, to);
+        let run = Run::start(&rig);
+        rig.done(ID).await;
+        rig.assert_cutover(ID, to);
+        let calls = rig.owners.calls();
+        assert!(
+            calls.iter().all(|call| call.owner != CONTEXT),
+            "{from} -> {to}: {:?}",
+            names(&calls)
+        );
+        let mut expected = expected_calls(from, to);
+        expected.retain(|(owner, method)| *owner != CONTEXT && *method != "session.install_view");
+        assert_eq!(names(&switch_calls(&calls)), expected, "{from} -> {to}");
+        let plan = rig.row(ID).destination.unwrap().plan;
+        assert!(plan.is_object() && plan["compaction_item"].is_null());
+        run.stop().await;
+        rig.close().await;
+    }
+}
+
+/// The real composition names Magic Context here, for both kinds of runner.
+#[tokio::test]
+async fn a_missing_list_stops_when_the_composed_plan_names_magic_context() {
+    for to in ["claude-code", BROCA] {
+        let rig = Rig::new("opencode2", false).await;
+        rig.owners
+            .compacts
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        rig.owners.script(answer_without_list);
+        open(&rig, to);
+        let run = Run::start(&rig);
+        rig.wait("the switch did not stop", || {
+            rig.row(ID).state == SwitchState::Aborted
+        })
+        .await;
+        let stopped = rig.row(ID).app.unwrap().stopped.unwrap();
+        assert_eq!(stopped.code, SwitchStopCode::CheckFailed, "{stopped:?}");
+        assert_eq!(stopped.detail, Some(json!({"reason":"move_list_missing"})));
+        assert!(!rig.held());
+        assert_eq!(
+            names(&switch_calls(&rig.owners.calls())),
+            [
+                (THALAMUS, "harness_move.freeze"),
+                (THALAMUS, "harness_move.export"),
+                (runner(to), "harness_move.import"),
+                (runner(to), "harness_move.abort"),
+                (THALAMUS, "harness_move.abort"),
+            ],
+            "{to}"
+        );
+        run.stop().await;
+        rig.close().await;
+    }
+}
+
 /// Stop this module while the daemon has a call it never answered, at every call
 /// of a switch in turn. The next run must repeat that call byte for byte, on the
 /// same route, and send each other one only once.

@@ -1,7 +1,7 @@
 use super::*;
 use crate::runner_head::{self, ModelRef, StartFailure};
 use prefrontal_core_store::runner_head::switch_harness::{
-    HarnessSwitch, StartSwitch, SwitchHistory, SwitchOrigin, SwitchPhase,
+    HarnessSwitch, PlanPin, StartSwitch, SwitchHistory, SwitchOrigin, SwitchPhase,
 };
 use prefrontal_core_store::runner_head::RunnerHeadBinding;
 use prefrontal_core_store::AlfonsoCoreStore;
@@ -13,6 +13,7 @@ mod tests;
 
 const RUNNER: &str = "thalamus-harness";
 const ABORT_OP: &str = "harness_move.abort";
+const MEMORY_LEFT_BEHIND: &str = "runner_head_switch_memory_left_behind";
 /// How long prepare waits for a delivery already mid-send to the old session.
 const PREPARE_DRAIN_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 
@@ -225,6 +226,7 @@ async fn commit(
             ));
         }
     }
+    let without_list = switch.imported_without_list();
     let mut destination = switch.destination.unwrap_or_else(|| RunnerHeadBinding {
         agent_id: switch.source.agent_id.clone(),
         runner_module: RUNNER.into(),
@@ -266,13 +268,15 @@ async fn commit(
                     Ok(routes)
                         if !destination.plan_identity.is_empty()
                             && (destination.harness != "antigravity"
-                                || destination.plan["compaction_item"]["preset"] == "head") =>
+                                || destination.plan["compaction_item"]["preset"] == "head"
+                                || without_list) =>
                     {
                         routes
                     }
                     failure => {
                         // Retries reuse the pinned plan. Antigravity requires the
-                        // head compaction preset to resume a translated chat.
+                        // head compaction preset to resume a translated chat, but a
+                        // chat that came without a move list never had one.
                         let reason = match failure {
                             Err(error) => error.code,
                             Ok(_) if destination.plan_identity.is_empty() => {
@@ -287,7 +291,21 @@ async fn commit(
                         return Err(refuse("runner_head_switch_plan_failed", format!("Could not prepare the destination plan ({reason}). The new host has not started.")));
                     }
                 };
-                changed(store.pin_runner_head_switch_route_plan(id, &destination, routes))?;
+                match store
+                    .pin_runner_head_switch_route_plan(id, &destination, routes)
+                    .map_err(store_error)?
+                {
+                    PlanPin::Pinned => {}
+                    PlanPin::SwitchChanged => return Err(switch_changed()),
+                    // The app's driver tells the person; no other caller's
+                    // switch can have such a chat.
+                    PlanPin::MemoryLeftBehind => {
+                        return Err(refuse(
+                            MEMORY_LEFT_BEHIND,
+                            "The new plan names a compaction provider, but the chat was imported without a move list.",
+                        ))
+                    }
+                }
             }
             if !store
                 .authorize_runner_head_switch_start(id)

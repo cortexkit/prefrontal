@@ -17,11 +17,11 @@ use crate::harness_move::{
     start::{NewSwitch, StartRefusal},
 };
 
-const ID: &str = "switch";
+pub(super) const ID: &str = "switch";
 const HOUR_MS: i64 = 3_600_000;
 
 impl Rig {
-    fn open(&self, id: &str, harness: &str) {
+    pub(super) fn open(&self, id: &str, harness: &str) {
         assert_eq!(
             self.store
                 .start_sealed_runner_head_switch(
@@ -37,17 +37,17 @@ impl Rig {
         );
     }
 
-    async fn switch(&self, id: &str, harness: &str) -> HarnessSwitch {
+    pub(super) async fn switch(&self, id: &str, harness: &str) -> HarnessSwitch {
         self.open(id, harness);
         self.drive(id, |_| {}).await;
         self.row(id)
     }
 
-    fn row(&self, id: &str) -> HarnessSwitch {
+    pub(super) fn row(&self, id: &str) -> HarnessSwitch {
         self.store.runner_head_switch(id).unwrap().unwrap()
     }
 
-    fn app(&self) -> AppSwitchProgress {
+    pub(super) fn app(&self) -> AppSwitchProgress {
         self.row(ID).app.unwrap()
     }
 
@@ -62,12 +62,12 @@ impl Rig {
             .await
     }
 
-    fn made(&self, call: &str) -> bool {
+    pub(super) fn made(&self, call: &str) -> bool {
         self.world.state().calls.iter().any(|made| made == call)
     }
 
     /// The switch stopped and the chat works on where it was.
-    fn assert_stopped_at(&self, session: &str, code: SwitchStopCode) -> Value {
+    pub(super) fn assert_stopped_at(&self, session: &str, code: SwitchStopCode) -> Value {
         let row = self.row(ID);
         assert_eq!(row.state, SwitchState::Aborted);
         let stopped = row.app.unwrap().stopped.unwrap();
@@ -78,7 +78,7 @@ impl Rig {
 
     /// Everything a finished switch leaves behind, without times and without
     /// the random name of the new session.
-    fn outcome(&self) -> String {
+    pub(super) fn outcome(&self) -> String {
         let row = self.row(ID);
         let app = row.app.as_ref().unwrap();
         let mut replies = app.call_replies.clone();

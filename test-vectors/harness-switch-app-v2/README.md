@@ -24,6 +24,9 @@ step it doesn't know as running.
   From here on the Fonso waits, as in every move.
 - `status-sealed-export-without-summary.json`: the messages in use fit the new
   model, so no summary is needed and `wrap_up` leaves the list.
+- `status-sealed-start-without-memory.json`: the chat's old harness ran it
+  without a memory module, so there is no memory to move. `move_memory` and
+  `first_view` leave the list once `check` is done.
 - `status-seal-cancelled.json`: cancelled while preparing. Nothing moved.
 - `status-leave.json`: the new chat runs; the old session is being closed.
 - `status-sealed-done.json`: finished.

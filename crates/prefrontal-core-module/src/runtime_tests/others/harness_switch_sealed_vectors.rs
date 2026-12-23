@@ -140,6 +140,29 @@ fn capture_leave(samples: &mut Samples) {
     samples.status("status-sealed-done", store);
 }
 
+fn capture_without_memory(samples: &mut Samples) {
+    use SwitchStep::*;
+    let (handler, _) = initialized_handler_at();
+    let store = &handler.state().unwrap().store;
+    seed_source(store, "opencode2");
+    begin_sealed(store, "claude-code");
+    answer_freeze(store, SealedFreezeReply::Frozen(Some(&history(true))));
+    assert!(store.mark_runner_head_switch_drained(ID, AT + 1).unwrap());
+    assert!(store.skip_sealed_switch_summary(ID, AT + 1).unwrap());
+    advance(store, Export, Import);
+    assert!(store
+        .mark_app_runner_head_switch_call_attempted(ID, SwitchCall::Import, AT + 2)
+        .unwrap());
+    let import = json!({"session_id_new": DESTINATION, "session_ref_new": "new-session"});
+    assert!(store
+        .record_app_runner_head_switch_call_reply(ID, SwitchCall::Import, &import, AT + 2)
+        .unwrap());
+    advance(store, Import, Check);
+    enter_postpoint(store);
+    advance(store, CodeHistory, Start);
+    samples.status("status-sealed-start-without-memory", store);
+}
+
 async fn capture_start_refusals(samples: &mut Samples) {
     let (handler, _) = initialized_handler_at();
     let store = &handler.state().unwrap().store;
@@ -169,6 +192,7 @@ async fn harness_switch_sealed_real_handler_samples() {
     capture_seal(&mut samples);
     capture_stopped_seal(&mut samples);
     capture_leave(&mut samples);
+    capture_without_memory(&mut samples);
     samples.check_or_record(
         "harness-switch-app-v2",
         "RECORD_HARNESS_SWITCH_SEALED_SAMPLES",

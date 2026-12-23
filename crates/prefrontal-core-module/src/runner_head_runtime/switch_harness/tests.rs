@@ -5,6 +5,10 @@ use prefrontal_core_store::inbox::{
     ActivityObservation, BytesCommit, BytesReply, ClaimReply, ClaimTrigger, DndLayerKey,
     InboxClaim, InboxContext, InboxTarget, MoveHoldOwner, ReceiptOutcome, RenderedMember,
 };
+use prefrontal_core_store::runner_head::switch_harness::app::{
+    AppSwitchPostpoint, NewestMessage, PartEnd, SealedFreezeReply, SealedHistory, SealedPart,
+    SwitchCall,
+};
 use prefrontal_test_support::ScratchDir;
 use rusqlite::{params, Connection};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -16,6 +20,7 @@ mod stall_notices;
 const AGENT: &str = "switch-head";
 const OLD: &str = "ses_switch_source";
 const NEW: &str = "ses_switch_destination";
+const SEALED: &str = "sealed";
 
 struct Rig {
     dir: ScratchDir,
@@ -150,6 +155,8 @@ struct Fake<'a> {
     rig: &'a Rig,
     calls: Mutex<Vec<(&'static str, String)>>,
     refuse_compose_once: AtomicBool,
+    /// The plan composed now names a compaction provider.
+    plan_compacts: AtomicBool,
     refuse_start_once: AtomicBool,
     start_not_sent: bool,
     refuse_adopt_once: AtomicBool,
@@ -165,6 +172,7 @@ impl<'a> Fake<'a> {
             rig,
             calls: Mutex::default(),
             refuse_compose_once: AtomicBool::new(false),
+            plan_compacts: AtomicBool::new(false),
             refuse_start_once: AtomicBool::new(false),
             start_not_sent: false,
             refuse_adopt_once: AtomicBool::new(false),
@@ -222,7 +230,6 @@ fn prepare_params(harness: &str, provider: &str) -> Value {
 
 #[tokio::test]
 async fn operator_commit_and_abort_do_not_touch_an_app_switch_after_move_memory() {
-    use prefrontal_core_store::runner_head::switch_harness::app::AppSwitchPostpoint;
     let rig = Rig::new("opencode2");
     let source = rig.store.runner_head_binding(AGENT).unwrap().unwrap();
     let model = json!({"provider":"anthropic","model":"synthetic-model"});
@@ -267,31 +274,18 @@ async fn operator_commit_and_abort_do_not_touch_an_app_switch_after_move_memory(
     assert!(rig.held());
 }
 
-/// The old session of a sealed switch must be closed before the switch counts as
-/// committed, and only the driver closes it.
-#[tokio::test]
-async fn the_commit_of_a_sealed_switch_leaves_the_finish_to_its_driver() {
-    use prefrontal_core_store::runner_head::switch_harness::app::{
-        AppSwitchPostpoint, NewestMessage, PartEnd, SealedFreezeReply, SealedHistory, SealedPart,
-        SwitchCall,
-    };
-    let rig = Rig::new("opencode2");
+/// Open a sealed switch to `harness` and take it past its check, with the
+/// answer its import got.
+fn sealed_past_the_check(rig: &Rig, harness: &str, import: &Value) -> SealedHistory {
     let source = rig.store.runner_head_binding(AGENT).unwrap().unwrap();
     let model = json!({"provider":"anthropic","model":"synthetic-model"});
-    let id = "sealed";
     assert_eq!(
         rig.store
-            .start_sealed_runner_head_switch(id, AGENT, Some(&source), "claude-code", &model, 1)
+            .start_sealed_runner_head_switch(SEALED, AGENT, Some(&source), harness, &model, 1)
             .unwrap(),
         StartSwitch::Sealing
     );
-    let attempt = |call| {
-        assert!(rig
-            .store
-            .mark_app_runner_head_switch_call_attempted(id, call, 2)
-            .unwrap());
-    };
-    attempt(SwitchCall::Freeze);
+    attempt(rig, SwitchCall::Freeze);
     let sealed = SealedHistory {
         parts: vec![SealedPart {
             store: RUNNER.into(),
@@ -314,15 +308,67 @@ async fn the_commit_of_a_sealed_switch_leaves_the_finish_to_its_driver() {
     };
     assert!(rig
         .store
-        .record_sealed_freeze_reply(id, SealedFreezeReply::Frozen(Some(&sealed)), 3)
+        .record_sealed_freeze_reply(SEALED, SealedFreezeReply::Frozen(Some(&sealed)), 3)
         .unwrap());
-    assert!(rig.store.mark_runner_head_switch_drained(id, 4).unwrap());
+    attempt(rig, SwitchCall::Import);
+    assert!(rig
+        .store
+        .record_app_runner_head_switch_call_reply(SEALED, SwitchCall::Import, import, 3)
+        .unwrap());
+    assert!(rig
+        .store
+        .mark_runner_head_switch_drained(SEALED, 4)
+        .unwrap());
     assert_eq!(
         rig.store
-            .enter_app_runner_head_switch_postpoint(id, 5)
+            .enter_app_runner_head_switch_postpoint(SEALED, 5)
             .unwrap(),
         AppSwitchPostpoint::Entered
     );
+    sealed
+}
+
+fn attempt(rig: &Rig, call: SwitchCall) {
+    assert!(rig
+        .store
+        .mark_app_runner_head_switch_call_attempted(SEALED, call, 2)
+        .unwrap());
+}
+
+/// A chat that was imported without a move list starts without a compaction
+/// provider or not at all. Antigravity takes such a chat too, although any other
+/// one needs the head compaction preset there.
+#[tokio::test]
+async fn a_chat_without_a_list_never_starts_with_a_compaction_provider() {
+    for harness in ["claude-code", "antigravity"] {
+        let rig = Rig::new("opencode2");
+        let import = json!({"session_id_new":"new", "session_ref_new":"ref"});
+        sealed_past_the_check(&rig, harness, &import);
+        let fake = Fake::new(&rig);
+        fake.plan_compacts.store(true, Ordering::SeqCst);
+        let refused = commit(&rig.store, &fake, SEALED, NEW).await.unwrap_err();
+        assert_eq!(refused.code, MEMORY_LEFT_BEHIND, "{harness}");
+        fake.assert_calls(&[("compose", NEW)]);
+        let row = rig.store.runner_head_switch(SEALED).unwrap().unwrap();
+        assert_eq!(row.destination.unwrap().plan_identity, "");
+        assert!(!row.host_start_requested && rig.held());
+
+        fake.plan_compacts.store(false, Ordering::SeqCst);
+        fake.calls.lock().unwrap().clear();
+        commit(&rig.store, &fake, SEALED, NEW).await.unwrap();
+        fake.assert_calls(COMMIT_CALLS);
+    }
+}
+
+/// The old session of a sealed switch must be closed before the switch counts as
+/// committed, and only the driver closes it.
+#[tokio::test]
+async fn the_commit_of_a_sealed_switch_leaves_the_finish_to_its_driver() {
+    let rig = Rig::new("opencode2");
+    let id = SEALED;
+    let import = json!({"session_id_new":"new", "session_ref_new":"ref",
+        "list":{"id":"list","messages":1,"bytes":1,"sha256":"sum"}});
+    let sealed = sealed_past_the_check(&rig, "claude-code", &import);
     let fake = Fake::new(&rig);
     // The driver repeats a commit whose reply it didn't get.
     for _ in 0..2 {
@@ -332,7 +378,7 @@ async fn the_commit_of_a_sealed_switch_leaves_the_finish_to_its_driver() {
         assert!(row.destination.unwrap().adopted_at_ms.is_some());
         assert!(rig.held());
     }
-    attempt(SwitchCall::Leave);
+    attempt(&rig, SwitchCall::Leave);
     assert!(rig
         .store
         .record_app_runner_head_switch_call_reply(id, SwitchCall::Leave, &json!(true), 6)
@@ -366,6 +412,9 @@ impl SwitchRunner for Fake<'_> {
             Some(format!("{}:{NEW}", binding.harness))
         );
         binding.plan = json!({"harness":binding.harness});
+        if self.plan_compacts.load(Ordering::SeqCst) {
+            binding.plan["compaction_item"] = json!({"provider":"magic-context","preset":"head"});
+        }
         binding.plan_identity = "destination-plan".into();
         if let Some(attempt) = &self.land_during_compose {
             self.rig

@@ -1,8 +1,9 @@
 use super::*;
 use crate::harness_move::{
     driver::notices::DONE_TEXT,
-    ports::{FirstSend, Release},
+    ports::{Commit, FirstSend, Release},
 };
+use prefrontal_core_store::runner_head::switch_harness::PlanPin;
 
 enum Cutover {
     Progress,
@@ -24,11 +25,14 @@ impl Driver<'_> {
                     .await?
                 {
                     Owner::Stop => return Ok(()),
-                    Owner::Answer(()) if is_sealed(row) && self.destination_adopted()? => {
+                    Owner::Answer(Commit::MemoryLeftBehind) => return self.stuck_without_list(),
+                    Owner::Answer(Commit::Committed)
+                        if is_sealed(row) && self.destination_adopted()? =>
+                    {
                         self.save(call, &true)?;
                         return self.advance(SwitchStep::Start, SwitchStep::Leave);
                     }
-                    Owner::Answer(()) | Owner::Retry => {}
+                    Owner::Answer(Commit::Committed) | Owner::Retry => {}
                 }
                 if !self.post_pause(backoff.next()).await? {
                     return Ok(());
@@ -77,14 +81,17 @@ impl Driver<'_> {
             binding.plan = plan.plan;
             binding.plan_identity = plan.identity;
             return Ok(
-                if self.store().pin_runner_head_switch_route_plan(
+                match self.store().pin_runner_head_switch_route_plan(
                     self.id,
                     &binding,
                     plan.route_projection,
                 )? {
-                    Cutover::Progress
-                } else {
-                    Cutover::Retry
+                    PlanPin::Pinned => Cutover::Progress,
+                    PlanPin::SwitchChanged => Cutover::Retry,
+                    PlanPin::MemoryLeftBehind => {
+                        self.stuck_without_list()?;
+                        Cutover::Stop
+                    }
                 },
             );
         }

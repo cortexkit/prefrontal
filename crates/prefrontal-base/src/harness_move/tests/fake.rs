@@ -259,9 +259,13 @@ impl Start for Fake {
         panic!("a copy switch asked for the input limit")
     }
 
-    async fn commit_thalamus(&self, switch_id: &str) -> CallResult<()> {
+    async fn plans_compaction(&self, _: &RunnerHeadBinding) -> CallResult<bool> {
+        panic!("a copy switch asked whether the new session gets a compaction provider")
+    }
+
+    async fn commit_thalamus(&self, switch_id: &str) -> CallResult<Commit> {
         assert_eq!(switch_id, ID);
-        self.call(Call::Commit).await
+        self.call(Call::Commit).await.map(|()| Commit::Committed)
     }
 
     async fn compose_broca(
@@ -305,7 +309,7 @@ impl Notices for Fake {
     }
 
     async fn alfonso_done(&self, agent: &str, key: &str, text: &str) -> CallResult<()> {
-        assert_eq!((agent, text), (HEAD, "The person moved you to another harness. Your conversation and memory came with you, so carry on where you left off."));
+        assert_eq!((agent, text), (HEAD, "The person moved you to another harness. Your conversation came with you, so carry on where you left off."));
         self.call(|reply| Call::AlfonsoNotice(key.into(), reply))
             .await
     }

@@ -15,6 +15,9 @@ const POLL: Duration = Duration::from_secs(2);
 const SEAL_STALLED: &str = "The move stopped: saving the chat's older messages made no progress for an hour. Nothing moved, and the Fonso kept working where it is. Try the move again later.";
 const MISMATCH: &str = "The move stopped: the list of this chat's saved older messages doesn't match the one from its last move. Nothing moved, so no message is lost, and the Fonso stays where it is. Another try won't help until the cause is fixed.";
 const UNAVAILABLE: &str = "The move stopped: the harness this Fonso runs on can't save the chat's older messages for the new harness. Nothing moved, and the Fonso stays where it is.";
+const NO_LIST: &str = "The move stopped: the new harness didn't get this chat's memory along. Nothing moved, and the Fonso stays where it is. Try again; if it stops here again, the old harness needs an update.";
+/// Past the point of no return: the old chat is frozen until the switch finishes.
+const MEMORY_JOINED: &str = "The move isn't finished: Magic Context was turned on while this Fonso moved, and it doesn't know the chat. The Fonso gets no messages until the move is done. Turn Magic Context off and try again; you can turn it on afterwards.";
 
 /// The limit sent with every freeze of one switch. It is saved because a repeat
 /// under the same request key must carry the same content, while the limit a
@@ -46,6 +49,10 @@ fn accepted<T>(answer: CallResult<Answer<T, Refused>>) -> CallResult<T> {
 
 pub(super) fn sealed_import(row: &HarnessSwitch) -> Result<SealedImport, CoreStoreError> {
     reply(row, SwitchCall::Import)?.ok_or_else(|| inconsistent("sealed import"))
+}
+
+fn no_list_detail() -> Value {
+    json!({"reason": "move_list_missing"})
 }
 
 impl Driver<'_> {
@@ -400,6 +407,64 @@ impl Driver<'_> {
         })
     }
 
+    /// The check of a chat that was imported without a move list. There is no
+    /// memory to check then, unless the new session would have a compaction
+    /// provider: it would start without anything it knew of this chat. `false`
+    /// when the switch stopped or has to be looked at again.
+    pub(super) async fn check_without_list(
+        &self,
+        row: &HarnessSwitch,
+    ) -> Result<bool, CoreStoreError> {
+        let staged = row
+            .destination
+            .as_ref()
+            .ok_or_else(|| inconsistent("staged destination"))?;
+        let call = SwitchCall::PlanCompaction;
+        let mut backoff = Backoff::default();
+        // The answer isn't saved. A driver that starts over asks again, because
+        // the modules that decide it may have changed.
+        while self.prepare(Path::Forward, call)? {
+            let result = self
+                .await_rpc(self.shared.start.plans_compaction(staged))
+                .await;
+            match self.owner_answer(Path::Forward, call, result)? {
+                Owner::Answer(false) => return self.active(Path::Forward),
+                Owner::Answer(true) => {
+                    self.store().begin_app_runner_head_switch_check_abort(
+                        self.id,
+                        NO_LIST,
+                        &no_list_detail(),
+                        self.now(),
+                    )?;
+                    return Ok(false);
+                }
+                Owner::Retry => {
+                    if !self.owner_pause(call, backoff.next()).await? {
+                        break;
+                    }
+                }
+                Owner::Stop => break,
+            }
+        }
+        Ok(false)
+    }
+
+    /// The new session's plan names a compaction provider now, although it named
+    /// none in the check. Nothing can be undone any more, so the switch waits
+    /// for another try, which composes the plan anew.
+    pub(super) fn stuck_without_list(&self) -> Result<(), CoreStoreError> {
+        if self.store().mark_app_runner_head_switch_stuck_with_detail(
+            self.id,
+            SwitchStopCode::MoveFailed,
+            MEMORY_JOINED,
+            Some(&no_list_detail()),
+            self.now(),
+        )? {
+            self.notice_due.notify_one();
+        }
+        Ok(())
+    }
+
     /// Ask the source once to drop the package, so that it doesn't keep a second
     /// copy of the messages in use. The switch never depends on it: the source
     /// drops every package by itself after a day.
@@ -608,7 +673,9 @@ impl Driver<'_> {
             destination: destination_chat(row)?,
             list: MoveListRef {
                 served_by: ListOwner::Destination,
-                list: sealed_import(row)?.list,
+                list: sealed_import(row)?
+                    .list
+                    .ok_or_else(|| inconsistent("sealed move list"))?,
             },
         })
     }

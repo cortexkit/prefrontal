@@ -131,7 +131,7 @@ fn replay(recording: &str) -> Vec<Vec<String>> {
                 assert_eq!(import_params(&request).unwrap(), params);
                 let import = accepted(decode_import(answer));
                 assert_eq!(import.session_id_new, request.session_name);
-                assert!(import.list.messages > 0);
+                assert!(import.list.unwrap().messages > 0);
             }
             "session.install_view" => {
                 let request = InstallViewRequest {

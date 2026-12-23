@@ -276,7 +276,7 @@ async fn broca_replays_lost_first_send_and_each_cutover_call_with_one_effect() {
         };
         assert_eq!(
             (first.send_id.as_str(), first.prompt),
-            ("switch:first", "The person moved you to another harness. Your conversation and memory came with you, so carry on where you left off.")
+            ("switch:first", "The person moved you to another harness. Your conversation came with you, so carry on where you left off.")
         );
         assert_eq!(pinned.plan_identity, "broca-plan");
         assert_eq!(pinned.model, model());

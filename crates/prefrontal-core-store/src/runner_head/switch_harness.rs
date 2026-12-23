@@ -56,6 +56,17 @@ pub enum StartSwitch {
     NoSource,
 }
 
+/// What became of the plan a new session is to be started with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlanPin {
+    Pinned,
+    /// The switch moved on, or has a plan already.
+    SwitchChanged,
+    /// The plan names a compaction provider, but the chat was imported without
+    /// a move list. The provider would start without anything it knew.
+    MemoryLeftBehind,
+}
+
 fn load(c: &Connection, id: &str) -> rusqlite::Result<Option<HarnessSwitch>> {
     c.query_row(
         "SELECT * FROM runner_head_harness_switch WHERE switch_id=?1",
@@ -411,16 +422,25 @@ impl AlfonsoCoreStore {
         destination: &RunnerHeadBinding,
     ) -> Result<bool, CoreStoreError> {
         self.pin_runner_head_switch_route_plan(id, destination, None)
+            .map(|pin| pin == PlanPin::Pinned)
     }
 
+    /// Every plan a new session is started with is saved here first, whichever
+    /// runner takes it. So this is where a plan is refused that would start a
+    /// compaction provider on a chat whose memory stayed behind.
     pub fn pin_runner_head_switch_route_plan(
         &self,
         id: &str,
         destination: &RunnerHeadBinding,
         routes: Option<crate::runner_head_typed::RouteProjection>,
-    ) -> Result<bool, CoreStoreError> {
+    ) -> Result<PlanPin, CoreStoreError> {
         self.with_conn(|c| {
             let tx = crate::board_generations::transaction(c)?;
+            if !destination.plan["compaction_item"].is_null()
+                && load(&tx, id)?.is_some_and(|switch| switch.imported_without_list())
+            {
+                return Ok(PlanPin::MemoryLeftBehind);
+            }
             let changed = tx.execute(
                 "UPDATE runner_head_harness_switch SET destination_binding_json=?2,destination_route_projection_json=?10,
                  until_ms=CASE WHEN origin='operator' AND length(?6)>0
@@ -435,8 +455,11 @@ impl AlfonsoCoreStore {
                      destination.runner_module,operator::stall_deadline(crate::now_ms()),
                      routes.as_ref().map(serde_json::to_string).transpose().map_err(json_error)?],
             )? == 1;
-            if changed { tx.commit_at(crate::now_ms())?; }
-            Ok(changed)
+            if !changed {
+                return Ok(PlanPin::SwitchChanged);
+            }
+            tx.commit_at(crate::now_ms())?;
+            Ok(PlanPin::Pinned)
         })
     }
 

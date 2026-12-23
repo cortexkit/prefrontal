@@ -35,13 +35,13 @@ fn mode3_release_pins_preserve_strict_reply_envelopes() {
     let manifest = include_str!("../../../../Cargo.toml");
     assert!(manifest
         .lines()
-        .any(|line| line == "cortexkit-role-llm-runner = \"=0.10.57\""));
+        .any(|line| line == "cortexkit-role-llm-runner = \"=0.10.61\""));
     let module_manifest = include_str!("../../../prefrontal-core-module/Cargo.toml");
     for pin in [
         "subc-client-rs = \"=0.49.2\"",
         "subc-protocol = \"=0.40.0\"",
         "cortexkit-role-compaction = \"=0.5.5\"",
-        "cortexkit-role-llm-runner-conformance = \"=0.19.61\"",
+        "cortexkit-role-llm-runner-conformance = \"=0.19.65\"",
         "cortexkit-role-step-transform-provider = \"=0.5.2\"",
     ] {
         assert!(manifest.lines().any(|line| line == pin), "missing {pin}");

@@ -122,6 +122,20 @@ pub(in crate::runner_head::switch_harness) fn source_depends_on_parts(
     chat_depends_on_parts(c, &source.agent_id, &source.harness, &source.native_session)
 }
 
+impl HarnessSwitch {
+    /// Whether the new session was imported without a move list. A runner names
+    /// none exactly when the old session had no compaction provider, so there is
+    /// no memory to move, and the new session must start without one too.
+    pub fn imported_without_list(&self) -> bool {
+        self.history == SwitchHistory::Sealed
+            && self
+                .app
+                .as_ref()
+                .and_then(|app| app.call_replies.get(&SwitchCall::Import))
+                .is_some_and(|import| import.is_object() && import["list"].is_null())
+    }
+}
+
 fn can_become_copy(c: &Connection, switch: &HarnessSwitch) -> rusqlite::Result<bool> {
     // No runner translates a whole chat into Pi.
     Ok(copy_can_move(&switch.source, &switch.target_harness)

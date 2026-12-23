@@ -81,8 +81,8 @@ cortexkit-occipital-refs = "=0.1.3"
 # Keep the runner and kit paired: this kit requires this exact runner release.
 # The runner includes role.describe.routed_accounts (introduced in 0.8.7).
 cortexkit-role-budget = "=0.1.1"
-cortexkit-role-llm-runner = "=0.10.57"
-cortexkit-role-llm-runner-conformance = "=0.19.61"
+cortexkit-role-llm-runner = "=0.10.61"
+cortexkit-role-llm-runner-conformance = "=0.19.65"
 cortexkit-role-compaction = "=0.5.5"
 cortexkit-role-step-transform-provider = "=0.5.2"
 cortexkit-role-agent-inbox = "=0.1.0"

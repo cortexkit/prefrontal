@@ -3010,6 +3010,35 @@ impl ManagerRuntime {
         probe: bool,
         require_complete_fetches: bool,
     ) -> Result<crate::fetch_plan::plan::FetchPlan, ErrorBody> {
+        self.compose_runner_head_plan_on_catalog(
+            root,
+            runner_module,
+            model,
+            runner_capabilities,
+            head_scope,
+            compaction,
+            describe,
+            probe,
+            require_complete_fetches,
+        )
+        .await
+        .map(|(plan, _)| plan)
+    }
+
+    /// Also answers the module catalog the plan was composed from. A module
+    /// that was away then isn't in the plan, and only that catalog shows why.
+    async fn compose_runner_head_plan_on_catalog(
+        &self,
+        root: &Path,
+        runner_module: &str,
+        model: &crate::runner_head::ModelRef,
+        runner_capabilities: RunnerCapabilities,
+        head_scope: HeadScope,
+        compaction: bool,
+        describe: &Value,
+        probe: bool,
+        require_complete_fetches: bool,
+    ) -> Result<(crate::fetch_plan::plan::FetchPlan, Vec<Value>), ErrorBody> {
         let (configuration, persona_options) =
             self.capture_runner_head_persona(&head_scope.agent_id, root, probe)?;
         let modules = if require_complete_fetches {
@@ -3211,7 +3240,7 @@ impl ManagerRuntime {
             .await?;
         plan.head_route_projection = Some(persona_options.into_route_projection(confined));
         plan.system_text_preset_required = preset_required;
-        Ok(plan)
+        Ok((plan, modules))
     }
 
     fn capture_runner_head_persona(

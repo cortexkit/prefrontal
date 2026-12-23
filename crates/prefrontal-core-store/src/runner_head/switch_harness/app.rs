@@ -107,7 +107,7 @@ switch_enum!(SwitchCall {
     ReleaseDestination => "release_destination", AbortSource => "abort_source",
     CommitThalamus => "commit_thalamus",
     InputLimit => "input_limit", Export => "export", AbortDestination => "abort_destination",
-    Leave => "leave", SettleSends => "settle_sends",
+    Leave => "leave", SettleSends => "settle_sends", PlanCompaction => "plan_compaction",
 });
 
 pub fn app_switch_steps(harness: &str) -> impl Iterator<Item = SwitchStep> + '_ {
@@ -721,6 +721,9 @@ impl AlfonsoCoreStore {
 
     /// Serialize the last delivery/epoch check with cancel and inbox receipts.
     /// Neither a replay nor a refusal changes the deadline.
+    ///
+    /// A chat that was imported without a move list has no memory to move, so
+    /// the two steps for it leave the step list here, in the same write.
     pub fn enter_app_runner_head_switch_postpoint(
         &self,
         id: &str,
@@ -730,6 +733,7 @@ impl AlfonsoCoreStore {
         self.with_conn(|c| {
             let tx = board_generations::transaction_with_behavior(c, TransactionBehavior::Immediate)?;
             let Some(switch) = load_app(&tx, id)? else {return Ok(NotRunning)};
+            let without_list = switch.imported_without_list();
             let app = switch.app.ok_or(rusqlite::Error::InvalidQuery)?;
             if switch.state != SwitchState::Running { return Ok(NotRunning); }
             if app.abort.is_some() { return Ok(Aborting); }
@@ -738,11 +742,12 @@ impl AlfonsoCoreStore {
             if tx.execute(
                 "UPDATE runner_head_harness_switch SET point_of_no_return_at_ms=?2, retry_deadline_ms=?3,
                  cancellable=0, step='code_history', until_ms=NULL,
-                 step_states_json=json_set(step_states_json,'$.check','done','$.code_history','running')
+                 step_states_json=json_set(CASE WHEN ?4 THEN json_remove(step_states_json,'$.move_memory','$.first_view')
+                   ELSE step_states_json END,'$.check','done','$.code_history','running')
                  WHERE switch_id=?1 AND origin='app' AND phase='open' AND state='running'
                   AND abort_code IS NULL AND point_of_no_return_at_ms IS NULL
                   AND held_at_ms IS NOT NULL AND source_received=0",
-                params![id, now, retry_deadline(now)],
+                params![id, now, retry_deadline(now), without_list],
             )? == 0 { return Ok(SourceReceived); }
             tx.commit_at(now)?;
             Ok(Entered)
@@ -779,6 +784,7 @@ impl AlfonsoCoreStore {
             && Some(step) != next
             && (expected, step) != (SwitchStep::Translate, SwitchStep::Check)
             && (expected, step) != (SwitchStep::WrapUp, SwitchStep::Export)
+            && (expected, step) != (SwitchStep::CodeHistory, SwitchStep::Start)
         {
             return Ok(false);
         }
@@ -798,6 +804,7 @@ impl AlfonsoCoreStore {
              WHERE switch_id=?1 AND origin='app' AND state='running' AND abort_code IS NULL AND step=?2
                AND json_type(step_states_json,?5) IS NOT NULL
               AND NOT (target_harness='broca' AND step='translate' AND ?3='check')
+              AND NOT (step='code_history' AND ?3='start' AND json_type(step_states_json,'$.move_memory') IS NOT NULL)
               AND (step<>?3 OR until_ms IS NOT ?7 OR json_extract(step_states_json,?5)<>?6)",
              params![id, expected.as_str(), step.as_str(), step_key(expected), step_key(step), state.as_str(), until_ms, installed_view, now.saturating_add(STALL_WINDOW_MS)],
         )? == 1))

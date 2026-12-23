@@ -15,11 +15,12 @@ use super::*;
 const LISTS: &str = "compaction-sealed-history-v1";
 
 /// The samples of the runner contract that belong to calls of other work: reading
-/// a chat with sealed parts, and releasing a part. The two packages are read by
+/// a chat with sealed parts, and releasing a part. The packages are read by
 /// the destination and never by us.
 const NOT_OURS: &[&str] = &[
     "README.md",
     "export-empty-package.jsonl",
+    "export-package-compaction.jsonl",
     "export-package.jsonl",
     "history-closed.json",
     "history-display-request.json",
@@ -222,23 +223,32 @@ fn export_import_and_leave_answers_are_read_whole() {
     let list = sample_bytes(LISTS, "move-single.json");
     assert_eq!(
         import.list,
-        MoveList {
+        Some(MoveList {
             id: "list-one".into(),
             messages: 1,
             bytes: list.len() as u64,
             sha256: format!("{:x}", Sha256::digest(&list)),
-        }
+        })
     );
     assert_eq!(
         value(MoveListRef {
             served_by: ListOwner::Destination,
-            list: import.list,
+            list: import.list.unwrap(),
         })
         .unwrap(),
         json!({
             "served_by": "destination", "id": "list-one", "messages": 1, "bytes": 1146,
             "sha256": "ffc62ad8db02fcdd125c324301719cee0ae2c24628193bb1b63c7209bc16352e",
         })
+    );
+    // The old session had no compaction provider, so there is nothing to list.
+    assert_eq!(
+        decode_import(answer_of("import-answer-no-list.json")),
+        Ok(Answer::Accepted(SealedImport {
+            session_id_new: "session-new".into(),
+            session_ref_new: "target-session".into(),
+            list: None,
+        }))
     );
     for (field, broken) in [("session_id_new", json!("")), ("list", json!({"id":"x"}))] {
         let mut answer = json_of("import-answer.json");

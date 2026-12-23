@@ -14,7 +14,7 @@ use prefrontal_core_store::{
     inbox::InboxTarget,
     open_migrated_for_tests,
     runner_head::{
-        switch_harness::{app::AppSwitchStall, SwitchHistory},
+        switch_harness::{app::AppSwitchStall, PlanPin, SwitchHistory},
         RunnerHeadBinding,
     },
     AlfonsoCoreStore,
@@ -87,6 +87,15 @@ pub struct State {
     pub freeze_refusal: Option<&'static str>,
     pub edit_list: Option<fn(&mut Vec<SealedPart>)>,
     pub import_refusal: Option<&'static str>,
+    /// The old session has a compaction provider, so an import answers a list.
+    pub lists: bool,
+    /// A plan composed now names a compaction provider.
+    pub plans_compaction: bool,
+    /// How often nobody can say yet whether it does.
+    pub plan_unread: usize,
+    /// The call after which `plans_compaction` turns true.
+    pub compaction_comes_with: Option<&'static str>,
+    pub may_get_stuck: bool,
     /// How the source fails to drop a package.
     pub release_failure: Option<CallFailure>,
 }
@@ -123,6 +132,22 @@ impl State {
         let chat = self.chats.get_mut(session).expect("a known chat");
         assert!(!chat.left, "{session} was left for good");
         chat
+    }
+
+    fn plan(&self) -> Value {
+        let mut plan = json!({"items": []});
+        if self.plans_compaction {
+            plan["compaction_item"] = json!({"provider": "magic-context", "preset": "head"});
+        }
+        plan
+    }
+
+    fn start(&mut self, binding: &RunnerHeadBinding) {
+        assert!(
+            self.lists || binding.plan["compaction_item"].is_null(),
+            "a compaction provider starts without the chat's memory"
+        );
+        self.chat(&binding.native_session).staged = false;
     }
 
     /// Seal every closed message. A runner lets its own last part grow and
@@ -186,7 +211,13 @@ impl World {
             self.stopped.notify_one();
             std::future::pending::<()>().await;
         }
-        let answer = act(&mut self.state());
+        let answer = {
+            let mut state = self.state();
+            if state.compaction_comes_with == Some(name) {
+                state.plans_compaction = true;
+            }
+            act(&mut state)
+        };
         if stop.is_some() {
             self.stopped.notify_one();
             std::future::pending::<()>().await;
@@ -294,12 +325,12 @@ impl SealedRunner for World {
                         // The harness may give the session an id of its own,
                         // which no route and no binding may ever use.
                         session_id_new: format!("own:{session}"),
-                        list: MoveList {
+                        list: state.lists.then(|| MoveList {
                             id: format!("list-{}", request.move_id),
                             messages: 3,
                             bytes: 30,
                             sha256: "list".into(),
-                        },
+                        }),
                     }
                 });
                 Answer::Accepted(import)
@@ -570,24 +601,41 @@ impl Start for World {
         .await
     }
 
+    async fn plans_compaction(&self, staged: &RunnerHeadBinding) -> CallResult<bool> {
+        self.call("plan_compaction", |state| {
+            assert!(state.chat(&staged.native_session).staged);
+            if state.plan_unread > 0 {
+                state.plan_unread -= 1;
+                return Err(CallFailure::transport("module_absent", "restarting", true));
+            }
+            Ok(state.plans_compaction)
+        })
+        .await
+    }
+
     /// The runtime's commit path, which for a sealed switch stops before finish.
-    async fn commit_thalamus(&self, switch_id: &str) -> CallResult<()> {
+    async fn commit_thalamus(&self, switch_id: &str) -> CallResult<Commit> {
         let store = &self.store;
         self.call("commit", |state| {
             let now = crate::clock::now_ms();
             let row = store.runner_head_switch(switch_id).unwrap().unwrap();
             let mut binding = row.destination.unwrap();
+            if binding.plan_identity.is_empty() {
+                binding.plan_identity = format!("plan-{switch_id}");
+                binding.plan = state.plan();
+                match store
+                    .pin_runner_head_switch_route_plan(switch_id, &binding, None)
+                    .unwrap()
+                {
+                    PlanPin::Pinned => {}
+                    PlanPin::MemoryLeftBehind => return Ok(Commit::MemoryLeftBehind),
+                    PlanPin::SwitchChanged => panic!("the switch changed under its commit"),
+                }
+            }
             state.once(&format!("{switch_id}:start"), &(), |state| {
-                state.chat(&binding.native_session).staged = false;
+                state.start(&binding);
             });
             if binding.adopted_at_ms.is_none() {
-                if binding.plan_identity.is_empty() {
-                    binding.plan_identity = format!("plan-{switch_id}");
-                    binding.plan = json!({"items": []});
-                    assert!(store
-                        .pin_runner_head_switch_plan(switch_id, &binding)
-                        .unwrap());
-                }
                 assert!(store.authorize_runner_head_switch_start(switch_id).unwrap());
                 assert!(store
                     .record_runner_head_switch_host_start(switch_id, &json!({}), now)
@@ -600,9 +648,9 @@ impl Start for World {
                 state.chats.retain(|_, chat| chat.frozen_by.is_none());
                 assert!(store.finish_runner_head_switch(switch_id, now).unwrap());
             }
+            Ok(Commit::Committed)
         })
-        .await;
-        Ok(())
+        .await
     }
 
     async fn compose_broca(
@@ -610,9 +658,8 @@ impl Start for World {
         switch_id: &str,
         _: &RunnerHeadBinding,
     ) -> CallResult<ComposedPlan> {
-        self.call("compose", |_| ()).await;
         Ok(ComposedPlan {
-            plan: json!({"items": []}),
+            plan: self.call("compose", |state| state.plan()).await,
             identity: format!("plan-{switch_id}"),
             route_projection: None,
         })
@@ -625,7 +672,7 @@ impl Start for World {
     ) -> CallResult<Answer<Value, Refused>> {
         self.call("first_send", |state| {
             state.once(&request.send_id, &(pinned, request), |state| {
-                state.chat(&pinned.native_session).staged = false;
+                state.start(pinned);
             });
         })
         .await;
@@ -659,8 +706,11 @@ impl Start for World {
 
 #[async_trait]
 impl Notices for World {
-    async fn person_stuck(&self, id: &str, episode: i64, _: &str) -> CallResult<()> {
-        panic!("{id} got stuck, episode {episode}")
+    async fn person_stuck(&self, id: &str, episode: i64, text: &str) -> CallResult<()> {
+        if !self.state().may_get_stuck {
+            panic!("{id} got stuck, episode {episode}")
+        }
+        self.notice(&format!("{id}:stuck:{episode}"), text).await
     }
 
     async fn alfonso_done(&self, _: &str, key: &str, text: &str) -> CallResult<()> {
@@ -781,6 +831,11 @@ impl Rig {
                 freeze_refusal: None,
                 edit_list: None,
                 import_refusal: None,
+                lists: true,
+                plans_compaction: true,
+                plan_unread: 0,
+                compaction_comes_with: None,
+                may_get_stuck: false,
                 release_failure: None,
             }),
             stopped: Arc::default(),

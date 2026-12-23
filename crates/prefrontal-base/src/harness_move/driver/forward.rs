@@ -116,6 +116,12 @@ impl Driver<'_> {
         if !row.scope_staged && !self.stage_destination(row, SwitchStep::Check)? {
             return Ok(());
         }
+        if row.imported_without_list() {
+            if !self.check_without_list(row).await? {
+                return Ok(());
+            }
+            return self.enter_postpoint();
+        }
         let answer = match reply(row, SwitchCall::Check)? {
             Some(
                 answer @ (MoveCheck::Ok
@@ -182,6 +188,10 @@ impl Driver<'_> {
             }
             _ => {}
         }
+        self.enter_postpoint()
+    }
+
+    fn enter_postpoint(&self) -> Result<(), CoreStoreError> {
         if self
             .store()
             .enter_app_runner_head_switch_postpoint(self.id, self.now())?

@@ -652,9 +652,12 @@ fn broca_adoption_needs_a_pinned_plan_and_an_accepted_first_send() {
     assert!(!store.confirm_runner_head_switch_adopted(id, 17).unwrap());
     target.plan_identity = source.plan_identity.clone();
     target.plan = source.plan.clone();
-    assert!(store
-        .pin_runner_head_switch_route_plan(id, &target, Some(after.clone()))
-        .unwrap());
+    assert!(
+        store
+            .pin_runner_head_switch_route_plan(id, &target, Some(after.clone()))
+            .unwrap()
+            == PlanPin::Pinned
+    );
     assert_eq!(
         store.applied_head_route_plan(&source).unwrap(),
         (source.plan.clone(), PlanRoutes::Projected(Some(before)))

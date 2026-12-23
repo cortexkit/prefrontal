@@ -1,9 +1,10 @@
 use prefrontal_base::harness_move::ports::{
-    Answer, CallFailure, CallResult, ComposedPlan, FirstSend, Refused, Start,
+    Answer, CallFailure, CallResult, Commit, ComposedPlan, FirstSend, Refused, Start,
 };
 use prefrontal_core_store::runner_head_typed::PreparedFirstSend;
 
 use super::*;
+use crate::fetch_plan::{admission::compaction_undecided, plan::FetchPlan};
 use crate::harness_move_clients::model_runner::start_failure;
 
 fn not_sent(error: impl std::fmt::Debug) -> CallFailure {
@@ -24,48 +25,41 @@ impl Start for ManagerRuntime {
         input_tokens(fact.context_window?, fact.max_output_tokens)
     }
 
-    async fn commit_thalamus(&self, switch_id: &str) -> CallResult<()> {
+    async fn plans_compaction(&self, staged: &RunnerHeadBinding) -> CallResult<bool> {
+        let (plan, modules) = self.compose_staged(staged).await?;
+        if let Some(module) =
+            compaction_undecided(&plan, &modules, &staged.harness, &staged.runner_module)
+        {
+            return Err(CallFailure::transport(
+                "module_absent",
+                format!("{module} isn't answering, so nobody can say whether the new chat gets a compaction provider"),
+                true,
+            ));
+        }
+        Ok(!plan.value["compaction_item"].is_null())
+    }
+
+    async fn commit_thalamus(&self, switch_id: &str) -> CallResult<Commit> {
         let row = load(&self.store, switch_id).map_err(not_sent)?;
         let destination = row
             .destination
             .filter(|binding| row.origin == SwitchOrigin::App && binding.runner_module == RUNNER)
             .ok_or_else(|| not_sent("no staged Thalamus destination"))?;
-        commit(&self.store, self, switch_id, &destination.native_session)
-            .await
-            .map(|_| ())
-            .map_err(|error| match error.code.as_str() {
+        match commit(&self.store, self, switch_id, &destination.native_session).await {
+            Ok(_) => Ok(Commit::Committed),
+            Err(error) => match error.code.as_str() {
+                MEMORY_LEFT_BEHIND => Ok(Commit::MemoryLeftBehind),
                 "runner_head_switch_store"
                 | "runner_head_switch_draining"
-                | "runner_head_switch_plan_failed" => not_sent(error.message),
-                "runner_head_switch_host_plan_mismatch" => CallFailure::UnreadableReply,
-                _ => start_failure(error),
-            })
+                | "runner_head_switch_plan_failed" => Err(not_sent(error.message)),
+                "runner_head_switch_host_plan_mismatch" => Err(CallFailure::UnreadableReply),
+                _ => Err(start_failure(error)),
+            },
+        }
     }
 
     async fn compose_broca(&self, _: &str, staged: &RunnerHeadBinding) -> CallResult<ComposedPlan> {
-        let (mut port, scope) = self
-            .staged_runner_port(staged, true)
-            .await
-            .map_err(not_sent)?;
-        let reply = port.describe().await.map_err(start_failure)?;
-        let describe =
-            check_runner_head_describe(&staged.runner_module, Ok(reply)).map_err(start_failure)?;
-        if !crate::fetch_plan::admission::describe_advertises_plans(&describe) {
-            return Err(CallFailure::UnreadableReply);
-        }
-        let model = runner_head::binding_model(staged).map_err(not_sent)?;
-        let composed = self
-            .compose_runner_head_plan(
-                Path::new(&staged.project_root),
-                &staged.runner_module,
-                &model,
-                runner_capabilities(&describe),
-                scope,
-                true,
-                &describe,
-            )
-            .await
-            .map_err(not_sent)?;
+        let (composed, _) = self.compose_staged(staged).await?;
         // The driver pins this plan in the switch before attempting the send.
         Ok(ComposedPlan {
             plan: composed.value,
@@ -97,6 +91,44 @@ impl Start for ManagerRuntime {
         SwitchRunner::end_binding(self, source, row.source_epoch)
             .await
             .map_err(start_failure)
+    }
+}
+
+impl ManagerRuntime {
+    /// The plan a staged session is started with, and the module catalog it was
+    /// composed from.
+    async fn compose_staged(
+        &self,
+        staged: &RunnerHeadBinding,
+    ) -> CallResult<(FetchPlan, Vec<Value>)> {
+        let (mut port, scope) = self
+            .staged_runner_port(staged, true)
+            .await
+            .map_err(not_sent)?;
+        let reply = port.describe().await.map_err(start_failure)?;
+        let describe =
+            check_runner_head_describe(&staged.runner_module, Ok(reply)).map_err(start_failure)?;
+        if !crate::fetch_plan::admission::describe_advertises_plans(&describe) {
+            return Err(CallFailure::UnreadableReply);
+        }
+        let model = runner_head::binding_model(staged).map_err(not_sent)?;
+        let probe = self
+            .store
+            .runner_head_is_probe(&scope.agent_id)
+            .map_err(not_sent)?;
+        self.compose_runner_head_plan_on_catalog(
+            Path::new(&staged.project_root),
+            &staged.runner_module,
+            &model,
+            runner_capabilities(&describe),
+            scope,
+            true,
+            &describe,
+            probe,
+            true,
+        )
+        .await
+        .map_err(not_sent)
     }
 }
 

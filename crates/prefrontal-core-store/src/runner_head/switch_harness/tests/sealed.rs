@@ -526,6 +526,87 @@ fn only_a_sealed_switch_can_go_to_pi() {
     assert!(!store.restart_sealed_switch_as_copy("app", 15).unwrap());
 }
 
+/// Without a move list there is no memory to move, so its steps leave the list
+/// and no plan may bring a compaction provider. With one, nothing is skipped.
+#[test]
+fn a_chat_imported_without_a_list_skips_its_memory_and_takes_no_compaction_provider() {
+    let list = json!({"id": "list", "messages": 1, "bytes": 1, "sha256": "sum"});
+    for list in [Some(list), None] {
+        let with_list = list.is_some();
+        let (_dir, store, source) = fixture();
+        start_sealed(&store, &source, "claude-code");
+        answer(&store, SealedFreezeReply::Frozen(Some(&history(5))), 12);
+        assert!(store.mark_runner_head_switch_drained("app", 13).unwrap());
+        attempt(&store, SwitchCall::Import, 13);
+        let mut import = json!({"session_id_new": "new", "session_ref_new": "ref"});
+        if let Some(list) = list {
+            import["list"] = list;
+        }
+        assert!(store
+            .record_app_runner_head_switch_call_reply("app", SwitchCall::Import, &import, 13)
+            .unwrap());
+        let row = store.runner_head_switch("app").unwrap().unwrap();
+        assert_eq!(row.imported_without_list(), !with_list);
+        let mut target = destination(&source, "claude-code", "thalamus-harness");
+        assert!(store.stage_runner_head_switch("app", &target, 14).unwrap());
+        assert_eq!(
+            store
+                .enter_app_runner_head_switch_postpoint("app", 15)
+                .unwrap(),
+            AppSwitchPostpoint::Entered
+        );
+        let steps = app(&store).steps;
+        for memory in [SwitchStep::MoveMemory, SwitchStep::FirstView] {
+            assert_eq!(steps.contains_key(&memory), with_list, "{memory:?}");
+        }
+        assert_eq!(steps[&SwitchStep::Check], SwitchStepState::Done);
+        assert_eq!(steps[&SwitchStep::CodeHistory], SwitchStepState::Running);
+        for (step, allowed) in [
+            (SwitchStep::Start, !with_list),
+            (SwitchStep::MoveMemory, with_list),
+        ] {
+            assert_eq!(
+                store
+                    .set_app_runner_head_switch_step(
+                        "app",
+                        SwitchStep::CodeHistory,
+                        step,
+                        SwitchStepState::Running,
+                        None,
+                        16
+                    )
+                    .unwrap(),
+                allowed,
+                "{step:?}"
+            );
+        }
+
+        target.plan_identity = "new-plan".into();
+        target.plan = json!({"compaction_item": {"provider": "magic-context"}});
+        assert_eq!(
+            store
+                .pin_runner_head_switch_route_plan("app", &target, None)
+                .unwrap(),
+            if with_list {
+                PlanPin::Pinned
+            } else {
+                PlanPin::MemoryLeftBehind
+            }
+        );
+        target.plan = json!({});
+        assert_eq!(
+            store
+                .pin_runner_head_switch_route_plan("app", &target, None)
+                .unwrap(),
+            if with_list {
+                PlanPin::SwitchChanged
+            } else {
+                PlanPin::Pinned
+            }
+        );
+    }
+}
+
 #[test]
 fn a_sealed_switch_finishes_only_with_its_list_and_after_the_old_session_was_left() {
     for missing in ["list", "leave", "nothing"] {

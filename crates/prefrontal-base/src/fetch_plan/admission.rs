@@ -159,6 +159,50 @@ pub fn catalog_advertises_compaction(modules: &[Value], runner: &str) -> bool {
     })
 }
 
+/// The module that must answer before a head plan without a compaction item
+/// means that the head gets no compaction provider, or `None` when the plan
+/// settles it.
+///
+/// Composition leaves the item out without an error when the catalog lacks the
+/// runner's or the provider's declaration, and both lack theirs while the module
+/// restarts. `modules` is the catalog the plan was composed from.
+pub fn compaction_undecided(
+    plan: &super::plan::FetchPlan,
+    modules: &[Value],
+    harness: &str,
+    runner: &str,
+) -> Option<&'static str> {
+    use super::provider::ProviderObservation;
+
+    if !plan.value["compaction_item"].is_null() {
+        return None;
+    }
+    let up = |name: &str| {
+        modules.iter().find(|module| {
+            module["module_id"] == name
+                && module.get("state").is_none_or(|state| state == "running")
+                && module["ready"] != false
+        })
+    };
+    // A harness without a measured pair never compacts, whoever is away.
+    super::plan::head_compaction_benchmarks(harness)
+        .iter()
+        .filter(|(hosting, _)| *hosting == runner)
+        .find_map(|(hosting, provider)| {
+            if up(hosting).is_none() {
+                return Some(*hosting);
+            }
+            let unanswered = up(provider).is_none_or(|entry| {
+                super::context_provider::claims(entry)
+                    && matches!(
+                        plan.provider_observations.get(*provider),
+                        Some(ProviderObservation::Unavailable { .. })
+                    )
+            });
+            unanswered.then_some(*provider)
+        })
+}
+
 /// Older plan-capable runners reject optional tool items. Only an explicit
 /// advertisement makes it safe to include nonessential tool providers.
 pub fn describe_advertises_optional_tools(reply: &Value) -> bool {
@@ -501,6 +545,111 @@ mod broca_session_change_tests {
                 [serde_json::json!({"module_id":"runner", "capabilities":{"provides":roles}})];
             assert_eq!(catalog_advertises_compaction(&modules, "runner"), expected);
             assert!(!catalog_advertises_compaction(&modules, "other-runner"));
+        }
+    }
+}
+
+#[cfg(test)]
+mod compaction_undecided_tests {
+    use super::super::{plan::build_plan, provider::ProviderObservation};
+    use super::*;
+    use serde_json::json;
+
+    /// Composition leaves the item out without a word in all of these. Only the
+    /// ones where everybody answered mean "no compaction provider".
+    #[test]
+    fn a_plan_without_compaction_settles_it_only_when_both_sides_answered() {
+        let provides = |module: &str| match module {
+            "broca" => json!({"provides":["compaction-runner/v1"]}),
+            _ => json!({"provides":["tool-provider/v1", "compaction-provider/v2"]}),
+        };
+        let up = |module: &str| json!({"module_id":module, "capabilities":provides(module)});
+        let with = |mut entry: Value, member: &str, value: Value| {
+            entry[member] = value;
+            entry
+        };
+        let (runner, memory) = (up("broca"), up("magic-context"));
+        let unavailable = ProviderObservation::Unavailable {
+            stage: "tool.catalog",
+            error: "warming".into(),
+        };
+        let bare = json!({"module_id":"magic-context"});
+        let cases = [
+            (
+                "both answered",
+                vec![runner.clone(), memory.clone()],
+                None,
+                None,
+            ),
+            (
+                "the module can't compact",
+                vec![runner.clone(), bare.clone()],
+                None,
+                None,
+            ),
+            (
+                "a module that can't compact isn't asked",
+                vec![runner.clone(), bare],
+                Some(unavailable.clone()),
+                None,
+            ),
+            (
+                "no memory module in the catalog",
+                vec![runner.clone()],
+                None,
+                Some("magic-context"),
+            ),
+            (
+                "it restarts",
+                vec![
+                    runner.clone(),
+                    with(memory.clone(), "state", json!("restarting")),
+                ],
+                None,
+                Some("magic-context"),
+            ),
+            (
+                "it isn't ready",
+                vec![runner.clone(), with(memory.clone(), "ready", json!(false))],
+                None,
+                Some("magic-context"),
+            ),
+            (
+                "it didn't answer",
+                vec![runner, memory.clone()],
+                Some(unavailable),
+                Some("magic-context"),
+            ),
+            (
+                "no runner in the catalog",
+                vec![memory],
+                None,
+                Some("broca"),
+            ),
+        ];
+        for (case, modules, observation, expected) in cases {
+            let mut plan = build_plan(&Default::default()).unwrap();
+            if let Some(observation) = observation {
+                plan.provider_observations
+                    .insert("magic-context".into(), observation);
+            }
+            assert_eq!(
+                compaction_undecided(&plan, &modules, "broca", "broca"),
+                expected,
+                "{case}"
+            );
+            // Nobody has to answer for a harness that never compacts.
+            assert_eq!(
+                compaction_undecided(&plan, &modules, "codex", "thalamus-harness"),
+                None,
+                "{case}"
+            );
+            plan.value["compaction_item"] = json!({"provider":"magic-context"});
+            assert_eq!(
+                compaction_undecided(&plan, &modules, "broca", "broca"),
+                None,
+                "{case}"
+            );
         }
     }
 }

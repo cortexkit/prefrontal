@@ -168,7 +168,12 @@ impl Driver<'_> {
                 }
             }
         }
-        self.advance(SwitchStep::CodeHistory, SwitchStep::MoveMemory)
+        let next = if row.imported_without_list() {
+            SwitchStep::Start
+        } else {
+            SwitchStep::MoveMemory
+        };
+        self.advance(SwitchStep::CodeHistory, next)
     }
 
     async fn first_view(&self, row: &HarnessSwitch) -> Result<(), CoreStoreError> {
