@@ -36,7 +36,7 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: 0
       CARGO_PROFILE_DEV_STRIP: symbols
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
@@ -73,7 +73,7 @@ jobs:
           # The components rust-toolchain.toml lists; anything missing there
           # would be downloaded again by rustup at the first cargo call.
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           prefix-key: public-rust-v1
           shared-key: public-rust
@@ -114,7 +114,7 @@ jobs:
       # already passed; rerun jobs replace their own artifacts. After the
       # one-day retention period expires, re-run all jobs.
       - name: Upload workspace test archive
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: rust-tests
           path: ${{ runner.temp }}/ci-rust-tests.tar.zst
@@ -123,7 +123,7 @@ jobs:
           compression-level: 0
           retention-days: 1
       - name: Upload public test selection
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: public-selection
           path: ${{ runner.temp }}/public-selection.json
@@ -150,7 +150,7 @@ jobs:
     env:
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
@@ -201,7 +201,7 @@ jobs:
       # Read this workflow run via the Actions API so a shard retried on its
       # own can still fetch the successful build from an earlier attempt.
       - name: Download workspace test archive
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: rust-tests
           path: ${{ runner.temp }}
@@ -223,7 +223,7 @@ jobs:
           public_filter=$(python3 scripts/ci/public-tests.py filter)
           /usr/bin/time -p cargo nextest run --profile default --archive-file "$RUNNER_TEMP/ci-rust-tests.tar.zst" --workspace-remap "$GITHUB_WORKSPACE" --extract-to "$GITHUB_WORKSPACE" --extract-overwrite --no-fail-fast --partition hash:${{ matrix.partition }}/8 --message-format libtest-json-plus -E "$public_filter" > "$RUNNER_TEMP/partition-${{ matrix.partition }}.jsonl"
       - name: Upload partition completions
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: public-partition-${{ matrix.partition }}
           path: ${{ runner.temp }}/partition-${{ matrix.partition }}.jsonl
@@ -239,7 +239,7 @@ jobs:
     env:
       CARGO_PROFILE_DEV_DEBUG: 0
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
@@ -267,7 +267,7 @@ jobs:
         with:
           toolchain: ${{ steps.inputs.outputs.rust-toolchain }}
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           prefix-key: public-rust-v1
           shared-key: public-rust
@@ -335,20 +335,20 @@ jobs:
             echo "::error::rust: build=$BUILD_RESULT tests=$TEST_RESULT checks=$CHECKS_RESULT" >&2
             exit 1
           fi
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       # The same run-scoped API read includes reports from shards that were
       # already green and therefore did not run again.
       - name: Download public test selection
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: public-selection
           path: ${{ runner.temp }}/test-accounting
           github-token: ${{ github.token }}
           run-id: ${{ github.run_id }}
       - name: Download every partition completion report
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: public-partition-*
           path: ${{ runner.temp }}/test-accounting

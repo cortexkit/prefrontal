@@ -5,7 +5,7 @@ on:
     tags: ['v*']
   # A manual run is a maintainer's signing rehearsal: it builds, signs, notarizes and
   # verifies without writing to GitHub Releases. It needs the project's Apple credentials,
-  # which are secrets of the `release` environment, and fails in a fork without them.
+  # which are GitHub secrets, and fails in a fork without them.
   workflow_dispatch:
 
 permissions:
@@ -28,7 +28,7 @@ jobs:
       version: ${{ steps.source.outputs.version }}
       rust-toolchain: ${{ steps.inputs.outputs.rust-toolchain }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -101,8 +101,7 @@ jobs:
     needs: verify
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
-    # The signing credentials belong to this environment, which admits only main
-    # and version tags. A workflow changed on another branch can't read them.
+    # An environment can hold approval rules and limits on the branches it serves.
     environment: release
     strategy:
       fail-fast: false
@@ -141,7 +140,7 @@ jobs:
         if: runner.os == 'Windows'
         run: git config --global core.autocrlf false
 
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.verify.outputs.revision }}
           persist-credentials: false
@@ -277,7 +276,7 @@ jobs:
           repository: https://github.com/cortexkit/prefrontal
           archive: target/release-assets/ck-prefrontal-${{ matrix.target }}.zip
 
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: build-${{ matrix.target }}
           path: target/release-assets/
@@ -291,12 +290,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.verify.outputs.revision }}
           persist-credentials: false
 
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: build-*
           path: built-assets
@@ -323,7 +322,7 @@ jobs:
           first-version: 0.1.0
           changes: .cortexkit/release-notes/v${{ needs.verify.outputs.version }}.md
 
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-assets
           path: release-assets/
@@ -331,7 +330,7 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-text
           path: release-text/
@@ -347,12 +346,12 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-assets
           path: release-assets
 
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-text
           path: release-text
