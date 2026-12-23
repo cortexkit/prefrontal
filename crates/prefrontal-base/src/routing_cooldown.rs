@@ -4595,7 +4595,7 @@ pub mod v1_select_wire_tests {
         );
         for expected in [
             "openai/gpt-6.1-sol: quota wall, next check 2026-11-04T06:35:00Z",
-            "xai/grok-4.7: switched off in routing settings; ",
+            "xai/grok-4.7: used only when named (routing settings); ",
             "825 others: 554 unscored",
         ] {
             assert!(
@@ -4641,12 +4641,12 @@ pub mod v1_select_wire_tests {
             "{readable}"
         );
         assert!(
-            readable.contains("p/excluded-003: switched off in routing settings; "),
+            readable.contains("p/excluded-003: used only when named (routing settings); "),
             "{readable}"
         );
         assert!(!readable.contains("p/excluded-004"), "{readable}");
         assert!(
-            readable.contains("; 136 more that meet the request: 136 switched off in routing settings; 2 others: 2 quota wall)"),
+            readable.contains("; 136 more that meet the request: 136 used only when named (routing settings); 2 others: 2 quota wall)"),
             "{readable}"
         );
     }

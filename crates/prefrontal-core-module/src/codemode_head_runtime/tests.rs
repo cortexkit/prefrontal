@@ -1728,7 +1728,7 @@ async fn work_run_routing_refusal_after_policy_refusal_names_the_actionable_mode
     assert_eq!(summary, format!(concat!(
         "Retried work {}; launch refused: provider_policy_refusal_no_route: OpenAI refused this brief before, so openai/gpt-6.2-sol is left out, and no other model meets iq 85.\n",
         "Held for the subscription reserve: Claude Opus 5.5.\n",
-        "Models that meet it but are switched off in routing settings: Claude Opus 5.5 (4 routes), Claude Fable 5.2 (4), Gemini 4 Carbon (5), GPT-6.3 Astra (4).\n",
+        "Meet it, but are used only when named (routing settings): Claude Opus 5.5 (4 routes), Claude Fable 5.2 (4), Gemini 4 Carbon (5), GPT-6.3 Astra (4).\n",
         "Lower iq, reword the brief, or rerun with retry_refused_provider=true and a replacement prompt.\n",
         "Routing's full answer is kept on this work item's failed run."
     ), item));

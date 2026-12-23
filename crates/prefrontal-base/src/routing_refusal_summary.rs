@@ -54,12 +54,53 @@ pub fn routing_refusal_summary(evidence: &str) -> String {
         (true, None) => "Routing found no model.".into(),
         (false, _) => field(&refusal.message, 180),
     };
+    let undecided = undecided_paid_plans(&refusal);
     format!(
-        "{}: {cause}{}{}",
+        "{}: {cause}{}{}{}",
         field(refusal.code.as_str(), 48),
-        render_blockers(blocking_routes(&refusal)),
+        paid_choice_line(&undecided),
+        render_blockers(
+            blocking_routes(&refusal).filter(|blocker| !waits_for_paid_choice(
+                blocker.reason,
+                blocker.provider,
+                &undecided
+            ))
+        ),
         retry_advice(&refusal)
     )
+}
+
+/// The pay-per-use plans that could do the job, while the person hasn't said yet
+/// whether they may be used without naming a model.
+pub(super) fn undecided_paid_plans(refusal: &Refusal) -> Vec<&str> {
+    array(
+        refusal
+            .detail
+            .get("paid_choice")
+            .and_then(|choice| choice.get("plans")),
+    )
+    .iter()
+    .filter_map(Value::as_str)
+    .collect()
+}
+
+/// Routing lists the models of an undecided plan as left out by a setting. The
+/// sentence about the plan says why, and what changes it.
+pub(super) fn waits_for_paid_choice(reason: &str, provider: &str, undecided: &[&str]) -> bool {
+    reason == "excluded_by_operator" && undecided.contains(&provider)
+}
+
+pub(super) fn paid_choice_sentence(undecided: &[&str]) -> Option<String> {
+    (!undecided.is_empty()).then(|| {
+        format!(
+            "A pay-per-use key could do this job ({}), but the person hasn't decided about it yet. They can allow it in the AI Model Routing settings.",
+            field(&undecided.join(", "), 80)
+        )
+    })
+}
+
+fn paid_choice_line(undecided: &[&str]) -> String {
+    paid_choice_sentence(undecided).map_or_else(String::new, |sentence| format!("\n{sentence}"))
 }
 
 /// What the caller can do when a suitable model is only out of quota or busy.
@@ -192,7 +233,9 @@ fn blocking_routes(refusal: &Refusal) -> impl Iterator<Item = Blocker<'_>> + Clo
 
 fn reason_label(reason: &str) -> &str {
     match reason {
-        "excluded_by_operator" => "Models that meet it but are switched off in routing settings",
+        // Built-in rules leave models out as well, so nobody need have
+        // switched anything off.
+        "excluded_by_operator" => "Meet it, but are used only when named (routing settings)",
         "subscription_reserve" => "Held for the subscription reserve",
         "excluded" => "Left out for this request",
         "quota_exhausted" => "Out of quota",
@@ -209,7 +252,7 @@ fn reason_label(reason: &str) -> &str {
 
 /// Which blocked models to name first when not all fit. One that only waits for
 /// quota or a free slot tells the reader that the same request works later. One
-/// that the operator switched off changes nothing for them.
+/// that a setting leaves out changes nothing for them.
 fn blocker_rank(reason: &str) -> u8 {
     match reason {
         "subscription_reserve"
@@ -324,8 +367,33 @@ mod tests {
             text,
             "no_route: No model meets the requested iq and eq.\n\
              Held for the subscription reserve: waiting.\n\
-             Models that meet it but are switched off in routing settings: off-1, off-2, off-3.\n\
+             Meet it, but are used only when named (routing settings): off-1, off-2, off-3.\n\
              Launch it again later, when quota is back, or lower iq now."
+        );
+    }
+
+    #[test]
+    fn an_undecided_pay_per_use_key_is_named_instead_of_its_left_out_models() {
+        let mut refusal = Refusal::no_route(NoRouteReason::AllInadequate, None);
+        refusal
+            .detail
+            .insert("paid_choice".into(), json!({"plans": ["example-ai"]}));
+        refusal.detail.insert(
+            "blockingCauses".into(),
+            json!([{"reason":"excluded_by_operator", "count":2, "adequateRoutes":[
+                {"routeKey":"example-ai/large"}, {"routeKey":"other/free-model"},
+            ]}]),
+        );
+        let error = v1_select_refusal_error(&refusal);
+        assert_eq!(
+            routing_refusal_summary(&error),
+            "no_route: No model meets the requested iq and eq.\n\
+             A pay-per-use key could do this job (example-ai), but the person hasn't decided about it yet. They can allow it in the AI Model Routing settings.\n\
+             Meet it, but are used only when named (routing settings): free-model."
+        );
+        assert_eq!(
+            crate::routing_cooldown::readable_select_error(&error),
+            "no model route was available (A pay-per-use key could do this job (example-ai), but the person hasn't decided about it yet. They can allow it in the AI Model Routing settings; other/free-model: used only when named (routing settings))"
         );
     }
 
@@ -352,7 +420,7 @@ mod tests {
             "no_route: No model meets the requested iq and eq.\n\
              Out of quota: empty-1, empty-2.\n\
              No sign-in with access: no-access.\n\
-             Models that meet it but are switched off in routing settings: off-1.\n\
+             Meet it, but are used only when named (routing settings): off-1.\n\
              Launch it again after 2027-01-15T08:00:00Z, or lower iq now."
         );
     }
@@ -386,7 +454,7 @@ mod tests {
                 include_str!("../../../test-vectors/route-refusal-reset-v1/switched-off-no-time.json"),
                 &[
                     "\nNot available right now: model-a",
-                    "\nModels that meet it but are switched off in routing settings: model-c.",
+                    "\nMeet it, but are used only when named (routing settings): model-c.",
                 ][..],
             ),
         ] {

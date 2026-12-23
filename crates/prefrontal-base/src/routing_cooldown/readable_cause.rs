@@ -1,5 +1,6 @@
 //! Routing's refusals as the short causes an agent reads in a sidekick answer.
 
+use super::refusal_summary::{paid_choice_sentence, undecided_paid_plans, waits_for_paid_choice};
 use super::*;
 
 /// A selection error as one short line for a result an agent reads. Routing's
@@ -81,7 +82,11 @@ fn no_route_lines(refusal: &Refusal) -> Vec<String> {
             None => "No runner and harness can host this kind of work. This doesn't clear by waiting.".into(),
         }];
     }
-    let mut lines = Vec::new();
+    let undecided = undecided_paid_plans(refusal);
+    let mut lines: Vec<String> = paid_choice_sentence(&undecided)
+        .map(|sentence| sentence.trim_end_matches('.').to_owned())
+        .into_iter()
+        .collect();
     let mut others = std::collections::BTreeMap::<String, usize>::new();
     // Routes that would meet the demand, with the time each may clear. Only a
     // few are named; when routing settings switch off hundreds, naming each
@@ -102,6 +107,10 @@ fn no_route_lines(refusal: &Refusal) -> Vec<String> {
                 let Some(key) = route.get("routeKey").and_then(Value::as_str) else {
                     continue;
                 };
+                let provider = key.split_once('/').map_or(key, |(provider, _)| provider);
+                if waits_for_paid_choice(reason, provider, &undecided) {
+                    continue;
+                }
                 let reset = route
                     .get("resetAtMs")
                     .and_then(Value::as_f64)
@@ -178,8 +187,8 @@ fn blocking_cause_label(reason: &str) -> String {
         "quota_exhausted" => "quota wall".into(),
         "unscored_awaiting_placement" => "unscored".into(),
         "credential_unentitled" => "credential not entitled".into(),
-        // A deliberate setting the person can change, not a fault that clears.
-        "excluded_by_operator" => "switched off in routing settings".into(),
+        // The person can change this setting. A request that names the model can use it.
+        "excluded_by_operator" => "used only when named (routing settings)".into(),
         other => other.replace('_', " "),
     }
 }
