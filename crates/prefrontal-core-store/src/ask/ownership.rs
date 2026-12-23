@@ -1,5 +1,5 @@
 use super::{err, AlfonsoCoreStore, AskStoreError};
-use rusqlite::{params, Connection};
+use rusqlite::{Connection, OptionalExtension};
 
 impl AlfonsoCoreStore {
     /// A head's own user ask follows its agent, but placement under a head is
@@ -25,10 +25,18 @@ pub(super) fn head_owns_user_ask_in(
     let Some(agent) = caller_head_agent.filter(|agent| !agent.is_empty()) else {
         return Ok(false);
     };
-    // Older rows can lack stored attribution. Use the creator session only if
-    // its saved bindings all name the same agent; a task's head is not its creator.
-    conn.prepare_cached(&head_ownership_sql("?1", "?2"))?
-        .query_row(params![id, agent], |r| r.get(0))
+    let filed: Option<(String, Option<String>)> = conn
+        .prepare_cached(&format!(
+            "SELECT asker_session_id, asker_agent_id FROM ask_requests
+             WHERE request_id=?1 AND recipient_kind='user' AND task_id IS NULL
+               AND {NOT_PARKED_SQL}"
+        ))?
+        .query_row([id], |row| Ok((row.get(0)?, row.get(1)?)))
+        .optional()?;
+    match filed {
+        Some((session, stored)) => head_owns_session_asks(conn, &session, stored.as_deref(), agent),
+        None => Ok(false),
+    }
 }
 
 /// Whether a head reading its board could open this ask with its ask tool,
@@ -45,7 +53,7 @@ pub(crate) fn ask_visible_to_head(
         return Ok(None);
     };
     // Some rows store the session with an `alfonso:` prefix (see the ownership
-    // query below). Compare without it so a spelling difference never marks an
+    // rule below). Compare without it so a spelling difference never marks an
     // ask unreadable.
     let native = |value: &str| value.strip_prefix("alfonso:").unwrap_or(value).to_owned();
     let session = native(session);
@@ -58,24 +66,53 @@ pub(crate) fn ask_visible_to_head(
     head_owns_user_ask_in(conn, id, Some(agent)).map(Some)
 }
 
-// Both individual access and list selection must apply the same ownership rule.
-pub(super) fn head_ownership_sql(id: &str, agent: &str) -> String {
-    format!(
-        "WITH creator AS (
-           SELECT a.request_id, a.asker_session_id, a.asker_agent_id,
-              CASE WHEN substr(a.asker_session_id,1,8)='alfonso:'
-                THEN substr(a.asker_session_id,9) ELSE a.asker_session_id END AS native
-           FROM ask_requests a WHERE a.request_id={id} AND a.recipient_kind='user' AND a.task_id IS NULL
-         )
-         SELECT EXISTS(SELECT 1 FROM creator a
-           WHERE NOT EXISTS (SELECT 1 FROM manager_task t WHERE t.session_id IN (a.asker_session_id,a.native)
-               OR t.background_task_id IN (a.asker_session_id,a.native))
-             AND NOT EXISTS (SELECT 1 FROM session_scope s WHERE s.kind='worker'
-               AND (s.bound_session IN (a.asker_session_id,a.native) OR s.scope_ref IN (a.asker_session_id,a.native)))
-             AND NOT EXISTS (SELECT 1 FROM agent_sidekick_work w WHERE w.session_id IN (a.asker_session_id,a.native))
-             AND NOT EXISTS (SELECT 1 FROM policy_parked_ask p WHERE p.ask_id=a.request_id)
-             AND COALESCE(a.asker_agent_id, (SELECT MIN(b.agent_id) FROM ask_session_agent b
-               WHERE b.session IN (a.asker_session_id,a.native) AND b.agent_id <> ''
-                HAVING COUNT(DISTINCT b.agent_id)=1))={agent})",
-    )
+/// An ask that waits for a policy decision belongs to that policy, not to a head.
+/// The condition is written for a query over `ask_requests`.
+pub(super) const NOT_PARKED_SQL: &str = "NOT EXISTS (SELECT 1 FROM policy_parked_ask p
+    WHERE p.ask_id=ask_requests.request_id)";
+
+const HEAD_SESSION_SQL: &str = "SELECT
+    NOT EXISTS (SELECT 1 FROM manager_task t WHERE t.session_id IN (?1,?2)
+        OR t.background_task_id IN (?1,?2))
+    AND NOT EXISTS (SELECT 1 FROM session_scope s WHERE s.kind='worker'
+        AND (s.bound_session IN (?1,?2) OR s.scope_ref IN (?1,?2)))
+    AND NOT EXISTS (SELECT 1 FROM agent_sidekick_work w WHERE w.session_id IN (?1,?2))";
+
+const SESSION_AGENT_SQL: &str = "SELECT MIN(agent_id) FROM ask_session_agent
+    WHERE session IN (?1,?2) AND agent_id <> '' HAVING COUNT(DISTINCT agent_id)=1";
+
+/// Whether the user asks filed from `session` with this stored agent are `agent`'s
+/// own. Reading one ask and listing asks both decide by this rule. The answer is the
+/// same for all asks of one session, so a list decides once per session.
+///
+/// A worker's or sidekick's ask can carry its head's agent, but it isn't the head's
+/// ask. Older asks have no stored agent; they count only if every record of which
+/// agent used their session names the same agent.
+pub(super) fn head_owns_session_asks(
+    conn: &Connection,
+    session: &str,
+    stored_agent: Option<&str>,
+    agent: &str,
+) -> rusqlite::Result<bool> {
+    if stored_agent.is_some_and(|stored| stored != agent) {
+        return Ok(false);
+    }
+    // Some rows store the session with an `alfonso:` prefix.
+    let names = [session, session.strip_prefix("alfonso:").unwrap_or(session)];
+    if !conn
+        .prepare_cached(HEAD_SESSION_SQL)?
+        .query_row(names, |row| row.get::<_, bool>(0))?
+    {
+        return Ok(false);
+    }
+    if stored_agent.is_some() {
+        return Ok(true);
+    }
+    // The session is bound as a parameter, so SQLite looks it up in every part of
+    // the view. Joined to another table's column, it would read the whole view.
+    let bound: Option<String> = conn
+        .prepare_cached(SESSION_AGENT_SQL)?
+        .query_row(names, |row| row.get(0))
+        .optional()?;
+    Ok(bound.as_deref() == Some(agent))
 }

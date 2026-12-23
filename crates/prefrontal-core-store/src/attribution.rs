@@ -16,6 +16,7 @@ pub(crate) mod jobs;
 mod project_repair;
 #[path = "attribution_retention.rs"]
 mod retention;
+pub(crate) use retention::RetentionWalk;
 #[cfg(test)]
 #[path = "attribution_retention_tests.rs"]
 mod retention_tests;

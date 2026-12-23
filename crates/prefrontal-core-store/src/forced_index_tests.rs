@@ -352,7 +352,11 @@ fn full_migration_chain_supports_forced_indexes_and_result_sweep() {
         .with_read(|conn| {
             let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
             let listable_seek = "INDEX inbox_item_listable_target_idx (target_kind=? AND target_id=?)";
-            let pinned: [(&str, &str, &[&[&str]]); 24] = [
+            let pinned: [(&str, &str, &[&[&str]]); 25] = [
+                (
+                    "agent_move/membership.rs", "SELECT source_json FROM inbox_item",
+                    &[&["SCAN inbox_item USING INDEX inbox_item_files_idx"]],
+                ),
                 (
                     "routing_wait.rs", "SELECT c.consult_id, COALESCE(o.agent_id, po.agent_id),",
                     &[&["SEARCH c USING INDEX consult_routing_retry (routing_retry_at>?)"]],
@@ -687,7 +691,7 @@ pub(crate) fn variants(conn: &Connection, file: &Path, sql: &str) -> Vec<String>
         "agent_details_paused_candidates.sql" => [crate::agent_details::PAUSED_COUNTS_SQL, crate::agent_details::PAUSED_PAGE_SQL].map(str::to_owned).to_vec(),
         "work_list.sql" => crate::work_list::forced_index_plan_sql(sql).to_vec(),
         "work_waiting.sql" => one(format!("WITH review_owner(agent_id) AS (VALUES (?1)), waiting AS ({sql}) SELECT * FROM waiting")),
-        "ask/list.rs" if sql.contains("{index}") => [list::AskListScope::User { session: "probe" }, list::AskListScope::Session { session: "probe", is_head: false }, list::AskListScope::Session { session: "probe", is_head: true }, list::AskListScope::HeadUser { session: "probe", agent: "agent-probe" }].into_iter().flat_map(|scope| ["open", "answered", "all"].map(|state| list::selection(scope, state))).collect(),
+        "ask/list.rs" if sql.contains("{index}") => [list::AskListScope::User { session: "probe" }, list::AskListScope::Session { session: "probe", is_head: false }, list::AskListScope::Session { session: "probe", is_head: true }, list::AskListScope::HeadUser { session: "probe", agent: "agent-probe" }].into_iter().flat_map(|scope| ["open", "answered", "all"].map(|state| list::selection(scope, state))).chain(list::earlier_sessions_queries()).collect(),
         "board_versions.rs" if sql.contains("{index}") => [
             ("from_session_id", "board_version_pm_from_idx"),
             ("to_session_id", "board_version_pm_to_idx"),

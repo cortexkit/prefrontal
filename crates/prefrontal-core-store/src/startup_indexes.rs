@@ -324,6 +324,15 @@ pub(crate) const LISTABLE_INBOX: StartupIndex = StartupIndex {
     create: include_str!("startup_indexes/868_inbox_listable_target_index.sql"),
     fallback_hint: " INDEXED BY inbox_item_due",
 };
+pub(crate) const INBOX_FILES: StartupIndex = StartupIndex {
+    slot: 43,
+    name: "inbox_item_files_idx",
+    table: "inbox_item",
+    create: include_str!("startup_indexes/907_inbox_file_items_index.sql"),
+    fallback_hint: "",
+};
+/// Rows one read transaction covers while the inbox is read ahead of the build.
+const READ_AHEAD_ROWS: i64 = 20_000;
 
 const INDEXES: &[StartupIndex] = &[
     CONSULT_FIRE,
@@ -363,6 +372,7 @@ const INDEXES: &[StartupIndex] = &[
     CONSULT_RETENTION_PROOF,
     PEER_INBOX_STATE,
     LISTABLE_INBOX,
+    INBOX_FILES,
 ];
 
 fn deferred_indexes() -> impl Iterator<Item = &'static StartupIndex> {
@@ -402,6 +412,11 @@ thread_local! {
     // Store closures run synchronously. Restrict the mask to the active
     // connection so a raw connection cannot inherit another snapshot's bits.
     static SNAPSHOT: Cell<Option<Snapshot>> = const { Cell::new(None) };
+}
+
+#[cfg(test)]
+thread_local! {
+    static READ_AHEAD_PARTS: Cell<usize> = const { Cell::new(0) };
 }
 
 impl Readiness {
@@ -603,6 +618,36 @@ impl AlfonsoCoreStore {
         })
     }
 
+    /// Read every inbox item's source once, on a reader connection, before the file
+    /// index is built. The build reads the same pages while it holds the writer. On
+    /// an inbox of a million rows that takes most of a minute from disk, but only a
+    /// few seconds when the system has the pages in memory already.
+    ///
+    /// Each part is a read transaction of its own, so the write-ahead log can still
+    /// be checkpointed meanwhile. Returns the number of parts.
+    fn read_inbox_ahead(&self, rows: i64) -> Result<usize, CoreStoreError> {
+        let mut parts = 0;
+        let mut after = 0;
+        loop {
+            let (last, _): (Option<i64>, i64) = self.with_read(|conn| {
+                conn.query_row(
+                    "SELECT MAX(insert_seq),COUNT(kind) FROM (
+                         SELECT insert_seq,json_type(source_json,'$.file_parts') AS kind
+                         FROM inbox_item WHERE insert_seq>?1 ORDER BY insert_seq LIMIT ?2)",
+                    [after, rows],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+            })?;
+            let Some(last) = last else {
+                return Ok(parts);
+            };
+            parts += 1;
+            after = last;
+            #[cfg(test)]
+            READ_AHEAD_PARTS.set(READ_AHEAD_PARTS.get() + 1);
+        }
+    }
+
     /// Run after startup on a blocking worker, returning the longest index build.
     pub fn prepare_deferred_migration_indexes(&self) -> Result<Duration, CoreStoreError> {
         let mut longest = Duration::ZERO;
@@ -611,6 +656,9 @@ impl AlfonsoCoreStore {
                 || self.with_read(|conn| index.present(conn))?
             {
                 continue;
+            }
+            if index.name == INBOX_FILES.name {
+                self.read_inbox_ahead(READ_AHEAD_ROWS)?;
             }
             // Release the writer between builds. A retry skips committed indexes.
             let elapsed = self.with_conn(|conn| {
@@ -765,5 +813,88 @@ mod tests {
             store.prepare_deferred_migration_indexes().unwrap(),
             Duration::ZERO
         );
+    }
+
+    fn store_with_inbox_items(name: &str, items: usize) -> AlfonsoCoreStore {
+        let scratch = crate::ScratchDir::new(name);
+        let store = crate::open_migrated_for_tests(&crate::dev_descriptor(
+            name,
+            scratch.join("store.db").to_string_lossy(),
+        ))
+        .unwrap()
+        .with_test_scratch(scratch);
+        store
+            .with_board_write_for_test(|conn| {
+                conn.execute(
+                    "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<?1)
+                     INSERT INTO inbox_item(item_id,principal,delegated_source,target_kind,
+                         target_id,family,source_json,idempotency_key,notice_json,attention,
+                         deliver_after_ms,created_at_ms,state,terminal_at_ms)
+                     SELECT 'ii_'||i,'core','test','head','agent','test',
+                         CASE i WHEN 3 THEN '{\"file_parts\":[{\"artifact_id\":\"art_1\"}]}' ELSE '{}' END,
+                         'key_'||i,'{}','ride',0,0,'landed',1 FROM n",
+                    [items as i64],
+                )
+            })
+            .unwrap();
+        store
+    }
+
+    #[test]
+    fn the_inbox_is_read_ahead_while_another_write_holds_the_writer() {
+        use std::sync::mpsc;
+
+        let store = store_with_inbox_items("inbox-read-ahead-reader", 7);
+        let (held, wait_until_held) = mpsc::channel();
+        let (release, wait_for_release) = mpsc::channel::<()>();
+        let store = &store;
+        std::thread::scope(|scope| {
+            let writer = scope.spawn(move || {
+                store
+                    .with_conn(|_| {
+                        held.send(()).unwrap();
+                        // Ends as soon as the read is done; the limit only keeps a
+                        // read that waits for the writer from hanging the test.
+                        Ok(wait_for_release
+                            .recv_timeout(Duration::from_secs(20))
+                            .is_ok())
+                    })
+                    .unwrap()
+            });
+            wait_until_held.recv().unwrap();
+            assert_eq!(store.read_inbox_ahead(3).unwrap(), 3);
+            let _ = release.send(());
+            assert!(
+                writer.join().unwrap(),
+                "reading the inbox ahead waited for the writer"
+            );
+        });
+    }
+
+    #[test]
+    fn the_inbox_is_read_ahead_only_when_its_file_index_is_missing() {
+        let store = store_with_inbox_items("inbox-read-ahead-once", 7);
+        let parts = || READ_AHEAD_PARTS.replace(0);
+        parts();
+        store.prepare_deferred_migration_indexes().unwrap();
+        assert_eq!(parts(), 1);
+        let files: Vec<String> = store
+            .with_read(|conn| {
+                assert!(INBOX_FILES.present(conn)?);
+                conn.prepare(
+                    "SELECT item_id FROM inbox_item INDEXED BY inbox_item_files_idx
+                     WHERE json_type(source_json,'$.file_parts')='array'",
+                )?
+                .query_map([], |row| row.get(0))?
+                .collect()
+            })
+            .unwrap();
+        assert_eq!(files, ["ii_3"]);
+
+        assert_eq!(
+            store.prepare_deferred_migration_indexes().unwrap(),
+            Duration::ZERO
+        );
+        assert_eq!(parts(), 0, "a finished index needs no read");
     }
 }

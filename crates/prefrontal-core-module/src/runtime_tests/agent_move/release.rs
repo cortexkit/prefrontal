@@ -33,9 +33,30 @@ fn agent_data_holder_release_request_bytes_are_unchanged() {
     }
 }
 
+/// Right after a start the index over inbox items with files may still be missing. A
+/// release reads the whole inbox then and must keep the same files.
 #[tokio::test]
 async fn release_rolls_back_upload_chunks_and_recovers_committed_file_removals() {
+    check_release_and_recovery(false).await;
+}
+
+#[tokio::test]
+async fn release_keeps_the_same_files_once_the_inbox_file_index_is_ready() {
+    check_release_and_recovery(true).await;
+}
+
+async fn check_release_and_recovery(file_index_ready: bool) {
     let a = Rig::new();
+    if file_index_ready {
+        a.store.prepare_deferred_migration_indexes().unwrap();
+    }
+    assert_eq!(
+        count(
+            &a,
+            "SELECT COUNT(*) FROM sqlite_schema WHERE name='inbox_item_files_idx'"
+        ),
+        i64::from(file_index_ready)
+    );
     let root = a.dir.join("files");
     let unshared = file(&a, "art_0000000000000010", AGENT, b"move this blob");
     let shared = file(&a, "art_0000000000000020", AGENT, b"keep this blob");

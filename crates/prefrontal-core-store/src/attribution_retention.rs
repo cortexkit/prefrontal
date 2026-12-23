@@ -5,6 +5,9 @@ use rusqlite::{params, Connection, OptionalExtension};
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 const BATCH: i64 = 256;
 const BATCHES_PER_PASS: usize = 8;
+/// Subjects one read of the retention walk returns.
+const WALK_PAGE: i64 = 2048;
+const WALK_INTERVAL_MS: i64 = DAY_MS;
 
 pub(super) fn validate_supersedes(
     conn: &Connection,
@@ -146,22 +149,54 @@ fn backfill_batch(conn: &Connection, batch: i64) -> rusqlite::Result<(usize, boo
     Ok((rows.len(), after == through))
 }
 
-const CANDIDATES_SQL: &str = "SELECT subject_key,latest_seq,last_activity_ms
-    FROM attribution_subject_activity INDEXED BY attribution_subject_activity_seq
-    WHERE latest_seq>?1 AND latest_seq<=?2 ORDER BY latest_seq LIMIT ?3";
+/// One page of all subjects in key order, each with whether it can go: it has been
+/// idle since before `?3`, and none of its facts is newer than `?2`. The table is
+/// stored in key order, so the pages of a walk are read one after another.
+const WALK_SQL: &str = "SELECT subject_key, last_activity_ms<?3 AND latest_seq<=?2
+    FROM attribution_subject_activity WHERE subject_key>?1 ORDER BY subject_key LIMIT ?4";
+
+/// Check again in the writer: a fact written since the page was read keeps its subject.
+const DELETE_ACTIVITY_SQL: &str = "DELETE FROM attribution_subject_activity
+    WHERE subject_key=?1 AND last_activity_ms<?2 AND latest_seq<=?3";
 
 const DELETE_SUBJECT_SQL: &str = "DELETE FROM attribution_fact
     WHERE subject_key=?1";
 
-fn prune_batch(conn: &Connection, cutoff: i64) -> rusqlite::Result<(usize, bool)> {
-    let (after, acknowledged, ready): (i64, Option<i64>, bool) = conn.query_row(
-        "SELECT prune_after,acknowledged_seq,backfill_after=backfill_through
+/// Where the current walk over all subjects stands. It is kept in memory only: after
+/// a restart a walk starts from the first subject, which costs reads but no writes.
+#[derive(Debug, Default)]
+pub(crate) struct RetentionWalk {
+    after: String,
+    finished_at: Option<i64>,
+}
+
+impl RetentionWalk {
+    /// A subject expires after 30 days, so finding it up to a day later is early
+    /// enough. A finish time in the future means the clock was set back; walk then too.
+    pub(super) fn is_due(&self, now: i64) -> bool {
+        self.finished_at
+            .is_none_or(|at| !(0..WALK_INTERVAL_MS).contains(&now.saturating_sub(at)))
+    }
+}
+
+#[derive(Debug, Default)]
+pub(super) struct WalkPage {
+    pub(super) due: Vec<String>,
+    /// The last subject read, or `None` when no subject is left.
+    last: Option<String>,
+}
+
+/// The newest fact retention may delete, or `None` until the activity of all older
+/// facts is recorded.
+fn prunable_through(conn: &Connection) -> rusqlite::Result<Option<i64>> {
+    let (acknowledged, ready): (Option<i64>, bool) = conn.query_row(
+        "SELECT acknowledged_seq,backfill_after=backfill_through
          FROM attribution_retention WHERE singleton=1",
         [],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
     if !ready {
-        return Ok((0, true));
+        return Ok(None);
     }
     let max_seq: i64 = conn.query_row(
         "SELECT COALESCE(MAX(seq),0) FROM attribution_fact",
@@ -170,45 +205,58 @@ fn prune_batch(conn: &Connection, cutoff: i64) -> rusqlite::Result<(usize, bool)
     )?;
     // Exclude the subject containing MAX(seq): the next insert uses MAX(seq)+1,
     // and a reader with a saved cursor would skip any reused sequence.
-    let through = acknowledged.unwrap_or(max_seq).min(max_seq - 1);
-    let candidates = conn
-        .prepare_cached(CANDIDATES_SQL)?
-        .query_map(params![after, through, BATCH], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, i64>(1)?,
-                r.get::<_, i64>(2)?,
-            ))
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(Some(acknowledged.unwrap_or(max_seq).min(max_seq - 1)))
+}
+
+pub(super) fn walk_page(
+    conn: &Connection,
+    after: &str,
+    cutoff: i64,
+    limit: i64,
+) -> rusqlite::Result<Option<WalkPage>> {
+    let Some(through) = prunable_through(conn)? else {
+        return Ok(None);
+    };
+    let mut page = WalkPage::default();
+    let mut statement = conn.prepare_cached(WALK_SQL)?;
+    let mut rows = statement.query(params![after, through, cutoff, limit])?;
+    while let Some(row) = rows.next()? {
+        let subject: String = row.get(0)?;
+        if row.get(1)? {
+            page.due.push(subject.clone());
+        }
+        page.last = Some(subject);
+    }
+    Ok(Some(page))
+}
+
+/// Delete subjects from the front of `due` until `BATCH` facts are gone. Returns the
+/// facts deleted and how many subjects were judged.
+pub(super) fn delete_due(
+    conn: &Connection,
+    due: &[String],
+    cutoff: i64,
+) -> rusqlite::Result<(usize, usize)> {
+    let Some(through) = prunable_through(conn)? else {
+        return Ok((0, due.len()));
+    };
     let mut deleted = 0;
-    let mut visited = 0;
-    let mut last = after;
-    for (subject, seq, activity) in &candidates {
-        visited += 1;
-        last = *seq;
-        if *activity < cutoff {
+    for (index, subject) in due.iter().enumerate() {
+        let idle = conn
+            .prepare_cached(DELETE_ACTIVITY_SQL)?
+            .execute(params![subject, cutoff, through])?
+            == 1;
+        if idle {
             deleted += conn
                 .prepare_cached(DELETE_SUBJECT_SQL)?
                 .execute([subject])?;
-            conn.prepare_cached("DELETE FROM attribution_subject_activity WHERE subject_key=?1")?
-                .execute([subject])?;
             trim_parent_links(conn, subject)?;
-            if deleted >= BATCH as usize {
-                break;
-            }
+        }
+        if deleted >= BATCH as usize {
+            return Ok((deleted, index + 1));
         }
     }
-    let done = visited == candidates.len() && (visited < BATCH as usize || last == through);
-    let next = if done { 0 } else { last };
-    if next != after {
-        // Revisit retained subjects on the next sweep once they can age out.
-        conn.execute(
-            "UPDATE attribution_retention SET prune_after=?1 WHERE singleton=1",
-            [next],
-        )?;
-    }
-    Ok((deleted, done))
+    Ok((deleted, due.len()))
 }
 
 fn trim_parent_links(conn: &Connection, subject: &str) -> rusqlite::Result<()> {
@@ -255,6 +303,16 @@ impl AlfonsoCoreStore {
     /// Return the number of legacy facts indexed in this pass and whether the
     /// migration's sequence range is complete. New writes index themselves.
     pub fn backfill_attribution_activity(&self) -> Result<(usize, bool), CoreStoreError> {
+        // Once the range is complete, every later pass ends here without the writer.
+        if self.with_read(|conn| {
+            conn.query_row(
+                "SELECT backfill_after=backfill_through FROM attribution_retention WHERE singleton=1",
+                [],
+                |r| r.get::<_, bool>(0),
+            )
+        })? {
+            return Ok((0, true));
+        }
         let mut indexed = 0;
         for _ in 0..BATCHES_PER_PASS {
             let (count, done) = self.with_conn(|conn| {
@@ -271,20 +329,66 @@ impl AlfonsoCoreStore {
         Ok((indexed, false))
     }
 
-    pub fn prune_attribution_facts(&self, now: i64) -> Result<usize, CoreStoreError> {
+    /// Continue the walk that deletes subjects idle for 30 days, one bounded part per
+    /// call. After a complete walk, calls do nothing until the next one is due.
+    pub fn prune_scheduled_attribution_facts(&self, now: i64) -> Result<usize, CoreStoreError> {
+        let mut walk = self
+            .attribution_walk
+            .lock()
+            .expect("attribution walk poisoned");
+        if !walk.is_due(now) {
+            return Ok(0);
+        }
+        self.walk_attribution_subjects(&mut walk, now, WALK_PAGE)
+    }
+
+    /// Walk from the first subject at once, whenever the last walk was.
+    #[cfg(test)]
+    pub(crate) fn prune_attribution_facts(&self, now: i64) -> Result<usize, CoreStoreError> {
+        self.walk_attribution_subjects(&mut RetentionWalk::default(), now, WALK_PAGE)
+    }
+
+    /// Read pages on a reader connection and take the writer only for subjects that
+    /// can go, so a walk that finds none writes nothing.
+    pub(super) fn walk_attribution_subjects(
+        &self,
+        walk: &mut RetentionWalk,
+        now: i64,
+        page_size: i64,
+    ) -> Result<usize, CoreStoreError> {
         let cutoff = now.saturating_sub(30 * DAY_MS);
         let mut deleted = 0;
+        let mut writes_left = BATCHES_PER_PASS;
         for _ in 0..BATCHES_PER_PASS {
-            let (count, done) = self.with_conn(|conn| {
-                let tx = conn.unchecked_transaction()?;
-                let progress = prune_batch(&tx, cutoff)?;
-                tx.commit()?;
-                Ok(progress)
-            })?;
-            deleted += count;
-            if done {
-                break;
+            let Some(page) =
+                self.with_read(|conn| walk_page(conn, &walk.after, cutoff, page_size))?
+            else {
+                return Ok(deleted);
+            };
+            let Some(last) = page.last else {
+                *walk = RetentionWalk {
+                    after: String::new(),
+                    finished_at: Some(now),
+                };
+                return Ok(deleted);
+            };
+            let mut due = page.due.as_slice();
+            while !due.is_empty() {
+                if writes_left == 0 {
+                    return Ok(deleted);
+                }
+                let (count, judged) = self.with_conn(|conn| {
+                    let tx = conn.unchecked_transaction()?;
+                    let progress = delete_due(&tx, due, cutoff)?;
+                    tx.commit()?;
+                    Ok(progress)
+                })?;
+                deleted += count;
+                writes_left -= 1;
+                walk.after.clone_from(&due[judged - 1]);
+                due = &due[judged..];
             }
+            walk.after = last;
         }
         Ok(deleted)
     }
@@ -340,12 +444,20 @@ mod tests {
         )
         .unwrap();
         let cutoff = now - 30 * DAY_MS;
+        let due = || walk_page(&conn, "", cutoff, WALK_PAGE).unwrap();
         assert_eq!(backfill_batch(&conn, 2).unwrap(), (2, false));
-        assert_eq!(prune_batch(&conn, cutoff).unwrap(), (0, true));
+        assert!(
+            due().is_none(),
+            "nothing is judged before the backfill ends"
+        );
         assert_eq!(backfill_batch(&conn, 2).unwrap(), (2, false));
-        assert_eq!(prune_batch(&conn, cutoff).unwrap(), (0, true));
+        assert!(
+            due().is_none(),
+            "nothing is judged before the backfill ends"
+        );
         assert_eq!(backfill_batch(&conn, 2).unwrap(), (1, true));
-        assert_eq!(prune_batch(&conn, cutoff).unwrap(), (1, true));
+        let due = due().unwrap().due;
+        assert_eq!(delete_due(&conn, &due, cutoff).unwrap(), (1, 1));
         let remaining = conn
             .prepare("SELECT seq FROM attribution_fact ORDER BY seq")
             .unwrap()
@@ -361,7 +473,8 @@ mod tests {
         let conn = migrated_attribution_only();
         for (sql, params, search) in [
             (BACKFILL_SQL, vec![1, 12, 4], "SEARCH attribution_fact USING INTEGER PRIMARY KEY (rowid>? AND rowid<?)"),
-            (CANDIDATES_SQL, vec![1, 12, 4], "SEARCH attribution_subject_activity USING INDEX attribution_subject_activity_seq (latest_seq>? AND latest_seq<?)"),
+            (WALK_SQL, vec![1, 12, 4, 5], "SEARCH attribution_subject_activity USING PRIMARY KEY (subject_key>?)"),
+            (DELETE_ACTIVITY_SQL, vec![1, 12, 4], "SEARCH attribution_subject_activity USING PRIMARY KEY (subject_key=?)"),
             (DELETE_SUBJECT_SQL, vec![1], "SEARCH attribution_fact USING COVERING INDEX attribution_fact_current (subject_key=?)"),
         ] {
             let plan = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap()

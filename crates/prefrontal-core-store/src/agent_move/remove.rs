@@ -291,9 +291,7 @@ pub(super) fn artifact_references(c: &Connection) -> rusqlite::Result<BTreeSet<S
     for ask in stmt.query_map([], |r| r.get::<_, String>(0))? {
         membership::ask_refs(c, &ask?, &mut refs)?;
     }
-    let mut stmt = c.prepare(
-        "SELECT source_json FROM inbox_item WHERE json_type(source_json,'$.file_parts')='array'",
-    )?;
+    let mut stmt = membership::inbox_sources_with_files(c)?;
     for source in stmt.query_map([], |r| r.get::<_, String>(0))? {
         membership::inbox_refs(&source?, &mut refs)?;
     }

@@ -33,22 +33,96 @@ impl AskListPage {
     }
 }
 
+/// The sessions whose asks a head's list adds to those of its current session, as
+/// JSON arrays. Asks with a stored agent and asks without one are read separately,
+/// because each kind has its own range in the list index.
+#[derive(Default)]
+struct EarlierSessions {
+    stored_agent: String,
+    no_agent: String,
+}
+
+const STORED_AGENT: &str = "asker_agent_id = ?2";
+const NO_AGENT: &str = "asker_agent_id IS NULL";
+
+fn state_filter(state: &str) -> &'static str {
+    match state {
+        "open" => "answered_at IS NULL AND canceled_at IS NULL AND auto_proceeded_at IS NULL",
+        "answered" => "(answered_at IS NOT NULL OR auto_proceeded_at IS NOT NULL)",
+        "all" => "1",
+        _ => "0",
+    }
+}
+
+fn branch(columns: &str, index: &str, audience: &str, state: &str, boundary: &str) -> String {
+    format!(
+        "SELECT {columns} FROM ask_requests INDEXED BY {index}
+         WHERE {audience} AND {state}{boundary}",
+        state = state_filter(state)
+    )
+}
+
+/// Every form of the query for a head's earlier sessions, for the plan checks.
+#[cfg(test)]
+pub(crate) fn earlier_sessions_queries() -> Vec<String> {
+    [STORED_AGENT, NO_AGENT]
+        .into_iter()
+        .flat_map(|attribution| {
+            ["open", "answered", "all"].map(|state| earlier_sessions_sql(attribution, state))
+        })
+        .collect()
+}
+
+fn earlier_sessions_sql(attribution: &str, state: &str) -> String {
+    branch(
+        "DISTINCT asker_session_id",
+        "ask_requests_list_head_user_idx",
+        &format!(
+            "asker_session_id != ?1 AND recipient_kind = 'user' AND task_id IS NULL
+             AND {attribution}"
+        ),
+        state,
+        "",
+    )
+}
+
+fn earlier_sessions(
+    conn: &Connection,
+    scope: AskListScope<'_>,
+    state: &str,
+) -> rusqlite::Result<EarlierSessions> {
+    let AskListScope::HeadUser { session, agent } = scope else {
+        return Ok(EarlierSessions::default());
+    };
+    let owned = |attribution: &str, stored: Option<&str>| {
+        let mut statement = conn.prepare(&earlier_sessions_sql(attribution, state))?;
+        let filed_from = |row: &rusqlite::Row<'_>| row.get(0);
+        let sessions = match stored {
+            Some(agent) => statement.query_map([session, agent], filed_from)?,
+            None => statement.query_map([session], filed_from)?,
+        }
+        .collect::<rusqlite::Result<Vec<String>>>()?;
+        let mut kept = Vec::new();
+        for earlier in sessions {
+            if super::ownership::head_owns_session_asks(conn, &earlier, stored, agent)? {
+                kept.push(earlier);
+            }
+        }
+        serde_json::to_string(&kept).map_err(json_err)
+    };
+    Ok(EarlierSessions {
+        stored_agent: owned(STORED_AGENT, Some(agent))?,
+        no_agent: owned(NO_AGENT, None)?,
+    })
+}
+
 pub(crate) fn selection(scope: AskListScope<'_>, state: &str) -> String {
     selection_with_boundary(scope, state, "")
 }
 
 fn selection_with_boundary(scope: AskListScope<'_>, state: &str, boundary: &str) -> String {
-    let state = match state {
-        "open" => "answered_at IS NULL AND canceled_at IS NULL AND auto_proceeded_at IS NULL",
-        "answered" => "(answered_at IS NOT NULL OR auto_proceeded_at IS NOT NULL)",
-        "all" => "1",
-        _ => "0",
-    };
     let branch = |index: &str, audience: &str| {
-        format!(
-            "SELECT request_id, asked_at FROM ask_requests INDEXED BY {index}
-             WHERE {audience} AND {state}{boundary}"
-        )
+        branch("request_id, asked_at", index, audience, state, boundary)
     };
     match scope {
         AskListScope::Session { is_head, .. } => {
@@ -75,14 +149,15 @@ fn selection_with_boundary(scope: AskListScope<'_>, state: &str, boundary: &str)
                 )
             );
             if matches!(scope, AskListScope::HeadUser { .. }) {
-                let owns = super::ownership::head_ownership_sql("ask_requests.request_id", "?2");
-                for attribution in ["asker_agent_id = ?2", "asker_agent_id IS NULL"] {
+                for (attribution, sessions) in [(STORED_AGENT, "?3"), (NO_AGENT, "?4")] {
                     sql.push_str(" UNION ALL ");
                     sql.push_str(&branch(
                         "ask_requests_list_head_user_idx",
                         &format!(
-                            "asker_session_id != ?1 AND recipient_kind = 'user' AND task_id IS NULL
-                             AND {attribution} AND ({owns})"
+                            "recipient_kind = 'user' AND task_id IS NULL AND {attribution}
+                             AND asker_session_id IN (SELECT value FROM json_each({sessions}))
+                             AND {}",
+                            super::ownership::NOT_PARKED_SQL
                         ),
                     ));
                 }
@@ -102,17 +177,27 @@ fn session(scope: AskListScope<'_>) -> &str {
 
 fn bindings<'a>(
     scope: AskListScope<'a>,
+    earlier: &'a EarlierSessions,
     after: Option<&'a AskListKey>,
 ) -> impl rusqlite::Params + 'a {
     use rusqlite::types::{ToSqlOutput, ValueRef};
-    let agent = match scope {
-        AskListScope::HeadUser { agent, .. } => Some(agent),
-        _ => None,
+    let head = match scope {
+        AskListScope::HeadUser { agent, .. } => [
+            agent,
+            earlier.stored_agent.as_str(),
+            earlier.no_agent.as_str(),
+        ]
+        .map(Some),
+        _ => [None; 3],
     };
+    let [agent, stored_agent, no_agent] =
+        head.map(|text: Option<&'a str>| text.map(|text| ValueRef::Text(text.as_bytes())));
     rusqlite::params_from_iter(
         [
             Some(ValueRef::Text(session(scope).as_bytes())),
-            agent.map(|agent| ValueRef::Text(agent.as_bytes())),
+            agent,
+            stored_agent,
+            no_agent,
             after.map(|key| ValueRef::Integer(key.asked_at)),
             after.map(|key| ValueRef::Text(key.request_id.as_bytes())),
         ]
@@ -125,7 +210,7 @@ fn bindings<'a>(
 fn list_sql(scope: AskListScope<'_>, state: &str, after: bool) -> String {
     let boundary = match (after, scope) {
         (false, _) => "",
-        (true, AskListScope::HeadUser { .. }) => " AND (asked_at, request_id) < (?3, ?4)",
+        (true, AskListScope::HeadUser { .. }) => " AND (asked_at, request_id) < (?5, ?6)",
         (true, _) => " AND (asked_at, request_id) < (?2, ?3)",
     };
     format!(
@@ -143,9 +228,12 @@ pub(super) fn listed_asks_in(
 ) -> rusqlite::Result<(Vec<AskRequest>, bool)> {
     // Select only keys from covering indexes before reading the bounded set of
     // full records. The count query never reads question or answer payloads.
+    let earlier = earlier_sessions(conn, scope, state)?;
     let mut statement = conn.prepare(&list_sql(scope, state, after.is_some()))?;
     let ids = statement
-        .query_map(bindings(scope, after), |row| row.get::<_, String>(0))?
+        .query_map(bindings(scope, &earlier, after), |row| {
+            row.get::<_, String>(0)
+        })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let asks = ids
         .iter()
@@ -260,9 +348,10 @@ impl AlfonsoCoreStore {
         state: &str,
     ) -> Result<usize, AskStoreError> {
         self.with_read(|conn| {
+            let earlier = earlier_sessions(conn, scope, state)?;
             conn.query_row(
                 &format!("SELECT count(*) FROM ({})", selection(scope, state)),
-                bindings(scope, None),
+                bindings(scope, &earlier, None),
                 |row| crate::sql_int::get(row, 0),
             )
         })
@@ -587,7 +676,10 @@ mod tests {
                             let sql = list_sql(scope, state, after.is_some());
                             let plan = conn
                                 .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?
-                                .query_map(bindings(scope, after), |row| row.get::<_, String>(3))?
+                                .query_map(
+                                    bindings(scope, &EarlierSessions::default(), after),
+                                    |row| row.get::<_, String>(3),
+                                )?
                                 .collect::<rusqlite::Result<Vec<_>>>()?;
                             assert!(
                                 plan.iter()
@@ -610,10 +702,13 @@ mod tests {
                                     2,
                                     "{plan:?}"
                                 );
-                                assert_eq!(
-                                    plan.iter().filter(|s| s.contains("SEARCH a USING INDEX sqlite_autoindex_ask_requests_1 (request_id=?)")).count(),
-                                    2,
-                                    "{plan:?}"
+                                assert!(
+                                    !plan.iter().any(|s| s
+                                        .contains("sqlite_autoindex_ask_requests_1")
+                                        || s.contains("manager_task")
+                                        || s.contains("session_scope")
+                                        || s.contains("agent_sidekick_work")),
+                                    "ownership is decided per session, not in the list: {plan:?}"
                                 );
                             } else {
                                 assert!(
@@ -628,5 +723,82 @@ mod tests {
                 Ok(())
             })
             .unwrap();
+    }
+
+    /// A head's asks from its earlier sessions are kept forever, so a list may do
+    /// only a little work for each of them. Finding out whether a session was the
+    /// head's own takes several lookups and must happen once per session.
+    #[test]
+    fn head_ask_list_decides_ownership_once_per_session() {
+        let store = fresh_store("ask-list-ownership-steps");
+        store
+            .register_inbox_test_head("own-head", "opencode", "bound-session")
+            .unwrap();
+        let add = |from: i64, to: i64, agent: Option<&str>, sessions: [&str; 3]| {
+            store
+                .with_board_write_for_test(|conn| {
+                    let mut insert = conn.prepare(
+                        "INSERT INTO ask_requests(request_id,recipient_kind,asker_session_id,
+                             asker_agent_id,question,asked_at,answered_at)
+                         VALUES (?1,'user',?2,?3,'q',?4,?4)",
+                    )?;
+                    for n in from..to {
+                        let session = sessions[n as usize % sessions.len()];
+                        insert.execute(params![format!("ask-{n:05}"), session, agent, n])?;
+                    }
+                    // Filing fills in a missing agent; asks from before that kept none.
+                    conn.execute(
+                        "UPDATE ask_requests SET asker_agent_id=?1 WHERE asked_at>=?2",
+                        params![agent, from],
+                    )?;
+                    Ok(())
+                })
+                .unwrap();
+        };
+        let scope = AskListScope::HeadUser {
+            session: "session-a",
+            agent: "own-head",
+        };
+        let measure = || {
+            store
+                .with_conn_mut(|conn| {
+                    let steps = std::sync::Arc::new(std::sync::atomic::AtomicI64::new(0));
+                    let seen = steps.clone();
+                    conn.progress_handler(
+                        1,
+                        Some(move || {
+                            seen.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            false
+                        }),
+                    )?;
+                    let earlier = earlier_sessions(conn, scope, "all")?;
+                    let count: i64 = conn.query_row(
+                        &format!("SELECT count(*) FROM ({})", selection(scope, "all")),
+                        bindings(scope, &earlier, None),
+                        |row| row.get(0),
+                    )?;
+                    conn.progress_handler(0, None::<fn() -> bool>)?;
+                    Ok((count, steps.load(std::sync::atomic::Ordering::Relaxed)))
+                })
+                .unwrap()
+        };
+
+        for (agent, sessions, base) in [
+            (Some("own-head"), ["first", "second", "third"], 0),
+            (
+                None,
+                ["bound-session", "alfonso:bound-session", "unknown"],
+                100_000,
+            ),
+        ] {
+            add(base, base + 90, agent, sessions);
+            let (few, few_steps) = measure();
+            add(base + 90, base + 990, agent, sessions);
+            let (many, many_steps) = measure();
+            let added = if agent.is_some() { 900 } else { 600 };
+            assert_eq!(many - few, added, "{agent:?}");
+            let per_ask = (many_steps - few_steps) / 900;
+            assert!(per_ask <= 60, "{per_ask} steps per further ask, {agent:?}");
+        }
     }
 }

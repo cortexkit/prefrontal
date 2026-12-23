@@ -1337,6 +1337,9 @@ pub struct AlfonsoCoreStore {
     /// The ask resolution backfill has read the whole table; see
     /// `backfill_ask_resolutions`.
     ask_resolution_backfill_done: AtomicBool,
+    /// Where the walk over all attribution subjects stands; see
+    /// `prune_scheduled_attribution_facts`.
+    attribution_walk: Mutex<attribution::RetentionWalk>,
 }
 
 /// Refuse a store whose foreign keys do not hold, retaining the same bounded
@@ -1741,6 +1744,7 @@ impl AlfonsoCoreStore {
             fleet_board_status_read_calls: AtomicUsize::new(0),
             retained_inbox_attachment_ids: Default::default(),
             ask_resolution_backfill_done: AtomicBool::new(false),
+            attribution_walk: Mutex::default(),
         }
     }
 

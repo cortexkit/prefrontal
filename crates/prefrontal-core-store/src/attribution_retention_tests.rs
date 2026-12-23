@@ -126,3 +126,139 @@ fn attribution_retention_deletes_whole_same_subject_supersession_chains() {
     assert_eq!(store.prune_attribution_facts(NOW).unwrap(), 2);
     assert_eq!(store.attribution_read(0, 100).unwrap().facts[0].seq, 3);
 }
+
+fn data_version(conn: &rusqlite::Connection) -> i64 {
+    conn.query_row("PRAGMA data_version", [], |row| row.get(0))
+        .unwrap()
+}
+
+#[test]
+fn a_retention_walk_that_finds_nothing_writes_nothing_and_then_waits_a_day() {
+    let dir = crate::ScratchDir::new("attribution-retention-idle-walk");
+    let path = dir.join("store.db");
+    let store = crate::open_migrated_for_tests(&crate::dev_descriptor(
+        "attribution-retention-idle-walk",
+        path.to_string_lossy(),
+    ))
+    .unwrap()
+    .with_test_scratch(dir);
+    write(
+        &store,
+        (0..600).map(|n| session(&format!("fresh-{n:03}"), None, NOW)),
+    );
+    assert_eq!(store.backfill_attribution_activity().unwrap(), (0, true));
+
+    // Another connection's data version changes with every commit to the store.
+    let observer = rusqlite::Connection::open(&path).unwrap();
+    let before = data_version(&observer);
+    let mut walk = RetentionWalk::default();
+    let mut passes = 0;
+    while walk.is_due(NOW) {
+        assert_eq!(
+            store.walk_attribution_subjects(&mut walk, NOW, 40).unwrap(),
+            0
+        );
+        assert_eq!(store.backfill_attribution_activity().unwrap(), (0, true));
+        passes += 1;
+        assert!(passes < 10, "the walk over 600 subjects never ended");
+    }
+    assert!(passes > 1, "the walk must continue where a pass stopped");
+    assert_eq!(
+        data_version(&observer),
+        before,
+        "a walk that deletes nothing must not commit"
+    );
+    assert!(!walk.is_due(NOW + DAY - 1));
+    assert!(walk.is_due(NOW + DAY));
+    assert!(walk.is_due(NOW - 1), "a clock set back must not stop walks");
+}
+
+#[test]
+fn scheduled_attribution_retention_walks_once_a_day() {
+    let store = store("attribution-retention-schedule");
+    write(
+        &store,
+        [session("old", None, 0), session("tail", None, NOW)],
+    );
+    assert_eq!(store.prune_scheduled_attribution_facts(NOW).unwrap(), 1);
+    assert_eq!(store.prune_scheduled_attribution_facts(NOW).unwrap(), 0);
+    write(
+        &store,
+        [session("old-2", None, 0), session("tail-2", None, NOW)],
+    );
+    assert_eq!(
+        store
+            .prune_scheduled_attribution_facts(NOW + DAY - 1)
+            .unwrap(),
+        0,
+        "the last walk ended less than a day ago"
+    );
+    assert_eq!(
+        store.prune_scheduled_attribution_facts(NOW + DAY).unwrap(),
+        1
+    );
+}
+
+/// A pass stops when its writes are used up. The next one must go on with the
+/// subject after the last judged one, although the page held more.
+#[test]
+fn attribution_retention_resumes_inside_a_page_of_expired_subjects() {
+    let store = store("attribution-retention-resume");
+    write(
+        &store,
+        (0..2_500)
+            .map(|n| session(&format!("old-{n:04}"), None, 0))
+            .chain([session("tail", None, NOW)]),
+    );
+    let mut walk = RetentionWalk::default();
+    let mut deleted = Vec::new();
+    while walk.is_due(NOW) {
+        deleted.push(
+            store
+                .walk_attribution_subjects(&mut walk, NOW, 10_000)
+                .unwrap(),
+        );
+        assert!(deleted.len() < 10, "the walk never ended: {deleted:?}");
+    }
+    assert_eq!(deleted, [2_048, 452]);
+    let left = store.attribution_read(0, 100).unwrap();
+    assert_eq!(
+        left.facts.iter().map(|f| f.seq).collect::<Vec<_>>(),
+        [2_501]
+    );
+}
+
+/// Between the read of a page and the delete, a subject can become active again, here
+/// through a new child. The delete judges it once more and keeps its facts.
+#[test]
+fn attribution_retention_keeps_a_subject_that_became_active_after_the_read() {
+    let store = store("attribution-retention-recheck");
+    let revived = session("revived", None, 0);
+    let parent = revived.subject.clone();
+    write(
+        &store,
+        [
+            revived,
+            session("idle", None, 0),
+            session("tail", None, NOW),
+        ],
+    );
+    let cutoff = NOW - 30 * DAY;
+    let page = store
+        .with_read(|conn| retention::walk_page(conn, "", cutoff, 100))
+        .unwrap()
+        .unwrap();
+    assert_eq!(page.due.len(), 2);
+    write(&store, [session("child", Some(parent), NOW - DAY)]);
+
+    let (deleted, judged) = store
+        .with_conn(|conn| retention::delete_due(conn, &page.due, cutoff))
+        .unwrap();
+    assert_eq!((deleted, judged), (1, 2));
+    let left = store.attribution_read(0, 100).unwrap();
+    assert_eq!(
+        left.facts.iter().map(|f| f.seq).collect::<Vec<_>>(),
+        [1, 3, 4],
+        "the revived subject keeps its fact"
+    );
+}

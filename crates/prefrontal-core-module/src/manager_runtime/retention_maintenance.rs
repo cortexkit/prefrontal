@@ -21,8 +21,9 @@ fn maintain_attribution(store: &AlfonsoCoreStore, now: i64) {
             return;
         }
     }
-    match store.prune_attribution_facts(now) {
-        Ok(count) => eprintln!("[{PREFRONTAL_MODULE_ID}] INFO: retention pass=attribution_fact deleted={count} days=30"),
+    match store.prune_scheduled_attribution_facts(now) {
+        Ok(count) if count > 0 => eprintln!("[{PREFRONTAL_MODULE_ID}] INFO: retention pass=attribution_fact deleted={count} days=30"),
+        Ok(_) => {}
         Err(error) => eprintln!("[{PREFRONTAL_MODULE_ID}] WARN: retention pass=attribution_fact failed: {error}"),
     }
 }

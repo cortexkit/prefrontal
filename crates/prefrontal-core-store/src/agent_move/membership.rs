@@ -491,9 +491,7 @@ pub(super) fn staying_reference(c: &Connection, artifact: &str) -> rusqlite::Res
         }
         refs.clear();
     }
-    let mut stmt = c.prepare_cached(
-        "SELECT source_json FROM inbox_item WHERE json_type(source_json,'$.file_parts')='array'",
-    )?;
+    let mut stmt = inbox_sources_with_files(c)?;
     for source in stmt.query_map([], |r| r.get::<_, String>(0))? {
         inbox_refs(&source?, &mut refs)?;
         if refs.contains(artifact) {
@@ -502,6 +500,19 @@ pub(super) fn staying_reference(c: &Connection, artifact: &str) -> rusqlite::Res
         refs.clear();
     }
     Ok(false)
+}
+
+const INBOX_SOURCES_WITH_FILES_SQL: &str =
+    "SELECT source_json FROM inbox_item INDEXED BY inbox_item_files_idx
+     WHERE json_type(source_json,'$.file_parts')='array'";
+
+/// The sources of all inbox items that name files. The index is built after startup;
+/// until then the same rows are found by reading the whole inbox.
+pub(super) fn inbox_sources_with_files(
+    c: &Connection,
+) -> rusqlite::Result<rusqlite::CachedStatement<'_>> {
+    let sql = crate::startup_indexes::INBOX_FILES.sql(c, INBOX_SOURCES_WITH_FILES_SQL)?;
+    c.prepare_cached(&sql)
 }
 
 pub(super) fn inbox_refs(source: &str, refs: &mut BTreeSet<String>) -> rusqlite::Result<()> {
