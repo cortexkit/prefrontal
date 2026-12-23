@@ -193,6 +193,34 @@ fn concurrency_full_waits_are_recorded_as_capacity_waits_until_the_reset() {
     assert!(mason_account_wait("concurrency_full", Some(&account_detail()), NOW, 0).is_none());
 }
 
+/// While routing uses a provider's saved reset, it answers a selection like one
+/// that finds no free place (`test-vectors/route-saved-reset-wait-v1`). The
+/// member that names the cause is new, so the wait must not depend on it.
+#[cfg(test)]
+#[test]
+fn a_selection_waits_the_few_seconds_that_a_saved_reset_takes() {
+    use crate::routing_wait::*;
+    let folder =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-vectors/route-saved-reset-wait-v1");
+    let bytes = std::fs::read(folder.join("select.reply.json")).unwrap();
+    let refusal: Refusal = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(refusal.detail["waiting_for"], "saved_reset");
+    let again = 1_798_000_005_000;
+    let now = again - 5_000;
+    let error = v1_select_refusal_error(&refusal);
+    assert_eq!(concurrency_full_error_reset(&error), Some(again));
+    assert_eq!(
+        RoutingWait::select(&error, now, now + MAX_ROUTING_WAIT_MS)
+            .unwrap()
+            .retry_at,
+        again
+    );
+    assert_eq!(
+        mason_selection_wait(&error, now, 0).unwrap().retry_at,
+        again
+    );
+}
+
 #[derive(Default)]
 pub struct RefusingLink {
     pub calls: std::sync::Mutex<Vec<Value>>,
