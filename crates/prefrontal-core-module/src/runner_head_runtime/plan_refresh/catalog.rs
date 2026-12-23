@@ -1,6 +1,9 @@
 //! Select automatic head refreshes from the module entries that actually changed.
 
-use super::{Arc, CatalogList, Duration, ManagerRuntime, RunnerHeadBinding, Value};
+use super::{
+    plans::{Head, PlanUse},
+    Arc, CatalogList, Duration, ManagerRuntime,
+};
 use crate::fetch_plan::{
     active_persona_tool_tags,
     capability::{CHAT_GATEWAY_CAPABILITY, REPOSITORY_READ},
@@ -22,10 +25,14 @@ const APP_SERVER: &str = "app-server/v1";
 
 pub(super) struct Snapshot {
     pub(super) sequence: u64,
-    list: CatalogList,
+    list: Arc<CatalogList>,
 }
 
-pub(super) fn publish(snapshots: &watch::Sender<Option<Arc<Snapshot>>>, list: CatalogList) {
+pub(super) fn publish(
+    snapshots: &watch::Sender<Option<Arc<Snapshot>>>,
+    list: impl Into<Arc<CatalogList>>,
+) {
+    let list = list.into();
     snapshots.send_if_modified(|previous| {
         if previous
             .as_ref()
@@ -247,23 +254,20 @@ impl Changes {
     pub(super) async fn describe_new_candidates(
         &mut self,
         port: &dyn PreflightPort,
-        bindings: &[Arc<RunnerHeadBinding>],
+        heads: &[Arc<Head>],
     ) {
         for module in &self.ready_tools {
             if prefrontal_core::is_self(module) {
                 continue;
             }
-            let Some(binding) = bindings
-                .iter()
-                .find(|binding| !uses_module(&binding.plan, module))
-            else {
+            let Some(head) = heads.iter().find(|head| !head.plan.uses_module(module)) else {
                 continue;
             };
             // Tool-level claims live in role.describe. This probe only selects
             // heads to wake; their real preflight still uses each head's scope.
             let Ok(Ok(reply)) = tokio::time::timeout(
                 PREFLIGHT_DEADLINE,
-                port.describe(module, Path::new(&binding.project_root)),
+                port.describe(module, Path::new(&head.summary.project_root)),
             )
             .await
             else {
@@ -278,17 +282,17 @@ impl Changes {
         }
     }
 
-    pub(super) fn affects(&self, binding: &RunnerHeadBinding, store: &AlfonsoCoreStore) -> bool {
-        let plan = &binding.plan;
-        if self.waiting_move_heads.contains(&binding.agent_id)
-            || self.modules.iter().any(|id| uses_module(plan, id))
+    /// Whether this change concerns the head `agent`, whose accepted plan uses `plan`.
+    pub(super) fn affects(&self, agent: &str, plan: &PlanUse, store: &AlfonsoCoreStore) -> bool {
+        if self.waiting_move_heads.contains(agent)
+            || self.modules.iter().any(|id| plan.uses_module(id))
         {
             return true;
         }
         if self.prefrontal_ready
             && store
                 .typed_runner_head_has_refused_fetch(
-                    &binding.agent_id,
+                    agent,
                     prefrontal_core::MODULE_ID,
                     "module_warming",
                 )
@@ -306,7 +310,7 @@ impl Changes {
             .into_iter()
             .any(|code| {
                 store
-                    .typed_runner_head_refused_provider(&binding.agent_id, code)
+                    .typed_runner_head_refused_provider(agent, code)
                     .is_ok_and(|provider| {
                         provider.is_some_and(|id| self.ready_modules.contains(&id))
                     })
@@ -316,12 +320,8 @@ impl Changes {
         }
         // Check for an unserved request, not simply a tool-provider claim.
         // Runner and routing availability alone do not supply a missing item.
-        if self.new_context
-            && !self
-                .context_providers
-                .iter()
-                .any(|id| uses_module(plan, id))
-            || self.new_app_server && !self.app_servers.iter().any(|id| uses_module(plan, id))
+        if self.new_context && !self.context_providers.iter().any(|id| plan.uses_module(id))
+            || self.new_app_server && !self.app_servers.iter().any(|id| plan.uses_module(id))
             || self.new_basal
         {
             return true;
@@ -329,37 +329,18 @@ impl Changes {
         if self.tool_tags.is_empty() {
             return false;
         }
-        let served: BTreeSet<_> = entries(&plan["composition"]["providers"])
-            .flat_map(|item| entries(&item["tools"]))
-            .flat_map(|tool| entries(&tool["capabilities"]))
-            .filter_map(Value::as_str)
-            .collect();
-        let missing = |tag: &str| self.tool_tags.contains(tag) && !served.contains(tag);
+        let missing = |tag: &str| self.tool_tags.contains(tag) && !plan.served.contains(tag);
         [REPOSITORY_READ, CHAT_GATEWAY_CAPABILITY]
             .into_iter()
             .any(missing)
             || !self.basal_registered && missing(CODEMODE_CAPABILITY)
-            || active_persona_tool_tags(store, &binding.agent_id)
+            || active_persona_tool_tags(store, agent)
                 .is_ok_and(|tags| tags.iter().any(|tag| missing(tag)))
     }
 
     pub(super) fn wakes_waiting_move(&self, agent: &str) -> bool {
         self.waiting_move_heads.contains(agent)
     }
-}
-
-fn entries(list: &Value) -> impl Iterator<Item = &Value> {
-    list.as_array().into_iter().flatten()
-}
-
-fn uses_module(plan: &Value, module: &str) -> bool {
-    ["tool_items", "system_text_items", "step_transform_items"]
-        .into_iter()
-        .flat_map(|list| entries(&plan[list]))
-        .any(|item| item["provider"] == module)
-        || plan["compaction_item"]["provider"] == module
-        || entries(&plan["senders"]).any(|sender| sender["module"] == module)
-        || entries(&plan["readers"]).any(|reader| reader == module)
 }
 
 #[cfg(test)]

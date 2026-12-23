@@ -347,17 +347,26 @@ impl ManagerRuntime {
                         .await;
                     last_rollout = Some(tokio::time::Instant::now());
                 }
-                match self.store.live_runner_head_bindings() {
-                    Ok(bindings) => {
-                        for binding in bindings {
+                match self.store.live_runner_head_binding_summaries() {
+                    Ok(heads) => {
+                        for head in heads {
                             // Read before comparing, so a change meanwhile isn't missed.
                             let (plugins, local, _) =
-                                crate::plugin_access::watch_counters(&binding.agent_id);
-                            let before =
-                                compared.insert(binding.agent_id.clone(), (plugins, local));
+                                crate::plugin_access::watch_counters(&head.agent_id);
+                            let before = compared.insert(head.agent_id.clone(), (plugins, local));
                             if !every_head && before.unwrap_or_default() == (plugins, local) {
                                 continue;
                             }
+                            // One plan at a time: comparing waits for providers,
+                            // and all the plans together take a lot of memory.
+                            let binding = match self.store.runner_head_binding(&head.agent_id) {
+                                Ok(Some(binding)) => binding,
+                                Ok(None) => continue,
+                                Err(error) => {
+                                    tracing::warn!(agent_id = head.agent_id, %error, "could not read a head to compare its plan");
+                                    continue;
+                                }
+                            };
                             if let Err(error) = self.mark_changed_catalog_plan(&binding).await {
                                 if !matches!(
                                     error.code.as_str(),

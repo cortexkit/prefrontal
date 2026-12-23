@@ -163,6 +163,39 @@ fn malformed_preset_declarations_follow_catalog_refusal_path() {
     }
 }
 
+/// A launch's project root and the worker's own params are part of the key,
+/// so a long-running process sees new keys all day.
+#[test]
+fn manifests_of_past_launches_are_dropped_and_equal_ones_shared() {
+    let cache = ManifestCache::new();
+    let preflighter = Preflighter::new(Arc::new(ManifestCache::new()), UnusedPort, "machine");
+    let answer = |digest: &str| {
+        manifest_from_answer("aft", &json!({"tools": [], "catalog_digest": digest})).unwrap()
+    };
+    let key = |launch: usize| {
+        let root = format!("/repo-{launch}");
+        preflighter.key("aft", Path::new(&root), "worker", &Map::new())
+    };
+    cache.store(key(0), answer("same"));
+    cache.store(key(1), answer("same"));
+    {
+        let state = cache.state();
+        assert!(Arc::ptr_eq(
+            &state.entries[&key(0)].manifest,
+            &state.entries[&key(1)].manifest
+        ));
+    }
+    for launch in 2..MANIFESTS_KEPT + 50 {
+        cache.store(key(launch), answer(&launch.to_string()));
+        // The project that keeps launching stays cached.
+        assert_eq!(cache.fresh(&key(0)), Some(answer("same")));
+    }
+    assert_eq!(cache.state().entries.len(), MANIFESTS_KEPT);
+    assert_eq!(cache.last(&key(1)), None);
+    let newest = MANIFESTS_KEPT + 49;
+    assert_eq!(cache.last(&key(newest)), Some(answer(&newest.to_string())));
+}
+
 struct UnusedPort;
 
 #[test]

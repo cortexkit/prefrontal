@@ -372,7 +372,7 @@ impl State {
 }
 
 struct CatalogSnapshot {
-    catalog: CatalogList,
+    catalog: Arc<CatalogList>,
     basal_owner: bool,
     /// What the 5 s flow recovery and every scope sync pass ask of the catalog, answered
     /// once here so those loops don't convert every module entry to JSON on each pass.
@@ -448,7 +448,7 @@ impl CatalogSnapshot {
                 .map(crate::forwarding_provider::tool_display::DisplayServer::new)
         });
         Self {
-            catalog,
+            catalog: Arc::new(catalog),
             basal_owner,
             answers,
             tool_display,
@@ -536,7 +536,7 @@ impl Follower {
         }
         let mut state = self.state.lock().expect("catalog follower poisoned");
         observe_catalog_changes(
-            state.snapshot.as_ref().map(|snapshot| &snapshot.catalog),
+            state.snapshot.as_ref().map(|snapshot| &*snapshot.catalog),
             &catalog,
         );
         // Every successful read ages out remembered misses, including one
@@ -547,7 +547,7 @@ impl Follower {
             if let Some(snapshot) = &state.snapshot {
                 // A fresh list requested for a missing provider may reveal
                 // different contents even when the generation has not changed.
-                if snapshot.catalog == catalog {
+                if *snapshot.catalog == catalog {
                     return Ok(snapshot.clone());
                 }
             }
@@ -798,7 +798,10 @@ impl CatalogConsumer {
     }
 
     /// The last valid snapshot on the current watch, without a catalog read.
-    pub fn watched_catalog(&self) -> Option<CatalogList> {
+    ///
+    /// Readers share the follower's copy: it lists every module's manifest,
+    /// and several of them hold on to one while they wait for the next.
+    pub fn watched_catalog(&self) -> Option<Arc<CatalogList>> {
         self.follower
             .snapshot(self.consumer.current_epoch())
             .map(|snapshot| snapshot.catalog.clone())
@@ -817,13 +820,13 @@ impl CatalogConsumer {
         (epoch, generation)
     }
 
-    pub async fn catalog_list(&self) -> Result<CatalogList, CallError> {
+    pub async fn catalog_list(&self) -> Result<Arc<CatalogList>, CallError> {
         let catalog = self.follower.list(self.consumer.as_ref()).await?;
         self.start(&catalog);
         Ok(catalog.catalog.clone())
     }
 
-    pub async fn catalog_for(&self, module: &str, op: &str) -> Result<CatalogList, CallError> {
+    pub async fn catalog_for(&self, module: &str, op: &str) -> Result<Arc<CatalogList>, CallError> {
         Ok(self.shared_catalog_for(module, op).await?.catalog.clone())
     }
 
@@ -876,7 +879,7 @@ pub async fn read_daemon_catalog(
     slot: &CatalogSlot,
 ) -> Result<CatalogList, ManagerOpError> {
     match read_daemon_catalog_for(path, slot, "", "").await? {
-        CatalogRead::Typed(snapshot) => Ok(snapshot.catalog.clone()),
+        CatalogRead::Typed(snapshot) => Ok(CatalogList::clone(&snapshot.catalog)),
         CatalogRead::Raw(modules) => decode_raw_entries(modules).map_err(catalog_decode_error),
     }
 }

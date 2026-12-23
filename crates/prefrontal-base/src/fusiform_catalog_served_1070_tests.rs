@@ -95,7 +95,7 @@ async fn served(name: &str) -> (Snapshot, Value) {
 
 /// The rate the row serves under the fact key `fact`, ignoring time windows.
 fn served_rate(snapshot: &Snapshot, key: &str, fact: &str) -> Option<f64> {
-    rate(snapshot.entry(key).unwrap(), fact)
+    rate(&snapshot.entry(key).unwrap(), fact)
 }
 
 #[test]
@@ -156,7 +156,7 @@ async fn served_1070_catalog_get_pages_decode_with_time_windows() {
             response["resolved_at_ms"].as_i64().unwrap(),
             "{name}"
         );
-        let golden_rows: BTreeMap<String, Value> =
+        let golden_rows: BTreeMap<String, Row> =
             serde_json::from_value(response["models"].clone()).unwrap();
         assert_eq!(snapshot.models, golden_rows, "{name}");
         assert_eq!(snapshot.models, plain.models, "{name}");
@@ -169,8 +169,8 @@ async fn served_1070_catalog_get_pages_decode_with_time_windows() {
         for key in golden_rows.keys() {
             assert_eq!(snapshot.fact(key), plain.fact(key), "{name} {key}");
             assert_eq!(
-                vision(&snapshot.models[key]),
-                vision(&plain.models[key]),
+                vision(&snapshot.models[key].read()),
+                vision(&plain.models[key].read()),
                 "{name} {key}"
             );
             assert_eq!(snapshot.variants(key), plain.variants(key), "{name} {key}");

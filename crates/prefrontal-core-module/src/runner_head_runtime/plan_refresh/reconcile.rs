@@ -1,35 +1,44 @@
 use super::{head_lock, schedule, scope_parking, ManagerRuntime};
 use crate::runner_head_runtime::AdoptRequest;
-use prefrontal_core_store::runner_head::{RunnerHeadBinding, RunnerHeadBindingCache};
+use prefrontal_core_store::runner_head::RunnerHeadBinding;
 use subc_protocol::ErrorBody;
 
 pub(super) async fn watch(manager: &ManagerRuntime) {
     let mut interval = tokio::time::interval(schedule::RECONCILE);
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    let mut cache = RunnerHeadBindingCache::default();
     loop {
         interval.tick().await;
         manager
-            .run_cadence_pass("runner_head_reconcile", pass(manager, &mut cache))
+            .run_cadence_pass("runner_head_reconcile", pass(manager))
             .await;
     }
 }
 
-async fn pass(manager: &ManagerRuntime, cache: &mut RunnerHeadBindingCache) {
-    let bindings = match manager.store.live_runner_head_bindings_cached(cache) {
-        Ok(bindings) => bindings,
+async fn pass(manager: &ManagerRuntime) {
+    let heads = match manager.store.live_runner_head_binding_summaries() {
+        Ok(heads) => heads,
         Err(error) => {
             tracing::warn!(%error, "Cannot list runner heads for reconciliation");
             return;
         }
     };
-    manager.say_reply_tags.retain_live_bindings(&bindings);
-    for binding in bindings {
-        let agent = &binding.agent_id;
+    manager.say_reply_tags.retain_live_bindings(&heads);
+    for head in heads {
+        let agent = &head.agent_id;
         if !has_reservation(manager, agent) {
             continue;
         }
         let _guard = head_lock(agent).await;
+        // Few heads have a reservation, so only those load their plan.
+        let binding = match manager.store.runner_head_binding(agent) {
+            Ok(Some(binding)) if binding.native_session == head.native_session => binding,
+            // The head left or moved to another session after the list was read.
+            Ok(_) => continue,
+            Err(error) => {
+                tracing::warn!(agent, %error, "Cannot read a runner head for reconciliation");
+                continue;
+            }
+        };
         if let Err(error) = reconcile(manager, &binding).await {
             tracing::debug!(agent, code = %error.code, "Runner head reconciliation did not complete");
         }

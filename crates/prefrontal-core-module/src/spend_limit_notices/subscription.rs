@@ -51,7 +51,13 @@ pub async fn follow(runtime: Arc<ManagerRuntime>) {
                     .ok()
                     .and_then(Result::ok),
             };
-            let owners = snapshot.as_ref().map(present_providers).unwrap_or_default();
+            let owners = snapshot
+                .as_deref()
+                .map(present_providers)
+                .unwrap_or_default();
+            // Keep no catalog while waiting for the next one.
+            let has_snapshot = snapshot.is_some();
+            drop(snapshot);
             handles.retain(|owner, task| {
                 if owners.contains(owner) && !task.is_finished() {
                     true
@@ -65,7 +71,7 @@ pub async fn follow(runtime: Arc<ManagerRuntime>) {
                     .entry(owner.clone())
                     .or_insert_with(|| tasks.spawn(follow_owner(runtime.clone(), owner)));
             }
-            if catalog.catalog_watch_open() && snapshot.is_some() {
+            if catalog.catalog_watch_open() && has_snapshot {
                 if changes.changed().await.is_err() {
                     break;
                 }

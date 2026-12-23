@@ -52,8 +52,8 @@ async fn catalog_paging_moves_wrapped_and_bare_rows_into_one_snapshot() {
     assert_eq!(
         snapshot.models,
         BTreeMap::from([
-            ("first".into(), first["first"].clone()),
-            ("second".into(), second["second"].clone()),
+            ("first".into(), Row::new(first["first"].clone())),
+            ("second".into(), Row::new(second["second"].clone())),
         ])
     );
     assert_eq!(
@@ -109,4 +109,54 @@ fn catalog_paging_peak_heap_holds_only_wire_and_decoded_model_trees() {
         peak >= model_bytes && peak < wire_bytes + model_bytes + model_bytes / 3,
         "model bytes {model_bytes}, wire bytes {wire_bytes}, peak heap bytes {peak}"
     );
+}
+
+/// The catalog has thousands of rows, and the provenance beside every fact is
+/// most of each one. A held row must keep what core reads and nothing else.
+#[tokio::test]
+async fn catalog_rows_are_held_without_the_members_no_reader_uses() {
+    let row = json!({
+        "existence": "present",
+        "model.status": "deprecated",
+        "model.lineage": "weights",
+        "model.family": "unread",
+        "limit.context": 200_000,
+        "limit.output": 8_000,
+        "capability.input_modalities": ["text", "image"],
+        "capability.reasoning_options": [{"type": "effort", "values": ["low"]}],
+        "sources": [{"text": "x".repeat(4096)}],
+        "rate.input": {
+            "state": "priced", "currency": "USD", "exponent": 6, "units": 1_250_000,
+            "unit_provenance": {"kind": "assumed_by_policy", "policy": "p"},
+        },
+        "rate.input.window.peak": {
+            "state": "priced", "currency": "USD", "exponent": 6, "units": 2_500_000,
+            "unit_provenance": {"kind": "assumed_by_policy", "policy": "p"},
+        },
+    });
+    let link = CatalogReplies::new([page(json!({"p/m": row}), None)]);
+    let snapshot = get(&link).await.unwrap();
+    assert_eq!(
+        snapshot.models["p/m"].read(),
+        json!({
+            "existence": "present",
+            "model.status": "deprecated",
+            "model.lineage": "weights",
+            "limit.context": 200_000,
+            "limit.output": 8_000,
+            "capability.input_modalities": ["text", "image"],
+            "capability.reasoning_options": [{"type": "effort", "values": ["low"]}],
+            "rate.input": {"state": "priced", "currency": "USD", "exponent": 6, "units": 1_250_000},
+            "rate.input.window.peak":
+                {"state": "priced", "currency": "USD", "exponent": 6, "units": 2_500_000},
+        })
+    );
+    let held = snapshot.entry("p/m").unwrap();
+    for name in ["rate.input", "rate.input.window.peak", "rate.output"] {
+        assert_eq!(rate(&held, name), rate(&row, name), "{name}");
+    }
+    assert_eq!(vision(&held), Some(true));
+    assert_eq!(snapshot.variants("p/m"), ["low"]);
+    assert_eq!(snapshot.fact("p/m").family.as_deref(), Some("weights"));
+    assert_eq!(snapshot.raw_output("p/m"), Some(8_000));
 }

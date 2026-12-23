@@ -715,6 +715,53 @@ async fn discovery_for_scopes_no_longer_live_is_forgotten() {
     );
 }
 
+/// Each agent has a session scope and mostly a project of its own, so without
+/// sharing, one provider catalog would be held once per agent.
+#[tokio::test]
+async fn agents_with_equal_catalogs_share_one_copy() {
+    let (relay, fake, _) = fixture();
+    let roots = [
+        Path::new(test_absolute_path!("/project-a")),
+        Path::new(test_absolute_path!("/project-b")),
+    ];
+    let mut other = test_preflight_scope();
+    other.scope_ref = "0123456789abcdef0123456789abcdef".into();
+    let scopes = [test_preflight_scope(), other];
+    let mut snapshots = Vec::new();
+    for (root, scope) in roots.into_iter().zip(&scopes) {
+        let listing = relay.scoped_tools(root, &Value::Null, scope).await.unwrap();
+        assert!(!listing["tools"].as_array().unwrap().is_empty());
+        snapshots.push(listing["snapshot"].as_str().unwrap().to_owned());
+    }
+    let keys = [
+        discovery_key(roots[0], Some(&scopes[0])),
+        discovery_key(roots[1], Some(&scopes[1])),
+    ];
+    let provider = fake.module();
+    {
+        let state = relay.catalogs.lock().unwrap();
+        assert!(Arc::ptr_eq(
+            &state.providers[&keys[0]][provider],
+            &state.providers[&keys[1]][provider],
+        ));
+        assert_ne!(snapshots[0], snapshots[1]);
+        assert!(Arc::ptr_eq(
+            &state.snapshots[&snapshots[0]].tools,
+            &state.snapshots[&snapshots[1]].tools,
+        ));
+    }
+    // A provider may answer one agent differently, and that agent only.
+    let mut changed = catalog();
+    changed["tools"][1]["description"] = json!("changed");
+    *fake.catalog_override.lock().unwrap() = Some(changed);
+    relay.refresh_in(roots[1], Some(&scopes[1])).await;
+    let state = relay.catalogs.lock().unwrap();
+    assert_ne!(
+        state.providers[&keys[0]][provider],
+        state.providers[&keys[1]][provider]
+    );
+}
+
 /// Every discovery key in production belongs to a session scope: run- and
 /// flow-stamped catalog reads are refused, and a codemode run's catalog and
 /// the task that keeps the run's provider routes open (`run_routes`) read
@@ -1649,7 +1696,7 @@ async fn production_transport_scope(
         "wire-pin".into(),
         Snapshot {
             root: PathBuf::from(test_absolute_path!("/project")),
-            tools,
+            tools: tools.into(),
             carrier_tools: Default::default(),
         },
     );
@@ -1839,7 +1886,7 @@ async fn real_client_declares_tool_result_and_held_reply_for_projected_tools_not
         "wire-pin".into(),
         Snapshot {
             root: PathBuf::from(test_absolute_path!("/project")),
-            tools,
+            tools: tools.into(),
             carrier_tools: Default::default(),
         },
     );

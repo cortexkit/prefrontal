@@ -92,8 +92,8 @@ async fn served_0910_catalog_get_rows_decode_unchanged() {
                 "{name} {key}"
             );
             assert_eq!(
-                vision(&served.models[key]),
-                vision(&plain.models[key]),
+                vision(&served.models[key].read()),
+                vision(&plain.models[key].read()),
                 "{name} {key}"
             );
             assert_eq!(served.variants(key), plain.variants(key), "{name} {key}");

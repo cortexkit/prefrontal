@@ -3,7 +3,8 @@ use super::{
 };
 use crate::fetch_plan::production::SubcPreflightPort;
 use crate::runner_head_refresh::{head_lock, watcher_pass_line, RefreshAction};
-use prefrontal_core_store::runner_head::{RunnerHeadBinding, RunnerHeadBindingCache};
+use plans::{HeadPlans, PlanUse};
+use prefrontal_core_store::runner_head::RunnerHeadBinding;
 use std::time::Duration;
 use std::{collections::BTreeSet, sync::Arc};
 use subc_client_rs::CatalogList;
@@ -12,6 +13,7 @@ use tokio::time::Instant;
 
 mod catalog;
 mod compositions;
+mod plans;
 mod reactive;
 mod reconcile;
 pub(super) mod schedule;
@@ -110,15 +112,15 @@ async fn watch_refresh(
     let mut schedule = schedule::Schedule::default();
     let mut roster = tokio::time::interval(schedule::RECONCILE);
     roster.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    let mut binding_cache = RunnerHeadBindingCache::default();
+    let mut head_plans = HeadPlans::default();
     let mut compositions = Compositions::new(updates);
     let mut retries = schedule::Retries::default();
-    manager.sync_refresh_roster(&mut schedule, &mut binding_cache, &mut compositions);
+    manager.sync_refresh_roster(&mut schedule, &mut head_plans, &mut compositions);
     // A new prefrontal release can change which provider serves a head tool, and no
     // catalog change reports that. Recompose the heads it may affect now,
     // rather than at their hourly backstop.
     dirty.record(reactive::Batch {
-        heads: manager.heads_to_recompose_at_start(&mut binding_cache),
+        heads: manager.heads_to_recompose_at_start(&mut head_plans),
         ..Default::default()
     });
     loop {
@@ -153,7 +155,7 @@ async fn watch_refresh(
         let scheduled = tokio::select! {
             _ = dirty.ready.notified() => None,
             _ = roster.tick() => {
-                manager.sync_refresh_roster(&mut schedule, &mut binding_cache, &mut compositions);
+                manager.sync_refresh_roster(&mut schedule, &mut head_plans, &mut compositions);
                 None
             },
             _ = schedule::EXPLICIT_REFRESHED.notified() => {
@@ -185,7 +187,7 @@ async fn watch_refresh(
                     "runner_head_refresh",
                     manager.refresh_runner_heads(
                         batch,
-                        &mut binding_cache,
+                        &mut head_plans,
                         &mut compositions,
                         backend,
                     ),
@@ -264,14 +266,14 @@ impl ManagerRuntime {
     fn sync_refresh_roster(
         &self,
         schedule: &mut schedule::Schedule,
-        cache: &mut RunnerHeadBindingCache,
+        plans: &mut HeadPlans,
         compositions: &mut Compositions,
     ) {
-        match self.store.live_runner_head_bindings_cached(cache) {
-            Ok(bindings) => {
-                compositions.retain_live(&bindings);
+        match plans.live(&self.store) {
+            Ok(heads) => {
+                compositions.retain_live(&heads);
                 schedule.roster(
-                    bindings.iter().map(|head| head.agent_id.clone()),
+                    heads.iter().map(|head| head.summary.agent_id.clone()),
                     Instant::now(),
                 );
             }
@@ -282,38 +284,40 @@ impl ManagerRuntime {
     async fn refresh_runner_heads(
         &self,
         mut batch: reactive::Batch,
-        cache: &mut RunnerHeadBindingCache,
+        plans: &mut HeadPlans,
         compositions: &mut Compositions,
         backend: &dyn RunnerHeadStartBackend,
     ) -> Passes {
         let mut catalog_heads = BTreeSet::new();
         if batch.remote || batch.catalog.is_some() {
-            match self.store.live_runner_head_bindings_cached(cache) {
-                Ok(bindings) => {
+            match plans.live(&self.store) {
+                Ok(heads) => {
                     if let Some(change) = &mut batch.catalog {
                         change.find_waiting_move_heads(&self.store);
                         change
                             .describe_new_candidates(
                                 &SubcPreflightPort::new(self.connection_file()),
-                                &bindings,
+                                &heads,
                             )
                             .await;
                         catalog_heads = catalog_affected_heads(
-                            bindings.iter().map(Arc::as_ref),
+                            heads
+                                .iter()
+                                .map(|head| (head.summary.agent_id.as_str(), &head.plan)),
                             change,
                             &self.store,
                         );
                     }
                     if batch.remote {
                         let config = self.core_config_files();
-                        for binding in bindings {
+                        for head in heads {
                             // A head can be affected when remote tools become available,
                             // when its prior plan has no remote routes.
                             let enabled = config
-                                .latest(Some(std::path::Path::new(&binding.project_root)))
+                                .latest(Some(std::path::Path::new(&head.summary.project_root)))
                                 .is_ok_and(|settings| config.allows_remote_tools(&settings));
-                            if enabled || plan_has_remote_routes(&binding.plan) {
-                                batch.heads.insert(binding.agent_id.clone());
+                            if enabled || head.plan.remote_routes {
+                                batch.heads.insert(head.summary.agent_id.clone());
                             }
                         }
                     }
@@ -346,11 +350,11 @@ impl ManagerRuntime {
     /// Recompose live heads at startup, including heads that already have both
     /// runner-served providers but may have outdated delivery choices. The
     /// watched refresh sends only changed plans and does not force application.
-    fn heads_to_recompose_at_start(&self, cache: &mut RunnerHeadBindingCache) -> BTreeSet<String> {
-        match self.store.live_runner_head_bindings_cached(cache) {
-            Ok(bindings) => bindings
+    fn heads_to_recompose_at_start(&self, plans: &mut HeadPlans) -> BTreeSet<String> {
+        match plans.live(&self.store) {
+            Ok(heads) => heads
                 .iter()
-                .map(|binding| binding.agent_id.clone())
+                .map(|head| head.summary.agent_id.clone())
                 .collect(),
             Err(error) => {
                 tracing::warn!(%error, "Cannot list runner-hosted heads for refresh");
@@ -375,7 +379,7 @@ impl ManagerRuntime {
                 .flatten()
                 .is_some_and(|binding| {
                     !compositions.covers(&binding, change.sequence)
-                        && change.affects(&binding, &self.store)
+                        && change.affects(agent, &PlanUse::of(&binding.plan), &self.store)
                 })
         }) {
             // A previous pass may have seen this change, or the head may no longer use it.
@@ -448,22 +452,14 @@ fn start_provider_spawn_follower(manager: &ManagerRuntime) {
 }
 
 fn catalog_affected_heads<'a>(
-    bindings: impl Iterator<Item = &'a RunnerHeadBinding>,
+    heads: impl Iterator<Item = (&'a str, &'a PlanUse)>,
     change: &catalog::Changes,
     store: &prefrontal_core_store::AlfonsoCoreStore,
 ) -> BTreeSet<String> {
-    bindings
-        .filter(|binding| change.affects(binding, store))
-        .map(|binding| binding.agent_id.clone())
+    heads
+        .filter(|(agent, plan)| change.affects(agent, plan, store))
+        .map(|(agent, _)| agent.to_owned())
         .collect()
-}
-
-fn plan_has_remote_routes(plan: &Value) -> bool {
-    plan["tool_items"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .any(|item| item.get("routes").is_some())
 }
 
 pub(super) fn admission_conversion(

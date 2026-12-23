@@ -3311,8 +3311,8 @@ impl RoutingLink for SubcRoutingLink {
                     generation: catalog.generation,
                     module_ids: catalog
                         .modules
-                        .into_iter()
-                        .map(|module| module.module_id)
+                        .iter()
+                        .map(|module| module.module_id.clone())
                         .collect(),
                 })
                 .map_err(RoutingCallError::from_call)

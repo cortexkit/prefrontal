@@ -251,6 +251,14 @@ impl ManagerRuntime {
         {
             eprintln!("[{PREFRONTAL_MODULE_ID}] WARN: observe retention failed: {e}");
         }
+        // A live worker is read far more often than this.
+        self.work
+            .worker_reads
+            .drop_unread(std::time::Duration::from_secs(10 * 60));
+        // This pass runs on a blocking thread, first when start-up's own work
+        // is over and then every cadence period, so it also returns what
+        // start-up and any large read since the last pass have freed.
+        crate::freed_memory::trim();
     }
 }
 

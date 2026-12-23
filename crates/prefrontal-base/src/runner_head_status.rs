@@ -67,8 +67,8 @@ pub struct StatusPass {
 #[derive(Debug, Default)]
 pub struct RunnerHeadStatus {
     summaries: Option<BindingSummaries>,
-    /// Each head's whole binding, read the first time a line is sent to it and
-    /// kept while the head's summary stays the same.
+    /// Each head's binding, read the first time a line is sent to it and kept
+    /// while the head's summary stays the same.
     bindings: HashMap<String, (RunnerHeadBindingSummary, Arc<RunnerHeadBinding>)>,
     sent: HashMap<String, (String, u64)>,
     store_parts: HashMap<String, RunnerStoreParts>,
@@ -429,7 +429,7 @@ impl RunnerHeadStatus {
         pass.retry_at_ms = Some(pass.retry_at_ms.map_or(due, |at| at.min(due)));
     }
 
-    /// The head's whole binding: the copy kept from an earlier read while the
+    /// The head's binding, its plan reduced to the model: the copy kept from an earlier read while the
     /// summary still matches it, unless `fresh` asks for a new read. `None` when
     /// the head lost its binding since the summaries were read.
     fn binding(
@@ -449,7 +449,7 @@ impl RunnerHeadStatus {
             self.bindings.remove(&summary.agent_id);
             return Ok(None);
         };
-        let binding = Arc::new(binding);
+        let binding = Arc::new(binding.without_plan_body());
         // A binding that changed after the summaries were read is still the
         // newest one, so use it, but keep it only under a summary it matches.
         if summary.summarizes(&binding) {

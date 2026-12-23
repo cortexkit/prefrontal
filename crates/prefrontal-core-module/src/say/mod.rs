@@ -22,7 +22,7 @@ use cortexkit_role_tool_display::message::{
 use cortexkit_role_tool_display::DisplayWrite;
 use prefrontal_core::attestation::VerifiedWords;
 use prefrontal_core_store::head_reader::Purpose;
-use prefrontal_core_store::runner_head::RunnerHeadBinding;
+use prefrontal_core_store::runner_head::{RunnerHeadBinding, RunnerHeadBindingSummary};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use subc_protocol::scope::ScopeStamp;
@@ -196,11 +196,14 @@ impl ReplyTags {
             .retain(keep);
     }
 
-    pub(crate) fn retain_live_bindings(&self, bindings: &[Arc<RunnerHeadBinding>]) {
+    pub(crate) fn retain_live_bindings(&self, heads: &[RunnerHeadBindingSummary]) {
         self.retain(|entry| {
-            bindings
-                .iter()
-                .any(|binding| entry.chat.matches_binding(binding))
+            heads.iter().any(|head| {
+                entry.chat.agent == head.agent_id
+                    && entry.chat.session == head.native_session
+                    && entry.chat.harness == head.harness
+                    && entry.chat.runner == head.runner_module
+            })
         });
     }
 

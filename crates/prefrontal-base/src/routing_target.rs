@@ -113,7 +113,10 @@ pub async fn call(
     resolve(
         &ROUTING_TARGET,
         options,
-        || async { Ok(consumer.catalog_for("", "routing/v1").await?.modules) },
+        || async {
+            let catalog = consumer.catalog_for("", "routing/v1").await?;
+            Ok(catalog.modules.clone())
+        },
         |module_id, mut options| {
             let identity = identity.clone();
             let scope = scope.clone();

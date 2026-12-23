@@ -191,6 +191,7 @@ pub use prefrontal_campaign::gather_prompt;
 pub mod head_reader;
 pub use prefrontal_base::head_tools;
 pub(crate) use prefrontal_base::heap_future;
+pub mod freed_memory;
 #[cfg(feature = "heap-profile")]
 pub mod heap_profile;
 pub use prefrontal_base::host_scope;

@@ -11,11 +11,16 @@ use std::{
     mem::size_of,
     ops::Deref,
     sync::{Arc, Mutex},
+    time::{Duration, Instant},
 };
 
 const MAX_READINGS: usize = 64;
 // The cache must fit a full rotation of live workers, not just the busiest few.
 const MAX_RETAINED_BYTES: usize = 64 * 1024 * 1024;
+/// How much of the cache the readings of ended workers may take. A few late readers follow
+/// the end of a run; after them nothing asks for the reading again, and a busy
+/// day would otherwise fill the whole cache with it.
+const MAX_ENDED_BYTES: usize = 8 * 1024 * 1024;
 /// Heap charged per `{`, `[`, `:` or `,` of a run document by [`decoded_charge`].
 const DECODED_BYTES_PER_TOKEN: usize = 128;
 
@@ -28,6 +33,7 @@ pub struct WorkerReading {
     decoded: bool,
     decoded_charge: usize,
     charge: usize,
+    last_read: Mutex<Instant>,
 }
 
 impl WorkerReading {
@@ -37,6 +43,15 @@ impl WorkerReading {
             .as_deref()
             .unwrap_or(&self.task.status_snapshot)
             == "running"
+    }
+
+    fn has_ended(&self) -> bool {
+        crate::state_token::is_terminal_stored_state(
+            self.task
+                .task_state
+                .as_deref()
+                .unwrap_or(&self.task.status_snapshot),
+        )
     }
 
     pub(super) fn heartbeat_updated_at(&self) -> Option<i64> {
@@ -67,6 +82,7 @@ impl WorkerReading {
             decoded: is_decoded,
             decoded_charge,
             charge,
+            last_read: Mutex::new(Instant::now()),
         }
     }
 }
@@ -193,6 +209,19 @@ impl WorkerReads {
             None => RunStateRef::Parsed(crate::task_lifecycle::parse_llm_runner_run_state(task)),
         }
     }
+    /// Drop every reading that nobody has asked for in `idle`. The last read of
+    /// a worker is often made while it still runs, so the reading looks live
+    /// long after the worker has ended.
+    pub fn drop_unread(&self, idle: Duration) {
+        self.readings
+            .lock()
+            .expect("worker readings poisoned")
+            .retain(|reading| {
+                let last = reading.last_read.lock().expect("reading time poisoned");
+                last.elapsed() < idle
+            });
+    }
+
     /// Reuse the decode of this exact borrowed snapshot, not a newer row for
     /// the same task. Callers that need fresh state still validate through read.
     pub fn for_task(&self, task: &ManagerTaskRecord) -> Option<Arc<WorkerReading>> {
@@ -365,6 +394,7 @@ fn remember(
     if reading.charge > budget {
         return;
     }
+    *reading.last_read.lock().expect("reading time poisoned") = Instant::now();
     readings.push_back(Arc::clone(reading));
     let mut charged: usize = readings.iter().map(|r| r.charge).sum();
     while readings.len() > MAX_READINGS || charged > budget {
@@ -375,6 +405,18 @@ fn remember(
             .remove(victim)
             .expect("cache has an entry to evict")
             .charge;
+    }
+    // Always keep the one just read: the end of a run reads its worker several times.
+    let mut ended = 0;
+    for index in (0..readings.len()).rev() {
+        if !readings[index].has_ended() {
+            continue;
+        }
+        let latest = ended == 0;
+        ended += readings[index].charge;
+        if !latest && ended > MAX_ENDED_BYTES {
+            readings.remove(index);
+        }
     }
 }
 
@@ -418,7 +460,7 @@ mod tests {
         assert!(WORKERS < MAX_READINGS);
         for i in 0..WORKERS {
             let id = format!("worker-{i}");
-            record_worker(&store, &id, "completed", &run);
+            record_worker(&store, &id, "running", &run);
             assert!(cache
                 .by_id(&store, &id)
                 .unwrap()
@@ -448,6 +490,58 @@ mod tests {
             .state
             .send_requests
             .contains_key("send"));
+    }
+
+    #[test]
+    fn worker_readings_of_ended_workers_keep_only_the_latest_few() {
+        let scratch = ScratchDir::new("worker-read-ended");
+        let store = store(&scratch);
+        let cache = WorkerReads::default();
+        let run = json!({"retained": "x".repeat(400_000)}).to_string();
+        let ids = |state: &str| (0..12).map(|i| format!("{state}-{i}")).collect::<Vec<_>>();
+        for state in ["running", "completed"] {
+            for id in ids(state) {
+                record_worker(&store, &id, state, &run);
+                cache.by_id(&store, &id).unwrap().unwrap();
+            }
+        }
+        let readings = cache.readings.lock().unwrap();
+        let held = |id: &String| readings.iter().any(|r| r.background_task_id == *id);
+        assert!(ids("running").iter().all(held), "live workers stay cached");
+        let ended: usize = readings
+            .iter()
+            .filter(|r| r.has_ended())
+            .map(|r| r.charge)
+            .sum();
+        assert!(ended <= MAX_ENDED_BYTES, "{ended}");
+        assert!(held(&"completed-11".to_owned()));
+        assert!(!held(&"completed-0".to_owned()));
+    }
+
+    #[test]
+    fn worker_readings_nobody_asks_for_are_dropped_and_a_read_renews_them() {
+        let scratch = ScratchDir::new("worker-read-unread");
+        let store = store(&scratch);
+        let cache = WorkerReads::default();
+        for id in ["left", "polled"] {
+            record_worker(&store, id, "running", "{}");
+            let reading = cache.by_id(&store, id).unwrap().unwrap();
+            let earlier = Instant::now()
+                .checked_sub(Duration::from_secs(60))
+                .expect("the clock reaches back a minute");
+            *reading.last_read.lock().unwrap() = earlier;
+        }
+        cache.by_id(&store, "polled").unwrap().unwrap();
+        cache.drop_unread(Duration::from_secs(30));
+        let held = |cache: &WorkerReads| {
+            let readings = cache.readings.lock().unwrap();
+            readings
+                .iter()
+                .map(|r| r.background_task_id.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(held(&cache), ["polled"]);
+        assert!(cache.by_id(&store, "left").unwrap().is_some());
     }
 
     #[test]

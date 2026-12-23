@@ -1,8 +1,9 @@
 use super::super::{catalog_affected_heads, reactive};
 use super::*;
 use crate::fetch_plan::preflight::{ManifestCache, PreflightError, Preflighter};
+use prefrontal_core_store::runner_head::{RunnerHeadBinding, RunnerHeadBindingSummary};
 use prefrontal_core_store::{PersonaActivationInput, PersonaPointerWrite, PersonaRevisionWrite};
-use serde_json::{json, Map};
+use serde_json::{json, Map, Value};
 use std::{future::Future, pin::Pin, sync::Mutex};
 
 #[derive(Default)]
@@ -91,6 +92,22 @@ fn binding(n: usize, provider: &str) -> RunnerHeadBinding {
     }
 }
 
+fn head(binding: RunnerHeadBinding) -> Arc<Head> {
+    Arc::new(Head {
+        plan: PlanUse::of(&binding.plan),
+        summary: RunnerHeadBindingSummary {
+            agent_id: binding.agent_id,
+            runner_module: binding.runner_module,
+            harness: binding.harness,
+            native_session: binding.native_session,
+            project_root: binding.project_root,
+            model_json: binding.model.to_string(),
+            plan_identity: binding.plan_identity,
+            adopted_at_ms: binding.adopted_at_ms,
+        },
+    })
+}
+
 fn entry(id: &str, spawn: u64, provides: &[&str]) -> CatalogEntry {
     serde_json::from_value(json!({
         "module_id": id, "ready": true, "spawn": spawn, "incarnation": "daemon",
@@ -104,11 +121,11 @@ async fn ready_candidate_is_described_from_first_head_that_does_not_use_it() {
     let using_provider = binding(0, "candidate");
     let mut missing_provider = binding(1, "unrelated");
     missing_provider.project_root = "/expected-project".into();
-    let bindings = [using_provider, missing_provider, binding(2, "unrelated")].map(Arc::new);
+    let heads = [using_provider, missing_provider, binding(2, "unrelated")].map(head);
     let mut change =
         Changes::from_entries(&[], &[entry("candidate", 1, &["tool-provider/v1"])], 1).unwrap();
     let probe = DescribeScopes::default();
-    change.describe_new_candidates(&probe, &bindings).await;
+    change.describe_new_candidates(&probe, &heads).await;
     assert_eq!(
         *probe.0.lock().unwrap(),
         [("candidate".into(), "/expected-project".into())]
@@ -122,7 +139,14 @@ async fn counted_pass(
 ) -> (Vec<String>, Vec<Value>) {
     let agents = Mutex::new(Vec::new());
     let provider = Arc::new(CountingCatalog::default());
-    let affected = change.map(|change| catalog_affected_heads(bindings.iter(), change, store));
+    let plans: Vec<_> = bindings
+        .iter()
+        .map(|binding| PlanUse::of(&binding.plan))
+        .collect();
+    let affected = change.map(|change| {
+        let heads = bindings.iter().map(|binding| binding.agent_id.as_str());
+        catalog_affected_heads(heads.zip(&plans), change, store)
+    });
     for binding in bindings {
         if affected
             .as_ref()

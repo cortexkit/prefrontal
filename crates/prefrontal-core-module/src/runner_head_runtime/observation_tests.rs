@@ -1118,6 +1118,32 @@ async fn runner_head_live_replay_history_is_bounded() {
     );
 }
 
+/// Every live head has a subscription for as long as it lives.
+#[tokio::test]
+async fn runner_head_subscription_keeps_no_plan_body() {
+    const VALUES: usize = 64 * 1024;
+    let (scratch, store, mut binding) = fixture();
+    binding.plan["padding"] = Value::Array(vec![Value::Null; VALUES]);
+    store.record_runner_head_plan(&binding, 3).unwrap();
+    let binding = store
+        .runner_head_binding(&binding.agent_id)
+        .unwrap()
+        .unwrap();
+    assert!(binding.plan["padding"].is_array());
+    let rt = runtime(store, scratch.path());
+    let (result, kept) = crate::test_heap::retained_heap_bytes(|| {
+        rt.reconcile_runner_head_subscriptions(&mut Default::default())
+    });
+    result.unwrap();
+    let hub = rt.subscription_hub();
+    assert!(hub.has_task_lifecycle_subscription(&subscription_key(&binding)));
+    assert!(
+        kept < VALUES * std::mem::size_of::<Value>() / 2,
+        "a new subscription kept {kept} bytes"
+    );
+    hub.stop_subscription(&subscription_key(&binding));
+}
+
 #[tokio::test]
 async fn runner_head_unchanged_reconcile_uses_one_narrow_read() {
     let (scratch, store, binding) = fixture();

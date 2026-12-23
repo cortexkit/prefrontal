@@ -275,9 +275,18 @@ pub fn catalog_tool_serves_classic(provider: &Value, tool: &Value) -> bool {
 
 #[derive(Debug, Clone)]
 struct Entry {
-    manifest: Manifest,
+    /// Shared with every key for which the provider answered the same.
+    manifest: Arc<Manifest>,
     fresh: bool,
+    /// The cache's clock when a launch last stored or read this entry.
+    used: u64,
 }
+
+/// How many manifests the cache keeps, least recently used out first. A
+/// manifest holds a provider's whole decoded catalog, and a project root or a
+/// worker's own params make a new key, so without a limit every launch adds
+/// to a long-running process. A manifest that was dropped is fetched again.
+const MANIFESTS_KEPT: usize = 256;
 
 /// A position in the daemon's spawn stream.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -289,6 +298,7 @@ pub struct SpawnPosition {
 #[derive(Debug, Default)]
 struct CacheState {
     entries: HashMap<CacheKey, Entry>,
+    clock: u64,
     inventory_guides: BTreeMap<String, BTreeMap<String, CapabilityGuide>>,
     refresh_describes: HashMap<String, (Value, Value)>,
     describe_invalidation: u64,
@@ -309,6 +319,18 @@ struct CacheState {
 }
 
 impl CacheState {
+    fn tick(&mut self) -> u64 {
+        self.clock += 1;
+        self.clock
+    }
+
+    fn read(&mut self, key: &CacheKey) -> Option<&Entry> {
+        let used = self.tick();
+        let entry = self.entries.get_mut(key)?;
+        entry.used = used;
+        Some(entry)
+    }
+
     fn stale_all(&mut self) {
         self.refresh_describes.clear();
         self.describe_invalidation = self.describe_invalidation.wrapping_add(1);
@@ -412,28 +434,44 @@ impl ManifestCache {
     /// The current manifest for `key`, if one is cached and not stale.
     pub fn fresh(&self, key: &CacheKey) -> Option<Manifest> {
         self.state()
-            .entries
-            .get(key)
+            .read(key)
             .filter(|entry| entry.fresh)
-            .map(|entry| entry.manifest.clone())
+            .map(|entry| Manifest::clone(&entry.manifest))
     }
 
     /// The last manifest seen for `key`, stale or not.
     pub fn last(&self, key: &CacheKey) -> Option<Manifest> {
         self.state()
-            .entries
-            .get(key)
-            .map(|entry| entry.manifest.clone())
+            .read(key)
+            .map(|entry| Manifest::clone(&entry.manifest))
     }
 
     pub fn store(&self, key: CacheKey, manifest: Manifest) {
-        self.state().entries.insert(
+        let mut state = self.state();
+        let used = state.tick();
+        let held = state
+            .entries
+            .iter()
+            .find(|(other, entry)| other.module == key.module && *entry.manifest == manifest)
+            .map(|(_, entry)| Arc::clone(&entry.manifest));
+        state.entries.insert(
             key,
             Entry {
-                manifest,
+                manifest: held.unwrap_or_else(|| Arc::new(manifest)),
                 fresh: true,
+                used,
             },
         );
+        if state.entries.len() > MANIFESTS_KEPT {
+            let oldest = state
+                .entries
+                .iter()
+                .min_by_key(|(_, entry)| entry.used)
+                .map(|(key, _)| key.clone());
+            if let Some(oldest) = oldest {
+                state.entries.remove(&oldest);
+            }
+        }
     }
 
     /// Last display metadata seen for the provider, even if its tools cannot

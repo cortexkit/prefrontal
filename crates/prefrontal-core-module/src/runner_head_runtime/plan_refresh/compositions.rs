@@ -1,4 +1,4 @@
-use super::{catalog::Snapshot, Arc, RunnerHeadBinding};
+use super::{catalog::Snapshot, plans::Head, Arc, RunnerHeadBinding};
 use std::collections::{BTreeMap, BTreeSet};
 use tokio::sync::watch;
 
@@ -64,10 +64,10 @@ impl Compositions {
             })
     }
 
-    pub(super) fn retain_live(&mut self, bindings: &[Arc<RunnerHeadBinding>]) {
-        let live: BTreeSet<_> = bindings
+    pub(super) fn retain_live(&mut self, heads: &[Arc<Head>]) {
+        let live: BTreeSet<_> = heads
             .iter()
-            .map(|binding| binding.agent_id.as_str())
+            .map(|head| head.summary.agent_id.as_str())
             .collect();
         self.observed
             .retain(|agent, _| live.contains(agent.as_str()));

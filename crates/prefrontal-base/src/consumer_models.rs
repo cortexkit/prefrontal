@@ -72,6 +72,7 @@ pub(super) fn render(
                 .iter()
                 .find(|row| format!("{}/{}", row.provider, row.model) == capacity);
             let fact = snapshot.and_then(|s| s.entry(&capacity));
+            let fact = fact.as_ref();
             Row {
                 excluded: judgment.is_some_and(|row| row.excluded),
                 deprecated: fact.is_some_and(|row| row["model.status"] == "deprecated"),

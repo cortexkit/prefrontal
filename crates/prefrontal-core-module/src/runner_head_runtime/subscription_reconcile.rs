@@ -53,6 +53,7 @@ impl ManagerRuntime {
         if RunnerHeadSubscriptionBinding::from(&full) != *binding {
             return Ok(());
         }
+        let full = full.without_plan_body();
         let port = Arc::new(ScopedRunnerHeadObservationPort {
             runtime: Arc::downgrade(self),
             binding: full.clone(),

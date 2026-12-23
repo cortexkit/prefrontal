@@ -240,7 +240,7 @@ async fn head_discovery_drops_aft_tools_without_head_tags() {
         let stored = &state.providers[&discovery_key(root, None)]["aft"];
         let mut projected = reply;
         projected["tools"] = json!([]);
-        assert_eq!(stored, &projected);
+        assert_eq!(**stored, projected);
         let snapshot = listing["snapshot"].as_str().unwrap();
         assert!(state.snapshots[snapshot].tools.is_empty());
         assert_eq!(listing["tools"], json!([]));

@@ -531,7 +531,7 @@ async fn catalog_return_recomposes_the_moved_head_and_queues_its_tools_without_a
     let pass = manager
         .refresh_runner_heads(
             dirty.take(),
-            &mut RunnerHeadBindingCache::default(),
+            &mut HeadPlans::default(),
             &mut compositions,
             &backend,
         )
@@ -581,7 +581,7 @@ async fn ability_access_hint_recomposes_only_the_named_head() {
                 heads: requests.take(),
                 ..Default::default()
             },
-            &mut RunnerHeadBindingCache::default(),
+            &mut HeadPlans::default(),
             &mut Compositions::new(updates),
             &backend,
         )
@@ -629,8 +629,7 @@ fn ability_access_hint(agent: &str) -> (async_nats::HeaderMap, Vec<u8>) {
 
 #[test]
 fn catalog_and_remote_batches_do_not_clone_unchanged_plans() {
-    // The SQLite roster read allocates the raw JSON even on a cache hit. An
-    // array of nulls is cheap on disk but cloning its decoded Value array is not.
+    // A plan whose identity is known must not be read again, not even as text.
     const VALUES: usize = 64 * 1024;
     const BATCH_PROVIDER: &str = "batch-provider";
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -655,15 +654,13 @@ fn catalog_and_remote_batches_do_not_clone_unchanged_plans() {
         })
     });
     backend.selection_only = true;
-    let mut cache = RunnerHeadBindingCache::default();
-    let cached = manager
-        .store
-        .live_runner_head_bindings_cached(&mut cache)
-        .unwrap();
-    let affected = cached
+    let mut cache = HeadPlans::default();
+    let known = cache.live(&manager.store).unwrap();
+    let affected = known
         .iter()
-        .find(|binding| binding.plan["readers"] == json!([BATCH_PROVIDER]))
+        .find(|head| head.plan.uses_module(BATCH_PROVIDER))
         .unwrap()
+        .summary
         .agent_id
         .clone();
     let mut unrelated = provider_catalog(10, Some(1));
@@ -710,10 +707,15 @@ fn catalog_and_remote_batches_do_not_clone_unchanged_plans() {
             ))
         });
         assert_eq!(selected.refreshed, expected);
-        let decoded_array_bytes = VALUES * std::mem::size_of::<Value>();
+        // Refreshing the affected head needs memory of its own.
+        let limit = if expected.is_empty() {
+            VALUES * "null".len()
+        } else {
+            VALUES * std::mem::size_of::<Value>() * 3 / 4
+        };
         assert!(
-            peak < decoded_array_bytes * 3 / 4,
-            "classifying a cached batch allocated {peak} bytes, enough to copy the unchanged plan"
+            peak < limit,
+            "classifying a batch allocated {peak} bytes, enough to read the unchanged plan"
         );
     }
     assert_eq!(
@@ -727,7 +729,7 @@ async fn restart_while_head_waits(blocked: usize, direct: bool) {
     let (snapshots, updates) = watch::channel(None);
     let dirty = reactive::Dirty::default();
     let mut compositions = Compositions::new(updates.clone());
-    let mut cache = RunnerHeadBindingCache::default();
+    let mut cache = HeadPlans::default();
     let mut collector = pin!(reactive::collect(&dirty, updates));
 
     catalog::publish(&snapshots, provider_catalog(10, Some(1)));
@@ -815,7 +817,7 @@ async fn system_text_plan_recomposes_on_readiness(serves_default: bool) {
     backend.restarting_runner = Some(runner.clone());
     let (snapshots, updates) = watch::channel(None);
     let mut compositions = Compositions::new(updates.clone());
-    let mut cache = RunnerHeadBindingCache::default();
+    let mut cache = HeadPlans::default();
     let entry = |module: &str, spawn, ready| {
         let mut list = provider_catalog(spawn, Some(spawn));
         list.modules[0].module_id = module.into();
@@ -1186,7 +1188,7 @@ async fn watcher_start_recomposes_broca_heads_missing_plexus_web_search() {
     // A provider item by itself does not show that all its tools are present.
     let expected: BTreeSet<_> = heads.into_iter().collect();
     assert_eq!(
-        manager.heads_to_recompose_at_start(&mut RunnerHeadBindingCache::default()),
+        manager.heads_to_recompose_at_start(&mut HeadPlans::default()),
         expected
     );
     // The first head in the roster also gets its hourly pass at start.

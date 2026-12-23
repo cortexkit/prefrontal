@@ -666,11 +666,11 @@ fn facts_unknown_fields_vision_lineage_prices_and_variants() {
     assert!(!snapshot.fact("missing/m").known);
     assert_eq!(snapshot.variants("p/m"), ["low", "high"]);
     assert_eq!(
-        fusiform_catalog::rate(snapshot.entry("p/m").unwrap(), "rate.input"),
+        fusiform_catalog::rate(&snapshot.entry("p/m").unwrap(), "rate.input"),
         Some(1.25)
     );
     assert_eq!(
-        fusiform_catalog::rate(snapshot.entry("p/m").unwrap(), "rate.output"),
+        fusiform_catalog::rate(&snapshot.entry("p/m").unwrap(), "rate.output"),
         None
     );
 }
@@ -716,7 +716,12 @@ fn available_models_matches_historical_golden_and_real_deprecated_status() {
             golden[include].as_str().unwrap()
         );
     }
-    snapshot.models.get_mut("p/deprecated").unwrap()["model.status"] = json!("deprecated");
+    let mut deprecated = snapshot.models["p/deprecated"].read();
+    deprecated["model.status"] = json!("deprecated");
+    snapshot.models.insert(
+        "p/deprecated".into(),
+        serde_json::from_value(deprecated).unwrap(),
+    );
     params["include"] = json!("scored");
     assert!(!consumer_models::render(&params, &answer, Some(&snapshot))
         .unwrap()

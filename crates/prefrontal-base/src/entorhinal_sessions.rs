@@ -812,7 +812,7 @@ impl SessionService for SubcSessionService {
             .await
             .as_ref()
             .and_then(|consumer| consumer.watched_catalog())
-            .as_ref()
+            .as_deref()
             .is_some_and(session_role_advertised)
     }
 

@@ -279,8 +279,13 @@ async fn connected(
         .catalog_for("", "presence/v1")
         .await
         .map_err(|error| error.to_string())?;
-    let modules = serde_json::to_value(catalog.modules).map_err(|error| error.to_string())?;
-    let module = provider(modules.as_array().ok_or("invalid presence catalog")?)?;
+    // The rest of this function waits on the watch for as long as the
+    // connection lasts, so let go of every module's manifest here.
+    let module = {
+        let modules = serde_json::to_value(&catalog.modules).map_err(|error| error.to_string())?;
+        provider(modules.as_array().ok_or("invalid presence catalog")?)?
+    };
+    drop(catalog);
     let target = RouteTarget::ManagementSurface { module_id: module };
     let identity = BindIdentity::new(prefrontal_core::MODULE_ID, "presence");
     // A held-open watch can consume the route's request capacity. A separate

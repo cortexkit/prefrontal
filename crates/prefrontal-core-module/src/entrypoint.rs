@@ -51,6 +51,7 @@ pub(super) fn main() -> Result<ExitCode, ModuleError> {
         }
         StartupMode::Serve(connection_file_path) => connection_file_path,
     };
+    prefrontal_core_module::freed_memory::return_large_buffers();
     managed_settings::convert_old_user_settings();
     // Prove once, before the first child, that children are created with
     // posix_spawn and disclaimed of core's macOS privacy-permission responsibility. The canary

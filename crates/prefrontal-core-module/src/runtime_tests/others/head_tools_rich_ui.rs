@@ -176,7 +176,7 @@ async fn carrier_tools_share_snapshots_and_follow_rebinding_and_repairs() {
     {
         let mut state = heads.rt.core_ctx.head_tools.catalogs.lock().unwrap();
         let cached = state.snapshots.get_mut(&snapshot).unwrap();
-        cached.tools.retain(|tool| tool["name"] != "plot");
+        Arc::make_mut(&mut cached.tools).retain(|tool| tool["name"] != "plot");
         cached.carrier_tools.take();
     }
     let repaired = heads.rt.shared_session_tools(&row);

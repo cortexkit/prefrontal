@@ -91,21 +91,25 @@ async fn served_1060_catalog_get_rows_decode_unchanged() {
         );
         assert_eq!(served.catalog_version, plain.catalog_version, "{name}");
         assert_eq!(served.resolved_at_ms, plain.resolved_at_ms, "{name}");
-        // Catalog pages keep every key on a model row, including keys no reader
-        // uses. Drop the standby rate from the decoded rows so they can be
-        // compared with the same page after that key was removed.
+        // A held row keeps every rate, including one no reader uses. Drop the
+        // standby rate from the held rows so they can be compared with the
+        // same page after that key was removed.
         let mut served_rows = served.models.clone();
         for row in served_rows.values_mut() {
-            strip_standby(row);
+            let mut members = row.read();
+            strip_standby(&mut members);
+            *row = Row::new(members);
         }
         assert_eq!(served_rows, plain.models, "{name}");
         let row = served
             .models
             .get(GPT_LIVE)
+            .map(Row::read)
             .unwrap_or_else(|| panic!("{name} dropped {GPT_LIVE}"));
         let plain_row = plain
             .models
             .get(GPT_LIVE)
+            .map(Row::read)
             .unwrap_or_else(|| panic!("{name} stripped page dropped {GPT_LIVE}"));
         let golden_row = &response["models"][GPT_LIVE];
         assert!(
@@ -124,8 +128,8 @@ async fn served_1060_catalog_get_rows_decode_unchanged() {
                 "{name} {key}"
             );
             assert_eq!(
-                vision(&served.models[key]),
-                vision(&plain.models[key]),
+                vision(&served.models[key].read()),
+                vision(&plain.models[key].read()),
                 "{name} {key}"
             );
             assert_eq!(served.variants(key), plain.variants(key), "{name} {key}");
@@ -135,9 +139,9 @@ async fn served_1060_catalog_get_rows_decode_unchanged() {
         // and the standby sibling must not change those reads.
         for key in ["rate.input", "rate.output"] {
             assert!(golden_row.get(key).is_none(), "{name} {key}");
-            assert_eq!(rate(row, key), None, "{name} {key}");
-            assert_eq!(rate(row, key), rate(plain_row, key), "{name} {key}");
-            assert_eq!(rate(row, key), rate(golden_row, key), "{name} {key}");
+            assert_eq!(rate(&row, key), None, "{name} {key}");
+            assert_eq!(rate(&row, key), rate(&plain_row, key), "{name} {key}");
+            assert_eq!(rate(&row, key), rate(golden_row, key), "{name} {key}");
         }
         checked += 1;
     }

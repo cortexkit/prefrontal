@@ -164,7 +164,10 @@ pub trait Port: Send + Sync {
 
 #[derive(Default)]
 pub struct CatalogState {
-    pub providers: BTreeMap<DiscoveryKey, BTreeMap<String, Value>>,
+    /// Every agent's session has a discovery key of its own, but a provider
+    /// mostly answers them all alike. Store an answer with
+    /// [`CatalogState::keep_answer`], so that equal answers are held once.
+    pub providers: BTreeMap<DiscoveryKey, BTreeMap<String, Arc<Value>>>,
     provider_capabilities: BTreeMap<DiscoveryKey, BTreeMap<String, BTreeSet<String>>>,
     empty_catalog_logged: BTreeSet<String>,
     empty_run_catalog_logged: BTreeSet<(String, u64, String, &'static str)>,
@@ -179,6 +182,21 @@ pub struct CatalogState {
     /// keyed by the head's bound session (`<harness>:<session>`). This is the
     /// head's own tool set; the first call binds its process-local catalog.
     head_snapshots: BTreeMap<String, String>,
+}
+
+impl CatalogState {
+    fn keep_answer(&mut self, key: &DiscoveryKey, provider: &str, answer: Value) {
+        let held = self
+            .providers
+            .values()
+            .filter_map(|answers| answers.get(provider))
+            .find(|held| ***held == answer)
+            .cloned();
+        self.providers.entry(key.clone()).or_default().insert(
+            provider.to_owned(),
+            held.unwrap_or_else(|| Arc::new(answer)),
+        );
+    }
 }
 
 // Discovery results are cached per project root and, when the caller has one,
@@ -209,7 +227,9 @@ pub fn discovery_key(root: &Path, scope: Option<&crate::flow_relay::HeadScope>) 
 
 pub struct Snapshot {
     pub root: PathBuf,
-    pub tools: Vec<Value>,
+    /// Shared with the snapshots of other project roots that hold the same
+    /// tools: agents in different projects are mostly granted alike.
+    pub tools: Arc<Vec<Value>>,
     pub carrier_tools: std::sync::OnceLock<Arc<Vec<crate::rich_ui_carrier::SessionTool>>>,
 }
 
@@ -306,13 +326,14 @@ fn caller_session_directory(name: &str, params: &Value) -> Result<Option<PathBuf
 
 /// Do not select an arbitrary owner when two providers publish the same name.
 pub fn granted_tools(
-    catalogs: &BTreeMap<String, Value>,
+    catalogs: &BTreeMap<String, impl std::borrow::Borrow<Value>>,
     config: &Value,
 ) -> Result<Vec<Value>, ErrorBody> {
     let mut tools = BTreeMap::new();
     let grants = crate::persona::tool_gate::head_provider_grants(config);
     let mut owners: BTreeMap<String, std::collections::BTreeSet<String>> = BTreeMap::new();
     for (module, answer) in catalogs {
+        let answer: &Value = answer.borrow();
         for tool in answer["tools"].as_array().into_iter().flatten() {
             for tag in tool["capabilities"]
                 .as_array()
@@ -339,6 +360,7 @@ pub fn granted_tools(
         })
         .collect();
     for (module, answer) in catalogs {
+        let answer: &Value = answer.borrow();
         for tool in answer["tools"].as_array().into_iter().flatten() {
             if tool["capabilities"].as_array().is_some_and(|tags| {
                 tags.iter()
@@ -486,7 +508,7 @@ impl HeadTools {
         let snapshot = state.snapshots.get_mut(snapshot).unwrap();
         let mut tool = snapshot.tools[0].clone();
         tool["name"] = json!("codemode");
-        snapshot.tools.push(tool);
+        Arc::make_mut(&mut snapshot.tools).push(tool);
     }
 
     pub fn stop_codemode_runs(&self, session: &str) -> Result<(), ErrorBody> {
@@ -1128,7 +1150,7 @@ impl HeadTools {
             .head_snapshots
             .get(bound_session)
             .and_then(|key| state.snapshots.get(key))
-            .map(|snapshot| snapshot.tools.clone())
+            .map(|snapshot| snapshot.tools.to_vec())
             .unwrap_or_default()
     }
 
@@ -1416,11 +1438,16 @@ impl HeadTools {
             .map(str::to_owned)
             .collect();
         let snapshot = snapshot_key(root, &tools);
+        let held = state
+            .snapshots
+            .values()
+            .find(|held| *held.tools == tools)
+            .map(|held| Arc::clone(&held.tools));
         state.snapshots.insert(
             snapshot.clone(),
             Snapshot {
                 root: root.to_owned(),
-                tools: tools.clone(),
+                tools: held.unwrap_or_else(|| Arc::new(tools.clone())),
                 carrier_tools: Default::default(),
             },
         );
@@ -1612,11 +1639,7 @@ impl HeadTools {
                                 .entry(cache_key.clone())
                                 .or_default()
                                 .insert(id.to_owned(), capabilities);
-                            state
-                                .providers
-                                .entry(cache_key.clone())
-                                .or_default()
-                                .insert(id.to_owned(), answer);
+                            state.keep_answer(&cache_key, id, answer);
                         }
                         Ok(answer) => {
                             let keys = answer

@@ -8,11 +8,62 @@ use trust::{Standing, TrustedCatalog};
 
 const REFRESH: Duration = Duration::from_secs(45 * 60);
 
+/// One model's row, as JSON text of the members core reads.
+///
+/// The catalog lists every model Fusiform knows, retired ones included, and
+/// each row repeats where every fact came from. Held as decoded JSON, a whole
+/// catalog takes well over a hundred megabytes; a reader needs one row at a
+/// time, so a row is decoded when it is read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Row(Box<str>);
+
+/// The row members this module, [`consumer_models`] and [`rate`] read, beside
+/// the `rate.` ones. A reader of another member must add it here, or it reads
+/// as missing.
+const ROW_MEMBERS: &[&str] = &[
+    "existence",
+    "model.status",
+    "model.lineage",
+    "limit.context",
+    "limit.output",
+    "capability.attachment",
+    "capability.input_modalities",
+    "capability.reasoning_options",
+];
+const RATE_MEMBERS: &[&str] = &["state", "currency", "exponent", "units"];
+
+impl Row {
+    fn new(mut row: Value) -> Self {
+        if let Some(members) = row.as_object_mut() {
+            members.retain(|name, value| {
+                if !name.starts_with("rate.") {
+                    return ROW_MEMBERS.contains(&name.as_str());
+                }
+                if let Some(rate) = value.as_object_mut() {
+                    rate.retain(|name, _| RATE_MEMBERS.contains(&name.as_str()));
+                }
+                true
+            });
+        }
+        Self(row.to_string().into())
+    }
+
+    pub fn read(&self) -> Value {
+        serde_json::from_str(&self.0).unwrap_or_default()
+    }
+}
+
+impl<'de> Deserialize<'de> for Row {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Value::deserialize(deserializer).map(Self::new)
+    }
+}
+
 #[derive(Clone, Debug, Deserialize)]
 pub(super) struct Snapshot {
     pub catalog_version: i64,
     pub resolved_at_ms: i64,
-    pub models: BTreeMap<String, Value>,
+    pub models: BTreeMap<String, Row>,
     /// Fusiform's `time_windows`: the hours in which a provider bills some of
     /// its models at another rate, which the rows serve as
     /// `rate.<role>.window.<name>` beside the plain `rate.<role>`. Every
@@ -139,20 +190,22 @@ impl Snapshot {
     pub fn rate_at(&self, key: &str, role: &str, at_ms: i64) -> Option<f64> {
         let row = self.entry(key)?;
         match self.rate_window(key, at_ms) {
-            RateWindow::Base => rate(row, &format!("rate.{role}")),
-            RateWindow::Named(name) => rate(row, &format!("rate.{role}.window.{name}")),
+            RateWindow::Base => rate(&row, &format!("rate.{role}")),
+            RateWindow::Named(name) => rate(&row, &format!("rate.{role}.window.{name}")),
             RateWindow::Unknown => None,
         }
     }
 
-    pub fn entry(&self, key: &str) -> Option<&Value> {
+    pub fn entry(&self, key: &str) -> Option<Value> {
         self.models
             .get(key)
+            .map(Row::read)
             .filter(|row| row["existence"] == "present")
     }
 
     pub fn fact(&self, key: &str) -> RouteModelFact {
         let entry = self.entry(key);
+        let entry = entry.as_ref();
         let context = entry.and_then(|row| row["limit.context"].as_u64());
         let output = entry.and_then(|row| row["limit.output"].as_u64());
         let family = entry
@@ -178,8 +231,9 @@ impl Snapshot {
 
     pub fn variants(&self, key: &str) -> Vec<String> {
         let mut variants = Vec::new();
-        if let Some(options) = self
-            .entry(key)
+        let entry = self.entry(key);
+        if let Some(options) = entry
+            .as_ref()
             .and_then(|row| row["capability.reasoning_options"].as_array())
         {
             for option in options {
@@ -343,7 +397,7 @@ async fn get(link: &dyn RoutingLink) -> Result<Snapshot, RoutingCallError> {
                 ));
             };
             for (key, row) in rows {
-                if models.insert(key, row).is_some() {
+                if models.insert(key, Row::new(row)).is_some() {
                     return Err(RoutingCallError::Transport(
                         "Fusiform repeated model".into(),
                     ));
@@ -759,9 +813,9 @@ mod served_0890_compat_tests {
                     "rate.output",
                     "rate.reasoning",
                 ] {
-                    let _ = rate(&snapshot.models[key], rate_key);
+                    let _ = rate(&snapshot.models[key].read(), rate_key);
                 }
-                let _ = vision(&snapshot.models[key]);
+                let _ = vision(&snapshot.models[key].read());
                 let _ = snapshot.variants(key);
                 let _ = snapshot.raw_output(key);
                 rows += 1;

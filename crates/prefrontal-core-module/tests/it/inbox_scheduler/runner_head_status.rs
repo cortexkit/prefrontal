@@ -92,6 +92,9 @@ impl RunnerHeadCapabilitySource for Runner {
     async fn describe(&self, binding: &RunnerHeadBinding) -> Result<Value, ErrorBody> {
         assert_eq!(binding.agent_id, HEAD);
         assert_eq!(binding.runner_module, "thalamus-harness");
+        // The sender keeps a binding per head, so it must drop the plan's
+        // large members. The fixture's plan names no model.
+        assert_eq!(binding.plan, json!({}));
         cortexkit_role_llm_runner::describe::check_describe(&self.describe)
             .expect("the runner fixture must declare a valid role");
         Ok(self.describe.clone())

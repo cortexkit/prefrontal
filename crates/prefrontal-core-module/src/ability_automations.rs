@@ -228,8 +228,11 @@ async fn watch_provider(manager: &ManagerRuntime, wake: &Notify) {
         {
             // Subscribe before the first read, so a change during it isn't missed.
             let mut changes = consumer.catalog_changes();
-            if let Ok(Ok(catalog)) = tokio::time::timeout(TIMEOUT, consumer.catalog_list()).await {
-                provider.observe(&catalog, wake);
+            // Keep no catalog while waiting for the next one.
+            let has_baseline = tokio::time::timeout(TIMEOUT, consumer.catalog_list())
+                .await
+                .is_ok_and(|read| read.map(|catalog| provider.observe(&catalog, wake)).is_ok());
+            if has_baseline {
                 while changes.changed().await.is_ok() {
                     // No catalog means the daemon connection dropped, which
                     // says nothing about the module.

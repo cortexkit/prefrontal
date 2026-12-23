@@ -11,7 +11,7 @@
 //! needs the native-session-to-agent mapping for attribution. Operational
 //! readers exclude terminal agents instead of deleting that historical record.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use prefrontal_core::manager::store::{BoardIdleTransition, ManagerStoreError};
@@ -84,6 +84,19 @@ pub struct RunnerHeadBinding {
 }
 
 impl RunnerHeadBinding {
+    /// This binding for a holder that keeps it as long as the head lives. Of the
+    /// plan, which takes megabytes once decoded, only the model stays, and
+    /// `plan_identity` still tells two plans apart. Whoever needs the rest reads
+    /// the binding again.
+    pub fn without_plan_body(mut self) -> Self {
+        let model = self.plan.get_mut("model").map(Value::take);
+        self.plan = model.map_or_else(
+            || serde_json::json!({}),
+            |model| serde_json::json!({ "model": model }),
+        );
+        self
+    }
+
     /// The deterministic reservation made by start, not a session imported
     /// from Broca that may already hold messages.
     pub fn is_pending_broca_start(&self) -> bool {
@@ -125,57 +138,19 @@ impl RunnerHeadBindingRow {
         })
     }
 
-    fn decode(
-        &self,
-        cached: Option<(&Self, &RunnerHeadBinding)>,
-    ) -> Result<RunnerHeadBinding, CoreStoreError> {
-        fn payload(raw: &str, cached: Option<(&str, &Value)>) -> Result<Value, CoreStoreError> {
-            if let Some((_, value)) = cached.filter(|(previous, _)| *previous == raw) {
-                return Ok(value.clone());
-            }
-            serde_json::from_str(raw).map_err(store_error)
-        }
+    fn decode(self) -> Result<RunnerHeadBinding, CoreStoreError> {
         Ok(RunnerHeadBinding {
-            agent_id: self.agent_id.clone(),
-            runner_module: self.runner_module.clone(),
-            harness: self.harness.clone(),
-            native_session: self.native_session.clone(),
-            project_root: self.project_root.clone(),
-            model: payload(
-                &self.model_json,
-                cached.map(|(row, binding)| (row.model_json.as_str(), &binding.model)),
-            )?,
-            plan: payload(
-                &self.plan_json,
-                cached.map(|(row, binding)| (row.plan_json.as_str(), &binding.plan)),
-            )?,
-            plan_identity: self.plan_identity.clone(),
+            model: serde_json::from_str(&self.model_json).map_err(store_error)?,
+            plan: serde_json::from_str(&self.plan_json).map_err(store_error)?,
+            agent_id: self.agent_id,
+            runner_module: self.runner_module,
+            harness: self.harness,
+            native_session: self.native_session,
+            project_root: self.project_root,
+            plan_identity: self.plan_identity,
             host_started_at_ms: self.host_started_at_ms,
             adopted_at_ms: self.adopted_at_ms,
         })
-    }
-}
-
-/// Decoded binding payloads retained by a recurring live-head consumer.
-/// Ownership always comes from a new store read, not from this cache.
-#[derive(Debug, Default)]
-pub struct RunnerHeadBindingCache {
-    live: HashMap<String, (RunnerHeadBindingRow, Arc<RunnerHeadBinding>)>,
-}
-
-impl RunnerHeadBindingCache {
-    fn binding(
-        &mut self,
-        row: RunnerHeadBindingRow,
-    ) -> Result<Arc<RunnerHeadBinding>, CoreStoreError> {
-        let cached = self.live.get(&row.agent_id);
-        if let Some((_, binding)) = cached.filter(|(previous, _)| *previous == row) {
-            return Ok(binding.clone());
-        }
-        let binding = Arc::new(row.decode(cached.map(|(row, binding)| (row, binding.as_ref())))?);
-        self.live
-            .insert(row.agent_id.clone(), (row, binding.clone()));
-        Ok(binding)
     }
 }
 
@@ -236,8 +211,32 @@ const RUNNER_HEAD_ROUTE_SQL: &str = "
     WHERE agent_id=?1 AND NOT EXISTS(
       SELECT 1 FROM agent WHERE agent_id=?1 AND terminal_reason IS NOT NULL)";
 
+/// Per agent, the plan identity and what [`carrier_policy`] keeps of its composition.
 pub(crate) type CompositionCache = std::sync::Mutex<HashMap<String, (String, Arc<Value>)>>;
 const COMPOSITION_CACHE_LIMIT: usize = 256;
+
+/// The members of a plan's composition that the carrier check reads: the names
+/// of core's own tools. A whole composition lists every provider's tools with
+/// their schemas, megabytes once decoded, and one is kept for each agent.
+fn carrier_policy(composition: &Value) -> Value {
+    let list = |value: &Value| value.as_array().cloned().unwrap_or_default();
+    let providers: Vec<Value> = list(&composition["providers"])
+        .into_iter()
+        .filter(|item| {
+            item["provider"]
+                .as_str()
+                .is_some_and(prefrontal_core::is_self)
+        })
+        .map(|item| {
+            let tools: Vec<Value> = list(&item["tools"])
+                .iter()
+                .map(|tool| serde_json::json!({ "name": tool["name"] }))
+                .collect();
+            serde_json::json!({ "provider": item["provider"], "tools": tools })
+        })
+        .collect();
+    serde_json::json!({ "providers": providers })
+}
 
 fn read_runner_head_route(
     connection: &rusqlite::Connection,
@@ -998,27 +997,9 @@ impl AlfonsoCoreStore {
     /// Adopted bindings whose nonretired agents still have the bound live residence.
     pub fn live_runner_head_bindings(&self) -> Result<Vec<RunnerHeadBinding>, CoreStoreError> {
         self.live_runner_head_binding_rows()?
-            .iter()
-            .map(|row| row.decode(None))
-            .collect()
-    }
-
-    /// Read live ownership and binding payloads together, reusing unchanged decodes.
-    pub fn live_runner_head_bindings_cached(
-        &self,
-        cache: &mut RunnerHeadBindingCache,
-    ) -> Result<Vec<Arc<RunnerHeadBinding>>, CoreStoreError> {
-        let bindings = self
-            .live_runner_head_binding_rows()?
             .into_iter()
-            .map(|row| cache.binding(row))
-            .collect::<Result<Vec<_>, _>>()?;
-        let live: HashSet<_> = bindings
-            .iter()
-            .map(|binding| binding.agent_id.as_str())
-            .collect();
-        cache.live.retain(|agent, _| live.contains(agent.as_str()));
-        Ok(bindings)
+            .map(RunnerHeadBindingRow::decode)
+            .collect()
     }
 
     /// The bindings `live_runner_head_bindings` returns, without reading their
@@ -1774,8 +1755,9 @@ impl AlfonsoCoreStore {
         self.with_read(|connection| read_runner_head_route(connection, agent_id))
     }
 
-    /// Read the plan's carrier policy only for the head's own runner. Sample
-    /// the binding and load a cache miss in the same committed snapshot.
+    /// Read the plan's carrier policy only for the head's own runner: its
+    /// composition, reduced to the names of core's own tools. Sample the
+    /// binding and load a cache miss in the same committed snapshot.
     pub fn runner_head_carrier_composition(
         &self,
         agent_id: &str,
@@ -1801,8 +1783,8 @@ impl AlfonsoCoreStore {
             let raw: Option<String> = connection.prepare_cached(
                 "SELECT plan_json -> '$.composition' FROM runner_head_binding WHERE agent_id=?1",
             )?.query_row([agent_id], |row| row.get(0))?;
-            let composition = Arc::new(
-                raw.as_deref()
+            let composition = Arc::new(carrier_policy(
+                &raw.as_deref()
                     .map(serde_json::from_str)
                     .transpose()
                     .map_err(|error| {
@@ -1813,7 +1795,7 @@ impl AlfonsoCoreStore {
                         )
                     })?
                     .unwrap_or(Value::Null),
-            );
+            ));
             let mut cache = cache
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -2736,46 +2718,45 @@ mod tests {
         assert!(store
             .mark_runner_head_adopted(&binding.agent_id, &binding.plan_identity, 2)
             .unwrap());
-        let mut cache = RunnerHeadBindingCache::default();
-        let read = |cache: &mut RunnerHeadBindingCache| {
-            let mut bindings = store.live_runner_head_bindings_cached(cache).unwrap();
-            assert_eq!(bindings.len(), 1);
-            bindings.pop().unwrap()
+        let live = store.live_runner_head_bindings().unwrap();
+        assert_eq!(live.len(), 1);
+        assert_eq!(live[0].plan, binding.plan);
+        assert_eq!(live[0].adopted_at_ms, Some(2));
+    }
+
+    /// The cache holds one entry per agent for as long as the process runs.
+    #[test]
+    fn carrier_composition_keeps_only_the_names_of_cores_own_tools() {
+        let store = fresh_store();
+        let mut binding = binding("plan-a");
+        let tool =
+            |name: &str| serde_json::json!({"name": name, "description": "long", "schema": {}});
+        binding.plan["composition"] = serde_json::json!({
+            "text": "long",
+            "providers": [
+                {"provider": "aft", "tools": [tool("read")]},
+                {"provider": prefrontal_core::MODULE_ID, "tools": [tool("say"), tool("board_read")]},
+            ],
+        });
+        store
+            .register_inbox_test_head(&binding.agent_id, &binding.harness, &binding.native_session)
+            .unwrap();
+        store.record_runner_head_plan(&binding, 1).unwrap();
+        let read = || {
+            store
+                .runner_head_carrier_composition(&binding.agent_id, &binding.runner_module)
+                .unwrap()
+                .unwrap()
         };
-        let first = read(&mut cache);
-        assert!(Arc::ptr_eq(&first, &read(&mut cache)));
-        store
-            .with_conn(|conn| {
-                conn.execute(
-                    "UPDATE runner_head_binding SET plan_json = ' ' || plan_json WHERE agent_id=?1",
-                    [&binding.agent_id],
-                )
-            })
-            .unwrap();
-        let reformatted = read(&mut cache);
-        assert!(
-            !Arc::ptr_eq(&first, &reformatted),
-            "new stored bytes invalidate the cached decode"
-        );
+        let policy = read();
         assert_eq!(
-            first, reformatted,
-            "equal decoded bindings do not reset refusals"
+            *policy,
+            serde_json::json!({"providers": [{
+                "provider": prefrontal_core::MODULE_ID,
+                "tools": [{"name": "say"}, {"name": "board_read"}],
+            }]})
         );
-        store
-            .with_conn(|conn| {
-                conn.execute(
-                    "UPDATE runner_head_binding SET model_json=?2 WHERE agent_id=?1",
-                    params![
-                        binding.agent_id,
-                        r#"{"provider":"other","model":"changed"}"#
-                    ],
-                )
-            })
-            .unwrap();
-        let edited = read(&mut cache);
-        assert_eq!(edited.plan_identity, first.plan_identity);
-        assert_eq!(edited.model["model"], "changed");
-        assert!(Arc::ptr_eq(&edited, &read(&mut cache)));
+        assert!(Arc::ptr_eq(&policy, &read()));
     }
 
     /// The summary read takes nothing the row stores from `plan_json` on: the
