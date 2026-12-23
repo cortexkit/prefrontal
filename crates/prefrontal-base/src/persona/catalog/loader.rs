@@ -16,6 +16,7 @@ use super::super::manifest::{
     ToolCatalog,
 };
 use super::super::template::{codes as template_codes, TemplateBundle, SOURCE_BYTES_LIMIT};
+use crate::core_config::paths::PersonFolders;
 
 pub const DEFAULT_HEAD_PERSONA: &str =
     prefrontal_core_store::catalog_reconcile::SWE_HEAD_CATALOG_PERSONA;
@@ -81,7 +82,8 @@ pub fn head_persona_role(persona_ref: Option<&str>) -> String {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CatalogRootInputs {
-    pub home: PathBuf,
+    /// `None` leaves out every layer that isn't in the project.
+    pub folders: Option<PersonFolders>,
     pub project_root: Option<PathBuf>,
     pub workspace_id: Option<String>,
     pub agent_id: Option<String>,
@@ -90,28 +92,46 @@ pub struct CatalogRootInputs {
 impl CatalogRootInputs {
     pub fn from_environment(project_root: Option<&Path>) -> Self {
         Self {
-            home: std::env::var_os("HOME")
-                .filter(|value| !value.is_empty())
-                .map(PathBuf::from)
-                .unwrap_or_default(),
+            folders: PersonFolders::from_environment(),
             project_root: project_root.map(Path::to_path_buf),
             workspace_id: None,
             agent_id: None,
         }
     }
 
-    fn home_root(&self) -> Option<&Path> {
-        // An unavailable HOME must disable home-scoped layers, not resolve them under the cwd.
-        (!self.home.as_os_str().is_empty()).then_some(self.home.as_path())
+    fn settings_root(&self) -> Option<&Path> {
+        self.folders
+            .as_ref()
+            .map(|folders| folders.settings.as_path())
+    }
+
+    fn registry_root(&self) -> Option<PathBuf> {
+        let folders = self.folders.as_ref()?;
+        Some(
+            folders
+                .data_home
+                .join(prefrontal_core::DATA_DIRECTORY)
+                .join("personas/registry"),
+        )
+    }
+
+    fn agent_personas_root(&self) -> Option<PathBuf> {
+        let agent = self.agent_id.as_ref()?;
+        Some(
+            self.settings_root()?
+                .join("agents")
+                .join(agent)
+                .join("personas"),
+        )
     }
 
     /// Root for tiers with sibling `personas` and `flows` directories.
     pub(crate) fn local_scope_root(&self, tier: CatalogTier) -> Option<PathBuf> {
         match tier {
-            CatalogTier::Global => Some(self.home_root()?.join(".config/cortexkit")),
+            CatalogTier::Global => Some(self.settings_root()?.to_path_buf()),
             CatalogTier::Workspace => Some(
-                self.home_root()?
-                    .join(".config/cortexkit/workspaces")
+                self.settings_root()?
+                    .join("workspaces")
                     .join(self.workspace_id.as_ref()?),
             ),
             CatalogTier::Project => Some(self.project_root.as_ref()?.join(".cortexkit")),
@@ -152,14 +172,9 @@ pub fn legacy_origin_tier(origin: &str) -> Option<CatalogTier> {
 /// Resolve all present roots for one role in least-to-most-specific order.
 pub fn resolve_catalog_layers(inputs: &CatalogRootInputs, role: &str) -> Vec<ResolvedCatalogLayer> {
     let mut layers = Vec::new();
-    let home = inputs.home_root();
-    let registry = home
-        .map(|home| {
-            home.join(".local/share")
-                .join(prefrontal_core::DATA_DIRECTORY)
-                .join("personas/registry")
-                .join(role)
-        })
+    let registry = inputs
+        .registry_root()
+        .map(|root| root.join(role))
         .filter(|root| root.join("PERSONA.md").is_file());
     if let Some(registry) = registry {
         layers.push(ResolvedCatalogLayer {
@@ -190,12 +205,7 @@ pub fn resolve_catalog_layers(inputs: &CatalogRootInputs, role: &str) -> Vec<Res
         ),
         (
             CatalogTier::Agent,
-            home.zip(inputs.agent_id.as_ref()).map(|(home, agent)| {
-                home.join(".config/cortexkit/agents")
-                    .join(agent)
-                    .join("personas")
-                    .join(role)
-            }),
+            inputs.agent_personas_root().map(|root| root.join(role)),
         ),
     ];
     for (tier, root) in candidates {
@@ -214,32 +224,16 @@ pub fn resolve_catalog_layers(inputs: &CatalogRootInputs, role: &str) -> Vec<Res
 }
 
 pub fn discover_staged_roles(inputs: &CatalogRootInputs) -> BTreeSet<String> {
-    let mut roots = Vec::new();
-    if let Some(home) = inputs.home_root() {
-        roots.extend([
-            home.join(".local/share")
-                .join(prefrontal_core::DATA_DIRECTORY)
-                .join("personas/registry"),
-            home.join(".config/cortexkit/personas"),
-        ]);
-        if let Some(workspace) = &inputs.workspace_id {
-            roots.push(
-                home.join(".config/cortexkit/workspaces")
-                    .join(workspace)
-                    .join("personas"),
-            );
-        }
-        if let Some(agent) = &inputs.agent_id {
-            roots.push(
-                home.join(".config/cortexkit/agents")
-                    .join(agent)
-                    .join("personas"),
-            );
-        }
-    }
-    if let Some(project) = &inputs.project_root {
-        roots.push(project.join(".cortexkit/personas"));
-    }
+    let local = [
+        CatalogTier::Global,
+        CatalogTier::Workspace,
+        CatalogTier::Project,
+    ]
+    .map(|tier| Some(inputs.local_scope_root(tier)?.join("personas")));
+    let roots = [inputs.registry_root(), inputs.agent_personas_root()]
+        .into_iter()
+        .chain(local)
+        .flatten();
     let mut roles = BTreeSet::new();
     for root in roots {
         let Ok(entries) = std::fs::read_dir(root) else {
@@ -615,7 +609,7 @@ mod tests {
     fn catalog_rejects_unknown_flow_instance_binding_and_parameter() {
         let dir = prefrontal_test_support::ScratchDir::new("flow-instance-catalog");
         let inputs = CatalogRootInputs {
-            home: PathBuf::new(),
+            folders: None,
             project_root: Some(dir.path().into()),
             workspace_id: None,
             agent_id: None,
@@ -677,12 +671,8 @@ mod tests {
             let mut inputs = CatalogRootInputs::from_environment(Some(&root));
             let has_home = case == "present";
             assert_eq!(
-                inputs.home,
-                if has_home {
-                    root.clone()
-                } else {
-                    PathBuf::new()
-                }
+                inputs.folders,
+                has_home.then(|| PersonFolders::under_home(&root))
             );
             inputs.workspace_id = Some("workspace".to_string());
             inputs.agent_id = Some("agent".to_string());
@@ -722,12 +712,27 @@ mod tests {
                 .args(["--exact", name, "--nocapture"])
                 .current_dir(&root)
                 .env(CHILD_CASE, case);
-            match case {
-                "present" => child.env("HOME", &root),
-                "missing" => child.env_remove("HOME"),
-                "empty" => child.env("HOME", ""),
-                _ => unreachable!(),
+            // Every variable that can name the folders, with its value for the fixture's.
+            let named: &[(&str, &str)] = if cfg!(windows) {
+                &[
+                    ("XDG_CONFIG_HOME", ".config"),
+                    ("XDG_DATA_HOME", ".local/share"),
+                    ("APPDATA", ".config"),
+                    ("LOCALAPPDATA", ".local/share"),
+                    ("USERPROFILE", ""),
+                    ("HOME", ""),
+                ]
+            } else {
+                &[("HOME", "")]
             };
+            for (variable, folder) in named {
+                match case {
+                    "present" => child.env(variable, root.join(folder)),
+                    "missing" => child.env_remove(variable),
+                    "empty" => child.env(variable, ""),
+                    _ => unreachable!(),
+                };
+            }
             let output = child.output().unwrap();
             let stdout = String::from_utf8_lossy(&output.stdout);
             if !output.status.success() || !stdout.contains("1 passed") {

@@ -1210,7 +1210,7 @@ mod tests {
     fn global_and_workspace_flow_roots_use_catalog_inputs() {
         let home = Path::new("/test-home");
         let roots = Ok(Some(CatalogRootInputs {
-            home: home.to_path_buf(),
+            folders: Some(crate::core_config::paths::PersonFolders::under_home(home)),
             project_root: Some(PathBuf::from("/project")),
             workspace_id: Some("ws-selected".into()),
             agent_id: Some("agent-selected".into()),

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use prefrontal_core_module::persona::catalog::{
     legacy_origin_tier, load_catalog_role, resolve_catalog_layers, CatalogLayerRoot,
-    CatalogRootInputs, PersonaCheckReport, PREFLIGHT_DEFERRED,
+    CatalogRootInputs, PersonFolders, PersonaCheckReport, PREFLIGHT_DEFERRED,
 };
 use prefrontal_core_module::persona::manifest::{
     compose_catalog_manifest, failure_class, parse_catalog_manifest_layer, ActivationTarget,
@@ -393,7 +393,7 @@ impl Drop for TempTree {
 
 fn inputs(temp: &TempTree) -> CatalogRootInputs {
     CatalogRootInputs {
-        home: temp.0.join("home"),
+        folders: Some(PersonFolders::under_home(&temp.0.join("home"))),
         project_root: Some(temp.0.join("project")),
         workspace_id: Some("ws-1".to_string()),
         agent_id: Some("agent-1".to_string()),
@@ -415,10 +415,10 @@ fn write_persona(root: &Path, role: &str, manifest: &str, body: &str) -> PathBuf
 fn staged_layer_roots_and_legacy_origin_mapping_are_exact() {
     let temp = TempTree::new("roots");
     let inputs = inputs(&temp);
+    let home = temp.0.join("home");
     assert!(resolve_catalog_layers(&inputs, "swe-head").is_empty());
 
-    let fetch = inputs
-        .home
+    let fetch = home
         .join(".local/share")
         .join(prefrontal_core::DATA_DIRECTORY)
         .join("personas/registry");
@@ -429,15 +429,13 @@ fn staged_layer_roots_and_legacy_origin_mapping_are_exact() {
         "fetch\n",
     );
     write_persona(
-        &inputs.home.join(".config/cortexkit/personas"),
+        &home.join(".config/cortexkit/personas"),
         "swe-head",
         "version: 2\n",
         "",
     );
     write_persona(
-        &inputs
-            .home
-            .join(".config/cortexkit/workspaces/ws-1/personas"),
+        &home.join(".config/cortexkit/workspaces/ws-1/personas"),
         "swe-head",
         "version: 3\n",
         "",
@@ -453,9 +451,7 @@ fn staged_layer_roots_and_legacy_origin_mapping_are_exact() {
         "",
     );
     write_persona(
-        &inputs
-            .home
-            .join(".config/cortexkit/agents/agent-1/personas"),
+        &home.join(".config/cortexkit/agents/agent-1/personas"),
         "swe-head",
         "version: 5\n",
         "",
@@ -474,8 +470,8 @@ fn staged_layer_roots_and_legacy_origin_mapping_are_exact() {
 fn loader_composes_in_memory_inheritance_and_rejects_catalog_sidecars() {
     let temp = TempTree::new("loader");
     let inputs = inputs(&temp);
-    let registry = inputs
-        .home
+    let home = temp.0.join("home");
+    let registry = home
         .join(".local/share")
         .join(prefrontal_core::DATA_DIRECTORY)
         .join("personas/registry");
@@ -485,7 +481,7 @@ fn loader_composes_in_memory_inheritance_and_rejects_catalog_sidecars() {
         &full_manifest("layered", ""),
         "{% block body %}registry{% endblock %}\n",
     );
-    let global = inputs.home.join(".config/cortexkit/personas");
+    let global = home.join(".config/cortexkit/personas");
     let global_role = write_persona(
         &global,
         "layered",

@@ -68,12 +68,18 @@ fn check_in_child(case: &str, root: &Path) {
     let folder = |variable| fenced_subc_env_dir(root, variable);
     let home = folder("HOME");
     let project_file = home.join("projects/garden/plan.md");
-    if case == "no home" {
+    // Windows names the person's folder in `USERPROFILE` and usually sets no `HOME`.
+    if case == "no home" && cfg!(unix) {
         let error = request(&project_file).unwrap_err();
         assert_eq!(error.message, "operator home is unavailable");
         return;
     }
     assert_readable(&project_file);
+    if case == "home beside the profile" {
+        let named = PathBuf::from(std::env::var_os("HOME").unwrap());
+        assert_ne!(named, home);
+        assert_refused(&named.join(".ssh/id_example"));
+    }
 
     // Files from before a variable was set stay where they were.
     for default in [".local/share", ".config", ".local/state"] {
@@ -125,6 +131,9 @@ fn keys_are_refused_wherever_settings_put_them() {
         ("connection file", vec![]),
     ];
     cases.extend(MOVABLE.map(|variable| (variable, vec![variable])));
+    if cfg!(windows) {
+        cases.push(("home beside the profile", vec![]));
+    }
     for (case, kept) in cases {
         let scratch = ScratchDir::new("operator-file-moved-folders");
         let mut child = fenced_command(current_test_exe().unwrap(), scratch.path());
@@ -141,6 +150,9 @@ fn keys_are_refused_wherever_settings_put_them() {
         match case {
             "no home" => {
                 child.env_remove("HOME");
+            }
+            "home beside the profile" => {
+                child.env("HOME", scratch.path().join("shell-home"));
             }
             "relative" => {
                 child.env("XDG_DATA_HOME", "moved");

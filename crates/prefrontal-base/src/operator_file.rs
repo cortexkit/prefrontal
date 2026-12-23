@@ -220,8 +220,7 @@ pub fn dispatch(method: &str, params: Value, phone: bool) -> Result<Value, Manag
             "Only a paired phone or desktop app may read files on this computer.",
         ));
     }
-    let home = std::env::var_os("HOME")
-        .map(PathBuf::from)
+    let home = crate::user_home()
         .filter(|p| p.is_absolute())
         .ok_or_else(|| error("path_denied", "operator home is unavailable"))?;
     dispatch_at_home(method, params, &home)
@@ -376,9 +375,13 @@ fn add_folder(folders: &mut Vec<PathBuf>, path: impl Into<PathBuf>) {
 fn protected_paths(home: &Path) -> Vec<(Protects, PathBuf)> {
     let mut homes = Vec::new();
     add_folder(&mut homes, home);
-    // On Windows `HOME` can name another folder than the user profile.
-    if let Some(home) = crate::user_home().filter(|home| !home.as_os_str().is_empty()) {
-        add_folder(&mut homes, home);
+    // On Windows `HOME` can name another folder than the user profile, and SSH and other
+    // tools that come from Unix then keep their secrets there.
+    let named = std::env::var_os("HOME").map(PathBuf::from);
+    for home in [crate::user_home(), named].into_iter().flatten() {
+        if !home.as_os_str().is_empty() {
+            add_folder(&mut homes, home);
+        }
     }
 
     let mut data_homes = Vec::new();

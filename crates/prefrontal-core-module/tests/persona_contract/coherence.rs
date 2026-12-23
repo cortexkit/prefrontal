@@ -124,7 +124,7 @@ fn review_agent_capture_hash_is_coherent() {
     let roots = e.project.join(".cortexkit/personas");
     e.write_at(&roots, "alfonso", "ALPHA", "agent", false);
     let inputs = persona::catalog::CatalogRootInputs {
-        home: e.home.clone(),
+        folders: Some(persona::catalog::PersonFolders::under_home(&e.home)),
         project_root: Some(e.project.clone()),
         workspace_id: None,
         agent_id: Some("agent-one".into()),
@@ -380,7 +380,7 @@ fn capture_keeps_fragment_and_manifest_bytes_after_source_deletion() {
     let dir = e.write_at(&roots, "alfonso", "{% include \"part\" %}", "agent", true);
     std::fs::write(dir.join("fragments/part.md"), "CAPTURED").unwrap();
     let inputs = persona::catalog::CatalogRootInputs {
-        home: e.home.clone(),
+        folders: Some(persona::catalog::PersonFolders::under_home(&e.home)),
         project_root: Some(e.project.clone()),
         workspace_id: None,
         agent_id: Some("agent-one".into()),
@@ -405,7 +405,7 @@ fn agent_unused_fragment_and_transitive_include_identity() {
     let dir = e.write_at(&roots, "alfonso", "FIXED_PREFIX", "agent", true);
     let fragment = dir.join("fragments/part.md");
     let inputs = persona::catalog::CatalogRootInputs {
-        home: e.home.clone(),
+        folders: Some(persona::catalog::PersonFolders::under_home(&e.home)),
         project_root: Some(e.project.clone()),
         workspace_id: None,
         agent_id: Some("agent-one".into()),

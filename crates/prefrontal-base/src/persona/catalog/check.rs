@@ -549,6 +549,7 @@ fn flow_store_error(error: impl std::fmt::Display) -> WireError {
 
 #[cfg(test)]
 mod tests {
+    use super::super::PersonFolders;
     use super::*;
     use prefrontal_core_store::agent_registry::{
         AgentResidence, AgentRole, CreateAgentRow, ResidenceHarness, ResidenceState,
@@ -571,7 +572,7 @@ mod tests {
             ))
             .unwrap();
             let inputs = CatalogRootInputs {
-                home: scratch.join("home"),
+                folders: Some(PersonFolders::under_home(&scratch.join("home"))),
                 project_root: Some(scratch.path().to_path_buf()),
                 workspace_id: None,
                 agent_id: None,
@@ -583,6 +584,10 @@ mod tests {
             };
             fixture.persona(4);
             fixture
+        }
+
+        fn folders(&self) -> &PersonFolders {
+            self.inputs.folders.as_ref().unwrap()
         }
 
         fn persona(&self, version: u64) {
@@ -967,9 +972,8 @@ mod tests {
 
     fn write_composed_pin(fixture: &Fixture, scope_root: &Path) {
         let registry = fixture
-            .inputs
-            .home
-            .join(".local/share")
+            .folders()
+            .data_home
             .join(prefrontal_core::DATA_DIRECTORY)
             .join("personas/registry/checkable");
         std::fs::create_dir_all(&registry).unwrap();
@@ -1014,17 +1018,14 @@ mod tests {
     fn composed_winning_layer_selects_workspace_flows_root() {
         let mut fixture = Fixture::new();
         fixture.inputs.workspace_id = Some("ws-check".into());
-        let workspace = fixture
-            .inputs
-            .home
-            .join(".config/cortexkit/workspaces/ws-check");
+        let workspace = fixture.folders().settings.join("workspaces/ws-check");
         assert_composed_flow_root(&fixture, &workspace, "workspace");
     }
 
     #[test]
     fn composed_winning_layer_selects_global_flows_root() {
         let fixture = Fixture::new();
-        let global = fixture.inputs.home.join(".config/cortexkit");
+        let global = fixture.folders().settings.clone();
         assert_composed_flow_root(&fixture, &global, "global");
     }
 
@@ -1032,10 +1033,7 @@ mod tests {
     fn no_flows_root_and_empty_personas_are_observations_not_requirements() {
         let mut fixture = Fixture::new();
         fixture.inputs.agent_id = Some("check-agent".into());
-        let agent = fixture
-            .inputs
-            .home
-            .join(".config/cortexkit/agents/check-agent");
+        let agent = fixture.folders().settings.join("agents/check-agent");
         write_composed_pin(&fixture, &agent);
         let mut bundle = fixture.bundle();
         let report = check_flows(&bundle, &fixture.store, None).unwrap();

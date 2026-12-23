@@ -216,6 +216,8 @@ Personas normally come from the installed catalog. A persona can also be a folde
 4. `<root>/.cortexkit/personas/<persona>/`
 5. `~/.config/cortexkit/agents/<agent>/personas/<persona>/`
 
+On Windows, `%APPDATA%\cortexkit` takes the place of `~/.config/cortexkit`, and `%LOCALAPPDATA%` that of `~/.local/share`; `XDG_CONFIG_HOME` and `XDG_DATA_HOME` move them. On macOS and Linux these two variables don't move persona files.
+
 Flow packages that a persona of level 2, 3 or 4 names are in a `flows/` folder beside `personas/`.
 
 An edit has no effect until `persona.flush` activates it; `persona.check` only validates. A failed flush leaves the previous version in force.

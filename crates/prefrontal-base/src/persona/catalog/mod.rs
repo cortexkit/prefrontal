@@ -217,6 +217,7 @@ mod tests {
 pub mod check;
 pub mod loader;
 
+pub use crate::core_config::paths::PersonFolders;
 pub use check::{CatalogDiagnostic, PersonaCheckReport, PREFLIGHT_DEFERRED};
 pub use loader::{
     discover_staged_roles, legacy_origin_tier, load_catalog_role, resolve_catalog_layers,
