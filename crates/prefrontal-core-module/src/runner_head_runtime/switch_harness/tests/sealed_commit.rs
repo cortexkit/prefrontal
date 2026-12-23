@@ -80,6 +80,9 @@ async fn a_sealed_switch_commits_on_every_harness_of_the_runner() {
         let rig = Rig::new("opencode2");
         past_the_point_of_no_return(&rig, harness);
         let fake = Fake::new(&rig);
+        // Antigravity continues a moved chat only with a compaction provider.
+        fake.plan_compacts
+            .store(harness == "antigravity", Ordering::SeqCst);
         commit(&rig.store, &fake, ID, NEW)
             .await
             .unwrap_or_else(|error| panic!("{harness}: {error:?}"));

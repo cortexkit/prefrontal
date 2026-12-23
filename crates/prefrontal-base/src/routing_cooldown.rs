@@ -1647,6 +1647,8 @@ pub trait RouteCooldownRecorder: Send + Sync {
         Box::pin(async { Err("route.select_panel replacement unavailable".into()) })
     }
 
+    /// The model's limits from the model list in memory. `None` while no list is
+    /// loaded; a fact that isn't `known` when the loaded list lacks the model.
     fn cached_budget_fact(&self, _route: &str) -> Option<RouteModelFact> {
         None
     }
@@ -3040,22 +3042,10 @@ impl RouteCooldownRecorder for LazyRoutingCooldownRecorder {
     }
 
     fn cached_budget_fact(&self, route: &str) -> Option<RouteModelFact> {
-        Some(
-            self.cached_catalog_snapshot()
-                .map(|snapshot| {
-                    let mut fact = snapshot.fact(route);
-                    fact.max_output_tokens = snapshot.raw_output(route);
-                    fact
-                })
-                .unwrap_or(RouteModelFact {
-                    known: false,
-                    supports_vision: None,
-                    family: None,
-                    family_source: None,
-                    max_output_tokens: None,
-                    context_window: None,
-                }),
-        )
+        let snapshot = self.cached_catalog_snapshot()?;
+        let mut fact = snapshot.fact(route);
+        fact.max_output_tokens = snapshot.raw_output(route);
+        Some(fact)
     }
 
     fn model_fact<'a>(

@@ -17,13 +17,15 @@ use subc_protocol::{BindIdentity, Principal, RouteTarget};
 use tokio::task::JoinHandle;
 
 use super::*;
-use crate::{bind_identity_tests::initialized_handler_at, harness_switch_app as app};
+use crate::{bind_identity_tests::initialized_handler_with_manager, harness_switch_app as app};
 use app::tests::{owner_catalog, seed_source_at, start_params, AGENT};
 
 #[path = "harness_switch_wiring/broca_restart.rs"]
 mod broca_restart;
 #[path = "harness_switch_wiring/mc_preview.rs"]
 mod mc_preview;
+#[path = "harness_switch_wiring/model_list.rs"]
+mod model_list;
 #[path = "harness_switch_wiring/owners.rs"]
 mod owners;
 #[path = "harness_switch_wiring/request_samples.rs"]
@@ -101,7 +103,9 @@ impl Rig {
     ) -> Self {
         let logs = prefrontal_base::log_capture::LogCapture::default();
         let subscriber = tracing::subscriber::set_default(logs.clone());
-        let (handler, root) = initialized_handler_at();
+        let (handler, root) = initialized_handler_with_manager(|manager| {
+            manager.use_route_cooldown_recorder_for_test(Arc::new(model_list::Loaded));
+        });
         let state = handler.state().unwrap();
         seed_source_at(&state.store, source, root.to_str().unwrap());
         use prefrontal_core_module::persona_selection_test_support::{

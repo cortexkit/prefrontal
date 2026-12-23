@@ -192,7 +192,7 @@ async fn price(reader: &LazyRoutingCooldownRecorder) -> Option<f64> {
 
 /// The context window from the synchronous budget reader.
 fn budget(reader: &LazyRoutingCooldownRecorder) -> Option<u64> {
-    let fact = reader.cached_budget_fact("a/m").unwrap();
+    let fact = reader.cached_budget_fact("a/m")?;
     assert_eq!(fact.known, fact.context_window.is_some());
     assert_eq!(fact.known, fact.max_output_tokens.is_some());
     fact.context_window

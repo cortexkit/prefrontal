@@ -145,18 +145,20 @@ async fn model_input_limit(
     model: &str,
 ) -> Option<u64> {
     let key = format!("{provider}/{model}");
-    let mut waits = MODEL_LIST_WAITS.into_iter();
-    loop {
-        if let Some(fact) = routing.cached_budget_fact(&key).filter(|fact| fact.known) {
-            return input_tokens(fact.context_window?, fact.max_output_tokens);
-        }
+    if routing.cached_budget_fact(&key).is_none() {
         // Reading a fact loads the list. Its own answer lacks the longest answer.
         let _ = routing.model_fact(provider, model).await;
-        if let Some(fact) = routing.cached_budget_fact(&key).filter(|fact| fact.known) {
-            return input_tokens(fact.context_window?, fact.max_output_tokens);
+        for wait in MODEL_LIST_WAITS {
+            if routing.cached_budget_fact(&key).is_some() {
+                break;
+            }
+            // Readers don't repeat a failed read for a minute, so ask for it.
+            let _ = routing.refresh_catalog_event().await;
+            tokio::time::sleep(wait).await;
         }
-        tokio::time::sleep(waits.next()?).await;
     }
+    let fact = routing.cached_budget_fact(&key)?;
+    input_tokens(fact.context_window?, fact.max_output_tokens)
 }
 
 fn input_tokens(window: u64, longest_answer: Option<u64>) -> Option<u64> {
@@ -208,14 +210,20 @@ mod tests {
         assert_eq!(input_tokens(8_000, Some(9_000)), None);
     }
 
-    /// The list appears in the memory only after it was read a second time.
+    /// The first read of the list fails, and only a refresh gets it.
     #[derive(Default)]
-    struct ColdRouting(std::sync::atomic::AtomicUsize);
+    struct ColdRouting {
+        refreshed: std::sync::atomic::AtomicBool,
+        lists_the_model: bool,
+    }
 
     impl RouteCooldownRecorder for ColdRouting {
         fn cached_budget_fact(&self, route: &str) -> Option<RouteModelFact> {
             assert_eq!(route, "anthropic/claude-haiku-5-5");
-            let known = self.0.load(std::sync::atomic::Ordering::SeqCst) > 1;
+            if !self.refreshed.load(std::sync::atomic::Ordering::SeqCst) {
+                return None;
+            }
+            let known = self.lists_the_model;
             Some(RouteModelFact {
                 known,
                 supports_vision: None,
@@ -231,8 +239,13 @@ mod tests {
             _: &'a str,
             _: &'a str,
         ) -> BoxFuture<'a, Result<RouteModelFact, String>> {
-            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             Box::pin(async { Err("starting".into()) })
+        }
+
+        fn refresh_catalog_event(&self) -> BoxFuture<'_, Result<(), String>> {
+            self.refreshed
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+            Box::pin(async { Ok(()) })
         }
 
         fn record_cooldown(&self, _: RouteCooldownUpdate) -> BoxFuture<'_, Result<(), String>> {
@@ -249,9 +262,23 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_model_list_that_is_still_loading_does_not_cost_a_summary() {
-        let limit =
-            model_input_limit(&ColdRouting::default(), "anthropic", "claude-haiku-5-5").await;
+        let routing = ColdRouting {
+            lists_the_model: true,
+            ..ColdRouting::default()
+        };
+        let limit = model_input_limit(&routing, "anthropic", "claude-haiku-5-5").await;
         assert_eq!(limit, Some(872_000));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_model_that_the_loaded_list_does_not_name_is_not_waited_for() {
+        let routing = ColdRouting {
+            refreshed: true.into(),
+            lists_the_model: false,
+        };
+        let start = tokio::time::Instant::now();
+        let limit = model_input_limit(&routing, "anthropic", "claude-haiku-5-5").await;
+        assert_eq!((limit, start.elapsed()), (None, Duration::ZERO));
     }
 
     #[derive(Default)]

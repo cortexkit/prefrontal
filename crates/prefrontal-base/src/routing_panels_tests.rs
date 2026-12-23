@@ -956,7 +956,7 @@ async fn first_release_pending_warmup_recovers_on_first_served_reply() {
     // Fresh install: status answers version 0 while catalog.get refuses with
     // the existing retryable unavailable. The reader serves no snapshot yet.
     assert!(reader.catalog_snapshot().await.is_none());
-    assert!(!reader.cached_budget_fact("a/m").unwrap().known);
+    assert!(reader.cached_budget_fact("a/m").is_none());
     assert_eq!(catalog_get_count(&peer), 1);
     // The miss is not latched and not permanently cached: once the 60 s
     // negative-cache window expires the reader polls status again instead of
