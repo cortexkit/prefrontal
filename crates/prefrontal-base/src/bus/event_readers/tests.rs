@@ -590,6 +590,185 @@ async fn assert_bad_plugin_capture(edit: impl FnOnce(&mut Vec<u8>, &mut async_na
     assert!(handler.calls.lock().unwrap().is_empty());
 }
 
+/// Read a recorded plugin access publication, with `edit` applied to its body.
+fn read_plugin_publication(
+    publication: &Value,
+    edit: impl FnOnce(&mut Value),
+) -> Result<PluginAccessChange, ReadFailure> {
+    let recorded: Vec<u8> = serde_json::from_value(publication["payload"].clone()).unwrap();
+    let mut body: Value = serde_json::from_slice(&recorded).unwrap();
+    edit(&mut body);
+    let payload = prefrontal_core_store::bus_outbox::canonical_body_bytes(&body).unwrap();
+    let mut cursor = Cursor::new(Vec::new(), Arc::default());
+    for key in ["Nats-Msg-Id", "agent", "package"] {
+        let value = publication["headers"][key][0].as_str().unwrap();
+        cursor.raw_headers.insert(key, value);
+    }
+    let digest = ContentDigest::of_bytes(&payload).to_string();
+    cursor
+        .raw_headers
+        .insert("Ck-Content-Digest", digest.as_str());
+    cursor.current = Some(payload);
+    plugin_access::read(&cursor)
+}
+
+fn recorded_plugin_publications() -> Vec<(PluginAccessCause, Value)> {
+    const GRANTS: &[u8] =
+        include_bytes!("../../../../../test-vectors/plugin-access-changed-v1/grant-instances.json");
+    const OFFER: &[u8] = include_bytes!(
+        "../../../../../test-vectors/plugin-access-changed-v1/offer-change-publish.json"
+    );
+    let steps: Vec<Value> = serde_json::from_slice(GRANTS).unwrap();
+    let publication = |label: &str| {
+        steps.iter().find(|step| step["step"] == label).unwrap()["publication"].clone()
+    };
+    vec![
+        (PluginAccessCause::Granted, publication("grant")),
+        (PluginAccessCause::Revoked, publication("revoke")),
+        (
+            PluginAccessCause::ToolsChanged,
+            serde_json::from_slice(OFFER).unwrap(),
+        ),
+    ]
+}
+
+fn read_answer(edit: impl FnOnce(&mut Value)) -> Result<PluginAccessChange, ReadFailure> {
+    read_plugin_publication(&recorded_plugin_publications()[0].1, |body| {
+        body["cause"] = json!("access_added");
+        body["request_id"] = json!("request-1");
+        body["permissions"] = json!(["workers:write"]);
+        edit(body);
+    })
+}
+
+#[test]
+fn recorded_plugin_changes_read_the_same_whatever_the_request_members_hold() {
+    for (cause, publication) in recorded_plugin_publications() {
+        let recorded: Vec<u8> = serde_json::from_value(publication["payload"].clone()).unwrap();
+        let body: Value = serde_json::from_slice(&recorded).unwrap();
+        let change = read_plugin_publication(&publication, |_| {}).unwrap();
+        assert_eq!(change.cause, Some(cause));
+        assert_eq!(body["agent_id"], change.agent_id.as_str());
+        assert_eq!(body["package"], change.package.as_str());
+        assert_eq!(
+            body["grant_instance"].as_str(),
+            change.grant_instance.as_deref()
+        );
+        assert_eq!(body["title"].as_str(), change.title.as_deref());
+        assert_eq!(body["summary"].as_str(), change.summary.as_deref());
+        assert_eq!(change.request, None);
+
+        let with_members = read_plugin_publication(&publication, |body| {
+            body["request_id"] = json!(["not", "an id"]);
+            body["permissions"] = json!({"not": "a list"});
+        })
+        .unwrap();
+        assert_eq!(format!("{with_members:?}"), format!("{change:?}"));
+    }
+}
+
+#[test]
+fn an_access_answer_needs_a_usable_request_id_a_grant_and_its_instance() {
+    for (name, cause) in [
+        ("access_added", PluginAccessCause::AccessAdded),
+        ("access_declined", PluginAccessCause::AccessDeclined),
+    ] {
+        let change = read_answer(|body| body["cause"] = json!(name)).unwrap();
+        assert_eq!(change.cause, Some(cause));
+        assert_eq!(
+            change.request,
+            Some(PluginAccessRequest {
+                id: "request-1".into(),
+                permissions: vec!["workers:write".into()],
+            })
+        );
+        for request_id in [
+            Value::Null,
+            json!(7),
+            json!(""),
+            json!("two words"),
+            json!("bell\u{7}"),
+            json!("x".repeat(201)),
+        ] {
+            let result = read_answer(|body| {
+                body["cause"] = json!(name);
+                body["request_id"] = request_id.clone();
+            });
+            assert_eq!(result.unwrap_err(), ReadFailure::Permanent, "{request_id}");
+        }
+        for member in ["request_id", "grant_instance"] {
+            let result = read_answer(|body| {
+                body["cause"] = json!(name);
+                body.as_object_mut().unwrap().remove(member);
+            });
+            assert_eq!(result.unwrap_err(), ReadFailure::Permanent, "{member}");
+        }
+        let result = read_answer(|body| {
+            body["cause"] = json!(name);
+            body["state"] = json!("none");
+        });
+        assert_eq!(result.unwrap_err(), ReadFailure::Permanent);
+    }
+    let longest = "x".repeat(200);
+    let change = read_answer(|body| body["request_id"] = json!(longest)).unwrap();
+    assert_eq!(change.request.unwrap().id, longest);
+}
+
+#[test]
+fn unusable_permission_names_are_left_out_and_the_answer_stays() {
+    let names = |permissions: Value| {
+        read_answer(|body| body["permissions"] = permissions)
+            .unwrap()
+            .request
+            .unwrap()
+            .permissions
+    };
+    let longest = "x".repeat(128);
+    assert_eq!(
+        names(json!([
+            "workers:write",
+            "",
+            " leading space",
+            "trailing space ",
+            "two  spaces",
+            "tab\tinside",
+            "line\nbreak",
+            "back`tick",
+            "quo\"te",
+            "back\\slash",
+            "caf\u{e9}",
+            "del\u{7f}",
+            "x".repeat(129),
+            7,
+            null,
+            longest,
+            "https://example.com/auth/drive.readonly",
+            "!#[]~",
+        ])),
+        [
+            "workers:write",
+            longest.as_str(),
+            "https://example.com/auth/drive.readonly",
+            "!#[]~",
+        ]
+    );
+    let words = [
+        "Triage Issues",
+        "Branches + Read and write",
+        "Inspect Issues & Events or Triage Issues",
+    ];
+    assert_eq!(names(json!(words)), words);
+    let many: Vec<String> = (1..=21).map(|n| format!("scope:{n}")).collect();
+    assert_eq!(names(json!(many)), many[..20]);
+    for none in [Value::Null, json!([]), json!("workers:write"), json!([" "])] {
+        assert!(names(none.clone()).is_empty(), "{none}");
+    }
+    let missing = read_answer(|body| {
+        body.as_object_mut().unwrap().remove("permissions");
+    });
+    assert!(missing.unwrap().request.unwrap().permissions.is_empty());
+}
+
 #[tokio::test(start_paused = true)]
 async fn handled_event_lengthens_only_its_own_backstop() {
     let cadence = EventCadence::default();

@@ -159,6 +159,7 @@ impl Fixture {
                 cause: None,
                 title: None,
                 summary: None,
+                request: None,
                 message_id: "watch-grant-fixture".into(),
             })
             .await

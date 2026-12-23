@@ -160,6 +160,7 @@ async fn delivered_plugin_access_event_wakes_an_open_configuration_watch() {
             cause: None,
             title: None,
             summary: None,
+            request: None,
             message_id: "old-plugin-access-event".into(),
         })
         .await

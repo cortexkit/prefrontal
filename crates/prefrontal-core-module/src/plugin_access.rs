@@ -340,6 +340,7 @@ mod knowhow_tests;
 #[cfg(all(test, feature = "test-support"))]
 mod notice_tests;
 pub(crate) mod notices;
+mod request_notices;
 
 #[cfg(test)]
 mod added_server_tests {

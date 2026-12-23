@@ -43,6 +43,10 @@ pub(crate) fn capability_declarations(projects_registry_enabled: bool) -> Capabi
             // sink.digest accepts `flow_title`, the readable name of the flow. Requests
             // are strict, so the flow service sends it only to a core advertising this.
             "flow-digest-title/v1".to_string(),
+            // `plugin_access_changed` may report the person's answer to a request
+            // for more access (causes `access_added` and `access_declined`). An
+            // older core refuses the event, so Service Connections checks this first.
+            "plugin-access-requests/v1".to_string(),
             // `persona.read` takes an installed catalog persona, `persona.save`
             // and `persona.preview` take a fork with changes, and
             // `agent.configuration` lists what a new persona may name.

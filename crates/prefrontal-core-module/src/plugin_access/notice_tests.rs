@@ -27,6 +27,8 @@ use prefrontal_base::bus::event_readers::{
 };
 use std::time::Duration;
 
+mod request_answers;
+
 const PACKAGE: &str = "@cortexkit/plugin-notion";
 const TAG: &str = "plugin:cortexkit.notion/v1";
 const GUIDE: &str = "tool-plugin-cortexkit-notion-v1";
@@ -170,6 +172,7 @@ fn change(
         }),
         title: body["title"].as_str().map(str::to_owned),
         summary: body["summary"].as_str().map(str::to_owned),
+        request: None,
         message_id: format!("fixture-message-{stream_seq}"),
     };
     TestChange { event, stream_seq }
@@ -635,18 +638,10 @@ async fn deliver(
         PluginAccessCause::Granted => "granted",
         PluginAccessCause::Revoked => "revoked",
         PluginAccessCause::ToolsChanged => "tools_changed",
+        PluginAccessCause::AccessAdded => "access_added",
+        PluginAccessCause::AccessDeclined => "access_declined",
     });
-    let payload = prefrontal_core_store::bus_outbox::canonical_body_bytes(&payload).unwrap();
-    let digest = ContentDigest::of_bytes(&payload);
-    let publication = Publication {
-        subject: "ck.box_example.event.plexus.plugin_access_changed.v1".into(),
-        headers: BTreeMap::from([
-            ("agent".into(), vec![event.agent_id]),
-            ("package".into(), vec![event.package]),
-            ("Ck-Content-Digest".into(), vec![digest.to_string()]),
-        ]),
-        payload,
-    };
+    let publication = publication(&event.agent_id, &event.package, &payload);
     replay(
         runtime,
         &publication,
@@ -656,6 +651,20 @@ async fn deliver(
         lose_ack,
     )
     .await
+}
+
+fn publication(agent: &str, package: &str, body: &Value) -> Publication {
+    let payload = prefrontal_core_store::bus_outbox::canonical_body_bytes(body).unwrap();
+    let digest = ContentDigest::of_bytes(&payload);
+    Publication {
+        subject: "ck.box_example.event.plexus.plugin_access_changed.v1".into(),
+        headers: BTreeMap::from([
+            ("agent".into(), vec![agent.into()]),
+            ("package".into(), vec![package.into()]),
+            ("Ck-Content-Digest".into(), vec![digest.to_string()]),
+        ]),
+        payload,
+    }
 }
 
 async fn replay(

@@ -44,7 +44,7 @@ fn off_text(title: &str) -> String {
     format!("{title} is now off for you. Its tools no longer work for you, so don't call them. If you need it, ask the person to turn it on in the Catalog.")
 }
 
-fn present(value: Option<&str>) -> Option<&str> {
+pub(super) fn present(value: Option<&str>) -> Option<&str> {
     value.map(str::trim).filter(|value| !value.is_empty())
 }
 
@@ -90,6 +90,11 @@ impl ManagerRuntime {
         if !self.store.inbox_is_live_head(agent).map_err(store_retry)? {
             return Ok(());
         }
+        if let Some(request) = &change.request {
+            return self
+                .notify_access_answer(&change, request, cause == PluginAccessCause::AccessAdded)
+                .await;
+        }
         let deferred = self
             .store
             .deferred_plugin_notice(agent, package)
@@ -113,6 +118,8 @@ impl ManagerRuntime {
                 return Ok(());
             }
             PluginAccessCause::Revoked => State::None,
+            // The person's answer to a request was posted above.
+            PluginAccessCause::AccessAdded | PluginAccessCause::AccessDeclined => return Ok(()),
         };
         let key = transition_key(agent, package, state, instance);
         if self
@@ -297,13 +304,17 @@ fn transition_key(agent: &str, package: &str, state: State, instance: &str) -> S
         State::Granted => "granted",
         State::None => "revoked",
     };
-    let identity = json!([agent, package, cause, instance]).to_string();
-    format!(
-        "plugin-access:{}",
-        cortexkit_bus_trait::ContentDigest::of_bytes(identity.as_bytes())
+    digest_key(
+        "plugin-access",
+        &json!([agent, package, cause, instance]).to_string(),
     )
 }
 
-fn store_retry(error: prefrontal_core_store::CoreStoreError) -> ReadFailure {
+pub(super) fn digest_key(prefix: &str, identity: &str) -> String {
+    let digest = cortexkit_bus_trait::ContentDigest::of_bytes(identity.as_bytes());
+    format!("{prefix}:{digest}")
+}
+
+pub(super) fn store_retry(error: prefrontal_core_store::CoreStoreError) -> ReadFailure {
     ReadFailure::Retry(error.to_string())
 }

@@ -26,7 +26,9 @@ pub enum ReadFailure {
 }
 
 mod plugin_access;
-pub use plugin_access::{PluginAccessCause, PluginAccessChange, PluginAccessState};
+pub use plugin_access::{
+    PluginAccessCause, PluginAccessChange, PluginAccessRequest, PluginAccessState,
+};
 
 #[derive(Default)]
 pub struct DeliveryFailures {
