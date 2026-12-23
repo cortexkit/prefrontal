@@ -26,6 +26,8 @@ use std::{
 mod cpu_time;
 pub use cpu_time::self_cpu_time;
 
+mod environment;
+
 mod git;
 pub use git::{
     git_path, git_path_str, git_relative_key, native_git_command, GitDeveloperToolsUnavailable,
@@ -84,40 +86,6 @@ impl std::fmt::Display for DisclaimUnavailable {
 }
 
 impl std::error::Error for DisclaimUnavailable {}
-
-fn inherited_environment_key(key: &OsStr) -> bool {
-    #[cfg(windows)]
-    return key.to_str().is_some_and(|key| {
-        [
-            "PATH",
-            "HOME",
-            "TMPDIR",
-            "LANG",
-            "USER",
-            "LOGNAME",
-            "SystemRoot",
-            "SystemDrive",
-            "windir",
-            "ComSpec",
-            "PATHEXT",
-            "TEMP",
-            "TMP",
-        ]
-        .iter()
-        .any(|allowed| key.eq_ignore_ascii_case(allowed))
-            || key
-                .as_bytes()
-                .get(..3)
-                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"LC_"))
-    });
-    #[cfg(not(windows))]
-    key.to_str().is_some_and(|key| {
-        matches!(
-            key,
-            "PATH" | "HOME" | "TMPDIR" | "LANG" | "USER" | "LOGNAME"
-        ) || key.starts_with("LC_")
-    })
-}
 
 fn subc_environment_key(key: &OsStr) -> bool {
     key.as_encoded_bytes()
@@ -228,9 +196,10 @@ macro_rules! command {
                     #[cfg(target_os = "macos")]
                     stdio_set: [false; 3],
                 };
-                builder
-                    .env_clear()
-                    .envs(env::vars_os().filter(|(key, _)| inherited_environment_key(key)));
+                builder.env_clear().envs(environment::for_child(
+                    environment::THIS_SYSTEM,
+                    env::vars_os(),
+                ));
                 builder
             }
             pub fn arg(&mut self, arg: impl AsRef<OsStr>) -> &mut Self {
