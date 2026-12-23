@@ -496,7 +496,8 @@ impl WorkService {
     }
 
     /// A capped project's ready workers enter in durable arrival order. A
-    /// routing hold that is not due cannot use the project's running budget.
+    /// routing hold that is not due cannot use the project's running budget,
+    /// and neither can a refused message, which needs no place of its own.
     pub fn try_task_slot(
         &self,
         task_id: &str,
@@ -516,6 +517,7 @@ impl WorkService {
                 .any(|(id, older)| {
                     id != task_id
                         && older.project == queued.project
+                        && !older.refused_send
                         && older.account_retry_at.is_none_or(|at| now_ms() >= at)
                         && (older.queued_at, id.as_str()) < (queued.queued_at, task_id)
                 })

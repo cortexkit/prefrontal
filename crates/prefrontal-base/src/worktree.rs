@@ -94,6 +94,12 @@ pub use launch_memo::{LaunchMemo, LaunchScope};
 pub mod clean_reclaim;
 #[path = "worktree_node_hydration.rs"]
 mod node_hydration;
+#[path = "worktree_node_record.rs"]
+mod node_record;
+pub use node_record::{
+    mark_node_packages_present, node_hydration_failure, node_hydration_failure_notice,
+    record_node_hydration_failure, take_node_hydration_failure,
+};
 #[path = "worktree_orphan_pool.rs"]
 pub mod orphan_pool;
 mod pool_checkout;
@@ -582,18 +588,6 @@ pub fn hydration_has_failures(worktree: &TaskWorktree) -> bool {
             && !rust_hydration::is_notice(line)
             && !prepare::is_build_failure_record(line)
     })
-}
-
-pub fn node_hydration_failure(worktree: &TaskWorktree) -> Option<&str> {
-    worktree
-        .hydration_errors
-        .iter()
-        .find(|error| error.starts_with("worktree_node_hydration_failed:"))
-        .map(String::as_str)
-}
-
-pub fn node_hydration_failure_notice(worktree: &TaskWorktree, error: &str) -> String {
-    node_hydration::failure_notice(Path::new(&worktree.path), error)
 }
 
 #[cfg(any(test, feature = "test-support"))]

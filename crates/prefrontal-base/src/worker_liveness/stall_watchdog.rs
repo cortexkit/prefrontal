@@ -1683,25 +1683,29 @@ pub fn live_process_in_worktree(worktree: &Path) -> Result<Option<u32>, String> 
 }
 
 pub fn checkout_process_commands(worktree: &Path) -> Result<Vec<(u32, String)>, String> {
-    let deadline = std::time::Instant::now() + PROCESS_PROBE_TIMEOUT;
-    let rows = list_process_rows(deadline)?;
-    let holders = worktree_processes(worktree, &rows, deadline)?;
-    let mut commands = rows
-        .into_iter()
-        .filter(|row| holders.contains(&row.pid))
-        .map(|row| {
-            // Use the executable name rather than forwarding command-line arguments,
-            // which can contain credentials or other private input.
-            (
-                row.pid,
-                row.command
-                    .split_whitespace()
-                    .next()
-                    .unwrap_or("unknown")
-                    .to_owned(),
-            )
-        })
-        .collect::<Vec<_>>();
+    #[cfg(windows)]
+    let mut commands = programs_in_checkout(worktree)?;
+    #[cfg(not(windows))]
+    let mut commands = {
+        let deadline = std::time::Instant::now() + PROCESS_PROBE_TIMEOUT;
+        let rows = list_process_rows(deadline)?;
+        let holders = worktree_processes(worktree, &rows, deadline)?;
+        rows.into_iter()
+            .filter(|row| holders.contains(&row.pid))
+            .map(|row| {
+                // Use the executable name rather than forwarding command-line arguments,
+                // which can contain credentials or other private input.
+                (
+                    row.pid,
+                    row.command
+                        .split_whitespace()
+                        .next()
+                        .unwrap_or("unknown")
+                        .to_owned(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
     commands.sort_unstable_by_key(|(pid, _)| *pid);
     Ok(commands)
 }
@@ -1713,6 +1717,41 @@ pub fn live_cargo_in_checkout(worktree: &Path) -> Result<Option<u32>, String> {
     live_checkout_process(worktree, true)
 }
 
+#[cfg(windows)]
+fn live_checkout_process(worktree: &Path, cargo_only: bool) -> Result<Option<u32>, String> {
+    Ok(programs_in_checkout(worktree)?
+        .into_iter()
+        .filter(|(_, program)| {
+            let name = Path::new(program).file_stem().unwrap_or_default();
+            !cargo_only
+                || ["cargo", "rustc", "rustdoc"]
+                    .iter()
+                    .any(|tool| name.eq_ignore_ascii_case(tool))
+        })
+        .map(|(pid, _)| pid)
+        .min())
+}
+
+/// The PID and name of every program with a working folder inside the checkout.
+#[cfg(windows)]
+fn programs_in_checkout(worktree: &Path) -> Result<Vec<(u32, String)>, String> {
+    let root = worktree
+        .canonicalize()
+        .unwrap_or_else(|_| worktree.to_path_buf());
+    Ok(working_folders()?
+        .into_iter()
+        .filter(|found| prefrontal_process::path_starts_with(&found.folder, &root))
+        .map(|found| (found.pid, found.program))
+        .collect())
+}
+
+#[cfg(windows)]
+fn working_folders() -> Result<Vec<prefrontal_process::WorkingFolder>, String> {
+    prefrontal_process::windows_working_folders(std::time::Instant::now() + PROCESS_PROBE_TIMEOUT)
+        .map_err(|error| error.to_string())
+}
+
+#[cfg(not(windows))]
 fn live_checkout_process(worktree: &Path, cargo_only: bool) -> Result<Option<u32>, String> {
     let deadline = std::time::Instant::now() + PROCESS_PROBE_TIMEOUT;
     let mut rows = list_process_rows(deadline)?;
@@ -1766,7 +1805,7 @@ fn list_process_rows(deadline: std::time::Instant) -> Result<Vec<ProcessRow>, St
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 const PROCESS_CWD_UNSUPPORTED: &str = "process cwd probe unsupported on this platform";
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 fn list_process_rows(_deadline: std::time::Instant) -> Result<Vec<ProcessRow>, String> {
     Err(PROCESS_CWD_UNSUPPORTED.into())
 }
@@ -1798,7 +1837,15 @@ pub fn process_cwd_snapshot() -> Result<Vec<(u32, PathBuf)>, String> {
     Ok(cwds)
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(windows)]
+pub fn process_cwd_snapshot() -> Result<Vec<(u32, PathBuf)>, String> {
+    Ok(working_folders()?
+        .into_iter()
+        .map(|found| (found.pid, found.folder))
+        .collect())
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 pub fn process_cwd_snapshot() -> Result<Vec<(u32, PathBuf)>, String> {
     Err(PROCESS_CWD_UNSUPPORTED.into())
 }
@@ -1806,6 +1853,7 @@ pub fn process_cwd_snapshot() -> Result<Vec<(u32, PathBuf)>, String> {
 /// Read cwd records directly from the kernel, without launching a whole-machine lsof. Path component
 /// matching rejects sibling worktrees with a shared prefix. Canonicalization handles /private
 /// aliases on macOS, where lsof may spell the scratch root differently from the task row.
+#[cfg(not(windows))]
 fn worktree_processes(
     worktree: &Path,
     rows: &[ProcessRow],

@@ -3151,6 +3151,47 @@ macro_rules! task_lifecycle_manager_tests_helpers {
         assert_eq!(rt.store.get_task(newer).unwrap().unwrap().task_state.as_deref(), Some("pending"));
     }
 
+    /// Three workers may run and one does. Its next message was refused because no model
+    /// account is free, and is kept until one may be. The project's two free places must still
+    /// take a new launch, also while the worker is paused and the message's time has passed.
+    #[tokio::test(flavor = "current_thread")]
+    async fn project_cap_kept_message_does_not_block_free_places() {
+        for (paused, retry_in) in [(false, 5 * 3_600_000), (true, 5 * 3_600_000), (true, -1)] {
+            let rt = runtime();
+            script_broca_masons(&rt, 2);
+            let repo = rt.core_ctx.project_root.join("cap-waiting-repo");
+            init_git_repo(&repo);
+            rt.core_ctx.worktrees.lock().unwrap().hydrate_enabled = false;
+            apply_worker_config(&rt, repo.to_str().unwrap(), json!({"max_running":3}));
+            let waiting = "bg_cap_waiting";
+            let newer = "bg_cap_waiting_newer";
+            let params = |id: &str| json!({"backgroundTaskId":id,"providerId":"prov","parentSessionId":"parent","agent":"mason","directory":repo,"model":"mock/model","initialPrompt":{"parts":[{"type":"text","text":"Run the test"}]}});
+            rt.launch(params(waiting)).await.unwrap();
+            wait_project_cap_running(&rt, waiting).await;
+            let task = rt.store.get_task(waiting).unwrap().unwrap();
+            let now = now_ms();
+            let queue = json!({"text":"","effect_id":"held-send","queued_at":now,"run_started_at":task.started_at,
+                "refused_sends":[{"effect_id":"held-send","session_id":task.session_id,
+                    "recorded":{"send_id":"held-send","request":{"send_id":"held-send","prompt":"next step"}},
+                    "first_refused_at":now,"retry_at":now + retry_in,"attempts":0,
+                    "refusal":{"code":"account_selection_refused","message":"no account","detail":null}}],
+                "refusal_notified":true});
+            assert!(matches!(rt.store.update_slot_prompt(waiting, Some(&queue.to_string()), task.row_version, now).unwrap(), TaskCasOutcome::Applied { .. }));
+            rt.work.remember_refused_slot_prompt(waiting);
+            if paused {
+                // A pause records the hold and gives the worker's place back.
+                assert!(rt.store.record_task_pause(waiting, "parent", "hold", None, now_ms()).unwrap());
+                rt.work.release_slot(waiting);
+            }
+            assert!(rt.work.queued.lock().unwrap().contains_key(waiting));
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            let reply = rt.launch(params(newer)).await.unwrap();
+            assert_ne!(reply["state"], "queued", "paused={paused}, retry in {retry_in} ms: {reply}");
+            wait_project_cap_running(&rt, newer).await;
+            assert!(rt.work.queued.lock().unwrap().contains_key(waiting), "the message is still kept");
+        }
+    }
+
     #[tokio::test(flavor = "current_thread")]
     async fn project_cap_five_launches_queue_fifo_and_finish_promotes_next() {
         let rt = runtime();
@@ -15334,6 +15375,54 @@ async fn review_parent_answer_never_aborts_the_replacement_session() {
         let revived = runtime.store.get_task(task_id).unwrap().unwrap();
         assert!(revived.terminal_reason.is_none());
         assert!(revived.last_error.is_none());
+    }
+
+    /// A worker whose dependencies can't be installed still gets its next message, with the
+    /// notice that a first message carries in the same case.
+    #[tokio::test]
+    async fn a_failed_dependency_install_is_told_to_the_worker_and_the_message_goes_out() {
+        for (state, action) in [("completed", "follow_up"), ("detached_running", "resumed")] {
+            let task_id = format!("bg_install_fails_{state}");
+            let fixture = leftover_fixture("install-fails", &task_id);
+            let path = Path::new(&fixture.wt.path);
+            for root in [fixture.repo.as_path(), path] {
+                std::fs::write(root.join("package.json"), r#"{"private":true,"packageManager":"npm@11.0.0","dependencies":{"pkg":"1.0.0"}}"#).unwrap();
+                std::fs::write(root.join("package-lock.json"), r#"{"lockfileVersion":3,"packages":{"node_modules/pkg":{"version":"1.0.0"}}}"#).unwrap();
+            }
+            let tool = prefrontal_test_support::write_fake_tool(&fixture.dir, "failing-npm",
+                "#!/bin/sh\nif test \"$1\" = --version; then echo 11.0.0; exit 0; fi\necho 'registry unavailable' >&2\nexit 42\n").unwrap();
+            let _tools = (
+                crate::worktree::node_hydration_tool_for_tests(&fixture.repo, &tool),
+                crate::worktree::node_hydration_tool_for_tests(path, &tool),
+            );
+            let runtime = prompt_test_runtime(&task_id, state);
+            {
+                let mut config = runtime.core_ctx.worktrees.lock().unwrap();
+                config.hydrate_enabled = true;
+                config.hydrate_strategy = crate::worktree::HydrationStrategy::Copy;
+                config.hydrate_copy = vec!["node_modules".into()];
+                config.root = Some(fixture.dir.join("worktrees").to_string_lossy().into_owned());
+            }
+            let mut worktree = serde_json::to_value(&fixture.wt).unwrap();
+            worktree["projectId"] = json!("fixture-project");
+            worktree["projectIdProvisional"] = json!(false);
+            worktree["projectIdProvisionalSince"] = Value::Null;
+            let task = runtime.store.get_task(&task_id).unwrap().unwrap();
+            assert!(matches!(runtime.store.set_worktree(&task_id, &worktree.to_string(), task.worktree_version, now_ms()).unwrap(), WorktreeCasOutcome::Applied { .. }));
+
+            let effect = format!("install-fails-{state}");
+            let reply = run_prompt_test(&runtime, &task_id, &effect, DispatchOutcome::Result { result_json: "{}".into() }).await;
+            assert_eq!(reply["ok"], true, "{state}: {reply}");
+            assert_eq!(reply["action"], action, "{state}: {reply}");
+            let sent = runtime.store.get_intent(&effect).unwrap().unwrap().payload_json;
+            let (notice, message) = sent.split_once("continue with this instruction").expect(&sent);
+            assert_eq!(notice.matches("Node dependencies were not installed:").count(), 1, "{state}: {sent}");
+            assert!(notice.contains("exit 42") && notice.contains("registry unavailable"), "{state}: {sent}");
+            assert!(!message.contains("Node dependencies"), "{state}: {sent}");
+            let worktree = parse_worktree(&runtime.store.get_task(&task_id).unwrap().unwrap()).unwrap();
+            assert!(crate::worktree::node_hydration_failure(&worktree).is_some(), "{state}: the failure stays on record");
+            let _ = std::fs::remove_dir_all(&fixture.dir);
+        }
     }
 
     #[tokio::test]

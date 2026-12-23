@@ -720,7 +720,7 @@ mod tests {
     fn rust_seed_checkout_targets_ignore_ambient_cargo_directories() {
         const TEST: &str = "worktree::rust_hydration::tests::rust_seed_checkout_targets_ignore_ambient_cargo_directories";
         const CHILD: &str = "PREFRONTAL_RUST_SEED_ENV_TEST_CHILD";
-        const CWD_UNAVAILABLE: &str = "process cwd probe unavailable";
+        const NO_CLONES: &str = "CoW unavailable";
         if std::env::var_os(CHILD).is_none() {
             // Do not mutate environment shared by parallel tests. Give the child
             // two unrelated, actively written targets that are not fixture output.
@@ -760,13 +760,8 @@ mod tests {
                 Instant::now() + Duration::from_secs(5),
             )
             .unwrap_err();
-            let expected = if cfg!(windows) {
-                CWD_UNAVAILABLE
-            } else {
-                "recent write"
-            };
             assert!(
-                activity.contains(expected),
+                activity.contains("recent write"),
                 "ambient target must be unsafe: {activity}"
             );
         }
@@ -776,7 +771,7 @@ mod tests {
         );
         let (seeded, notice) = run(&f);
         if cfg!(windows) {
-            assert!(!seeded && notice.contains(CWD_UNAVAILABLE), "{notice}");
+            assert!(!seeded && notice.contains(NO_CLONES), "{notice}");
             assert!(!f.worktree.join("target").exists());
         } else {
             assert!(seeded, "{notice}");
@@ -819,7 +814,7 @@ mod tests {
             assert!(
                 wt.hydration_errors
                     .iter()
-                    .any(|error| error.contains(CWD_UNAVAILABLE)),
+                    .any(|error| error.contains(NO_CLONES)),
                 "{:?}",
                 wt.hydration_errors
             );
@@ -1034,7 +1029,10 @@ mod tests {
             .unwrap();
         let config = WorktreesConfig::default();
         let repo = f.repo.to_str().unwrap();
-        assert!(rust_seed::enabled(repo, &config, &store));
+        assert_eq!(
+            rust_seed::enabled(repo, &config, &store),
+            cfg!(not(windows))
+        );
         store
             .save_module_config(
                 &crate::remote_workspaces::config_key(repo),
@@ -1081,11 +1079,7 @@ mod tests {
             assert_eq!(std::fs::read(&artifact).unwrap(), b"not a seed");
         });
         drop(cargo_lock);
-        let result = if cfg!(any(target_os = "linux", target_os = "macos")) {
-            purge()
-        } else {
-            with_seed_cwd_probe(&profile, Ok(None), purge)
-        };
+        let result = purge();
         assert!(
             result.seed_notices.is_empty(),
             "inactive output must not be promoted or deferred: {:?}",

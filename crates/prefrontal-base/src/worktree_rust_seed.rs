@@ -21,7 +21,9 @@ pub(super) fn remote_builds_enabled(policy: Option<RemoteExecPolicy>) -> bool {
 }
 
 pub fn enabled(repo_root: &str, config: &WorktreesConfig, store: &AlfonsoCoreStore) -> bool {
-    config.hydrate_enabled_for(repo_root)
+    // A seed is only ever cloned, and there are no copy-on-write clones on Windows.
+    !cfg!(windows)
+        && config.hydrate_enabled_for(repo_root)
         && config.hydrate_strategy != HydrationStrategy::None
         && !remote_builds_enabled(crate::remote_workspaces::policy_for_repository(
             store, repo_root,

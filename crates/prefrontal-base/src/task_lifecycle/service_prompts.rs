@@ -1353,18 +1353,23 @@ impl WorkService {
                 && !wt.hydration_pending
                 && std::path::Path::new(&wt.path).join(".git").exists()
         });
-        if let Some(worktree) = live_prepared {
+        let with_notice;
+        let text = if let Some(worktree) = live_prepared {
             crate::execution_binding::recheck_local(&worktree)?;
-        } else if !pulse
+            text
+        } else if pulse
             .supervise(ports.ensure_worktree_ready(task, ExistingWorker))
             .await
             .map_err(cancelled)?
         {
+            with_notice = self.with_dependency_notice(task_id, text);
+            &with_notice
+        } else {
             return Ok(prompt_err(
                 "worktree_not_ready",
                 "Worktree is not ready; retry shortly",
             ));
-        }
+        };
         let baseline = pulse
             .supervise(Box::pin(self.revival_generation_baseline(task)))
             .await
@@ -1681,6 +1686,24 @@ impl WorkService {
         }
     }
 
+    /// The message as the worker gets it when the dependencies of its checkout couldn't be
+    /// installed: after the notice that a first message carries in the same case.
+    fn with_dependency_notice(&self, task_id: &str, text: &str) -> String {
+        match self.dependency_notice(task_id) {
+            Some(notice) => format!("{notice}\n\n{text}"),
+            None => text.to_owned(),
+        }
+    }
+
+    fn dependency_notice(&self, task_id: &str) -> Option<String> {
+        let task = self.ctx.store.get_task(task_id).ok().flatten()?;
+        let worktree = parse_worktree(&task)?;
+        let error = crate::worktree::node_hydration_failure(&worktree)?;
+        Some(system_reminder(
+            &crate::worktree::node_hydration_failure_notice(&worktree, error),
+        ))
+    }
+
     /// RESUME a detached task with a live bound session: acquire a slot, validate the host
     /// session is alive + idle, then CAS detached→running AND insert the prompt intent in one tx.
     pub async fn prompt_resume_bound(
@@ -1734,6 +1757,7 @@ impl WorkService {
             let error = worktree_readiness_error(reason);
             return Ok(prompt_err(error.code, &error.message));
         }
+        let text = &self.with_dependency_notice(task_id, text);
         // Recheck under the worktree guard: a run may have started since the router's probe.
         let status = self
             .prompt_revival_session_status(ports.as_ref(), task)
@@ -2141,6 +2165,7 @@ impl WorkService {
             let error = worktree_readiness_error(reason);
             return Ok(prompt_err(error.code, &error.message));
         }
+        let text = self.with_dependency_notice(task_id, &text);
         #[cfg(any(test, feature = "test-support"))]
         if crate::test_mode::active() {
             tokio::time::sleep(WorkService::take_prompt_preflight_read_delay_for_test(
@@ -2314,10 +2339,13 @@ impl WorkService {
                 });
             }
         };
-        let handoff = system_reminder(&format!(
+        let mut handoff = system_reminder(&format!(
             "{}\n\nCore stopped the previous worker after its session overflowed. Your owner has now asked you to continue in this fresh session; their prompt follows this handoff.",
             stop.handoff
         ));
+        if let Some(notice) = self.dependency_notice(&task_id) {
+            handoff = format!("{handoff}\n\n{notice}");
+        }
         let message = format!("{handoff}\n\n{text}");
         // Keep the owner's words separate from the generated handoff in the durable
         // payload, so another fresh session does not mistake it for an owner instruction.

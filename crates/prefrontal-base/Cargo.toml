@@ -47,6 +47,7 @@ cortexkit-push-seal = { workspace = true }
 cortexkit-worktree-include = "0.1.0"
 image = { workspace = true }
 cortexkit-persona = "=0.2.1"
+yaml_serde = "0.10.7"
 minijinja = { workspace = true }
 semver = { workspace = true }
 base64 = { workspace = true }

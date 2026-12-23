@@ -54,6 +54,10 @@ mod windows;
 pub use windows::{
     filetime_to_unix_millis, windows_boot_time, windows_process_start_time, WindowsLoadProbe,
 };
+#[cfg(windows)]
+mod windows_folders;
+#[cfg(windows)]
+pub use windows_folders::{windows_working_folders, WorkingFolder};
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]

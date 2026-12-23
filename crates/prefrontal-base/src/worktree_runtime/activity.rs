@@ -196,7 +196,7 @@ impl ProcessSnapshot {
             .unwrap_or_else(|_| worktree.to_path_buf());
         Ok(cwds
             .iter()
-            .filter(|(_, cwd)| cwd.starts_with(&root))
+            .filter(|(_, cwd)| prefrontal_process::path_starts_with(cwd, &root))
             .map(|(pid, _)| *pid)
             .min())
     }
@@ -427,7 +427,7 @@ mod tests {
     use std::time::{Duration, Instant};
 
     #[test]
-    fn windows_cwd_probe_keeps_checkout_without_calling_ps() {
+    fn windows_finds_a_program_in_a_checkout_without_calling_ps() {
         const CHILD: &str = "PREFRONTAL_TEST_NO_PS_CHILD";
         if std::env::var_os(CHILD).is_none() {
             let scratch = prefrontal_test_support::ScratchDir::new("no-ps");
@@ -443,7 +443,7 @@ mod tests {
             )
             .unwrap();
             let output = Command::new(prefrontal_test_support::current_test_exe().unwrap())
-                .args(["--exact", "worktree_runtime::activity::tests::windows_cwd_probe_keeps_checkout_without_calling_ps"])
+                .args(["--exact", "worktree_runtime::activity::tests::windows_finds_a_program_in_a_checkout_without_calling_ps"])
                 .env(CHILD, "1")
                 .env("PATH", path)
                 .current_dir(scratch.path())
@@ -464,9 +464,9 @@ mod tests {
         std::fs::remove_file(&marker).unwrap();
 
         let checkout = root.join("checkout");
-        std::fs::create_dir(&checkout).unwrap();
-        let tracked = checkout.join("keep");
-        std::fs::write(&tracked, "work").unwrap();
+        let nested = checkout.join("crates/app");
+        std::fs::create_dir_all(&nested).unwrap();
+        std::fs::create_dir(root.join("checkout-2")).unwrap();
         let deadline = Instant::now() + Duration::from_secs(2);
         let tool = InFlightTool {
             key: "tool".into(),
@@ -480,26 +480,43 @@ mod tests {
             SystemStallProbe::default().process(&tool, Some(&checkout), 0, deadline),
             ProcessProbe::Unavailable(error) if error.contains("unsupported")
         ));
-        assert!(stall_watchdog::process_cwd_snapshot()
-            .unwrap_err()
-            .contains("unsupported"));
-        assert!(stall_watchdog::checkout_process_commands(&checkout)
-            .unwrap_err()
-            .contains("unsupported"));
-        assert!(seed_snapshot(&checkout, deadline)
-            .unwrap_err()
-            .contains("unsupported"));
+        let live = |path: &Path| stall_watchdog::live_process_in_worktree(path).unwrap();
+        assert_eq!(live(&checkout), None);
+        let mut program = Command::new("ping")
+            .args(["-n", "60", "127.0.0.1"])
+            .current_dir(&nested)
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let pid = program.id();
+        let seen = (
+            live(&checkout),
+            live(&root.join("checkout-2")),
+            stall_watchdog::live_cargo_in_checkout(&checkout).unwrap(),
+            stall_watchdog::checkout_process_commands(&checkout).unwrap(),
+            stall_watchdog::process_cwd_snapshot().unwrap(),
+        );
         let refusal = Mutex::new(String::new());
-        if !skip_removal_given(
-            &checkout,
-            0,
-            stall_watchdog::live_process_in_worktree(&checkout),
-            Some(&refusal),
-        ) {
-            std::fs::remove_dir_all(&checkout).unwrap();
-        }
-        assert!(refusal.into_inner().unwrap().contains("unsupported"));
-        assert_eq!(std::fs::read_to_string(tracked).unwrap(), "work");
+        let kept = skip_removal_given(&checkout, 0, Ok(seen.0), Some(&refusal));
+        program.kill().unwrap();
+        program.wait().unwrap();
+
+        assert_eq!(seen.0, Some(pid));
+        assert_eq!(seen.1, None, "a neighbour with the same prefix is free");
+        assert_eq!(seen.2, None, "the program is no compiler");
+        assert_eq!(seen.3.len(), 1, "{:?}", seen.3);
+        assert_eq!(seen.3[0].0, pid);
+        assert!(seen.3[0].1.eq_ignore_ascii_case("ping.exe"), "{:?}", seen.3);
+        assert!(seen.4.iter().any(|(found, folder)| {
+            *found == pid && prefrontal_process::paths_equal(folder, &nested)
+        }));
+        assert!(kept);
+        assert_eq!(
+            refusal.into_inner().unwrap(),
+            format!("live process pid={pid} has cwd inside the worktree")
+        );
+        assert_eq!(live(&checkout), None);
+        assert!(!skip_removal_given(&checkout, 0, Ok(None), None));
         assert!(!marker.exists(), "a process probe started ps.exe");
     }
 }
@@ -536,7 +553,7 @@ pub async fn live_holder_notice(
     let root = PathBuf::from(path);
     let commands = tokio::task::spawn_blocking(move || {
         #[cfg(any(test, feature = "test-support"))]
-        if crate::test_mode::active() {
+        if crate::test_mode::active() && !asks_the_system(&root) {
             return simulated_cwd_probe(&root).map(|pid| {
                 pid.into_iter()
                     .map(|pid| (pid, "test-process".to_string()))
@@ -613,6 +630,8 @@ pub enum TestCwdProbe {
     LiveProcess(u32),
     /// The probe could not answer (a timed-out listing, an earlier probe not yet reaped).
     Unavailable(String),
+    /// Look at the real processes, as outside tests.
+    System,
 }
 
 /// Where the guard reads a simulated worktree's newest build-output write from.
@@ -710,5 +729,14 @@ fn simulated_cwd_probe(worktree: &Path) -> Result<Option<u32>, String> {
         None | Some(TestCwdProbe::Idle) => Ok(None),
         Some(TestCwdProbe::LiveProcess(pid)) => Ok(Some(pid)),
         Some(TestCwdProbe::Unavailable(error)) => Err(error),
+        Some(TestCwdProbe::System) => {
+            crate::worker_liveness::stall_watchdog::live_process_in_worktree(worktree)
+        }
     }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+fn asks_the_system(worktree: &Path) -> bool {
+    simulation_for(worktree)
+        .is_some_and(|simulation| matches!(simulation.cwd, TestCwdProbe::System))
 }

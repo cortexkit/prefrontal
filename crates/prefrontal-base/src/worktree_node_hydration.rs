@@ -1012,10 +1012,9 @@ pub(super) fn workspace_packages(
         .flatten()
         .filter_map(|value| value.as_str().map(str::to_owned))
         .collect();
-    if root.join("pnpm-workspace.yaml").is_file() {
-        let text = String::from_utf8(read_bounded(&root.join("pnpm-workspace.yaml"))?)
-            .map_err(|error| error.to_string())?;
-        patterns.extend(yaml_workspace_entries(&text, "packages", true)?);
+    let workspace_file = root.join("pnpm-workspace.yaml");
+    if workspace_file.is_file() {
+        patterns.extend(pnpm_workspace_patterns(&read_bounded(&workspace_file)?)?);
     }
     let patterns = patterns
         .iter()
@@ -1086,11 +1085,7 @@ pub(super) fn workspace_packages(
     if root.join("pnpm-lock.yaml").is_file() {
         let text = String::from_utf8(read_bounded(&root.join("pnpm-lock.yaml"))?)
             .map_err(|error| error.to_string())?;
-        packages.extend(
-            yaml_workspace_entries(&text, "importers", false)?
-                .into_iter()
-                .map(PathBuf::from),
-        );
+        packages.extend(yaml_importers(&text)?.into_iter().map(PathBuf::from));
     }
     packages.retain(|path| {
         path.components().all(|component| {
@@ -1102,13 +1097,27 @@ pub(super) fn workspace_packages(
     Ok(packages)
 }
 
-/// Read plain or quoted paths from the package manager's top-level YAML list
-/// or importer map. Refuse unsupported YAML rather than omit a member that an
-/// install could modify without first consulting the Git index.
-fn yaml_workspace_entries(text: &str, section: &str, list: bool) -> Result<Vec<String>, String> {
+/// The member patterns of a pnpm-workspace.yaml. The file may hold settings only, and pnpm
+/// writes such a file itself. The root is then the only package.
+fn pnpm_workspace_patterns(yaml: &[u8]) -> Result<Vec<String>, String> {
+    #[derive(Deserialize)]
+    struct Workspace {
+        packages: Option<Vec<String>>,
+    }
+    let workspace: Option<Workspace> = yaml_serde::from_slice(yaml)
+        .map_err(|error| format!("unsupported workspace YAML in pnpm-workspace.yaml: {error}"))?;
+    Ok(workspace
+        .and_then(|workspace| workspace.packages)
+        .unwrap_or_default())
+}
+
+/// Read plain or quoted paths from the top-level importer map of a pnpm-lock.yaml. Refuse
+/// unsupported YAML rather than omit a member that an install could modify without first
+/// consulting the Git index.
+fn yaml_importers(text: &str) -> Result<Vec<String>, String> {
+    let section = "importers";
     let mut entries = Vec::new();
     let mut active = false;
-    let mut found = false;
     let mut child_indent = None;
     for line in text.lines() {
         let mut quoted = None;
@@ -1144,11 +1153,9 @@ fn yaml_workspace_entries(text: &str, section: &str, list: bool) -> Result<Vec<S
                 .or_else(|| content.strip_prefix(&format!("'{section}':")))
                 .or_else(|| content.strip_prefix(&format!("\"{section}\":")))
             {
-                found = true;
                 match value.trim() {
                     "" => active = true,
-                    "[]" if list => {}
-                    "{}" if !list => {}
+                    "{}" => {}
                     _ => {
                         return Err(format!(
                             "unsupported workspace YAML in {section}: {content}"
@@ -1162,13 +1169,9 @@ fn yaml_workspace_entries(text: &str, section: &str, list: bool) -> Result<Vec<S
         if !active || indent != *child_indent.get_or_insert(indent) {
             continue;
         }
-        let path = if list {
-            content.strip_prefix("- ")
-        } else {
-            content
-                .strip_suffix(':')
-                .or_else(|| content.strip_suffix(": {}"))
-        };
+        let path = content
+            .strip_suffix(':')
+            .or_else(|| content.strip_suffix(": {}"));
         let path =
             path.ok_or_else(|| format!("unsupported workspace YAML in {section}: {content}"))?;
         let path = path.trim();
@@ -1189,11 +1192,6 @@ fn yaml_workspace_entries(text: &str, section: &str, list: bool) -> Result<Vec<S
         entries.push(
             path.ok_or_else(|| format!("unsupported workspace YAML path in {section}: {content}"))?,
         );
-    }
-    if list && !found {
-        return Err(format!(
-            "unsupported workspace YAML: an explicit {section} list is required"
-        ));
     }
     Ok(entries)
 }
@@ -1243,10 +1241,7 @@ fn installed_receipt_with_manifests(
     if local_dependencies_present != expected.local_dependencies_present
         || local_dependencies_sha256.as_ref() != Some(expected_local)
         || receipt.fingerprint != *expected
-        || !receipt
-            .directories
-            .iter()
-            .any(|dir| dir.path == Path::new("node_modules"))
+        || !(holds_root_modules(&receipt.directories) || installed_without_node_modules(root))
     {
         return None;
     }
@@ -1284,6 +1279,78 @@ fn installed_receipt_with_manifests(
         }
     }
     Some(receipt)
+}
+
+fn holds_root_modules(directories: &[InstalledDirectory]) -> bool {
+    directories
+        .iter()
+        .any(|directory| directory.path == Path::new("node_modules"))
+}
+
+/// Yarn's Plug'n'Play finds packages through this file instead of node_modules folders.
+fn uses_plug_and_play(root: &Path, manager: &str) -> bool {
+    manager == "yarn" && root.join(".pnp.cjs").is_file()
+}
+
+/// Whether the root has no node_modules although an install succeeded. That is complete only
+/// with Plug'n'Play, or when the lockfile lists no packages.
+fn installed_without_node_modules(root: &Path) -> bool {
+    if !std::fs::symlink_metadata(root.join("node_modules"))
+        .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+    {
+        return false;
+    }
+    let Some(package) = read_bounded(&root.join("package.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+    else {
+        return false;
+    };
+    manager_and_lock(root, &package).is_some_and(|(manager, lock)| {
+        uses_plug_and_play(root, manager)
+            || read_bounded(&root.join(lock))
+                .ok()
+                .and_then(|bytes| String::from_utf8(bytes).ok())
+                .is_some_and(|text| lists_no_packages(lock, &text))
+    })
+}
+
+/// Whether a lockfile says that there is nothing to install. A lockfile that can't be read
+/// doesn't say so.
+fn lists_no_packages(lock: &str, text: &str) -> bool {
+    let mut top_level = text.lines().filter(|line| {
+        !line.is_empty() && !line.starts_with(|c: char| c.is_whitespace() || c == '#')
+    });
+    match lock {
+        "package-lock.json" | "npm-shrinkwrap.json" => {
+            let Ok(lock) = serde_json::from_str::<serde_json::Value>(text) else {
+                return false;
+            };
+            // npm 6 lists packages under `dependencies`, later versions under `packages` by
+            // the folder they go to. Workspace members are listed there as well.
+            let folders = lock["packages"].as_object();
+            let nested = lock["dependencies"].as_object();
+            lock.get("lockfileVersion").is_some()
+                && nested.is_none_or(|packages| packages.is_empty())
+                && !folders.is_some_and(|packages| {
+                    packages
+                        .keys()
+                        .any(|folder| folder.split('/').any(|part| part == "node_modules"))
+                })
+        }
+        "bun.lock" => crate::jsonc::parse_jsonc_value(text).is_ok_and(|lock| {
+            lock["packages"]
+                .as_object()
+                .is_some_and(|map| map.is_empty())
+        }),
+        "pnpm-lock.yaml" => {
+            text.starts_with("lockfileVersion:")
+                && !top_level.any(|line| line.starts_with("packages:"))
+        }
+        // Newer versions of Yarn list the project's own packages too.
+        "yarn.lock" => top_level.all(|line| line == "__metadata:" || line.contains("@workspace:")),
+        _ => false,
+    }
 }
 
 fn installed_directory_identity(path: &Path) -> Option<String> {
@@ -1485,6 +1552,9 @@ fn store_check(lock_root: &Path, store_root: &Path, fingerprint: &TreeFingerprin
             .filter_map(|entry| entry.ok())
             .map(|entry| entry.file_name().to_string_lossy().into_owned())
             .collect(),
+        Err(error) if error.kind() == io::ErrorKind::NotFound && required.is_empty() => {
+            Default::default()
+        }
         Err(_) => return StoreCheck::Missing(format!("node_modules/{store}")),
     };
     for entry in required.iter() {
@@ -1971,6 +2041,7 @@ fn record_with_directories(
 ) -> Result<(), String> {
     check_workspace_destinations(root)?;
     if !std::fs::symlink_metadata(root.join("node_modules")).is_ok_and(|metadata| metadata.is_dir())
+        && !installed_without_node_modules(root)
     {
         return Err(
             "worktree_node_install_incomplete: expected a real node_modules directory".into(),
@@ -2014,6 +2085,8 @@ fn record_with_directories(
         .collect::<Result<Vec<_>, String>>()?;
     bun_store_snapshots(root, &directories)
         .map_err(|reason| format!("worktree_node_store_incomplete: {reason}"))?;
+    let clonable =
+        holds_root_modules(&directories) && !uses_plug_and_play(root, &fingerprint.manager);
     atomic_state(
         &admin(root)?.join(RECEIPT),
         &InstallReceipt {
@@ -2021,6 +2094,9 @@ fn record_with_directories(
             directories,
         },
     )?;
+    if !clonable {
+        return Ok(());
+    }
     // The bounded registry lets later tasks reuse a completed worker install
     // without changing or blessing the operator's primary dependency tree.
     let _lock = SOURCES_LOCK.lock().map_err(|e| e.to_string())?;
@@ -2348,6 +2424,13 @@ fn hydrate_recorded(
             );
             continue;
         };
+        if !holds_root_modules(&receipt.directories)
+            || uses_plug_and_play(&candidate, &expected.manager)
+        {
+            reject(&candidate, "its packages aren't in node_modules");
+            choice = "source has no node_modules to clone";
+            continue;
+        }
         let stores = match bun_store_snapshots(&candidate, &receipt.directories) {
             Ok(stores) => stores,
             Err(reason) => {
@@ -2707,6 +2790,7 @@ mod tests {
     }
 
     include!("worktree_node_hydration/tests/input_walk_tests.rs");
+    include!("worktree_node_hydration/tests/without_node_modules_tests.rs");
 
     struct CloneOverride;
 
@@ -3433,34 +3517,59 @@ ln -s .bun/client/node_modules/client node_modules/client
     }
 
     #[test]
-    fn workspace_yaml_comments_are_supported_and_complex_forms_fail_closed() {
+    fn importers_with_comments_are_supported_and_complex_forms_fail_closed() {
         assert_eq!(
-            yaml_workspace_entries(
-                "packages: # members\n  - packages/* # glob\n  - '!packages/excluded'\n",
-                "packages",
-                true
-            )
-            .unwrap(),
-            vec!["packages/*", "!packages/excluded"]
-        );
-        assert_eq!(
-            yaml_workspace_entries(
+            yaml_importers(
                 "importers:\n  .: {}\n  \"packages/a\": # member\n    dependencies: {}\n",
-                "importers",
-                false
             )
             .unwrap(),
             vec![".", "packages/a"]
         );
         for yaml in [
-            "packages: [packages/a]\n",
-            "packages: &members\n  - packages/a\n",
-            "packages:\n  - *alias\n",
-            "sharedWorkspaceLockfile: true\n",
+            "importers: {packages/a: {}}\n",
+            "importers: &members\n  packages/a: {}\n",
+            "importers:\n  *alias : {}\n",
         ] {
-            assert!(yaml_workspace_entries(yaml, "packages", true)
+            assert!(yaml_importers(yaml)
                 .unwrap_err()
                 .contains("unsupported workspace YAML"));
+        }
+    }
+
+    #[test]
+    fn a_pnpm_workspace_file_names_members_or_holds_only_settings() {
+        let patterns = |yaml: &str| pnpm_workspace_patterns(yaml.as_bytes());
+        let members = ["packages/*", "!packages/excluded"];
+        for yaml in [
+            "packages: # members\n  - packages/* # glob\n  - '!packages/excluded'\n",
+            "packages: [\"packages/*\", '!packages/excluded']\n",
+            "packages:\n- packages/*\n- \"!packages/excluded\"\ncatalog:\n  pkg: 1.0.0\n",
+        ] {
+            assert_eq!(patterns(yaml).unwrap(), members, "{yaml}");
+        }
+        for yaml in [
+            "",
+            "# nothing yet\n",
+            "allowBuilds:\n  esbuild: true\n",
+            "sharedWorkspaceLockfile: true\n",
+            "packages:\nlinkWorkspacePackages: false\n",
+            "packages: []\n",
+        ] {
+            assert!(patterns(yaml).unwrap().is_empty(), "{yaml}");
+        }
+        for yaml in [
+            "packages: [packages/a\n",
+            "packages: packages/a\n",
+            "packages:\n  - {name: a}\n",
+            "<<<<<<< HEAD\npackages:\n  - packages/a\n",
+            "allowBuilds esbuild\n",
+        ] {
+            assert!(
+                patterns(yaml)
+                    .unwrap_err()
+                    .contains("unsupported workspace YAML"),
+                "{yaml}"
+            );
         }
     }
 

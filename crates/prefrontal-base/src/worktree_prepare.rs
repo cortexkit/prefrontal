@@ -1,6 +1,5 @@
 //! Repository-local prerequisite commands, completed before any worker prompt.
 use prefrontal_core::MODULE_ID as PREFRONTAL_MODULE_ID;
-use prefrontal_process::Command;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
@@ -937,19 +936,21 @@ pub(super) fn node_input_manifests(root: &Path, role: InputRoot) -> Result<Vec<P
 }
 
 pub(super) fn node_tool_version(root: &Path, tool: &str) -> Result<String, String> {
-    let mut command = Command::new(tool);
-    command.current_dir(root).arg("--version");
-    if let Some(path) = prepare_process_path() {
-        command.env("PATH", path);
-    }
-    let output = command
-        .output()
-        .map_err(|e| format!("worktree_node_manager_version_unavailable: {tool}: {e}"))?;
+    let unavailable =
+        |reason: String| format!("worktree_node_manager_version_unavailable: {tool}: {reason}");
+    // Ask through the shell that runs the install, so that both find the same program. On
+    // Windows most package managers are scripts, which only a shell can start by their name.
+    let script = format!("{} --version", super::push_protection::shell_quote(tool));
+    let output = prepare_shell::command(root, &script, prepare_process_path().as_deref())
+        .and_then(|mut command| command.output())
+        .map_err(|error| unavailable(error.to_string()))?;
     if !output.status.success() {
-        return Err(format!(
-            "worktree_node_manager_version_unavailable: {tool}: {}",
-            output.status
-        ));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let reason = stderr.lines().find(|line| !line.trim().is_empty());
+        return Err(unavailable(match reason {
+            Some(reason) => format!("{}: {}", output.status, reason.trim()),
+            None => output.status.to_string(),
+        }));
     }
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
@@ -1565,6 +1566,60 @@ fn run_inner_with_commands(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Package managers installed through npm are scripts: on Windows a shell script and a
+    /// `.cmd` file of the same name, and no `.exe`.
+    #[test]
+    fn the_version_comes_from_the_package_manager_the_install_shell_finds() {
+        const CHILD: &str = "PREFRONTAL_TEST_MANAGER_VERSION";
+        const NAME: &str =
+            "worktree::prepare::tests::the_version_comes_from_the_package_manager_the_install_shell_finds";
+        if std::env::var_os(CHILD).is_some() {
+            let root = std::env::current_dir().unwrap();
+            let version = node_tool_version(&root, "fixture-manager").unwrap();
+            assert_eq!(version.trim(), "11.0.0");
+            let error = node_tool_version(&root, "absent-manager").unwrap_err();
+            assert!(
+                error.starts_with("worktree_node_manager_version_unavailable: absent-manager: ")
+                    && error.contains("not found"),
+                "{error}"
+            );
+            return;
+        }
+        let scratch = prefrontal_test_support::ScratchDir::new("manager-version");
+        let script = scratch.path().join("fixture-manager");
+        std::fs::write(&script, "#!/bin/sh\necho 11.0.0\n").unwrap();
+        std::fs::write(
+            scratch.path().join("fixture-manager.cmd"),
+            "@echo 11.0.0\r\n",
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let folder = prefrontal_process::strip_windows_verbatim_prefix(scratch.path()).into_owned();
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let path = std::env::join_paths(
+            std::iter::once(folder.clone()).chain(std::env::split_paths(&path)),
+        )
+        .unwrap();
+        let output =
+            std::process::Command::new(prefrontal_test_support::current_test_exe().unwrap())
+                .args(["--exact", NAME, "--nocapture"])
+                .env(CHILD, "1")
+                .env("PATH", path)
+                .current_dir(folder)
+                .output()
+                .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{stdout}\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
 
     thread_local! {
         static TRACKED_STATUS_PHASES: std::cell::RefCell<Option<Vec<bool>>> = const { std::cell::RefCell::new(None) };

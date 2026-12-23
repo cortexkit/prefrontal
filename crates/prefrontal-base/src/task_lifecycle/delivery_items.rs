@@ -80,6 +80,9 @@ pub struct QueuedTask {
     pub project_root: Option<String>,
     pub prompt: bool,
     pub account_retry_at: Option<i64>,
+    /// The entry keeps a message that the runner refused. It is sent again without taking a
+    /// place: the worker still holds its own, or is paused.
+    pub refused_send: bool,
 }
 
 pub use crate::llm_runner_consumer::refused_send::SlotPrompt;
@@ -122,6 +125,7 @@ impl QueuedTask {
             project_root: None,
             prompt: false,
             account_retry_at: None,
+            refused_send: false,
         }
     }
 
@@ -142,6 +146,7 @@ impl QueuedTask {
         if let Some(prompt) = slot_prompt(task) {
             queued.queued_at = prompt.queued_at;
             queued.prompt = true;
+            queued.refused_send = !prompt.refused_sends.is_empty();
         }
         if task
             .agent

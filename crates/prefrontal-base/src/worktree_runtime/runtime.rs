@@ -715,11 +715,7 @@ pub async fn worktree_runtime_materialize_pending_worktree(
             } else {
                 let failure = crate::worktree::hydrate_task_dependencies(&mut worktree, &cfg, None, crate::worktree::ExistingDependencies::MayReplace).err();
                 if let Some(error) = &failure {
-                    worktree.hydration_errors.push(if error.starts_with("worktree_node_hydration_failed:") {
-                        error.clone()
-                    } else {
-                        format!("worktree_node_hydration_failed: {error}")
-                    });
+                    crate::worktree::record_node_hydration_failure(&mut worktree, error);
                 }
                 failure
             };
@@ -2770,6 +2766,8 @@ pub async fn worktree_runtime_purge_terminal_candidate_caches(
     ///   2. HYDRATE: run the deferred heavy COW seed if `hydration_pending` (set by create + by a
     ///      re-materialize). Build caches are best effort; dependency trees require a matching
     ///      completed-install receipt or a successful frozen install, even on prepared revivals.
+    ///      An existing worker gets its message even when that install fails: the failure stays on
+    ///      the record, and the message carries the same notice a first message would.
     ///   3. PERSIST: write the updated worktree record (hydrated_paths set, hydration_pending cleared,
     ///      or the re-created path) so a later pass does not redo it.
     /// Returns false when checkout/context/dependency readiness cannot be established; the caller
@@ -2832,6 +2830,7 @@ pub async fn worktree_runtime_purge_terminal_candidate_caches(
             let task_state = current.task_state.clone().unwrap_or_else(|| current.status_snapshot.clone());
             let run_anchor = current.started_at.unwrap_or(current.time_created);
             let cfg = self.core_ctx.worktrees.lock().expect("worktrees poisoned").clone();
+            let tells_worker = matches!(mode, $crate::worktree_runtime::WorktreeReadinessMode::ExistingWorker);
             let mut enrichment = match &self.hydration_enrichment {
                 Some(hook) => match hook.begin(self.store.as_ref(), &task_id) {
                     Ok(run) => run,
@@ -2881,19 +2880,10 @@ pub async fn worktree_runtime_purge_terminal_candidate_caches(
                             Err(format!("declared artifacts could not be preserved: {}", outcome.notices.join("; ")))
                         }
                     };
-                    if wt.hydration_pending || crate::worktree::has_missing_purged_cargo_output(&wt, run_anchor) {
+                    let pending = wt.hydration_pending || crate::worktree::has_missing_purged_cargo_output(&wt, run_anchor);
+                    let failure = if pending {
                         crate::worktree::hydrate_task_worktree_preserving(&mut wt, &cfg, &preserve);
-                        if let Some(index) = wt.hydration_errors.iter().position(|error| error.starts_with("worktree_node_hydration_failed:")) {
-                            if !crate::worktree::is_node_replacement_refusal(&wt.hydration_errors[index]) {
-                                return Err(wt.hydration_errors[index].clone());
-                            }
-                            let error = wt.hydration_errors.remove(index);
-                            repair_stale_revival_dependencies(&task_id_for_blocking, &task_state, &mut wt, &cfg, &preserve, error)?;
-                            if !wt.hydrated_paths.iter().any(|path| path == "node_modules") {
-                                wt.hydrated_paths.push("node_modules".into());
-                                wt.hydrated_paths.sort();
-                            }
-                        }
+                        crate::worktree::take_node_hydration_failure(&mut wt)
                     } else {
                         // A revived checkout has been used by its worker, whose processes may
                         // still read node_modules: keep the existing tree (refusing with
@@ -2901,12 +2891,22 @@ pub async fn worktree_runtime_purge_terminal_candidate_caches(
                         // lock-required package). That refusal is repaired here only when the
                         // task is terminal and no process has its working directory inside the
                         // checkout.
-                        match crate::worktree::hydrate_task_dependencies(&mut wt, &cfg, Some(&preserve), crate::worktree::ExistingDependencies::Keep) {
-                            Err(error) if crate::worktree::is_node_replacement_refusal(&error) => {
-                                repair_stale_revival_dependencies(&task_id_for_blocking, &task_state, &mut wt, &cfg, &preserve, error)?;
-                            }
-                            other => other?,
+                        crate::worktree::take_node_hydration_failure(&mut wt);
+                        crate::worktree::hydrate_task_dependencies(&mut wt, &cfg, Some(&preserve), crate::worktree::ExistingDependencies::Keep).err()
+                    };
+                    let failure = match failure {
+                        Some(error) if crate::worktree::is_node_replacement_refusal(&error) => {
+                            let failure = repair_stale_revival_dependencies(&task_id_for_blocking, &task_state, &mut wt, &cfg, &preserve, error).err();
+                            if failure.is_none() && pending { crate::worktree::mark_node_packages_present(&mut wt); }
+                            failure
                         }
+                        failure => failure,
+                    };
+                    if let Some(error) = failure {
+                        if !tells_worker || crate::worktree::is_node_replacement_refusal(&error) {
+                            return Err(error);
+                        }
+                        crate::worktree::record_node_hydration_failure(&mut wt, &error);
                     }
                 }
                 let frozen_inputs = enrichment.as_ref().map(|run| run.frozen_inputs()).unwrap_or_default();

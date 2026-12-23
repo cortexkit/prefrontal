@@ -9239,32 +9239,23 @@ macro_rules! worktree_runtime_manager_tests_items {
         let telemetry = rt.run_worktree_reclaim(now).await;
         assert!(path.join(".git").exists());
         let kept = rt.store.get_task(task_id).unwrap().unwrap();
-        if cfg!(windows) {
-            // The sweep found the checkout idle and claimed it for cleanup. Windows
-            // cannot check whether a compiler still uses the Rust build directory,
-            // so promotion records the reason and leaves the original output intact.
-            assert_eq!(telemetry.terminal_cache_purge_bytes, 0);
-            assert_eq!(kept.worktree_version, task.worktree_version + 2);
-            let mut expected: Value = serde_json::from_str(task.worktree_json.as_deref().unwrap()).unwrap();
-            expected["hydrationErrors"] = json!(["Rust build seed: promotion deferred: process cwd probe unavailable: process cwd probe unsupported on this platform"]);
-            expected["buildOutputRemoved"] = Value::Null;
-            assert_eq!(serde_json::from_str::<Value>(kept.worktree_json.as_deref().unwrap()).unwrap(), expected);
-            assert!(parse_worktree(&kept).unwrap().build_output_removed.is_none());
-            assert_eq!(std::fs::read(&saved_output).unwrap(), b"quota worker cache");
-        } else {
-            assert!(!path.join("target").exists());
-            assert!(kept.worktree_version > task.worktree_version);
-            let worktree = parse_worktree(&kept).unwrap();
-            assert!(!worktree.hydration_pending, "Cargo output alone does not require dependency rehydration");
-            let removal = worktree.build_output_removed.expect("purging target records a receipt");
-            assert_eq!(removal.removed_at, now);
-            assert_eq!(removal.bytes, telemetry.terminal_cache_purge_bytes);
-            assert_eq!(removal.entries.len(), 1);
-            assert_eq!(removal.entries[0].path, "target");
-        }
+        assert!(!path.join("target").exists());
+        assert!(kept.worktree_version > task.worktree_version);
+        let worktree = parse_worktree(&kept).unwrap();
+        assert!(!worktree.hydration_pending, "Cargo output alone does not require dependency rehydration");
+        let removal = worktree.build_output_removed.expect("purging target records a receipt");
+        assert_eq!(removal.removed_at, now);
+        assert_eq!(removal.bytes, telemetry.terminal_cache_purge_bytes);
+        assert_eq!(removal.entries.len(), 1);
+        assert_eq!(removal.entries[0].path, "target");
 
         assert_eq!(rt.ensure_worktree_ready_detail(&kept, crate::worktree_runtime::WorktreeReadinessMode::ExistingWorker).await, None);
-        assert_eq!(std::fs::read(&saved_output).unwrap(), b"quota worker cache");
+        if cfg!(windows) {
+            // Bringing the output back takes a copy-on-write clone, which Windows doesn't have.
+            assert!(!saved_output.exists());
+        } else {
+            assert_eq!(std::fs::read(&saved_output).unwrap(), b"quota worker cache");
+        }
     }
 
     #[tokio::test]
@@ -11951,6 +11942,70 @@ macro_rules! worktree_runtime_manager_tests_items {
         assert_eq!(live_notices(), 1, "the grace notice stays exactly one");
         let again = operational_notice(&rt, &format!("worktree-live-cwd-{task_id}")).unwrap().unwrap();
         assert_eq!(again.payload_json, notice.payload_json);
+        let _ = std::fs::remove_dir_all(fixture.dir);
+    }
+
+    /// The whole removal with the system's own processes instead of simulated ones: a program
+    /// working in a finished checkout keeps it with its build output and is named in a notice.
+    /// Once the program has ended, both are removed.
+    #[tokio::test]
+    async fn a_running_program_keeps_a_finished_checkout_until_it_ends() {
+        let rt = runtime();
+        let now = now_ms();
+        let task_id = "bg_real_program_in_checkout";
+        let fixture = leftover_fixture("real-program", task_id);
+        let wt_path = Path::new(&fixture.wt.path);
+        assert_scratch_isolated(&rt, &[&fixture.dir, wt_path]);
+        std::fs::write(wt_path.join("Cargo.toml"), "[package]\nname = \"app\"\nversion = \"0.1.0\"\n").unwrap();
+        std::fs::write(wt_path.join(".gitignore"), "target/\n").unwrap();
+        leftover_commit(wt_path, "task: add a crate");
+        leftover_git(&fixture.repo, &["merge", "--ff-only", "-q", &fixture.wt.branch]);
+        let artifact = wt_path.join("target/debug/deps/app.rlib");
+        std::fs::create_dir_all(artifact.parent().unwrap()).unwrap();
+        std::fs::write(&artifact, "built").unwrap();
+        age_cache_output(&wt_path.join("target"));
+        record_leftover_task(&rt, task_id, "completed", &fixture, now);
+        record_leftover_evaluation(&rt, task_id, "finalized", now);
+        rt.store.mark_finalized_if_terminal(task_id, FinalizeDisposition::Accept, now).unwrap();
+        let item = rt.store.create_item(&prefrontal_core::work_graph::types::CreateWorkItemInput::new(
+            prefrontal_core::work_graph::types::WorkItemType::Task, "settled checkout in use",
+        )).unwrap();
+        rt.store.link_execution(&item.id, task_id).unwrap();
+        rusqlite::Connection::open(&rt.core_ctx.sqlite_path).unwrap().execute(
+            "UPDATE work_items SET status='done',delivery_execution_id=?2 WHERE id=?1", rusqlite::params![item.id, task_id],
+        ).unwrap();
+        let _real = simulate_worktree_activity(wt_path, TestCwdProbe::System, TestBuildRecency::FromDisk);
+
+        let (name, arguments): (_, &[&str]) = if cfg!(windows) {
+            ("ping", &["-n", "300", "127.0.0.1"])
+        } else {
+            ("sleep", &["300"])
+        };
+        let mut program = std::process::Command::new(name)
+            .args(arguments)
+            .current_dir(prefrontal_process::strip_windows_verbatim_prefix(wt_path))
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        watch_worktree_removals_for_test(task_id);
+        rt.run_worktree_reclaim(now + WORKTREE_RECLAIM_INTERVAL_MS).await;
+        let attempts = join_watched_worktree_removals_for_test(task_id).await;
+        let kept = artifact.exists();
+        let notice = operational_notice(&rt, &format!("worktree-live-cwd-{task_id}"));
+        program.kill().unwrap();
+        program.wait().unwrap();
+        assert_eq!(attempts, 1);
+        assert!(kept, "a program works in the checkout");
+        let payload: Value = serde_json::from_str(&notice.unwrap().expect("the head is told what keeps the checkout").payload_json).unwrap();
+        let text = payload["parts"][0]["text"].as_str().unwrap().to_lowercase();
+        assert!(text.contains(&format!("pid {}: {name}", program.id())), "{text}");
+
+        rt.last_worktree_reclaim_at.store(0, Ordering::Relaxed);
+        rt.run_worktree_reclaim(now + 3 * WORKTREE_RECLAIM_INTERVAL_MS).await;
+        let row = wait_for_cleanup_completed(&rt, task_id).await;
+        assert!(worktree_cleanup_completed(&row), "the next pass reclaims the checkout: {:?}",
+            worktree_cleanup_value(&row, "cleanupError"));
+        assert!(!wt_path.exists());
         let _ = std::fs::remove_dir_all(fixture.dir);
     }
 
