@@ -61,8 +61,24 @@ fn strip_board_item_decorations(item: &mut Value) {
     strip_board_output_fields(item, BOARD_ITEM_OUTPUT_FIELDS);
     if let Some(wait) = item.get_mut("wait") {
         strip_board_output_fields(wait, BOARD_WAIT_OUTPUT_FIELDS);
+        name_wait_ref_kind(wait);
     }
     move_wait_eta_to_item(item);
+}
+
+/// Every other tool names an ask, a work item or an artifact by its id alone,
+/// and the id's own prefix already says which of them it is.
+fn name_wait_ref_kind(wait: &mut Value) {
+    let Some(reference) = wait["ref"].as_str() else {
+        return;
+    };
+    let kind = match reference.split_once('_') {
+        Some(("ask", _)) => "ask",
+        Some(("wi" | "bg", _)) => "work",
+        Some(("art", _)) => "artifact",
+        _ => return,
+    };
+    wait["ref"] = Value::from(format!("{kind}:{reference}"));
 }
 
 /// An ETA belongs to the item, but agents often write it inside `wait`, where
@@ -693,6 +709,35 @@ mod wait_eta_tests {
             lane.items.unwrap().remove(0).eta.0.flatten().as_deref(),
             Some(ETA)
         );
+    }
+
+    #[test]
+    fn a_bare_id_names_what_the_item_waits_on() {
+        for (given, stored) in [
+            ("ask_cec59389ca6c2814", "ask:ask_cec59389ca6c2814"),
+            ("wi_43c49510", "work:wi_43c49510"),
+            ("bg_0e36118d", "work:bg_0e36118d"),
+            ("art_1234abcd", "artifact:art_1234abcd"),
+            ("ask:ask_cec59389ca6c2814", "ask:ask_cec59389ca6c2814"),
+            ("external:ask_nobody", "external:ask_nobody"),
+            ("it_66e95a48", "it_66e95a48"),
+        ] {
+            let fields = json!({"wait":{"ref":given}});
+            let decoded = decode_board_update_operation(0, &item_op(fields)).unwrap();
+            let BoardUpdateOperation::Item { patch, .. } = decoded else {
+                panic!("{given}");
+            };
+            assert_eq!(
+                patch.wait.unwrap().r#ref.as_deref(),
+                Some(stored),
+                "{given}"
+            );
+        }
+        let lane = json!({"op":"lane","lane":{"title":"Release","status":"Waiting","items":[
+            {"text":"Approved","state":"blocked","wait":{"ref":"ask_cec59389ca6c2814"}}]}});
+        let lane = decode_tool_lane(0, &lane).unwrap();
+        let wait = lane.items.unwrap().remove(0).wait.flatten().unwrap();
+        assert_eq!(wait.r#ref.as_deref(), Some("ask:ask_cec59389ca6c2814"));
     }
 
     #[test]
