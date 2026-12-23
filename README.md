@@ -107,7 +107,7 @@ of the repository's `release` environment, using the names in the release workfl
 
 - [ARCHITECTURE.md](ARCHITECTURE.md): how prefrontal is built and where authority lives.
 - [STRUCTURE.md](STRUCTURE.md): where the code is, where new code goes, and the repository's gates.
-- [CONTRIBUTING.md](CONTRIBUTING.md): the page to start from when you contribute.
+- [CONTRIBUTING.md](CONTRIBUTING.md): how to report a problem or an idea, and how to build and test.
 - [SECURITY.md](SECURITY.md): how to report a vulnerability, and what prefrontal protects.
 - [docs/module/prefrontal.md](docs/module/prefrontal.md): the user page: what prefrontal does, its security, and its settings.
 - [docs/README.md](docs/README.md): specifications and the settings reference.

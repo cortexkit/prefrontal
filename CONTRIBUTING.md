@@ -1,10 +1,10 @@
 # Contributing to prefrontal
 
-## Issue first, then a pull request
+## Issues are welcome, pull requests aren't accepted for now
 
-Open an issue before you write code. For a bug, give the steps that reproduce it, what you expected, and the version or commit. For anything with a design question in it, describe the problem; the solution is settled in the issue. When a maintainer agrees to the change there, open the pull request and link the issue.
+The best way to help is an [issue](https://github.com/cortexkit/prefrontal/issues). For a bug, give the steps that reproduce it, what you expected, and the version or commit. For an idea, describe the problem it solves; the solution is worked out in the issue.
 
-A pull request without an agreed issue will be asked for one before it's reviewed. Scope is much cheaper to settle in ten lines of an issue than in a finished change.
+We don't accept pull requests for now and make all changes ourselves. Please don't spend time on one, even when we've agreed on an issue. The [MIT license](LICENSE) lets you change your own copy as you like.
 
 Report security problems as [SECURITY.md](SECURITY.md) describes, not in an issue.
 
@@ -16,9 +16,11 @@ Report security problems as [SECURITY.md](SECURITY.md) describes, not in an issu
 cargo nextest run --locked -p prefrontal-base --lib -E 'test(/inbox::/)'
 ```
 
-CI runs the complete public test selection and the repository checks on every pull request.
+CI runs the complete public test selection and the repository checks on every change.
 
 ## What a change needs
+
+We hold our own changes to these rules:
 
 - **A regression test for a bug fix**, one that fails without the fix.
 - **No weakened checks.** Don't silence a type error or a lint, delete a test, or loosen a repository check to get a green run.
