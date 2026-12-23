@@ -1075,6 +1075,9 @@ pub struct Preflighter<P> {
     gate: Arc<super::transport::PreflightGate>,
     pub app_server_state: super::app_server::State,
     pub app_server_session: String,
+    /// The accepted plan of the head being refreshed. Only a refresh may keep
+    /// the tools of a provider that can't answer.
+    pub accepted_head: Option<crate::runner_head_refresh::AcceptedHead>,
     catalog_model: Option<super::plan::PlanModel>,
     pub(super) persona_capabilities: Option<crate::persona::revision::CatalogRevisionCapabilities>,
     pub read_only_repository: bool,
@@ -1110,6 +1113,7 @@ impl<P: PreflightPort> Preflighter<P> {
             gate: super::transport::shared_gate(),
             app_server_state: Default::default(),
             app_server_session: String::new(),
+            accepted_head: None,
             catalog_model: None,
             persona_capabilities: None,
             read_only_repository: false,
@@ -1121,6 +1125,14 @@ impl<P: PreflightPort> Preflighter<P> {
 
     pub fn with_app_server_state(mut self, state: super::app_server::State) -> Self {
         self.app_server_state = state;
+        self
+    }
+
+    pub fn with_accepted_head(
+        mut self,
+        accepted: Option<crate::runner_head_refresh::AcceptedHead>,
+    ) -> Self {
+        self.accepted_head = accepted;
         self
     }
 

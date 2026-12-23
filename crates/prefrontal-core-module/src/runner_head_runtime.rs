@@ -3038,6 +3038,7 @@ impl ManagerRuntime {
             });
         let same_reader_binding = previous.is_some();
         let mut preset_required = None;
+        let mut accepted_head = None;
         let app_server_state = if let Some(previous) = previous {
             wait_for_conversion(&self.store, &previous.agent_id).await?;
             preset_required = crate::runner_head_refresh::system_text_preset_refusal(
@@ -3045,6 +3046,14 @@ impl ManagerRuntime {
                 &previous.agent_id,
             )?
             .filter(|provider| provider_confirms_preset_required(&modules, provider));
+            // Adopting or preparing a head still needs every provider's answer.
+            if !require_complete_fetches && previous.adopted_at_ms.is_some() {
+                accepted_head = Some(crate::runner_head_refresh::AcceptedHead::load(
+                    &self.store,
+                    &previous,
+                    crate::clock::now_ms(),
+                )?);
+            }
             self.store
                 .typed_runner_head_app_server(&previous)
                 .map_err(|error| refuse("runner_head_store", error.to_string()))?
@@ -3059,6 +3068,7 @@ impl ManagerRuntime {
             head_scope.clone(),
         )
         .with_app_server_state(app_server_state)
+        .with_accepted_head(accepted_head)
         .with_catalog_model(model.plan_model())
         .with_read_only_repository(probe)
         .with_required_fetches(require_complete_fetches)

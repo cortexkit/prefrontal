@@ -1144,6 +1144,7 @@ mod fresh_start {
                 composition_digest: "composition".into(),
                 tool_names: vec![],
                 provider_observations: Default::default(),
+                retained_providers: Default::default(),
                 unavailable_system_text: Default::default(),
                 system_text_preset_required: None,
                 provider_fingerprints: Default::default(),

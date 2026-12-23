@@ -54,6 +54,9 @@ impl ProviderObservation {
     }
 }
 
+/// `new` with the entries of the `retained` providers from `old`. Each goes
+/// after the entry that preceded it in `old`, so removing an earlier provider
+/// doesn't change the order of the others.
 fn retain_list(old: &Value, new: &Value, retained: &BTreeSet<String>) -> Value {
     let mut items: Vec<Value> = new
         .as_array()
@@ -66,32 +69,102 @@ fn retain_list(old: &Value, new: &Value, retained: &BTreeSet<String>) -> Value {
         })
         .cloned()
         .collect();
-    for (index, item) in old.as_array().into_iter().flatten().enumerate() {
+    let mut next = 0;
+    for item in old.as_array().into_iter().flatten() {
         if item["provider"]
             .as_str()
             .is_some_and(|id| retained.contains(id))
         {
-            items.insert(index.min(items.len()), item.clone());
+            items.insert(next, item.clone());
+            next += 1;
+        } else if let Some(index) = items
+            .iter()
+            .position(|kept| kept["provider"] == item["provider"])
+        {
+            next = index + 1;
         }
     }
     Value::Array(items)
 }
 
+/// [`retain_list`], except that a provider in `composed` keeps its entry from
+/// `new`, at the position its old entry had.
+fn retain_composed_list(
+    old: &Value,
+    new: &Value,
+    retained: &BTreeSet<String>,
+    composed: &BTreeSet<String>,
+) -> Value {
+    let entries = |list: &Value| list.as_array().cloned().unwrap_or_default();
+    let fresh = entries(new);
+    let current: Vec<Value> = entries(old)
+        .into_iter()
+        .filter_map(|entry| {
+            let id = entry["provider"].as_str()?;
+            if composed.contains(id) {
+                return fresh.iter().find(|fresh| fresh["provider"] == id).cloned();
+            }
+            Some(entry)
+        })
+        .collect();
+    let recorded: BTreeSet<String> = current
+        .iter()
+        .filter_map(|entry| entry["provider"].as_str())
+        .filter(|id| retained.contains(*id))
+        .map(str::to_owned)
+        .collect();
+    // An entry that only `new` has stays where it is.
+    let replaced = retained
+        .iter()
+        .filter(|id| !composed.contains(*id) || recorded.contains(*id))
+        .cloned()
+        .collect();
+    retain_list(&Value::Array(current), new, &replaced)
+}
+
 /// Keep the last admitted items on an inconclusive refresh, not a newly fetched
 /// approximation. Recompute the composition digest and reject tool-name
 /// collisions; the refresh caller computes the final plan identity.
+///
+/// `new` can already carry the tools of an unavailable provider, narrowed to
+/// what the head's configuration still allows. Those providers are in
+/// `composed`: their tools come from `new`, and everything else they had in the
+/// plan comes from `old`.
 pub fn retain_items(
     old: &Value,
     new: &Value,
     retained: &BTreeSet<String>,
+    composed: &BTreeSet<String>,
 ) -> Result<Value, PlanError> {
     if retained.is_empty() {
         return Ok(new.clone());
     }
     let mut plan = new.clone();
-    for list in ["tool_items", "system_text_items", "step_transform_items"] {
-        plan[list] = retain_list(&old[list], &new[list], retained);
-    }
+    plan["tool_items"] =
+        retain_composed_list(&old["tool_items"], &new["tool_items"], retained, composed);
+    let has_tools = |plan: &Value, id: &str| {
+        plan["tool_items"]
+            .as_array()
+            .is_some_and(|items| items.iter().any(|item| item["provider"] == id))
+    };
+    // Without its tool item, a provider's text would describe its full catalog.
+    let with_text: BTreeSet<String> = retained
+        .iter()
+        .filter(|id| {
+            !composed.contains(*id) || !has_tools(old, id.as_str()) || has_tools(&plan, id.as_str())
+        })
+        .cloned()
+        .collect();
+    plan["system_text_items"] = retain_list(
+        &old["system_text_items"],
+        &new["system_text_items"],
+        &with_text,
+    );
+    plan["step_transform_items"] = retain_list(
+        &old["step_transform_items"],
+        &new["step_transform_items"],
+        retained,
+    );
     let mut senders: Vec<Value> = new["senders"].as_array().cloned().unwrap_or_default();
     senders.retain(|sender| {
         !sender["module"]
@@ -119,15 +192,27 @@ pub fn retain_items(
     if old.get("readers").is_some() || new.get("readers").is_some() {
         plan["readers"] = json!(readers);
     }
-    let mut providers = retain_list(
+    let mut providers = retain_composed_list(
         &old["composition"]["providers"],
         &new["composition"]["providers"],
         retained,
+        composed,
     );
-    providers
-        .as_array_mut()
-        .unwrap()
-        .sort_by(|a, b| a["provider"].as_str().cmp(&b["provider"].as_str()));
+    let entries = providers.as_array_mut().expect("retained providers");
+    for id in composed.intersection(retained) {
+        // The composition names every provider of the plan, also one that is
+        // left with only its text or its step transforms.
+        let named = ["system_text_items", "step_transform_items"]
+            .into_iter()
+            .filter_map(|list| plan[list].as_array())
+            .flatten()
+            .any(|item| item["provider"] == *id)
+            || old["compaction_item"]["provider"] == *id;
+        if named && !entries.iter().any(|entry| entry["provider"] == *id) {
+            entries.push(json!({"provider": id, "tools": []}));
+        }
+    }
+    entries.sort_by(|a, b| a["provider"].as_str().cmp(&b["provider"].as_str()));
     plan["composition"]["providers"] = providers;
     plan["composition"]["step_transform_items"] = plan["step_transform_items"].clone();
     if old["compaction_item"]["provider"]

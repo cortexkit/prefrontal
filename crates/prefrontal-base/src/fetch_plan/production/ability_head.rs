@@ -11,7 +11,7 @@ use crate::{
     fetch_plan::{
         head_selection::{CatalogPreset, HeadSelection, SelectedCapability, PARAM},
         plan::ToolItem,
-        preflight::catalog_tool_serves_classic,
+        preflight::{catalog_tool_serves_classic, Manifest},
         provider::ProviderObservation,
         tool_definitions,
     },
@@ -28,14 +28,32 @@ pub async fn add_ability_head_tool<P: PreflightPort>(
     root: &Path,
     delivery: ConfigurationDelivery,
 ) -> Result<(), ErrorBody> {
-    if super::super::preflight::missing_tool_provider_claim(modules, PROVIDER).is_some()
+    let accepted = preflighter.accepted_head.as_ref().and_then(|head| {
+        let provider = head.provider(PROVIDER)?;
+        let retained = head
+            .retained(&spec.provider_observations)
+            .contains(PROVIDER);
+        provider
+            .manifest
+            .tools
+            .iter()
+            .any(|tool| tool.name == ABILITY_USE)
+            .then_some((provider, retained))
+    });
+    let (retained, accepted) = match accepted {
+        Some((provider, true)) => (Some(provider), None),
+        Some((provider, false)) => (None, Some(provider)),
+        None => (None, None),
+    };
+    if retained.is_none()
+        && super::super::preflight::missing_tool_provider_claim(modules, PROVIDER).is_some()
         || spec.tool_items.iter().any(|item| {
             item.item.provider != PROVIDER && item.tools.iter().any(|tool| tool.name == ABILITY_USE)
         })
     {
         return Ok(());
     }
-    let Some(provider) = modules.iter().find(|module| {
+    let provider = modules.iter().find(|module| {
         module["module_id"] == PROVIDER
             && module["ready"] != false
             && module["capabilities"]["provides"]
@@ -53,9 +71,10 @@ pub async fn add_ability_head_tool<P: PreflightPort>(
                             .flatten()
                             .any(|tool| tool["name"] == ABILITY_USE)
                 })
-    }) else {
+    });
+    if provider.is_none() && retained.is_none() {
         return Ok(());
-    };
+    }
     let Some(system) = spec
         .system_text_items
         .iter_mut()
@@ -102,6 +121,11 @@ pub async fn add_ability_head_tool<P: PreflightPort>(
         program.clone()
     };
     let mut item = original.map(|tool| tool.item.clone()).unwrap_or_else(|| {
+        if let Some(retained) = &retained {
+            let mut item = retained.item.clone();
+            item.optional = spec.runner_capabilities.declares_optional_tools;
+            return item;
+        }
         cerebellum_head_item(
             spec.runner_capabilities.declares_optional_tools,
             json!([]),
@@ -109,14 +133,34 @@ pub async fn add_ability_head_tool<P: PreflightPort>(
         )
     });
     item.params.insert("direct".into(), json!(names));
-    let manifest = match preflighter
-        .persona_tool_manifest(PROVIDER, root, "", &item.params, false)
-        .await
-    {
-        Ok(manifest) => manifest,
-        Err(error) => {
-            tracing::debug!(%error, "could not read Cerebellum's ability tool catalog");
-            return Ok(());
+    let mut from_accepted = retained.is_some();
+    let recorded = |mut manifest: Manifest| {
+        manifest
+            .tools
+            .retain(|tool| names.contains(tool.name.as_str()));
+        manifest
+    };
+    let manifest = if let Some(retained) = retained {
+        recorded(retained.manifest)
+    } else {
+        match preflighter
+            .persona_tool_manifest(PROVIDER, root, "", &item.params, false)
+            .await
+        {
+            Ok(manifest) => manifest,
+            Err(error) => {
+                tracing::debug!(%error, "could not read Cerebellum's ability tool catalog");
+                // A read that failed for the moment doesn't take the tool away.
+                let inconclusive = matches!(
+                    ProviderObservation::failed("tool.catalog", &error),
+                    ProviderObservation::Unavailable { .. }
+                );
+                let Some(accepted) = accepted.filter(|_| inconclusive) else {
+                    return Ok(());
+                };
+                from_accepted = true;
+                recorded(accepted.manifest)
+            }
         }
     };
     let actual: BTreeSet<_> = manifest
@@ -129,11 +173,16 @@ pub async fn add_ability_head_tool<P: PreflightPort>(
         .iter()
         .find(|tool| tool["name"] == ABILITY_USE)
         .filter(|tool| {
+            // The accepted plan's tool passed these checks when it was fetched.
+            if from_accepted {
+                return true;
+            }
             valid_cerebellum_head_descriptor(tool)
                 && tool["modes"]
                     .as_array()
                     .is_some_and(|modes| modes.iter().any(|mode| mode == "codemode"))
-                && (!direct || catalog_tool_serves_classic(provider, tool))
+                && (!direct
+                    || provider.is_some_and(|provider| catalog_tool_serves_classic(provider, tool)))
         });
     let Some(ability) = ability else {
         return Ok(());
@@ -165,8 +214,12 @@ pub async fn add_ability_head_tool<P: PreflightPort>(
             spec.provider_fingerprints
                 .insert(PROVIDER.into(), fingerprint);
         }
-        spec.provider_observations
-            .insert(PROVIDER.into(), ProviderObservation::Available);
+        if from_accepted {
+            spec.retained_providers.insert(PROVIDER.into());
+        } else {
+            spec.provider_observations
+                .insert(PROVIDER.into(), ProviderObservation::Available);
+        }
         spec.provider_observations.insert(
             cerebellum_head_observation(ABILITY_USE),
             ProviderObservation::Available,

@@ -16,6 +16,7 @@ use prefrontal_core_store::session_scope::ScopeHarness;
 use prefrontal_core_store::{PersonaActivationInput, PersonaPointerWrite};
 
 mod persona_base_140;
+mod provider_restart;
 
 const FIXTURES: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -28,7 +29,37 @@ const CTO_PROMPT: &[u8] =
     include_bytes!("../fixtures/personas-1215-clevel-release/persona-cto/PROMPT.md");
 const INBOX: &str = "prefrontal:inbox/v1";
 
-struct SnapshotPort(ProviderPort);
+/// The services a head's plan is composed against.
+#[derive(Default)]
+struct Services {
+    /// Not in the daemon's catalog.
+    absent: Vec<&'static str>,
+    /// Listed as ready, but answering no request in time.
+    silent: Vec<&'static str>,
+    /// Listed as ready without offering tools any more.
+    withdrawn: Vec<&'static str>,
+    /// A tool the repository provider added.
+    new_repository_tool: Option<&'static str>,
+    accepted: Option<prefrontal_base::runner_head_refresh::AcceptedHead>,
+    ability: Option<ConfigurationDelivery>,
+    /// The provider of the ability tool stops answering just before it is asked for it.
+    ability_unread: bool,
+}
+
+struct SnapshotPort(ProviderPort, Vec<&'static str>);
+
+impl SnapshotPort {
+    fn check(&self, module: &str, stage: &'static str) -> Result<(), PreflightError> {
+        if self.1.contains(&module) {
+            return Err(PreflightError::Timeout {
+                module: module.into(),
+                stage,
+                elapsed_ms: 3_000,
+            });
+        }
+        Ok(())
+    }
+}
 
 impl PreflightPort for SnapshotPort {
     fn describe<'a>(
@@ -36,7 +67,10 @@ impl PreflightPort for SnapshotPort {
         module: &'a str,
         root: &'a Path,
     ) -> Pin<Box<dyn Future<Output = Result<Value, PreflightError>> + Send + 'a>> {
-        self.0.describe(module, root)
+        Box::pin(async move {
+            self.check(module, "role.describe")?;
+            self.0.describe(module, root).await
+        })
     }
 
     fn catalog<'a>(
@@ -47,6 +81,7 @@ impl PreflightPort for SnapshotPort {
     ) -> Pin<Box<dyn Future<Output = Result<Value, PreflightError>> + Send + 'a>> {
         let preset = request["preset"].is_string();
         Box::pin(async move {
+            self.check(module, "tool.catalog")?;
             let mut answer = self.0.catalog(module, root, request).await?;
             if preset {
                 answer.as_object_mut().unwrap().remove("presets");
@@ -158,6 +193,27 @@ impl Head {
         Vec<codemode_scope::CatalogTool>,
         String,
     ) {
+        let (spec, plan, modules, model) = self
+            .compose_with(input, legacy_pin, Services::default())
+            .await;
+        let selection = HeadSelection::from_plan(&plan.value).unwrap();
+        let programs = codemode_scope::catalog_with_head_plan(
+            &modules,
+            selection.as_ref(),
+            Some(&plan.value),
+            &prefrontal_core_store::runner_head_typed::PlanRoutes::Protected(None),
+        )
+        .unwrap();
+        let text = self.render(&spec, model, input, selection.as_ref());
+        (spec, plan, programs, text)
+    }
+
+    async fn compose_with(
+        &self,
+        input: &HeadPlanInput,
+        legacy_pin: bool,
+        services: Services,
+    ) -> (PlanSpec, FetchPlan, Vec<Value>, PlanModel) {
         let mut answers = provider_answers();
         if self.chat_reply {
             answers.insert("wernicke".into(), chat_reply_catalog());
@@ -170,6 +226,14 @@ impl Head {
             ]),
         );
         answers.get_mut("basal").unwrap()["presets"] = json!(["head"]);
+        if let Some(name) = services.new_repository_tool {
+            let mut added = answer(&[(name, &["code.read/v1"])]);
+            answers.get_mut("aft").unwrap()["tools"]
+                .as_array_mut()
+                .unwrap()
+                .push(added["tools"][0].take());
+        }
+        answers.retain(|module, _| !services.absent.contains(&module.as_str()));
         let mut modules: Vec<_> = answers
             .iter()
             .filter(|(module, _)| !(self.chat_reply && module.as_str() == "wernicke"))
@@ -182,6 +246,9 @@ impl Head {
                     }
                     _ => {}
                 }
+                if services.withdrawn.contains(&module.as_str()) {
+                    return json!({"module_id": module, "ready": true});
+                }
                 json!({
                     "module_id": module,
                     "capabilities": {"provides": provides},
@@ -191,14 +258,18 @@ impl Head {
             .collect();
         let mut preflighter = Preflighter::new(
             Arc::new(ManifestCache::new()),
-            SnapshotPort(ProviderPort {
-                media_selection: true,
-                requests: Arc::clone(&self.requests),
-                fixture_catalogs: answers,
-                ..Default::default()
-            }),
+            SnapshotPort(
+                ProviderPort {
+                    media_selection: true,
+                    requests: Arc::clone(&self.requests),
+                    fixture_catalogs: answers,
+                    ..Default::default()
+                },
+                services.silent,
+            ),
             "test",
-        );
+        )
+        .with_accepted_head(services.accepted);
         if legacy_pin {
             // A pin-only catalog revision takes its capability tokens through
             // the older catalog planner, not the current install's manifest lists.
@@ -297,10 +368,35 @@ impl Head {
             &plexus,
         )
         .await;
+        if services.ability.is_some() {
+            use prefrontal_base::{
+                fetch_plan::provider::ProviderObservation,
+                runner_head_tools::{cerebellum_head_observation, ABILITY_USE},
+            };
+            spec.provider_observations.insert(
+                cerebellum_head_observation(ABILITY_USE),
+                ProviderObservation::Available,
+            );
+        }
         self.runtime
             .configure_head_plan_from(input, &mut spec, &preflighter, &service, self.root())
             .await
             .unwrap();
+        if let Some(delivery) = services.ability {
+            if services.ability_unread {
+                preflighter.port_mut_for_tests().1.push("cerebellum");
+                preflighter.cache.invalidate_all();
+            }
+            crate::fetch_plan::production::add_ability_head_tool(
+                &preflighter,
+                &mut spec,
+                &service,
+                self.root(),
+                delivery,
+            )
+            .await
+            .unwrap();
+        }
 
         // The initial context and Basal items keep only names and capabilities
         // in PlanSpec. For those items, the runner receives the fixture's
@@ -330,16 +426,7 @@ impl Head {
         }
 
         let plan = build_plan(&spec).unwrap();
-        let selection = HeadSelection::from_plan(&plan.value).unwrap();
-        let programs = codemode_scope::catalog_with_head_plan(
-            &modules,
-            selection.as_ref(),
-            Some(&plan.value),
-            &prefrontal_core_store::runner_head_typed::PlanRoutes::Protected(None),
-        )
-        .unwrap();
-        let text = self.render(&spec, model.plan_model(), input, selection.as_ref());
-        (spec, plan, programs, text)
+        (spec, plan, modules, model.plan_model())
     }
 
     fn render(

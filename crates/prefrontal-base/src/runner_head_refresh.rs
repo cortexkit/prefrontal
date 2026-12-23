@@ -27,6 +27,9 @@ use prefrontal_core_store::{runner_head::RunnerHeadBinding, AlfonsoCoreStore};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+#[path = "runner_head_accepted.rs"]
+mod accepted;
+pub use accepted::{AcceptedHead, AcceptedProvider};
 #[path = "runner_head_next_view.rs"]
 mod next_view;
 pub use next_view::PlanWait;
@@ -1589,7 +1592,7 @@ async fn refresh_attempt(
             .typed_runner_head_provider_absence(&binding.agent_id)
             .map_err(error)?;
         let mut after = before.clone();
-        let retained = providers::retain_unavailable(
+        let retained = providers::retain_composed(
             &mut after,
             providers::PriorPlans {
                 applied: &applied,
@@ -1598,6 +1601,7 @@ async fn refresh_attempt(
             },
             new_plan,
             &composition.provider_observations,
+            &composition.retained_providers,
             now,
         );
         store

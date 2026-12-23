@@ -197,6 +197,9 @@ pub struct PlanSpec {
     pub shell_takes_runon: bool,
     /// Availability observed while composing; refresh uses it without changing wire bytes.
     pub provider_observations: super::provider::ProviderObservations,
+    /// Unavailable providers whose tools in this spec come from the last accepted
+    /// plan, narrowed to what the head's configuration still allows.
+    pub retained_providers: BTreeSet<String>,
     /// Text-only provider probes that failed without confirming the system text is gone.
     pub unavailable_system_text: BTreeSet<String>,
     pub provider_fingerprints: super::provider::CatalogFingerprints,
@@ -563,6 +566,8 @@ pub struct FetchPlan {
     /// Every tool name in the session, sorted.
     pub tool_names: Vec<String>,
     pub provider_observations: super::provider::ProviderObservations,
+    /// See [`PlanSpec::retained_providers`].
+    pub retained_providers: BTreeSet<String>,
     pub unavailable_system_text: BTreeSet<String>,
     /// A runner refusal confirmed by the provider's current declarations. Kept off the wire.
     pub system_text_preset_required: Option<String>,
@@ -952,6 +957,7 @@ pub fn build_plan(spec: &PlanSpec) -> Result<FetchPlan, PlanError> {
         identity,
         tool_names: owners.keys().map(|name| (*name).to_owned()).collect(),
         provider_observations: spec.provider_observations.clone(),
+        retained_providers: spec.retained_providers.clone(),
         unavailable_system_text: spec.unavailable_system_text.clone(),
         system_text_preset_required: None,
         provider_fingerprints: spec.provider_fingerprints.clone(),

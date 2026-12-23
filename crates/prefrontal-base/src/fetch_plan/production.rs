@@ -1517,14 +1517,21 @@ async fn compose_session_once<P: PreflightPort>(
             }
         }
     }
-    let repository = providers
+    let served = providers
         .iter()
-        .find(|provider| provider.has(super::capability::REPOSITORY_READ))
-        .ok_or_else(|| {
-            first_error
-                .map(ComposeError::Preflight)
-                .unwrap_or(ComposeError::NoRepositoryProvider)
-        })?;
+        .find(|provider| provider.has(super::capability::REPOSITORY_READ));
+    // No head plan composes without repository tools. A refresh during the
+    // provider's restart uses the ones the runner already accepted.
+    let retained = preflighter
+        .accepted_head
+        .as_ref()
+        .filter(|_| served.is_none())
+        .and_then(|head| head.repository(&observations));
+    let repository = served.or(retained.as_ref()).ok_or_else(|| {
+        first_error
+            .map(ComposeError::Preflight)
+            .unwrap_or(ComposeError::NoRepositoryProvider)
+    })?;
     let mut context_provider_compacting = false;
     if preflighter.read_only_repository && repository.preset.as_deref() != Some("reader") {
         return Err(ComposeError::NoRepositoryProvider);

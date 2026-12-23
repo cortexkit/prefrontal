@@ -16,6 +16,7 @@ use prefrontal_base::fetch_plan::{
         catalog_claims_tool_provider, manifest_from_answer, omit_unserved_tools,
         remove_tools_param, Discovery, Manifest, PreflightPort, Preflighter,
     },
+    provider::{ProviderObservation, ProviderObservations},
     tool_definitions,
 };
 use prefrontal_base::{
@@ -26,6 +27,7 @@ use prefrontal_base::{
         private,
         revision::PreparedSourceRevision,
     },
+    runner_head_refresh::AcceptedHead,
     skill_inventory::is_row_id_key,
 };
 use prefrontal_core_store::{
@@ -51,6 +53,7 @@ use super::{
 
 mod direct_tools;
 mod private_choices;
+mod retained;
 mod skill_pins;
 pub use direct_tools::compose_persona_direct_tools;
 use skill_pins::{shapes_tools, PlanSkillPins};
@@ -66,6 +69,9 @@ struct Provider {
     /// The provider accepts `params.tools_missing: "omit"`, so a request that
     /// names a tool it no longer serves loses only that tool.
     omit_param: bool,
+    /// The provider can't answer now, so `manifest` is what the head's last
+    /// accepted plan records and nothing is fetched.
+    retained: bool,
 }
 
 fn runner_served_provider(module: &str) -> bool {
@@ -769,6 +775,7 @@ impl ManagerRuntime {
         modules: &[Value],
         root: &Path,
     ) -> Result<(), ErrorBody> {
+        retained::restore_items(spec, preflighter);
         let persona::Configured { persona, lists, .. } = &input.configured;
         let saved = &input.saved;
         let stored = choices(persona, saved);
@@ -870,14 +877,10 @@ impl ManagerRuntime {
         if lists.capabilities.is_empty() && !has_skill_pins && !has_saved_configuration {
             return Ok(());
         }
-        let mut providers = provider_catalogs(
-            spec,
-            preflighter,
-            modules,
-            root,
-            only_runner_defaults.then_some(&search_defaults),
-        )
-        .await;
+        let defaults = only_runner_defaults.then_some(&search_defaults);
+        let (mut providers, inconclusive) =
+            observed_provider_catalogs(spec, preflighter, modules, root, defaults).await;
+        retained::restore_catalogs(spec, preflighter, inconclusive, defaults, &mut providers);
         if has_saved_configuration && !lists.embedded_capability_defaults.is_empty() {
             preserve_runner_exclusions(spec, &mut providers);
         }
@@ -948,6 +951,7 @@ impl ManagerRuntime {
         let lists = available_lists.as_ref().unwrap_or(lists);
         let mut selection =
             inventory.head_selection_using_skills(lists, stored, input.resolved_skills.as_ref())?;
+        retained::restore_empty_capabilities(preflighter, &providers, &mut selection);
         if let Some(resolved) = &input.resolved_skills {
             selection
                 .pinned_skills
@@ -979,6 +983,13 @@ impl ManagerRuntime {
             }
             return Ok(());
         }
+        retained::withhold_unfiltered(
+            spec,
+            preflighter,
+            &configured,
+            &mut providers,
+            &mut selection,
+        );
         apply_selection(
             spec,
             preflighter,
@@ -1134,6 +1145,20 @@ async fn provider_catalogs<P: PreflightPort>(
     root: &Path,
     defaults: Option<&BTreeSet<&str>>,
 ) -> BTreeMap<String, Provider> {
+    observed_provider_catalogs(spec, preflighter, modules, root, defaults)
+        .await
+        .0
+}
+
+/// The providers' catalogs, and the providers whose failed read doesn't show
+/// that they withdrew their tools.
+async fn observed_provider_catalogs<P: PreflightPort>(
+    spec: &PlanSpec,
+    preflighter: &Preflighter<P>,
+    modules: &[Value],
+    root: &Path,
+    defaults: Option<&BTreeSet<&str>>,
+) -> (BTreeMap<String, Provider>, ProviderObservations) {
     use prefrontal_base::runner_head_tools::{
         has_plexus_head_search_capability, is_cerebellum_head_tool, is_plexus_head_search,
         PLEXUS_HEAD_PROVIDER,
@@ -1173,18 +1198,29 @@ async fn provider_catalogs<P: PreflightPort>(
         let existing = existing.get(module).copied();
         let plexus_names = &plexus_names;
         tasks.push(async move {
+            let failed = |stage, error| {
+                (
+                    module.to_owned(),
+                    ProviderObservation::failed(stage, &error),
+                )
+            };
             let runner_served = runner_head && runner_served_provider(module);
             if prefrontal_core::is_self(&module) || runner_served {
                 // Core and the runner-served providers use the item already
                 // admitted to this spec. If there is no item, skip the provider.
-                let item = existing?.clone();
+                let Some(item) = existing.cloned() else {
+                    return Ok(None);
+                };
                 let definitions: Vec<_> = spec
                     .tool_definitions
                     .values()
                     .filter(|tool| tool["module"] == module)
                     .collect();
-                let manifest = manifest_from_answer(module, &json!({"tools": definitions})).ok()?;
-                return Some((
+                let Ok(manifest) = manifest_from_answer(module, &json!({"tools": definitions}))
+                else {
+                    return Ok(None);
+                };
+                return Ok(Some((
                     module.to_owned(),
                     Provider {
                         item,
@@ -1192,11 +1228,14 @@ async fn provider_catalogs<P: PreflightPort>(
                         tools_param: false,
                         direct_param: runner_served,
                         omit_param: preflighter.cache.omits_unserved_tools(module),
+                        retained: false,
                     },
-                ));
+                )));
             }
-            if preflighter.discovery(modules, module, root).await != Ok(Discovery::Confirmed) {
-                return None;
+            match preflighter.discovery(modules, module, root).await {
+                Ok(Discovery::Confirmed) => {}
+                Ok(_) => return Ok(None),
+                Err(error) => return Err(failed("role.describe", error)),
             }
             let (item, mut manifest) = if let Some(item) = existing {
                 let manifest = preflighter
@@ -1208,13 +1247,13 @@ async fn provider_catalogs<P: PreflightPort>(
                         false,
                     )
                     .await
-                    .ok()?;
+                    .map_err(|error| failed("tool.catalog", error))?;
                 (item.clone(), manifest)
             } else {
                 let default = preflighter
                     .manifest(module, root, "", &Map::new(), false)
                     .await
-                    .ok()?;
+                    .map_err(|error| failed("tool.catalog", error))?;
                 if let Some(preset) =
                     preflighter.listed_preset(module, &default, SessionKind::Head.role_preset())
                 {
@@ -1222,7 +1261,7 @@ async fn provider_catalogs<P: PreflightPort>(
                     let manifest = preflighter
                         .manifest(module, root, preset, &params, false)
                         .await
-                        .ok()?;
+                        .map_err(|error| failed("tool.catalog", error))?;
                     (
                         PlanItem::new(module, preset, Value::Object(params)),
                         manifest,
@@ -1244,7 +1283,7 @@ async fn provider_catalogs<P: PreflightPort>(
                 served.any(|tag| tags.contains(tag.as_str()))
             };
             if wanted.is_some_and(|tags| !serves(tags)) {
-                return None;
+                return Ok(None);
             }
             let tools_param = preflighter.cache.role_supports(module, CATALOG_TOOLS);
             let reserved = |name: &str| {
@@ -1254,7 +1293,7 @@ async fn provider_catalogs<P: PreflightPort>(
             };
             if runner_head && manifest.tools.iter().any(|tool| reserved(&tool.name)) {
                 if !tools_param {
-                    return None;
+                    return Ok(None);
                 }
                 manifest.tools.retain(|tool| !reserved(&tool.name));
                 manifest
@@ -1264,7 +1303,7 @@ async fn provider_catalogs<P: PreflightPort>(
             let direct_param =
                 tools_param && preflighter.cache.role_supports(module, CATALOG_DIRECT);
             let omit_param = tools_param && preflighter.cache.omits_unserved_tools(module);
-            Some((
+            Ok(Some((
                 module.to_owned(),
                 Provider {
                     item,
@@ -1272,15 +1311,24 @@ async fn provider_catalogs<P: PreflightPort>(
                     tools_param,
                     direct_param,
                     omit_param,
+                    retained: false,
                 },
-            ))
+            )))
         });
     }
     let mut catalogs = BTreeMap::new();
-    while let Some(provider) = tasks.next().await {
-        catalogs.extend(provider);
+    let mut inconclusive = ProviderObservations::new();
+    while let Some(result) = tasks.next().await {
+        match result {
+            Ok(provider) => catalogs.extend(provider),
+            Err((module, observation)) => {
+                if matches!(observation, ProviderObservation::Unavailable { .. }) {
+                    inconclusive.insert(module, observation);
+                }
+            }
+        }
     }
-    catalogs
+    (catalogs, inconclusive)
 }
 
 impl Provider {
@@ -1365,6 +1413,9 @@ impl Provider {
         item: &PlanItem,
         direct: &BTreeSet<String>,
     ) -> Result<Manifest, ErrorBody> {
+        if self.retained {
+            return Ok(self.recorded_answer(direct));
+        }
         let module = &item.provider;
         let answer = if self.tools_param {
             preflighter
@@ -1463,6 +1514,13 @@ async fn apply_runner_provider<P: PreflightPort>(
         return Ok(());
     }
     let item = provider.runner_request(&direct);
+    if provider.retained {
+        spec.tool_items[index] = ToolItem {
+            item,
+            tools: provider.recorded_answer(&direct).tools,
+        };
+        return Ok(());
+    }
     let answer = preflighter
         .manifest(
             module,

@@ -23,6 +23,14 @@ impl ManagerRuntime {
         ability_delivery: Option<prefrontal_core_store::agent_configuration::ConfigurationDelivery>,
     ) -> Result<FetchPlan, ErrorBody> {
         if !probe && !confined {
+            if ability_delivery.is_some() {
+                use crate::fetch_plan::provider::ProviderObservation;
+                use crate::runner_head_tools::{cerebellum_head_observation, ABILITY_USE};
+                spec.provider_observations.insert(
+                    cerebellum_head_observation(ABILITY_USE),
+                    ProviderObservation::Available,
+                );
+            }
             if let Some(input) = &mut input {
                 self.configure_head_plan_from(input, &mut spec, preflighter, modules, root)
                     .await?;

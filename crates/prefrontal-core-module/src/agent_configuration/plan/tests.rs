@@ -235,6 +235,7 @@ fn provider(module: &str, negotiated: bool) -> Provider {
         tools_param: negotiated,
         direct_param: negotiated,
         omit_param: negotiated && module == OMITTING_PROVIDER,
+        retained: false,
     }
 }
 
@@ -294,6 +295,7 @@ async fn direct_browser_pin_keeps_cerebellum_and_the_knowhow_pointer() {
             tools_param: false,
             direct_param: false,
             omit_param: false,
+            retained: false,
         },
     )]);
     let mut selection = HeadSelection::default();

@@ -1,4 +1,5 @@
 use super::*;
+use crate::fetch_plan::head_selection::HeadSelection;
 use crate::fetch_plan::plan::CORE_PROVIDER;
 use crate::fetch_plan::provider::{retain_items, ProviderObservation, ProviderObservations};
 use crate::runner_head_tools::{
@@ -17,33 +18,81 @@ pub(super) struct PriorPlans<'a> {
     pub applied_unknown: bool,
 }
 
-/// Absence needs repeated evidence; a respawn or failed probe is not an item
-/// withdrawal. Only refreshes reuse old items: prepare and adopt still preflight.
-/// The returned provider set identifies retained items for system-text snapshot reuse.
-pub(super) fn retain_unavailable(
+/// Every provider whose items or tool choices `plan` records. A provider whose
+/// tools all run in programs can have a choice without having an item.
+fn recorded_providers(plan: &Value) -> BTreeSet<String> {
+    let mut providers = BTreeSet::new();
+    for list in ["tool_items", "system_text_items"] {
+        providers.extend(
+            plan[list]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|item| item["provider"].as_str().map(str::to_owned)),
+        );
+    }
+    if let Some(selection) = HeadSelection::from_plan(plan).ok().flatten() {
+        providers.extend(selection.providers.into_keys());
+        providers.extend(
+            selection
+                .capabilities
+                .into_values()
+                .filter(|capability| !capability.tools.is_empty())
+                .filter_map(|capability| capability.provider),
+        );
+    }
+    providers
+}
+
+#[cfg(test)]
+fn retain_unavailable(
     state: &mut BTreeMap<String, ProviderAbsence>,
     prior: PriorPlans<'_>,
     candidate: &Value,
     observations: &ProviderObservations,
     now: i64,
 ) -> Result<(Value, BTreeSet<String>), ErrorBody> {
+    retain_composed(state, prior, candidate, observations, &BTreeSet::new(), now)
+}
+
+/// Absence needs repeated evidence; a respawn or failed probe is not an item
+/// withdrawal. Only refreshes reuse old items: prepare and adopt still preflight.
+/// `composed` names the providers whose accepted tools `candidate` already
+/// carries with the head's current choices applied.
+/// The returned provider set identifies retained items for system-text snapshot reuse.
+pub(super) fn retain_composed(
+    state: &mut BTreeMap<String, ProviderAbsence>,
+    prior: PriorPlans<'_>,
+    candidate: &Value,
+    observations: &ProviderObservations,
+    composed: &BTreeSet<String>,
+    now: i64,
+) -> Result<(Value, BTreeSet<String>), ErrorBody> {
+    let retained = decide(state, prior, observations, composed, now, true);
+    // The runner may still be applying an accepted plan. A provider outage
+    // must not turn its pending changes into a rollback to older applied items.
+    let plan = retain_items(prior.accepted, candidate, &retained, composed).map_err(error)?;
+    Ok((plan, retained))
+}
+
+/// The unavailable providers whose accepted items stay in the plan. `report` is
+/// false while a plan is still being composed: the refresh that follows makes
+/// the same decision and logs it.
+pub(super) fn decide(
+    state: &mut BTreeMap<String, ProviderAbsence>,
+    prior: PriorPlans<'_>,
+    observations: &ProviderObservations,
+    composed: &BTreeSet<String>,
+    now: i64,
+    report: bool,
+) -> BTreeSet<String> {
     let PriorPlans {
         applied,
         accepted: accepted_plan,
         applied_unknown,
     } = prior;
-    let mut providers = BTreeSet::new();
-    for plan in [applied, accepted_plan] {
-        for list in ["tool_items", "system_text_items"] {
-            providers.extend(
-                plan[list]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|item| item["provider"].as_str().map(str::to_owned)),
-            );
-        }
-    }
+    let mut providers = recorded_providers(applied);
+    providers.extend(recorded_providers(accepted_plan));
     // The current core observation also covers items in pre-rename plans.
     if matches!(
         observations.get(CORE_PROVIDER),
@@ -62,6 +111,12 @@ pub(super) fn retain_unavailable(
         .iter()
         .any(|(name, _)| observations.contains_key(&plexus_head_search_observation(name)));
     for provider in providers {
+        // The grace can end between composing the plan and this decision. The
+        // plan already carries this provider's tools, so the next refresh
+        // removes them.
+        let in_grace = |since: i64| {
+            now.saturating_sub(since) < ABSENCE_GRACE_MS || composed.contains(&provider)
+        };
         if provider == PLEXUS_HEAD_PROVIDER
             && search_admission_known
             && !plexus_search_can_be_retained(accepted_plan, observations)
@@ -114,7 +169,7 @@ pub(super) fn retain_unavailable(
                     .absent_since_ms
                     .get_or_insert(now);
                 (
-                    now.saturating_sub(since) < ABSENCE_GRACE_MS,
+                    in_grace(since),
                     "discovery",
                     "rule=daemon_absence_grace".to_owned(),
                 )
@@ -126,7 +181,7 @@ pub(super) fn retain_unavailable(
                     .absent_since_ms
                     .get_or_insert(now);
                 (
-                    now.saturating_sub(since) < ABSENCE_GRACE_MS,
+                    in_grace(since),
                     "relayed tool descriptors",
                     format!("rule=daemon_absence_grace dependency={module}"),
                 )
@@ -160,7 +215,9 @@ pub(super) fn retain_unavailable(
             reason: reason.clone(),
         };
         if row.diagnostics.as_ref() != Some(&diagnostic) {
-            tracing::warn!(module = %provider, stage, action, reason = %reason, "runner_head_provider_refresh");
+            if report {
+                tracing::warn!(module = %provider, stage, action, reason = %reason, "runner_head_provider_refresh");
+            }
             row.diagnostics = Some(diagnostic);
         }
         row.last_usable = [applied, accepted_plan]
@@ -172,10 +229,7 @@ pub(super) fn retain_unavailable(
             retained.insert(provider);
         }
     }
-    // The runner may still be applying an accepted plan. A provider outage
-    // must not turn its pending changes into a rollback to older applied items.
-    let plan = retain_items(accepted_plan, candidate, &retained).map_err(error)?;
-    Ok((plan, retained))
+    retained
 }
 
 #[cfg(test)]
@@ -238,7 +292,7 @@ fn cerebellum_head_refresh_keeps_only_the_last_still_authorized_request() {
     }
 }
 
-fn head_tool_item<'a>(plan: &'a Value, provider: &str) -> Option<&'a Value> {
+pub(super) fn head_tool_item<'a>(plan: &'a Value, provider: &str) -> Option<&'a Value> {
     plan["tool_items"]
         .as_array()?
         .iter()
@@ -246,14 +300,6 @@ fn head_tool_item<'a>(plan: &'a Value, provider: &str) -> Option<&'a Value> {
 }
 
 fn plexus_search_can_be_retained(plan: &Value, observations: &ProviderObservations) -> bool {
-    // An accepted withdrawal stays withdrawn even while the runner still
-    // has the older item in its applied prompt. An unfiltered prior request
-    // is not evidence that the runner can fetch the newly admitted set.
-    let Some(capabilities) = head_tool_item(plan, PLEXUS_HEAD_PROVIDER)
-        .and_then(|item| item["params"]["capabilities"].as_array())
-    else {
-        return false;
-    };
     let admitted = |capability: &str| {
         PLEXUS_HEAD_SEARCH.iter().any(|(name, tag)| {
             capability == *tag
@@ -262,6 +308,21 @@ fn plexus_search_can_be_retained(plan: &Value, observations: &ProviderObservatio
                     Some(ProviderObservation::Available)
                 )
         })
+    };
+    let Some(item) = head_tool_item(plan, PLEXUS_HEAD_PROVIDER) else {
+        // Searches that only programs call have a recorded request but no item.
+        return HeadSelection::from_plan(plan)
+            .ok()
+            .flatten()
+            .is_some_and(|selection| {
+                requests_any(&selection, PLEXUS_HEAD_PROVIDER, "capabilities", admitted)
+            });
+    };
+    // An accepted withdrawal stays withdrawn even while the runner still
+    // has the older item in its applied prompt. An unfiltered prior request
+    // is not evidence that the runner can fetch the newly admitted set.
+    let Some(capabilities) = item["params"]["capabilities"].as_array() else {
+        return false;
     };
     capabilities
         .iter()
@@ -274,24 +335,45 @@ fn plexus_search_can_be_retained(plan: &Value, observations: &ProviderObservatio
             .all(admitted)
 }
 
+fn requests_any(
+    selection: &HeadSelection,
+    module: &str,
+    filter: &str,
+    admitted: impl Fn(&str) -> bool,
+) -> bool {
+    selection
+        .runner_provider_request(module)
+        .and_then(|request| request.params.get(filter)?.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .any(admitted)
+}
+
 fn cerebellum_can_be_retained(plan: &Value, observations: &ProviderObservations) -> bool {
+    // Validate the request, not just its last reply. A host on which only
+    // browser_use was returned may now also return computer_use.
+    let admitted = |name: &str| {
+        is_cerebellum_head_tool(name)
+            && matches!(
+                observations.get(&cerebellum_head_observation(name)),
+                Some(ProviderObservation::Available)
+            )
+    };
     let Some(item) = head_tool_item(plan, CEREBELLUM_HEAD_PROVIDER) else {
-        return false;
+        // Tools that only programs call have a recorded request but no item.
+        return HeadSelection::from_plan(plan)
+            .ok()
+            .flatten()
+            .is_some_and(|selection| {
+                requests_any(&selection, CEREBELLUM_HEAD_PROVIDER, "direct", admitted)
+            });
     };
     let Some(direct) = item["params"]["direct"]
         .as_array()
         .filter(|names| !names.is_empty())
     else {
         return false;
-    };
-    // Validate the request, not just its last reply. A host on which only
-    // browser_use was returned may now also return computer_use.
-    let admitted = |name| {
-        is_cerebellum_head_tool(name)
-            && matches!(
-                observations.get(&cerebellum_head_observation(name)),
-                Some(ProviderObservation::Available)
-            )
     };
     direct
         .iter()

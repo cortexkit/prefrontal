@@ -383,6 +383,7 @@ pub(crate) fn spec_of(plan: &Value) -> PlanSpec {
         // Not part of the plan: it comes from the preflight catalog's schemas.
         shell_takes_runon: false,
         provider_observations: Default::default(),
+        retained_providers: Default::default(),
         unavailable_system_text: Default::default(),
         provider_fingerprints: Default::default(),
         tool_definitions: Default::default(),
