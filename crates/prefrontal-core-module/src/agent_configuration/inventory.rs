@@ -15,7 +15,9 @@ use prefrontal_base::fetch_plan::preflight::{
     catalog_claims_tool_provider, manifest_from_answer, missing_tool_provider_claim, Discovery,
     Manifest, MissingToolProviderClaim, PreflightPort, Preflighter,
 };
-use prefrontal_base::fetch_plan::production::{head_preflighter, shared_preflighter};
+use prefrontal_base::fetch_plan::production::{
+    head_preflighter, planned_core_manifest, shared_preflighter,
+};
 use prefrontal_base::flow_package_resolve::embedded;
 use prefrontal_base::flow_relay::FlowScopeDirectory;
 use prefrontal_base::persona::manifest::CatalogTier;
@@ -459,7 +461,7 @@ impl ManagerRuntime {
                 let params = planned.and_then(|item| item["params"].as_object());
                 let fetched = if let (Some(root), Some(Discovery::Confirmed)) = (root, discovered) {
                     if let Some(planned) = planned.filter(|_| params.is_some()) {
-                        planned_manifest(preflighter, module, root, planned).await
+                        planned_manifest(preflighter, modules, module, root, planned).await
                     } else {
                         match preflighter.manifest(module, root, "", empty, false).await {
                             Ok(default) => match preflighter.listed_preset(
@@ -795,19 +797,17 @@ pub(super) fn add_pins(lists: &mut Value, installed: &InstalledPackages) {
 
 async fn planned_manifest<P: PreflightPort>(
     preflighter: &Preflighter<P>,
+    modules: &[Value],
     module: &str,
     root: &Path,
     planned: &Value,
 ) -> Option<Manifest> {
     let catalog = CatalogPreset::from_plan_item(planned);
-    inventory_preset(
-        preflighter,
-        module,
-        root,
-        catalog.preset.as_deref().unwrap_or_default(),
-        &catalog.params,
-    )
-    .await
+    let preset = catalog.preset.as_deref().unwrap_or_default();
+    if prefrontal_core::is_self(module) {
+        return planned_core_manifest(modules, preset, &catalog.params).ok();
+    }
+    inventory_preset(preflighter, module, root, preset, &catalog.params).await
 }
 
 async fn inventory_preset<P: PreflightPort>(
@@ -868,7 +868,7 @@ async fn scoped_aft_catalogue<P: PreflightPort>(
 ) -> (Option<Manifest>, State, bool) {
     let discovered = inventory_discovery(preflighter, modules, AFT_PROVIDER, root).await;
     if let (Some(root), Some(Discovery::Confirmed)) = (root, discovered) {
-        if let Some(manifest) = planned_manifest(preflighter, AFT_PROVIDER, root, planned)
+        if let Some(manifest) = planned_manifest(preflighter, modules, AFT_PROVIDER, root, planned)
             .await
             .filter(|manifest| !manifest.tools.is_empty())
         {

@@ -1115,6 +1115,26 @@ pub fn core_manifest(
     Ok(core_catalog(modules, kind)?.0.tools)
 }
 
+/// Core's own manifest for a tool item of an accepted plan. Core refuses a Fonso's preset
+/// to everyone but its runner, itself included, so a page about the Fonso reads it here.
+pub fn planned_core_manifest(
+    modules: &[Value],
+    preset: &str,
+    params: &Map<String, Value>,
+) -> Result<super::preflight::Manifest, PreflightError> {
+    let served = crate::forwarding_provider::ServedTools::from_catalog_modules(modules);
+    let answer = crate::forwarding_provider::answer_catalog(
+        &json!({"preset": preset, "params": params}),
+        &served,
+    )
+    .map_err(|body| PreflightError::Refused {
+        module: CORE_PROVIDER.to_owned(),
+        code: body.code,
+        message: body.message,
+    })?;
+    super::preflight::manifest_from_answer_for_preset(CORE_PROVIDER, &answer, Some(preset))
+}
+
 fn core_catalog(
     modules: &[Value],
     kind: SessionKind,

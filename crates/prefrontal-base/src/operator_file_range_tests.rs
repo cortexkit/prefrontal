@@ -10,8 +10,6 @@ use std::{
 };
 
 const READ: &str = base::OP_READ;
-const STATUS: &str = base::OP_STATUS;
-const RANGE: &str = base::OP_READ_RANGE;
 const CHANGED_MESSAGE: &str =
     "The file has changed since you started reading it. Start again with operator.file_read.";
 

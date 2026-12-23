@@ -1351,6 +1351,25 @@ fn provider_down_requires_daemon_absence_or_unreadiness() {
     );
 }
 
+/// Core's own catalog refuses a Fonso's preset to everyone but its runner.
+#[tokio::test]
+async fn the_page_reads_cores_own_tools_without_asking_for_them() {
+    let port = Arc::new(HeadCatalog::default());
+    let preflighter = Preflighter::new(Arc::new(ManifestCache::new()), port.clone(), "test");
+    let planned = json!({"provider":"prefrontal", "preset":"runner_head", "params":{}});
+    let manifest = planned_manifest(
+        &preflighter,
+        &[],
+        prefrontal_core::MODULE_ID,
+        Path::new("/repo"),
+        &planned,
+    )
+    .await
+    .unwrap();
+    assert!(manifest.tools.iter().any(|tool| tool.name == "board"));
+    assert!(port.calls.lock().unwrap().is_empty());
+}
+
 /// The page of a persona that no Fonso uses yet has no plan to take the request from.
 #[tokio::test]
 async fn the_page_asks_the_context_provider_for_the_tools_of_a_compacted_session() {
