@@ -326,7 +326,7 @@ pub enum SplitterDecision {
     Monolithic(MonolithicAssessmentV1),
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct Group {
     paths: BTreeSet<String>,
     estimated_input_tokens: u64,
@@ -349,6 +349,8 @@ impl Group {
         }
     }
 }
+
+const NO_FIT: &str = "scope cannot fit within max_partitions without violating a cap";
 
 #[derive(Debug)]
 struct DisjointSet {
@@ -477,6 +479,14 @@ pub fn split_partition_scope(input: &SplitterInput) -> Result<SplitterDecision, 
         ));
     }
 
+    // No grouping can fit more than all partitions hold together.
+    let partitions = input.tunables.max_partitions;
+    if files.len().div_ceil(input.tunables.max_files_per_partition) > partitions
+        || total_tokens.div_ceil(input.tunables.max_estimated_input_tokens) > partitions as u64
+    {
+        return Err(NO_FIT.into());
+    }
+
     let basis = if coverage.basis_points < POOR_GRAPH_COVERAGE_BASIS_POINTS {
         SplitterBasis::PathFamilyFallback
     } else {
@@ -487,28 +497,25 @@ pub fn split_partition_scope(input: &SplitterInput) -> Result<SplitterDecision, 
         .max(1)
         .min(input.tunables.max_estimated_input_tokens);
 
-    greedy_merge(
-        &mut groups,
-        &edge_weights,
+    let mut merger = Merger::new(groups, &edge_weights);
+    merger.merge(
         input.tunables.max_files_per_partition,
         soft_token_limit,
         false,
         1,
     );
-    let mut partition_capped = false;
-    if groups.len() > input.tunables.max_partitions {
-        partition_capped = true;
-        greedy_merge(
-            &mut groups,
-            &edge_weights,
+    let partition_capped = merger.groups.len() > input.tunables.max_partitions;
+    if partition_capped {
+        merger.merge(
             input.tunables.max_files_per_partition,
             input.tunables.max_estimated_input_tokens,
             true,
             input.tunables.max_partitions,
         );
     }
+    let mut groups = merger.groups;
     if groups.len() > input.tunables.max_partitions {
-        return Err("scope cannot fit within max_partitions without violating a cap".into());
+        return Err(NO_FIT.into());
     }
     if groups.len() == 1 {
         return Ok(monolithic(
@@ -729,71 +736,89 @@ fn edge_weights(
     weights
 }
 
-fn greedy_merge(
-    groups: &mut Vec<Group>,
-    edge_weights: &BTreeMap<(String, String), u64>,
-    max_files: usize,
-    max_tokens: u64,
-    allow_zero_weight: bool,
-    target_count: usize,
-) {
-    loop {
-        let mut best: Option<(u64, String, String, usize, usize)> = None;
-        for left in 0..groups.len() {
-            for right in (left + 1)..groups.len() {
-                let merged = groups[left].merged(&groups[right]);
-                if merged.paths.len() > max_files || merged.estimated_input_tokens > max_tokens {
-                    continue;
-                }
-                let weight = group_edge_weight(&groups[left], &groups[right], edge_weights);
-                if weight == 0 && !allow_zero_weight {
-                    continue;
-                }
-                let candidate = (
-                    weight,
-                    groups[left].key().to_string(),
-                    groups[right].key().to_string(),
-                    left,
-                    right,
-                );
-                let replace = best.as_ref().is_none_or(|current| {
-                    candidate.0 > current.0
-                        || (candidate.0 == current.0
-                            && (&candidate.1, &candidate.2) < (&current.1, &current.2))
-                });
-                if replace {
-                    best = Some(candidate);
-                }
-            }
-        }
-        let Some((_, _, _, left, right)) = best else {
-            break;
-        };
-        let merged = groups[left].merged(&groups[right]);
-        groups.remove(right);
-        groups[left] = merged;
-        groups.sort_by(|left, right| left.key().cmp(right.key()));
-        if allow_zero_weight && groups.len() <= target_count {
-            break;
-        }
-    }
+/// Groups in key order with the edge weight between every two of them. A merge adds
+/// the two rows up, so choosing the next pair never looks at the paths again.
+struct Merger {
+    groups: Vec<Group>,
+    weights: Vec<Vec<u64>>,
 }
 
-fn group_edge_weight(
-    left: &Group,
-    right: &Group,
-    weights: &BTreeMap<(String, String), u64>,
-) -> u64 {
-    left.paths
-        .iter()
-        .flat_map(|left| right.paths.iter().map(move |right| (left, right)))
-        .map(|(left, right)| {
-            weights
-                .get(&ordered_pair(left, right))
-                .copied()
-                .unwrap_or(0)
-        })
-        .sum()
+impl Merger {
+    fn new(groups: Vec<Group>, edge_weights: &BTreeMap<(String, String), u64>) -> Self {
+        let group_of = groups
+            .iter()
+            .enumerate()
+            .flat_map(|(index, group)| group.paths.iter().map(move |path| (path.as_str(), index)))
+            .collect::<BTreeMap<_, _>>();
+        let mut weights = vec![vec![0; groups.len()]; groups.len()];
+        for ((left, right), weight) in edge_weights {
+            let (left, right) = (group_of[left.as_str()], group_of[right.as_str()]);
+            if left != right {
+                weights[left][right] += weight;
+                weights[right][left] += weight;
+            }
+        }
+        Self { groups, weights }
+    }
+
+    /// Merge the heaviest pair within the limits until none is left. Of equally
+    /// heavy pairs the first in key order goes first.
+    fn merge(
+        &mut self,
+        max_files: usize,
+        max_tokens: u64,
+        allow_zero_weight: bool,
+        target_count: usize,
+    ) {
+        while let Some((left, right)) = self.heaviest(max_files, max_tokens, allow_zero_weight) {
+            let merged = self.groups[left].merged(&self.groups[right]);
+            // Its first path is still the left group's, so the order stays.
+            self.groups[left] = merged;
+            self.groups.remove(right);
+            let mut row = self.weights.remove(right);
+            row.remove(right);
+            for (index, weights) in self.weights.iter_mut().enumerate() {
+                weights.remove(right);
+                if index != left {
+                    weights[left] += row[index];
+                }
+            }
+            for (index, weight) in row.into_iter().enumerate() {
+                if index != left {
+                    self.weights[left][index] += weight;
+                }
+            }
+            if allow_zero_weight && self.groups.len() <= target_count {
+                break;
+            }
+        }
+    }
+
+    fn heaviest(
+        &self,
+        max_files: usize,
+        max_tokens: u64,
+        allow_zero_weight: bool,
+    ) -> Option<(usize, usize)> {
+        let mut best: Option<(u64, usize, usize)> = None;
+        for (left, group) in self.groups.iter().enumerate() {
+            for (right, other) in self.groups.iter().enumerate().skip(left + 1) {
+                let weight = self.weights[left][right];
+                if (weight == 0 && !allow_zero_weight)
+                    || best.is_some_and(|(heaviest, ..)| weight <= heaviest)
+                    || group.paths.len() + other.paths.len() > max_files
+                    || group
+                        .estimated_input_tokens
+                        .saturating_add(other.estimated_input_tokens)
+                        > max_tokens
+                {
+                    continue;
+                }
+                best = Some((weight, left, right));
+            }
+        }
+        best.map(|(_, left, right)| (left, right))
+    }
 }
 
 fn ordered_pair(left: &str, right: &str) -> (String, String) {
@@ -845,7 +870,108 @@ mod tests {
         }
     }
 
+    /// The rule written down plainly: compare every two groups by their paths.
+    fn merge_by_paths(
+        groups: &mut Vec<Group>,
+        edge_weights: &BTreeMap<(String, String), u64>,
+        max_files: usize,
+        max_tokens: u64,
+        allow_zero_weight: bool,
+        target_count: usize,
+    ) {
+        loop {
+            let mut best: Option<(u64, String, String, usize, usize)> = None;
+            for left in 0..groups.len() {
+                for right in (left + 1)..groups.len() {
+                    let merged = groups[left].merged(&groups[right]);
+                    if merged.paths.len() > max_files || merged.estimated_input_tokens > max_tokens
+                    {
+                        continue;
+                    }
+                    let weight = group_edge_weight(&groups[left], &groups[right], edge_weights);
+                    if weight == 0 && !allow_zero_weight {
+                        continue;
+                    }
+                    let candidate = (
+                        weight,
+                        groups[left].key().to_string(),
+                        groups[right].key().to_string(),
+                        left,
+                        right,
+                    );
+                    let replace = best.as_ref().is_none_or(|current| {
+                        candidate.0 > current.0
+                            || (candidate.0 == current.0
+                                && (&candidate.1, &candidate.2) < (&current.1, &current.2))
+                    });
+                    if replace {
+                        best = Some(candidate);
+                    }
+                }
+            }
+            let Some((_, _, _, left, right)) = best else {
+                break;
+            };
+            let merged = groups[left].merged(&groups[right]);
+            groups.remove(right);
+            groups[left] = merged;
+            groups.sort_by(|left, right| left.key().cmp(right.key()));
+            if allow_zero_weight && groups.len() <= target_count {
+                break;
+            }
+        }
+    }
+
+    fn group_edge_weight(
+        left: &Group,
+        right: &Group,
+        weights: &BTreeMap<(String, String), u64>,
+    ) -> u64 {
+        left.paths
+            .iter()
+            .flat_map(|left| right.paths.iter().map(move |right| (left, right)))
+            .map(|(left, right)| {
+                weights
+                    .get(&ordered_pair(left, right))
+                    .copied()
+                    .unwrap_or(0)
+            })
+            .sum()
+    }
+
     proptest! {
+        #[test]
+        fn merging_by_weights_chooses_the_same_pairs_as_merging_by_paths(
+            tokens in prop::collection::vec(1_u64..25, 2..26),
+            edges in prop::collection::vec((0_usize..26, 0_usize..26, 1_u64..4), 0..60),
+            (max_files, soft, hard, target) in (1_usize..8, 10_u64..60, 40_u64..120, 1_usize..6)
+        ) {
+            let groups = tokens
+                .iter()
+                .enumerate()
+                .map(|(index, tokens)| Group {
+                    paths: BTreeSet::from([format!("src/f{index:02}.rs")]),
+                    estimated_input_tokens: *tokens,
+                })
+                .collect::<Vec<_>>();
+            let mut weights = BTreeMap::new();
+            for (left, right, weight) in edges {
+                let (left, right) = (left % tokens.len(), right % tokens.len());
+                if left != right {
+                    *weights
+                        .entry(ordered_pair(groups[left].key(), groups[right].key()))
+                        .or_insert(0) += weight;
+                }
+            }
+            let mut merger = Merger::new(groups.clone(), &weights);
+            let mut expected = groups;
+            for (limit, allow_zero_weight) in [(soft, false), (hard, true)] {
+                merger.merge(max_files, limit, allow_zero_weight, target);
+                merge_by_paths(&mut expected, &weights, max_files, limit, allow_zero_weight, target);
+                prop_assert_eq!(&merger.groups, &expected);
+            }
+        }
+
         #[test]
         fn splitter_is_byte_identical_for_identical_input(
             token_counts in prop::collection::vec(1_u64..25, 2..20)
