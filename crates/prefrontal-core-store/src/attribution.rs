@@ -23,12 +23,20 @@ pub(crate) use project_repair::LOOKBACK_MS as PROJECT_REPAIR_LOOKBACK_MS;
 pub use project_repair::{ProjectRepairBatch, ProjectRepairProgress};
 
 const BROCA_SESSION_PREFIX: &str = "alfonso:";
+/// The start of the own name of a head's session that core created on a runner.
+/// It isn't a wrapped name, although it begins with the same prefix.
+const HEAD_SESSION_PREFIX: &str = "alfonso:head:";
 
 /// Recover core's bare session id from the session Broca echoes on tool routes.
 /// The store keeps worker sessions bare: mason tasks (`manager_task`), Athena
 /// and spec seat attempts (`llm_attempt`) and sidekick reader sessions all
 /// record `bg_…` or `sidekick-…`, while Broca knows them as `alfonso:<id>`.
+/// A head that core created is stored as `alfonso:head:<agent>`, exactly as Broca
+/// echoes it, and stays whole; without its prefix it fits none of its records.
 pub fn unwrap_broca_session(session: &str) -> &str {
+    if session.starts_with(HEAD_SESSION_PREFIX) {
+        return session;
+    }
     session
         .strip_prefix(BROCA_SESSION_PREFIX)
         .unwrap_or(session)
@@ -1174,6 +1182,21 @@ impl AlfonsoCoreStore {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_created_heads_session_keeps_its_own_name() {
+        use super::{unwrap_broca_session, wrap_broca_session};
+        for own in [
+            "alfonso:head:agent_1",
+            "alfonso:head:agent_1:7",
+            "ses_imported",
+            "bg_1",
+            "sidekick-1",
+        ] {
+            assert_eq!(unwrap_broca_session(own), own);
+            assert_eq!(unwrap_broca_session(&wrap_broca_session(own)), own);
+        }
+    }
+
     use super::*;
 
     fn store(label: &str) -> AlfonsoCoreStore {

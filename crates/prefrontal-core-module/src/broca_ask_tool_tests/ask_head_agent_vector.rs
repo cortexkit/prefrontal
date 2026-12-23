@@ -269,6 +269,75 @@ async fn ask_autonomy_uses_verified_filing_head_without_borrowing_worker_placeme
     assert_filing_autonomy(&state, &sqlite_path, &attested, &worker_route, HEAD_AGENT).await;
 }
 
+/// Every head core creates on Model Runner has a session named
+/// `alfonso:head:<agent>`. An imported head keeps its old name, which the runner
+/// echoes with `alfonso:` in front.
+#[tokio::test]
+async fn a_head_on_model_runner_is_recognised_under_its_own_session_name() {
+    use crate::ask_route_identity::{
+        ask_owner_on_route, stamp_plain_ask_head, stamp_supervisor_ask_actor,
+    };
+    use prefrontal_core_store::FilingHead;
+    for (agent, own, echoed) in [
+        (
+            "agent_created",
+            "alfonso:head:agent_created",
+            "alfonso:head:agent_created",
+        ),
+        ("agent_imported", "ses_imported", "alfonso:ses_imported"),
+    ] {
+        let (state, sqlite_path) = state_with_running_broca_task_with_database();
+        let machine = state.store.ensure_local_machine_binding().unwrap();
+        rusqlite::Connection::open(&sqlite_path)
+            .unwrap()
+            .execute(
+                r#"INSERT INTO agent(agent_id,name,tag,role,project_id,residence_machine_id,residence_harness,residence_address_json,residence_epoch,residence_state,created_at_ms,updated_at_ms)
+                   VALUES (?1,'Head','head','head','project-head',?2,'broca',?3,1,'live',1,1)"#,
+                rusqlite::params![
+                    agent,
+                    machine.machine_id,
+                    json!({"project_root": "/project", "session": own}).to_string()
+                ],
+            )
+            .unwrap();
+        state.store.reconcile_session_scopes(1_000, 60_000).unwrap();
+        let row = state.store.session_scope_for_agent(agent).unwrap().unwrap();
+        assert_eq!(row.native_session(), Some(own));
+        let scope = ScopeStamp::new(
+            Principal::Reserved {
+                module_id: prefrontal_core::MODULE_ID.into(),
+            },
+            row.scope_ref,
+            row.scope_epoch,
+            ScopeKind::Head,
+        )
+        .with_attributes(ScopeAttributes::new().with_agent_id(Some(agent.into())))
+        .with_owner_authorized(true);
+        let head = RouteContext {
+            scope: Some(scope),
+            ..route(echoed)
+        };
+
+        let mut params = json!({"askerSessionID": own});
+        assert_eq!(
+            stamp_plain_ask_head(&mut params, Some(&head), &state).await,
+            FilingHead::Trusted(agent.into()),
+            "{own}"
+        );
+        assert_eq!(params["__ask_routing_head_id"], agent, "{own}");
+        let mut params = json!({});
+        stamp_supervisor_ask_actor(&mut params, Some(&head), &state).await;
+        assert_eq!(params["__ask_supervisor_actor"], agent, "{own}");
+        assert_eq!(
+            ask_owner_on_route("ask.get", Some(&head), &state)
+                .await
+                .as_deref(),
+            Some(agent),
+            "{own}"
+        );
+    }
+}
+
 async fn assert_filing_autonomy(
     state: &Arc<CoreState>,
     sqlite_path: &std::path::Path,
