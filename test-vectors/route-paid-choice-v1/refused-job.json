@@ -1,0 +1,46 @@
+{
+  "code": "no_route",
+  "detail": {
+    "blockingCauses": [
+      {
+        "adequateRoutes": [
+          {
+            "routeKey": "example-ai/nova"
+          },
+          {
+            "routeKey": "example-ai/nova-mini"
+          }
+        ],
+        "count": 2,
+        "reason": "excluded_by_operator",
+        "routes": [
+          {
+            "reason": "excluded_by_operator",
+            "routeKey": "example-ai/nova"
+          },
+          {
+            "reason": "excluded_by_operator",
+            "routeKey": "example-ai/nova-mini"
+          }
+        ]
+      }
+    ],
+    "paid_choice": {
+      "plans": [
+        "example-ai"
+      ]
+    },
+    "reason": "no_available_model",
+    "rejected": [
+      {
+        "reason": "excluded_by_operator",
+        "routeKey": "example-ai/nova"
+      },
+      {
+        "reason": "excluded_by_operator",
+        "routeKey": "example-ai/nova-mini"
+      }
+    ]
+  },
+  "message": "no route meets the request: no_available_model: no admissible model route for requirements. The pay-per-use key for \"example-ai\" could take this job, but it is used only when a model is named; this can be allowed in the AI Model Routing settings."
+}

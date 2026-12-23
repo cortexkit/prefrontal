@@ -373,6 +373,20 @@ mod tests {
     }
 
     #[test]
+    fn striatums_recorded_refusal_names_the_undecided_key() {
+        let refusal: Refusal = serde_json::from_str(include_str!(
+            "../../../test-vectors/route-paid-choice-v1/refused-job.json"
+        ))
+        .unwrap();
+        let summary = routing_refusal_summary(&v1_select_refusal_error(&refusal));
+        assert!(
+            summary.contains("\nA pay-per-use key could do this job (example-ai), but the person hasn't decided about it yet."),
+            "{summary}"
+        );
+        assert!(!summary.contains("nova"), "{summary}");
+    }
+
+    #[test]
     fn an_undecided_pay_per_use_key_is_named_instead_of_its_left_out_models() {
         let mut refusal = Refusal::no_route(NoRouteReason::AllInadequate, None);
         refusal
