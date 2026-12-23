@@ -22,6 +22,9 @@ pub(crate) fn board_work_summary_conn(
 pub(crate) fn board_work_summary_sql() -> String {
     // Visit the directory's consults first so campaign candidates can seek by
     // campaign ID instead of scanning open work across all projects.
+    // The unary plus on `+wi.status` keeps SQLite from using the status index
+    // there. Without table statistics it prefers that index to the item's id and
+    // reads every open item of every project once per unsettled execution.
     format!("WITH awaiting(id) AS MATERIALIZED (
         SELECT wi.id FROM work_items wi WHERE wi.id IN (
             SELECT work_item_id FROM work_item_executions INDEXED BY board_version_unsettled_directory_idx
@@ -57,7 +60,7 @@ pub(crate) fn board_work_summary_sql() -> String {
           CROSS JOIN manager_task t ON t.background_task_id=x.background_task_id
           WHERE x.origin_directory=?1 AND x.terminal_state IS NULL AND x.adoption_state IS NULL
             -- A standalone item stays open while its worker runs.
-            AND wi.status='open' AND wi.type IN ('task','decision')
+            AND +wi.status='open' AND wi.type IN ('task','decision')
             AND wi.parent_id IS NULL AND wi.campaign_id IS NULL
             AND wi.id NOT IN (SELECT id FROM awaiting) AND t.finalized_at IS NULL
             AND COALESCE(t.task_state,t.status_snapshot) NOT IN

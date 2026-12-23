@@ -406,6 +406,60 @@ fn board_summary_enters_only_unsettled_directory_executions() {
 }
 
 #[test]
+fn board_summary_reads_no_other_open_work() {
+    let (_scratch, store) = fixture();
+    store.prepare_deferred_migration_indexes().unwrap();
+    let sql = crate::work_graph::board_work_summary_sql();
+    store
+        .with_board_write_for_test(|c| {
+            c.execute_batch(
+                "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<20)
+                 INSERT INTO manager_task(background_task_id,task_state,status_snapshot,time_created,time_updated)
+                 SELECT 'bg_'||i,'running','running',1,1 FROM n;
+                 WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<20)
+                 INSERT INTO work_items(id,type,title,status,created_at,updated_at)
+                 SELECT 'wi_'||i,'task','running','open',1,1 FROM n;
+                 WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<20)
+                 INSERT INTO work_item_executions(id,work_item_id,background_task_id,origin_directory,created_at)
+                 SELECT 'we_'||i,'wi_'||i,'bg_'||i,'/project',1 FROM n;",
+            )
+        })
+        .unwrap();
+    let measure = || {
+        store
+            .with_read(|c| {
+                let mut statement = c.prepare(&sql)?;
+                let counts = statement.query_row(["/project"], |row| {
+                    Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
+                })?;
+                Ok((
+                    counts,
+                    statement.get_status(rusqlite::StatementStatus::VmStep),
+                ))
+            })
+            .unwrap()
+    };
+    let (counts, before) = measure();
+    assert_eq!(counts, (20, 0));
+    store
+        .with_board_write_for_test(|c| {
+            c.execute_batch(
+                "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<1000)
+                 INSERT INTO work_items(id,type,title,status,created_at,updated_at)
+                 SELECT 'other_'||i,'task','not started','open',1,1 FROM n;",
+            )
+        })
+        .unwrap();
+    let (counts, after) = measure();
+    assert_eq!(counts, (20, 0));
+    // Longer index searches may add a few steps, but no step per open item.
+    assert!(
+        after <= before + 200,
+        "1000 other open items grew the summary from {before} to {after} steps"
+    );
+}
+
+#[test]
 fn scope_deadlines_read_live_covering_keys_and_seek_running_clocks() {
     let (_scratch, store) = fixture();
     store.with_read(|c| {
