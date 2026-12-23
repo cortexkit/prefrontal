@@ -54,6 +54,7 @@ base64 = { workspace = true }
 blake3 = { workspace = true }
 chrono = { workspace = true }
 chrono-tz = { workspace = true }
+iana-time-zone = { workspace = true }
 # socks: people behind a proxy may name a SOCKS one in the usual variables.
 reqwest = { workspace = true, features = ["socks"] }
 # GitHub skills arrive as a gzipped tar archive and are read as a stream.

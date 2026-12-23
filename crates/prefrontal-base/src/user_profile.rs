@@ -5,7 +5,6 @@ use crate::{bus::entorhinal_changes::Refresh, entorhinal_sessions::SessionServic
 use rand_core::{OsRng, RngCore};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::path::PathBuf;
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 pub struct User {
@@ -83,19 +82,20 @@ fn decode(bytes: &[u8]) -> Option<Reply> {
     Some(reply)
 }
 
-fn resolve_time_zone(
-    tz: Option<&str>,
-    localtime: impl FnOnce() -> Option<PathBuf>,
-) -> Option<String> {
-    let is_zone = |name: &str| name.parse::<chrono_tz::Tz>().is_ok();
-    if let Some(name) = tz.map(str::trim).filter(|name| is_zone(name)) {
-        return Some(name.to_owned());
-    }
-    let path = localtime()?;
-    let mut parts = path.components();
-    parts.find(|part| part.as_os_str() == "zoneinfo")?;
-    let name = parts.as_path().to_str()?;
-    is_zone(name).then(|| name.to_owned())
+/// The zone this computer tells about the person: `TZ` if it names one, otherwise the
+/// system's. Servers are set to UTC wherever their owner lives, and a zone that was
+/// written once is never replaced, so UTC counts as unknown.
+fn resolve_time_zone(tz: Option<&str>, system: impl FnOnce() -> Option<String>) -> Option<String> {
+    let person_zone = |name: &String| {
+        let base = name.strip_prefix("Etc/").unwrap_or(name);
+        !matches!(
+            base,
+            "UTC" | "UCT" | "Universal" | "Zulu" | "GMT" | "Greenwich"
+        ) && name.parse::<chrono_tz::Tz>().is_ok()
+    };
+    tz.map(|name| name.trim().to_owned())
+        .filter(person_zone)
+        .or_else(|| system().filter(person_zone))
 }
 
 /// Shared store-backed cache; last-good replies serve project persona contexts and rooms.
@@ -218,7 +218,7 @@ pub fn spawn_refresh(
         };
         let cache = UserProfile::new(store);
         let zone = resolve_time_zone(std::env::var("TZ").ok().as_deref(), || {
-            std::fs::read_link("/etc/localtime").ok()
+            iana_time_zone::get_timezone().ok()
         });
         let maintenance = cache.maintain(&service, &refresh, zone.as_deref());
         tokio::select! { _ = closed => {}, _ = maintenance => {} }
@@ -370,27 +370,42 @@ mod tests {
     }
 
     #[test]
-    fn local_time_zone_prefers_a_valid_tz_then_the_zoneinfo_link() {
+    fn the_persons_zone_is_tz_then_the_systems_and_never_utc() {
+        let system = |name: &str| {
+            let name = name.to_owned();
+            move || Some(name)
+        };
+        let resolved = |tz, name| resolve_time_zone(tz, system(name));
         assert_eq!(
-            resolve_time_zone(Some("US/Pacific"), || panic!("symlink not needed")).as_deref(),
+            resolve_time_zone(Some("US/Pacific"), || panic!("the system isn't asked")).as_deref(),
             Some("US/Pacific")
         );
-        assert_eq!(
-            resolve_time_zone(Some("PST8PDT,M3.2.0,M11.1.0"), || {
-                Some("../usr/share/zoneinfo/Europe/Madrid".into())
-            })
-            .as_deref(),
-            Some("Europe/Madrid")
-        );
+        for tz in [Some("PST8PDT,M3.2.0,M11.1.0"), Some("UTC"), None] {
+            assert_eq!(
+                resolved(tz, "America/New_York").as_deref(),
+                Some("America/New_York")
+            );
+        }
+        for utc in [
+            "UTC",
+            "Etc/UTC",
+            "Etc/UCT",
+            "Zulu",
+            "Etc/GMT",
+            "Unknown/Zone",
+        ] {
+            assert_eq!(resolved(None, utc), None, "{utc}");
+        }
         assert_eq!(resolve_time_zone(None, || None), None);
-        assert_eq!(
-            resolve_time_zone(None, || Some("/etc/notzoneinfo/Europe/Madrid".into())),
-            None
-        );
-        assert_eq!(
-            resolve_time_zone(None, || Some("/usr/share/zoneinfo/Unknown/Zone".into())),
-            None
-        );
+    }
+
+    /// Each system keeps the zone in a place and form of its own. A small Linux
+    /// installation can have none.
+    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
+    fn the_systems_zone_has_a_name_that_the_profile_accepts() {
+        let zone = iana_time_zone::get_timezone().unwrap();
+        assert!(zone.parse::<chrono_tz::Tz>().is_ok(), "{zone}");
     }
 
     async fn maintain_through_one_wake(cache: &UserProfile, service: &Service) {
