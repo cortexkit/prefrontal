@@ -119,12 +119,13 @@ impl Run {
                     use prefrontal_core_module::persona_selection_test_support::{
                         default_persona_pin, publish_catalog,
                     };
-                    let manager = ManagerRuntime::new_for_tests(
+                    let mut manager = ManagerRuntime::new_for_tests(
                         store,
                         root.join("subc.json"),
                         root.join("store.sqlite"),
                         root.clone(),
                     );
+                    manager.use_route_cooldown_recorder_for_test(Arc::new(model_list::Loaded));
                     publish_catalog(&manager, &root, &[default_persona_pin(&root)]).await;
                     let registry = harness_move_clients::registry(&manager);
                     registry.start_existing().unwrap();
