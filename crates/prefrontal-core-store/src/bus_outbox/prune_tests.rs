@@ -51,6 +51,9 @@ fn outbox_prune_deletes_oldest_in_small_batches_before_expiring_quarantine_evide
         .with_read(|conn| {
             for (sql, index) in [
                 (PRUNE_OUTBOX_SQL, "bus_outbox_published_range"),
+                (WARM_OUTBOX_SQL, "bus_outbox_published_range"),
+                (WARM_OUTBOX_SQL, "sqlite_autoindex_bus_outbox_1"),
+                (WARM_OUTBOX_SQL, "bus_outbox_object"),
                 (PRUNE_QUARANTINED_OUTBOX_SQL, "bus_outbox_quarantined_prune"),
                 (PRUNE_QUARANTINE_SQL, "bus_quarantine_created_at"),
             ] {

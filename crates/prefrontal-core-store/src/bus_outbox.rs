@@ -12,10 +12,21 @@ pub const OUTBOX_RETENTION_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 // Some announcements carry a 512 KiB body. Keep overflow page reclamation
 // and index writes small before giving the store writer back.
 const PRUNE_BATCH: i64 = 32;
+const PRUNE_PAUSE_MAX: std::time::Duration = std::time::Duration::from_millis(500);
 const PRUNE_OUTBOX_PROBE_SQL: &str =
     "SELECT EXISTS(SELECT 1 FROM bus_outbox WHERE published_at < ?1)";
 const PRUNE_OUTBOX_SQL: &str = "DELETE FROM bus_outbox WHERE outbox_seq IN (
     SELECT outbox_seq FROM bus_outbox WHERE published_at < ?1 ORDER BY published_at, outbox_seq LIMIT ?2)";
+/// Reads the pages that deleting the oldest rows touches. They are a week old,
+/// so without this the delete reads them from the disk while it holds the writer.
+const WARM_OUTBOX_SQL: &str = "WITH old AS MATERIALIZED (
+         SELECT outbox_seq FROM bus_outbox WHERE published_at < ?1 ORDER BY published_at, outbox_seq LIMIT ?2)
+     SELECT count(*) FROM old CROSS JOIN bus_outbox b ON b.outbox_seq=old.outbox_seq
+     WHERE b.payload_json IS NOT ''
+       AND EXISTS (SELECT 1 FROM bus_outbox m WHERE m.msg_id=b.msg_id)
+       AND EXISTS (SELECT 1 FROM bus_outbox o INDEXED BY bus_outbox_object
+           WHERE o.family=b.family AND o.object_kind=b.object_kind AND o.object_key=b.object_key
+             AND o.outbox_seq=b.outbox_seq)";
 const PRUNE_QUARANTINED_OUTBOX_PROBE_SQL: &str =
     "SELECT EXISTS(SELECT 1 FROM bus_outbox WHERE quarantined_at < ?1)";
 const PRUNE_QUARANTINED_OUTBOX_SQL: &str = "DELETE FROM bus_outbox WHERE outbox_seq IN (
@@ -887,20 +898,25 @@ impl AlfonsoCoreStore {
     }
     /// Delete announcements past retention in batches of `PRUNE_BATCH`, one
     /// writer hold per batch, so a large backlog never holds the writer for
-    /// the whole delete. A reader probes first: a pass with nothing old enough
-    /// takes no writer.
+    /// the whole delete, and as long a pause after each as the batch took. A
+    /// reader probes first: a pass with nothing old enough takes no writer.
     pub fn bus_prune(&self, now: i64) -> Result<usize, CoreStoreError> {
         let cutoff = now.saturating_sub(OUTBOX_RETENTION_MS);
         let mut pruned = 0;
-        for (probe, delete) in [
-            (PRUNE_OUTBOX_PROBE_SQL, PRUNE_OUTBOX_SQL),
+        for (probe, warm, delete) in [
+            (
+                PRUNE_OUTBOX_PROBE_SQL,
+                Some(WARM_OUTBOX_SQL),
+                PRUNE_OUTBOX_SQL,
+            ),
             (
                 PRUNE_QUARANTINED_OUTBOX_PROBE_SQL,
+                None,
                 PRUNE_QUARANTINED_OUTBOX_SQL,
             ),
-            (PRUNE_QUARANTINE_PROBE_SQL, PRUNE_QUARANTINE_SQL),
+            (PRUNE_QUARANTINE_PROBE_SQL, None, PRUNE_QUARANTINE_SQL),
         ] {
-            pruned += self.prune_in_batches(probe, delete, cutoff)?;
+            pruned += self.prune_in_batches(probe, warm, delete, cutoff)?;
         }
         Ok(pruned)
     }
@@ -908,6 +924,7 @@ impl AlfonsoCoreStore {
     fn prune_in_batches(
         &self,
         probe: &str,
+        warm: Option<&str>,
         delete: &str,
         cutoff: i64,
     ) -> Result<usize, CoreStoreError> {
@@ -916,11 +933,21 @@ impl AlfonsoCoreStore {
         }
         let mut pruned = 0;
         loop {
+            if let Some(warm) = warm {
+                self.with_read(|c| {
+                    c.prepare_cached(warm)?
+                        .query_row(params![cutoff, PRUNE_BATCH], |r| r.get::<_, i64>(0))
+                })?;
+            }
+            let started = std::time::Instant::now();
             let deleted = self.prune_batch(delete, cutoff, PRUNE_BATCH)?;
             pruned += deleted;
             if (deleted as i64) < PRUNE_BATCH {
                 return Ok(pruned);
             }
+            // The next batch would otherwise take the writer again before any
+            // waiting caller, and an hour's backlog is about a hundred batches.
+            std::thread::sleep(started.elapsed().min(PRUNE_PAUSE_MAX));
         }
     }
 
