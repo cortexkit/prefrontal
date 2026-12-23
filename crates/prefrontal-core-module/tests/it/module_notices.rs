@@ -127,6 +127,36 @@ fn module_notice_from_browser_and_computer_use_speaks_for_the_installation() {
     assert_eq!(closed["state"], "resolved");
 }
 
+/// The request Usage Limits sends after it used a saved reset by itself.
+#[test]
+fn module_notice_from_usage_limits_about_a_used_reset_arrives_once() {
+    let f = Fixture::new();
+    let send = || {
+        dispatch(
+            &f.store,
+            Some("reserved:insula"),
+            POST,
+            json!({
+                "title":"A saved reset was used for Claude (second)",
+                "body":"All accounts were at their limit. 1 left.",
+                "severity":"attention",
+                "key":"saved-reset:claude.0123456789abcdef",
+                "client_id":"saved-reset:claude.0123456789abcdef",
+            }),
+            NOW,
+        )
+        .unwrap()
+    };
+    let sent = send();
+    assert_eq!(sent["outcome"], "created");
+    assert_eq!(sent["deliveredSeverity"], "attention");
+    assert_eq!(send(), sent);
+    assert_eq!(f.count(), 1);
+    let listed =
+        prefrontal_core_module::notice_app::call(&f.store, "notice.list", &json!({}), NOW).unwrap();
+    assert_eq!(listed["notices"][0]["senderName"], "Usage Limits");
+}
+
 #[test]
 fn module_notice_key_update_client_replay_namespaces_and_resolve() {
     let f = Fixture::new();
