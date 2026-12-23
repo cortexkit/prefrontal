@@ -1,0 +1,14 @@
+[
+  {
+    "path": "test-vectors/route-saved-reset-wait-v1/account-continue.request.json",
+    "category": "account-id",
+    "sha256": "dd9d4a4bbc4cfc65e4d9aa985c34cedef27af0f6ff431efa5ed40e42e38fbe0e",
+    "reason": "Routing's recording from its real handler with an invented account named 'first'; no live account."
+  },
+  {
+    "path": "test-vectors/route-saved-reset-wait-v1/account-for.request.json",
+    "category": "account-id",
+    "sha256": "dee276f321408f3a5487eda850d3916f27d9591a797eb236b67de53f2413a289",
+    "reason": "Routing's recording from its real handler with an invented account named 'first'; no live account."
+  }
+]
