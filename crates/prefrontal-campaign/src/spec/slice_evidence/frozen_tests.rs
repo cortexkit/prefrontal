@@ -246,7 +246,8 @@ async fn refire_freezes_standalone_sibling_directory_for_each_slice() {
     let warning = preflight_standalone_pins(&projects, &own, &invalid.sections, &[]).await;
     let fold_error = validate_fold(&store, &projects, "ct_refire", &invalid, None)
         .await
-        .unwrap_err();
+        .unwrap_err()
+        .to_string();
     for diagnostic in [&warning, &fold_error] {
         for expected in [
             "not-registered",

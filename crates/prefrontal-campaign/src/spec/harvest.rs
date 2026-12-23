@@ -1268,7 +1268,8 @@ impl CampaignService {
             }
             MintSlicePlanOutcome::Reask(_) | MintSlicePlanOutcome::Park(_) => None,
         };
-        if let Err(detail) = crate::spec::slice_evidence::validate_fold(
+        use crate::spec::slice_evidence::CitationFailure;
+        match crate::spec::slice_evidence::validate_fold(
             &ports.store(),
             &self.ctx.projects_consumer,
             &campaign.campaign_id,
@@ -1277,7 +1278,27 @@ impl CampaignService {
         )
         .await
         {
-            return reject_reply("spec_evidence_unresolved", detail, text);
+            Ok(()) => {}
+            Err(CitationFailure::Unresolved(detail)) => {
+                return reject_reply("spec_evidence_unresolved", detail, text);
+            }
+            // The reply is finished and the runner keeps it, so the attempt stays as it
+            // is and the next check reads the same reply again.
+            Err(CitationFailure::Unchecked(unchecked)) => {
+                let retry_at =
+                    self.hold_for_unchecked_citations(ports, &snapshot.consult, &unchecked);
+                let held = matches!(
+                    ports
+                        .store()
+                        .refresh_llm_attempt(&attempt.attempt_id, retry_at, now),
+                    Ok(true)
+                );
+                return held
+                    || reject(
+                        prefrontal_base::routing_wait::CITATIONS_UNCHECKED,
+                        unchecked.reason,
+                    );
+            }
         }
         let mut validation = json!({
             "schema": 1,
@@ -1520,7 +1541,9 @@ impl CampaignService {
                 && matches!(action, OwnerLoopBoundaryAction::Escalate { .. })
             {
                 if let Some(plan) = classified_plan {
-                    let repo_root = snapshot.consult.repository_root();
+                    let repo_root = prefrontal_base::worktree::checkout_top(
+                        &snapshot.consult.repository_root(),
+                    );
                     let integration_commit = match resolve_mint_integration_commit(
                         &repo_root,
                         campaign.integration_ref.as_deref(),

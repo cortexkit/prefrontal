@@ -4,8 +4,10 @@ use super::aggregator_admission::{
     AdmittedSpecAggregator, InheritedAggregatorLeg, AGGREGATOR_CREDIT_PARK_SCOPE,
 };
 use super::*;
+use crate::campaign::default_branch::is_unnamed_integration_ref;
 use crate::consult::drive_diagnostics::{MintProgress, MintStep};
 use crate::consult::runtime::AdmittedSynthesizerPin;
+use crate::spec::slice_evidence::CitationFailure;
 pub use prefrontal_core::campaign::spec::SLICE_PLAN_CAP_REGRESSED;
 use prefrontal_core::campaign::SpecRefireParkAsk;
 
@@ -568,8 +570,9 @@ impl CampaignService {
                 )
                 .map_err(ManagerOpError::invalid)?;
             if !append_only_files.is_empty() {
-                let existing_crates =
-                    existing_crate_directories(&snapshot.consult.repository_root());
+                let existing_crates = existing_crate_directories(
+                    &prefrontal_base::worktree::checkout_top(&snapshot.consult.repository_root()),
+                );
                 let validation = validate_slice_plan_against_spec_and_crates_with_execution_and_append_only_files(
                     &plan,
                     document.plan_caps(),
@@ -1176,11 +1179,20 @@ impl CampaignService {
             return self.park_spec_missing_details(ports.as_ref(), snapshot, &missing.blocking);
         }
         progress.step(MintStep::IntegrationRefCheck);
-        let repo_root = snapshot.consult.repository_root();
+        // The plan names files from the top of the checkout.
+        let repo_root =
+            prefrontal_base::worktree::checkout_top(&snapshot.consult.repository_root());
         let integration_commit = match campaign
             .integration_ref
             .as_deref()
-            .map(|reference| validate_campaign_integration_ref(&repo_root, reference))
+            .map(|reference| {
+                // Nobody chose the default branch, so a stale one doesn't stop its campaign.
+                if is_unnamed_integration_ref(&snapshot.consult.prompt_json, reference) {
+                    resolve_campaign_integration_ref(&repo_root, reference)
+                } else {
+                    validate_campaign_integration_ref(&repo_root, reference)
+                }
+            })
             .transpose()
         {
             Ok(resolved) => resolved.map(|branch| branch.sha),
@@ -1432,9 +1444,18 @@ impl CampaignService {
             slice_texts,
         )
         .await
-        .map_err(|message| ManagerOpError {
-            code: "spec_evidence_unresolved",
-            message,
+        .map_err(|failure| match failure {
+            CitationFailure::Unresolved(message) => ManagerOpError {
+                code: "spec_evidence_unresolved",
+                message,
+            },
+            CitationFailure::Unchecked(unchecked) => {
+                self.hold_for_unchecked_citations(ports.as_ref(), &snapshot.consult, &unchecked);
+                ManagerOpError {
+                    code: prefrontal_base::routing_wait::CITATIONS_UNCHECKED,
+                    message: unchecked.reason,
+                }
+            }
         })?;
         progress.step(MintStep::DraftAndDemandReads);
         let draft = ports
@@ -1509,7 +1530,8 @@ impl CampaignService {
         {
             return Ok(false);
         }
-        let repo_root = snapshot.consult.repository_root();
+        let repo_root =
+            prefrontal_base::worktree::checkout_top(&snapshot.consult.repository_root());
         let integration_commit = match integration_commit {
             Some(commit) => Some(commit.to_owned()),
             None => {
@@ -2095,12 +2117,7 @@ pub fn prose_slice_plan_divergence_finding(
     }
 }
 
-pub const SPEC_CITATION_SOURCE_EXTENSIONS: &[&str] = &[
-    ".rs", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".go", ".java", ".kt", ".kts",
-    ".swift", ".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".cs", ".fs", ".fsx",
-    ".rb", ".php", ".scala", ".sc", ".sol", ".vue", ".svelte", ".lua", ".r", ".sh", ".bash",
-    ".zsh", ".fish", ".pl", ".pm", ".ex", ".exs", ".erl", ".hrl", ".dart", ".zig",
-];
+pub use prefrontal_base::worktree::new_project::SOURCE_FILE_EXTENSIONS as SPEC_CITATION_SOURCE_EXTENSIONS;
 
 /// Named refusal for ambiguous wildcard citations. A directory prefix only
 /// counts as citation evidence when a slice explicitly fences that directory.
@@ -2399,12 +2416,56 @@ pub(super) struct SpecPathCitationScan<'a> {
     pub(super) directory_aliases: Vec<std::ops::Range<usize>>,
 }
 
+/// Punctuation that ends a sentence, not a path.
+const SENTENCE_PUNCTUATION: [char; 5] = ['.', ',', ';', ':', ')'];
+
+/// Whether the `*` or `?` after a path in prose belongs to the sentence: it closes
+/// emphasis (`**src/**: the client`) or asks a question (`in docs/?`). `before` is the
+/// line up to the path; stars inside its code spans, `code`, are no emphasis.
+fn is_prose_mark(before: &str, code: &[std::ops::Range<usize>], suffix: &str) -> bool {
+    let mark = suffix.trim_end_matches(SENTENCE_PUNCTUATION);
+    let emphasis = mark.trim_start_matches('?');
+    if mark.is_empty() || !emphasis.bytes().all(|byte| byte == b'*') {
+        return false;
+    }
+    if emphasis.is_empty() {
+        return true;
+    }
+    let bytes = before.as_bytes();
+    let mut open = false;
+    let mut at = 0;
+    while at < bytes.len() {
+        let length = bytes[at..].iter().take_while(|byte| **byte == b'*').count();
+        if length == 0 {
+            at += 1;
+            continue;
+        }
+        let end = at + length;
+        if length == emphasis.len() && !code.iter().any(|range| range.contains(&at)) {
+            let after_word = at > 0 && !bytes[at - 1].is_ascii_whitespace();
+            let before_word = bytes
+                .get(end)
+                .is_none_or(|next| !next.is_ascii_whitespace());
+            // Emphasis opens before a word, at the start of the line, after a space or
+            // after a bracket or quote. The stars of `src/**` follow a path instead.
+            let opens =
+                at == 0 || matches!(bytes[at - 1], b' ' | b'\t' | b'(' | b'[' | b'"' | b'\'');
+            if open && after_word {
+                open = false;
+            } else if !open && opens && before_word {
+                open = true;
+            }
+        }
+        at = end;
+    }
+    open
+}
+
 pub(super) fn scan_spec_path_citations<'a>(
     spec_text: &'a str,
     directory_fences: &BTreeSet<String>,
     edit_section: Option<&'a str>,
 ) -> SpecPathCitationScan<'a> {
-    const SENTENCE_PUNCTUATION: [char; 5] = ['.', ',', ';', ':', ')'];
     let mut scan = SpecPathCitationScan::default();
     let mut section = edit_section.unwrap_or("(unsectioned)");
     let mut fenced_code = None;
@@ -2451,13 +2512,15 @@ pub(super) fn scan_spec_path_citations<'a>(
                 .iter()
                 .any(|label| lower_line.contains(label));
         let command_arguments = command_argument_ranges_in_line(line, fenced_code.is_some());
-        let patterns = inline_markdown_code_ranges(line)
-            .into_iter()
+        let code = inline_markdown_code_ranges(line);
+        let patterns = code
+            .iter()
             .filter(|range| {
-                let path = line[range.clone()].trim();
+                let path = line[(*range).clone()].trim();
                 !path.chars().any(char::is_whitespace)
                     && crate::spec::slice_evidence::is_path_placeholder(path)
             })
+            .cloned()
             .collect::<Vec<_>>();
         let mut token = String::new();
         let mut token_start = None;
@@ -2587,7 +2650,13 @@ pub(super) fn scan_spec_path_citations<'a>(
                     glob_suffix.push(characters.next().map(|(_, next)| next).unwrap_or(' '));
                 }
             }
-            finish(&mut token, token_start.take(), &glob_suffix);
+            let start = token_start.take();
+            let in_prose = fenced_code.is_none()
+                && start.is_some_and(|start| !code.iter().any(|range| range.contains(&start)));
+            if in_prose && is_prose_mark(&line[..start.unwrap_or(0)], &code, &glob_suffix) {
+                glob_suffix.clear();
+            }
+            finish(&mut token, start, &glob_suffix);
         }
     }
     scan

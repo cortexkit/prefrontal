@@ -1005,6 +1005,10 @@ pub struct RoutingWait {
     pub review_hold: Option<ReviewModelHold>,
 }
 
+/// The reason of a wait for the project registry or Git, without which a campaign's
+/// citations can't be checked. Its stored message names which of the two.
+pub const CITATIONS_UNCHECKED: &str = "citations_unchecked";
+
 /// A review keeps the advertised horizon and notice identity while it retries
 /// selection more often than that horizon.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1678,9 +1682,12 @@ impl RoutingWait {
     pub fn review_or_pin_hold_message(raw: Option<&str>) -> Option<String> {
         let raw = raw?;
         Self::review_model_wait_message(raw).or_else(|| {
-            Self::from_error_json(Some(raw))
-                .filter(|wait| wait.pinned_route.is_some())
-                .map(|wait| wait.message())
+            let wait = Self::from_error_json(Some(raw))?;
+            if wait.reason == CITATIONS_UNCHECKED {
+                let stored: Value = serde_json::from_str(raw).ok()?;
+                return stored["message"].as_str().map(str::to_owned);
+            }
+            wait.pinned_route.is_some().then(|| wait.message())
         })
     }
 

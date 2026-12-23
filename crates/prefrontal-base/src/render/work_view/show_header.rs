@@ -844,6 +844,8 @@ pub(super) fn render(value: &Value, now_ms: i64, show_full_file_fence: bool) -> 
         .collect::<Vec<_>>();
     if !blockers.is_empty() {
         lines.push(format!("blocked on {}", blockers.join(", ")));
+    } else if let Some(first) = string(value.get("newProjectWait")) {
+        lines.push(new_project_wait_text(first));
     }
     for wait in value
         .get("fenceWaits")
@@ -1102,9 +1104,17 @@ fn readiness(row: &Value) -> String {
         }
     } else if row.get("campaignPaused").and_then(Value::as_bool) == Some(true) {
         "ready (campaign paused)".into()
+    } else if let Some(first) = string(row.get("newProjectWait")) {
+        new_project_wait_text(first)
     } else {
         "ready".into()
     }
+}
+
+fn new_project_wait_text(first: &str) -> String {
+    format!(
+        "waits for {first}: this project has no source files yet, so its first slice runs alone"
+    )
 }
 
 pub(super) fn campaign_row_line(row: &Value) -> String {

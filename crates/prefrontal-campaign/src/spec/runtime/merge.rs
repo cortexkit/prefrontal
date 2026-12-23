@@ -2530,28 +2530,27 @@ pub fn render_folded_spec_markdown(
     )
 }
 
-/// Publish a minted campaign's folded spec under the campaign's root (the
-/// repository its slices are cut from, whose `.cortexkit/prefrontal` is hydrated
-/// into each slice worktree) and return its repository-relative path for the
-/// slice brief. The file is
+/// Publish a minted campaign's folded spec at the top of the checkout its slices
+/// are cut from (whose `.cortexkit/prefrontal` is hydrated into each slice
+/// worktree) and return its repository-relative path for the slice brief. The file is
 /// rewritten (atomically, via a sibling temporary file and rename) whenever its
 /// bytes differ from the stored fold, so a campaign that minted before this file
 /// existed gets it on its next dispatch. Any failure is returned as a named
 /// refusal: a slice is never briefed from the pre-review draft instead.
 pub fn publish_folded_spec(
-    campaign_root: &str,
+    checkout_top: &str,
     campaign: &CampaignRecord,
 ) -> Result<String, ManagerOpError> {
-    publish_folded_spec_document(campaign_root, campaign, None)
+    publish_folded_spec_document(checkout_top, campaign, None)
 }
 
 pub(super) fn publish_folded_spec_document(
-    campaign_root: &str,
+    checkout_top: &str,
     campaign: &CampaignRecord,
     document: Option<&SpecDocument>,
 ) -> Result<String, ManagerOpError> {
     let relative = folded_spec_relative_path(&campaign.campaign_id);
-    let target = prefrontal_core::stored_path::resolve_stored_path(campaign_root).join(&relative);
+    let target = prefrontal_core::stored_path::resolve_stored_path(checkout_top).join(&relative);
     let refuse = |reason: String| {
         ManagerOpError {
         code: "spec_folded_spec_unpublished",
@@ -2579,7 +2578,7 @@ pub(super) fn publish_folded_spec_document(
     }
     let draft_relative = campaign.spec_draft_path.as_deref().and_then(|path| {
         Path::new(path)
-            .strip_prefix(campaign_root)
+            .strip_prefix(checkout_top)
             .ok()
             .map(|relative| relative.to_string_lossy().into_owned())
     });

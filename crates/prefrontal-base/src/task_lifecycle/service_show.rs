@@ -1908,7 +1908,12 @@ impl WorkService {
             .work_item_campaign(&item_id)
             .map_err(|error| ManagerOpError::store(error))?;
         let mut fence_waits = Vec::new();
+        let mut new_project_wait = None;
         if let Some((campaign_id, _, Some(slice))) = campaign.as_ref() {
+            if item.status == WorkItemStatus::Open && !slice.ends_with('v') {
+                new_project_wait = crate::worktree::new_project::first_slice_wait(campaign_id)
+                    .filter(|first| first != slice);
+            }
             for wait in self
                 .ctx
                 .store
@@ -2080,6 +2085,9 @@ impl WorkService {
             .collect::<Vec<_>>());
         if !fence_waits.is_empty() {
             response["fenceWaits"] = json!(fence_waits);
+        }
+        if let Some(first) = new_project_wait.filter(|_| newest_execution_id.is_none()) {
+            response["newProjectWait"] = json!(first);
         }
         let children = self
             .ctx

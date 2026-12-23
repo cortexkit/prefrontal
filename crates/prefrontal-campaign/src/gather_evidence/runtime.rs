@@ -1826,6 +1826,11 @@ impl CampaignService {
         }
         match prefrontal_base::worktree::repository_dirty_status_except(caller_directory, included_paths) {
             Ok(None) => Ok(()),
+            Ok(Some(_))
+                if prefrontal_base::worktree::repository_has_no_commit(caller_directory) =>
+            {
+                Ok(())
+            }
             Ok(Some(status)) => Err(ManagerOpError {
                 code: "parent_dirty",
                 message: format!(

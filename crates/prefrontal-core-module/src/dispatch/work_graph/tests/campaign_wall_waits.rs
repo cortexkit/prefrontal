@@ -3,6 +3,57 @@
 use super::*;
 
 #[test]
+fn slices_of_a_new_project_name_the_first_slice_they_wait_for() {
+    let store = fresh_store("work-campaign-new-project.db");
+    let id = "ct_new_project_show";
+    let slice = |title: &str, dependencies: Vec<usize>| {
+        prefrontal_core::work_graph::types::MintSliceInput {
+            title: title.into(),
+            acceptance_criteria: vec!["ready".into()],
+            dependencies,
+            file_fence: vec![],
+            description: None,
+        }
+    };
+    mint_graph_fixture(
+        &store,
+        &prefrontal_core::work_graph::types::MintGraphInput {
+            campaign_id: id.into(),
+            revision: 1,
+            rigor: prefrontal_core::work_graph::types::RigorLevel::R1,
+            epic_title: "New project".into(),
+            spec_document_ref: "draft.md".into(),
+            slices: vec![
+                slice("alpha", vec![]),
+                slice("beta", vec![]),
+                slice("gamma", vec![1]),
+            ],
+        },
+    );
+    prefrontal_core_store::work_graph_fixtures::spec_test::SeedSpecCampaign::seed_spec_campaign(
+        store.as_ref(),
+        &campaign_input(id),
+        now_ms(),
+    )
+    .unwrap();
+    prefrontal_base::worktree::new_project::set_first_slice_wait(id, Some("s1"));
+    let view = dispatch("campaign_view", json!({"id": id}), &store).unwrap();
+    let rendered = prefrontal_core_module::work_view_render::dispatch(
+        prefrontal_core_module::work_view_render::OP_RENDER_SHOW,
+        &json!({"value": view, "now_ms": now_ms()}),
+    )
+    .unwrap();
+    let text = rendered["rendered_text"].as_str().unwrap();
+    for line in [
+        format!("wi:{id}:1:s1 · alpha · ready"),
+        format!("wi:{id}:1:s2 · beta · waits for s1: this project has no source files yet, so its first slice runs alone"),
+        format!("wi:{id}:1:s3 · gamma · blocked on s1"),
+    ] {
+        assert!(text.lines().any(|shown| shown == line), "{line}\n{text}");
+    }
+}
+
+#[test]
 fn owner_parked_seating_wall_names_its_wait_through_work_show() {
     let (store, database_path) = fresh_store_with_path("work-campaign-seating-park");
     let id = "ct_seating_park_show";

@@ -3,6 +3,7 @@
 //! runs from a draft), campaign leases, and the role pins those campaigns
 //! record.
 
+pub(crate) mod default_branch;
 mod integration;
 #[cfg(test)]
 mod ops_campaign_pin_tests;

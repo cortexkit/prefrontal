@@ -89,24 +89,6 @@ pub fn campaign_dispatch_deferred_log(intent_id: &str, detail: &str) -> String {
     )
 }
 
-/// Build manifests whose presence at the repo root marks a workspace as
-/// already scaffolded (not greenfield) for the dispatch serialization gate.
-pub const GREENFIELD_BUILD_MANIFESTS: &[&str] =
-    &["Cargo.toml", "package.json", "go.mod", "pyproject.toml"];
-
-/// The honest deferral reason a greenfield sibling slice receives while it
-/// waits for the first slice to land the workspace scaffold.
-pub const GREENFIELD_SERIALIZATION_DEFERRAL: &str =
-    "greenfield_serialization: waiting for the first slice to land the workspace scaffold";
-
-/// True when a build manifest exists at the repo root, i.e. the workspace is
-/// already scaffolded and first-wave slices need not be serialized.
-pub fn repo_has_build_manifest(directory: &str) -> bool {
-    GREENFIELD_BUILD_MANIFESTS
-        .iter()
-        .any(|name| Path::new(directory).join(name).exists())
-}
-
 pub fn existing_crate_directories(project_root: &str) -> BTreeSet<String> {
     std::fs::read_dir(Path::new(project_root).join("crates"))
         .into_iter()
@@ -115,26 +97,6 @@ pub fn existing_crate_directories(project_root: &str) -> BTreeSet<String> {
         .filter(|entry| entry.path().is_dir())
         .filter_map(|entry| entry.file_name().into_string().ok())
         .collect()
-}
-
-/// Decide whether a ready slice must wait for the greenfield scaffold. While
-/// the workspace has no build manifest, at most one slice may be in flight: the
-/// first ready slice launches and every sibling is deferred until a manifest
-/// lands. Returns the honest deferral reason for a deferred sibling, or None
-/// when the slice may launch now. `claimed_this_pass` covers slices claimed
-/// earlier in the same drive pass; `slice_in_flight` covers a slice claimed in
-/// an earlier pass that has not finished yet, so a greenfield first wave never
-/// runs two scaffolders in parallel across passes either.
-pub fn greenfield_serialization_deferral(
-    greenfield: bool,
-    claimed_this_pass: bool,
-    slice_in_flight: bool,
-) -> Option<&'static str> {
-    if greenfield && (claimed_this_pass || slice_in_flight) {
-        Some(GREENFIELD_SERIALIZATION_DEFERRAL)
-    } else {
-        None
-    }
 }
 
 pub fn sha256_bytes(bytes: &[u8]) -> String {
@@ -385,7 +347,49 @@ pub fn provider_snapshot_from_stamp(
     .map_err(|error| ManagerOpError::corrupt(error.to_string()))
 }
 
+use crate::campaign::default_branch::{
+    require_repository_with_commit, unnamed_integration_ref, DefaultBranch,
+    UNNAMED_INTEGRATION_REF_KEY,
+};
 use crate::campaign::{CampaignPorts, CampaignService};
+
+/// The evidence of a consult in a folder that Git has nothing to read from: the panel
+/// answers from the prompt, and the files it names stay where they are.
+fn snapshot_without_repository(params: &AthenaConsultParams) -> PreparedEvidenceSnapshot {
+    let caller = PathBuf::from(params.repository_directory());
+    let caller = caller.canonicalize().unwrap_or(caller);
+    let external = evidence_prompt_tokens(&params.prompt)
+        .into_iter()
+        .filter_map(|token| absolute_evidence_path(&token))
+        .map(|path| path.canonicalize().unwrap_or(path))
+        .filter(|path| !path.starts_with(&caller))
+        .map(|path| {
+            format!(
+                "{}: caller has no Git evidence repository or registered workspace",
+                path.display()
+            )
+        })
+        .collect::<Vec<_>>();
+
+    PreparedEvidenceSnapshot {
+        package_ceiling_estimates: BTreeMap::new(),
+        comparison: None,
+        head_sha: String::new(),
+        revision: None,
+        includes: Vec::new(),
+        named_paths: external
+            .into_iter()
+            .map(|reason| {
+                mention_note(
+                    reason,
+                    crate::consult::named_paths::NamedPathMode::NotAttached,
+                    Vec::new(),
+                )
+            })
+            .collect(),
+        draft_evidence_paths: None,
+    }
+}
 
 fn attach_draft_evidence_paths(
     params: &AthenaConsultParams,
@@ -477,39 +481,7 @@ impl CampaignService {
                         && params.evidence_reused_from.is_none()
                         && error.to_string().contains("not a git repository") =>
                 {
-                    let caller = PathBuf::from(params.repository_directory());
-                    let caller = caller.canonicalize().unwrap_or(caller);
-                    let external = evidence_prompt_tokens(&params.prompt)
-                        .into_iter()
-                        .filter_map(|token| absolute_evidence_path(&token))
-                        .map(|path| path.canonicalize().unwrap_or(path))
-                        .filter(|path| !path.starts_with(&caller))
-                        .map(|path| {
-                            format!(
-                                "{}: caller has no Git evidence repository or registered workspace",
-                                path.display()
-                            )
-                        })
-                        .collect::<Vec<_>>();
-
-                    return Ok(PreparedEvidenceSnapshot {
-                        package_ceiling_estimates: BTreeMap::new(),
-                        comparison: None,
-                        head_sha: String::new(),
-                        revision: None,
-                        includes: Vec::new(),
-                        named_paths: external
-                            .into_iter()
-                            .map(|reason| {
-                                mention_note(
-                                    reason,
-                                    crate::consult::named_paths::NamedPathMode::NotAttached,
-                                    Vec::new(),
-                                )
-                            })
-                            .collect(),
-                        draft_evidence_paths: None,
-                    });
+                    return Ok(snapshot_without_repository(params));
                 }
                 Err(error) => {
                     return Err(ManagerOpError::invalid(format!(
@@ -772,7 +744,14 @@ impl CampaignService {
                     }
                     (resolved, requested_revision.clone())
                 }
-                None => (source_head, source.evidence_ref.clone()),
+                None => {
+                    let pinned = params.inherited_evidence_pin.as_ref();
+                    let revision = pinned.map(|pin| pin.revision.clone());
+                    (
+                        source_head,
+                        revision.or_else(|| source.evidence_ref.clone()),
+                    )
+                }
             };
             // An explicit local include list reads tracked files at the pin
             // and ignored or untracked files from disk, just like a first
@@ -823,7 +802,18 @@ impl CampaignService {
             (head_sha, Some(pin.revision.clone()), includes, true)
         } else {
             let revision_name = requested_revision.as_deref().unwrap_or("HEAD");
-            let head_sha = resolve_evidence_revision(&repo_root, revision_name)?;
+            let head_sha = match resolve_evidence_revision(&repo_root, revision_name) {
+                // Before the first commit there is nothing to pin, as outside Git.
+                Err(_)
+                    if params.evidence.is_none()
+                        && prefrontal_base::worktree::repository_has_no_commit(
+                            &repo_root.to_string_lossy(),
+                        ) =>
+                {
+                    return Ok(snapshot_without_repository(params));
+                }
+                resolved => resolved?,
+            };
             // Freezing at the pinned commit is the same as freezing at the
             // checkout's HEAD when no ref is named.
             let includes = freeze_evidence_includes_with_images(
@@ -1768,23 +1758,57 @@ impl CampaignService {
         // mint, with the fold already paid for. A refire re-enters here with its
         // assembled draft, which is what re-checks a carried ref whose branch
         // may have been deleted since the predecessor fire.
+        // A draft that names no branch is built on the default one, so that branch
+        // takes the same checks and the same evidence pin. A validation-only draft
+        // is never cut into slices and keeps reading what is checked out.
+        let mut default_branch = None;
+        if let Some(draft) = validated_draft
+            .as_mut()
+            .filter(|draft| !draft.validation_only)
+        {
+            require_repository_with_commit(params.repository_directory())?;
+            if draft.integration_ref.is_none() {
+                let resolved = DefaultBranch::resolve(params.repository_directory())?;
+                draft.integration_ref = Some(resolved.branch.clone());
+                default_branch = Some(resolved);
+            }
+        }
+        let unnamed_integration_ref = default_branch
+            .as_ref()
+            .map(|default| default.branch.clone())
+            .or_else(|| params.unnamed_integration_ref.take());
         let mut integration_notice = None;
         let mut integration_sha = None::<String>;
         if let Some(integration_ref) = validated_draft
             .as_ref()
             .and_then(|draft| draft.integration_ref.as_deref())
         {
-            let (resolved, notice) =
-                prefrontal_base::worktree::prepare_campaign_integration_branch(
-                    params.repository_directory(),
-                    integration_ref,
-                )
+            let prepare = if unnamed_integration_ref.as_deref() == Some(integration_ref) {
+                prefrontal_base::worktree::prepare_default_campaign_branch
+            } else {
+                prefrontal_base::worktree::prepare_campaign_integration_branch
+            };
+            let (resolved, notice) = prepare(params.repository_directory(), integration_ref)
                 .map_err(|error| ManagerOpError {
                     code: error.code,
                     message: error.message,
                 })?;
             integration_notice = notice;
             integration_sha = Some(resolved.sha.clone());
+            if let (Some(default), Some(draft)) = (&default_branch, &validated_draft) {
+                let includes = params
+                    .evidence
+                    .as_ref()
+                    .map(|evidence| evidence.include.as_slice())
+                    .unwrap_or_default();
+                default.refuse_paths_only_on_checkout(&resolved.sha, draft, includes)?;
+                self.keep_source_evidence_on_default_branch(
+                    ports.as_ref(),
+                    &mut params,
+                    integration_ref,
+                    &resolved.sha,
+                )?;
+            }
             // Refresh can move the branch after refire chose evidence reuse.
             // A new evidence pin must not be paired with the source's old gather.
             if params.inherited_evidence_pin.is_none() {
@@ -1814,9 +1838,11 @@ impl CampaignService {
                     .as_deref()
                     .filter(|revision| !revision.is_empty() && *revision != integration_ref)
                 {
-                    return Err(ManagerOpError::invalid(format!(
-                        "athena.consult evidence.ref {requested} conflicts with the draft's integration_ref {integration_ref}; a spec campaign reads its evidence at its integration ref, so drop evidence.ref or name the same ref"
-                    )));
+                    return Err(ManagerOpError::invalid(if default_branch.is_some() {
+                        format!("athena.consult evidence.ref `{requested}` conflicts with `{integration_ref}`, the default branch this campaign is reviewed and built on. Drop evidence.ref, or set `integration_ref: {requested}` in the draft to build on that branch.")
+                    } else {
+                        format!("athena.consult evidence.ref {requested} conflicts with the draft's integration_ref {integration_ref}; a spec campaign reads its evidence at its integration ref, so drop evidence.ref or name the same ref")
+                    }));
                 }
                 evidence.revision = Some(integration_ref.to_string());
             }
@@ -1972,6 +1998,9 @@ impl CampaignService {
         if let Some(source) = params.evidence_include_source.as_deref() {
             prompt_envelope["evidenceIncludeSource"] = json!(source);
         }
+        if let Some(branch) = &unnamed_integration_ref {
+            prompt_envelope[UNNAMED_INTEGRATION_REF_KEY] = json!(branch);
+        }
         // Every file the prompt mentions, and whether the fire already sent it whole
         // or left it for the pump to place once the panel's ceiling is known.
         if !evidence_snapshot.named_paths.is_empty() {
@@ -2062,7 +2091,22 @@ impl CampaignService {
                          citations before mint; mint stops on any that are still unresolved."
                     )
                 });
-                for notice in [integration_notice, evidence_notice].into_iter().flatten() {
+                let mut branch_notice = default_branch.as_ref().and_then(DefaultBranch::notice);
+                // What this fire resolved isn't true of a running campaign that has no
+                // branch recorded.
+                if reply["adopted"] == true
+                    && reply["consultId"]
+                        .as_str()
+                        .and_then(|id| ports.store().get_consult(id).ok().flatten())
+                        .is_some_and(|consult| consult.evidence_ref.is_none())
+                {
+                    branch_notice = None;
+                    integration_notice = None;
+                }
+                for notice in [branch_notice, integration_notice, evidence_notice]
+                    .into_iter()
+                    .flatten()
+                {
                     let previous = reply["notice"].as_str().unwrap_or_default();
                     reply["notice"] = json!(if previous.is_empty() {
                         notice
@@ -2176,6 +2220,41 @@ impl CampaignService {
         Ok(json!({ "consultId": consult_id, "state": "running" }))
     }
 
+    /// A refire of a campaign from before every campaign recorded its branch keeps
+    /// the source's evidence when that commit is on the default branch: it is the
+    /// code the source was reviewed on, as for a refire that carries its branch.
+    /// Evidence from another branch is gathered again at the default one.
+    fn keep_source_evidence_on_default_branch(
+        &self,
+        ports: &dyn CampaignPorts,
+        params: &mut AthenaConsultParams,
+        branch: &str,
+        tip: &str,
+    ) -> Result<(), ManagerOpError> {
+        let Some(source) = params.evidence_reused_from.as_deref() else {
+            return Ok(());
+        };
+        let head_sha = ports
+            .store()
+            .get_consult(source)
+            .map_err(ManagerOpError::store)?
+            .and_then(|consult| consult.evidence_head_sha)
+            .filter(|head| {
+                prefrontal_base::worktree::ref_contains_commit(
+                    params.repository_directory(),
+                    head,
+                    tip,
+                )
+            });
+        if let Some(head_sha) = head_sha.filter(|_| params.inherited_evidence_pin.is_none()) {
+            params.inherited_evidence_pin = Some(crate::consult::runtime::InheritedEvidencePin {
+                revision: branch.to_owned(),
+                head_sha,
+            });
+        }
+        Ok(())
+    }
+
     pub fn spec_fire_identity(input: &CreateConsultInput) -> Value {
         let parsed =
             |text: &str| serde_json::from_str::<Value>(text).unwrap_or_else(|_| json!(text));
@@ -2219,11 +2298,23 @@ impl CampaignService {
                 ManagerOpError::delegated_launch_store(error)
             }
         };
-        if let Some(existing) = ports
-            .store()
-            .find_consult_fire(input, identity)
-            .map_err(map_error)?
-        {
+        let find = |identity: &Value| {
+            ports
+                .store()
+                .find_consult_fire(input, identity)
+                .map_err(map_error)
+        };
+        // A campaign fired before unnamed branches were recorded has none in its
+        // identity. Repeating that fire still means the same campaign.
+        let existing = find(identity).or_else(|conflict| {
+            if unnamed_integration_ref(&input.prompt_json).is_none() {
+                return Err(conflict);
+            }
+            let mut unrecorded = identity.clone();
+            unrecorded["evidence_ref"] = Value::Null;
+            find(&unrecorded).map_err(|_| conflict)
+        })?;
+        if let Some(existing) = existing {
             seed_frozen_include_evidence(
                 ports.store().as_ref(),
                 &existing.consult_id,

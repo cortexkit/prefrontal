@@ -4,8 +4,27 @@ pub fn repository_root(directory: &str) -> Result<String, WorktreeError> {
     git(directory, &["rev-parse", "--show-toplevel"]).map_err(WorktreeError::Git)
 }
 
+/// The top of the checkout this folder is in, where workers' paths start and their
+/// checkouts copy files from. A project's folder can be a subfolder of it. A folder
+/// that is the top itself, or is in no checkout, is returned as it is written.
+pub fn checkout_top(folder: &str) -> String {
+    if prefrontal_core::stored_path::resolve_stored_path(folder)
+        .join(".git")
+        .exists()
+    {
+        return folder.to_owned();
+    }
+    repository_root(folder).unwrap_or_else(|_| folder.to_owned())
+}
+
 pub fn repository_head_sha(directory: &str) -> Result<String, WorktreeError> {
     repository_ref_sha(directory, "HEAD")
+}
+
+/// Whether this folder is in a repository that has no commit on any branch yet.
+pub fn repository_has_no_commit(directory: &str) -> bool {
+    repository_head_sha(directory).is_err()
+        && super::branch_tips(directory).is_ok_and(|tips| tips.is_empty())
 }
 
 pub fn repository_ref_sha(directory: &str, reference: &str) -> Result<String, WorktreeError> {

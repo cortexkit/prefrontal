@@ -42,6 +42,7 @@ mod consult_run_watch_tests;
 macro_rules! campaign_scaffolding_manager_tests_helpers {
     () => {
 pub(crate) fn spec_consult_params(runtime: &ManagerRuntime, draft_path: &Path) -> Value {
+        crate::runtime_tests::spec_campaign::gather_evidence::ensure_git_repo(&runtime.core_ctx.project_root);
         json!({
             "prompt": format!("draft: {}", draft_path.display()),
             "requestedKind": "spec",
@@ -1535,7 +1536,7 @@ pub(crate) mod runtime_behavior_tests {
     };
         use crate::llm_runner_consumer::provider_message::spec_merge_last_attempt_error;
 use crate::manager_runtime::{HealthStoreSnapshot, ManagerRuntime, route_metadata_json, routing_select_input, SPEC_DRAFT_MAX_BYTES, SPEC_REFIRE_RULINGS_SECTION};
-    use prefrontal_campaign::campaign::scaffolding::{campaign_lease_owner, DriveFailureClass, GREENFIELD_BUILD_MANIFESTS, GREENFIELD_SERIALIZATION_DEFERRAL, greenfield_serialization_deferral, repo_has_build_manifest, sha256_bytes, spec_slice_plan_execution};
+    use prefrontal_campaign::campaign::scaffolding::{campaign_lease_owner, DriveFailureClass, sha256_bytes, spec_slice_plan_execution};
     use prefrontal_campaign::consult::query_items::attempt_error_code;
     use prefrontal_campaign::consult::runtime::{ATHENA_EVIDENCE_INCLUDE_LIMIT, AthenaConsultParams, AthenaEvidenceParams, attempt_reply_repair_marker, attempt_runner_continuation_marker, canonical_panel_attempts, capture_consult_scripted_sends_for_test, classify_drive_failure, classify_drive_failure_for_kind, ClassifyHarvest, consult_attempt_id, consult_attempt_row, consult_cache_value_for_attempt, CONSULT_EVENT_BACKSTOP_MS, consult_list_row, consult_notify_digest, consult_output_directory, consult_panel_refusal_notice, consult_result_json, consult_review_delivery, consult_review_shortfall, consult_route_outcome_for_terminal, consult_scripted_send_tripwire_for_test, consult_synthesizer_pin, consult_terminal_label, ConsultReviewDelivery, decoded_member_verdicts, delivered_verdict_seat_count, earliest_panel_reset, freeze_evidence_includes, freeze_foreign_evidence, frozen_panel_of_one, frozen_synthesizer_pin, gather_provenance_view, get_consult_cache_value_for_kind, member_request_inputs, minimum_surviving_breadth, missing_model_review_reason, panel_notice_reset, panel_seating_from_plan_and_round, panel_seating_from_snapshot_round, panel_seating_summary, panel_seating_summary_with_delivery, panel_selection_review_reason, panel_shortfall_text, PanelSeatingSummary, partition_has_material, partition_parent_report_header, partition_parent_terminal_outcome, partition_review_shortfall, permanent_attempt_error_label, provider_error_is_permanent, published_consult_output_path, qualify_executable_plan, recorded_include_token_estimate, render_consult_markdown, repair_frozen_route_dependent_payload, ReplyRepairKind, ReplyRepairRefusal, seat_phase, seed_frozen_include_evidence, seeded_envelope_from_plan_view, SelectedSuccessorRoute, successful_member_retry_reasons, take_consult_scripted_sends_for_test, take_failed_attempt_writes_for_test, write_consult_output};
     use prefrontal_campaign::consult::service_items::{consult_attempt_session_bind, ConsultProbeScript, EvidenceIncludeRecord, PreparedEvidenceSnapshot};
@@ -2424,8 +2425,14 @@ use crate::manager_runtime::{HealthStoreSnapshot, ManagerRuntime, route_metadata
             for args in [
                 vec!["-c", "core.autocrlf=false", "init", "-q"],
                 vec!["config", "--local", "core.autocrlf", "false"],
+                // A manifest the test wrote makes this an existing project, whose
+                // slices don't wait for a first one.
+                vec!["add", "--ignore-errors", "--", "*Cargo.toml"],
                 vec!["-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "dispatch base"],
             ] {
+                if args[0] == "add" && !path.join("Cargo.toml").exists() {
+                    continue;
+                }
                 assert!(std::process::Command::new("git").arg("-C").arg(path).args(args).output().unwrap().status.success());
             }
         }

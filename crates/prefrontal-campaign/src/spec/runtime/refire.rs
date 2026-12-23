@@ -2,6 +2,7 @@
 
 use super::refire_ruling_ids::*;
 use super::*;
+use crate::campaign::default_branch::is_unnamed_integration_ref;
 use prefrontal_core::work_graph::types::SliceWorkerDemand;
 use prefrontal_core_store::SpecRefireSuccessor;
 
@@ -724,6 +725,13 @@ impl CampaignService {
         // The assembled draft's front matter now carries the ref; the fire path
         // reads it from there, exactly as it does for a hand-written draft.
         params.integration_ref = None;
+        params.unnamed_integration_ref = source
+            .integration_ref
+            .clone()
+            .filter(|_| explicit_integration_ref.is_none())
+            .filter(|branch| {
+                is_unnamed_integration_ref(&source_snapshot.consult.prompt_json, branch)
+            });
         params.evidence_reused_from = self.spec_refire_evidence_reuse_source(
             ports.as_ref(),
             &source,

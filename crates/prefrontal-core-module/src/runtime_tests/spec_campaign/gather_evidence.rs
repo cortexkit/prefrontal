@@ -2215,6 +2215,13 @@ pub(crate) fn init_git_repo(dir: &std::path::Path) -> String {
         git_head_for_directory(dir).expect("git head")
     }
 
+/// A spec campaign fires only in a repository with a commit.
+pub(crate) fn ensure_git_repo(dir: &std::path::Path) {
+        if !dir.join(".git").exists() {
+            init_git_repo(dir);
+        }
+    }
+
 pub(crate) fn snippet_draft(tool: &str, head: &str, text: &str) -> EvidenceUnitDraft {
         EvidenceUnitDraft {
             payload: EvidencePayload::Snippet(prefrontal_core::evidence::types::SnippetEvidence {

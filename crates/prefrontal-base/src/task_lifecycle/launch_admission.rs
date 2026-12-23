@@ -1982,8 +1982,35 @@ pub fn prepare_binding_container(
 pub struct RootDirectory {
     pub own: PathBuf,
     pub named: BTreeMap<String, Result<PathBuf, String>>,
+    /// Set when the registry didn't answer. A name missing from `named` is then not
+    /// known to be unregistered.
     pub registry_gap: Option<String>,
 }
+
+/// Why another registered root can't be read.
+enum SiblingRefusal {
+    Refused(String),
+    /// The registry didn't answer, which says nothing about the root.
+    Unanswered(String),
+}
+
+impl From<String> for SiblingRefusal {
+    fn from(reason: String) -> Self {
+        Self::Refused(reason)
+    }
+}
+
+impl SiblingRefusal {
+    fn unavailable(cause: crate::projects_consumer::UnavailableCause) -> Self {
+        Self::Unanswered(registry_unavailable(cause))
+    }
+}
+
+fn registry_unavailable(cause: crate::projects_consumer::UnavailableCause) -> String {
+    format!("the project registry is unavailable ({cause:?})")
+}
+
+const REGISTRY_SILENT: &str = "the project registry did not answer";
 
 pub fn root_name(path: &Path) -> String {
     path.file_name()
@@ -2051,12 +2078,11 @@ pub async fn registered_roots(
     {
         Ok(Ok(snapshot)) => snapshot,
         Ok(Err(cause)) => {
-            directory.registry_gap =
-                Some(format!("the project registry is unavailable ({cause:?})"));
+            directory.registry_gap = Some(registry_unavailable(cause));
             return directory;
         }
         Err(_) => {
-            directory.registry_gap = Some("the project registry did not answer".into());
+            directory.registry_gap = Some(REGISTRY_SILENT.into());
             return directory;
         }
     };
@@ -2088,7 +2114,14 @@ pub async fn registered_roots(
                 if canonical == own_canonical {
                     Ok(own.to_path_buf())
                 } else {
-                    admit_sibling(consumer, &own_canonical, &root).await
+                    match admit_sibling(consumer, &own_canonical, &root).await {
+                        Ok(root) => Ok(root),
+                        Err(SiblingRefusal::Refused(reason)) => Err(reason),
+                        Err(SiblingRefusal::Unanswered(reason)) => {
+                            directory.registry_gap = Some(reason);
+                            continue;
+                        }
+                    }
                 }
             }
             _ => Err(format!(
@@ -2105,7 +2138,7 @@ async fn admit_sibling(
     consumer: &SharedProjectsConsumer,
     own: &Path,
     root: &str,
-) -> Result<PathBuf, String> {
+) -> Result<PathBuf, SiblingRefusal> {
     use crate::projects_consumer::{
         ProjectAdmission, ProjectResolveVia, PROJECTS_CONSUMER_TIMEOUT,
     };
@@ -2125,14 +2158,22 @@ async fn admit_sibling(
             via,
             ..
         }) if via != ProjectResolveVia::Implicit => workspace,
-        _ => return Err("the campaign's root has no registered workspace".into()),
+        Ok(ProjectAdmission::Unavailable { cause }) => {
+            return Err(SiblingRefusal::unavailable(cause))
+        }
+        Err(_) => return Err(SiblingRefusal::Unanswered(REGISTRY_SILENT.into())),
+        _ => {
+            return Err("the campaign's root has no registered workspace"
+                .to_string()
+                .into())
+        }
     };
     let sibling = tokio::time::timeout(
         PROJECTS_CONSUMER_TIMEOUT,
         consumer.resolve_admission(&foreign_text, None),
     )
     .await
-    .map_err(|_| "the project registry did not answer".to_string())?;
+    .map_err(|_| SiblingRefusal::Unanswered(REGISTRY_SILENT.into()))?;
     let sibling_workspace = match sibling {
         ProjectAdmission::Resolved {
             workspace_root,
@@ -2141,16 +2182,16 @@ async fn admit_sibling(
             ..
         } if via != ProjectResolveVia::Implicit => workspace_root,
         ProjectAdmission::NotAProject => {
-            return Err(format!(
-                "{foreign_text} is not an Entorhinal-registered project"
-            ))
+            return Err(format!("{foreign_text} is not an Entorhinal-registered project").into())
         }
-        _ => return Err(format!("{foreign_text}: project identity unavailable")),
+        ProjectAdmission::Unavailable { cause } => return Err(SiblingRefusal::unavailable(cause)),
+        _ => return Err(format!("{foreign_text}: project identity unavailable").into()),
     };
     if sibling_workspace.as_deref() != Some(caller_workspace.as_str()) {
         return Err(format!(
             "{foreign_text} belongs to another workspace than the campaign's root"
-        ));
+        )
+        .into());
     }
     crate::task_lifecycle::launch_admission::admit(
         consumer,
@@ -2162,6 +2203,13 @@ async fn admit_sibling(
         true,
     )
     .await
-    .map_err(|refusal| format!("{foreign_text} is not admitted: {refusal}"))?;
+    .map_err(|refusal| {
+        let reason = format!("{foreign_text} is not admitted: {refusal}");
+        if refusal.starts_with("project_identity_unavailable") {
+            SiblingRefusal::Unanswered(reason)
+        } else {
+            SiblingRefusal::Refused(reason)
+        }
+    })?;
     Ok(foreign)
 }

@@ -3854,6 +3854,7 @@ Run one more review round to confirm the new import steps, the combined shopping
     #[tokio::test]
     async fn caller_park_answer_reply_counts_four_and_refire_queues_no_park_notice() {
         let rt = runtime();
+        crate::runtime_tests::spec_campaign::gather_evidence::ensure_git_repo(&rt.core_ctx.project_root);
         let id = "ct_caller_park_ack";
         let ask_id = seed_prefixed_owner_answer(&rt, id, LIVE_SHAPED_PARK_ANSWER, now_ms());
         let reply = owner_loop_answer_outcome(&rt.store, &ask_id, LIVE_SHAPED_PARK_ANSWER).unwrap();
@@ -3893,6 +3894,7 @@ Run one more review round to confirm the new import steps, the combined shopping
 
     async fn assert_park_answer_refire_imports_rulings_once(mint_only: bool, restate: bool) {
         let rt = runtime();
+        crate::runtime_tests::spec_campaign::gather_evidence::ensure_git_repo(&rt.core_ctx.project_root);
         let source = "ct_pending_park_rulings";
         let replacement = |id: &str, section: &str, text: &str| format!(
             "{id}. Replace {section} verbatim.\n```replace-section\n{}\n```",
@@ -4002,6 +4004,7 @@ Run one more review round to confirm the new import steps, the combined shopping
 
     async fn assert_park_answer_refire_preserves_ruling_identity(explicit: bool) {
         let rt = runtime();
+        crate::runtime_tests::spec_campaign::gather_evidence::ensure_git_repo(&rt.core_ctx.project_root);
         let source = "ct_parked_ruling_identity";
         let recorded = (14..=18).map(|id| format!("#### R{id}.\n\nKeep ruling {id}'s original text.")).collect::<Vec<_>>();
         let answer = format!("park for chair rulings\n\n{}", recorded.join("\n\n"));
@@ -4091,6 +4094,7 @@ Run one more review round to confirm the new import steps, the combined shopping
             acknowledge_send, ruling_pass_attempts, round_zero_member_attempts,
             RULING_PASS_CONTRADICTED_DESIGN, RULING_PASS_RULED_DESIGN};
         let rt = runtime();
+        crate::runtime_tests::spec_campaign::gather_evidence::ensure_git_repo(&rt.core_ctx.project_root);
         let id = "ct_exact_park_option";
         let option = owner_loop_ask_options(OwnerLoopAskKind::Convergence, id, 2)
             .into_iter().find(|o| o.answer == OwnerLoopAnswer::Park).unwrap().label;
@@ -4273,6 +4277,7 @@ Run one more review round to confirm the new import steps, the combined shopping
     #[tokio::test]
     async fn owner_park_on_a_refire_admits_refire_and_the_view_shows_the_phase_admission_reads() {
         let runtime = runtime();
+        crate::runtime_tests::spec_campaign::gather_evidence::ensure_git_repo(&runtime.core_ctx.project_root);
         let campaign_id = "ct_refire_parked_for_rulings";
         let source_id = "ct_refire_parked_for_rulings_source";
         let now = now_ms();
@@ -4588,6 +4593,7 @@ Run one more review round to confirm the new import steps, the combined shopping
     }
 
     pub(crate) fn refire_fixture_params(rt: &ManagerRuntime, id: &str, mint_only: bool) -> Value {
+        crate::runtime_tests::spec_campaign::gather_evidence::ensure_git_repo(&rt.core_ctx.project_root);
         json!({
             "prompt": "", "callerKind": "primary", "callerProviderId": "provider",
             "callerDirectory": rt.core_ctx.project_root,
@@ -4993,6 +4999,7 @@ Run one more review round to confirm the new import steps, the combined shopping
     }
 
     async fn canceled_refire_fixture_on(rt: Arc<ManagerRuntime>, with_route: bool, ran_round: bool, with_rulings: bool) -> (Arc<ManagerRuntime>, String, String) {
+        crate::runtime_tests::spec_campaign::gather_evidence::ensure_git_repo(&rt.core_ctx.project_root);
         let source_id = "ct_cancelled_lineage_root";
         seed_prefixed_owner_answer(&rt, source_id, "park for chair rulings", now_ms());
         let document = SpecDocument {
@@ -5209,7 +5216,6 @@ Run one more review round to confirm the new import steps, the combined shopping
         assert_eq!(payload["model"]["variant"], "high");
         assert!(rt.store.get_consult_snapshot(&cancelled_id).unwrap().unwrap().attempts.iter().all(|a| a.phase != ConsultPhase::Merge));
         assert_eq!(rt.campaign.spec_mint_only_source_route(rt.campaign_ports(), &cancelled_id).unwrap(), rt.campaign.spec_mint_only_source_route(rt.campaign_ports(), &source_id).unwrap());
-        crate::runtime_tests::spec_campaign::gather_evidence::init_git_repo(&rt.core_ctx.project_root);
         let attempt = acknowledge_send(&rt, &attempt, now_ms());
         assert!(rt.campaign.harvest_spec_mint_only_aggregator(rt.campaign_ports(), &attempt, Some(&json!({"slice_plan": owner_candidate_plan()}).to_string()), now_ms()));
         for drive in 0..3 {
@@ -5294,7 +5300,6 @@ Run one more review round to confirm the new import steps, the combined shopping
             assert!(prompt.contains("Implement `src/only.rs` from the retained fold."));
             assert!(prompt.contains(ruled_constraints));
             assert!(!prompt.contains("The original constraints."));
-            crate::runtime_tests::spec_campaign::gather_evidence::init_git_repo(&rt.core_ctx.project_root);
             let sent = acknowledge_send(&rt, &attempt, now_ms());
             assert!(rt.campaign.harvest_spec_mint_only_aggregator(rt.campaign_ports(), &sent, Some(&json!({"slice_plan": owner_candidate_plan()}).to_string()), now_ms()));
             for drive in 0..3 {
@@ -5523,7 +5528,6 @@ Run one more review round to confirm the new import steps, the combined shopping
         let prompt = frozen_payload(&rt, &attempt)["prompt"].as_str().unwrap().to_string();
         assert!(prompt.contains("src/only.rs"));
         assert!(!prompt.contains("src/**"));
-        crate::runtime_tests::spec_campaign::gather_evidence::init_git_repo(&rt.core_ctx.project_root);
         let sent = acknowledge_send(&rt, &attempt, now_ms());
         assert!(rt.campaign.harvest_spec_mint_only_aggregator(rt.campaign_ports(), &sent, Some(&json!({"slice_plan": owner_candidate_plan()}).to_string()), now_ms()));
         for drive in 0..3 {
@@ -5632,7 +5636,6 @@ Run one more review round to confirm the new import steps, the combined shopping
         assert_eq!(recorder.panel_select_calls.lock().unwrap().len(), panel_calls_before + 1);
         // The route is now frozen in the lineage for any later mint-only refire.
         assert_eq!(rt.campaign.spec_mint_only_source_route(rt.campaign_ports(), id).unwrap().map(|route| route.0).as_deref(), Some("fresh-provider/first-seat"));
-        crate::runtime_tests::spec_campaign::gather_evidence::init_git_repo(&rt.core_ctx.project_root);
         let attempt = acknowledge_send(&rt, &attempt, now_ms());
         assert!(rt.campaign.harvest_spec_mint_only_aggregator(rt.campaign_ports(), &attempt, Some(&json!({"slice_plan": owner_candidate_plan()}).to_string()), now_ms()));
         for drive in 0..3 {
@@ -7864,6 +7867,7 @@ macro_rules! spec_manager_tests_items {
     #[tokio::test]
     async fn refire_assembly_over_budget_names_every_section_over_its_share() {
         let runtime = runtime();
+        crate::runtime_tests::spec_campaign::gather_evidence::ensure_git_repo(&runtime.core_ctx.project_root);
         let source_id = "ct_refire_oversized_fold";
         crate::runtime_tests::spec_campaign::campaign_scaffolding::runtime_behavior_tests::create_test_campaign(&runtime, source_id, now_ms());
         let source_path = runtime.core_ctx.project_root.join("oversized-fold.md");
@@ -13559,6 +13563,7 @@ Add to constraints: The cookbook is at 1.2.0 (`packages/menu/package.json`). The
     #[tokio::test]
     async fn corrected_ruling_answer_refire_imports_the_multiline_body() {
         let rt = runtime();
+        crate::runtime_tests::spec_campaign::gather_evidence::ensure_git_repo(&rt.core_ctx.project_root);
         let id = "ct_recovery_ruling_body";
         let ask = park_refire_on_ruling_budget(&rt, id).await;
         let mut campaign = rt.store.get_campaign(id).unwrap().unwrap();
@@ -15723,93 +15728,6 @@ Add to constraints: The cookbook is at 1.2.0 (`packages/menu/package.json`). The
     }
 
     #[tokio::test]
-    async fn greenfield_dispatch_claims_one_slice_and_defers_siblings_until_a_manifest_lands() {
-        let recorder = Arc::new(FakeRouteCooldownRecorder::default());
-        *recorder.select_result.lock().unwrap() = Some(Ok(successful_mason_route()));
-        let rt = runtime_with_cooldown_recorder(recorder);
-        // Keep dispatch queued so the fixture exercises worktree planning without
-        // requiring a real host session. Claim-only assertions cannot observe a
-        // filesystem leak from the subsequent launch pass.
-        let held_slot = crate::manager_runtime::tests::hold_fixture_project_pools(&rt);
-        let campaign_id = "ct_greenfield_gate";
-        let greenfield_repo = rt.core_ctx.project_root.join("greenfield-repo");
-        std::fs::create_dir_all(&greenfield_repo).unwrap();
-
-        let slice_ids = seed_spec_dispatch_campaign(&rt, campaign_id, &greenfield_repo, 3);
-        assert_eq!(slice_ids.len(), 3, "three independent slices minted ready");
-        let snapshot = rt
-            .store
-            .get_consult_snapshot(campaign_id)
-            .unwrap()
-            .expect("spec snapshot");
-
-        // Greenfield (no build manifest at the root): exactly one slice is
-        // claimed and the siblings are deferred to a later pass.
-        assert!(
-            rt.campaign.spec.drive(&rt.owned_campaign_context(), &snapshot).await.unwrap(),
-            "the first greenfield slice must be claimed"
-        );
-        let first_wave = claimed_slice_ids(&rt, &slice_ids);
-        assert_eq!(
-            first_wave.len(),
-            1,
-            "a manifest-less repo launches exactly one slice; claimed {first_wave:?}"
-        );
-
-        // Landing a build manifest releases the gate on the next drive pass.
-        std::fs::write(greenfield_repo.join("Cargo.toml"), "[workspace]\n").unwrap();
-        assert!(
-            rt.campaign.spec.drive(&rt.owned_campaign_context(), &snapshot).await.unwrap(),
-            "the remaining slices must be claimed once the manifest exists"
-        );
-        let after_manifest = claimed_slice_ids(&rt, &slice_ids);
-        assert_eq!(
-            after_manifest.len(),
-            3,
-            "the manifest releases the deferred siblings; claimed {after_manifest:?}"
-        );
-
-        let intent = rt.store.list_dispatch_attempts(&first_wave[0], 1).unwrap().pop().unwrap();
-        let task = rt.store.get_task(&intent.bg_task_id).unwrap().expect("first slice dispatch reaches a durable queued task");
-        let planned = parse_worktree(&task).expect("queued slice has a planned worktree");
-        assert!(Path::new(&planned.path).starts_with(&rt.core_ctx.project_root), "spec dispatch worktree escaped its fixture: {}", planned.path);
-        let config = rt.core_ctx.worktrees.lock().unwrap().clone();
-        let materialized = crate::worktree::materialize_task_worktree(&config, planned).unwrap();
-        assert!(Path::new(&materialized.path).join(".git").is_file(), "the dispatch path must exercise actual worktree creation");
-        drop(held_slot);
-
-        let _ = std::fs::remove_dir_all(&greenfield_repo);
-    }
-
-    #[tokio::test]
-    async fn non_greenfield_dispatch_claims_every_ready_slice_in_one_pass() {
-        let recorder = Arc::new(FakeRouteCooldownRecorder::default());
-        *recorder.select_result.lock().unwrap() = Some(Ok(successful_mason_route()));
-        let rt = runtime_with_cooldown_recorder(recorder);
-        let campaign_id = "ct_non_greenfield_gate";
-        let repo = rt.core_ctx.project_root.join("non-greenfield-repo");
-        std::fs::create_dir_all(&repo).unwrap();
-        std::fs::write(repo.join("Cargo.toml"), "[workspace]\n").unwrap();
-
-        let slice_ids = seed_spec_dispatch_campaign(&rt, campaign_id, &repo, 3);
-        let snapshot = rt
-            .store
-            .get_consult_snapshot(campaign_id)
-            .unwrap()
-            .expect("spec snapshot");
-
-        assert!(rt.campaign.spec.drive(&rt.owned_campaign_context(), &snapshot).await.unwrap());
-        let claimed = claimed_slice_ids(&rt, &slice_ids);
-        assert_eq!(
-            claimed.len(),
-            3,
-            "a repo with a manifest is untouched by the gate; claimed {claimed:?}"
-        );
-
-        let _ = std::fs::remove_dir_all(&repo);
-    }
-
-    #[tokio::test]
     async fn v1_slice_dispatch_on_broca_records_one_selection_for_broca() {
         #[derive(Default)]
         struct SliceRouter(std::sync::Mutex<Vec<RouteSelectInput>>);
@@ -16509,7 +16427,7 @@ Add to constraints: The cookbook is at 1.2.0 (`packages/menu/package.json`). The
             drop(conn);
             let refusal = crate::spec::slice_evidence::freeze_for_mint(
                 &rt.store, &rt.core_ctx.projects_consumer, campaign_id, Vec::new(),
-            ).await.unwrap_err();
+            ).await.unwrap_err().to_string();
             assert!(refusal.starts_with("Spec evidence couldn't be resolved"), "{refusal}");
             for part in citation.split(['@', ':']) {
                 assert!(refusal.contains(part), "{citation}: {refusal}");
@@ -16621,7 +16539,7 @@ Add to constraints: The cookbook is at 1.2.0 (`packages/menu/package.json`). The
         let reason = gap["reason"].as_str().unwrap();
         assert!(reason.contains("no such path at commit"), "{gap}");
         assert!(!reason.contains("names no registered sibling root"), "{gap}");
-        let refusal = crate::spec::slice_evidence::freeze_for_mint(&rt.store, &rt.core_ctx.projects_consumer, campaign_id, Vec::new()).await.unwrap_err();
+        let refusal = crate::spec::slice_evidence::freeze_for_mint(&rt.store, &rt.core_ctx.projects_consumer, campaign_id, Vec::new()).await.unwrap_err().to_string();
         assert!(refusal.contains("`missing.rs` at commit"), "{refusal}");
         assert!(refusal.contains("no such path at commit"), "{refusal}");
     }
@@ -16670,6 +16588,10 @@ Add to constraints: The cookbook is at 1.2.0 (`packages/menu/package.json`). The
         let campaign_id = "ct_mint_evidence_admission";
         let repo = rt.core_ctx.project_root.join("mint-evidence-caller");
         let pin = compact_evidence_repo(&repo, "mint evidence\n");
+        // Only a registry that answers can say that a repository isn't registered.
+        rt.core_ctx.projects_consumer.store(Arc::new(PinnedSiblingProjects {
+            roots: vec![(repo.canonicalize().unwrap(), "caller".into())],
+        }));
         create_test_campaign(&rt, campaign_id, now_ms());
         let plan = json!({"schema":1,"declared_slice_count":1,"shared_serialized_paths":[],"slices":[{
             "id":"feature","acceptance_criteria":["The feature passes."],"dependencies":[],"file_fence":["src/feature.rs"]
@@ -20942,55 +20864,6 @@ Read the following references.
     }
 
     #[test]
-    fn greenfield_serialization_deferral_defers_siblings_with_the_named_reason() {
-        // The first ready slice launches; siblings (and any slice while one is
-        // already in flight) are deferred with the honest reason.
-        assert_eq!(greenfield_serialization_deferral(true, false, false), None);
-        assert_eq!(
-            greenfield_serialization_deferral(true, true, false),
-            Some(GREENFIELD_SERIALIZATION_DEFERRAL)
-        );
-        assert_eq!(
-            greenfield_serialization_deferral(true, false, true),
-            Some(GREENFIELD_SERIALIZATION_DEFERRAL)
-        );
-        // Non-greenfield repos are never gated, whatever else is true.
-        assert_eq!(greenfield_serialization_deferral(false, true, true), None);
-        assert_eq!(
-            GREENFIELD_SERIALIZATION_DEFERRAL,
-            "greenfield_serialization: waiting for the first slice to land the workspace scaffold"
-        );
-    }
-
-    #[test]
-    fn repo_has_build_manifest_detects_scaffolded_workspaces() {
-        let dir = prefrontal_test_support::scratch_root().join(format!(
-            "alfonso-greenfield-manifest-{}-{}-{:?}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos(),
-            std::thread::current().id(),
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        let dir_str = dir.to_string_lossy().to_string();
-        assert!(
-            !repo_has_build_manifest(&dir_str),
-            "empty dir is greenfield"
-        );
-        for manifest in GREENFIELD_BUILD_MANIFESTS {
-            std::fs::write(dir.join(manifest), "scaffold\n").unwrap();
-            assert!(
-                repo_has_build_manifest(&dir_str),
-                "{manifest} marks the workspace scaffolded"
-            );
-            std::fs::remove_file(dir.join(manifest)).unwrap();
-        }
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
     fn inventory_prose_slice_count_counts_slice_headings_and_numbered_items() {
         // Explicit slice-id markers, several prose styles.
         assert_eq!(
@@ -21356,6 +21229,28 @@ Read the following references.
         assert!(AskStore::get(rt.store.as_ref(), &ask_id).unwrap().unwrap().canceled_at.is_none());
         assert_eq!(rt.store.withdraw_obsolete_spec_park_asks(campaign_id, now_ms()).unwrap(), 0);
         assert!(rt.store.list_campaign_items(campaign_id).unwrap().is_empty());
+
+        // A branch nobody named doesn't stop its campaign when it is stale.
+        let unnamed = "ct_stale_unnamed_ref_mint";
+        create_test_campaign(&rt, unnamed, now_ms());
+        let conn = rusqlite::Connection::open(&rt.core_ctx.sqlite_path).unwrap();
+        conn.execute(
+            "UPDATE consult SET consult_kind='spec',phase='mint',round=-1,phase_epoch=4,caller_directory=?2,
+                    prompt_json=json_set(prompt_json,'$.unnamedIntegrationRef','main') WHERE consult_id=?1",
+            rusqlite::params![unnamed, repo.to_string_lossy().to_string()],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE campaign SET phase='mint',round_cursor=-1,phase_epoch=4,spec_rounds_used=1,
+                    slice_plan_json=?2,spec_document_json=?3,integration_ref='main' WHERE campaign_id=?1",
+            rusqlite::params![unnamed, slice_plan.to_string(), document.to_string()],
+        )
+        .unwrap();
+        drop(conn);
+        authorize_test_spec_mint(&rt, unnamed, now_ms());
+        let snapshot = rt.store.get_consult_snapshot(unnamed).unwrap().unwrap();
+        assert!(rt.campaign.spec_drive_mint_seam(rt.owned_campaign_ports(), &snapshot).await.unwrap());
+        assert!(!rt.store.list_campaign_items(unnamed).unwrap().is_empty());
 
         git(&["update-ref", "-d", "refs/remotes/origin/main"]);
         let campaign = rt.store.get_campaign(campaign_id).unwrap().unwrap();
@@ -24395,6 +24290,7 @@ Read the following references.
     #[tokio::test]
     async fn exhausted_merge_ladder_parks_for_the_owner_and_admits_refire() {
         let rt = runtime();
+        crate::runtime_tests::spec_campaign::gather_evidence::ensure_git_repo(&rt.core_ctx.project_root);
         let spec_id = "ct_spec_merge_ladder_parks";
         let now = now_ms();
         let attempt = seed_spec_aggregator_merge(&rt, spec_id, now);
@@ -25139,6 +25035,7 @@ Read the following references.
     }
 
     fn prepare_fold_budget_refire(rt: &ManagerRuntime, id: &str) {
+        crate::runtime_tests::spec_campaign::gather_evidence::ensure_git_repo(&rt.core_ctx.project_root);
         let draft_path = rt.core_ctx.project_root.join("fold-budget-root.md");
         std::fs::write(&draft_path, crate::runtime_tests::spec_campaign::campaign_scaffolding::valid_spec_draft()).unwrap();
         let connection = rusqlite::Connection::open(&rt.core_ctx.sqlite_path).unwrap();
@@ -28264,8 +28161,14 @@ Read the following references.
     }
 
     include!("spec/broca_runaway_loop_tests.rs");
+    include!("spec/campaign_branch_tests.rs");
     include!("spec/coding_worker_admission_tests.rs");
     include!("spec/discarded_slice_tests.rs");
+    include!("spec/new_project_tests.rs");
+    include!("spec/subfolder_project_tests.rs");
+    include!("spec/registry_outage_tests.rs");
+    include!("spec/citation_prose_tests.rs");
+    include!("spec/first_commit_tests.rs");
 
     /// Drive one sent spec member through the due-attempt driver after Broca ended its run
     /// with `error`, the way the consult loop meets it live.
@@ -33481,39 +33384,16 @@ async fn pre_cut_roster_does_not_park_a_spec_panel_of_one() {
         assert!(error.message.contains("provider/model"), "{}", error.message);
     }
 
-    /// Without `integration_ref` a campaign reads its root's HEAD as it always
-    /// did, even when another branch of that root has diverged.
-    #[tokio::test]
-    async fn campaign_without_integration_ref_reads_evidence_at_head() {
-        let f = campaign_root_project();
-        let rt = campaign_root_runtime(&f);
-        let (_, main_head) = diverge_integration_branch(Path::new(&f.second));
-        let draft = campaign_root_draft(&f, "head.md", &format!("root: {}\n", f.second));
-        let receipt = rt
-            .campaign.start_athena_request(rt.owned_campaign_ports(), campaign_root_fire_params(&f.home, &draft), "athena.consult")
-            .await
-            .expect("a draft without integration_ref fires");
-        let consult_id = receipt["consultId"].as_str().unwrap().to_string();
-        let consult = rt.store.get_consult(&consult_id).unwrap().unwrap();
-        assert_eq!(consult.evidence_head_sha.as_deref(), Some(main_head.as_str()));
-        assert_eq!(consult.evidence_ref, None, "no ref is recorded for a HEAD pin");
-        let gather_root = rt.campaign.evidence_read_root(rt.campaign_ports(), &consult).await.unwrap();
-        assert!(!gather_root.join("src/integration_only.rs").exists());
-        assert_eq!(
-            std::fs::read_to_string(gather_root.join("src/lib.rs")).unwrap(),
-            "// main-only edit\n"
-        );
-    }
-
     /// A draft's `read_only` paths must be repository-relative and must exist
-    /// where slices are cut from: the integration ref's commit when the draft
-    /// names one, the campaign root's working tree otherwise. Each invalid
-    /// declaration refuses the fire and records nothing.
+    /// where slices are cut from: the integration ref's commit, or the default
+    /// branch's when the draft names none. Each invalid declaration refuses the
+    /// fire and records nothing.
     #[tokio::test]
     async fn invalid_read_only_paths_are_refused_at_fire() {
         let f = campaign_root_project();
         let rt = campaign_root_runtime(&f);
         diverge_integration_branch(Path::new(&f.second));
+        campaign_root_git(Path::new(&f.second), &["branch", "-M", "main"]);
         let before = consult_count(&rt);
         let at_ref = |read_only: &str| format!("root: {}\nintegration_ref: work/integration\nread_only: [{read_only}]\n", f.second);
         for (name, front_matter, expected) in [
@@ -33522,9 +33402,9 @@ async fn pre_cut_roster_does_not_park_a_spec_panel_of_one() {
             ("glob.md", at_ref("crates/*/src/"), "must be a repository-relative file or directory"),
             ("missing.md", at_ref("crates/missing/"), "read_only paths do not exist at integration ref work/integration: crates/missing/"),
             ("file-as-dir.md", at_ref("src/lib.rs/"), "read_only paths do not exist at integration ref work/integration: src/lib.rs/"),
-            // Present only on the integration branch, so absent from the root's
-            // checked-out main line when no integration_ref is named.
-            ("no-ref.md", format!("root: {}\nread_only: [src/integration_only.rs]\n", f.second), "read_only paths do not exist at the campaign root: src/integration_only.rs"),
+            // Present only on the integration branch, so absent from the default
+            // branch when no integration_ref is named.
+            ("no-ref.md", format!("root: {}\nread_only: [src/integration_only.rs]\n", f.second), "read_only paths do not exist at integration ref main: src/integration_only.rs"),
         ] {
             let draft = campaign_root_draft(&f, name, &front_matter);
             let error = rt
@@ -35735,6 +35615,7 @@ macro_rules! spec_manager_athena_v2_driver_tests_items {
     #[tokio::test]
     async fn failed_mint_only_refire_without_route_is_admitted_without_an_owner_record() {
         let rt = runtime();
+        crate::runtime_tests::spec_campaign::gather_evidence::ensure_git_repo(&rt.core_ctx.project_root);
         let source_id = "ct_mint_only_without_owner_decision";
         create_test_campaign(&rt, source_id, now_ms());
         let document = SpecDocument {
@@ -36140,6 +36021,35 @@ macro_rules! spec_manager_athena_v2_driver_tests_items {
         assert!(notice.contains("resolved from this refire's integration_ref"), "{supplied}");
     }
 
+    /// The branch keeps that nobody named it: a refire isn't refused
+    /// because it is stale. `work integrate` names a branch.
+    #[tokio::test]
+    async fn a_refire_carries_an_unnamed_branch_as_unnamed() {
+        use crate::runtime_tests::spec_campaign::campaign_scaffolding::runtime_behavior_tests::campaign_root_git;
+        let (rt, repo, pinned, _) = refire_evidence_pin_fixture();
+        let source_id = "ct_refire_evidence_pin_source";
+        let conn = rusqlite::Connection::open(&rt.core_ctx.sqlite_path).unwrap();
+        conn.execute("UPDATE consult SET prompt_json=json_set(prompt_json,'$.unnamedIntegrationRef','campaign/carried') WHERE consult_id=?1", [source_id]).unwrap();
+        let root = Path::new(&repo);
+        campaign_root_git(root, &["remote", "add", "origin", "./no-such-remote"]);
+        campaign_root_git(root, &["update-ref", "refs/remotes/origin/campaign/carried", &pinned]);
+        campaign_root_git(root, &["branch", "-q", "--set-upstream-to=origin/campaign/carried", "campaign/carried"]);
+        let refire = || rt.dispatch("athena.consult", json!({
+            "prompt": "", "callerKind": "primary", "callerSession": "parent", "callerProviderId": "provider",
+            "callerDirectory": repo, "availableModels": ["mock/model"], "refire": source_id, "mode": "mint_only"
+        }));
+        let receipt = refire().await.expect("the unreachable remote of an unnamed branch refuses nothing");
+        assert!(receipt["notice"].as_str().unwrap().starts_with("`campaign/carried` couldn't be refreshed from its remote ("), "{receipt}");
+        let id = receipt["consultId"].as_str().unwrap();
+        let consult = rt.store.get_consult(id).unwrap().unwrap();
+        assert_eq!(consult.evidence_head_sha.as_deref(), Some(pinned.as_str()), "the source's pin is kept");
+        assert_eq!(serde_json::from_str::<Value>(&consult.prompt_json).unwrap()["unnamedIntegrationRef"], "campaign/carried");
+
+        conn.execute("UPDATE consult SET phase='failed' WHERE consult_id=?1", [id]).unwrap();
+        conn.execute("UPDATE consult SET prompt_json=json_set(prompt_json,'$.specEvidenceRepinIntegrationRef','campaign/carried') WHERE consult_id=?1", [source_id]).unwrap();
+        assert_eq!(refire().await.unwrap_err().code, "integration_ref_fetch_failed");
+    }
+
     async fn assert_integrate_then_refire_repins(prompt_file: bool) {
         let (rt, repo, pinned, integrated_tip) = refire_evidence_pin_fixture();
         let source_id = "ct_refire_evidence_pin_source";
@@ -36294,6 +36204,7 @@ macro_rules! spec_manager_athena_v2_driver_tests_items {
     #[tokio::test]
     async fn mint_only_refire_of_an_over_ceiling_lineage_reaches_mint_intake() {
         let rt = runtime();
+        crate::runtime_tests::spec_campaign::gather_evidence::ensure_git_repo(&rt.core_ctx.project_root);
         let source_id = "ct_mint_only_over_ceiling_lineage";
         create_test_campaign(&rt, source_id, now_ms());
         crate::runtime_tests::spec_campaign::spec::owner_loop_unit_tests::seed_frozen_spec_aggregator(&rt, source_id);

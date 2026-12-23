@@ -1318,6 +1318,11 @@ pub struct AthenaConsultParams {
     /// since the source fired. Never read from the wire.
     #[serde(skip)]
     pub inherited_evidence_pin: Option<InheritedEvidencePin>,
+    /// Set by a spec refire whose source campaign runs on a branch nobody named. The
+    /// assembled draft writes that branch down, and it still isn't a branch the
+    /// owner chose. Never read from the wire.
+    #[serde(skip)]
+    pub(crate) unnamed_integration_ref: Option<String>,
     #[serde(default)]
     campaign: Option<Value>,
     /// The project root a spec campaign runs in when its draft names one with

@@ -4,7 +4,7 @@ use super::merge::publish_folded_spec_document;
 use super::*;
 use crate::spec::state::SliceFenceRepairSource;
 use prefrontal_base::task_lifecycle::coding_worker_admission::WORKSPACE_HEAD_NO_CODING_WORKERS;
-use prefrontal_base::worktree::HYDRATION_FROZEN_INPUTS;
+use prefrontal_base::worktree::{new_project, HYDRATION_FROZEN_INPUTS};
 use prefrontal_core_store::inbox::CoreNoticeOutcome;
 use prefrontal_core_store::{DispatchReconcileIntent, DispatchTaskStatus};
 use std::borrow::Cow;
@@ -37,6 +37,70 @@ impl DispatchFenceInputs {
 /// merge is missing from the campaign integration branch.
 const MISSING_PREDECESSOR_RETRY: &str = "Retry after the merge is on the branch";
 const MISSING_PREDECESSOR_CANCEL: &str = "Cancel the slice";
+
+/// The option that checks a slice again when it had no commit to start from.
+const NO_BASE_RETRY: &str = "Try again";
+
+/// What kept a slice's check from finding the commit the slice starts from. The
+/// check has no base then, so no answer can launch the slice; only a new check can.
+enum MissingBase {
+    /// The campaign's branch doesn't exist.
+    Branch(String),
+    /// Git failed, or the check ran out of time.
+    Unchecked(String),
+}
+
+impl MissingBase {
+    fn check(&self, rearm_at: Option<i64>, prompt: &str) -> Value {
+        let offending = match self {
+            Self::Branch(branch) => json!({"refs": [branch], "paths": [], "gates": []}),
+            Self::Unchecked(reason) => {
+                json!({"checks": [reason], "refs": [], "paths": [], "gates": []})
+            }
+        };
+        json!({"rearm_at": rearm_at, "base": null, "prompt": prompt, "offending": offending})
+    }
+
+    fn of(check: &Value) -> Option<Self> {
+        if check["base"].is_string() {
+            return None;
+        }
+        let offending = &check["offending"];
+        Some(match offending["refs"][0].as_str() {
+            Some(branch) => Self::Branch(branch.to_owned()),
+            None => Self::Unchecked(
+                offending["checks"][0]
+                    .as_str()
+                    .unwrap_or("no commit was found")
+                    .to_owned(),
+            ),
+        })
+    }
+
+    fn question(&self, campaign_id: &str, slice_id: &str) -> String {
+        match self {
+            Self::Branch(branch) => format!("{slice_id} can't start: the branch `{branch}` doesn't exist any more. Create it again, or name another one with work(action=\"integrate\", id=\"{campaign_id}\", integration_ref=\"<branch>\"). Then choose \"{NO_BASE_RETRY}\"."),
+            Self::Unchecked(reason) => format!("{slice_id} can't start: its brief couldn't be checked ({reason}). Choose \"{NO_BASE_RETRY}\" to check it again."),
+        }
+    }
+}
+
+/// The branch a campaign's slices start from and the commit it is at now.
+fn dispatch_base(root: &str, reference: Option<&str>) -> Result<(String, String), MissingBase> {
+    use prefrontal_base::worktree::{campaign_branch, campaign_branch_name, campaign_branch_tip};
+    let unchecked =
+        |error: prefrontal_base::worktree::Refusal| MissingBase::Unchecked(error.message);
+    let name = campaign_branch_name(root, reference).map_err(unchecked)?;
+    let branch = campaign_branch(root, Some(&name)).map_err(|error| {
+        if error.code == "integration_ref_not_found" {
+            MissingBase::Branch(name.clone())
+        } else {
+            unchecked(error)
+        }
+    })?;
+    let tip = campaign_branch_tip(root, &branch).map_err(unchecked)?;
+    Ok((branch, tip))
+}
 
 impl CampaignService {
     /// The request id of the owner ask that holds a slice because a settled
@@ -524,6 +588,12 @@ impl CampaignService {
     }
 
     pub fn spec_dispatch_drift_identity(check: &Value) -> Value {
+        // Git's words differ from pass to pass; the question they lead to doesn't.
+        if check.get("base").is_some_and(Value::is_null)
+            && matches!(MissingBase::of(check), Some(MissingBase::Unchecked(_)))
+        {
+            return json!("unchecked");
+        }
         let mut offending = Self::spec_dispatch_pending_drift(check)
             .cloned()
             .unwrap_or(Value::Null);
@@ -745,6 +815,43 @@ impl CampaignService {
                 .map_err(|error| ManagerOpError::store(error.to_string()))?;
             return Ok(false);
         }
+        if MissingBase::of(check).is_some() {
+            // Every pass checks again, so the slice starts by itself once there is a
+            // commit. An answer that didn't bring one is asked again: a held slice
+            // never waits without an open question.
+            let ask = match existing {
+                Some(ask) if ask.canceled_at.is_some() || ask.auto_proceeded_at.is_some() => {
+                    return Ok(false);
+                }
+                Some(ask) if ask.answer.is_some() => {
+                    let (replacement, input) =
+                        Self::spec_dispatch_reask(snapshot, item, check, &request_id)?;
+                    ports
+                        .store()
+                        .reask_spec_dispatch_check(
+                            item,
+                            check,
+                            &replacement,
+                            &ask,
+                            &input,
+                            now_ms(),
+                        )
+                        .map_err(ManagerOpError::store)?;
+                    return Ok(false);
+                }
+                Some(ask) => ask,
+                None => AskStore::record(
+                    ports.store().as_ref(),
+                    &Self::spec_dispatch_check_ask_input(snapshot, item, check)?,
+                )
+                .map_err(|e| ManagerOpError::store(e.to_string()))?,
+            };
+            ports
+                .store()
+                .ensure_campaign_ask_wake(&ask)
+                .map_err(|error| ManagerOpError::store(error.to_string()))?;
+            return Ok(false);
+        }
         let Some(offending) = Self::spec_dispatch_pending_drift(check) else {
             // A clean refresh no longer needs the former hold's permission.
             AskStore::mark_pending_canceled_by_request_id(
@@ -769,21 +876,10 @@ impl CampaignService {
                             && answer.trim() != legacy_accept
                             && !Self::spec_dispatch_option_matches(answer, cancel)
                     }) {
-                        let ordinal = check["answer_reask_count"]
-                            .as_u64()
-                            .unwrap_or(0)
-                            .checked_add(1)
-                            .ok_or_else(|| {
-                                ManagerOpError::corrupt("dispatch check reask count overflow")
-                            })?;
-                        let root = check["answer_reask_root"].as_str().unwrap_or(&request_id);
-                        let mut replacement = check.clone();
-                        replacement["request_id"] = json!(format!("{root}-reask-{ordinal}"));
-                        replacement["answer_reask_root"] = json!(root);
-                        replacement["answer_reask_count"] = json!(ordinal);
-                        replacement["unmatched_answer"] = json!(answer);
-                        let input =
-                            Self::spec_dispatch_check_ask_input(snapshot, item, &replacement)?;
+                        let mut unmatched = check.clone();
+                        unmatched["unmatched_answer"] = json!(answer);
+                        let (replacement, input) =
+                            Self::spec_dispatch_reask(snapshot, item, &unmatched, &request_id)?;
                         ports
                             .store()
                             .reask_spec_dispatch_check(
@@ -827,6 +923,27 @@ impl CampaignService {
         Ok(false)
     }
 
+    /// The check and the question that replace an answered one that still holds.
+    fn spec_dispatch_reask(
+        snapshot: &ConsultSnapshot,
+        item: &prefrontal_core::work_graph::types::WorkItemRecord,
+        check: &Value,
+        request_id: &str,
+    ) -> Result<(Value, RecordAskInput), ManagerOpError> {
+        let ordinal = check["answer_reask_count"]
+            .as_u64()
+            .unwrap_or(0)
+            .checked_add(1)
+            .ok_or_else(|| ManagerOpError::corrupt("dispatch check reask count overflow"))?;
+        let root = check["answer_reask_root"].as_str().unwrap_or(request_id);
+        let mut replacement = check.clone();
+        replacement["request_id"] = json!(format!("{root}-reask-{ordinal}"));
+        replacement["answer_reask_root"] = json!(root);
+        replacement["answer_reask_count"] = json!(ordinal);
+        let input = Self::spec_dispatch_check_ask_input(snapshot, item, &replacement)?;
+        Ok((replacement, input))
+    }
+
     pub fn spec_dispatch_check_ask_input(
         snapshot: &ConsultSnapshot,
         item: &prefrontal_core::work_graph::types::WorkItemRecord,
@@ -853,6 +970,49 @@ impl CampaignService {
                     AskOption { label: MISSING_PREDECESSOR_CANCEL.into(), description: None, tradeoff: None, recommended: Some(false) },
                 ]),
                 answer_kind: Some(AskAnswerKind::Single), urgency: Some(AskUrgency::High), blocking: Some(true), asked_at: Some(now_ms()),
+            });
+        }
+        if let Some(missing) = MissingBase::of(check) {
+            let slice_id = &item.id;
+            let option = |label: &str, recommended| AskOption {
+                label: label.into(),
+                description: None,
+                tradeoff: None,
+                recommended: Some(recommended),
+            };
+            return Ok(RecordAskInput {
+                request_id: Some(request_id),
+                recipient_kind: AskRecipientKind::ParentSession,
+                asker_session_id: snapshot.consult.consult_id.clone(),
+                task_id: Some(slice_id.clone()),
+                parent_session_id: snapshot.consult.caller_session.clone(),
+                owner_instance_id: Some("broca".into()),
+                question: missing.question(&snapshot.consult.consult_id, slice_id),
+                context: Some(
+                    serde_json::to_string_pretty(check)
+                        .map_err(|e| ManagerOpError::store(e.to_string()))?,
+                ),
+                why_it_matters: Some(
+                    "The slice's worker starts from this branch's newest commit.".into(),
+                ),
+                reversibility: Some(0.8),
+                scope: Some("campaign slice dispatch".into()),
+                material_damage: Some(false),
+                refs: Some(vec![slice_id.clone()]),
+                default_decision: Some("hold".into()),
+                silence_policy: Some(AskSilencePolicy {
+                    mode: SilencePolicyMode::Block,
+                    wait_until: None,
+                    effective_autonomy: 0.0,
+                }),
+                options: Some(vec![
+                    option(NO_BASE_RETRY, true),
+                    option("Cancel the slice", false),
+                ]),
+                answer_kind: Some(AskAnswerKind::Single),
+                urgency: Some(AskUrgency::High),
+                blocking: Some(true),
+                asked_at: Some(now_ms()),
             });
         }
         let mut decision = check.clone();
@@ -1996,24 +2156,16 @@ impl CampaignService {
             "wi:{}:{}:s",
             campaign.campaign_id, campaign.spec_rounds_used
         );
-        // Greenfield serialization gate: a campaign whose execution directory
-        // has no build manifest at the repo root is greenfield, and parallel
-        // first-wave slices would each scaffold the whole workspace, in layouts
-        // that can't be merged. While greenfield, keep at most one slice in
-        // flight and defer the rest until the first slice lands the scaffold.
-        // The filesystem is re-checked every pass, so the gate self-clears the
-        // moment a manifest appears at the root.
-        let greenfield_serialized = !repo_has_build_manifest(&snapshot.consult.repository_root());
         let unsettled = ports
             .store()
             .list_dispatch_reconciliation(&campaign.campaign_id)
             .map_err(|error| ManagerOpError::store(error))?;
-        // A slice claimed in an earlier pass that has not settled yet is still
-        // in flight; a greenfield first wave must not start a second scaffolder
-        // while one is running.
-        let slice_in_flight = unsettled
+        // The slice that is running, or that this pass starts. In a project without
+        // source files it lays the project out, and the others wait for it.
+        let mut running_slice = unsettled
             .iter()
-            .any(|intent| intent.item_id.starts_with(&prefix) && !intent.item_id.ends_with('v'));
+            .find(|intent| intent.item_id.starts_with(&prefix) && !intent.item_id.ends_with('v'))
+            .map(|intent| intent.item_id.clone());
         for intent in unsettled {
             advanced |= self
                 .spec_reconcile_dispatch_intent(ports.clone(), snapshot, &intent)
@@ -2069,11 +2221,8 @@ impl CampaignService {
             .caller_session
             .as_deref()
             .ok_or_else(|| ManagerOpError::corrupt("spec dispatcher has no caller session"))?;
-        // Greenfield serialization: while the workspace has no build manifest,
-        // claim at most one slice per drive pass (and none while a slice is
-        // already in flight); siblings are deferred honestly until the scaffold
-        // lands and the gate self-clears.
-        let mut claimed_this_pass = false;
+        let mut runs_alone = None;
+        let mut waits_for = None;
         // Published once per pass, on the first slice that reaches its brief.
         let mut published_spec: Option<(String, SpecDocument)> = None;
         let mut draft_intent = None;
@@ -2082,7 +2231,26 @@ impl CampaignService {
         // the first slice reaches that check.
         let mut campaign_paths: Option<std::collections::BTreeMap<String, Vec<String>>> = None;
         let mut dispatch_evidence = None;
+        // Fences and briefs name files from the top of the checkout, and a slice's own
+        // checkout is cut and hydrated from there. Launches keep the project's folder.
+        let campaign_root = snapshot.consult.repository_root();
+        let checkout_top = prefrontal_base::worktree::checkout_top(&campaign_root);
         for item in ready {
+            // Decided before anything is checked, so a waiting slice costs nothing.
+            if let Some(running) = &running_slice {
+                let alone = match runs_alone {
+                    Some(alone) => alone,
+                    None => *runs_alone.insert(
+                        self.first_slice_runs_alone(ports.as_ref(), snapshot, &campaign)
+                            .await?,
+                    ),
+                };
+                if alone {
+                    waits_for = running.rsplit(':').next().map(str::to_owned);
+                    new_project::set_first_slice_wait(&campaign.campaign_id, waits_for.as_deref());
+                    continue;
+                }
+            }
             // Both an environment-fault retry and a launch deferral use one
             // cadence registry. Do not let ordinary recovery scanning claim a
             // successor while a previous attempt is still waiting for its turn.
@@ -2335,14 +2503,11 @@ impl CampaignService {
                 slot => {
                     let document = serde_json::from_str(&campaign.spec_document_json)
                         .map_err(|error| ManagerOpError::corrupt(error.to_string()))?;
-                    let relative = publish_folded_spec_document(
-                        &snapshot.consult.repository_root(),
-                        &campaign,
-                        Some(&document),
-                    )
-                    .inspect_err(|error| {
-                        eprintln!("[{PREFRONTAL_MODULE_ID}] WARN: {}", error.message);
-                    })?;
+                    let relative =
+                        publish_folded_spec_document(&checkout_top, &campaign, Some(&document))
+                            .inspect_err(|error| {
+                                eprintln!("[{PREFRONTAL_MODULE_ID}] WARN: {}", error.message);
+                            })?;
                     slot.insert((relative, document))
                 }
             };
@@ -2391,9 +2556,7 @@ impl CampaignService {
                 .work_item_file_fence(&item.id)
                 .map_err(ManagerOpError::store)?;
             let check = {
-                let root = prefrontal_core::stored_path::resolve_stored_path(
-                    snapshot.consult.repository_root(),
-                );
+                let root = prefrontal_core::stored_path::resolve_stored_path(&checkout_top);
                 let evidence = Arc::clone(dispatch_evidence.get_or_insert_with(|| {
                     Arc::new(crate::spec::slice_evidence::dispatch_read_paths(
                         &snapshot.consult,
@@ -2421,20 +2584,12 @@ impl CampaignService {
                 // thread. Each child has a kill deadline and the whole check is bounded.
                 let work = tokio::task::spawn_blocking(move || {
                     use prefrontal_base::task_lifecycle::brief_validation as validation;
-                    let reference = prefrontal_base::worktree::campaign_branch(
+                    let (reference, base) = match dispatch_base(
                         root.to_str().unwrap_or_default(),
                         integration_ref.as_deref(),
-                    )
-                    .ok();
-                    let base = reference.as_deref().and_then(|reference| {
-                        prefrontal_base::worktree::campaign_branch_tip(
-                            root.to_str().unwrap_or_default(),
-                            reference,
-                        )
-                        .ok()
-                    });
-                    let Some(base) = base else {
-                        return json!({"rearm_at": rearm_at, "base": null, "prompt": brief, "offending": {"refs": [reference.unwrap_or_else(|| "integration branch".into())], "paths": [], "gates": []}});
+                    ) {
+                        Ok(found) => found,
+                        Err(missing) => return missing.check(rearm_at, &brief),
                     };
                     // Check predecessors even when the brief check is cached:
                     // a restamp or branch rewrite can invalidate a formerly safe base.
@@ -2490,7 +2645,8 @@ impl CampaignService {
                 let mut checked = match tokio::time::timeout(Duration::from_secs(30), work).await {
                     Ok(result) => result.map_err(|e| ManagerOpError::store(e.to_string()))?,
                     Err(_) => {
-                        json!({"rearm_at": item.rearm_at, "base": null, "prompt": "", "offending": {"checks": ["brief validation exceeded its 30 second deadline"], "paths": [], "gates": [], "refs": []}})
+                        MissingBase::Unchecked("the check took longer than 30 seconds".into())
+                            .check(item.rearm_at, "")
                     }
                 };
                 if let Some(previous) = cached.as_ref() {
@@ -2694,7 +2850,7 @@ impl CampaignService {
                     .preserve_campaign_slice_retry(
                         ports.as_ref(),
                         previous_bg,
-                        &snapshot.consult.repository_root(),
+                        &checkout_top,
                         base_sha,
                     )
                     .await?;
@@ -2801,19 +2957,6 @@ impl CampaignService {
                 item.rearm_at,
             );
             let background_task_id = dispatch_task_id(&intent_id);
-            // Greenfield serialization: defer this sibling honestly while the
-            // workspace scaffold has not landed yet (see the gate setup above).
-            if let Some(reason) = greenfield_serialization_deferral(
-                greenfield_serialized,
-                claimed_this_pass,
-                slice_in_flight,
-            ) {
-                eprintln!(
-                    "[{PREFRONTAL_MODULE_ID}] WARN: spec dispatch {intent_id} deferred: {reason}"
-                );
-                continue;
-            }
-            let campaign_root = snapshot.consult.repository_root();
             // Internal docs and scripts cited by the spec come from the bound
             // checkout, not the slice's base commit. Add their hydration notice
             // after validating the brief against the base and choosing the retry prompt.
@@ -2854,7 +2997,7 @@ impl CampaignService {
                 .chain(campaign_output_fences.iter().flatten())
                 .map(String::as_str);
             prompt.push_str(&crate::spec::slice_evidence::dispatch_context_notice(
-                &prefrontal_core::stored_path::resolve_stored_path(&campaign_root),
+                &prefrontal_core::stored_path::resolve_stored_path(&checkout_top),
                 &prompt,
                 spec_context,
                 output_fences,
@@ -2960,10 +3103,45 @@ impl CampaignService {
                 self.spec
                     .clear_spec_dispatch_reprobes_for_item(&campaign.campaign_id, &item.id);
             }
-            claimed_this_pass = true;
+            running_slice = Some(item.id.clone());
             advanced = true;
         }
+        if waits_for.is_none() {
+            new_project::set_first_slice_wait(&campaign.campaign_id, None);
+        }
         Ok(advanced)
+    }
+
+    /// Whether the campaign's other slices wait for the running one: nothing has
+    /// settled yet, and the commit they start from has no source file and no build
+    /// file. What lies uncommitted in the project's folder doesn't count, because no
+    /// slice would see it.
+    async fn first_slice_runs_alone(
+        &self,
+        ports: &dyn CampaignPorts,
+        snapshot: &ConsultSnapshot,
+        campaign: &CampaignRecord,
+    ) -> Result<bool, ManagerOpError> {
+        if !ports
+            .store()
+            .settled_campaign_slice_refs(&campaign.campaign_id)
+            .map_err(ManagerOpError::store)?
+            .is_empty()
+        {
+            return Ok(false);
+        }
+        let root = snapshot.consult.repository_root();
+        let reference = campaign.integration_ref.clone();
+        // A commit that can't be read keeps no slice waiting: the slice's own check
+        // reads it again and asks.
+        tokio::task::spawn_blocking(move || {
+            dispatch_base(&root, reference.as_deref())
+                .ok()
+                .and_then(|(_, commit)| new_project::is_new_project(&root, &commit).ok())
+                .unwrap_or(false)
+        })
+        .await
+        .map_err(|error| ManagerOpError::store(error.to_string()))
     }
 
     /// Prepare routing demand for dispatch, without selecting under the

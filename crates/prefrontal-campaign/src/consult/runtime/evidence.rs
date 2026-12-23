@@ -2508,6 +2508,14 @@ pub fn consult_uncovered_dirty_paths(
         repository_directory,
         included_paths,
     ) {
+        // Before the first commit every file is uncommitted, and the panel reads the
+        // folder itself.
+        Ok(paths)
+            if !paths.is_empty()
+                && prefrontal_base::worktree::repository_has_no_commit(repository_directory) =>
+        {
+            Ok(Vec::new())
+        }
         Ok(paths) => Ok(paths),
         Err(prefrontal_base::worktree::WorktreeError::Git(error))
             if error.contains("not a git repository") =>

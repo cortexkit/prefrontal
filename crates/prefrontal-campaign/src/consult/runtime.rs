@@ -7,6 +7,7 @@ mod account_pause;
 mod admission;
 mod attempts;
 mod chair_credit;
+mod citation_wait;
 mod drive;
 mod evidence;
 #[path = "harvest.rs"]

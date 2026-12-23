@@ -275,13 +275,17 @@ pub(super) fn dispatch_read_paths(
     if let Ok(document) = reviewed::load(&campaign.spec_document_json, campaign.spec_rounds_used) {
         if let Ok(Some(frozen)) = &document.frozen {
             let canonical_root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+            // The project's folder can be a subfolder of the checkout at `root`; the
+            // paths frozen from it still start at the top.
+            let project =
+                prefrontal_core::stored_path::resolve_stored_path(consult.repository_root());
             for file in &frozen.files {
                 if let (Some(source), Some(path)) = (
                     file.provenance["sourceRoot"].as_str(),
                     file.provenance["path"].as_str(),
                 ) {
                     let source = Path::new(source);
-                    if source == root || source == canonical_root {
+                    if source == root || source == canonical_root || source == project {
                         paths.local_reads.insert(path.to_owned());
                     } else {
                         paths
@@ -491,18 +495,66 @@ pub async fn freeze_for_mint(
     consumer: &SharedProjectsConsumer,
     campaign_id: &str,
     slice_texts: Vec<String>,
-) -> Result<String, String> {
+) -> Result<String, CitationFailure> {
     let campaign = store
         .get_campaign(campaign_id)
         .map_err(|e| e.to_string())?
-        .ok_or("slice campaign missing")?;
+        .ok_or_else(|| "slice campaign missing".to_string())?;
     let plan = campaign_plan(store, campaign_id, slice_texts)?;
     let evidence = gather_plan(consumer, plan).await?;
+    require_checked(&evidence)?;
     require_resolved(&evidence)?;
     let mut document: Value = serde_json::from_str(&campaign.spec_document_json)
         .map_err(|e| format!("slice spec document: {e}"))?;
     document["frozenSliceEvidence"] = reviewed::freeze(evidence, campaign.spec_rounds_used);
-    serde_json::to_string(&document).map_err(|e| e.to_string())
+    serde_json::to_string(&document).map_err(|e| e.to_string().into())
+}
+
+/// Why a spec's citations weren't accepted.
+#[derive(Debug)]
+pub enum CitationFailure {
+    /// Some citation is wrong; the text names each one.
+    Unresolved(String),
+    Unchecked(UncheckedCitations),
+}
+
+/// Citations that nobody could check, because the project registry or Git gave no
+/// answer. They may all be right.
+#[derive(Debug)]
+pub struct UncheckedCitations {
+    service: String,
+    pub reason: String,
+}
+
+impl UncheckedCitations {
+    /// What `work show` says while the campaign waits.
+    pub(crate) fn wait_text(&self, since_ms: i64) -> String {
+        let since = chrono::DateTime::from_timestamp_millis(since_ms)
+            .map(|at| at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+            .unwrap_or_else(|| since_ms.to_string());
+        let Self { service, reason } = self;
+        let citations = if service == GIT {
+            "citations"
+        } else {
+            "citations of other repositories"
+        };
+        format!("Waiting for {service} since {since}: {citations} can't be checked ({reason}). The campaign resumes by itself.")
+    }
+}
+
+impl From<String> for CitationFailure {
+    fn from(message: String) -> Self {
+        Self::Unresolved(message)
+    }
+}
+
+impl std::fmt::Display for CitationFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unresolved(message) => f.write_str(message),
+            Self::Unchecked(unchecked) => write!(f, "{}", unchecked.reason),
+        }
+    }
 }
 
 /// Resolve citations in the proposed folded spec before accepting its round. The plan
@@ -514,7 +566,7 @@ pub async fn validate_fold(
     campaign_id: &str,
     document: &SpecDocument,
     slice_plan: Option<&SpecSlicePlan>,
-) -> Result<(), String> {
+) -> Result<(), CitationFailure> {
     let slice_texts = slice_plan
         .into_iter()
         .flat_map(|plan| plan.slices.iter())
@@ -529,13 +581,14 @@ pub async fn validate_fold(
         Some((document, slice_plan)),
     )?;
     let evidence = gather_plan(consumer, plan).await?;
+    require_checked(&evidence)?;
     if evidence.unresolved.is_empty() {
         Ok(())
     } else {
-        Err(format!(
+        Err(CitationFailure::Unresolved(format!(
             "Some citations in the folded spec don't resolve. Reword or remove each one. A path pinned to a moving ref such as main or HEAD, or to a revision that doesn't exist, can't be checked: {}",
             unresolved_details(&evidence)
-        ))
+        )))
     }
 }
 
@@ -585,10 +638,12 @@ pub(crate) async fn preflight_standalone_pins(
     };
     match gather_plan_with_used(consumer, plan, used).await {
         Ok(mut evidence) => {
+            // A citation nobody could check yet is no gap to fix; mint waits for it.
             evidence.unresolved.retain(|entry| {
-                entry["reference"]
-                    .as_str()
-                    .is_some_and(|pin| standalone.contains(pin))
+                entry["unchecked"].is_null()
+                    && entry["reference"]
+                        .as_str()
+                        .is_some_and(|pin| standalone.contains(pin))
             });
             unresolved_details(&evidence)
         }
@@ -597,6 +652,20 @@ pub(crate) async fn preflight_standalone_pins(
             standalone.into_iter().collect::<Vec<_>>().join(", ")
         ),
     }
+}
+
+/// While some citation is unchecked, the wrong ones can't all be named yet, so the
+/// wait comes first.
+fn require_checked(evidence: &SliceEvidence) -> Result<(), CitationFailure> {
+    let unchecked = evidence.unresolved.iter().find_map(|entry| {
+        Some(UncheckedCitations {
+            service: entry["unchecked"].as_str()?.to_owned(),
+            reason: entry["reason"].as_str().unwrap_or("no answer").to_owned(),
+        })
+    });
+    unchecked.map_or(Ok(()), |unchecked| {
+        Err(CitationFailure::Unchecked(unchecked))
+    })
 }
 
 fn require_resolved(evidence: &SliceEvidence) -> Result<(), String> {
@@ -988,6 +1057,37 @@ struct TreeEntry {
     path: String,
 }
 
+const REGISTRY: &str = "the project registry";
+const GIT: &str = "Git";
+
+/// Why a citation has no frozen copy.
+#[derive(Clone, Debug)]
+enum Gap {
+    /// The citation is wrong.
+    Unresolved(String),
+    /// The project registry or Git didn't answer, which says nothing about it.
+    Unchecked(&'static str, String),
+}
+
+impl From<String> for Gap {
+    fn from(reason: String) -> Self {
+        Self::Unresolved(reason)
+    }
+}
+
+impl Gap {
+    fn entry(self, build: impl FnOnce(&str) -> Value) -> Value {
+        match self {
+            Self::Unresolved(reason) => build(&reason),
+            Self::Unchecked(service, reason) => {
+                let mut entry = build(&reason);
+                entry["unchecked"] = json!(service);
+                entry
+            }
+        }
+    }
+}
+
 fn pin_gap(reference: &PinnedReference, root: Option<&Path>, reason: &str) -> Value {
     json!({
         "kind": "pinnedReference", "reference": reference.describe(),
@@ -1008,14 +1108,14 @@ fn resolve_references<'a>(
     roots: &RootDirectory,
     unresolved: &mut Vec<Value>,
 ) -> Vec<(FrozenFile, BTreeSet<&'a PinnedReference>)> {
-    let mut revisions = BTreeMap::<(PathBuf, Revision), Result<String, String>>::new();
-    let mut listings = BTreeMap::<(PathBuf, String), Result<Vec<TreeEntry>, String>>::new();
+    let mut revisions = BTreeMap::<(PathBuf, Revision), Result<String, Gap>>::new();
+    let mut listings = BTreeMap::<(PathBuf, String), Result<Vec<TreeEntry>, Gap>>::new();
     // One copy per file at one revision; several citations of the same file
     // merge their ranges, and any whole-file citation wins.
     let mut groups = BTreeMap::<(PathBuf, String, String), PinnedBlob<'_>>::new();
     for reference in references {
-        let mut gap = |root: Option<&Path>, reason: String| {
-            unresolved.push(pin_gap(reference, root, &reason));
+        let mut gap = |root: Option<&Path>, gap: Gap| {
+            unresolved.push(gap.entry(|reason| pin_gap(reference, root, reason)));
         };
         if !prefrontal_base::worktree::is_safe_relative_path(&reference.path) {
             gap(
@@ -1023,7 +1123,8 @@ fn resolve_references<'a>(
                 format!(
                     "unsafe repository-relative evidence path: {}",
                     reference.path
-                ),
+                )
+                .into(),
             );
             continue;
         }
@@ -1032,23 +1133,20 @@ fn resolve_references<'a>(
                 match roots.named.get(hint) {
                     Some(Ok(root)) => root.clone(),
                     Some(Err(reason)) => {
-                        gap(None, reason.clone());
+                        gap(None, reason.clone().into());
                         continue;
                     }
                     None if !reference.explicit_root_hint && roots.registry_gap.is_none() => {
                         roots.own.clone()
                     }
                     None => {
+                        let unknown = format!("`{hint}` names no registered sibling root");
                         gap(
                             None,
-                            format!(
-                                "`{hint}` names no registered sibling root{}",
-                                roots
-                                    .registry_gap
-                                    .as_deref()
-                                    .map(|gap| format!(" ({gap})"))
-                                    .unwrap_or_default()
-                            ),
+                            match &roots.registry_gap {
+                                Some(silence) => Gap::Unchecked(REGISTRY, silence.clone()),
+                                None => unknown.into(),
+                            },
                         );
                         continue;
                     }
@@ -1089,13 +1187,14 @@ fn resolve_references<'a>(
                 format!(
                     "no such path at {} ({commit})",
                     reference.revision.describe()
-                ),
+                )
+                .into(),
             );
             continue;
         }
         for entry in matched {
             if let Some(reason) = refused_secret(&entry.path) {
-                gap(Some(&root), format!("{}: {reason}", entry.path));
+                gap(Some(&root), format!("{}: {reason}", entry.path).into());
                 continue;
             }
             if entry.kind != "blob" || !matches!(entry.mode.as_str(), "100644" | "100755") {
@@ -1104,7 +1203,8 @@ fn resolve_references<'a>(
                     format!(
                         "{} is not a regular file at {commit} (mode {})",
                         entry.path, entry.mode
-                    ),
+                    )
+                    .into(),
                 );
                 continue;
             }
@@ -1138,15 +1238,17 @@ fn resolve_references<'a>(
         },
     ) in groups
     {
-        let mut gap = |reason: String| {
+        let mut gap = |gap: Gap| {
             if standalone.is_empty() {
-                unresolved.push(json!({
+                unresolved.push(gap.entry(|reason| json!({
                 "kind": "pinnedReference", "reference": format!("`{path}` at {requested}"),
                 "sourceRoot": root.to_string_lossy(), "revision": commit, "path": path, "reason": reason,
-                }));
+                })));
             } else {
                 for citation in &standalone {
-                    unresolved.push(pin_gap(citation, Some(&root), &format!("{path}: {reason}")));
+                    unresolved.push(gap.clone().entry(|reason| {
+                        pin_gap(citation, Some(&root), &format!("{path}: {reason}"))
+                    }));
                 }
             }
         };
@@ -1158,7 +1260,9 @@ fn resolve_references<'a>(
             }
         };
         if bytes.contains(&0) || std::str::from_utf8(&bytes).is_err() {
-            gap("binary file; only text evidence is hydrated".into());
+            gap("binary file; only text evidence is hydrated"
+                .to_string()
+                .into());
             continue;
         }
         let (bytes, ranges) = match ranges {
@@ -1166,7 +1270,7 @@ fn resolve_references<'a>(
             Some(ranges) => match excerpt(&bytes, &ranges) {
                 Ok((excerpt, selected)) => (excerpt, json!(selected)),
                 Err(reason) => {
-                    gap(reason);
+                    gap(reason.into());
                     continue;
                 }
             },
@@ -1236,14 +1340,15 @@ fn excerpt(bytes: &[u8], ranges: &[(u32, u32)]) -> Result<(Vec<u8>, Vec<(u32, u3
     Ok((out.into_bytes(), merged))
 }
 
-fn resolve_revision(root: &Path, revision: &Revision) -> Result<String, String> {
+fn resolve_revision(root: &Path, revision: &Revision) -> Result<String, Gap> {
     let spec = match revision {
         Revision::Commit(sha) if is_commit_id(sha) => format!("{sha}^{{commit}}"),
         Revision::Commit(_) | Revision::Unpinned(_) => {
             return Err(format!(
                 "{} is not a pinned commit ID; moving refs are refused",
                 revision.describe()
-            ));
+            )
+            .into());
         }
     };
     let output = git(
@@ -1256,21 +1361,22 @@ fn resolve_revision(root: &Path, revision: &Revision) -> Result<String, String> 
             &spec,
         ],
     )
-    .map_err(|_| format!("{} not found in {}", revision.describe(), root.display()))?;
+    .map_err(|gap| match gap {
+        Gap::Unresolved(_) => {
+            format!("{} not found in {}", revision.describe(), root.display()).into()
+        }
+        unchecked => unchecked,
+    })?;
     let commit = String::from_utf8_lossy(&output).trim().to_string();
     if commit.is_empty()
         || matches!(revision, Revision::Commit(sha) if !commit.starts_with(&sha.to_lowercase()))
     {
-        return Err(format!(
-            "{} not found in {}",
-            revision.describe(),
-            root.display()
-        ));
+        return Err(format!("{} not found in {}", revision.describe(), root.display()).into());
     }
     Ok(commit)
 }
 
-fn list_tree(root: &Path, commit: &str) -> Result<Vec<TreeEntry>, String> {
+fn list_tree(root: &Path, commit: &str) -> Result<Vec<TreeEntry>, Gap> {
     let output = git(root, &["ls-tree", "-r", "-z", "--full-tree", commit])?;
     let mut entries = Vec::new();
     for entry in output
@@ -1295,7 +1401,7 @@ fn list_tree(root: &Path, commit: &str) -> Result<Vec<TreeEntry>, String> {
 
 /// Object-store reads only: no hooks, no fsmonitor, no index writes, and no
 /// inherited command-scoped configuration from the daemon's own environment.
-fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
+fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>, Gap> {
     let mut command = prefrontal_process::Command::git();
     command
         .args([
@@ -1317,16 +1423,26 @@ fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
         GIT_DEADLINE,
         || {},
     )
-    .map_err(|error| format!("git {} in {}: {error}", args.join(" "), root.display()))?;
+    .map_err(|error| git_not_run(root, args, &error))?;
     if !output.status.success() {
         return Err(format!(
             "git {} in {} failed: {}",
             args.join(" "),
             root.display(),
             String::from_utf8_lossy(&output.stderr).trim()
-        ));
+        )
+        .into());
     }
     Ok(output.stdout)
+}
+
+fn git_not_run(root: &Path, args: &[&str], error: &std::io::Error) -> Gap {
+    let reason = format!("git {} in {}: {error}", args.join(" "), root.display());
+    if error.kind() == std::io::ErrorKind::TimedOut {
+        Gap::Unchecked(GIT, reason)
+    } else {
+        Gap::Unresolved(reason)
+    }
 }
 
 fn match_paths<'a>(listing: &'a [TreeEntry], requested: &str) -> Vec<&'a TreeEntry> {
@@ -1743,9 +1859,16 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        assert!(evidence
-            .brief_gaps()
-            .contains("names no registered sibling root"));
+        // Nobody answered whether that repository is registered, and the brief says so.
+        let gaps = evidence.brief_gaps();
+        assert!(
+            gaps.contains("`README.md` at missing-sibling commit deadbeef"),
+            "{gaps}"
+        );
+        assert!(
+            gaps.contains("the project registry is unavailable"),
+            "{gaps}"
+        );
         assert!(evidence.files.is_empty());
     }
 
@@ -1853,7 +1976,8 @@ mod tests {
         document.sections.insert("intent".into(), citation.into());
         let error = validate_fold(&store, &consumer, campaign_id, &document, None)
             .await
-            .expect_err("the same citation must block the fold from an ordinary section");
+            .expect_err("the same citation must block the fold from an ordinary section")
+            .to_string();
         assert!(
             error.contains("src/agent_data.rs") && error.contains("commit deadbeef not found"),
             "{error}"
@@ -2354,17 +2478,43 @@ mod tests {
         let mut unresolved = Vec::new();
         assert!(resolve_references(&references, &roots, &mut unresolved).is_empty());
         assert_eq!(unresolved.len(), 2);
-        for entry in unresolved {
-            let reason = entry["reason"].as_str().unwrap();
-            assert!(
-                reason.contains("`as` names no registered sibling root"),
-                "{entry}"
-            );
-            assert!(
-                reason.contains("the project registry did not answer"),
+        for entry in &unresolved {
+            assert_eq!(entry["unchecked"], REGISTRY, "{entry}");
+            assert_eq!(
+                entry["reason"], "the project registry did not answer",
                 "{entry}"
             );
         }
+    }
+
+    /// Only a Git call that ran out of time leaves a citation unchecked. Every other
+    /// failure is an answer.
+    #[test]
+    fn a_git_call_over_its_time_limit_leaves_the_citation_unchecked() {
+        use std::io::{Error, ErrorKind};
+        let root = Path::new("campaign");
+        let failure = |kind| {
+            git_not_run(root, &["ls-tree"], &Error::new(kind, "stopped"))
+                .entry(|reason| json!({"reference": "`x.rs`", "reason": reason}))
+        };
+        let evidence = |entry| SliceEvidence {
+            files: Vec::new(),
+            omitted: Vec::new(),
+            unresolved: vec![entry],
+            internal_docs: Vec::new(),
+        };
+        let Err(CitationFailure::Unchecked(unchecked)) =
+            require_checked(&evidence(failure(ErrorKind::TimedOut)))
+        else {
+            panic!("a call without an answer is no verdict");
+        };
+        assert_eq!(
+            unchecked.wait_text(0),
+            "Waiting for Git since 1970-01-01T00:00:00Z: citations can't be checked (git ls-tree in campaign: stopped). The campaign resumes by itself."
+        );
+        let answered = evidence(failure(ErrorKind::NotFound));
+        assert!(require_checked(&answered).is_ok());
+        assert!(require_resolved(&answered).is_err());
     }
 
     #[test]

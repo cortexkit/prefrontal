@@ -2699,6 +2699,7 @@ pub(super) mod board;
 // ── work-graph domain ───────────────────────────────────────────────────────
 
 mod work_graph {
+    mod campaign_waits_view;
     use super::*;
 
     pub(super) mod rearm;
@@ -3320,6 +3321,8 @@ mod work_graph {
         {
             campaign["reviewArtifacts"] = json!(artifacts);
         }
+        let new_project_wait =
+            prefrontal_base::worktree::new_project::first_slice_wait(&campaign_id);
         let mut rows = Vec::with_capacity(snapshot.rows.len());
         for facts in &snapshot.rows {
             let item = &facts.item;
@@ -3367,9 +3370,8 @@ mod work_graph {
                 "newestExecution": newest_execution,
             });
             // Keep dependency, execution and owner-verification waits distinct from
-            // slices whose only dispatch hold is the campaign's pause.
-            if paused
-                && item.item_type == WorkItemType::Task
+            // slices held only by the campaign's pause or by a new project's first slice.
+            if item.item_type == WorkItemType::Task
                 && item.status == WorkItemStatus::Open
                 && !facts.legacy_parent_only
                 && !facts.infrastructure_failed
@@ -3378,7 +3380,14 @@ mod work_graph {
                 && facts.verification.is_none()
                 && blocked_on.is_empty()
             {
-                row["campaignPaused"] = json!(true);
+                if paused {
+                    row["campaignPaused"] = json!(true);
+                } else if let Some(first) = new_project_wait
+                    .as_ref()
+                    .filter(|first| !item.id.ends_with(&format!(":{first}")))
+                {
+                    row["newProjectWait"] = json!(first);
+                }
             }
             if item.status == WorkItemStatus::Done {
                 if let Some(settlement) = facts.settlement.as_ref() {
@@ -3410,42 +3419,7 @@ mod work_graph {
         if open_attempts != json!([]) {
             view["openAttempts"] = open_attempts;
         }
-        // Waits mint added because fences overlap are listed separately from the
-        // plan's own dependencies, in slice order, so the owner can tell them
-        // apart and drop them with work(action="unblock").
-        let slice_ordinal = |item_id: &str| {
-            items
-                .iter()
-                .find(|entry| entry.item.id == item_id)
-                .and_then(|entry| {
-                    let role = entry.campaign_role.as_deref()?;
-                    let ordinal = role.strip_prefix('s')?.parse::<usize>().ok()?;
-                    Some((ordinal, role.to_string()))
-                })
-        };
-        let mut fence_waits = store
-            .live_fence_waits_for_campaign(&campaign_id)
-            .map_err(|e| store_err(e.to_string()))?
-            .into_iter()
-            .filter_map(|wait| {
-                let (later, slice) = slice_ordinal(&wait.to_id)?;
-                let (earlier, waits_for) = slice_ordinal(&wait.from_id)?;
-                Some((
-                    later,
-                    earlier,
-                    json!({
-                        "slice": slice,
-                        "waitsFor": waits_for,
-                        "sharedPaths": wait.shared_paths,
-                    }),
-                ))
-            })
-            .collect::<Vec<_>>();
-        fence_waits.sort_by_key(|(later, earlier, _)| (*later, *earlier));
-        if !fence_waits.is_empty() {
-            view["fenceWaits"] =
-                Value::Array(fence_waits.into_iter().map(|(_, _, wait)| wait).collect());
-        }
+        campaign_waits_view::add_fence_waits(&mut view, store, &campaign_id, items)?;
         Ok(view)
     }
 

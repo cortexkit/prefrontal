@@ -1095,7 +1095,11 @@ pub(crate) fn evidence_git(repo: &Path, args: &[&str]) -> String {
         let control_repo =
             prepare_evidence_test_repo(&control_runtime, "unpinned-spec-fire-dirty");
         let control_draft_path = control_repo.join("spec.md");
-        std::fs::write(&control_draft_path, valid_spec_draft()).unwrap();
+        // Only a draft that is never built reads the checkout itself. Every other one is
+        // pinned at a branch, named or not.
+        let validation_only =
+            valid_spec_draft().replacen("---\ntitle:", "---\nvalidation_only: true\ntitle:", 1);
+        std::fs::write(&control_draft_path, validation_only).unwrap();
         evidence_git(&control_repo, &["add", "spec.md"]);
         evidence_git(&control_repo, &["commit", "-q", "-m", "unpinned spec draft"]);
         std::fs::write(control_repo.join("rows.rs"), "uncommitted owner edit\n").unwrap();
@@ -15156,6 +15160,7 @@ async fn drive_failed_consult_through_route_retries(
         let other_fact = facts["mock/a"].clone();
         facts.insert("mock/other".into(), other_fact);
         drop(facts);
+        crate::runtime_tests::spec_campaign::gather_evidence::ensure_git_repo(&rt.core_ctx.project_root);
         let draft = rt.core_ctx.project_root.join("provider-wall.md");
         std::fs::write(&draft, crate::runtime_tests::spec_campaign::campaign_scaffolding::valid_spec_draft()).unwrap();
         let conn = rusqlite::Connection::open(&rt.core_ctx.sqlite_path).unwrap();

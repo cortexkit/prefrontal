@@ -1,6 +1,7 @@
 //! Consult drive.
 
 use super::*;
+use crate::campaign::default_branch::unnamed_integration_ref;
 use prefrontal_core_store::MergeDriveWork;
 
 #[path = "partial.rs"]
@@ -582,6 +583,11 @@ impl CampaignService {
                             ports.rearm_recovery(RecoveryRearmSite::ConsultRoutingWait);
                             break 'drive false;
                         }
+                        // Mint has stored its wait for the registry or Git. The pass
+                        // didn't fail, so it spends no strike.
+                        if error.code == prefrontal_base::routing_wait::CITATIONS_UNCHECKED {
+                            break 'drive false;
+                        }
                         let error = match self
                             .defer_spec_refire_owner_answer(ports.clone(), &snapshot, &error, now)
                             .await
@@ -608,6 +614,7 @@ impl CampaignService {
                         let prior = if prior.as_ref().is_some_and(|wait| {
                             wait.reason
                                 .starts_with("spec_refire_owner_answer_pending: ")
+                                || wait.reason == prefrontal_base::routing_wait::CITATIONS_UNCHECKED
                         }) {
                             let _ = ports.store().defer_consult_routing(consult_id, None, None);
                             None
@@ -1236,7 +1243,12 @@ impl CampaignService {
                         normalized["spec"]["validation_notes"] =
                             json!([spec_recommended_sections_note(&missing_recommended)]);
                     }
-                    if let Some(integration_ref) = &draft.integration_ref {
+                    // The draft can name no branch; the fire then recorded the default one.
+                    let integration_ref = draft
+                        .integration_ref
+                        .clone()
+                        .or_else(|| unnamed_integration_ref(&snapshot.consult.prompt_json));
+                    if let Some(integration_ref) = &integration_ref {
                         normalized["spec"]["integration_ref"] = json!(integration_ref);
                     }
                     // Persist the author's deferral declaration on the plan so it
@@ -1291,7 +1303,7 @@ impl CampaignService {
                             rigor_assessed: spec.rigor_assessed.clone(),
                             rigor_user_ceiling,
                             normalized_plan_json,
-                            integration_ref: draft.integration_ref,
+                            integration_ref,
                             rounds_cap: draft.rounds_cap,
                             refired_from,
                             evidence_reused_from: evidence_reused_from_prompt(

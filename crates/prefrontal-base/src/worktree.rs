@@ -27,9 +27,11 @@ use task_checkout::same_filesystem_path;
 pub use task_checkout::{recreate_task_worktree_from_branch, task_checkout_is_missing};
 
 mod branch_slug;
+mod campaign_branch;
 mod campaign_settlement;
 mod delivery_tree;
 mod evidence_overlay;
+pub mod new_project;
 pub use evidence_overlay::{
     materialize_evidence_worktree, with_materialized_evidence_worktree, EvidenceWorktree,
 };
@@ -38,13 +40,19 @@ mod evidence_backup;
 mod repository_ref;
 mod settlement_ref;
 use branch_slug::slugify;
+use campaign_branch::local_branch_ref_exists;
+pub use campaign_branch::{
+    campaign_branch, campaign_branch_name, campaign_branch_tip, checked_out_branch,
+    paths_added_between, prepare_campaign_integration_branch, prepare_default_campaign_branch,
+};
 #[cfg(test)]
 use campaign_settlement::resolve_campaign_landing_refs;
 pub(crate) use campaign_settlement::{check_campaign_settlement, CampaignSettlementInput};
 use delivery_tree::*;
 use repository_ref::resolve_task_base_sha;
 pub use repository_ref::{
-    repository_head_sha, repository_ref_sha, repository_ref_sha_at_root, repository_root,
+    checkout_top, repository_has_no_commit, repository_head_sha, repository_ref_sha,
+    repository_ref_sha_at_root, repository_root,
 };
 use settlement_ref::{resolve_merged_ref, MergedRefRead};
 
@@ -1914,66 +1922,6 @@ fn writable_integration_ref(repo_path: &str, reference: Option<&str>) -> Result<
     Ok(resolved)
 }
 
-/// Campaign integration points must move as deliveries land, not freeze a commit.
-pub fn campaign_branch(repo_path: &str, reference: Option<&str>) -> Result<String, Refusal> {
-    let branch = match reference {
-        // Older campaigns can store the fully qualified spelling of a local
-        // branch. It still moves as slices land; normalize it, not a tag or SHA.
-        Some(reference) => reference
-            .strip_prefix("refs/heads/")
-            .unwrap_or(reference)
-            .to_string(),
-        None => {
-            let remote = git(
-                repo_path,
-                &[
-                    "symbolic-ref",
-                    "--quiet",
-                    "--short",
-                    "refs/remotes/origin/HEAD",
-                ],
-            )
-            .ok();
-            let default = remote
-                .and_then(|name| name.strip_prefix("origin/").map(str::to_owned))
-                .or_else(|| {
-                    ["main", "master"]
-                        .into_iter()
-                        .find(|branch| local_branch_ref_exists(repo_path, branch))
-                        .map(str::to_owned)
-                });
-            match default {
-                Some(branch) => branch,
-                None => integration_branch(repo_path)?
-                    .trim_start_matches("refs/heads/")
-                    .to_string(),
-            }
-        }
-    };
-    if (branch.len() >= 7 && branch.bytes().all(|byte| byte.is_ascii_hexdigit()))
-        || branch.starts_with("refs/")
-        || git(
-            repo_path,
-            &["check-ref-format", &format!("refs/heads/{branch}")],
-        )
-        .is_err()
-    {
-        return Err(Refusal::new("integration_ref_not_branch", format!("integration_ref {branch:?} must be a branch name, not a commit SHA or revision expression; the integration branch must move as slices land")));
-    }
-    if !local_branch_ref_exists(repo_path, &branch) {
-        return Err(Refusal::new("integration_ref_not_found", format!("integration branch {branch} does not exist in {repo_path}; create the branch there before setting integration_ref")));
-    }
-    Ok(branch)
-}
-
-pub fn campaign_branch_tip(repo_path: &str, branch: &str) -> Result<String, Refusal> {
-    resolve_commit_ref(
-        repo_path,
-        &format!("refs/heads/{branch}"),
-        "campaign integration branch",
-    )
-}
-
 /// Configured remotes distinguish pushed branches from orphan tracking namespaces.
 pub fn configured_remotes(repo_path: &str) -> Result<BTreeSet<String>, String> {
     let output = git_raw_until(
@@ -2159,173 +2107,6 @@ pub fn validate_campaign_integration_branch(
         }
     }
     Ok(resolved)
-}
-
-/// Refresh only the configured upstream, then advance the integration branch only
-/// when its tip is an ancestor of that upstream's tip.
-/// A checked-out branch advances through merge so Git updates its ref, index and
-/// files together. A branch without a checkout uses a compare-and-swap ref update.
-pub fn prepare_campaign_integration_branch(
-    repo_path: &str,
-    reference: &str,
-) -> Result<(CampaignIntegrationBranch, Option<String>), Refusal> {
-    let resolved = resolve_campaign_integration_branch(repo_path, reference)?;
-    let branch_ref = format!("refs/heads/{}", resolved.branch);
-    if !matches!(resolved.upstream, CampaignUpstreamStatus::NoUpstream) {
-        let remote = campaign_internal_git_text(
-            repo_path,
-            &[
-                "for-each-ref",
-                "--format=%(upstream:remotename)",
-                &branch_ref,
-            ],
-        )?;
-        let remote_ref = campaign_internal_git_text(
-            repo_path,
-            &[
-                "for-each-ref",
-                "--format=%(upstream:remoteref)",
-                &branch_ref,
-            ],
-        )?;
-        let upstream_ref = campaign_git_text(
-            repo_path,
-            &["for-each-ref", "--format=%(upstream)", &branch_ref],
-        )?;
-        if remote != "." && !upstream_ref.starts_with("refs/remotes/") {
-            return Err(Refusal::new("integration_ref_unsafe_upstream", format!(
-                "integration_ref {} maps its remote upstream into {upstream_ref}, not a remote-tracking ref; no fetch or branch update was attempted. Remove that mapping before retrying; inspect it with `git -C {} config --get-all {}`",
-                resolved.branch, quote_shell_argument(repo_path), quote_shell_argument(&format!("remote.{remote}.fetch"))
-            )));
-        }
-        let refspec = format!("+{remote_ref}:{upstream_ref}");
-        let fetch = campaign_internal_git_output(
-            repo_path,
-            &["fetch", "--no-tags", "--", &remote, &refspec],
-        )?;
-        if !fetch.status.success() {
-            return Err(Refusal::new("integration_ref_fetch_failed", format!(
-                "could not fetch integration_ref {} upstream: {}; run `git -C {} fetch --no-tags -- {} {}` and retry",
-                resolved.branch, git_failure(&fetch), quote_shell_argument(repo_path), quote_shell_argument(&remote), quote_shell_argument(&refspec)
-            )));
-        }
-    }
-    let resolved = resolve_campaign_integration_branch(repo_path, reference)?;
-    let CampaignUpstreamStatus::Tracked(upstream) = &resolved.upstream else {
-        return validate_campaign_integration_branch(repo_path, reference)
-            .map(|branch| (branch, None));
-    };
-    if upstream.ahead > 0 && upstream.behind > 0 {
-        return Err(Refusal::new("integration_ref_diverged_from_upstream", format!(
-            "integration_ref {} at {} has diverged from upstream {} at {} ({} ahead, {} behind); reconcile manually, starting with `git -C {} log --left-right --oneline {}...{}`; no branch or checkout was changed",
-            resolved.branch, resolved.sha, upstream.reference, upstream.sha, upstream.ahead, upstream.behind,
-            quote_shell_argument(repo_path), quote_shell_argument(&branch_ref), quote_shell_argument(&upstream.reference)
-        )));
-    }
-    if upstream.behind == 0 {
-        return Ok((resolved, None));
-    }
-    let listing =
-        campaign_internal_git_text(repo_path, &["worktree", "list", "--porcelain", "-z"])?;
-    let mut checkouts = Vec::new();
-    let mut detached_checkouts = Vec::new();
-    let mut path = None;
-    for field in listing.split('\0') {
-        if let Some(value) = field.strip_prefix("worktree ") {
-            path = Some(value.to_string());
-        } else if field.strip_prefix("branch ") == Some(branch_ref.as_str()) {
-            if let Some(path) = path.take() {
-                checkouts.push(path);
-            }
-        } else if field == "detached" {
-            if let Some(path) = path.take() {
-                detached_checkouts.push(path);
-            }
-        }
-    }
-    // Rebase detaches HEAD but still reserves its original branch. Treat that
-    // worktree as a holder instead of updating the branch underneath the rebase.
-    for checkout in detached_checkouts {
-        for owner_path in campaign_git_paths(
-            &checkout,
-            &["rebase-merge/head-name", "rebase-apply/head-name"],
-        )? {
-            match std::fs::read_to_string(&owner_path) {
-                Ok(owner) if owner.trim() == branch_ref => {
-                    checkouts.push(checkout);
-                    break;
-                }
-                Ok(_) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => {
-                    return Err(Refusal::new(
-                        "git_unavailable",
-                        format!(
-                            "cannot inspect rebase branch ownership at {}: {error}",
-                            owner_path.display()
-                        ),
-                    ))
-                }
-            }
-        }
-    }
-    // Inspect every registered holder, including branches forcibly checked out
-    // twice. Never update multiple checkouts independently of their shared ref.
-    for checkout in &checkouts {
-        require_campaign_checkout_idle(checkout, &resolved.branch)?;
-        let dirty = campaign_internal_git_text(
-            checkout,
-            &[
-                "status",
-                "--porcelain=v1",
-                "--untracked-files=no",
-                "--ignore-submodules=none",
-            ],
-        )?;
-        if !dirty.is_empty() {
-            return Err(Refusal::new("integration_ref_dirty_checkout", format!(
-                "integration_ref {} cannot fast-forward from {} to {}: checkout {checkout} has uncommitted changes to tracked files; inspect with `git -C {} status --short --untracked-files=no`, commit or save those changes, then retry; no branch or checkout was changed",
-                resolved.branch, resolved.sha, upstream.sha, quote_shell_argument(checkout)
-            )));
-        }
-    }
-    if checkouts.len() > 1 {
-        return Err(Refusal::new("integration_ref_multiple_checkouts", format!(
-            "integration_ref {} is checked out in multiple worktrees: {}; detach all but one before retrying; inspect with `git -C {} worktree list --porcelain`; no branch or checkout was changed",
-            resolved.branch, checkouts.join(", "), quote_shell_argument(repo_path)
-        )));
-    }
-    if let Some(checkout) = checkouts.first() {
-        let update = campaign_internal_git_output(
-            checkout,
-            &["merge", "--ff-only", "--no-edit", &upstream.sha],
-        )?;
-        if !update.status.success() {
-            return Err(Refusal::new("integration_ref_checkout_update_failed", format!(
-                "could not fast-forward integration_ref {} in checkout {checkout}: {}; inspect with `git -C {} status --short` before retrying",
-                resolved.branch, git_failure(&update), quote_shell_argument(checkout)
-            )));
-        }
-    } else {
-        let update = campaign_internal_git_output(
-            repo_path,
-            &["update-ref", &branch_ref, &upstream.sha, &resolved.sha],
-        )?;
-        if !update.status.success() {
-            return Err(Refusal::new("integration_ref_update_failed", format!(
-                "integration_ref {} moved while fast-forwarding: {}; inspect with `git -C {} status --short` before retrying",
-                resolved.branch, git_failure(&update), quote_shell_argument(repo_path)
-            )));
-        }
-    }
-    let notice = format!(
-        "Fast-forwarded integration_ref {} from {} to {} (upstream {}).",
-        resolved.branch, resolved.sha, upstream.sha, upstream.reference
-    );
-    Ok((
-        resolve_campaign_integration_branch(repo_path, reference)?,
-        Some(notice),
-    ))
 }
 
 fn require_campaign_checkout_idle(checkout: &str, branch: &str) -> Result<(), Refusal> {
@@ -7333,62 +7114,6 @@ fn pool_cleanup_git(cwd: &str, args: &[&str]) -> Result<String, String> {
     #[cfg(any(test, feature = "test-support"))]
     increment_pool_counter(&REMOVE_POOL_WORKTREE_GIT_LAUNCHES, cwd);
     git(cwd, args)
-}
-
-/// Loose and packed refs need no Git process. Reftable repositories delegate the
-/// query to Git because their refs are not represented by those files.
-fn local_branch_ref_exists(repo_root: &str, branch: &str) -> bool {
-    if branch.is_empty() {
-        return false;
-    }
-    let git_dir = Path::new(repo_root).join(".git");
-    let git_dir = if git_dir.is_dir() {
-        git_dir
-    } else if git_dir.is_file() {
-        let Ok(text) = std::fs::read_to_string(&git_dir) else {
-            return false;
-        };
-        let Some(rest) = text.lines().find_map(|line| line.strip_prefix("gitdir:")) else {
-            return false;
-        };
-        let dir = Path::new(rest.trim());
-        let resolved = if dir.is_absolute() {
-            dir.to_path_buf()
-        } else {
-            Path::new(repo_root).join(dir)
-        };
-        let commondir = resolved.join("commondir");
-        if let Ok(common) = std::fs::read_to_string(commondir) {
-            let common_path = Path::new(common.trim());
-            if common_path.is_absolute() {
-                common_path.to_path_buf()
-            } else {
-                resolved.join(common_path)
-            }
-        } else {
-            resolved
-        }
-    } else {
-        return false;
-    };
-    if git_dir.join("reftable").is_dir() {
-        // A failed lookup must not silently skip branch cleanup.
-        return !local_branch_ref_is_missing(repo_root, branch);
-    }
-    if git_dir.join("refs/heads").join(branch).is_file() {
-        return true;
-    }
-    let Ok(packed) = std::fs::read_to_string(git_dir.join("packed-refs")) else {
-        return false;
-    };
-    let wanted = format!("refs/heads/{branch}");
-    packed.lines().any(|line| {
-        let line = line.trim();
-        if line.is_empty() || line.starts_with('#') || line.starts_with('^') {
-            return false;
-        }
-        line.split_whitespace().nth(1) == Some(wanted.as_str())
-    })
 }
 
 pub fn delete_pool_branch(repo_root: &str, branch: &str) -> Result<(), WorktreeError> {
