@@ -336,6 +336,10 @@ impl EventReader for crate::manager_runtime::ManagerRuntime {
     }
 
     async fn catalog_changed(&self) -> Result<(), ReadFailure> {
+        // First, so that held work doesn't wait for the refresh below.
+        if let Some(policy) = &self.catalog_policy {
+            policy.hint_changed();
+        }
         self.routing_recorder()
             .refresh_catalog_event()
             .await

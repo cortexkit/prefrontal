@@ -651,6 +651,12 @@ fn receipt_tx_with_rpc(
             }
         }
     }
+    if returned_items > 0 {
+        // The items wait again, so a catalog hold that released this send must be
+        // free to release their next one. This transaction does both: items
+        // returned without freeing their hold could never be sent again.
+        super::head_catalog::abandon(tx, id, now)?;
+    }
     if matches!(outcome, ReceiptOutcome::Landed)
         && report.changed_items > 0
         && attempt.adapter == super::RUNNER_HEAD_ADAPTER

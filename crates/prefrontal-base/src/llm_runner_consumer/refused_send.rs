@@ -675,7 +675,11 @@ impl super::LlmRunnerEffectExecutor {
         state.pending_answer_ids.retain(|id| id != effect_id);
         super::record_send_refusal(state, send_id, error.to_string());
         self.update_run_state(&task.background_task_id, state.clone())?;
-        self.end_catalog_hold(&task.background_task_id, effect_id)?;
+        self.end_catalog_hold(
+            &task.background_task_id,
+            effect_id,
+            error["provider_code"].as_str(),
+        )?;
         remove_refused_send(&self.store, &task.background_task_id, effect_id, now_ms())
             .map_err(crate::effect_dispatch::DispatchError::Executor)?;
         Ok(DispatchOutcome::Terminal {

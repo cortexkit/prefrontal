@@ -11300,19 +11300,13 @@ impl crate::effect_dispatch::EffectExecutor for LlmRunnerEffectExecutor {
                     ) => {
                         state.last_send = previous_send;
                         state.session_send_scope = previous_session_scope;
-                        record_send_refusal(
-                            &mut state,
-                            effect_id,
-                            format!("capability_refused: {err}"),
-                        );
+                        let message = format!("capability_refused: {err}");
+                        record_send_refusal(&mut state, effect_id, message.clone());
                         self.update_run_state(&task.background_task_id, state)?;
                         Ok((
                             DispatchOutcome::Terminal {
                                 error_code: Some("capability_refused".into()),
-                                error_json: Some(
-                                    json!({"message": format!("capability_refused: {err}")})
-                                        .to_string(),
-                                ),
+                                error_json: Some(json!({"message": message}).to_string()),
                             },
                             None,
                         ))
@@ -11342,7 +11336,11 @@ impl crate::effect_dispatch::EffectExecutor for LlmRunnerEffectExecutor {
                         )? {
                             return Ok((outcome, None));
                         }
-                        self.end_catalog_hold(&task.background_task_id, effect_id)?;
+                        self.end_catalog_hold(
+                            &task.background_task_id,
+                            effect_id,
+                            Some(&body.code),
+                        )?;
                         if refused_retry.is_some() {
                             self.drop_kept_send(&task, effect_id)?;
                         }

@@ -135,10 +135,11 @@ impl CatalogRun {
 }
 
 impl CatalogPolicy {
-    /// Recognize a typed provider code in a short view. Refetch the full run
-    /// before making any hold or continuation decision from that observation.
+    /// Whether a run's `provider_code` names the withdrawal and holds can be taken.
+    /// A session head or a run event carries the code without the cause or the
+    /// progress, so read the run's full status before holding or continuing it.
     pub fn observes_run_code(&self, provider_code: Option<&str>) -> bool {
-        provider_code == Some(CODE)
+        provider_code == Some(CODE) && self.takes_holds()
     }
 
     /// Check correlation before treating a status reply, including `unknown`,
@@ -158,6 +159,7 @@ impl CatalogPolicy {
 
     /// Use only on the error returned by the actual `session.send` dispatch.
     /// In particular, never pass a failed run converted to a module error.
+    /// `None` also when no hold can be taken.
     pub fn direct_send_refusal(
         &self,
         sent: &CatalogSend,
@@ -194,7 +196,7 @@ impl CatalogPolicy {
         message: &str,
         detail: Option<&Value>,
     ) -> Option<CatalogBlock> {
-        if code != CODE || !sent.is_named() {
+        if code != CODE || !sent.is_named() || !self.takes_holds() {
             return None;
         }
         Some(CatalogBlock {
@@ -210,7 +212,8 @@ impl CatalogPolicy {
     }
 
     /// Use a reply from `session.send_status`. `status_for` names the route
-    /// and send queried, not IDs inferred from the reply or current head.
+    /// and send queried, not IDs inferred from the reply or current head. This
+    /// is evidence only: ask `takes_holds` before holding anything on it.
     pub fn queued_refusal(
         &self,
         sent: &CatalogSend,

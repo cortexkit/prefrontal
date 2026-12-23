@@ -2777,6 +2777,10 @@ mod catalog_withdrawn {
         {
             Box::pin(async { self.0.lock().unwrap().clone() })
         }
+
+        fn is_missing(&self) -> bool {
+            *self.0.lock().unwrap() == CatalogTrust::Absent
+        }
     }
 
     struct Rig {
@@ -3616,5 +3620,59 @@ mod catalog_withdrawn {
             1,
             "the ordinary recovery takes the stop over"
         );
+    }
+
+    /// Nothing would ever release a hold, so the ordinary recovery takes a stop over,
+    /// also after the continuation of a turn that was held before.
+    #[tokio::test]
+    async fn without_a_trust_file_a_stopped_turn_gets_the_ordinary_retry() {
+        for (held_before, queued) in [(false, false), (true, false), (true, true)] {
+            let case = format!("held_before={held_before}, queued={queued}");
+            let rig = Rig::new();
+            if held_before {
+                rig.stopped_turn().await;
+                *rig.trust.lock().unwrap() = CatalogTrust::Absent;
+                rig.script([if queued { Next::Queue } else { Next::Refuse }]);
+                rig.drive(HALF_MINUTE).await;
+                let sends = rig.sends();
+                assert_eq!(sends.len(), 2, "{case}");
+                assert!(is_continuation(&sends[1]), "{case}");
+                if queued {
+                    let continuation = rig.send_ids().pop().unwrap();
+                    rig.refuse_queued(&continuation, "run-refused");
+                    rig.drive(15_000).await;
+                }
+                assert!(rig.turn_hold().is_none(), "{case}");
+                assert_eq!(broca_provider_retry(&rig.task()).attempts, 0, "{case}");
+                rig.see("run-1").await;
+            } else {
+                *rig.trust.lock().unwrap() = CatalogTrust::Absent;
+                rig.stopped_turn().await;
+            }
+            assert!(rig.turn_hold().is_none(), "{case}");
+            assert_eq!(broca_provider_retry(&rig.task()).attempts, 1, "{case}");
+        }
+    }
+
+    #[tokio::test]
+    async fn without_a_trust_file_a_refused_prompt_is_not_held() {
+        for held_before in [false, true] {
+            let rig = Rig::new();
+            if held_before {
+                rig.script([Next::Refuse]);
+                rig.prompt("work").await;
+                assert_eq!(held_inputs(&rig.task()).len(), 1);
+            }
+            *rig.trust.lock().unwrap() = CatalogTrust::Absent;
+            rig.script([Next::Refuse]);
+            if held_before {
+                rig.drive(HALF_MINUTE).await;
+                assert_eq!(rig.sends().len(), 2, "the held prompt goes out once more");
+            } else {
+                rig.prompt("work").await;
+            }
+            assert!(held_inputs(&rig.task()).is_empty());
+            assert!(slot_prompt(&rig.task()).is_none(), "refused as before");
+        }
     }
 }

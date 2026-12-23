@@ -41,6 +41,164 @@ fn user_view(effective: Value) -> subc_protocol::config::ConfigView {
     )
 }
 
+/// A runner whose model list is withdrawn.
+struct Withdrawn;
+
+#[async_trait::async_trait]
+impl prefrontal_base::inbox::runner_head::RunnerHeadSender for Withdrawn {
+    async fn send(&self, _: &str, _: Value) -> Result<Value, subc_protocol::ErrorBody> {
+        Err(subc_protocol::ErrorBody::new("catalog_withdrawn", ""))
+    }
+}
+
+/// Deliver one message to a head on that runner. Returns whether a hold keeps it.
+async fn holds_a_refused_message(prepared: &PreparedStartup) -> bool {
+    use cortexkit_role_agent_inbox::post::{Attention, Content, Notice};
+    use prefrontal_core_store::inbox::{
+        head_catalog::{HeadCatalogKind, HeadCatalogScope},
+        ActivityObservation, BytesCommit, ClaimReply, ClaimTrigger, InboxClaim, InboxContext,
+        InboxTarget, RenderedMember,
+    };
+    use prefrontal_core_store::runner_head::RunnerHeadBinding;
+
+    let store = &prepared.store;
+    let head = "startup-catalog-head";
+    store
+        .register_inbox_test_head(head, "opencode", "ses_startup_catalog")
+        .unwrap();
+    store
+        .record_runner_head_plan(
+            &RunnerHeadBinding {
+                agent_id: head.into(),
+                runner_module: "fixture-runner".into(),
+                harness: "opencode".into(),
+                native_session: "ses_startup_catalog".into(),
+                project_root: "/startup-catalog".into(),
+                model: json!({"provider":"fixture", "model":"fixture"}),
+                plan: json!({}),
+                plan_identity: "fixture-plan".into(),
+                host_started_at_ms: None,
+                adopted_at_ms: None,
+            },
+            1,
+        )
+        .unwrap();
+    store
+        .mark_runner_head_adopted(head, "fixture-plan", 1)
+        .unwrap();
+    let target = InboxTarget::Head(head.into());
+    let item = store
+        .inbox_insert(
+            &InboxContext::core("fixture_notice", Attention::Wake),
+            &target,
+            &Notice::new("message", Content::text("Fixture input"), Attention::Wake),
+            &[],
+            2,
+        )
+        .unwrap()
+        .unwrap()
+        .item_id
+        .unwrap();
+    let ClaimReply::Claimed(claim) = store
+        .inbox_claim(&InboxClaim {
+            expected_residence_epoch: store
+                .inbox_target_residence(&target)
+                .unwrap()
+                .unwrap()
+                .epoch,
+            target,
+            candidate_ids: vec![item.clone()],
+            trigger: ClaimTrigger::UserInput,
+            observation: ActivityObservation {
+                boot_id: "startup-catalog".into(),
+                sequence: 1,
+                idle: true,
+                capabilities: json!({}),
+            },
+            ride_only_ids: vec![],
+            now_ms: 3,
+        })
+        .unwrap()
+    else {
+        panic!("expected the message to be claimed")
+    };
+    let id = claim.attempt.attempt_id;
+    store
+        .inbox_commit_bytes(&BytesCommit {
+            attempt_id: id.clone(),
+            members: vec![RenderedMember {
+                item_id: item,
+                kept: true,
+                render_failed: false,
+                counted_only: false,
+            }],
+            bytes: b"fixture".to_vec(),
+            bytes_hash: "fixture".into(),
+            wire_request: json!({"send_id":claim.attempt.send_id}),
+            named_unconfirmed: vec![],
+            ride_only_ids: vec![],
+            now_ms: 4,
+        })
+        .unwrap();
+    assert!(store.inbox_mark_sending(&id, 5).unwrap());
+    let attempt = store.inbox_attempt(&id).unwrap().unwrap();
+    let scope = HeadCatalogScope::of_attempt(&attempt).unwrap();
+    prefrontal_base::inbox::runner_head::RunnerHeadAdapter::new(
+        Arc::clone(store),
+        Arc::new(Withdrawn),
+    )
+    .with_head_catalog(prepared.manager.catalog_policy_for_tests())
+    .deliver(attempt)
+    .await;
+    store
+        .inbox_head_catalog_hold(&scope, HeadCatalogKind::PendingInbox)
+        .unwrap()
+        .is_some()
+}
+
+#[tokio::test]
+async fn startup_follows_the_trust_file_of_the_model_catalog() {
+    for trust_file in [true, false] {
+        let scratch = prefrontal_test_support::ScratchDir::new("startup-catalog-trust");
+        // Core's store is in its own folder in the data directory.
+        let path = scratch.path().join("core/core.sqlite");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        if trust_file {
+            let file = scratch.path().join("fusiform/catalog-trust.json");
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            let record = json!({"format":"cortexkit-catalog-trust/v1", "state":"withdrawn",
+                "id":"0123456789abcdef0123456789abcdef", "since_ms":1, "key_list_seq":1,
+                "reason":"test"});
+            std::fs::write(file, record.to_string()).unwrap();
+        }
+        let descriptor =
+            prefrontal_core_store::dev_descriptor("startup-catalog-trust", path.to_string_lossy());
+        let handler = CoreHandler::new(
+            PREFRONTAL_MODULE_ID.to_owned(),
+            scratch.path().join("missing-connection.json"),
+            RequestLedger::new(),
+            ProjectsRegistryConfig::default(),
+        );
+        let prepared = handler
+            .prepare_startup(&descriptor, path.clone(), &BootDecision::Normal, None)
+            .unwrap();
+        assert_eq!(holds_a_refused_message(&prepared).await, trust_file);
+        drop(prepared);
+
+        // A safe-mode start opens the store read-only and could not save a hold.
+        let ledger = boot_breaker::ledger_path_for_store(&path);
+        for at_ms in [10, 20] {
+            BootAttempt::begin(ledger.clone(), at_ms).record_failure("store_open", "test failure");
+        }
+        let third = BootAttempt::begin(ledger, 30);
+        assert!(matches!(third.decision(), BootDecision::Breaker(_)));
+        let safe = handler
+            .prepare_startup(&descriptor, path, third.decision(), None)
+            .unwrap();
+        assert!(safe.manager.catalog_policy_for_tests().is_none());
+    }
+}
+
 #[test]
 fn startup_checks_routing_before_inbox_retries() {
     let (_scratch, _handler, prepared) = prepare_non_breaker_startup("startup-inbox-check");

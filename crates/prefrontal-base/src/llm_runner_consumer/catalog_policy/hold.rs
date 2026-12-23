@@ -34,6 +34,9 @@ pub struct CatalogHold {
     pub(super) block: CatalogBlock,
     pub(super) active_send: Option<CatalogSend>,
     pub(super) withdrawn_id: Option<String>,
+    /// The verified trust that last released this hold.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) released_id: Option<String>,
     pub(super) backoff_step: u8,
     pub(super) next_check_at_ms: Option<i64>,
     pub(super) immediate_check_used: bool,
@@ -51,6 +54,7 @@ impl CatalogHold {
             block,
             active_send: None,
             withdrawn_id: None,
+            released_id: None,
             backoff_step: 0,
             next_check_at_ms: None,
             immediate_check_used: false,
@@ -268,9 +272,20 @@ impl CatalogHold {
                     && self.withdrawn_id.as_ref() != Some(id)
                     && (text_ready || self.kind == CatalogHoldKind::Input) =>
             {
-                self.state = CatalogHoldState::Released;
-                self.next_check_at_ms = None;
-                self.bump();
+                if self.released_id.as_ref() != Some(id) {
+                    // The runner may learn of new trust a moment after core does
+                    // and refuse once more. The long waits of the withdrawal
+                    // before it say nothing about how soon that ends.
+                    self.released_id = Some(id.clone());
+                    self.backoff_step = 0;
+                }
+                self.release();
+                return true;
+            }
+            // Nothing will ever say that the catalog is trusted again, so the
+            // work goes back to its ordinary handling, which sends it once more.
+            CatalogTrust::Absent if text_ready || self.kind == CatalogHoldKind::Input => {
+                self.release();
                 return true;
             }
             CatalogTrust::Withdrawn { id }
@@ -287,6 +302,12 @@ impl CatalogHold {
         }
         self.bump();
         true
+    }
+
+    fn release(&mut self) {
+        self.state = CatalogHoldState::Released;
+        self.next_check_at_ms = None;
+        self.bump();
     }
 
     fn wait(&mut self, now_ms: i64) {

@@ -272,6 +272,63 @@ fn a_deferred_continuation_does_not_mint_attempts_inside_its_saved_delay() {
     }
 }
 
+#[test]
+fn a_send_without_a_record_is_held_by_sleep_moves_and_catalog_holds_and_ages_only_between_them() {
+    use crate::inbox::DndLayerKey;
+    use HeadRepeat::*;
+    let (_dir, store, scope) = fixture();
+    let sent = claim_items(&store, &[&post(&store, "lost")]);
+    send(&store, &sent);
+    let id = &sent.attempt.attempt_id;
+    let repeat = |now| store.inbox_head_catalog_repeat(id, now).unwrap().unwrap();
+    assert_eq!(repeat(NOW + 1_000), Free { age_ms: 1_000 });
+
+    // Sleep, without any catalog hold beside it.
+    let sleep = DndLayerKey::UserAgent(HEAD.into());
+    store
+        .inbox_dnd_set(&sleep, NOW + 2_000_000, NOW + 1_000)
+        .unwrap()
+        .unwrap();
+    assert_eq!(repeat(NOW + 500_000), Asleep);
+    store.inbox_dnd_clear(&sleep, NOW + 901_000).unwrap();
+    assert_eq!(repeat(NOW + 902_000), Free { age_ms: 2_000 });
+
+    // A move.
+    let moving = DndLayerKey::MoveHold(HEAD.into());
+    store
+        .inbox_dnd_set(&moving, NOW + 3_000_000, NOW + 902_000)
+        .unwrap()
+        .unwrap();
+    assert_eq!(repeat(NOW + 910_000), Asleep);
+    store.inbox_dnd_clear(&moving, NOW + 1_902_000).unwrap();
+    assert_eq!(repeat(NOW + 1_903_000), Free { age_ms: 3_000 });
+
+    // Another catalog hold of the same head.
+    let stopped = stop(&scope, "turn-hold", HeadCatalogState::Waiting);
+    store
+        .inbox_head_catalog_record_stop(&stopped, None)
+        .unwrap();
+    assert_eq!(repeat(NOW + 2_000_000), Held);
+    assert!(store.inbox_report_progress(id, NOW + 5_000_000).unwrap());
+    release(&store, &stopped);
+    assert_eq!(repeat(NOW + 5_000_000), Held, "its continuation goes first");
+    let released = hold(&store, &scope, HeadCatalogKind::StoppedTurn);
+    store
+        .inbox_head_catalog_retire(&released, NOW + 5_000_000)
+        .unwrap();
+    assert_eq!(repeat(NOW + 5_004_000), Free { age_ms: 4_000 });
+
+    store
+        .with_board_write_for_test(|c| {
+            c.execute(
+                "UPDATE agent SET residence_epoch=2 WHERE agent_id=?1",
+                [HEAD],
+            )
+        })
+        .unwrap();
+    assert_eq!(repeat(NOW + 5_005_000), SessionLeft);
+}
+
 fn refuse(
     store: &AlfonsoCoreStore,
     claimed: &ClaimedInbox,

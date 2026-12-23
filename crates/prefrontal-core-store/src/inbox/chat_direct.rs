@@ -53,6 +53,23 @@ pub struct ConversationMessage {
 const ENTRY_COLUMNS: &str = "entry_id, agent_id, direction, gateway, platform, room_ref, \
      message_ref, reply_to_pmid, author, body, sent_at_ms";
 
+// One index seek per direction. A single `OR` over both makes SQLite open every
+// message either agent ever received to check who sent it. An agent's messages
+// to itself are in one direction only.
+const CONVERSATION_COUNT_SQL: &str = "SELECT
+    (SELECT COUNT(*) FROM peer_messages WHERE sender_agent_id=?1 AND recipient_agent_id=?2)
+    + (SELECT COUNT(*) FROM peer_messages WHERE sender_agent_id=?2 AND recipient_agent_id=?1
+         AND ?1<>?2)";
+
+// SQLite merges the two ordered seeks, so it reads only the rows up to the page's end.
+const CONVERSATION_PAGE_SQL: &str =
+    "SELECT id, sender_agent_id, from_name, body, reply_to_pmid, created_at
+     FROM peer_messages WHERE sender_agent_id=+?1 AND recipient_agent_id=+?2
+     UNION ALL
+     SELECT id, sender_agent_id, from_name, body, reply_to_pmid, created_at
+     FROM peer_messages WHERE sender_agent_id=+?2 AND recipient_agent_id=+?1 AND ?1<>?2
+     ORDER BY created_at DESC, id DESC LIMIT ?3 OFFSET ?4";
+
 fn entry(row: &Row<'_>) -> rusqlite::Result<ExternalChatEntry> {
     Ok(ExternalChatEntry {
         entry_id: row.get(0)?,
@@ -216,6 +233,7 @@ impl AlfonsoCoreStore {
 
     /// One page of the peer messages between two agents in both directions,
     /// oldest first, and the total. `offset` counts back from the newest.
+    /// Discarded messages stay in: their sender must see that they were sent.
     pub fn peer_conversation(
         &self,
         agent_id: &str,
@@ -223,20 +241,12 @@ impl AlfonsoCoreStore {
         limit: i64,
         offset: i64,
     ) -> Result<(Vec<ConversationMessage>, i64), CoreStoreError> {
-        const BETWEEN: &str = "((sender_agent_id = ?1 AND recipient_agent_id = ?2)
-             OR (sender_agent_id = ?2 AND recipient_agent_id = ?1))";
         self.with_read(|conn| {
-            let total = conn.query_row(
-                &format!("SELECT COUNT(*) FROM peer_messages WHERE {BETWEEN}"),
-                params![agent_id, other_agent_id],
-                |row| row.get(0),
-            )?;
+            let total = conn
+                .prepare_cached(CONVERSATION_COUNT_SQL)?
+                .query_row(params![agent_id, other_agent_id], |row| row.get(0))?;
             let mut page = conn
-                .prepare(&format!(
-                    "SELECT id, sender_agent_id, from_name, body, reply_to_pmid, created_at
-                     FROM peer_messages WHERE {BETWEEN}
-                     ORDER BY created_at DESC, rowid DESC LIMIT ?3 OFFSET ?4"
-                ))?
+                .prepare_cached(CONVERSATION_PAGE_SQL)?
                 .query_map(params![agent_id, other_agent_id, limit, offset], |row| {
                     Ok(ConversationMessage {
                         pmid: row.get(0)?,
@@ -268,5 +278,93 @@ impl AlfonsoCoreStore {
             )
             .optional()
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture() -> (crate::ScratchDir, AlfonsoCoreStore) {
+        let dir = crate::ScratchDir::new("peer-conversation");
+        let store = crate::open_migrated_for_tests(&crate::dev_descriptor(
+            "peer-conversation",
+            dir.join("store.db").to_string_lossy(),
+        ))
+        .unwrap();
+        crate::peer_thread::seed_fixture(&store).unwrap();
+        (dir, store)
+    }
+
+    fn page(store: &AlfonsoCoreStore, a: &str, b: &str, limit: i64, offset: i64) -> Vec<String> {
+        let (page, total) = store.peer_conversation(a, b, limit, offset).unwrap();
+        assert_eq!(total, store.peer_conversation(a, b, 100, 0).unwrap().1);
+        page.into_iter().map(|message| message.pmid).collect()
+    }
+
+    #[test]
+    fn a_conversation_has_both_directions_and_keeps_discarded_messages() {
+        let (_dir, store) = fixture();
+        let all = [
+            "pm_01",
+            "pm_02",
+            "pm_03",
+            "pm_04",
+            "pm_05",
+            "pm_06",
+            "pm_07",
+            "pm_discarded",
+        ];
+        for built in [false, true] {
+            if built {
+                store.prepare_deferred_migration_indexes().unwrap();
+            }
+            assert_eq!(page(&store, "agent_a", "agent_b", 100, 0), all, "{built}");
+            assert_eq!(page(&store, "agent_b", "agent_a", 100, 0), all, "{built}");
+            assert_eq!(
+                store
+                    .peer_conversation("agent_a", "agent_b", 100, 0)
+                    .unwrap()
+                    .1,
+                8
+            );
+            assert_eq!(
+                page(&store, "agent_a", "agent_b", 3, 0),
+                all[5..],
+                "{built}"
+            );
+            assert_eq!(page(&store, "agent_a", "agent_b", 3, 3), all[2..5]);
+            assert_eq!(page(&store, "agent_a", "agent_b", 3, 6), all[..2]);
+            assert_eq!(page(&store, "agent_a", "agent_a", 3, 0), ["pm_self"]);
+        }
+    }
+
+    #[test]
+    fn a_conversation_seeks_each_direction_and_never_sorts() {
+        let (_dir, store) = fixture();
+        store.prepare_deferred_migration_indexes().unwrap();
+        store
+            .with_read(|conn| {
+                for (sql, access) in [
+                    (CONVERSATION_COUNT_SQL, "USING COVERING INDEX"),
+                    (CONVERSATION_PAGE_SQL, "USING INDEX"),
+                ] {
+                    let plan = conn
+                        .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?
+                        .raw_query()
+                        .mapped(|row| row.get::<_, String>(3))
+                        .collect::<rusqlite::Result<Vec<_>>>()?
+                        .join("\n");
+                    let seek = format!(
+                        "SEARCH peer_messages {access} peer_messages_pair_idx \
+                         (sender_agent_id=? AND recipient_agent_id=?)"
+                    );
+                    assert_eq!(plan.matches(&seek).count(), 2, "{plan}");
+                    assert!(!plan.contains("SCAN peer_messages"), "{plan}");
+                    assert!(!plan.contains("TEMP B-TREE"), "{plan}");
+                }
+                Ok(())
+            })
+            .unwrap();
     }
 }

@@ -24,6 +24,10 @@ impl CatalogTrustReader for Trust {
             self.answer.lock().unwrap().clone()
         })
     }
+
+    fn is_missing(&self) -> bool {
+        *self.answer.lock().unwrap() == CatalogTrust::Absent
+    }
 }
 
 #[derive(Default)]
@@ -694,5 +698,337 @@ async fn sleep_release_and_immediate_wake_share_the_optional_catalog_gate() {
         })
         .await
         .unwrap();
+    }
+}
+
+fn landed_reply() -> Result<Value, ErrorBody> {
+    Ok(json!({"state":"active", "run_id":"repeat-run",
+        "delivered":{"as":"turn", "ref":"repeat-run"}}))
+}
+
+/// The runner has no record of the send and can't take its repeat right now.
+#[tokio::test]
+async fn a_lost_send_is_repeated_again_after_a_temporary_refusal_of_its_repeat() {
+    let f = Fixture::new(true);
+    let runner = Arc::new(Runner::default());
+    let (adapter, _, _, clock) = compose(&f, runner.clone());
+    let adapter = adapter.with_recovery_cutoff(Some(6));
+    let item = f.notice("lost-send");
+    f.freeze_unreturned(&[item.clone()]);
+    runner
+        .statuses
+        .lock()
+        .unwrap()
+        .extend((0..6).map(|_| no_record()));
+    runner
+        .sends_answer
+        .lock()
+        .unwrap()
+        .extend([Err(ErrorBody::new("module_warming", "")), landed_reply()]);
+    adapter.recover_unreturned(START).await.unwrap();
+    assert_eq!(runner.sends.lock().unwrap().len(), 1, "the first repeat");
+    let retry = START + 32_000;
+    for now in [retry, retry + UNCONFIRMED_BOUND_MS + 30_000] {
+        clock.store(now, Ordering::Relaxed);
+        adapter.reconcile_queued(now).await.unwrap();
+    }
+    let sends = runner.sends.lock().unwrap().len();
+    let item = f.item(&item);
+    assert_eq!(
+        (sends, item.state, item.retired_reason.as_deref()),
+        (2, ItemState::Landed, None),
+        "a repeat refused for now must be tried again"
+    );
+}
+
+/// The runner has no record of the send, and Sleep keeps core from repeating
+/// it until the head wakes.
+#[tokio::test]
+async fn a_lost_send_held_by_sleep_is_repeated_when_the_head_wakes() {
+    let f = Fixture::new(true);
+    let runner = Arc::new(Runner::default());
+    let (adapter, _, _, clock) = compose(&f, runner.clone());
+    let adapter = adapter.with_recovery_cutoff(Some(6));
+    let item = f.notice("lost-before-sleep");
+    f.freeze_unreturned(&[item.clone()]);
+    let sleep = DndLayerKey::UserAgent("head".into());
+    let wake = START + 2 * UNCONFIRMED_BOUND_MS;
+    f.store
+        .inbox_dnd_set(&sleep, wake, START - 1)
+        .unwrap()
+        .unwrap();
+    runner
+        .statuses
+        .lock()
+        .unwrap()
+        .extend((0..6).map(|_| no_record()));
+    runner
+        .sends_answer
+        .lock()
+        .unwrap()
+        .push_back(landed_reply());
+    adapter.recover_unreturned(START).await.unwrap();
+    clock.store(START + 60_000, Ordering::Relaxed);
+    adapter.reconcile_queued(START + 60_000).await.unwrap();
+    assert!(
+        runner.sends.lock().unwrap().is_empty(),
+        "Sleep holds the repeat"
+    );
+    assert_eq!(f.item(&item).state, ItemState::InFlight);
+    f.store.inbox_dnd_clear(&sleep, wake).unwrap();
+    clock.store(wake, Ordering::Relaxed);
+    adapter.reconcile_queued(wake).await.unwrap();
+    let sends = runner.sends.lock().unwrap().len();
+    let item = f.item(&item);
+    assert_eq!(
+        (sends, item.state, item.retired_reason.as_deref()),
+        (1, ItemState::Landed, None),
+        "the head must get the message it slept through"
+    );
+}
+
+/// The same lost send, but the head still has the record of a turn that an
+/// earlier withdrawal had held.
+#[tokio::test]
+async fn a_lost_send_held_by_sleep_beside_an_earlier_episode_is_repeated_on_wake() {
+    let f = Fixture::new(true);
+    let runner = Arc::new(Runner::default());
+    let (adapter, _, _, clock) = compose(&f, runner.clone());
+    let adapter = adapter.with_recovery_cutoff(Some(6));
+    let earlier = f.freeze_unreturned(&[f.notice("earlier")]);
+    runner.statuses.lock().unwrap().extend([
+        no_record(),
+        Ok(Some(json!({"state":"active", "run_id":"earlier-run",
+            "delivered":{"as":"turn", "ref":"earlier-run"}}))),
+    ]);
+    runner
+        .sends_answer
+        .lock()
+        .unwrap()
+        .push_back(Err(refusal()));
+    adapter.recover_unreturned(START).await.unwrap();
+    adapter.reconcile_queued(START + 2_000).await.unwrap();
+    let scope = HeadCatalogScope::of_attempt(&earlier).unwrap();
+    assert_eq!(
+        f.store
+            .inbox_head_catalog_hold(&scope, HeadCatalogKind::StoppedTurn)
+            .unwrap()
+            .unwrap()
+            .policy
+            .state,
+        HeadCatalogState::Episode
+    );
+    assert_eq!(runner.sends.lock().unwrap().len(), 1, "the earlier repeat");
+
+    let item = f.notice("lost-before-sleep");
+    f.freeze_unreturned(&[item.clone()]);
+    let sleep = DndLayerKey::UserAgent("head".into());
+    let wake = START + 2 * UNCONFIRMED_BOUND_MS;
+    f.store
+        .inbox_dnd_set(&sleep, wake, START + 2_500)
+        .unwrap()
+        .unwrap();
+    runner
+        .statuses
+        .lock()
+        .unwrap()
+        .extend((0..6).map(|_| no_record()));
+    runner
+        .sends_answer
+        .lock()
+        .unwrap()
+        .push_back(landed_reply());
+    clock.store(START + 3_000, Ordering::Relaxed);
+    adapter.recover_unreturned(START + 3_000).await.unwrap();
+    clock.store(START + 60_000, Ordering::Relaxed);
+    adapter.reconcile_queued(START + 60_000).await.unwrap();
+    assert_eq!(
+        (runner.sends.lock().unwrap().len(), f.item(&item).state),
+        (1, ItemState::InFlight),
+        "Sleep holds the repeat"
+    );
+    f.store.inbox_dnd_clear(&sleep, wake).unwrap();
+    clock.store(wake, Ordering::Relaxed);
+    adapter.reconcile_queued(wake).await.unwrap();
+    let sends = runner.sends.lock().unwrap().len();
+    let item = f.item(&item);
+    assert_eq!(
+        (sends, item.state, item.retired_reason.as_deref()),
+        (2, ItemState::Landed, None),
+        "the head must get the message it slept through"
+    );
+}
+
+/// An account limit can last for hours. The repeat waits as long as the refusal
+/// says, and that time is not taken for a send that vanished.
+#[tokio::test]
+async fn an_account_limit_on_a_repeat_does_not_use_up_its_hour() {
+    let f = Fixture::new(true);
+    let runner = Arc::new(Runner::default());
+    let (adapter, _, _, clock) = compose(&f, runner.clone());
+    let adapter = adapter.with_recovery_cutoff(Some(6));
+    let item = f.notice("lost-during-a-limit");
+    f.freeze_unreturned(&[item.clone()]);
+    let limited = |until: i64| {
+        ErrorBody::new("account_limit_exhausted", "").with_detail(json!({"resets_at_ms": until}))
+    };
+    let free_at = START + 2 * UNCONFIRMED_BOUND_MS;
+    runner.statuses.lock().unwrap().push_back(no_record());
+    runner
+        .sends_answer
+        .lock()
+        .unwrap()
+        .push_back(Err(limited(free_at)));
+    adapter.recover_unreturned(START).await.unwrap();
+    let mut now = START + 30_000;
+    let mut repeats = 0;
+    while now < free_at {
+        clock.store(now, Ordering::Relaxed);
+        runner.statuses.lock().unwrap().push_back(no_record());
+        runner
+            .sends_answer
+            .lock()
+            .unwrap()
+            .push_back(Err(limited(free_at)));
+        adapter.reconcile_queued(now).await.unwrap();
+        repeats = runner.sends.lock().unwrap().len();
+        runner.sends_answer.lock().unwrap().clear();
+        assert_eq!(f.item(&item).state, ItemState::InFlight, "at {now}");
+        now += 30_000;
+    }
+    assert!(
+        (2..=10).contains(&repeats),
+        "a limit of two hours was asked about {repeats} times"
+    );
+    clock.store(free_at + 15 * 60_000, Ordering::Relaxed);
+    runner.statuses.lock().unwrap().push_back(no_record());
+    runner
+        .sends_answer
+        .lock()
+        .unwrap()
+        .push_back(landed_reply());
+    adapter
+        .reconcile_queued(free_at + 15 * 60_000)
+        .await
+        .unwrap();
+    assert_eq!(f.item(&item).state, ItemState::Landed);
+}
+
+/// The session that never got the send is gone, so nothing can land there late.
+#[tokio::test]
+async fn a_lost_send_goes_back_to_the_inbox_when_the_head_lives_in_another_session() {
+    let f = Fixture::new(true);
+    let runner = Arc::new(Runner::default());
+    let (adapter, _, _, _) = compose(&f, runner.clone());
+    let item = f.notice("lost-before-a-new-session");
+    let attempt = f.freeze(&[item.clone()]);
+    f.conn
+        .execute(
+            "UPDATE agent SET residence_epoch=residence_epoch+1 WHERE agent_id='head'",
+            [],
+        )
+        .unwrap();
+    runner.statuses.lock().unwrap().push_back(no_record());
+    adapter
+        .catalog_no_record_for_tests(&attempt, START)
+        .await
+        .unwrap();
+    assert!(runner.sends.lock().unwrap().is_empty());
+    assert_eq!(f.item(&item).state, ItemState::Pending);
+}
+
+/// Without a trust file nothing would ever release a hold, so a refused message
+/// gets the ordinary delay and notice.
+#[tokio::test]
+async fn without_a_trust_file_a_refused_message_takes_no_hold() {
+    for held_before in [false, true] {
+        for queued in [false, true] {
+            let case = format!("held_before={held_before}, queued={queued}");
+            let f = Fixture::new(true);
+            let runner = Arc::new(Runner::default());
+            let (adapter, policy, trust, clock) = compose(&f, runner.clone());
+            let item = f.notice("refused-input");
+            let mut attempt = f.freeze_unreturned(&[item.clone()]);
+            let scope = HeadCatalogScope::of_attempt(&attempt).unwrap();
+            let hold = || {
+                f.store
+                    .inbox_head_catalog_hold(&scope, HeadCatalogKind::PendingInbox)
+                    .unwrap()
+            };
+            let mut now = START;
+            if held_before {
+                runner
+                    .sends_answer
+                    .lock()
+                    .unwrap()
+                    .push_back(Err(refusal()));
+                adapter.deliver(attempt.clone()).await;
+                assert_eq!(hold().unwrap().policy.state, HeadCatalogState::Waiting);
+            }
+            *trust.answer.lock().unwrap() = CatalogTrust::Absent;
+            if held_before {
+                now += 30_000;
+                clock.store(now, Ordering::Relaxed);
+                assert!(adapter.reconcile_catalog_input(now, None).await.unwrap().1);
+                let claimed = scheduler(&f, adapter.clone(), Some(policy.clone()))
+                    .claim_target(&attempt.target, false, now)
+                    .unwrap()
+                    .unwrap()
+                    .claimed;
+                attempt = claimed.attempt;
+                f.store
+                    .inbox_commit_bytes(&BytesCommit {
+                        attempt_id: attempt.attempt_id.clone(),
+                        members: vec![RenderedMember {
+                            item_id: item.clone(),
+                            kept: true,
+                            render_failed: false,
+                            counted_only: false,
+                        }],
+                        bytes: b"refused-input".to_vec(),
+                        bytes_hash: "hash".into(),
+                        wire_request: json!({"send_id":attempt.send_id,"prompt":"refused-input"}),
+                        named_unconfirmed: vec![],
+                        ride_only_ids: vec![],
+                        now_ms: now,
+                    })
+                    .unwrap();
+                assert!(f
+                    .store
+                    .inbox_mark_sending(&attempt.attempt_id, now)
+                    .unwrap());
+                attempt = f.store.inbox_attempt(&attempt.attempt_id).unwrap().unwrap();
+            }
+            if queued {
+                f.store
+                    .inbox_mark_send_returned(&attempt.attempt_id, now)
+                    .unwrap();
+                let mut answer = sample()["runs"][0]["send_status"].clone();
+                answer.as_object_mut().unwrap().remove("send_id");
+                runner.statuses.lock().unwrap().push_back(Ok(Some(answer)));
+                adapter.follow_queued(&attempt, now, false).await.unwrap();
+            } else {
+                runner
+                    .sends_answer
+                    .lock()
+                    .unwrap()
+                    .push_back(Err(refusal()));
+                adapter.deliver(attempt.clone()).await;
+            }
+            assert!(hold().is_none(), "{case}");
+            assert_eq!(f.item(&item).state, ItemState::Pending, "{case}");
+            let ordinary = scheduler(&f, adapter, Some(policy));
+            let target = &attempt.target;
+            assert!(
+                !ordinary.has_claimable_target(target, now + 1_000).unwrap(),
+                "{case}: the ordinary delay applies"
+            );
+            assert!(
+                ordinary
+                    .has_claimable_target(target, now + 60 * 60_000)
+                    .unwrap(),
+                "{case}: the message goes out again"
+            );
+        }
     }
 }

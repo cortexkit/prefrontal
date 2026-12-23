@@ -17,9 +17,10 @@ pub enum CatalogTrust {
         id: String,
     },
     FirstReleasePending,
-    /// No file, or a status response with no trust object.
+    /// There is no trust file, so nothing will say when the catalog is trusted
+    /// again. A hold ends on this answer.
     Absent,
-    /// The trust record could not be read or was malformed.
+    /// The trust record is there but could not be read or understood.
     Unavailable,
 }
 
@@ -27,6 +28,12 @@ pub enum CatalogTrust {
 /// perform blocking I/O on the runtime thread or return a cached answer.
 pub trait CatalogTrustReader: Send + Sync + 'static {
     fn read(&self) -> Pin<Box<dyn Future<Output = CatalogTrust> + Send + '_>>;
+
+    /// Whether there is no trust record at all. Asked once for each refusal, on
+    /// the runtime thread, so it may look a file up but must not read it.
+    fn is_missing(&self) -> bool {
+        false
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,6 +102,10 @@ impl Coordinator {
             state: Mutex::default(),
             hints: watch::channel(None).0,
         }
+    }
+
+    pub(super) fn record_is_missing(&self) -> bool {
+        self.reader.is_missing()
     }
 
     pub(super) fn now_ms(&self) -> i64 {

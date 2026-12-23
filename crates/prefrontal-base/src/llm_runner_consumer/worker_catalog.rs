@@ -157,13 +157,19 @@ impl CatalogTurn {
         }
     }
 
+    /// The withdrawal refused the continuation while no hold can be taken. The
+    /// stopped run isn't settled, so the ordinary recovery takes it over.
+    fn give_back(&mut self) {
+        self.held = None;
+        self.kept = None;
+    }
+
     /// The stopped turn gets no further continuation.
     pub fn end_continuation(&mut self) {
         if let Some(run) = self.stopped_run().map(str::to_owned) {
             self.settle(&run);
         }
-        self.held = None;
-        self.kept = None;
+        self.give_back();
     }
 
     fn is_empty(&self) -> bool {
@@ -392,14 +398,19 @@ impl CatalogRecords {
         }
     }
 
-    /// End the hold of `effect_id` without another send.
-    fn end(&mut self, task_id: &str, effect_id: &str) {
+    /// End the hold of `effect_id` without another send. `code` is the refusal
+    /// that ended it, if one did.
+    fn end(&mut self, task_id: &str, effect_id: &str, code: Option<&str>) {
         if self
             .turn
             .stopped_run()
             .is_some_and(|run| continuation_effect(task_id, run) == effect_id)
         {
-            self.turn.end_continuation();
+            if code == Some(CODE) {
+                self.turn.give_back();
+            } else {
+                self.turn.end_continuation();
+            }
         } else {
             self.drop_input(effect_id);
         }
@@ -827,7 +838,8 @@ impl LlmRunnerEffectExecutor {
             run_id: None,
         };
         let reread = || deferred(self.catalog_now().saturating_add(CATALOG_REREAD_MS));
-        if matches!(&reply.response, LlmRunnerSendResponse::NotDelivered { reason } if reason == CODE)
+        if matches!(&reply.response, LlmRunnerSendResponse::NotDelivered { reason }
+            if reason == CODE && catalog.policy.takes_holds())
         {
             let Some(block) = catalog.policy.queued_refusal(&sent, &sent, reply) else {
                 return Ok(Some(reread()));
@@ -892,7 +904,7 @@ impl LlmRunnerEffectExecutor {
                     let landed = held.hold.record_delivered_turn(&sent, reply)
                         || held.hold.record_delayed_original_turn(&sent, reply);
                     let episode = landed.then(|| HeldSend::new(held.hold.clone()));
-                    records.end(task_id, effect_id);
+                    records.end(task_id, effect_id, None);
                     if let Some(episode) = episode {
                         // This turn is newer than any the record still followed.
                         if !records.turn.blocks() {
@@ -901,7 +913,13 @@ impl LlmRunnerEffectExecutor {
                     }
                     tracing::info!(task_id, run, "a held worker prompt started its turn");
                 }
-                End::Over => records.end(task_id, effect_id),
+                End::Over => {
+                    let refusal = match &reply.response {
+                        LlmRunnerSendResponse::NotDelivered { reason } => Some(reason.as_str()),
+                        _ => None,
+                    };
+                    records.end(task_id, effect_id, refusal);
+                }
             }
             Some(())
         })?;
@@ -1062,10 +1080,11 @@ impl LlmRunnerEffectExecutor {
         &self,
         task_id: &str,
         effect_id: &str,
+        code: Option<&str>,
     ) -> Result<(), DispatchError> {
         self.edit_catalog(task_id, |task, records| {
             records.held_mut(&task.background_task_id, effect_id)?;
-            records.end(&task.background_task_id, effect_id);
+            records.end(&task.background_task_id, effect_id, code);
             Some(())
         })
         .map(|_| ())

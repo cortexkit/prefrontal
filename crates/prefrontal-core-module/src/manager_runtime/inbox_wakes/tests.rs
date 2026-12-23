@@ -320,3 +320,35 @@ async fn inbox_pass_schedules_the_next_catalog_check_without_reading_before_it()
         assert_eq!(reads.routing.load(Ordering::SeqCst), 0);
     }
 }
+
+/// The event says only that trust changed. Held work must hear of it even when
+/// the refresh of the cost estimates fails, as it does here without a daemon.
+#[tokio::test]
+async fn a_catalog_trust_event_wakes_held_work() {
+    use crate::bus::event_readers::EventReader;
+
+    let dir = ScratchDir::new("catalog-trust-event");
+    let path = dir.join("core.sqlite");
+    let store = Arc::new(
+        open_migrated_for_tests(&dev_descriptor(
+            "catalog-trust-event",
+            path.to_string_lossy(),
+        ))
+        .unwrap(),
+    );
+    let policy = Arc::new(CatalogPolicy::new(
+        Arc::new(Reads::default()),
+        CatalogContinuationTexts::standard(),
+    ));
+    let runtime = ManagerRuntime::new_for_tests(
+        store,
+        dir.join("absent-subc.json"),
+        path,
+        dir.path().to_owned(),
+    )
+    .with_catalog_policy(policy.clone());
+    let hints = policy.subscribe_hints();
+    assert!(hints.borrow().is_none());
+    let _ = runtime.catalog_changed().await;
+    assert!(hints.borrow().is_some());
+}

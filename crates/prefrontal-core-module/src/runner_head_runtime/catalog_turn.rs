@@ -519,7 +519,19 @@ impl RunnerHeadSubscription {
         let Some(head) = self.catalog_head(&runtime)? else {
             return Ok(false);
         };
-        if state == "error" && provider_code(error) == Some(CODE) {
+        // Without a trust record this stop is an ordinary failure, unless its hold
+        // was taken earlier: that turn already gets its continuation.
+        let follows = || -> Result<bool, String> {
+            Ok(head.policy.takes_holds()
+                || head.hold()?.is_some_and(|row| {
+                    row.triggering_run_id.as_deref() == Some(run)
+                        && matches!(
+                            row.policy.state,
+                            HeadCatalogState::Waiting | HeadCatalogState::Released
+                        )
+                }))
+        };
+        if state == "error" && provider_code(error) == Some(CODE) && follows()? {
             head.stopped(&runtime, reading, run, full, now).await?;
             self.store
                 .withdraw_runner_head_catalog_failure(&self.binding, run)

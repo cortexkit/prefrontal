@@ -34,6 +34,10 @@ impl CatalogTrustReader for Script {
     fn read(&self) -> Pin<Box<dyn Future<Output = CatalogTrust> + Send + '_>> {
         Box::pin(async { self.0.lock().unwrap().remove(0) })
     }
+
+    fn is_missing(&self) -> bool {
+        self.0.lock().unwrap().first() == Some(&CatalogTrust::Absent)
+    }
 }
 
 fn test_policy(answers: Vec<CatalogTrust>, text: &str) -> (CatalogPolicy, Arc<AtomicI64>) {
@@ -127,8 +131,8 @@ async fn synthetic_schedule_and_withdrawn_id_survive_restart() {
     let (policy, clock) = test_policy(
         vec![
             CatalogTrust::Withdrawn { id: "A".into() },
-            CatalogTrust::Absent,              // Missing file.
-            CatalogTrust::Absent,              // Older status with no trust object.
+            CatalogTrust::Unavailable,         // A file that can't be read.
+            CatalogTrust::Unavailable,         // A file with an unknown format.
             CatalogTrust::FirstReleasePending, // A pending ID is deliberately not exposed by the port.
             CatalogTrust::Unavailable,
             verified("A"),
@@ -409,4 +413,102 @@ async fn synthetic_due_batches_and_hint_burst_share_reads_even_if_a_waiter_cance
     assert!(policy.apply_check(&mut hinted, &check, CatalogSurface::Lane));
     assert!(!policy.apply_check(&mut later, &check, CatalogSurface::Head));
     assert!(!policy.apply_check(&mut hinted, &check, CatalogSurface::Lane));
+}
+
+/// Time spent in the withdrawal must not slow down the work once it is over.
+#[tokio::test]
+async fn a_refusal_right_after_new_trust_waits_a_minute_and_no_new_id() {
+    let mut answers = vec![CatalogTrust::Withdrawn { id: "A".into() }; 6];
+    answers.extend([verified("B"), verified("B"), verified("B")]);
+    let (policy, clock) = test_policy(answers, "synthetic continuation");
+    let mut hold = CatalogHold::new("hold".into(), direct(&policy, "send"), 0);
+    while hold.state() == CatalogHoldState::Waiting {
+        clock.store(hold.next_check_at_ms().unwrap(), Ordering::SeqCst);
+        let check = policy.check_batch(&[&hold], None).await.unwrap();
+        assert!(policy.apply_check(&mut hold, &check, CatalogSurface::Head));
+    }
+    // The file already says verified, but the runner still refuses.
+    let mut waits = vec![];
+    for _ in 0..2 {
+        hold = round_trip(&hold);
+        assert!(hold.bind_release_send(send("send")));
+        let now = policy.now_ms();
+        assert!(hold.reblock(direct(&policy, "send"), "unused".into(), now));
+        let due = hold.next_check_at_ms().unwrap();
+        waits.push(due - now);
+        clock.store(due, Ordering::SeqCst);
+        let check = policy.check_batch(&[&hold], None).await.unwrap();
+        assert!(policy.apply_check(&mut hold, &check, CatalogSurface::Head));
+        assert_eq!(hold.state(), CatalogHoldState::Released, "the same ID");
+    }
+    assert_eq!(waits, [60_000, 120_000]);
+}
+
+#[test]
+fn without_a_trust_file_a_refusal_takes_no_hold() {
+    let (policy, _) = test_policy(vec![CatalogTrust::Absent], "synthetic continuation");
+    let body = subc_protocol::ErrorBody::new("catalog_withdrawn", "synthetic");
+    assert!(!policy.takes_holds());
+    assert!(!policy.observes_run_code(Some("catalog_withdrawn")));
+    assert_eq!(policy.direct_session_send_error(&send("send"), &body), None);
+    let error = mapped_module_error(OP_SESSION_SEND, body);
+    assert_eq!(policy.direct_send_refusal(&send("send"), &error), None);
+}
+
+#[tokio::test]
+async fn a_missing_trust_file_ends_a_wait_but_an_unreadable_one_does_not() {
+    for answer in [CatalogTrust::Absent, CatalogTrust::Unavailable] {
+        let (evidence, _) = test_policy(vec![], "synthetic continuation");
+        let blocks = [
+            direct(&evidence, "input"),
+            stopped(&evidence, &send("turn"), "run", 1),
+        ];
+        for block in blocks {
+            let (policy, clock) = test_policy(vec![answer.clone()], "synthetic continuation");
+            let mut hold = CatalogHold::new("hold".into(), block, 0);
+            clock.store(hold.next_check_at_ms().unwrap(), Ordering::SeqCst);
+            let check = policy.check_batch(&[&hold], None).await.unwrap();
+            assert!(policy.apply_check(&mut hold, &check, CatalogSurface::Seat));
+            let expected = if answer == CatalogTrust::Absent {
+                CatalogHoldState::Released
+            } else {
+                CatalogHoldState::Waiting
+            };
+            assert_eq!(hold.state(), expected, "{answer:?}, {:?}", hold.kind());
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_trust_file_is_read_as_the_model_catalog_writes_it() {
+    const ID: &str = "0123456789abcdef0123456789abcdef";
+    let dir = prefrontal_test_support::ScratchDir::new("catalog-trust-file");
+    let path = dir.path().join("fusiform/catalog-trust.json");
+    let file = CatalogTrustFile::in_data_dir(dir.path());
+    assert!(file.is_missing());
+    assert_eq!(file.read().await, CatalogTrust::Absent);
+
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let record = |state: &str| {
+        json!({"format":"cortexkit-catalog-trust/v1", "state":state, "id":ID,
+            "since_ms":1, "key_list_seq":1, "reason":"test"})
+        .to_string()
+    };
+    for (bytes, expected) in [
+        (record("verified"), verified(ID)),
+        (
+            record("withdrawn"),
+            CatalogTrust::Withdrawn { id: ID.into() },
+        ),
+        (
+            record("first_release_pending"),
+            CatalogTrust::FirstReleasePending,
+        ),
+        (record("added_later"), CatalogTrust::Unavailable),
+        ("{".into(), CatalogTrust::Unavailable),
+    ] {
+        std::fs::write(&path, &bytes).unwrap();
+        assert!(!file.is_missing());
+        assert_eq!(file.read().await, expected, "{bytes}");
+    }
 }

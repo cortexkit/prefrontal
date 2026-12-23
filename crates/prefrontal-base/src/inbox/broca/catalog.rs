@@ -17,7 +17,7 @@ use crate::inbox::runner_head::{catalog_snapshot, head_catalog_record};
 use crate::llm_runner_consumer::catalog_policy::{
     CatalogBlock, CatalogHold, CatalogHoldState, CatalogPolicy, CatalogSend, CatalogSurface,
 };
-use crate::llm_runner_consumer::LlmRunnerDeliveredAs;
+use crate::llm_runner_consumer::{is_permanent_send_refusal, LlmRunnerDeliveredAs};
 
 const CODE: &str = cortexkit_role_llm_runner::errors::CATALOG_WITHDRAWN;
 
@@ -53,6 +53,9 @@ pub(super) struct CatalogState {
     /// Attempts this process called the runner for. A local failure after the
     /// call must read the send's status, not send again.
     called: std::collections::HashSet<String>,
+    /// Attempts whose call the runner itself refused in this process. If it has
+    /// no record of the send either, the message was not delivered.
+    refused: std::collections::HashSet<String>,
 }
 
 impl BrocaWorkerAdapter {
@@ -87,6 +90,7 @@ impl BrocaWorkerAdapter {
         let mut state = self.catalog_state();
         state.repeats.retain(|id, _| live.contains(id));
         state.called.retain(|id| live.contains(id));
+        state.refused.retain(|id| live.contains(id));
     }
 
     /// Without a trust reader, a send that belongs to a hold is left alone.
@@ -147,6 +151,8 @@ impl BrocaWorkerAdapter {
             return Ok(true);
         };
         let sent = worker_catalog_send(&self.store, &attempt)?;
+        let answered =
+            matches!(error, LlmRunnerConsumerError::Module { .. }) && !error.is_daemon_refusal();
         let (
             Some(block),
             LlmRunnerConsumerError::Module {
@@ -157,6 +163,10 @@ impl BrocaWorkerAdapter {
             },
         ) = (policy.direct_send_refusal(&sent, error), error)
         else {
+            if answered && !repeat {
+                let id = attempt.attempt_id.clone();
+                self.catalog_state().refused.insert(id);
+            }
             return Ok(false);
         };
         let proof = WorkerCatalogProof::Direct {
@@ -254,7 +264,9 @@ impl BrocaWorkerAdapter {
             return mismatched();
         }
         match &reply.response {
-            LlmRunnerSendResponse::NotDelivered { reason } if reason == CODE => {
+            LlmRunnerSendResponse::NotDelivered { reason }
+                if reason == CODE && policy.takes_holds() =>
+            {
                 // Core also infers this reason from a failed run. That never
                 // proves the message was not delivered.
                 let Some(block) = policy.queued_refusal(&sent, &sent, reply) else {
@@ -389,7 +401,8 @@ impl BrocaWorkerAdapter {
 
     /// The runner has no record of the send, which may still be on its way.
     /// Repeat the recorded request once under the same send ID while that is
-    /// safe. Otherwise the attempt keeps its unknown outcome.
+    /// safe, and again when the runner refuses the repeat only for now.
+    /// Otherwise the attempt keeps its unknown outcome.
     pub(super) async fn catalog_no_record(
         &self,
         attempt: &InboxAttempt,
@@ -401,6 +414,9 @@ impl BrocaWorkerAdapter {
         };
         if attempt.phase != AttemptPhase::Sending {
             return Ok(());
+        }
+        if self.catalog_state().refused.contains(id) {
+            return self.apply(attempt, BrocaVerdict::Unsent(UnsentCause::Backoff), now_ms);
         }
         let bound = self.store.inbox_worker_catalog_bound_hold(id)?;
         if bound
@@ -438,17 +454,21 @@ impl BrocaWorkerAdapter {
         if previous == Some(revision) {
             return give_up(bound.as_ref());
         }
+        // The next check may then repeat again.
+        let keep_repeat = || {
+            let mut state = self.catalog_state();
+            match previous {
+                Some(previous) => state.repeats.insert(id.to_owned(), previous),
+                None => state.repeats.remove(id),
+            };
+        };
         self.store.inbox_report_progress(id, now_ms)?;
         let reply =
             tokio::time::timeout(SESSION_SEND_TIMEOUT, self.wire.repeat(task_id, request)).await;
         let reply = match reply {
-            // Nothing was called, so the repeat is still available.
+            // Nothing was called.
             Ok(Ok(None)) => {
-                let mut state = self.catalog_state();
-                match previous {
-                    Some(previous) => state.repeats.insert(id.to_owned(), previous),
-                    None => state.repeats.remove(id),
-                };
+                keep_repeat();
                 return Ok(());
             }
             Ok(Ok(Some(reply))) => Ok(reply),
@@ -457,8 +477,13 @@ impl BrocaWorkerAdapter {
         };
         match reply {
             Err(error) => {
-                // Any other refusal is about the repeat, not the first call.
-                self.catalog_send_error(attempt, &error, true)?;
+                // Any other refusal is about the repeat, not the first call. The
+                // withdrawal gets here only when no hold can be taken for it.
+                let for_now = matches!(&error, LlmRunnerConsumerError::Module { code, .. }
+                    if code == CODE || !is_permanent_send_refusal(&error));
+                if !self.catalog_send_error(attempt, &error, true)? && for_now {
+                    keep_repeat();
+                }
             }
             Ok(reply) => {
                 if !self.catalog_reply(attempt, &reply, now_ms)? {

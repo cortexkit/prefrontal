@@ -331,6 +331,15 @@ pub(crate) const INBOX_FILES: StartupIndex = StartupIndex {
     create: include_str!("startup_indexes/907_inbox_file_items_index.sql"),
     fallback_hint: "",
 };
+// Replaces the partial `peer_messages_thread_idx` that a store starts with.
+// No statement names either index, so reads need no fallback hint.
+const PEER_MESSAGE_PAIR: StartupIndex = StartupIndex {
+    slot: 44,
+    name: "peer_messages_pair_idx",
+    table: "peer_messages",
+    create: include_str!("startup_indexes/908_peer_message_pair_index.sql"),
+    fallback_hint: "",
+};
 /// Rows one read transaction covers while the inbox is read ahead of the build.
 const READ_AHEAD_ROWS: i64 = 20_000;
 
@@ -373,6 +382,7 @@ const INDEXES: &[StartupIndex] = &[
     PEER_INBOX_STATE,
     LISTABLE_INBOX,
     INBOX_FILES,
+    PEER_MESSAGE_PAIR,
 ];
 
 fn deferred_indexes() -> impl Iterator<Item = &'static StartupIndex> {

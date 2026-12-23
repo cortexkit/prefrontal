@@ -296,12 +296,17 @@ impl CoreHandler {
                 })?;
             store
         };
-        let manager = Arc::new(ManagerRuntime::new_with_sqlite_path(
+        let mut manager = ManagerRuntime::new_with_sqlite_path(
             Arc::clone(&store),
             self.inner.connection_file_path.clone(),
             sqlite_path.clone(),
             rootless_calls_folder(&sqlite_path),
-        ));
+        );
+        if breaker.is_none() {
+            // A safe-mode start can't record a hold: its store is read-only.
+            manager = manager.with_catalog_trust_file(&sqlite_path);
+        }
+        let manager = Arc::new(manager);
         if breaker.is_none() {
             manager.prepare_projects_registry_on_boot(self.inner.projects_registry.clone());
             manager.check_routing_before_inbox_retries();

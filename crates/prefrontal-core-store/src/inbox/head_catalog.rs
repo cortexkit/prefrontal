@@ -176,6 +176,22 @@ impl HeadCatalogHold {
     }
 }
 
+/// What may happen now with a send the runner has no record of. A runner keeps
+/// its record of a send as long as the session lives, so a repeat under the same
+/// send ID is safe after any wait, but only in the same session.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum HeadRepeat {
+    /// Sleep or a move keeps the message here.
+    Asleep,
+    /// A catalog hold of this head keeps the message here.
+    Held,
+    /// The head lives in another session, which this send can no longer reach.
+    SessionLeft,
+    /// Nothing holds the message. `age_ms` is how long the send has gone without
+    /// a record, not counting the time it was held.
+    Free { age_ms: i64 },
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum HeadCatalogChange {
     Applied,
@@ -308,6 +324,54 @@ impl AlfonsoCoreStore {
                 return Ok(false);
             };
             can_dispatch(c, &attempt, enabled, now)
+        })
+    }
+
+    /// Whether a send the runner has no record of may be repeated. While this
+    /// answers `Held`, stamp the attempt with `inbox_report_progress`: a catalog
+    /// hold leaves no record of its duration, so the age counts from that stamp.
+    pub fn inbox_head_catalog_repeat(
+        &self,
+        attempt_id: &str,
+        now: i64,
+    ) -> Result<Option<HeadRepeat>, CoreStoreError> {
+        self.with_inbox_reader("head_catalog_repeat", |c| {
+            let Some(attempt) = super::attempt::get_attempt(c, attempt_id)? else {
+                return Ok(None);
+            };
+            let Some(scope) = HeadCatalogScope::of_attempt(&attempt) else {
+                return Ok(None);
+            };
+            let asleep = claim::dnd_active(c, &attempt.target)?;
+            if claim::move_hold_active(c, &attempt.target)?
+                || asleep && !members_pass_sleep(c, &attempt)?
+            {
+                return Ok(Some(HeadRepeat::Asleep));
+            }
+            if !scope.is_current(c)? && claim::residence(c, &attempt.target)?.is_some() {
+                return Ok(Some(HeadRepeat::SessionLeft));
+            }
+            for hold in current_holds(c, &scope)?.into_iter().flatten() {
+                // A message that may pass Sleep does not wait for a stopped turn,
+                // because its continuation sleeps with the head.
+                if hold.kind == HeadCatalogKind::StoppedTurn && asleep {
+                    continue;
+                }
+                if !hold.snapshot_supported()
+                    || hold.policy.state == HeadCatalogState::Waiting
+                    || hold.policy.state == HeadCatalogState::Released && !hold.bound_to(&attempt)
+                {
+                    return Ok(Some(HeadRepeat::Held));
+                }
+            }
+            let since: i64 = c.query_row(
+                "SELECT max(coalesce(sending_at_ms,created_at_ms),coalesce(last_report_ms,0))
+                 FROM inbox_attempt WHERE attempt_id=?1",
+                [attempt_id],
+                |r| r.get(0),
+            )?;
+            let age_ms = super::dnd::effective_age_after_expiry(c, &scope.agent_id, since, now)?;
+            Ok(Some(HeadRepeat::Free { age_ms }))
         })
     }
 
@@ -565,8 +629,8 @@ pub(super) fn holds_items(
     )
 }
 
+/// Free a released hold from an attempt that delivered nothing.
 pub(super) fn abandon(c: &Connection, attempt: &str, now: i64) -> rusqlite::Result<()> {
-    // The attempt is already known to have been claimed or ready, not sent.
     c.execute(
         "UPDATE head_catalog_hold SET claimed_attempt_id=NULL,claimed_send_id=NULL,updated_at_ms=?2
             WHERE claimed_attempt_id=?1 AND state='released'",

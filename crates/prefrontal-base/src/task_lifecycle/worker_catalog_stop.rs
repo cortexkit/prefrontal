@@ -77,7 +77,13 @@ impl WorkService {
         if self.catalog_stop_is_settled(task, run) {
             return true;
         }
-        let Some(policy) = self.catalog_policy.get() else {
+        let policy = self.catalog_policy.get();
+        if policy.is_some_and(|policy| !policy.takes_holds()) {
+            // A stop noted before the trust record went missing would keep the
+            // worker's other prompts waiting.
+            self.forget_unverified_stop(id, run);
+        }
+        let Some(policy) = policy.filter(|policy| policy.takes_holds()) else {
             return match self.dormant_inbox_stop(id, &state, session, run) {
                 Ok(inbox) => inbox,
                 Err(error) => {
@@ -154,8 +160,8 @@ impl WorkService {
             .any(refused)
     }
 
-    /// Without a trust reader, only a message the inbox already holds for the catalog
-    /// stays out of the ordinary recovery.
+    /// Without a trust reader or record, only a message the inbox already holds for the
+    /// catalog stays out of the ordinary recovery.
     fn dormant_inbox_stop(
         &self,
         task_id: &str,
@@ -597,7 +603,7 @@ fn receipt_origin(
         (_, Some(LlmRunnerDeliveredAs::Step)) => None,
         (LlmRunnerSendResponse::Unknown, None) => Some(RunOrigin::Unknown),
         (LlmRunnerSendResponse::NotDelivered { reason }, None)
-            if !policy.observes_run_code(Some(reason)) =>
+            if reason != cortexkit_role_llm_runner::errors::CATALOG_WITHDRAWN =>
         {
             None
         }

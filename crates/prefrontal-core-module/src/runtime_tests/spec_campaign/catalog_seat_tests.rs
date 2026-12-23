@@ -289,6 +289,10 @@ impl CatalogTrustReader for Trust {
         let answer = self.answer.lock().unwrap().clone();
         Box::pin(async move { answer })
     }
+
+    fn is_missing(&self) -> bool {
+        *self.answer.lock().unwrap() == CatalogTrust::Absent
+    }
 }
 
 struct Rig {
@@ -363,7 +367,7 @@ impl Rig {
             .unwrap();
         let (broca, runner) = runner(answers, reply);
         let trust = Arc::new(Trust {
-            answer: Mutex::new(CatalogTrust::Absent),
+            answer: Mutex::new(CatalogTrust::Unavailable),
             reads: AtomicUsize::new(0),
         });
         let mut rig = Self {
@@ -620,8 +624,9 @@ async fn a_refused_first_send_waits_and_goes_out_once_across_a_restart() {
         "waiting",
         "refused again after its release"
     );
-    assert_eq!(rig.hold()["backoff_step"], 2);
-    rig.drive(119).await;
+    // The runner was only a moment behind the new trust, so the backoff restarts.
+    assert_eq!(rig.hold()["backoff_step"], 1);
+    rig.drive(59).await;
     assert_eq!(rig.calls().len(), 2);
     rig.drive(5).await;
     let calls = rig.calls();
@@ -1466,4 +1471,49 @@ async fn a_pause_keeps_the_answer_of_a_release_that_was_still_open() {
     rig.resume().await;
     rig.drive(70).await;
     assert_eq!(rig.calls().len(), 1);
+}
+
+#[tokio::test]
+async fn without_a_trust_file_a_refused_seat_ends_as_it_does_without_a_policy() {
+    for refusal in [Answer::Refuse, Answer::Queue] {
+        let mut plain = Rig::first_send(&[refusal]);
+        plain.restart(false);
+        plain.drive(90).await;
+        let ended = plain.attempt().state;
+        assert!(!matches!(
+            ended,
+            LlmAttemptState::Prepared | LlmAttemptState::Sent
+        ));
+        for held_before in [false, true] {
+            let mut answers = vec![refusal];
+            if held_before {
+                answers.insert(0, Answer::Refuse);
+            }
+            let rig = Rig::first_send(&answers);
+            if held_before {
+                rig.pass().await;
+                assert_eq!(rig.hold()["state"], "waiting");
+            }
+            rig.trust(CatalogTrust::Absent);
+            rig.drive(if held_before { 120 } else { 90 }).await;
+            assert_eq!(
+                rig.calls().len(),
+                answers.len(),
+                "held_before={held_before}"
+            );
+            assert_ne!(rig.hold()["state"], "waiting", "held_before={held_before}");
+            assert_eq!(rig.attempt().state, ended, "held_before={held_before}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_stopped_seat_whose_trust_file_went_missing_still_gets_its_continuation() {
+    let rig = Rig::started_seat(withdrawn(2), &[Answer::Complete]);
+    rig.pass().await;
+    assert_eq!(rig.hold()["state"], "waiting");
+    rig.trust(CatalogTrust::Absent);
+    rig.drive(90).await;
+    assert_eq!(rig.sent_ids(), [format!("{SEND}-catalog-continuation-1")]);
+    assert_eq!(rig.attempt().state, LlmAttemptState::Replied);
 }

@@ -55,7 +55,9 @@ cargo nextest run --locked -p prefrontal-core-module --features test-support \
 
 ## Performance
 
-Each direction of the pair is one ordered seek on the partial index
-`peer_messages_thread_idx` (`sender_agent_id, recipient_agent_id, created_at DESC,
-id DESC`, rows not discarded), so a page reads at most `limit + 1` rows per
-direction and never sorts the conversation.
+Each direction of the pair is one ordered seek on the index
+`peer_messages_pair_idx` (`sender_agent_id, recipient_agent_id, created_at DESC,
+id DESC`), so a page reads at most `limit + 1` rows per direction, plus the
+discarded ones between them, and never sorts the conversation. A store that has
+just been created uses the older `peer_messages_thread_idx`, which leaves out
+discarded rows, until the new index is built after startup.

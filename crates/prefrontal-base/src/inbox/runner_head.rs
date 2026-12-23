@@ -137,13 +137,21 @@ pub struct RunnerHeadQueueState {
     >,
     unstamped_returns: std::sync::Mutex<std::collections::BTreeSet<String>>,
     probe_observations: std::sync::Mutex<std::collections::HashMap<String, QueueProbeObservation>>,
-    catalog_repeats: std::sync::Mutex<std::collections::HashMap<String, Option<i64>>>,
+    catalog_repeats: std::sync::Mutex<std::collections::HashMap<String, CatalogRepeat>>,
     /// Who works on a head's open sends. Followers share a head: the store
     /// accepts their repeated receipts. A harness switch needs the head alone:
     /// it takes sends back, and a follower that asked earlier could still act
     /// on an answer that is no longer true. No store lock is held meanwhile.
     session_users:
         std::sync::Mutex<std::collections::HashMap<String, Arc<tokio::sync::RwLock<()>>>>,
+}
+
+/// The last repeat of a send the runner has no record of.
+struct CatalogRepeat {
+    /// The revision of the hold it belonged to. Each release allows a new one.
+    revision: Option<i64>,
+    /// When to repeat again, if the runner refused this one only for now.
+    retry_at_ms: Option<i64>,
 }
 
 #[derive(Default)]
@@ -459,10 +467,12 @@ fn temporary_refusal(code: &str) -> bool {
 }
 
 pub fn final_refusal(reply: &Result<Value, ErrorBody>) -> Option<&ErrorBody> {
-    reply
-        .as_ref()
-        .err()
-        .filter(|body| !is_prewrite(body) && !temporary_refusal(&body.code))
+    reply.as_ref().err().filter(|body| !refused_for_now(body))
+}
+
+/// The runner took nothing, and the same request may be accepted later.
+fn refused_for_now(body: &ErrorBody) -> bool {
+    is_prewrite(body) || temporary_refusal(&body.code)
 }
 
 fn session_refusal(body: &ErrorBody) -> bool {

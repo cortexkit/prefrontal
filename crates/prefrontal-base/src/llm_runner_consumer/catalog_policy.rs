@@ -2,11 +2,13 @@
 //! The caller owns persistence, admission and dispatch; this module never sends.
 
 mod evidence;
+mod file;
 mod hold;
 mod texts;
 mod trust;
 
 pub use evidence::{CatalogBlock, CatalogCause, CatalogProof, CatalogRun, CatalogSend};
+pub use file::CatalogTrustFile;
 pub use hold::{CatalogHold, CatalogHoldKind, CatalogHoldState};
 pub use trust::{CatalogHint, CatalogTrust, CatalogTrustCheck, CatalogTrustReader};
 
@@ -54,6 +56,13 @@ impl CatalogPolicy {
             trust: Arc::new(trust::Coordinator::new(reader, clock_ms)),
             texts,
         }
+    }
+
+    /// Whether a refusal or a stopped run may start or renew a hold. Without a
+    /// trust record nothing would ever release it, so the caller then treats the
+    /// refusal as it does without a policy.
+    pub fn takes_holds(&self) -> bool {
+        !self.trust.record_is_missing()
     }
 
     /// The clock holds and trust checks are measured on.

@@ -1110,7 +1110,10 @@ impl CampaignService {
             }
             _ => return self.ask_seat_later(ports, current, now),
         };
-        if let Some(block) = policy.queued_refusal(&sent, &sent, &reply) {
+        if let Some(block) = policy
+            .queued_refusal(&sent, &sent, &reply)
+            .filter(|_| policy.takes_holds())
+        {
             self.hold_seat(ports, policy, current, block, None);
             return;
         }

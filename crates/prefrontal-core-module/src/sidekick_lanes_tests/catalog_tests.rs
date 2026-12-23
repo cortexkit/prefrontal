@@ -269,6 +269,10 @@ impl CatalogTrustReader for Trust {
         let answer = self.answer.lock().unwrap().clone();
         Box::pin(async move { answer })
     }
+
+    fn is_missing(&self) -> bool {
+        *self.answer.lock().unwrap() == CatalogTrust::Absent
+    }
 }
 
 struct Fixture {
@@ -297,7 +301,7 @@ impl Fixture {
         let mut manager = broca.runtime().as_ref().clone();
         manager.use_route_cooldown_recorder_for_test(routing.clone());
         let trust = Arc::new(Trust {
-            answer: Mutex::new(CatalogTrust::Absent),
+            answer: Mutex::new(CatalogTrust::Unavailable),
             reads: AtomicU64::new(0),
         });
         let clock = Arc::new(AtomicI64::new(1_000_000));
@@ -970,4 +974,39 @@ async fn sleep_and_a_missing_reader_keep_a_held_lane_silent() {
     f.pass(0).await;
     assert_eq!(f.item().state, ItemState::Done);
     assert_eq!(f.calls().len(), 2);
+}
+
+/// Without a hold, a refused lane is tried once more at once.
+#[tokio::test]
+async fn without_a_trust_file_a_refused_lane_takes_its_ordinary_second_try() {
+    for refusal in [Answer::Refuse, Answer::Queue] {
+        // The file is missing from the start, or goes missing while the lane is held.
+        for held_before in [false, true] {
+            let mut answers = vec![refusal, Answer::Answer];
+            if held_before {
+                answers.insert(0, Answer::Refuse);
+            }
+            let f = Fixture::new(&answers);
+            if held_before {
+                f.start_held().await;
+                f.trust(CatalogTrust::Absent);
+                f.pass(STEP).await;
+            } else {
+                f.trust(CatalogTrust::Absent);
+                f.start(1, true).await.unwrap();
+            }
+            assert_eq!(f.calls().len(), answers.len(), "held_before={held_before}");
+            let turns: Vec<lane_resume::Turn> = f
+                .manager
+                .store
+                .sidekick_lane_journals(REQUEST)
+                .unwrap()
+                .iter()
+                .map(|(_, raw)| serde_json::from_str::<lane_resume::Journal>(raw).unwrap())
+                .flat_map(|journal| journal.turns)
+                .collect();
+            assert!(turns.iter().all(|turn| turn.pending_hold().is_none()));
+            assert!(turns.iter().any(|turn| matches!(turn.reply, Some(Ok(_)))));
+        }
+    }
 }

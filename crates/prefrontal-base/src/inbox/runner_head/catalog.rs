@@ -7,12 +7,20 @@ use crate::llm_runner_consumer::LlmRunnerSendReply;
 use prefrontal_core_store::inbox::head_catalog::{
     HeadCatalogChange, HeadCatalogDisposition, HeadCatalogHold, HeadCatalogKind,
     HeadCatalogPolicyRecord, HeadCatalogRefusal, HeadCatalogRefusalProof, HeadCatalogState,
-    HEAD_CATALOG_SNAPSHOT_VERSION,
+    HeadRepeat, HEAD_CATALOG_SNAPSHOT_VERSION,
 };
 use prefrontal_core_store::inbox::{AttemptPhase, UNCONFIRMED_BOUND_MS};
 use prefrontal_core_store::CoreStoreError;
 
 const CODE: &str = "catalog_withdrawn";
+
+enum RepeatTurn {
+    Go,
+    /// The runner refused the last repeat for now, and it isn't time yet.
+    Wait,
+    /// The runner took the last repeat, or never answered it.
+    Spent,
+}
 
 pub fn head_catalog_snapshot(row: &HeadCatalogHold) -> Option<CatalogHold> {
     if !row.snapshot_supported() {
@@ -225,12 +233,21 @@ impl RunnerHeadAdapter {
         let Some(policy) = &self.catalog else {
             return Ok(false);
         };
-        if error.code != CODE || !actual_send_error {
+        if error.code != CODE || !actual_send_error || !policy.takes_holds() {
             if !repeat && !matches!(verdict(&Err(error.clone())), Verdict::Unknown(_)) {
                 let Some(latest) = self.store.inbox_attempt(&attempt.attempt_id)? else {
                     return Ok(true);
                 };
-                return self.catalog_terminal_refusal(&latest, &Self::queued_send_id(&latest), now);
+                let send = Self::queued_send_id(&latest);
+                // This code here means that preparing the send failed, or that
+                // no hold can be taken. Neither is a reason to end the turn.
+                let for_now =
+                    refused_for_now(error) || upgrade_transient(error) || error.code == CODE;
+                if for_now && self.continues_stopped_turn(&latest.attempt_id, &send)? {
+                    // The receipt of the ordinary refusal frees the hold again.
+                    return Ok(false);
+                }
+                return self.catalog_terminal_refusal(&latest, &send, now);
             }
             return Ok(false);
         }
@@ -244,6 +261,13 @@ impl RunnerHeadAdapter {
             }, repeat, now)?;
         }
         Ok(true)
+    }
+
+    fn continues_stopped_turn(&self, id: &str, send: &str) -> Result<bool, CoreStoreError> {
+        Ok(self
+            .store
+            .inbox_head_catalog_bound_hold(id, send)?
+            .is_some_and(|hold| hold.kind == HeadCatalogKind::StoppedTurn))
     }
 
     pub(super) fn catalog_terminal_refusal(
@@ -299,6 +323,15 @@ impl RunnerHeadAdapter {
             return unusable();
         }
         if value["state"] == "not_delivered" && value["reason"] == CODE {
+            if !policy.takes_holds() {
+                return match expected {
+                    Some(row) if row.kind == HeadCatalogKind::PendingInbox => {
+                        self.catalog_terminal_refusal(&attempt, queried_send, now)
+                    }
+                    // The receipt of the ordinary refusal frees a stopped turn's hold.
+                    _ => Ok(false),
+                };
+            }
             if let Some(block) = policy.queued_refusal(&sent, &sent, &parsed) {
                 self.record_catalog_refusal(
                     &attempt,
@@ -390,7 +423,14 @@ impl RunnerHeadAdapter {
                 Some("step") => HeadCatalogDisposition::DeliveredStep,
                 _ if unknown => HeadCatalogDisposition::Unknown,
                 _ if value["state"] == "not_delivered" => {
-                    return self.catalog_terminal_refusal(&attempt, queried_send, now)
+                    // Only the host refuses a message for good. After any other
+                    // reason the stopped turn still needs its continuation.
+                    if row.kind == HeadCatalogKind::StoppedTurn
+                        && value["reason"] != cortexkit_role_llm_runner::send::REASON_HOST_REFUSED
+                    {
+                        return Ok(false);
+                    }
+                    return self.catalog_terminal_refusal(&attempt, queried_send, now);
                 }
                 _ => return unusable(),
             };
@@ -562,6 +602,47 @@ impl RunnerHeadAdapter {
         }))
     }
 
+    /// Note the repeat that is about to go out, or say why it must not. Two
+    /// tasks may check the same send at once, so the check and the note happen
+    /// under one lock.
+    fn begin_catalog_repeat(&self, id: &str, revision: Option<i64>, now: i64) -> RepeatTurn {
+        let mut repeats = self.queue_state.catalog_repeats.lock().unwrap();
+        if let Some(last) = repeats.get(id).filter(|last| last.revision == revision) {
+            match last.retry_at_ms {
+                None => return RepeatTurn::Spent,
+                Some(at) if at > now => return RepeatTurn::Wait,
+                Some(_) => {}
+            }
+        }
+        repeats.insert(
+            id.to_owned(),
+            CatalogRepeat {
+                revision,
+                retry_at_ms: None,
+            },
+        );
+        RepeatTurn::Go
+    }
+
+    fn retry_catalog_repeat(&self, id: &str, at_ms: i64) {
+        let mut repeats = self.queue_state.catalog_repeats.lock().unwrap();
+        if let Some(last) = repeats.get_mut(id) {
+            last.retry_at_ms = Some(at_ms);
+        }
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub async fn catalog_no_record_for_tests(
+        &self,
+        attempt: &InboxAttempt,
+        now: i64,
+    ) -> Result<(), CoreStoreError> {
+        self.catalog_no_record(attempt, now, true).await
+    }
+
+    /// The runner has no record of this send. Repeat it once under the same send
+    /// ID while that is safe, and again when the runner refuses the repeat only
+    /// for now. After an hour without a record, not counting holds, give it up.
     pub(super) async fn catalog_no_record(
         &self,
         attempt: &InboxAttempt,
@@ -585,19 +666,26 @@ impl RunnerHeadAdapter {
         {
             return Ok(());
         }
-        if self.store.inbox_dnd_active(&latest.target)?
-            && !self.store.inbox_head_catalog_can_dispatch(id, true, now)?
-        {
-            return Ok(());
-        }
-        if expected.is_none() {
-            if let Some(since) = latest
-                .sending_at_ms
-                .filter(|at| now.saturating_sub(*at) >= UNCONFIRMED_BOUND_MS)
-            {
-                self.catalog_ambiguous(id, since, false)?;
-                return self.catalog_ambiguous(id, now, true);
+        let age_ms = match self.store.inbox_head_catalog_repeat(id, now)? {
+            None | Some(HeadRepeat::Asleep) => return Ok(()),
+            Some(HeadRepeat::Held) => {
+                self.store.inbox_report_progress(id, now)?;
+                return Ok(());
             }
+            // The session it was sent to answered that it never got the message.
+            Some(HeadRepeat::SessionLeft) => {
+                self.store.inbox_receipt(
+                    id,
+                    &ReceiptOutcome::Unsent(ReturnCause::Unblocked),
+                    now,
+                )?;
+                return Ok(());
+            }
+            Some(HeadRepeat::Free { age_ms }) => age_ms,
+        };
+        if expected.is_none() && age_ms >= UNCONFIRMED_BOUND_MS {
+            self.catalog_ambiguous(id, now.saturating_sub(age_ms), false)?;
+            return self.catalog_ambiguous(id, now, true);
         }
         if sent.run_id.is_some() || sent.submission_id.is_some() {
             return self.catalog_unreadable(&latest, now);
@@ -622,13 +710,12 @@ impl RunnerHeadAdapter {
             return Ok(());
         }
         let revision = expected.as_ref().map(|row| row.policy.revision);
-        {
-            let mut repeated = self.queue_state.catalog_repeats.lock().unwrap();
-            if repeated.get(id) == Some(&revision) {
-                drop(repeated);
-                return self.catalog_repeat_ambiguous(expected.as_ref(), id, &sent.send_id, now);
+        match self.begin_catalog_repeat(id, revision, now) {
+            RepeatTurn::Go => {}
+            RepeatTurn::Wait => return Ok(()),
+            RepeatTurn::Spent => {
+                return self.catalog_repeat_ambiguous(expected.as_ref(), id, &sent.send_id, now)
             }
-            repeated.insert(id.clone(), revision);
         }
         let Some(head) = Self::head(&latest) else {
             return Ok(());
@@ -641,7 +728,25 @@ impl RunnerHeadAdapter {
         let now = self.receipt_now();
         match reply {
             Err(error) => {
-                self.catalog_direct_error(&latest, &error, catalog_send_error, true, now)?;
+                // Core can also decline the repeat itself, before it calls the runner.
+                let declined = error.code == "runner_head_catalog_dispatch_deferred";
+                if !self.catalog_direct_error(&latest, &error, catalog_send_error, true, now)?
+                    && (declined || refused_for_now(&error) || error.code == CODE)
+                {
+                    // An account limit or a withdrawn catalog lasts longer than a
+                    // restart. Don't count that wait as silence, and ask again when
+                    // the account may be free, if the refusal says when.
+                    let retry_at = if account_wait_code(&error.code) || error.code == CODE {
+                        self.store.inbox_report_progress(id, now)?;
+                        match refusal_error_return_cause(&error, now) {
+                            ReturnCause::RetryAt { retry_at_ms } => retry_at_ms,
+                            _ => now,
+                        }
+                    } else {
+                        now
+                    };
+                    self.retry_catalog_repeat(id, retry_at);
+                }
             }
             Ok(value) => {
                 if !self.catalog_reply(&latest, &sent.send_id, &value, now, false)?

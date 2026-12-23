@@ -949,3 +949,145 @@ async fn a_catalog_continuation_sends_without_recomposing_the_retired_plan() {
     assert_eq!(saved.plan_identity, binding.plan_identity);
     assert_eq!(saved.plan, binding.plan);
 }
+
+struct AnsweringSender(Result<Value, ErrorBody>);
+
+#[async_trait]
+impl crate::inbox::runner_head::RunnerHeadSender for AnsweringSender {
+    async fn send(&self, _: &str, _: Value) -> Result<Value, ErrorBody> {
+        self.0.clone()
+    }
+}
+
+/// Send a released continuation to a runner that answers `answer`. Returns the
+/// hold and the head's waiting messages afterwards, the continuation, and the
+/// time of the send.
+async fn answer_continuation(
+    reader: Arc<dyn CatalogTrustReader>,
+    answer: Result<Value, ErrorBody>,
+) -> (
+    prefrontal_core_store::ScratchDir,
+    Arc<AlfonsoCoreStore>,
+    Option<HeadCatalogHold>,
+    Vec<String>,
+    String,
+    i64,
+) {
+    let (scratch, store, binding) = fixture();
+    let (rt, clock) = policy_runtime_with_reader(store.clone(), scratch.path(), reader);
+    let (bound, attempt) = released_attempt(&store, &binding, &rt, &clock).await;
+    let sent_at = clock.load(Ordering::Relaxed);
+    let attempt = store.inbox_attempt(&attempt.attempt_id).unwrap().unwrap();
+    crate::inbox::runner_head::RunnerHeadAdapter::new(
+        store.clone(),
+        Arc::new(AnsweringSender(answer)),
+    )
+    .with_receipt_clock(clock)
+    .with_head_catalog(rt.catalog_policy.clone())
+    .deliver(attempt)
+    .await;
+    let hold = store
+        .inbox_head_catalog_hold(&bound.scope, HeadCatalogKind::StoppedTurn)
+        .unwrap();
+    let waiting = store
+        .inbox_pending_items(&InboxTarget::Head(binding.agent_id.clone()))
+        .unwrap()
+        .into_iter()
+        .map(|item| item.item_id)
+        .collect();
+    let continuation = bound.continuation_item_id.unwrap();
+    (scratch, store, hold, waiting, continuation, sent_at)
+}
+
+/// The catalog is trusted again, but the runner can't take the continuation yet.
+#[tokio::test]
+async fn a_continuation_refused_for_now_keeps_its_stopped_turn() {
+    for answer in [
+        Err(ErrorBody::new("module_warming", "try again later")),
+        Err(ErrorBody::new("account_limit_exhausted", "try again later")),
+        Ok(json!({"state":"not_delivered", "reason":"run_ended"})),
+    ] {
+        let (_scratch, store, hold, waiting, continuation, sent_at) =
+            answer_continuation(Arc::new(Verified), answer.clone()).await;
+        let hold = hold.unwrap_or_else(|| panic!("{answer:?} ended the stopped turn"));
+        assert_eq!(hold.policy.state, HeadCatalogState::Released, "{answer:?}");
+        assert_eq!(hold.claimed_attempt_id, None, "{answer:?}");
+        assert_eq!(waiting, [continuation.clone()], "{answer:?}");
+        // The same continuation goes out again after the refusal's delay.
+        let target = InboxTarget::Head(hold.scope.agent_id.clone());
+        let again = sending_item(&store, target, continuation, sent_at + 60 * 60_000);
+        assert!(store
+            .inbox_head_catalog_bound_hold(&again.attempt_id, &again.send_id)
+            .unwrap()
+            .is_some());
+    }
+}
+
+#[tokio::test]
+async fn a_continuation_refused_for_good_ends_its_stopped_turn() {
+    for answer in [
+        Err(ErrorBody::new("invalid_params", "")),
+        Ok(json!({"state":"not_delivered",
+            "reason":cortexkit_role_llm_runner::send::REASON_HOST_REFUSED})),
+    ] {
+        let (_scratch, _store, hold, waiting, _, _) =
+            answer_continuation(Arc::new(Verified), answer.clone()).await;
+        assert_eq!((hold, waiting), (None, vec![]), "{answer:?}");
+    }
+}
+
+/// A trust file that is there until the first check looks for it.
+#[derive(Default)]
+struct Vanishing(std::sync::atomic::AtomicBool);
+
+impl CatalogTrustReader for Vanishing {
+    fn read(
+        &self,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = CatalogTrust> + Send + '_>> {
+        self.0.store(true, Ordering::Relaxed);
+        Box::pin(async { CatalogTrust::Absent })
+    }
+
+    fn is_missing(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+}
+
+#[tokio::test]
+async fn a_stopped_turn_whose_trust_file_went_missing_still_gets_its_continuation() {
+    for refusal in [
+        Err(ErrorBody::new("catalog_withdrawn", "")),
+        Ok(json!({"state":"not_delivered", "reason":"catalog_withdrawn"})),
+    ] {
+        // The continuation went out: `answer_continuation` needs the release.
+        let (_scratch, _store, hold, waiting, continuation, _) =
+            answer_continuation(Arc::new(Vanishing::default()), refusal.clone()).await;
+        let hold = hold.expect("the stopped turn still needs its continuation");
+        assert_eq!(hold.policy.state, HeadCatalogState::Released, "{refusal:?}");
+        assert_eq!(hold.claimed_attempt_id, None, "{refusal:?}");
+        assert_eq!(waiting, [continuation], "it waits for the ordinary retry");
+    }
+}
+
+#[tokio::test]
+async fn without_a_trust_file_a_stopped_turn_is_an_ordinary_failure() {
+    let (scratch, store, binding) = fixture();
+    let reader = Vanishing(std::sync::atomic::AtomicBool::new(true));
+    let (rt, _) = policy_runtime_with_reader(store.clone(), scratch.path(), Arc::new(reader));
+    let (port, _) = port();
+    let sub = chat_subscription(&rt, &binding, &port);
+    let original = attempt(&store, &binding, "run-32", 10);
+    receipt(&port, &original, turn_receipt("run-32"));
+    status(&port, "run-32", sample(1, "status"));
+    head(
+        &sub,
+        &port,
+        "run-32",
+        "error",
+        Some(sample(1, "last_run_error")),
+    )
+    .await;
+    assert!(stop(&store, &original).is_none());
+    let reading = store.runner_head_observation(&binding.agent_id).unwrap();
+    assert_eq!(reading.turn_end.unwrap().run_id, "run-32");
+}

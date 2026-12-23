@@ -418,6 +418,22 @@ mod tests {
     #[test]
     fn query_plan_seeks_pair_and_cursor_without_history_sort() {
         let (_dir, store) = fixture();
+        // A store starts with the older index until the build after startup.
+        assert_ordered_seeks(&store, "peer_messages_thread_idx");
+        store.prepare_deferred_migration_indexes().unwrap();
+        assert_ordered_seeks(&store, "peer_messages_pair_idx");
+        store
+            .with_read(|conn| {
+                assert!(!crate::startup_indexes::index_present(
+                    conn,
+                    "peer_messages_thread_idx"
+                )?);
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    fn assert_ordered_seeks(store: &AlfonsoCoreStore, index: &str) {
         store
             .with_read(|conn| {
                 for start in [
@@ -435,7 +451,7 @@ mod tests {
                     }
                     let plan = plans.join("\n");
                     assert_eq!(
-                        plan.matches("SEARCH peer_messages USING INDEX peer_messages_thread_idx")
+                        plan.matches(&format!("SEARCH peer_messages USING INDEX {index}"))
                             .count(),
                         2,
                         "{plan}"

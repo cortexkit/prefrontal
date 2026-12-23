@@ -2,13 +2,16 @@
 //! withdrawn model catalog holds a head's input, a change of the catalog's trust.
 //! The same change makes waiting review seats due.
 
-use std::sync::Arc;
+use std::{path::Path, sync::Arc};
 
 use prefrontal_core_store::background_pass::PassOwner;
 
 use super::{now_ms, ManagerRuntime};
 use crate::{
-    inbox::runner_head::RunnerHeadAdapter, llm_runner_consumer::catalog_policy::CatalogPolicy,
+    inbox::runner_head::RunnerHeadAdapter,
+    llm_runner_consumer::catalog_policy::{
+        CatalogContinuationTexts, CatalogPolicy, CatalogTrustFile,
+    },
 };
 
 #[cfg(test)]
@@ -24,6 +27,25 @@ impl ManagerRuntime {
         self.campaign.set_catalog_policy(Arc::clone(&policy));
         self.catalog_policy = Some(policy);
         self
+    }
+
+    /// Follow the trust file in the CortexKit data directory that holds the store.
+    /// Call this before the runtime is shared: the inbox owner looks for the
+    /// policy only when it starts.
+    pub fn with_catalog_trust_file(self, sqlite_path: &Path) -> Self {
+        // Core's store is in its own folder in CortexKit's data directory.
+        let Some(data_dir) = sqlite_path.parent().and_then(Path::parent) else {
+            return self;
+        };
+        self.with_catalog_policy(Arc::new(CatalogPolicy::new(
+            Arc::new(CatalogTrustFile::in_data_dir(data_dir)),
+            CatalogContinuationTexts::standard(),
+        )))
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn catalog_policy_for_tests(&self) -> SharedCatalogPolicy {
+        self.catalog_policy.clone()
     }
 
     pub(super) async fn serve_runner_head_inbox_wakes(self: &Arc<Self>) {

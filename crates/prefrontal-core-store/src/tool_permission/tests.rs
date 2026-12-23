@@ -465,15 +465,20 @@ fn new_run_permission_wait_lookup_seeks_live_task_index_without_history_scan() {
                question,asked_at,purpose,blocking)
              VALUES('live-other','parent_session','worker','other','permission?',1,'tool_permission',1);"
         )?;
-        let plan = conn.prepare(&format!("EXPLAIN QUERY PLAN {RELEASE_TOOL_PERMISSION_WAITS_FOR_NEW_RUN_SQL}"))?
-            .query_map(params!["absent", "new-run"], |row| row.get::<_, String>(3))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        assert!(plan.iter().any(|line| line.contains("SEARCH ask_requests USING INDEX ask_requests_tool_permission_wait_idx (task_id=?)")), "{plan:?}");
-        let mut statement = conn.prepare(RELEASE_TOOL_PERMISSION_WAITS_FOR_NEW_RUN_SQL)?;
-        assert_eq!(statement.execute(params!["absent", "new-run"])?, 0);
-        assert_eq!(statement.get_status(StatementStatus::FullscanStep), 0, "{plan:?}");
-        let steps = statement.get_status(StatementStatus::VmStep);
-        assert!(steps < 100, "empty task lookup used {steps} VM steps: {plan:?}");
+        for sql in [
+            TOOL_PERMISSION_WAITS_FOR_NEW_RUN_SQL,
+            RELEASE_TOOL_PERMISSION_WAITS_FOR_NEW_RUN_SQL,
+        ] {
+            let plan = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?
+                .query_map(params!["absent", "new-run"], |row| row.get::<_, String>(3))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            assert!(plan.iter().any(|line| line.contains("SEARCH ask_requests USING INDEX ask_requests_tool_permission_wait_idx (task_id=?)")), "{plan:?}");
+            let mut statement = conn.prepare(sql)?;
+            assert!(statement.query(params!["absent", "new-run"])?.next()?.is_none());
+            assert_eq!(statement.get_status(StatementStatus::FullscanStep), 0, "{plan:?}");
+            let steps = statement.get_status(StatementStatus::VmStep);
+            assert!(steps < 100, "empty task lookup used {steps} VM steps: {plan:?}");
+        }
         Ok(())
     }).unwrap();
     assert!(!store
@@ -501,12 +506,19 @@ fn new_run_permission_wait_index_preserves_release_predicates() {
         )?;
         Ok(())
     }).unwrap();
+    let writes = store.writer_access_call_count();
     assert!(store
         .release_tool_permission_waits_for_new_run("task", "new-run")
         .unwrap());
+    assert_eq!(store.writer_access_call_count() - writes, 1);
     assert!(!store
         .release_tool_permission_waits_for_new_run("task", "new-run")
         .unwrap());
+    assert_eq!(
+        store.writer_access_call_count() - writes,
+        1,
+        "a poll with nothing to release must not take the writer"
+    );
     store
         .with_conn(|conn| {
             let blocking = conn

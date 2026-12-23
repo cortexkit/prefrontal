@@ -75,12 +75,23 @@ mod tests;
 
 // Pinned to the live-wait index: the task-history index on the same `task_id`
 // looks equally good to the planner but walks every answered and cancelled ask.
-const RELEASE_TOOL_PERMISSION_WAITS_FOR_NEW_RUN_SQL: &str =
-    "UPDATE ask_requests INDEXED BY ask_requests_tool_permission_wait_idx SET blocking=0 WHERE task_id=?1 AND purpose='tool_permission'
+macro_rules! waits_for_new_run_sql {
+    ($head:literal, $change:literal) => {
+        concat!(
+            $head,
+            " ask_requests INDEXED BY ask_requests_tool_permission_wait_idx ",
+            $change,
+            " WHERE task_id=?1 AND purpose='tool_permission'
      AND blocking=1 AND answered_at IS NULL AND canceled_at IS NULL
      AND EXISTS(SELECT 1 FROM manager_task t,json_each(t.progress_json,'$.toolPermissionWaitRuns') r
        WHERE t.background_task_id=?1 AND r.key=ask_requests.request_id
-       AND r.type='text' AND r.value<>?2)";
+       AND r.type='text' AND r.value<>?2)"
+        )
+    };
+}
+const TOOL_PERMISSION_WAITS_FOR_NEW_RUN_SQL: &str = waits_for_new_run_sql!("SELECT 1 FROM", "");
+const RELEASE_TOOL_PERMISSION_WAITS_FOR_NEW_RUN_SQL: &str =
+    waits_for_new_run_sql!("UPDATE", "SET blocking=0");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolPermissionNoticeReceipt {
@@ -273,11 +284,20 @@ impl AlfonsoCoreStore {
 
     /// A newly observed Broca run supersedes permission waits raised in an older
     /// run. Re-observing the original run does not release a genuinely parked worker.
+    /// Every poll of an active worker asks this and almost none finds a wait, so
+    /// look on a reader first and take the store's writer only to release one.
     pub fn release_tool_permission_waits_for_new_run(
         &self,
         task_id: &str,
         run_id: &str,
     ) -> Result<bool, CoreStoreError> {
+        let waiting = self.with_read(|conn| {
+            conn.prepare_cached(TOOL_PERMISSION_WAITS_FOR_NEW_RUN_SQL)?
+                .exists(params![task_id, run_id])
+        })?;
+        if !waiting {
+            return Ok(false);
+        }
         self.with_board_input(|conn| {
             Ok(conn.execute(
                 RELEASE_TOOL_PERMISSION_WAITS_FOR_NEW_RUN_SQL,

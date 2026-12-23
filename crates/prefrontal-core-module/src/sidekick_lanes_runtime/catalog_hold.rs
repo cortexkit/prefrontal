@@ -671,7 +671,10 @@ impl BrocaSession {
         if !policy.status_matches(&sent, &sent, &reply) {
             return Ok(CatalogRead::Unresolved);
         }
-        if let Some(block) = policy.queued_refusal(&sent, &sent, &reply) {
+        if let Some(block) = policy
+            .queued_refusal(&sent, &sent, &reply)
+            .filter(|_| policy.takes_holds())
+        {
             return if self.hold_turn(index, &policy, block)? {
                 Err(self.defer())
             } else {

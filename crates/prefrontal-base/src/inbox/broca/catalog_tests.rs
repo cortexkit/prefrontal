@@ -186,6 +186,10 @@ impl CatalogTrustReader for Trust {
             self.answer.lock().unwrap().clone()
         })
     }
+
+    fn is_missing(&self) -> bool {
+        *self.answer.lock().unwrap() == CatalogTrust::Absent
+    }
 }
 
 struct Busy;
@@ -501,7 +505,7 @@ async fn worker_catalog_refusal_waits_for_trust_and_sends_the_same_items_once() 
             rig.pass().await;
             let again = rig.policy_hold();
             assert_eq!(again.id, hold.id, "one episode spans both attempts");
-            assert_eq!(again.backoff_step(), 3);
+            assert_eq!(again.backoff_step(), 1, "new trust restarts the backoff");
 
             rig.release().await;
             rig.runner.answer(Ok(turn("run-40")));
@@ -536,7 +540,7 @@ async fn worker_catalog_refusal_waits_for_trust_and_sends_the_same_items_once() 
                 .unwrap();
             let episode = catalog_snapshot(&episode.policy).unwrap();
             assert_eq!(episode.state(), CatalogHoldState::Episode);
-            assert_eq!(episode.backoff_step(), 3, "the started turn keeps its step");
+            assert_eq!(episode.backoff_step(), 1, "the started turn keeps its step");
             assert_eq!(
                 episode.active_send().unwrap().run_id.as_deref(),
                 Some("run-40")
@@ -939,4 +943,106 @@ async fn without_a_trust_reader_worker_sends_keep_their_handling_and_holds_stay_
     }
     assert_eq!(rig.state(&item), ItemState::InFlight);
     assert_eq!(rig.runner.sent().len(), 2);
+}
+
+#[tokio::test]
+async fn without_a_trust_file_worker_messages_keep_their_ordinary_retry() {
+    for queued_refusal in [false, true] {
+        // A refusal takes no hold.
+        let refuse = async |rig: &Rig| {
+            if queued_refusal {
+                rig.runner.answer(Ok(queued()));
+                rig.runner.status(status(not_delivered()));
+                rig.pass().await;
+            } else {
+                rig.runner.answer(refused());
+                rig.pass().await;
+                rig.runner.status(no_record());
+            }
+            rig.pass_at(rig.now() + FOLLOW_AFTER_SILENCE_MS).await;
+        };
+        let rig = Rig::running();
+        rig.trust(CatalogTrust::Absent);
+        let item = rig.post("message");
+        refuse(&rig).await;
+        assert!(rig.hold().is_none(), "queued_refusal={queued_refusal}");
+        assert_eq!(rig.state(&item), ItemState::Pending);
+
+        // The file goes missing while a message is held. The message goes out
+        // once more, and another refusal leaves it to the ordinary retry.
+        let rig = Rig::running();
+        let item = rig.post("held");
+        rig.runner.answer(refused());
+        rig.pass().await;
+        assert_eq!(rig.policy_hold().state(), CatalogHoldState::Waiting);
+        rig.check(CatalogTrust::Absent).await;
+        refuse(&rig).await;
+        assert_eq!(rig.runner.sent().len(), 2);
+        assert!(rig.hold().is_none(), "queued_refusal={queued_refusal}");
+        assert_eq!(rig.state(&item), ItemState::Pending);
+        rig.runner.answer(Ok(turn("run-1")));
+        rig.pass_at(rig.now() + 60 * 60_000).await;
+        assert_eq!(rig.state(&item), ItemState::Landed);
+    }
+}
+
+fn refusal(code: &str) -> SendAnswer {
+    Err(LlmRunnerConsumerError::Module {
+        method: "session.send".into(),
+        code: code.into(),
+        message: String::new(),
+        detail: None,
+    })
+}
+
+/// A refusal by the runner and no record of the send prove together that the
+/// message was not delivered. After a refusal by the daemon it may still arrive.
+#[tokio::test]
+async fn worker_catalog_returns_a_message_the_runner_refused_and_has_no_record_of() {
+    for (code, returned) in [("future_refusal", true), ("module_timeout", false)] {
+        let rig = Rig::running();
+        let item = rig.post("message");
+        rig.runner.answer(refusal(code));
+        rig.pass().await;
+        rig.runner.status(no_record());
+        rig.runner.answer(lost());
+        rig.pass_at(START + FOLLOW_AFTER_SILENCE_MS).await;
+        let sends = rig.runner.sent().len();
+        if returned {
+            assert_eq!((rig.state(&item), sends), (ItemState::Pending, 1));
+        } else {
+            assert_eq!((rig.state(&item), sends), (ItemState::InFlight, 2));
+        }
+    }
+}
+
+/// The restart that loses a message often refuses its repeat as well.
+#[tokio::test]
+async fn worker_catalog_repeats_a_lost_message_again_after_a_refusal_for_now() {
+    // Without a trust file, the withdrawal is a refusal for now as well.
+    for (code, trust, repeated_again) in [
+        ("module_warming", CatalogTrust::Unavailable, true),
+        ("catalog_withdrawn", CatalogTrust::Absent, true),
+        ("invalid_params", CatalogTrust::Unavailable, false),
+    ] {
+        let rig = Rig::running();
+        rig.trust(trust);
+        let item = rig.post("message");
+        rig.runner.answer(lost());
+        rig.pass().await;
+        rig.runner.forgets.store(true, Ordering::Relaxed);
+        rig.runner.answer(refusal(code));
+        rig.pass_at(START + FOLLOW_AFTER_SILENCE_MS).await;
+        assert_eq!(rig.runner.sent().len(), 2, "{code}: the first repeat");
+        assert_eq!(rig.state(&item), ItemState::InFlight, "{code}");
+        if repeated_again {
+            rig.runner.answer(Ok(turn("run-1")));
+        }
+        rig.pass_at(rig.now() + FOLLOW_AFTER_SILENCE_MS).await;
+        let ids = rig.runner.send_ids();
+        assert_eq!(ids.len(), if repeated_again { 3 } else { 2 }, "{code}");
+        assert!(ids.iter().all(|id| *id == ids[0]), "{code}: one send ID");
+        let landed = rig.state(&item) == ItemState::Landed;
+        assert_eq!(landed, repeated_again, "{code}");
+    }
 }
