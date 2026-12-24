@@ -122,7 +122,7 @@ const OPERATIONS: &[(&str, &[&str])] = &[
     ("session.watch", APP_AND_PHONE),
     ("work.delegations", APP_AND_PHONE),
     ("work.graph", APP_AND_PHONE),
-    ("work.graph_watch", APP),
+    ("work.graph_watch", APP_AND_PHONE),
     ("work.row", APP_AND_PHONE),
     ("worker.roles", APP_AND_PHONE),
 ];
@@ -168,7 +168,7 @@ mod tests {
         // the operation table used to build it.
         assert_eq!(
             canonical_digest(&fragment).unwrap(),
-            "fbbe763eff341775ee603eca2e51e35b87354dc2fb4581ac03e78a16c49a10d0",
+            "2d896a3c7bce5fa33ae2794bce345c7d7817292edebd1bf0208c58797b0c0027",
             "Callosum declaration fragment differs from the published JSON"
         );
     }
@@ -205,6 +205,8 @@ mod tests {
         // Raw ranges of computer files came after the profiles were captured and
         // go to the same devices as operator.file_read.
         profiles.insert("operator.file_read_range", "phone, phone-secrets");
+        // The phone's page of a run took up the watch after the profiles were captured.
+        profiles.insert("work.graph_watch", "phone, app");
 
         profiles.remove("artifact.list"); // Retired; replaced by artifact.list_for_user.
         profiles.extend([

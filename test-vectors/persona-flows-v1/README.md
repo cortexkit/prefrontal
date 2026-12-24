@@ -19,12 +19,12 @@ recommended flows are switchable and use `optional` here. `can_turn_on` and
 Mandatory flows cannot be turned off, even when they were disabled before the
 persona made them mandatory. If the configured persona cannot be resolved, the
 list conservatively reports `mandatory` and disables the Turn off action.
-Instance rows carry `flow_ids`, an array containing the confirmed per-Alfonso
+Instance rows carry `flow_ids`, an array containing the confirmed per-Fonso
 copy if it is not marked removed, or the owned, unexpired bound copy whose
-version and parameters match the declaration and Alfonso's current project.
+version and parameters match the declaration and the Fonso's current project.
 The array is empty if no such copy exists; template-only rows omit the member.
 The ids describe confirmed copies, not the current setup status, and never
-include copies the Alfonso made separately.
+include copies the Fonso made separately.
 
 ## Catalog flows
 
