@@ -220,3 +220,202 @@ fn mandatory_post_pages_seek_the_primary_key() {
     assert!(plan.contains("SEARCH"), "{plan}");
     assert!(!plan.contains("TEMP B-TREE"), "{plan}");
 }
+
+/// A shared room with `posts` posts and the given seats, as
+/// `(agent, ack_cursor, served_seq, inbox_delivered_seq)`.
+fn shared_room(store: &AlfonsoCoreStore, posts: i64, seats: &[(&str, i64, i64, i64)]) {
+    store
+        .with_conn(|c| {
+            c.execute_batch(
+                "INSERT INTO rooms(room_id,mode,title,created_by_harness,created_by_session_id,state,
+                    min_quorum,start_deadline_at,entry_grace_ms,stage_timeout_ms,adjourn_deadline_ms,
+                    max_meeting_lifetime_ms,start_policy,created_at,updated_at,state_changed_at,hub_mode)
+                 VALUES('room','meeting','room','opencode','chair','active',1,0,0,0,0,7200000,'start_without',1,1,1,'hub');",
+            )?;
+            c.execute(
+                "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<?1)
+                 INSERT INTO room_events(room_id,seq,kind,author_kind,body_json,created_at,hub_seq)
+                 SELECT 'room',i,'post','agent','{}',1,i FROM n",
+                [posts],
+            )?;
+            for (seat, (agent, ack, served, delivered)) in seats.iter().enumerate() {
+                c.execute(
+                    "INSERT INTO room_members(room_id,harness,session_id,agent_id,role,rsvp,created_at,
+                        updated_at,member_key,ack_cursor,served_seq,inbox_delivered_seq)
+                     VALUES('room','opencode',?1,?2,'member','accepted',1,1,?1,?3,?4,?5)",
+                    params![format!("seat-{seat}"), agent, ack, served, delivered],
+                )?;
+            }
+            Ok(())
+        })
+        .unwrap();
+}
+
+/// One recipient row for each post in `seqs`.
+fn recipients(store: &AlfonsoCoreStore, agent: &str, status: &str, seqs: [i64; 2]) {
+    store
+        .with_conn(|c| {
+            c.execute(
+                "INSERT INTO room_hub_recipient(room_id,seq,agent_id,hub_seq,posted_at,deferred_at,
+                    wake,break_through,urgent,urgent_user_mention,status)
+                 SELECT 'room',seq,?1,seq,1,1,0,0,0,0,?2 FROM room_events
+                 WHERE room_id='room' AND seq BETWEEN ?3 AND ?4 ORDER BY seq",
+                params![agent, status, seqs[0], seqs[1]],
+            )
+        })
+        .unwrap();
+}
+
+fn recipient_rows(store: &AlfonsoCoreStore) -> Vec<(String, i64)> {
+    store
+        .with_read(|c| {
+            c.prepare("SELECT agent_id, seq FROM room_hub_recipient ORDER BY agent_id, seq")?
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+                .collect()
+        })
+        .unwrap()
+}
+
+#[test]
+fn approved_recipients_go_once_every_seat_has_passed_the_post() {
+    let (_dir, store) = fixture("spent-recipients");
+    shared_room(
+        &store,
+        4,
+        &[
+            ("acked", 2, 2, 0),
+            ("delivered", 0, 0, 3),
+            ("two-seats", 4, 4, 4),
+            ("two-seats", 1, 1, 0),
+        ],
+    );
+    for agent in ["acked", "delivered", "two-seats"] {
+        recipients(&store, agent, "approved", [1, 4]);
+    }
+
+    assert_eq!(store.prune_spent_room_hub_recipients(NOW).unwrap(), 6);
+    assert_eq!(
+        recipient_rows(&store),
+        [
+            ("acked".into(), 3),
+            ("acked".into(), 4),
+            ("delivered".into(), 4),
+            // One seat has read everything, the other only the first post.
+            ("two-seats".into(), 2),
+            ("two-seats".into(), 3),
+            ("two-seats".into(), 4),
+        ]
+    );
+
+    let writers = store.writer_access_call_count();
+    let next = NOW + SWEEP_INTERVAL_MS;
+    assert_eq!(store.prune_spent_room_hub_recipients(next).unwrap(), 0);
+    assert_eq!(
+        store.writer_access_call_count(),
+        writers,
+        "a pass with nothing to delete takes no writer"
+    );
+}
+
+#[test]
+fn a_post_that_was_only_served_keeps_its_recipient() {
+    let (_dir, store) = fixture("spent-recipients-served");
+    shared_room(&store, 1, &[("head", 0, 1, 0)]);
+    recipients(&store, "head", "approved", [1, 1]);
+    assert_eq!(store.prune_spent_room_hub_recipients(NOW).unwrap(), 0);
+    assert_eq!(recipient_rows(&store), [("head".into(), 1)]);
+}
+
+#[test]
+fn undecided_recipients_stay_however_far_the_seat_is() {
+    let (_dir, store) = fixture("spent-recipients-undecided");
+    shared_room(&store, 4, &[("head", 4, 4, 4)]);
+    for (seq, status) in [
+        (1, "unknown"),
+        (2, "unclaimed"),
+        (3, "waiting_registry"),
+        (4, "approved"),
+    ] {
+        recipients(&store, "head", status, [seq, seq]);
+        recipients(&store, "no-seat", status, [seq, seq]);
+    }
+    assert_eq!(store.prune_spent_room_hub_recipients(NOW).unwrap(), 2);
+    let undecided = |agent: &str| [1, 2, 3].map(|seq| (agent.to_owned(), seq));
+    assert_eq!(
+        recipient_rows(&store),
+        [undecided("head"), undecided("no-seat")].concat()
+    );
+}
+
+#[test]
+fn approved_recipients_without_a_seat_in_the_room_go() {
+    let (_dir, store) = fixture("spent-recipients-no-seat");
+    shared_room(&store, 2, &[("stays", 0, 0, 0)]);
+    recipients(&store, "gone", "approved", [1, 2]);
+    recipients(&store, "stays", "approved", [1, 2]);
+    assert_eq!(store.prune_spent_room_hub_recipients(NOW).unwrap(), 2);
+    assert_eq!(
+        recipient_rows(&store),
+        [("stays".into(), 1), ("stays".into(), 2)]
+    );
+}
+
+#[test]
+fn a_recipient_pass_is_bounded_and_the_next_one_goes_on() {
+    let (_dir, store) = fixture("spent-recipients-bounded");
+    let per_pass = SCAN_ROWS * READS_PER_PASS as i64;
+    shared_room(
+        &store,
+        per_pass + 3,
+        &[("reader", per_pass + 3, 0, 0), ("idle", 0, 0, 0)],
+    );
+    // The first pass reads only rows that stay.
+    recipients(&store, "idle", "approved", [1, per_pass]);
+    recipients(&store, "reader", "approved", [1, per_pass + 3]);
+
+    let ample = Duration::from_secs(60);
+    let prune = |budget| {
+        store
+            .prune_spent_room_hub_recipients_with_budget(NOW, budget)
+            .unwrap()
+    };
+    assert_eq!(prune(ample), 0, "the first pass ends after its read limit");
+    // Without time left, each writer transaction deletes one row.
+    let writers = store.writer_access_call_count();
+    assert_eq!(prune(Duration::ZERO), WRITES_PER_PASS);
+    assert_eq!(store.writer_access_call_count() - writers, WRITES_PER_PASS);
+    assert_eq!(prune(ample), per_pass as usize - 1);
+    assert_eq!(recipient_rows(&store).len() as i64, per_pass);
+    assert!(recipient_rows(&store)
+        .iter()
+        .all(|(agent, _)| agent == "idle"));
+}
+
+#[test]
+fn recipient_pages_walk_the_row_id_and_seek_the_seats() {
+    let (_dir, store) = fixture("spent-recipients-plan");
+    let plan = |sql: &str, args: &[i64]| -> Vec<String> {
+        store
+            .with_read(|c| {
+                c.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?
+                    .query_map(rusqlite::params_from_iter(args), |row| row.get(3))?
+                    .collect()
+            })
+            .unwrap()
+    };
+    for plan in [
+        plan(RECIPIENT_PAGE_SQL, &[0, 1]),
+        plan(RECIPIENT_DELETE_SQL, &[1]),
+    ] {
+        assert!(
+            plan[0].starts_with("SEARCH p USING INTEGER PRIMARY KEY"),
+            "{plan:?}"
+        );
+        assert!(
+            plan.iter()
+                .any(|step| step.starts_with("SEARCH m USING INDEX ")
+                    && step.ends_with("(room_id=? AND agent_id=?)")),
+            "{plan:?}"
+        );
+    }
+}

@@ -1313,8 +1313,7 @@ pub struct AlfonsoCoreStore {
     mason_anchor_index_built: AtomicBool,
     /// Where the stall-row prune's sweep resumes; see `prune_unowned_stall_rows`.
     owned_stall_retention: owned_execution_stall::StallRetentionCursor,
-    /// Where the spent-row sweeps resume; see `prune_settled_ephemeral_sessions`
-    /// and `prune_spent_room_mandatory_posts`.
+    /// Where the spent-row sweeps resume; see `spent_row_retention`.
     spent_row_retention: spent_row_retention::SpentRowCursors,
     delivery_scope_retention: delivery_scope_retention::Cursors,
     role_good_revision_retention: Mutex<role_good_revision_retention::Cursor>,

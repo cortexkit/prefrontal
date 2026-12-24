@@ -266,3 +266,32 @@ fn spent_mandatory_room_post_rows_leave_once_the_head_read_past_them() {
         "rows behind the head's read cursor are never read again but are still stored"
     );
 }
+
+/// Each shared-room post leaves an approved row in `room_hub_recipient` for
+/// every head it was queued for. The retention cadence deletes it once the head
+/// has read past the post.
+#[test]
+fn approved_shared_room_recipients_leave_once_the_head_read_past_them() {
+    let rt = crate::manager_runtime::tests::runtime();
+    let conn = rusqlite::Connection::open(&rt.core_ctx.sqlite_path).unwrap();
+    conn.execute_batch(
+        "INSERT INTO room_members(room_id,harness,session_id,agent_id,role,rsvp,created_at,updated_at,
+            ack_cursor,member_key)
+         VALUES('room','opencode','session-head','head','member','accepted',1,1,1,'agent:4:head');
+         INSERT INTO room_events(room_id,seq,kind,author_kind,body_json,created_at)
+         VALUES('room',1,'post','agent','{}',1),('room',2,'post','agent','{}',1);
+         INSERT INTO room_hub_recipient(room_id,seq,agent_id,hub_seq,posted_at,deferred_at,
+            wake,break_through,urgent,urgent_user_mention,status)
+         SELECT 'room',seq,'head',seq,1,1,0,0,0,0,'approved' FROM room_events WHERE room_id='room';",
+    )
+    .unwrap();
+    rt.run_retention_maintenance(100 * DAY_MS);
+    let left: Vec<i64> = conn
+        .prepare("SELECT seq FROM room_hub_recipient")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(left, [2], "only the unread post keeps its row");
+}

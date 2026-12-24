@@ -14,6 +14,12 @@
 //! below that cursor is spent. Rows of a head with no member row in the room
 //! are left alone.
 //!
+//! `room_hub_recipient` keeps one row for each shared room post and recipient.
+//! An `approved` row lets delivery show the post (`inbox::fold`) and stops the
+//! post from being queued again (`room_hub::wakes`). Both ignore a post that no
+//! seat of the recipient in that room still waits for, so its row is spent.
+//! Rows with another status still wait for a decision and stay.
+//!
 //! `runner_head_provider_absence` can still have rows from before core's
 //! identity changed. The old spelling is not an unavailable provider, even
 //! on bindings the refresh watcher no longer visits.
@@ -94,8 +100,33 @@ const MANDATORY_DELETE_SQL: &str = concat!(
     post_spent!()
 );
 
+/// True for an approved shared-room recipient row `p` that every seat of the
+/// recipient has passed, or whose recipient has no seat in the room. The cursor
+/// is the one `room_hub::wakes::approve` compares. It leaves out `served_seq`:
+/// a post that was only served would be queued again if its row were gone.
+macro_rules! recipient_spent {
+    () => {
+        "p.status = 'approved' AND NOT EXISTS (
+             SELECT 1 FROM room_members m
+             WHERE m.room_id = p.room_id AND m.agent_id = p.agent_id
+               AND p.seq > max(m.ack_cursor, m.inbox_delivered_seq))"
+    };
+}
+
+/// Up to `?2` recipient rows after id `?1`, each with whether it can go.
+const RECIPIENT_PAGE_SQL: &str = concat!(
+    "SELECT p.id, ",
+    recipient_spent!(),
+    " FROM room_hub_recipient p WHERE p.id > ?1 ORDER BY p.id LIMIT +?2"
+);
+
+const RECIPIENT_DELETE_SQL: &str = concat!(
+    "DELETE FROM room_hub_recipient AS p WHERE p.id = ?1 AND ",
+    recipient_spent!()
+);
+
 #[cfg(test)]
-pub(crate) const CONCATENATED_PAGE_SQL: [&str; 1] = [MANDATORY_PAGE_SQL];
+pub(crate) const CONCATENATED_PAGE_SQL: [&str; 2] = [MANDATORY_PAGE_SQL, RECIPIENT_PAGE_SQL];
 
 struct Sweep<K> {
     /// The last key read; `None` means the next sweep starts at the first row
@@ -122,6 +153,7 @@ type PostKey = (String, String, i64);
 pub(crate) struct SpentRowCursors {
     ephemeral: Mutex<Sweep<EphemeralKey>>,
     mandatory_posts: Mutex<Sweep<PostKey>>,
+    room_recipients: Mutex<Sweep<i64>>,
     legacy_core_absences: Mutex<Sweep<(String, String)>>,
 }
 
@@ -188,6 +220,33 @@ impl AlfonsoCoreStore {
                 conn.prepare_cached(MANDATORY_DELETE_SQL)?
                     .execute(params![room, agent, seq])
             },
+        )
+    }
+
+    /// Delete approved shared-room recipient rows that no seat of the recipient
+    /// still waits for. Returns the rows deleted.
+    pub fn prune_spent_room_hub_recipients(&self, now: i64) -> Result<usize, CoreStoreError> {
+        self.prune_spent_room_hub_recipients_with_budget(now, WRITE_BUDGET)
+    }
+
+    fn prune_spent_room_hub_recipients_with_budget(
+        &self,
+        now: i64,
+        write_budget: Duration,
+    ) -> Result<usize, CoreStoreError> {
+        sweep(
+            self,
+            &self.spent_row_retention.room_recipients,
+            now,
+            write_budget,
+            |conn, after: Option<&i64>| {
+                conn.prepare_cached(RECIPIENT_PAGE_SQL)?
+                    .query_map(params![after.copied().unwrap_or(0), SCAN_ROWS], |row| {
+                        Ok((row.get(0)?, row.get(1)?))
+                    })?
+                    .collect()
+            },
+            |conn, id| conn.prepare_cached(RECIPIENT_DELETE_SQL)?.execute([id]),
         )
     }
 

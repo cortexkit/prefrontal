@@ -5,7 +5,8 @@
 //! deletes the owner-stall monitor's rows for runner
 //! sessions and executions that nothing reads any more, finished runner
 //! cleanup rows, settled Entorhinal session-end rows past thirty days,
-//! mandatory room post rows behind their member's delivery cursor, and the
+//! mandatory room post rows behind their member's delivery cursor, approved
+//! shared-room recipient rows that no seat still waits for, and the
 //! self-diagnosis's excerpts of tool results past seven days.
 
 use super::ManagerRuntime;
@@ -81,6 +82,10 @@ impl ManagerRuntime {
             (
                 "inbox_room_mandatory_post",
                 self.store.prune_spent_room_mandatory_posts(now),
+            ),
+            (
+                "room_hub_recipient",
+                self.store.prune_spent_room_hub_recipients(now),
             ),
             (
                 "diagnostics_tool_dump",

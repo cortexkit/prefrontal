@@ -825,6 +825,7 @@ fn no_cleanup_deletes_the_committed_switches_of_an_existing_agent() {
     store.prune_phone_messages(now).unwrap();
     store.prune_settled_ephemeral_sessions(now).unwrap();
     store.prune_spent_room_mandatory_posts(now).unwrap();
+    store.prune_spent_room_hub_recipients(now).unwrap();
     store.prune_legacy_core_provider_absences(now).unwrap();
     store.prune_agent_sidekick_work(now, 100).unwrap();
     store.prune_agent_work_sessions(now, 100).unwrap();
