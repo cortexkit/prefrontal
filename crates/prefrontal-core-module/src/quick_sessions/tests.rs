@@ -139,7 +139,7 @@ impl SessionPort for Fixture {
         NOW
     }
 
-    fn computer(&self) -> Result<Value, ErrorBody> {
+    fn computer(&self, _store: &AlfonsoCoreStore) -> Result<Value, ErrorBody> {
         Ok(json!({"id":"example-computer","name":"Example Computer"}))
     }
 

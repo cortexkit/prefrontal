@@ -163,15 +163,13 @@ impl QuickRuntime<'_> {
 
 #[subc_client_rs::async_trait]
 impl SessionPort for QuickRuntime<'_> {
-    fn computer(&self) -> Result<Value, ErrorBody> {
+    fn computer(&self, store: &AlfonsoCoreStore) -> Result<Value, ErrorBody> {
         let id = self.0.ensure_local_machine_binding().map_err(|error| {
             tracing::warn!(code = %error.code, "could not read quick session owning computer");
             refusal("session_store_unavailable")
         })?;
         // Agents and Projects names this computer with every Fonso it holds here.
-        let name = self
-            .0
-            .store
+        let name = store
             .local_computer_name()
             .map_err(|_| refusal("session_store_unavailable"))?
             .or_else(prefrontal_base::host_name::host_name)
@@ -282,12 +280,16 @@ impl SessionPort for QuickRuntime<'_> {
             );
             return Err(refusal("host_unavailable"));
         }
+        let computer = self
+            .0
+            .ensure_local_machine_binding()
+            .map_err(|_| refusal("session_store_unavailable"))?;
         // Catalogs may depend on the chat's scope, so never reuse another
         // session's preflight results for these scoped requests.
         let preflighter = Preflighter::new(
             Arc::new(ManifestCache::new()),
             CatalogPort { runtime: self, row },
-            self.computer()?["id"].as_str().unwrap_or_default(),
+            &computer,
         );
         plan::compose(&preflighter, row, &modules, describe).await
     }

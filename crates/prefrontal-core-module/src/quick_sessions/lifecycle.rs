@@ -38,7 +38,7 @@ impl Service {
                 limit + 1,
             )
             .map_err(store_error)?;
-        let computer = port.computer()?;
+        let computer = port.computer(&self.store)?;
         let sessions = rows
             .iter()
             .take(limit as usize)

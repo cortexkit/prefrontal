@@ -292,7 +292,7 @@ impl Service {
                 row
             }
         };
-        let computer = port.computer()?;
+        let computer = port.computer(&self.store)?;
         let send = match self
             .store
             .saved_quick_session_first_send(&row.id)
@@ -428,7 +428,7 @@ trait SessionPort: Send + Sync {
     fn now_ms(&self) -> i64 {
         prefrontal_base::clock::now_ms()
     }
-    fn computer(&self) -> Result<Value, ErrorBody>;
+    fn computer(&self, store: &AlfonsoCoreStore) -> Result<Value, ErrorBody>;
     async fn resolve_open(&self, key: &str, request: &Open) -> Result<StoredSession, ErrorBody>;
     async fn prepare(&self, row: &StoredSession) -> Result<Value, ErrorBody>;
     async fn send(&self, row: &StoredSession, params: Value) -> Result<Value, FirstSendError>;
