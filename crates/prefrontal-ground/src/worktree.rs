@@ -39,6 +39,7 @@ pub mod native_process;
 pub mod new_project;
 pub mod op_guard;
 pub mod project_io;
+pub mod quick_session_folders;
 #[cfg(any(test, feature = "test-support"))]
 pub mod release_signal;
 pub use evidence_overlay::{
@@ -8889,13 +8890,10 @@ fn ensure_sibling_links_now(repo_root: &str, worktrees_root: &Path) {
     launch_memo::note_work("sibling_link_scan");
     #[cfg(any(test, feature = "test-support"))]
     increment_pool_counter(&SIBLING_LINK_SCANS, repo_root);
-    // Manifest dependencies are only scanned when the source has a root Cargo
-    // or Node manifest; git siblings are linked for every kind of project.
     let declared =
         repo_root_path.join("Cargo.toml").exists() || repo_root_path.join("package.json").exists();
     let canonical_container = worktrees_root.canonicalize().ok();
-    // When the container is the source checkout's own parent, every sibling
-    // entry is already there under its own name; there is nothing to link.
+    // A container beside the checkout already has every sibling in it.
     if canonical_container.is_some()
         && normalize_lexical(repo_root_path)
             .parent()
@@ -8906,8 +8904,10 @@ fn ensure_sibling_links_now(repo_root: &str, worktrees_root: &Path) {
     }
 
     for name in sibling_link_names(repo_root_path, declared) {
-        // The link target is the repo-root sibling directory, canonicalized.
-        // A dep whose target is absent is not our failure to fix here.
+        // A sibling link must not claim the name used by private quick-session folders.
+        if name.eq_ignore_ascii_case(quick_session_folders::DIR) {
+            continue;
+        }
         let sibling_dir = repo_root_path.join("..").join(&name);
         let Ok(canonical_target) = sibling_dir.canonicalize() else {
             continue;

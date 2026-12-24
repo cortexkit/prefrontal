@@ -207,6 +207,13 @@ pub const AFTER: &[(&str, &[Migration])] = &[
         }],
     ),
     (
+        "quick_sessions",
+        &[Migration {
+            version: 3,
+            statements: include_str!("../migrations/916_quick_sessions_own_folder.sql"),
+        }],
+    ),
+    (
         "artifact",
         &[Migration {
             version: 5,

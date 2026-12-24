@@ -161,6 +161,41 @@ impl QuickRuntime<'_> {
     }
 }
 
+impl QuickRuntime<'_> {
+    async fn project_folder(
+        &self,
+        project_id: &str,
+        folder: Option<&str>,
+    ) -> Result<String, ErrorBody> {
+        let projects = self.0.shared_projects_consumer();
+        let project = projects
+            .enumerate()
+            .await
+            .map_err(|_| refusal("session_store_unavailable"))?
+            .projects
+            .into_iter()
+            .find(|project| !project.implicit && project.project_id == project_id)
+            .ok_or_else(|| refusal("project_not_found"))?;
+        if project.roots.is_empty() {
+            return Err(refusal("session_needs_folder"));
+        }
+        let folder = folder.unwrap_or(&project.roots[0]);
+        if !std::path::Path::new(folder).is_absolute()
+            || subc_protocol::scope::validate_project_id(&project.project_id).is_err()
+        {
+            return Err(refusal("folder_not_approved"));
+        }
+        let folder = std::fs::canonicalize(folder).map_err(|_| refusal("folder_not_approved"))?;
+        // The daemon's own spelling: the scope's stamp comes back with it.
+        let folder =
+            picked_folder::daemon_path(folder).ok_or_else(|| refusal("folder_not_approved"))?;
+        require_folder_approval(&projects, &folder, Some(&project.project_id), true)
+            .await
+            .map_err(|_| refusal("folder_not_approved"))?;
+        Ok(folder)
+    }
+}
+
 #[subc_client_rs::async_trait]
 impl SessionPort for QuickRuntime<'_> {
     fn computer(&self, store: &AlfonsoCoreStore) -> Result<Value, ErrorBody> {
@@ -168,7 +203,7 @@ impl SessionPort for QuickRuntime<'_> {
             tracing::warn!(code = %error.code, "could not read quick session owning computer");
             refusal("session_store_unavailable")
         })?;
-        // Agents and Projects names this computer with every Fonso it holds here.
+        // Use the same computer name the Agents and Projects list shows.
         let name = store
             .local_computer_name()
             .map_err(|_| refusal("session_store_unavailable"))?
@@ -177,35 +212,17 @@ impl SessionPort for QuickRuntime<'_> {
         Ok(json!({"id":id,"name":name}))
     }
 
-    async fn resolve_open(&self, key: &str, request: &Open) -> Result<StoredSession, ErrorBody> {
-        let projects = self.0.shared_projects_consumer();
-        let project = projects
-            .enumerate()
-            .await
-            .map_err(|_| refusal("session_store_unavailable"))?
-            .projects
-            .into_iter()
-            .find(|project| !project.implicit && project.project_id == request.project_id)
-            .ok_or_else(|| refusal("project_not_found"))?;
-        if project.roots.is_empty() {
-            return Err(refusal("session_needs_folder"));
-        }
-        let folder = request.folder.as_ref().unwrap_or(&project.roots[0]);
-        if !std::path::Path::new(folder).is_absolute()
-            || subc_protocol::scope::validate_project_id(&project.project_id).is_err()
-        {
-            return Err(refusal("folder_not_approved"));
-        }
-        let folder = std::fs::canonicalize(folder).map_err(|_| refusal("folder_not_approved"))?;
-        let folder = prefrontal_process::strip_windows_verbatim_prefix(&folder).into_owned();
-        // The daemon's own spelling: the scope's stamp comes back with it.
-        let folder = cortexkit_paths::ProjectRootId::from_path_allowing_missing(folder)
-            .ok()
-            .and_then(|root| root.as_path().to_str().map(str::to_owned))
-            .ok_or_else(|| refusal("folder_not_approved"))?;
-        require_folder_approval(&projects, &folder, Some(&project.project_id), true)
-            .await
-            .map_err(|_| refusal("folder_not_approved"))?;
+    async fn resolve_open(
+        &self,
+        store: &AlfonsoCoreStore,
+        key: &str,
+        request: &Open,
+    ) -> Result<StoredSession, ErrorBody> {
+        let folder = match (request.project_id.as_deref(), request.folder.as_deref()) {
+            (Some(project), folder) => Some(self.project_folder(project, folder).await?),
+            (None, Some(folder)) => Some(picked_folder::resolve(folder).await?),
+            (None, None) => None,
+        };
         let (runner, harness) = host(&request.host)?;
         if !request.model.is_valid() {
             return Err(refusal("model_unavailable"));
@@ -225,10 +242,17 @@ impl SessionPort for QuickRuntime<'_> {
             _ => return Err(refusal("host_unavailable")),
         }
         let now = prefrontal_base::clock::now_ms();
+        let id = format!("qs_{}", fresh_id()?);
+        let own_folder = folder.is_none();
+        let folder = match folder {
+            Some(folder) => folder,
+            None => own_folder::spelling(store, &id)?,
+        };
         Ok(StoredSession {
-            id: format!("qs_{}", fresh_id()?),
-            project_id: project.project_id,
+            id,
+            project_id: request.project_id.clone(),
             folder,
+            own_folder,
             persona: request.persona.clone(),
             persona_version: String::new(),
             persona_incarnation: String::new(),

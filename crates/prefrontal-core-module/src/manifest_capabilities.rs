@@ -57,6 +57,7 @@ pub(crate) fn capability_declarations(projects_registry_enabled: bool) -> Capabi
             // `import.start` accepts `oldProjects` for a project's old Magic Context
             // ids and `import.project` forwards them as `old_projects`.
             "import-old-projects/v1".to_string(),
+            "quick-session-without-project/v1".to_string(),
             prefrontal_core_module::flow_wait_resolve::CAPABILITY.to_string(),
             "flow-room-post/v1".to_string(),
             "flow-notice/v1".to_string(),

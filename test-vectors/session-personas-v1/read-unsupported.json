@@ -83,7 +83,8 @@
           "title": "@cortexkit/persona-session-code",
           "version": "1.0.0"
         }
-      ]
+      ],
+      "without_project": true
     }
   },
   "request": {

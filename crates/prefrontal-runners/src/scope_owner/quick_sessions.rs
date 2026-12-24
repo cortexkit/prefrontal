@@ -12,7 +12,7 @@ pub(super) const SCOPE_EPOCH: u64 = 1;
 /// reference permanently.
 pub fn quick_session_scope(row: &StoredSession) -> ScopeRecord {
     ScopeRecord::new(&row.scope, SCOPE_EPOCH, ScopeKind::Head)
-        .with_project_id(Some(row.project_id.clone()))
+        .with_project_id(row.project_id.clone())
         .with_workdir(Some(row.folder.clone()))
         .with_carriers(scope_carriers_with_runner(
             SessionScopeKind::Worker,

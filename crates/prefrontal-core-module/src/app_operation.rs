@@ -10,6 +10,8 @@ use crate::{
 pub(super) mod agent_configuration_app;
 #[path = "project_removal/mod.rs"]
 pub(crate) mod project_removal;
+#[path = "quick_sessions/folder.rs"]
+mod quick_session_folder;
 #[path = "quick_sessions/mod.rs"]
 pub(crate) mod quick_sessions;
 
@@ -19,6 +21,7 @@ pub(super) fn operations() -> impl Iterator<Item = subc_protocol::manifest::Mana
         .chain(agent_configuration_app::operations())
         .chain(project_removal::operations())
         .chain(quick_sessions::operations())
+        .chain(std::iter::once(quick_session_folder::operation()))
 }
 
 /// Operations that check who may call them before general dispatch.
@@ -28,6 +31,7 @@ pub(super) enum AppOperation {
     AgentConfiguration,
     ProjectRemoval,
     QuickSession,
+    QuickSessionFolder,
 }
 
 impl AppOperation {
@@ -35,6 +39,9 @@ impl AppOperation {
         phone_watch::WatchOp::from_method(method)
             .map(Self::Watch)
             .or_else(|| quick_sessions::handles(method).then_some(Self::QuickSession))
+            .or_else(|| {
+                (method == quick_session_folder::METHOD).then_some(Self::QuickSessionFolder)
+            })
             .or_else(|| project_removal::handles(method).then_some(Self::ProjectRemoval))
             .or_else(|| harness_switch_app::handles(method).then_some(Self::HarnessSwitch))
             .or_else(|| {
@@ -67,6 +74,9 @@ impl AppOperation {
                     connection,
                 )
                 .await
+            }
+            Self::QuickSessionFolder => {
+                quick_session_folder::serve(&state, route.as_ref(), envelope.params).await
             }
             // A watch checks the caller as if they had requested the corresponding read.
             Self::Watch(op) => {

@@ -10,6 +10,12 @@ pub struct ProjectRootRefusal {
     pub message: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RootInspectionError {
+    TooBroad,
+    Unavailable,
+}
+
 impl std::fmt::Display for ProjectRootRefusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}: {}", self.code, self.message)
@@ -52,7 +58,12 @@ fn resolved(path: &Path) -> std::io::Result<PathBuf> {
 /// Refuse roots broad enough to index the machine or the user's entire home.
 /// Empty and relative roots are not resolved against the daemon's working directory.
 pub fn check_project_root(root: &Path, caller: &str) -> Result<(), ProjectRootRefusal> {
-    check_with_home(root, crate::user_home().as_deref(), caller)?;
+    inspect_project_root(root).map_err(|_| legacy_refusal(root, caller))
+}
+
+/// Distinguish an overly broad path from a failed filesystem inspection.
+pub fn inspect_project_root(root: &Path) -> Result<(), RootInspectionError> {
+    inspect_with_home(root, crate::user_home().as_deref())?;
     // `HOME` can name another folder than the Windows profile, and neither may be a project.
     // A Unix shell can also set it in its own path syntax, which names no folder here.
     #[cfg(windows)]
@@ -60,7 +71,7 @@ pub fn check_project_root(root: &Path, caller: &str) -> Result<(), ProjectRootRe
         .map(PathBuf::from)
         .filter(|home| home.is_absolute())
     {
-        check_with_home(root, Some(&home), caller)?;
+        inspect_with_home(root, Some(&home))?;
     }
     Ok(())
 }
@@ -77,29 +88,28 @@ pub fn root_paths_equal(left: &str, right: &str) -> bool {
     }
 }
 
-fn check_with_home(
-    root: &Path,
-    home: Option<&Path>,
-    caller: &str,
-) -> Result<(), ProjectRootRefusal> {
-    let refusal = || {
-        let error = ProjectRootRefusal {
-            code: "project_root_too_broad",
-            message: format!(
-                "{caller}: refusing project root {root:?}; provide an explicit absolute project directory, not a filesystem root, home directory, or ancestor of home"
-            ),
-        };
-        eprintln!("[project-root] {error}");
-        error
+fn legacy_refusal(root: &Path, caller: &str) -> ProjectRootRefusal {
+    let error = ProjectRootRefusal {
+        code: "project_root_too_broad",
+        message: format!(
+            "{caller}: refusing project root {root:?}; provide an explicit absolute project directory, not a filesystem root, home directory, or ancestor of home"
+        ),
     };
-    if !root.is_absolute() {
-        return Err(refusal());
+    eprintln!("[project-root] {error}");
+    error
+}
+
+fn inspect_with_home(root: &Path, home: Option<&Path>) -> Result<(), RootInspectionError> {
+    if !root.is_absolute() || root.parent().is_none() {
+        return Err(RootInspectionError::TooBroad);
     }
-    let home = home.filter(|home| home.is_absolute()).ok_or_else(refusal)?;
-    let root = resolved(root).map_err(|_| refusal())?;
-    let home = resolved(home).map_err(|_| refusal())?;
+    let home = home
+        .filter(|home| home.is_absolute())
+        .ok_or(RootInspectionError::Unavailable)?;
+    let root = resolved(root).map_err(|_| RootInspectionError::Unavailable)?;
+    let home = resolved(home).map_err(|_| RootInspectionError::Unavailable)?;
     if root.parent().is_none() || prefrontal_process::path_starts_with(&home, &root) {
-        return Err(refusal());
+        return Err(RootInspectionError::TooBroad);
     }
     Ok(())
 }
@@ -107,6 +117,34 @@ fn check_with_home(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn check_with_home(
+        root: &Path,
+        home: Option<&Path>,
+        caller: &str,
+    ) -> Result<(), ProjectRootRefusal> {
+        inspect_with_home(root, home).map_err(|_| legacy_refusal(root, caller))
+    }
+
+    #[test]
+    fn picked_folder_root_guard_distinguishes_unavailable_home_from_a_broad_root() {
+        let scratch = prefrontal_test_support::ScratchDir::new("picked-folder-guard");
+        let root = scratch.path().ancestors().last().unwrap();
+        assert_eq!(
+            inspect_with_home(root, None),
+            Err(RootInspectionError::TooBroad)
+        );
+        assert_eq!(
+            inspect_with_home(scratch.path(), None),
+            Err(RootInspectionError::Unavailable)
+        );
+        assert_eq!(
+            check_with_home(scratch.path(), None, "guard-test")
+                .unwrap_err()
+                .code,
+            "project_root_too_broad"
+        );
+    }
 
     #[test]
     fn refuses_broad_empty_and_relative_roots() {

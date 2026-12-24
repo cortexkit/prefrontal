@@ -282,6 +282,18 @@ pub(super) fn remove(root: &Root, path: &Path) -> io::Result<()> {
     let (parent, name) = root.parent(path, false)?;
     remove_at(&parent, &name, path)
 }
+
+pub(super) fn remove_real_directory(root: &Root, path: &Path) -> io::Result<()> {
+    let (parent, name) = match root.parent(path, false) {
+        Ok(entry) => entry,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    if entry_kind(&parent, &name, path)?.is_none() {
+        return Ok(());
+    }
+    remove_directory(&parent, &name, path)
+}
 fn temp_name(name: &OsStr) -> OsString {
     let mut temp = OsString::from(".");
     temp.push(name);

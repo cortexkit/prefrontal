@@ -18,8 +18,9 @@ fn descriptor(scratch: &ScratchDir) -> cortexkit_store_types::StorageDescriptor 
 fn session(id: &str, name: &str, now: i64) -> StoredSession {
     StoredSession {
         id: id.into(),
-        project_id: "prj_fixture".into(),
+        project_id: Some("prj_fixture".into()),
         folder: "/Projects/Fixture".into(),
+        own_folder: false,
         persona: "@cortexkit/persona-session-code-web".into(),
         persona_version: "1.0.0".into(),
         persona_incarnation: "41".repeat(16),

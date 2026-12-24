@@ -5,6 +5,37 @@ use crate::{AlfonsoCoreStore, CoreStoreError};
 
 pub const REVIEW_LIFETIME_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 
+fn quick_session_for_chat_sql() -> String {
+    format!(
+        "{} WHERE runner=?1 AND harness=?2 AND session=?3 AND opened=1
+         AND delete_request_key IS NULL",
+        quick_sessions::SELECT,
+    )
+}
+
+#[test]
+fn quick_session_for_chat_uses_the_unique_session_index() {
+    let scratch = prefrontal_test_support::ScratchDir::new("quick-session-chat-index");
+    let store = AlfonsoCoreStore::open(&crate::dev_descriptor(
+        "prefrontal",
+        scratch.path().join("store.db").to_string_lossy(),
+    ))
+    .unwrap();
+    let plan: String = store
+        .with_read(|conn| {
+            conn.query_row(
+                &format!("EXPLAIN QUERY PLAN {}", quick_session_for_chat_sql()),
+                ["broca", "broca", "quick-session-example"],
+                |row| row.get(3),
+            )
+        })
+        .unwrap();
+    assert!(
+        plan.contains("USING INDEX") && plan.contains("(session=?)"),
+        "{plan}"
+    );
+}
+
 /// A receipt's `review_digest` as this computer knows it.
 #[derive(Debug, PartialEq, Eq)]
 pub enum ReviewState {
@@ -190,11 +221,7 @@ impl AlfonsoCoreStore {
     ) -> Result<Option<StoredSession>, CoreStoreError> {
         self.with_read(|conn| {
             conn.query_row(
-                &format!(
-                    "{} WHERE runner=?1 AND harness=?2 AND session=?3 AND opened=1
-                     AND delete_request_key IS NULL",
-                    quick_sessions::SELECT,
-                ),
+                &quick_session_for_chat_sql(),
                 [runner, harness, session],
                 quick_sessions::decode,
             )

@@ -155,6 +155,7 @@ const OPERATION_TITLES: &[(&str, &str)] = &[
     ("work.score_report", "Show scores given to workers"), // app read
     ("worker.roles", "Worker roles"),
     ("session.open", "Start a quick session"),
+    ("quick_session.folder", "Read a quick session's folder"),
     ("session.list", "List quick sessions"),
     ("session.watch", "Watch quick sessions"),
     ("session.delete", "Delete a quick session"),
@@ -337,6 +338,7 @@ const OPERATION_GROUPS: &[(&str, &str, &str, &[&str])] = &[
             "session.delete",
             "session.personas",
             "session.set_personas",
+            "quick_session.folder",
         ],
     ),
     (
@@ -445,7 +447,7 @@ mod tests {
         prefrontal_core_module::runner_head::OP_FLUSH,
         prefrontal_core_module::runner_head::OP_PENDING_CHANGES,
     ];
-    const MODULE_ONLY_OPS: &[&str] = &["project.removal_deleted_chats"];
+    const MODULE_ONLY_OPS: &[&str] = &["project.removal_deleted_chats", "quick_session.folder"];
 
     #[test]
     fn every_exposed_operation_has_a_title() {

@@ -79,7 +79,8 @@
           "title": "@cortexkit/persona-session-code-web",
           "version": "1.0.0"
         }
-      ]
+      ],
+      "without_project": true
     }
   },
   "request": {

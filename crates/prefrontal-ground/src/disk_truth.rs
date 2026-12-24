@@ -496,6 +496,13 @@ fn direct_child_of(container: &Path, candidate: &Path) -> bool {
     candidate.parent().is_some_and(|parent| parent == container)
 }
 
+fn in_quick_sessions(relative: &Path) -> bool {
+    relative.components().next().is_some_and(|part| {
+        part.as_os_str()
+            .eq_ignore_ascii_case(crate::worktree::quick_session_folders::DIR)
+    })
+}
+
 fn add_container(
     containers: &mut Vec<(PathBuf, PathBuf)>,
     root: &Path,
@@ -514,13 +521,16 @@ fn add_container(
             return;
         }
     };
-    if !canonical.starts_with(root) {
+    let Ok(relative) = canonical.strip_prefix(root) else {
         diagnostics.push(DiskTruthDiagnostic {
             path: container.to_path_buf(),
             task_id: None,
             check: "container_containment".to_string(),
             error: "configured nested container escapes its canonical root".to_string(),
         });
+        return;
+    };
+    if in_quick_sessions(relative) {
         return;
     }
     if !containers
@@ -954,6 +964,12 @@ pub fn enumerate_containers(
             } else {
                 configured_root.join(nested)
             };
+            if lexical
+                .strip_prefix(configured_root)
+                .is_ok_and(in_quick_sessions)
+            {
+                continue;
+            }
             add_container(&mut containers, &root, &lexical, diagnostics);
         }
     }
@@ -1102,6 +1118,9 @@ pub fn recorded_checkout_container(
     let relative = parent
         .strip_prefix(&root)
         .map_err(|_| "cache owner is outside its configured root")?;
+    if in_quick_sessions(relative) {
+        return Err("quick session folders are not checkout containers".into());
+    }
     let parts = relative.components().collect::<Vec<_>>();
     let built_in = parts.is_empty()
         || (parts.len() == 1 && is_hex_container_name(parent))
@@ -1254,6 +1273,32 @@ mod tests {
         let _ = fs::remove_dir_all(&path);
         fs::create_dir_all(&path).unwrap();
         path
+    }
+
+    #[test]
+    fn quick_sessions_are_neither_checkout_candidates_nor_recorded_containers() {
+        let scratch = prefrontal_test_support::ScratchDir::new("quick-sessions-containers");
+        let root = scratch.path().canonicalize().unwrap();
+        let reserved = root.join("quick-sessions");
+        let session = reserved.join("qs_session");
+        let task = session.join("bg_not_a_checkout");
+        fs::create_dir_all(&task).unwrap();
+        fs::create_dir(root.join("bg_real_candidate")).unwrap();
+
+        // An explicitly configured container must still leave a chat's files out of checkout scans.
+        let explicit = [PathBuf::from("quick-sessions"), session.clone()];
+        let report = enumerate_candidates(std::slice::from_ref(&root), &explicit);
+        assert!(report.diagnostics.is_empty());
+        let ids = report
+            .candidates
+            .iter()
+            .map(|candidate| candidate.task_id.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(ids, ["bg_real_candidate"]);
+        assert!(
+            recorded_checkout_container(&root, &explicit, "bg_not_a_checkout", &task, false)
+                .is_err()
+        );
     }
 
     #[test]

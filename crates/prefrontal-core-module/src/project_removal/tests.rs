@@ -75,10 +75,21 @@ fn add_quick(state: &CoreState, name: &str) {
 }
 
 pub(super) fn add_quick_on(state: &CoreState, name: &str, runner: &str, harness: &str) {
+    add_quick_with_project(state, name, runner, harness, Some(PROJECT));
+}
+
+fn add_quick_with_project(
+    state: &CoreState,
+    name: &str,
+    runner: &str,
+    harness: &str,
+    project: Option<&str>,
+) {
     let row = StoredSession {
         id: format!("qs_{name}"),
-        project_id: PROJECT.into(),
+        project_id: project.map(str::to_owned),
         folder: "/example".into(),
+        own_folder: project.is_none(),
         persona: "@example/session".into(),
         persona_version: "1.0.0".into(),
         persona_incarnation: "22".repeat(16),

@@ -13305,6 +13305,14 @@ fn sibling_link_fixture(manifest_body: &str) -> (PathBuf, PathBuf, PathBuf) {
     (base, repo, worktrees)
 }
 
+#[test]
+fn quick_sessions_entry_is_not_claimed_by_a_sibling_link() {
+    let (base, repo, worktrees) = sibling_link_fixture("");
+    std::fs::create_dir_all(base.join("quick-sessions/.git")).unwrap();
+    ensure_sibling_links(&repo.to_string_lossy(), &worktrees);
+    assert!(!worktrees.join("quick-sessions").exists());
+}
+
 fn set_fixture_directory_mtime(dir: &Path, time: std::time::SystemTime) {
     let mut options = std::fs::OpenOptions::new();
     options.read(true);

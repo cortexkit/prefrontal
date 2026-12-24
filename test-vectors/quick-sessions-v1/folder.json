@@ -1,0 +1,62 @@
+[
+  {
+    "frame": "response",
+    "reply": {
+      "result": {
+        "folder": "/Projects/Second",
+        "project_id": "proj_two_roots"
+      }
+    },
+    "request": {
+      "method": "quick_session.folder",
+      "params": {
+        "harness": "broca",
+        "runner": "broca",
+        "session": "quick-session-folder"
+      }
+    },
+    "route": {
+      "principal": "reserved:example-chat-views",
+      "surface": "management"
+    }
+  },
+  {
+    "frame": "response",
+    "reply": {
+      "result": {
+        "folder": "/Example/worktrees/quick-sessions/qs_open-without-project"
+      }
+    },
+    "request": {
+      "method": "quick_session.folder",
+      "params": {
+        "harness": "broca",
+        "runner": "broca",
+        "session": "quick-session-open-without-project"
+      }
+    },
+    "route": {
+      "principal": "reserved:example-chat-views",
+      "surface": "management"
+    }
+  },
+  {
+    "frame": "error",
+    "reply": {
+      "code": "session_unknown",
+      "message": "No open quick session has this name."
+    },
+    "request": {
+      "method": "quick_session.folder",
+      "params": {
+        "harness": "broca",
+        "runner": "broca",
+        "session": "no-such-session"
+      }
+    },
+    "route": {
+      "principal": "reserved:example-chat-views",
+      "surface": "management"
+    }
+  }
+]

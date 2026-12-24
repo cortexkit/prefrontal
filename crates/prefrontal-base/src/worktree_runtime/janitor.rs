@@ -177,6 +177,44 @@ pub fn prune_pool_and_seed_artifacts(
     crate::worktree::rust_seed::sweep(root, &containers, now);
 }
 
+#[cfg(test)]
+mod quick_session_tests {
+    use super::*;
+
+    #[test]
+    fn quick_sessions_are_outside_worktree_marker_and_seed_pruning() {
+        let scratch = prefrontal_test_support::ScratchDir::new("quick-sessions-janitor");
+        let root = scratch.path().canonicalize().unwrap();
+        let store = AlfonsoCoreStore::open(&prefrontal_core_store::dev_descriptor(
+            "prefrontal",
+            root.join("store.db").to_string_lossy(),
+        ))
+        .unwrap();
+        let chat = root.join("quick-sessions/qs_session");
+        let checkout_container = root.join("0123456789abcdef");
+        for dir in [&chat, &checkout_container] {
+            let seed = dir.join(".rust-build-seeds/0123456789abcdef.retired-7");
+            std::fs::create_dir_all(&seed).unwrap();
+            std::fs::write(seed.join("data"), b"content").unwrap();
+            std::fs::File::create(dir.join("bg_fixture.reclaimed"))
+                .unwrap()
+                .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(86_400))
+                .unwrap();
+        }
+        let now = crate::clock::now_ms();
+        let nested = std::slice::from_ref(&chat);
+        prune_container_markers(&store, &root, nested, now, 10);
+        prune_pool_and_seed_artifacts(&store, &root, nested, now);
+        for suffix in [
+            "bg_fixture.reclaimed",
+            ".rust-build-seeds/0123456789abcdef.retired-7/data",
+        ] {
+            assert!(chat.join(suffix).exists(), "{suffix}");
+            assert!(!checkout_container.join(suffix).exists(), "{suffix}");
+        }
+    }
+}
+
 fn retention_path(path: &Path) -> std::io::Result<Option<PathBuf>> {
     if !path.is_absolute() {
         return Ok(None);

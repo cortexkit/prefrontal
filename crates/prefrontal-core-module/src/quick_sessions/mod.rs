@@ -21,7 +21,9 @@ use subc_protocol::{
 use crate::{error_body_outcome, operator_app_authority, result_outcome, CoreState, RouteContext};
 
 pub(super) mod live;
+mod own_folder;
 mod personas;
+mod picked_folder;
 mod plan;
 mod text;
 mod watch;
@@ -146,7 +148,10 @@ fn refusal(code: &str) -> ErrorBody {
         "folder_not_approved" => {
             "That folder isn't one of this project's approved folders on this computer."
         }
-        "session_needs_folder" => "A quick session works in a folder, and this project has none. Choose a project that has a folder.",
+        "folder_not_found" => "That folder doesn't exist on this computer. Choose another one, then start the session again.",
+        "folder_too_broad" => "That's the whole disk or your whole home folder. Choose a folder inside it, then start the session again.",
+        "folder_unavailable" => "That folder didn't answer. If your computer asks whether CortexKit may open it, allow it, then start the session again.",
+        "session_needs_folder" => "A quick session works in a folder, and this project has none. Choose a project that has a folder, or no project.",
         "persona_unavailable" => "This kind of session can't start: its persona or a tool it needs isn't available on this computer.",
         "persona_not_installed" => "That persona isn't installed on this computer. Install it from the Catalog, or pick another.",
         "session_persona_archive_missing" => "This session's persona files are no longer on this computer, so it can't continue. Start a new quick session.",
@@ -282,8 +287,10 @@ impl Service {
         {
             Some(pending) => pending,
             None => {
-                let mut row = match port.resolve_open(&key, &request).await {
+                let mut row = match port.resolve_open(&self.store, &key, &request).await {
                     Ok(row) => row,
+                    // The system can grant folder access after the first attempt times out.
+                    Err(error) if error.code == "folder_unavailable" => return Err(error),
                     Err(error) => return self.save(&key, Err(error)),
                 };
                 if let Err(error) = quick_session::reserve(catalog, &self.store, &mut row) {
@@ -292,6 +299,7 @@ impl Service {
                 row
             }
         };
+        own_folder::create(&self.store, &row)?;
         let computer = port.computer(&self.store)?;
         let send = match self
             .store
@@ -303,7 +311,7 @@ impl Service {
             None => {
                 let plan = match port.prepare(&row).await {
                     Ok(plan) => plan,
-                    Err(error) => return self.abandon_open(&key, error),
+                    Err(error) => return self.abandon_open(&key, &row, error),
                 };
                 let send = first_send(&row, &request.message, plan);
                 let frozen = self
@@ -334,9 +342,9 @@ impl Service {
             Ok(_) => {}
             // A refusal is final; a lost reply instead keeps the exact request
             // for the next open to replay with the same runner send id.
-            Err(FirstSendError::Refused(error)) => return self.abandon_open(&key, error),
+            Err(FirstSendError::Refused(error)) => return self.abandon_open(&key, &row, error),
             Err(FirstSendError::BackupUnsupported) => {
-                return self.abandon_open(&key, refusal("host_unavailable"))
+                return self.abandon_open(&key, &row, refusal("host_unavailable"))
             }
             Err(FirstSendError::Uncertain) => return Err(refusal("session_store_unavailable")),
         }
@@ -348,7 +356,8 @@ impl Service {
         reply
     }
 
-    fn abandon_open(&self, key: &str, error: ErrorBody) -> Reply {
+    fn abandon_open(&self, key: &str, row: &StoredSession, error: ErrorBody) -> Reply {
+        own_folder::remove(&self.store, row)?;
         let reply = Err(error);
         self.store
             .abandon_quick_session_open(key, &encoded_reply(&reply))
@@ -394,7 +403,7 @@ fn encoded_reply(reply: &Reply) -> String {
 struct Open {
     #[serde(rename = "request_key")]
     _request_key: String,
-    project_id: String,
+    project_id: Option<String>,
     folder: Option<String>,
     persona: String,
     model: ModelRef,
@@ -429,7 +438,12 @@ trait SessionPort: Send + Sync {
         prefrontal_base::clock::now_ms()
     }
     fn computer(&self, store: &AlfonsoCoreStore) -> Result<Value, ErrorBody>;
-    async fn resolve_open(&self, key: &str, request: &Open) -> Result<StoredSession, ErrorBody>;
+    async fn resolve_open(
+        &self,
+        store: &AlfonsoCoreStore,
+        key: &str,
+        request: &Open,
+    ) -> Result<StoredSession, ErrorBody>;
     async fn prepare(&self, row: &StoredSession) -> Result<Value, ErrorBody>;
     async fn send(&self, row: &StoredSession, params: Value) -> Result<Value, FirstSendError>;
     async fn release_runner(&self, row: &StoredSession) -> Result<(), ErrorBody>;
@@ -491,13 +505,19 @@ pub(super) fn row_model(row: &StoredSession) -> ModelRef {
 
 fn session_value(row: &StoredSession, computer: &Value) -> Value {
     let mut value = json!({
-        "id": row.id, "project_id": row.project_id, "folder": row.folder, "persona": row.persona,
+        "id": row.id, "folder": row.folder, "persona": row.persona,
         "persona_version": row.persona_version, "persona_incarnation": row.persona_incarnation,
         "model": serde_json::to_value(row_model(row)).expect("quick session model serializes"),
         "runner": row.runner, "harness": row.harness, "session": row.session,
         "computer": computer, "created_at_ms": row.created_at_ms,
         "open_request_key": row.open_request_key,
     });
+    if let Some(project_id) = &row.project_id {
+        value["project_id"] = json!(project_id);
+    }
+    if row.own_folder {
+        value["own_folder"] = json!(true);
+    }
     if let Some(title) = &row.title {
         value["title"] = json!(title);
     }

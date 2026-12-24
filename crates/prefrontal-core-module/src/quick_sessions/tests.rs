@@ -25,10 +25,12 @@ struct Fixture {
     cleanup: Mutex<Vec<&'static str>>,
     erase_samples: Mutex<std::collections::VecDeque<EraseSample>>,
     lose_first_reply: std::sync::atomic::AtomicBool,
+    picked_unavailable: std::sync::atomic::AtomicBool,
     reject_backup: bool,
     omit_editor: bool,
     omit_keep: bool,
     hold_erase: Option<tokio::sync::Notify>,
+    scope_release_file: Option<PathBuf>,
 }
 
 type CatalogReply<'a> = Pin<Box<dyn Future<Output = Result<Value, PreflightError>> + Send + 'a>>;
@@ -139,26 +141,42 @@ impl SessionPort for Fixture {
         NOW
     }
 
-    fn computer(&self, _store: &AlfonsoCoreStore) -> Result<Value, ErrorBody> {
+    fn computer(&self, _: &AlfonsoCoreStore) -> Result<Value, ErrorBody> {
         Ok(json!({"id":"example-computer","name":"Example Computer"}))
     }
 
-    async fn resolve_open(&self, key: &str, request: &Open) -> Result<StoredSession, ErrorBody> {
-        match request.project_id.as_str() {
-            "proj_example" | "proj_two_roots" => {}
-            "proj_no_folder" => return Err(refusal("session_needs_folder")),
+    async fn resolve_open(
+        &self,
+        store: &AlfonsoCoreStore,
+        key: &str,
+        request: &Open,
+    ) -> Result<StoredSession, ErrorBody> {
+        let allowed: &[&str] = match request.project_id.as_deref() {
+            Some("proj_example") => &["/Projects/Example"],
+            Some("proj_two_roots") => &["/Projects/Example", "/Projects/Second"],
+            Some("proj_no_folder") => return Err(refusal("session_needs_folder")),
+            None => &[],
             _ => return Err(refusal("project_not_found")),
-        }
-        // The folder-case project has two approved roots. An explicit folder
-        // must name one of them; without one the first root is used.
-        let allowed: &[&str] = match request.project_id.as_str() {
-            "proj_two_roots" => &["/Projects/Example", "/Projects/Second"],
-            _ => &["/Projects/Example"],
         };
-        let folder = request.folder.as_deref().unwrap_or(allowed[0]);
-        if !allowed.contains(&folder) {
-            return Err(refusal("folder_not_approved"));
-        }
+        let folder = match (request.project_id.as_deref(), request.folder.as_deref()) {
+            (Some(_), folder) => {
+                let folder = folder.unwrap_or(allowed[0]);
+                if !allowed.contains(&folder) {
+                    return Err(refusal("folder_not_approved"));
+                }
+                Some(folder.to_owned())
+            }
+            (None, Some(folder)) => {
+                if self
+                    .picked_unavailable
+                    .swap(false, std::sync::atomic::Ordering::Relaxed)
+                {
+                    return Err(refusal("folder_unavailable"));
+                }
+                Some(picked_folder::resolve(folder).await?)
+            }
+            (None, None) => None,
+        };
         if request.host.runner == "unavailable" {
             return Err(refusal("host_unavailable"));
         }
@@ -178,10 +196,12 @@ impl SessionPort for Fixture {
                 "quick-session-folder".to_string(),
                 format!("{:032x}", 4),
             )
-        } else if matches!(
-            request.persona.as_str(),
-            SESSION_CHAT | SESSION_CODE | SESSION_WEB
-        ) {
+        } else if request.project_id.is_some()
+            && matches!(
+                request.persona.as_str(),
+                SESSION_CHAT | SESSION_CODE | SESSION_WEB
+            )
+        {
             (
                 format!("qs_{short}"),
                 format!("quick-session-{short}"),
@@ -203,10 +223,16 @@ impl SessionPort for Fixture {
                 scope[..32].into(),
             )
         };
+        let own_folder = folder.is_none();
+        let folder = match folder {
+            Some(folder) => folder,
+            None => own_folder::spelling(store, &id)?,
+        };
         Ok(StoredSession {
             id,
             project_id: request.project_id.clone(),
-            folder: folder.into(),
+            folder,
+            own_folder,
             persona: request.persona.clone(),
             persona_version: String::new(),
             persona_incarnation: String::new(),
@@ -234,6 +260,14 @@ impl SessionPort for Fixture {
     }
 
     async fn prepare(&self, row: &StoredSession) -> Result<Value, ErrorBody> {
+        if row.own_folder {
+            let reserved = store
+                .pending_quick_session_open(&row.open_request_key)
+                .unwrap()
+                .unwrap();
+            assert_eq!(reserved.folder, row.folder);
+            assert!(Path::new(&row.folder).is_dir());
+        }
         let provider = |name, role| json!({"module_id":name,"capabilities":{"provides":[role]}});
         let also = |mut entry: Value, role: &str| {
             entry["capabilities"]["provides"]
@@ -380,6 +414,9 @@ impl SessionPort for Fixture {
     }
 
     async fn release_scope(&self) -> Result<(), ErrorBody> {
+        if let Some(path) = &self.scope_release_file {
+            assert_eq!(std::fs::read(path).unwrap(), b"created in chat");
+        }
         self.cleanup.lock().unwrap().push("scope.release");
         Ok(())
     }
@@ -397,6 +434,19 @@ fn open(persona: &str) -> Value {
         .replace('-', "_");
     json!({"request_key":format!("open-{slug}"),"project_id":"proj_example","persona":persona,
            "model":{"provider":"example","model":"example-model"},"host":host,"message":{"text":"Hello","client_message_id":"message-example"}})
+}
+
+fn without_project(key: &str) -> Value {
+    let mut params = open(SESSION_CHAT);
+    params["request_key"] = json!(key);
+    params.as_object_mut().unwrap().remove("project_id");
+    params
+}
+
+fn picked_request(key: &str, folder: &Path) -> Value {
+    let mut params = without_project(key);
+    params["folder"] = json!(folder.to_str().unwrap());
+    params
 }
 
 fn bind(channel: u16, harness: &str, module: &str) -> crate::RouteBindRequest {
@@ -419,6 +469,7 @@ const SESSION_WEB: &str = "@cortexkit/persona-session-code-web";
 const ALFONSO: &str = "@example/persona-alfonso";
 
 mod private_slots;
+mod workspaces;
 
 fn catalog_pins(root: &Path) -> Vec<Value> {
     catalog_pins_with_web_prompt(root, "Fixture web.\n")
@@ -708,6 +759,48 @@ async fn quick_sessions_vectors_match_serving_handlers() {
         assert_eq!(refused["reply"]["code"], code, "{refused}");
         refusals.push(refused);
     }
+    let disk = root.ancestors().last().unwrap().to_path_buf();
+    for (code, folder, sample_path) in [
+        (
+            "folder_not_found",
+            root.join("no-such-folder"),
+            "/Projects/Missing",
+        ),
+        ("folder_too_broad", disk, "/"),
+        (
+            "folder_unavailable",
+            root.join("unavailable"),
+            "/Volumes/Unavailable/Project",
+        ),
+    ] {
+        if code == "folder_unavailable" {
+            fixture
+                .picked_unavailable
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        let key = format!("refusal-{code}");
+        let mut refused = exchange(
+            &mut module,
+            paired,
+            &paired_label,
+            OPEN,
+            picked_request(&key, &folder),
+        )
+        .await;
+        assert_eq!(refused["reply"]["code"], code, "{refused}");
+        assert!(state
+            .store
+            .pending_quick_session_open(&key)
+            .unwrap()
+            .is_none());
+        refused["request"]["params"]["folder"] = json!(sample_path);
+        refusals.push(refused);
+    }
+    assert!(!own_folder::root(&state.store)
+        .unwrap()
+        .join("quick-sessions")
+        .exists());
+    assert_eq!(fixture.sent.lock().unwrap().len(), 3);
     let mut different = chat;
     different["title"] = json!("A different title");
     let reused = exchange(&mut module, desktop, &local_label, OPEN, different).await;
@@ -936,6 +1029,109 @@ async fn quick_sessions_vectors_match_serving_handlers() {
     samples.insert("open-private.json", opened);
     samples.insert("list-private.json", listed);
 
+    let mut opened = exchange(
+        &mut module,
+        paired,
+        &paired_label,
+        OPEN,
+        without_project("open-without-project"),
+    )
+    .await;
+    let value = &opened["reply"]["result"]["session"];
+    let id = "qs_open-without-project";
+    assert_eq!(value["id"], id, "{opened}");
+    assert_eq!(value["own_folder"], true);
+    assert!(value.get("project_id").is_none());
+    let row = state.store.quick_session(id).unwrap().unwrap();
+    assert!(row.own_folder);
+    assert_eq!(row.project_id, None);
+    let path = Path::new(&row.folder);
+    let expected = own_folder::root(&state.store)
+        .unwrap()
+        .join("quick-sessions")
+        .join(id);
+    assert_eq!(
+        path.canonicalize().unwrap(),
+        expected.canonicalize().unwrap()
+    );
+    assert!(path.read_dir().unwrap().next().is_none());
+    #[cfg(unix)]
+    for path in [path, path.parent().unwrap()] {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(path.metadata().unwrap().permissions().mode() & 0o777, 0o700);
+    }
+    let scope = prefrontal_base::scope_owner::quick_sessions::quick_session_scope(&row);
+    assert_eq!(scope.project_id, None);
+    assert_eq!(scope.workdir.as_deref(), value["folder"].as_str());
+    let attribution = exchange(
+        &mut module,
+        reader,
+        &json!({"principal":"reserved:astrocyte","surface":"management"}),
+        "attribution.read",
+        json!({"limit":100}),
+    )
+    .await;
+    let fact = attribution["reply"]["result"]["facts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|fact| fact["subject"]["session"] == row.session)
+        .unwrap();
+    assert_eq!(fact.get("project_id"), Some(&Value::Null), "{fact}");
+    for (params, present) in [
+        (json!({}), true),
+        (json!({"project_id":"proj_example"}), false),
+    ] {
+        let listed = exchange(&mut module, paired, &paired_label, LIST, params).await;
+        assert_eq!(
+            listed["reply"]["result"]["sessions"]
+                .as_array()
+                .unwrap()
+                .contains(value),
+            present
+        );
+    }
+    // Scratch paths vary by machine and by run.
+    opened["reply"]["result"]["session"]["folder"] =
+        json!("/Example/worktrees/quick-sessions/qs_open-without-project");
+    samples.insert("open-without-project.json", opened);
+
+    let picked = root.join("picked-folder-example");
+    std::fs::create_dir(&picked).unwrap();
+    let mut opened = exchange(
+        &mut module,
+        paired,
+        &paired_label,
+        OPEN,
+        picked_request("open-picked-folder", &picked),
+    )
+    .await;
+    let value = &mut opened["reply"]["result"]["session"];
+    let path = Path::new(value["folder"].as_str().unwrap());
+    assert_eq!(path.canonicalize().unwrap(), picked.canonicalize().unwrap());
+    assert!(value.get("project_id").is_none());
+    assert!(value.get("own_folder").is_none());
+    value["folder"] = json!("/Projects/Picked");
+    opened["request"]["params"]["folder"] = json!("/Projects/Picked");
+    samples.insert("open-picked-folder.json", opened);
+
+    let desktop_folder = exchange(
+        &mut module,
+        desktop,
+        &local_label,
+        "quick_session.folder",
+        json!({"runner":"broca","harness":"broca","session":row.session}),
+    )
+    .await;
+    assert_eq!(
+        desktop_folder["reply"]["code"], "occipital_required",
+        "{desktop_folder}"
+    );
+    samples.insert(
+        "folder.json",
+        crate::app_operation::quick_session_folder::samples(&state.store, &row.session).await,
+    );
+
     module.shutdown().await;
     assert_samples("quick-sessions-v1", samples);
 }
@@ -1075,6 +1271,7 @@ async fn quick_sessions_persona_vectors_match_serving_handlers() {
     );
     samples.insert("open-delivery-unsupported.json", delivery);
     let defaults = exchange(&mut module, phone, &phone_label, PERSONAS, json!({})).await;
+    assert_eq!(defaults["reply"]["result"]["without_project"], true);
     let slots = defaults["reply"]["result"]["slots"]
         .as_array()
         .expect("three default slots");
@@ -1129,6 +1326,7 @@ async fn quick_sessions_persona_vectors_match_serving_handlers() {
     )
     .await;
     let stored = exchange(&mut module, desktop, &desktop_label, PERSONAS, json!({})).await;
+    assert_eq!(stored["reply"]["result"]["without_project"], true);
     assert_eq!(
         accepted["reply"]["result"],
         json!({"slots":stored["reply"]["result"]["slots"]})

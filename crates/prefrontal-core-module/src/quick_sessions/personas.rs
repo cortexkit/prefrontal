@@ -165,7 +165,7 @@ impl Service {
             (a["title"].as_str(), a["persona"].as_str())
                 .cmp(&(b["title"].as_str(), b["persona"].as_str()))
         });
-        Ok(json!({"slots":slots,"candidates":candidates}))
+        Ok(json!({"slots":slots,"candidates":candidates,"without_project":true}))
     }
 
     pub(super) fn set_personas(&self, params: Value, catalog: Option<&CatalogConsumer>) -> Reply {

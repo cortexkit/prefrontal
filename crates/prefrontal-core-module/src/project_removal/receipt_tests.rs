@@ -176,6 +176,7 @@ async fn project_removal_receipts_delete_only_unchanged_reviewed_chats() {
         .unwrap();
     add_quick(&state, "quick-idle");
     add_quick(&state, RACED);
+    add_quick_with_project(&state, "quick-projectless", "broca", "broca", None);
     let broca = json!({"module":"broca","harness":"broca"});
     add_mason(&state, "bg_review_done", "completed", true, broca.clone());
     add_mason(&state, "bg_started_again", "completed", true, broca);
@@ -318,6 +319,12 @@ async fn project_removal_receipts_delete_only_unchanged_reviewed_chats() {
         .quick_session_for_chat("broca", "broca", RACED)
         .unwrap()
         .is_some());
+    let projectless = state
+        .store
+        .quick_session_for_chat("broca", "broca", "quick-projectless")
+        .unwrap()
+        .expect("removing a project leaves the projectless session open");
+    assert_eq!(projectless.project_id, None);
 
     // A receipt read again is never acted on twice, even when the chats
     // would match now.

@@ -11,8 +11,9 @@ pub use requests::{DeleteStep, RequestState};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredSession {
     pub id: String,
-    pub project_id: String,
+    pub project_id: Option<String>,
     pub folder: String,
+    pub own_folder: bool,
     pub persona: String,
     pub persona_version: String,
     pub persona_incarnation: String,
@@ -42,7 +43,7 @@ pub struct SessionChange {
 pub(crate) const SELECT: &str = "SELECT id,project_id,folder,persona,title,model_provider,model_id,model_variant,
                              model_service_tier,runner,harness,session,
                              scope,created_at_ms,open_request_key,context_provider,
-                             persona_version,persona_incarnation,persona_revision_json,persona_templates_json
+                             persona_version,persona_incarnation,persona_revision_json,persona_templates_json,own_folder
                       FROM quick_sessions";
 
 pub(crate) fn decode(row: &Row<'_>) -> rusqlite::Result<StoredSession> {
@@ -67,6 +68,7 @@ pub(crate) fn decode(row: &Row<'_>) -> rusqlite::Result<StoredSession> {
         persona_incarnation: row.get(17)?,
         persona_revision_json: row.get(18)?,
         persona_templates_json: row.get(19)?,
+        own_folder: row.get(20)?,
     })
 }
 
@@ -171,8 +173,8 @@ impl AlfonsoCoreStore {
             tx.execute(
                 "INSERT INTO quick_sessions(id,project_id,folder,persona,title,model_provider,model_id,
                     model_variant,model_service_tier,runner,harness,session,scope,created_at_ms,open_request_key,
-                    persona_version,persona_incarnation,persona_revision_json,persona_templates_json)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19)",
+                     persona_version,persona_incarnation,persona_revision_json,persona_templates_json,own_folder)
+                  VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20)",
                 params![
                     row.id,
                     row.project_id,
@@ -193,6 +195,7 @@ impl AlfonsoCoreStore {
                     row.persona_incarnation,
                     row.persona_revision_json,
                     row.persona_templates_json,
+                    row.own_folder,
                 ],
             )?;
             tx.commit()?;
@@ -286,7 +289,7 @@ impl AlfonsoCoreStore {
                         None,
                         "session",
                          Some(format!("prefrontal.session.{}", row.persona)),
-                        Some(row.project_id.clone()),
+                        row.project_id.clone(),
                         row.created_at_ms,
                         now,
                     ),

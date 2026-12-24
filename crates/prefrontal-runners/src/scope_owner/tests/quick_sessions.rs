@@ -6,8 +6,9 @@ const FOLDER: &str = prefrontal_test_support::test_absolute_path!("/Projects/Exa
 pub(crate) fn reserve(fixture: &Fixture, id: &str, runner: &str, harness: &str) {
     let row = StoredSession {
         id: id.into(),
-        project_id: "proj_example".into(),
+        project_id: Some("proj_example".into()),
         folder: FOLDER.into(),
+        own_folder: false,
         persona: "@cortexkit/persona-session-code".into(),
         persona_version: "1.0.0".into(),
         persona_incarnation: "41".repeat(16),

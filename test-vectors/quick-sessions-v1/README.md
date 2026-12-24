@@ -10,15 +10,19 @@ daemon and runners; it does not open a chat or change a live store.
   opened, not just the choices returned by `session.personas`.
 - `open-folder.json` opens the code persona in a project with two approved
   roots, naming the second root explicitly in `folder`.
+- `open-without-project.json` opens a session in its own empty folder beneath the default worktree root.
+- `open-picked-folder.json` opens a session in the existing folder supplied with `folder` and no `project_id`.
+  The choice applies to that session only, and deleting the session does not remove the folder.
 - `open-private.json` opens a private persona using its exact
   `local:persona-<slug>@<digest>` selector.
-- `refusals.json` shows the named open refusals.
+- `refusals.json` shows the named open refusals, including a picked folder that is missing, too broad, or unavailable.
 - `list.json` shows a snapshot of the computer's sessions, including the row
   from `open-code.json` for a catalog-persona example.
 - `list-final-page.json` shows the final page of the same list, which carries
   no `next_cursor` key.
 - `list-private.json` shows the same private session row returned by
   `open-private.json`.
+- `folder.json` shows the Chat Views folder read for a project session, a projectless session, and an unknown session.
 - `watch.json` shows a change, a reconnect, and a deletion.
 - `delete.json` shows the deletion reply.
 - `attribution.json` shows the spending attribution read.

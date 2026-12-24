@@ -128,6 +128,7 @@ impl Service {
             .retire_quick_session_scope(id)
             .map_err(store_error)?;
         retry_delete(id, DeleteStep::ReleaseScope, || port.release_scope()).await;
+        own_folder::remove(&self.store, &row)?;
         self.store
             .finish_quick_session_delete(id)
             .map_err(store_error)

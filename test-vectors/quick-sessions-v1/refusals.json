@@ -35,7 +35,7 @@
     "frame": "error",
     "reply": {
       "code": "session_needs_folder",
-      "message": "A quick session works in a folder, and this project has none. Choose a project that has a folder."
+      "message": "A quick session works in a folder, and this project has none. Choose a project that has a folder, or no project."
     },
     "request": {
       "method": "session.open",
@@ -249,6 +249,102 @@
         "persona": "@cortexkit/persona-session-chat",
         "project_id": "proj_example",
         "request_key": "refusal-session_parts_unsupported"
+      }
+    },
+    "route": {
+      "harness": "fed-app:example",
+      "principal": "reserved:callosum",
+      "surface": "management"
+    }
+  },
+  {
+    "frame": "error",
+    "reply": {
+      "code": "folder_not_found",
+      "message": "That folder doesn't exist on this computer. Choose another one, then start the session again."
+    },
+    "request": {
+      "method": "session.open",
+      "params": {
+        "folder": "/Projects/Missing",
+        "host": {
+          "harness": "broca",
+          "runner": "broca"
+        },
+        "message": {
+          "client_message_id": "message-example",
+          "text": "Hello"
+        },
+        "model": {
+          "model": "example-model",
+          "provider": "example"
+        },
+        "persona": "@cortexkit/persona-session-chat",
+        "request_key": "refusal-folder_not_found"
+      }
+    },
+    "route": {
+      "harness": "fed-app:example",
+      "principal": "reserved:callosum",
+      "surface": "management"
+    }
+  },
+  {
+    "frame": "error",
+    "reply": {
+      "code": "folder_too_broad",
+      "message": "That's the whole disk or your whole home folder. Choose a folder inside it, then start the session again."
+    },
+    "request": {
+      "method": "session.open",
+      "params": {
+        "folder": "/",
+        "host": {
+          "harness": "broca",
+          "runner": "broca"
+        },
+        "message": {
+          "client_message_id": "message-example",
+          "text": "Hello"
+        },
+        "model": {
+          "model": "example-model",
+          "provider": "example"
+        },
+        "persona": "@cortexkit/persona-session-chat",
+        "request_key": "refusal-folder_too_broad"
+      }
+    },
+    "route": {
+      "harness": "fed-app:example",
+      "principal": "reserved:callosum",
+      "surface": "management"
+    }
+  },
+  {
+    "frame": "error",
+    "reply": {
+      "code": "folder_unavailable",
+      "message": "That folder didn't answer. If your computer asks whether CortexKit may open it, allow it, then start the session again."
+    },
+    "request": {
+      "method": "session.open",
+      "params": {
+        "folder": "/Volumes/Unavailable/Project",
+        "host": {
+          "harness": "broca",
+          "runner": "broca"
+        },
+        "message": {
+          "client_message_id": "message-example",
+          "text": "Hello"
+        },
+        "model": {
+          "model": "example-model",
+          "provider": "example"
+        },
+        "persona": "@cortexkit/persona-session-chat",
+        "request_key": "refusal-folder_unavailable"
       }
     },
     "route": {

@@ -28,6 +28,116 @@ fn production_open(path: &Path) {
 }
 
 #[test]
+fn quick_sessions_own_folder_migration_keeps_rows_and_schema_objects() {
+    use rusqlite::types::Value;
+
+    let scratch = ScratchDir::new("quick-sessions-own-folder-migration");
+    let path = scratch.path().join("store.db");
+    reconcile_only(&path);
+    let conn = Connection::open(&path).unwrap();
+    conn.execute_batch("PRAGMA foreign_keys=ON").unwrap();
+    for (id, opened, live, send, provider, delete_key, step) in [
+        ("opened", true, true, None, Some("context"), None, 0),
+        (
+            "pending",
+            false,
+            true,
+            Some(r#"{"send_id":"frozen"}"#),
+            None,
+            None,
+            0,
+        ),
+        (
+            "deleting",
+            true,
+            false,
+            None,
+            Some("context"),
+            Some("delete-key"),
+            2,
+        ),
+    ] {
+        conn.execute(
+            "INSERT INTO quick_session_names VALUES ('chat-'||?1,?1)",
+            [id],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO quick_sessions (
+                id,session,project_id,folder,persona,persona_version,persona_incarnation,
+                persona_revision_json,persona_templates_json,title,model_provider,model_id,model_variant,
+                model_service_tier,runner,harness,scope,created_at_ms,open_request_key,opened,scope_live,
+                first_send_json,context_provider,delete_request_key,delete_step
+            ) VALUES (
+                ?1,'chat-'||?1,'proj','/folder','persona','1','inc','{}','{}','title',
+                'example','model','variant','tier','runner','harness','scope-'||?1,7,'open-'||?1,
+                ?2,?3,?4,?5,?6,?7
+            )", params![id, opened, live, send, provider, delete_key, step],
+        ).unwrap();
+    }
+    let rows = |conn: &Connection| -> Vec<Vec<Value>> {
+        conn.prepare("SELECT rowid, * FROM quick_sessions ORDER BY rowid")
+            .unwrap()
+            .query_map([], |row| {
+                (0..row.as_ref().column_count())
+                    .map(|col| row.get(col))
+                    .collect()
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    };
+    let objects = |conn: &Connection| -> Vec<(String, Option<String>)> {
+        conn.prepare("SELECT name,sql FROM sqlite_schema WHERE tbl_name='quick_sessions' AND type<>'table' ORDER BY name")
+            .unwrap().query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap().collect::<rusqlite::Result<_>>().unwrap()
+    };
+    let revision = |conn: &Connection| -> i64 {
+        conn.query_row("SELECT revision FROM scope_input_revision", [], |row| {
+            row.get(0)
+        })
+        .unwrap()
+    };
+    let mut before = rows(&conn);
+    for row in &mut before {
+        row.push(Value::Integer(0));
+    }
+    let before_objects = objects(&conn);
+    let before_revision = revision(&conn);
+    drop(conn);
+
+    production_open(&path);
+    production_open(&path);
+    let conn = Connection::open(&path).unwrap();
+    assert_eq!(
+        recorded_versions(&conn).unwrap().get("quick_sessions"),
+        Some(&3)
+    );
+    assert_eq!(rows(&conn), before);
+    assert_eq!(objects(&conn), before_objects);
+    assert_eq!(revision(&conn), before_revision);
+    conn.execute(
+        "UPDATE quick_sessions SET project_id=NULL, own_folder=1 WHERE id='opened'",
+        [],
+    )
+    .unwrap();
+    assert!(conn
+        .execute(
+            "UPDATE quick_sessions SET own_folder=2 WHERE id='opened'",
+            []
+        )
+        .is_err());
+    assert!(conn
+        .prepare("PRAGMA foreign_key_check")
+        .unwrap()
+        .query([])
+        .unwrap()
+        .next()
+        .unwrap()
+        .is_none());
+}
+
+#[test]
 fn head_catalog_migration_preserves_existing_inbox_request_and_members() {
     let scratch = ScratchDir::new("head-catalog-migration");
     let path = scratch.path().join("store.db");
