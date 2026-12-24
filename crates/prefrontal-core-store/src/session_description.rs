@@ -341,10 +341,11 @@ impl AlfonsoCoreStore {
         if let DescribedSubject::Quick { .. } = session.subject {
             let project = self.with_read(|conn| {
                 conn.prepare_cached(QUICK_SCOPE_SQL)?
-                    .query_row([&session.scope_ref], |row| row.get(3))
+                    .query_row([&session.scope_ref], |row| row.get::<_, Option<String>>(3))
                     .optional()
             })?;
-            return Ok((None, project));
+            // A quick session can do without a project.
+            return Ok((None, project.flatten()));
         }
         self.with_read(|conn| ownership(conn, &session.scope_ref))
     }

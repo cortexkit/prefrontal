@@ -8,7 +8,7 @@ fn a_fonsos_plan_is_on_record_under_the_identity_its_runner_receives() {
     const CHILD: &str = "CORE_DESCRIBED_HEAD_PLAN_CHILD";
     if std::env::var_os(CHILD).is_none() {
         // The launch nonce is process-cached; isolate the fake daemon's nonce.
-        let output = std::process::Command::new(prefrontal_test_support::current_test_exe().unwrap())
+        let output = prefrontal_process::Command::new(prefrontal_test_support::current_test_exe().unwrap())
             .args(["--exact", "runner_head_runtime::observation_tests::session_description::a_fonsos_plan_is_on_record_under_the_identity_its_runner_receives", "--nocapture"])
             .env(CHILD, "1")
             .env(subc_protocol::SUBC_LAUNCH_NONCE_ENV, "described-head-plan")

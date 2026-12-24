@@ -90,7 +90,11 @@ fn quick_sessions_own_folder_migration_keeps_rows_and_schema_objects() {
     let objects = |conn: &Connection| -> Vec<(String, Option<String>)> {
         conn.prepare("SELECT name,sql FROM sqlite_schema WHERE tbl_name='quick_sessions' AND type<>'table' ORDER BY name")
             .unwrap().query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
-            .unwrap().collect::<rusqlite::Result<_>>().unwrap()
+            .unwrap().collect::<rusqlite::Result<Vec<(String, _)>>>().unwrap()
+            .into_iter()
+            // A later migration's own triggers.
+            .filter(|(name, _)| !name.starts_with("session_description_"))
+            .collect()
     };
     let revision = |conn: &Connection| -> i64 {
         conn.query_row("SELECT revision FROM scope_input_revision", [], |row| {

@@ -96,6 +96,8 @@ impl FleetGroup {
                 "catalog_cutover_pending_local_hire",
                 "hire_decisions",
                 "ask_requests",
+                // Whether an agent waits for a module its chat needs.
+                "runner_head_delivery_refusals",
             ],
             FleetGroup::Board => &[
                 "board_block",
