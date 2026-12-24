@@ -271,8 +271,12 @@ impl PlanSpec {
                 }
             }
         }
-        // Omit datetime templates from this plan when the runner cannot render
-        // them, without removing them from the cache shared with other runners.
+        self.keep_renderable_templates();
+    }
+
+    /// Omit datetime templates from this plan when the runner cannot render
+    /// them, without removing them from the cache shared with other runners.
+    pub fn keep_renderable_templates(&mut self) {
         if !self.runner_capabilities.declares_template_datetime {
             for sender in &mut self.senders {
                 sender.templates.retain(|template| {

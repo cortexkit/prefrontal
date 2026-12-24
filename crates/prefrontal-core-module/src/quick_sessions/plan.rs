@@ -1,3 +1,5 @@
+use cortexkit_role_llm_runner::delivery_order::PlanSender;
+use cortexkit_role_tool_provider::SESSION_NOTICES_V1;
 use prefrontal_base::fetch_plan::{
     app_server, context_provider,
     plan::{build_plan, context_provider_params, PlanItem, PlanSpec, RunnerCapabilities, ToolItem},
@@ -8,7 +10,7 @@ use prefrontal_base::{
     persona::manifest::PersonaNeed,
 };
 use serde_json::{json, Value};
-use std::path::Path;
+use std::{collections::BTreeSet, path::Path};
 use subc_protocol::ErrorBody;
 
 use super::{personas, refusal, row_model};
@@ -49,6 +51,10 @@ pub(super) async fn compose<P: PreflightPort>(
     } else {
         &["ctx_keep", "ctx_reduce", "ctx_expand"]
     };
+    // This also reads the templates of the provider's reminders. A provider
+    // that can't be described still serves the chat, only without reminders;
+    // `discovery` logs that.
+    let _ = preflighter.discovery(modules, &context, root).await;
     let mut context = PlanItem::new(context, PRESET, json!({"compacting":true,"tools":tools}));
     preflighter
         .cache
@@ -80,17 +86,32 @@ pub(super) async fn compose<P: PreflightPort>(
         item: context.clone(),
         tools: manifest.tools,
     });
-    assemble(session, selected, &context, reader, describe)
+    let mut reminders = PlanSender::new(&context.provider);
+    if let Some(advertised) = preflighter.cache.reminder_sender(&context.provider) {
+        reminders.templates = advertised.templates;
+    }
+    let notices = modules
+        .iter()
+        .filter(|entry| {
+            entry
+                .pointer("/capabilities/provides")
+                .and_then(Value::as_array)
+                .is_some_and(|provides| provides.iter().any(|cap| cap == SESSION_NOTICES_V1))
+        })
+        .filter_map(|entry| entry["module_id"].as_str().map(str::to_owned))
+        .collect();
+    assemble(session, selected, reminders, &notices, reader, describe)
 }
 
 fn assemble(
     session: &super::StoredSession,
     tool_items: Vec<ToolItem>,
-    context: &PlanItem,
+    reminders: PlanSender,
+    notices: &BTreeSet<String>,
     app: &str,
     describe: &Value,
 ) -> Result<Value, ErrorBody> {
-    use cortexkit_role_llm_runner::{capabilities, delivery_order::PlanSender};
+    use cortexkit_role_llm_runner::capabilities;
     let group = |name| {
         describe["capabilities"]
             .as_array()
@@ -98,24 +119,32 @@ fn assemble(
     };
     // The tool selection belongs to the tool item only: a provider refuses
     // parameters that the part it's asked for doesn't have.
-    let context = |params| PlanItem::new(&context.provider, PRESET, params);
-    let spec = PlanSpec {
+    let context = |params| PlanItem::new(&reminders.module, PRESET, params);
+    let mut person = PlanSender::new(app).with_idle_start().with_interrupt();
+    person.person = group(capabilities::CALL_YIELD);
+    let mut spec = PlanSpec {
         system_text_items: vec![
             PlanItem::new(prefrontal_core::MODULE_ID, PRESET, json!({})),
             context(context_provider_params(true)),
         ],
         compaction_item: Some(context(json!({}))),
         readers: vec![app.into()],
-        senders: vec![PlanSender::new(app).with_idle_start().with_interrupt()],
+        senders: vec![person, reminders.clone()],
         tool_items,
         runner_capabilities: RunnerCapabilities {
             declares_compaction: true,
             declares_delivery_order: group(capabilities::DELIVERY_ORDER),
             declares_app_readers: group(capabilities::APP_READERS),
+            declares_call_yield: group(capabilities::CALL_YIELD),
+            declares_template_datetime: group(capabilities::TEMPLATE_DATETIME),
             ..Default::default()
         },
         ..Default::default()
     };
+    // A runner refuses a message from a module that isn't in `senders`. Without
+    // these the model never hears that its background command has finished.
+    spec.add_session_notice_senders(notices);
+    spec.keep_renderable_templates();
     let mut plan = build_plan(&spec)
         .map_err(|error| {
             tracing::warn!(%error, "quick session plan refused by runner capabilities");

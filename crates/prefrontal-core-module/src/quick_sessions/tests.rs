@@ -88,13 +88,26 @@ impl PreflightPort for &Fixture {
         })
     }
 
-    fn describe<'a>(&'a self, _: &'a str, _: &'a Path) -> CatalogReply<'a> {
-        Box::pin(async {
+    fn describe<'a>(&'a self, module: &'a str, _: &'a Path) -> CatalogReply<'a> {
+        Box::pin(async move {
+            use cortexkit_role_llm_runner::delivery_order::{
+                template_digest, PlanSender, Template,
+            };
             use cortexkit_role_tool_provider as role;
-            Ok(
-                json!({"majors":[{"version":role::PROVIDES,"ops":["role.describe","tool.catalog"],"stability":"alpha"}],
-                "implementation_version":"fixture","capabilities":[role::CATALOG_TOOLS,role::CATALOG_DIRECT]}),
-            )
+            let mut description = json!({"majors":[{"version":role::PROVIDES,"ops":["role.describe","tool.catalog"],"stability":"alpha"}],
+                "implementation_version":"fixture","capabilities":[role::CATALOG_TOOLS,role::CATALOG_DIRECT]});
+            if module == CONTEXT {
+                let full = Template::new(
+                    "context.full.v1",
+                    "This chat is nearly full.",
+                    Default::default(),
+                );
+                description["reminder_templates"] = json!({
+                    "templates": [{"id":full.id,"digest":template_digest(&full),"delivery":["tool_result"]}],
+                    "sender": PlanSender::new(CONTEXT).with_templates(vec![full]),
+                });
+            }
+            Ok(description)
         })
     }
 }
@@ -222,8 +235,18 @@ impl SessionPort for Fixture {
 
     async fn prepare(&self, row: &StoredSession) -> Result<Value, ErrorBody> {
         let provider = |name, role| json!({"module_id":name,"capabilities":{"provides":[role]}});
+        let also = |mut entry: Value, role: &str| {
+            entry["capabilities"]["provides"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!(role));
+            entry
+        };
         let mut modules = vec![
-            provider(CONTEXT, cortexkit_role_compaction::COMPACTION_PROVIDES),
+            also(
+                provider(CONTEXT, cortexkit_role_compaction::COMPACTION_PROVIDES),
+                cortexkit_role_tool_provider::PROVIDES,
+            ),
             provider("occipital", "app-server/v1"),
             provider(SEARCH, cortexkit_role_tool_provider::PROVIDES),
             provider(
@@ -232,13 +255,16 @@ impl SessionPort for Fixture {
             ),
         ];
         if !self.omit_editor {
-            modules.push(provider(EDITOR, cortexkit_role_tool_provider::PROVIDES));
+            modules.push(also(
+                provider(EDITOR, cortexkit_role_tool_provider::PROVIDES),
+                cortexkit_role_tool_provider::SESSION_NOTICES_V1,
+            ));
         }
         let plan = plan::compose(
             &Preflighter::new(Arc::new(ManifestCache::new()), self, "test-machine"),
             row,
             &modules,
-            &json!({"capabilities":["delivery_order","app_readers"]}),
+            &json!({"capabilities":["delivery_order","app_readers","call_yield"]}),
         )
         .await?;
         let tools: std::collections::BTreeSet<&str> = plan["composition"]["providers"]
@@ -288,7 +314,19 @@ impl SessionPort for Fixture {
             .unwrap();
         assert_eq!(context["params"], json!({"compacting": true}));
         assert_eq!(plan["readers"], json!(["occipital"]));
-        assert_eq!(plan["senders"][0]["module"], "occipital");
+        // The person writes through the app, the context provider warns of a full
+        // chat, and the editor reports a finished background command.
+        let senders = plan["senders"].as_array().unwrap();
+        assert_eq!(senders[0]["module"], "occipital");
+        assert_eq!(senders[0]["person"], true);
+        assert_eq!(senders[1]["module"], CONTEXT);
+        assert_eq!(senders[1]["templates"][0]["id"], "context.full.v1");
+        assert!(senders[1].get("idle_start").is_none());
+        let edits = matches!(row.persona.as_str(), SESSION_CODE | SESSION_WEB) && !self.omit_editor;
+        assert_eq!(senders.len(), if edits { 3 } else { 2 });
+        if edits {
+            assert_eq!(senders[2], json!({"module":EDITOR,"idle_start":true}));
+        }
         assert!(plan["tool_items"]
             .as_array()
             .unwrap()
