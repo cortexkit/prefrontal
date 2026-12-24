@@ -687,11 +687,10 @@ pub(super) fn verify_partial_containment_with_paths(
     let delivered = facts.partial_paths(&facts.paths.delivery);
     let accepted = facts.partial_paths(&facts.paths.accepted);
     let mut automatic = Vec::new();
-    let mut automatic_eligible = BTreeSet::new();
     let ancestral = auto_derive && tip != merged && is_ancestor(repo_path, tip, merged)?;
     if ancestral {
         let (eligible, rejected) = ancestral_delivery_edits(repo_path, tip, merged, facts)?;
-        automatic_eligible = facts.partial_paths(&eligible);
+        let automatic_eligible = facts.partial_paths(&eligible);
         let omitted = |path: &String| {
             paths
                 .left_out
