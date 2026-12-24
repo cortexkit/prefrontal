@@ -39,9 +39,6 @@ pub async fn offered_for_host(
     model: &ModelRef,
     timeout: Duration,
 ) -> Result<Option<bool>, String> {
-    if harness == "claude-code" && model.provider != "anthropic" {
-        return Ok(Some(false));
-    }
     let consumer = shared_daemon_catalog_consumer(connection_file, catalog)
         .await
         .map_err(|error| error.message)?;
@@ -110,6 +107,28 @@ pub fn harness_unavailable(error: &ErrorBody) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Which providers a harness can use is for routing to say: Claude Code
+    /// also runs through a company's gateway, whose provider has a name of its own.
+    #[tokio::test]
+    async fn routing_is_asked_for_every_provider_of_a_harness() {
+        let model = ModelRef {
+            provider: "company-gateway".into(),
+            model: "claude".into(),
+            variant: None,
+            service_tier: None,
+        };
+        let answer = offered_for_host(
+            Path::new("/nonexistent/connection.json"),
+            &CatalogSlot::default(),
+            "thalamus-harness",
+            "claude-code",
+            &model,
+            Duration::from_millis(200),
+        )
+        .await;
+        assert!(answer.is_err(), "answered without asking: {answer:?}");
+    }
 
     #[test]
     fn head_choices_pins_harness_filter_and_model_variant_wire() {
