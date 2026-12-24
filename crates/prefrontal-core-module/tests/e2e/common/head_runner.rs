@@ -15,7 +15,7 @@ use std::time::Duration;
 use tokio::sync::oneshot;
 use tokio::time::Instant;
 
-const MODULE: &str = "e2e-head-runner";
+pub const MODULE: &str = "e2e-head-runner";
 
 pub fn configure(rig: &Path, config: &mut Value) {
     configure_named(rig, config, MODULE);

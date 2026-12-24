@@ -103,7 +103,7 @@ pub fn rig_core_store(rig: &Path) -> PathBuf {
         .join("store.db")
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub struct TestRoute {
     pub channel: u16,
     pub epoch: u32,
@@ -1011,7 +1011,7 @@ pub async fn raw_route_frame(
     raw_route_frame_with_read_timeout(stream, route, corr, body, READ_TIMEOUT).await
 }
 
-async fn raw_route_frame_with_read_timeout(
+pub async fn raw_route_frame_with_read_timeout(
     stream: &mut TcpStream,
     route: TestRoute,
     corr: u64,

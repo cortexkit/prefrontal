@@ -47,6 +47,8 @@ mod manager_worktree_e2e;
 mod persona_lifecycle_e2e;
 #[path = "e2e/push_callosum_e2e.rs"]
 mod push_callosum_e2e;
+#[path = "e2e/quick_sessions_e2e.rs"]
+mod quick_sessions_e2e;
 #[path = "e2e/real_daemon_e2e.rs"]
 mod real_daemon_e2e;
 #[path = "e2e/room_cadence_replay_e2e.rs"]

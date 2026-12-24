@@ -606,6 +606,7 @@ pub struct RealDaemon {
     _head_runner_stop: oneshot::Sender<()>,
     /// Core's room delivery runs only from the bus; see `test_bus`.
     _bus: super::test_bus::TestBus,
+    _short_data_home: Option<tempfile::TempDir>,
 }
 
 impl RealDaemon {
@@ -624,6 +625,82 @@ impl RealDaemon {
     /// (its manager root, logs, stores) compute expectations from here.
     pub fn fenced_env_dir(&self, var: &str) -> PathBuf {
         prefrontal_test_support::fenced_subc_env_dir(&self.rig, var)
+    }
+
+    /// The process id of the running core, from the daemon's list of children.
+    pub fn core_pid(&self) -> Option<u64> {
+        let children = self.rig.join("data/cortexkit/run/live-children.json");
+        let children: Value = serde_json::from_slice(&std::fs::read(children).ok()?).ok()?;
+        children["children"]
+            .as_array()?
+            .iter()
+            .find(|child| child["module_id"] == MODULE_ID)?["pid"]
+            .as_u64()
+    }
+
+    /// Let the daemon replace itself with a new process image while core keeps
+    /// running, as an update of the service does, and wait until the new image
+    /// serves. Each attempt takes one answer from the rig's operator script. Every
+    /// connection ends, and a supervised module that doesn't support this
+    /// update is started anew with a new nonce. The rig must have been started
+    /// with `updates_in_place`.
+    pub async fn replace_in_place(&self) {
+        let before = connection_file::read(&self.connection_file)
+            .unwrap()
+            .daemon_id;
+        let mut stream = connect_consumer(&self.connection_file).await;
+        let deadline = tokio::time::Instant::now() + SETUP_TIMEOUT;
+        let mut corr = 1;
+        // The daemon hashes its own image in the background after it starts.
+        let running = loop {
+            let described =
+                super::control_rpc(&mut stream, corr, json!({"op": "server.describe"})).await;
+            let described: Value = serde_json::from_slice(&described.body).unwrap();
+            let digest = &described["counters"]["daemon_identity"]["executable_sha256"];
+            if digest.is_string() {
+                break digest.clone();
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the daemon never named its image: {described}\n{}",
+                self.daemon_log()
+            );
+            corr += 1;
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        };
+        let request = json!({"op": "daemon.upgrade_in_place", "executable_sha256": running});
+        let deadline = tokio::time::Instant::now() + SETUP_TIMEOUT;
+        let started = loop {
+            corr += 1;
+            let reply =
+                control_rpc_waiting(&mut stream, corr, request.clone(), SETUP_TIMEOUT).await;
+            let reply: Value = serde_json::from_slice(&reply.body).unwrap();
+            // It refuses while one of its modules is starting or stopping.
+            if reply["code"] != "upgrade_busy" || tokio::time::Instant::now() >= deadline {
+                break reply;
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        };
+        assert_eq!(started["outcome"], "exec_started", "{started}");
+        // The daemon left core running. Core can still give up while it
+        // reconnects, so a test compares `core_pid` too.
+        assert!(
+            started["carried"]
+                .as_array()
+                .is_some_and(|carried| carried.iter().any(|module| module == MODULE_ID)),
+            "core didn't stay up: {started}"
+        );
+        let deadline = tokio::time::Instant::now() + SETUP_TIMEOUT;
+        while connection_file::read(&self.connection_file)
+            .map_or(true, |current| current.daemon_id == before)
+        {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the replaced daemon never served again\n{}",
+                self.daemon_log()
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
     }
 
     /// The daemon's own log: its stderr when the rig captures it, then the
@@ -1017,10 +1094,16 @@ async fn start_real_daemon_with_options_and_modules(
         modules,
         None,
         None,
+        false,
     )
     .await
 }
 
+/// With `updates_in_place` the daemon runs as on a person's computer in two more
+/// ways that an update in place needs. It serves its Unix socket, without which
+/// it takes no such update; the socket's path below another rig's folder is too
+/// long. It also manages the modules' settings, without which core doesn't stay
+/// up through the update.
 async fn start_real_daemon_with_options_modules_and_operator_script(
     label: &str,
     diagnostics_enabled: bool,
@@ -1033,6 +1116,7 @@ async fn start_real_daemon_with_options_modules_and_operator_script(
     modules: Value,
     operator_script: Option<&str>,
     worktree_root: Option<&Path>,
+    updates_in_place: bool,
 ) -> RealDaemon {
     clear_supervised_module_env_for_client_tests();
     let subc_core = prefrontal_test_support::SubcDaemonBinary::build_with_test_support();
@@ -1128,6 +1212,16 @@ async fn start_real_daemon_with_options_modules_and_operator_script(
             .env("SUBC_TEST_OPERATOR_SCRIPT", path)
             .env("SUBC_TEST_OPERATOR_EVENTS", rig.join("operator.events"));
     }
+    let short_data_home = updates_in_place.then(|| short_data_home(&data_home));
+    if let Some(short) = &short_data_home {
+        command
+            .env("XDG_DATA_HOME", short.path().join(SHORT_DATA_LINK))
+            // The settings store then keeps its key in the rig, not in the
+            // keychain of the person who runs the tests.
+            .env("SUBC_TEST_CONFIG_GATE", "1")
+            .arg("--config-store-root")
+            .arg(rig.join("authority"));
+    }
     let child = command
         .env(
             "SUBC_TEST_OPERATOR_APP_HARNESS",
@@ -1186,7 +1280,29 @@ async fn start_real_daemon_with_options_modules_and_operator_script(
         head_runner,
         _head_runner_stop: head_runner_stop,
         _bus: bus,
+        _short_data_home: short_data_home,
     }
+}
+
+const SHORT_DATA_LINK: &str = "data";
+
+/// A folder with a link to `data_home`. The operating system limits a Unix
+/// socket's path to about 100 bytes, which a path in the test scratch root
+/// exceeds. The files stay in the rig; only the path to them gets shorter.
+fn short_data_home(data_home: &Path) -> tempfile::TempDir {
+    use std::os::unix::fs::{symlink, DirBuilderExt};
+    let short = tempfile::Builder::new()
+        .prefix("pfd")
+        .tempdir_in("/tmp")
+        .unwrap();
+    symlink(data_home, short.path().join(SHORT_DATA_LINK)).unwrap();
+    // The daemon puts its socket only into a folder that nobody else can enter.
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(data_home.join("cortexkit/run"))
+        .unwrap();
+    short
 }
 
 #[cfg(target_os = "macos")]
@@ -1364,7 +1480,7 @@ pub(crate) fn llm_runner_manifest() -> ModuleManifest {
     llm_runner_manifest_for("broca")
 }
 
-fn llm_runner_manifest_for(module: &str) -> ModuleManifest {
+pub fn llm_runner_manifest_for(module: &str) -> ModuleManifest {
     let op = |name: &str| ManagementOperation {
         name: name.to_string(),
         kind: ManagementOperationKind::Mutate,
@@ -1541,6 +1657,17 @@ pub async fn spawn_single_root_entorhinal(
     connection_file: &Path,
     root: &Path,
 ) -> (oneshot::Sender<()>, EntorhinalRequests) {
+    spawn_single_root_entorhinal_with_packages(connection_file, root, None).await
+}
+
+/// [`spawn_single_root_entorhinal`] on a computer with catalog packages
+/// installed: `install_generation` is the whole reply to
+/// `catalog.install_generation`. `None` answers that nothing is installed.
+pub async fn spawn_single_root_entorhinal_with_packages(
+    connection_file: &Path,
+    root: &Path,
+    install_generation: Option<Value>,
+) -> (oneshot::Sender<()>, EntorhinalRequests) {
     let root = std::fs::canonicalize(root).expect("the registered root exists");
     let git_dir = root.join(".git");
     assert!(
@@ -1604,7 +1731,10 @@ pub async fn spawn_single_root_entorhinal(
                 _ = &mut stop_rx => return,
                 frame = read_frame(&mut stream) => {
                     let Some(frame) = frame.ok().flatten() else { return };
-                    let Some(reply) = entorhinal_reply(&frame, &root, &record, &served) else {
+                    let install = install_generation.as_ref();
+                    let Some(reply) =
+                        entorhinal_reply(&frame, &root, &record, install, &served)
+                    else {
                         continue;
                     };
                     if write_frame(&mut stream, &reply).await.is_err() {
@@ -1789,7 +1919,7 @@ mod entorhinal_contract_tests {
         )
         .unwrap();
         let requests = Arc::new(Mutex::new(Vec::new()));
-        let response = entorhinal_reply(&request, root, &record, &requests).unwrap();
+        let response = entorhinal_reply(&request, root, &record, None, &requests).unwrap();
         assert_eq!(response.header.ty, FrameType::Response);
         let census: cortexkit_project_identity::Outcome<
             cortexkit_project_identity::EnumerateReply,
@@ -1828,7 +1958,8 @@ mod entorhinal_contract_tests {
         .unwrap();
         let root = "/fixture/empty-install";
         let requests = Arc::new(Mutex::new(Vec::new()));
-        let reply = entorhinal_reply(&request, root, &single_root_record(root), &requests).unwrap();
+        let record = single_root_record(root);
+        let reply = entorhinal_reply(&request, root, &record, None, &requests).unwrap();
         assert_eq!(reply.header.ty, FrameType::Response);
         let body: Value = serde_json::from_slice(&reply.body).unwrap();
         assert_eq!(
@@ -1843,6 +1974,7 @@ fn entorhinal_reply(
     frame: &Frame,
     root: &str,
     record: &Value,
+    install_generation: Option<&Value>,
     requests: &EntorhinalRequests,
 ) -> Option<Frame> {
     let respond = |ty: FrameType, channel: u16, body: Vec<u8>| {
@@ -1885,9 +2017,11 @@ fn entorhinal_reply(
                     single_root_resolve_reply(root, record, query, params.get("executionBinding"))
                 }
                 ("enumerate", _) => Some(single_root_enumerate_reply(root, record)),
-                (prefrontal_base::catalog_install::INSTALL_GENERATION_OP, _) => {
-                    Some(empty_install_generation(&env))
-                }
+                (prefrontal_base::catalog_install::INSTALL_GENERATION_OP, _) => Some(
+                    install_generation
+                        .cloned()
+                        .unwrap_or_else(|| empty_install_generation(&env)),
+                ),
                 _ => None,
             };
             let body = match body {
@@ -2101,7 +2235,7 @@ type FakeToolRole = (
     Arc<Mutex<Vec<RoutedCatalogRequest>>>,
 );
 
-fn tool_role_catalog_reply(catalog: &[(String, Vec<String>)], arguments: &Value) -> Value {
+pub fn tool_role_catalog_reply(catalog: &[(String, Vec<String>)], arguments: &Value) -> Value {
     use cortexkit_role_tool_provider::catalog::{self, CatalogAnswer, CatalogRequest, CatalogTool};
     use prefrontal_core_module::forwarding_provider::system_text::{
         answer_body, composed_tool_names, ResolvedText,
@@ -3880,6 +4014,8 @@ fn supervised_broca_identity_host() {
     let nonce = subc_os::launch_nonce()
         .unwrap()
         .expect("supervised Broca nonce");
+    // The daemon can launch this module again, with a new nonce.
+    let _ = std::fs::remove_file(&path);
     use std::io::Write;
     let mut file =
         prefrontal_base::private_state::create_new_private_file(Path::new(&path)).unwrap();
@@ -3905,6 +4041,8 @@ fn supervised_stand_in_identity_host() {
     let nonce = subc_os::launch_nonce()
         .unwrap()
         .expect("supervised stand-in nonce");
+    // The daemon can launch this module again, with a new nonce.
+    let _ = std::fs::remove_file(&path);
     use std::io::Write;
     let mut file =
         prefrontal_base::private_state::create_new_private_file(Path::new(&path)).unwrap();
@@ -3923,6 +4061,26 @@ pub struct SupervisedIdentity {
     root: PathBuf,
 }
 
+impl SupervisedIdentity {
+    /// Wait for the nonce of the stand-in's next launch.
+    pub async fn wait_for_next_launch(&mut self) {
+        let deadline = tokio::time::Instant::now() + SETUP_TIMEOUT;
+        loop {
+            let nonce = std::fs::read_to_string(self.root.join("nonce")).unwrap_or_default();
+            if !nonce.is_empty() && nonce != self.nonce {
+                self.nonce = nonce;
+                return;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the daemon didn't launch the stand-in at {} again",
+                self.root.display()
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+}
+
 impl Drop for SupervisedIdentity {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.root);
@@ -3939,8 +4097,16 @@ pub async fn start_reserved_core_daemon_with_stand_ins(
     label: &str,
     manifests: &[ModuleManifest],
 ) -> (RealDaemon, HashMap<String, SupervisedIdentity>) {
-    start_core_daemon_with_stand_ins(label, manifests, ProjectsRegistryMode::Disabled, None, None)
-        .await
+    start_core_daemon_with_stand_ins(
+        label,
+        manifests,
+        ProjectsRegistryMode::Disabled,
+        None,
+        None,
+        |_| {},
+        false,
+    )
+    .await
 }
 
 async fn start_core_daemon_with_stand_ins(
@@ -3949,6 +4115,8 @@ async fn start_core_daemon_with_stand_ins(
     registry: ProjectsRegistryMode,
     operator_script: Option<&str>,
     worktree_root: Option<&Path>,
+    seed: impl FnOnce(&Path),
+    updates_in_place: bool,
 ) -> (RealDaemon, HashMap<String, SupervisedIdentity>) {
     let (modules, pending) = stand_in_config(label, manifests);
     let daemon = start_real_daemon_with_options_modules_and_operator_script(
@@ -3959,10 +4127,11 @@ async fn start_core_daemon_with_stand_ins(
         &[],
         registry,
         true,
-        |_, _| {},
+        |store, _| seed(store),
         modules,
         operator_script,
         worktree_root,
+        updates_in_place,
     )
     .await;
     let identities = stand_in_identities(pending, || daemon.daemon_log()).await;
@@ -4338,6 +4507,7 @@ impl Rig {
             modules,
             Some("approve\napprove"),
             None,
+            false,
         )
         .await;
         let project = spawn_single_root_entorhinal(&daemon.connection_file, &project_root).await;
@@ -4382,6 +4552,7 @@ impl Rig {
             modules,
             operator_script,
             None,
+            false,
         )
         .await;
         let rig = Self::from_daemon(label, provider_id, initial, daemon).await;
@@ -4435,6 +4606,7 @@ impl Rig {
             modules,
             operator_script,
             worktree_root,
+            false,
         )
         .await;
         let project_root = unique_temp_dir(&format!("{label}-project"));
@@ -4534,6 +4706,7 @@ impl Rig {
             json!({}),
             operator_script,
             worktree_root,
+            false,
         )
         .await;
         let project_root = unique_temp_dir(&format!("{label}-project"));
@@ -4562,18 +4735,57 @@ impl Rig {
         operator_script: Option<&str>,
         worktree_root: Option<&Path>,
     ) -> (Rig, HashMap<String, SupervisedIdentity>) {
+        Self::start_with_projects_registry_stand_ins_and_packages(
+            label,
+            provider_id,
+            initial,
+            initialize_project,
+            manifests,
+            operator_script,
+            worktree_root,
+            |_| None,
+            false,
+        )
+        .await
+    }
+
+    /// [`Rig::start_with_projects_registry_and_stand_ins`] on a computer with
+    /// catalog packages installed. `install` gets the path of core's store before
+    /// core opens it, writes the packages' files beside it, and returns the
+    /// install generation that names them (see
+    /// [`spawn_single_root_entorhinal_with_packages`]). With `updates_in_place` the
+    /// daemon can take an update in place; see [`RealDaemon::replace_in_place`].
+    pub async fn start_with_projects_registry_stand_ins_and_packages(
+        label: &str,
+        provider_id: &str,
+        initial: HostState,
+        initialize_project: impl FnOnce(&Path),
+        manifests: &[ModuleManifest],
+        operator_script: Option<&str>,
+        worktree_root: Option<&Path>,
+        install: impl FnOnce(&Path) -> Option<Value>,
+        updates_in_place: bool,
+    ) -> (Rig, HashMap<String, SupervisedIdentity>) {
+        let mut install_generation = None;
         let (daemon, identities) = start_core_daemon_with_stand_ins(
             label,
             manifests,
             ProjectsRegistryMode::Enabled,
             operator_script,
             worktree_root,
+            |store| install_generation = install(store),
+            updates_in_place,
         )
         .await;
         let project_root = unique_temp_dir(&format!("{label}-project"));
         std::fs::create_dir_all(&project_root).unwrap();
         initialize_project(&project_root);
-        let project = spawn_single_root_entorhinal(&daemon.connection_file, &project_root).await;
+        let project = spawn_single_root_entorhinal_with_packages(
+            &daemon.connection_file,
+            &project_root,
+            install_generation,
+        )
+        .await;
         let rig = Self::from_daemon_with_project(
             label,
             provider_id,
@@ -4631,6 +4843,7 @@ impl Rig {
             json!({}),
             Some(operator_script),
             None,
+            false,
         )
         .await;
         Self::from_daemon(label, provider_id, initial, daemon).await
