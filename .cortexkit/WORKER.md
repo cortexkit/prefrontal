@@ -2,7 +2,7 @@
 
 This guide is for the coding agents that work on this repository in their own git worktree. People start with [CONTRIBUTING.md](../CONTRIBUTING.md).
 
-Run every command from the worktree root. On your own computer, run one cargo command at a time, never in parallel. Jobs on a build server run in separate copies, so you may queue several at once: for example the store tests beside a module job, instead of waiting for it.
+Run every command from the worktree root. On your own computer, run one cargo command at a time, never in parallel. Jobs on a build server run in separate copies, so a `cargo check` there doesn't have to wait for a test job.
 
 ## What to run before you deliver
 
@@ -14,6 +14,15 @@ Run only the tests for what you changed, plus format and typecheck. The head run
 - A failure that looks unrelated: rerun that one test by its full name on the base commit. Never rerun a whole suite to show it.
 - Never run a whole package, the whole Rust gate, or the E2E suite unless your brief asks for it. A filtered run that takes more than about 15 minutes means the filter is too broad.
 - Keep the normal target directory. A separate `CARGO_TARGET_DIR` per run starts a cold build every time.
+
+## Few build servers until 22 January 2027
+
+From 26 December 2026 the build servers can do less than half of what this team asked of them on a busy day. Every job you save shortens everyone's wait.
+
+- Run `cargo check --locked --workspace --all-targets` on a build server before the first test job. It finds every compile error of the tests, and a test job that ends at one is the most common waste.
+- Then run one test job with one filter that covers everything you changed. Don't split it by crate, and don't add clippy or a release build that the change doesn't need.
+- Run it again only after you changed something. If it was red, fix every failure first and run once.
+- Never run something twice to be sure, and start no job whose result nobody waits for. Cancel your own jobs that a newer change made pointless.
 
 ## Remote jobs can't change tracked files
 
@@ -29,7 +38,7 @@ A command you run on a remote Linux build server can't write, delete or rename a
 Build servers give a job 2 GiB of memory per vCPU unless it asks for more. Size each job by what it builds:
 
 - A job that builds the tests of `prefrontal-core-module` needs up to 20 GiB, because its compilers run side by side. Use `runon: "linux,6c,22gb"` and filter to the tests you need. With 12 GiB such a build runs out of memory, stands still, and is stopped by its time limit before the first test.
-- Tests of only `prefrontal-core-store`, `prefrontal-ground`, `prefrontal-runners`, `prefrontal-base` or `prefrontal-campaign`: `runon: "linux,6c,16gb"`, one crate per job. Don't add them to a `prefrontal-core-module` job, which waits longer in line.
+- Tests of only `prefrontal-core-store`, `prefrontal-ground`, `prefrontal-runners`, `prefrontal-base` or `prefrontal-campaign`: `runon: "linux,6c,16gb"`, all of them in one job if you changed several. Add them to a `prefrontal-core-module` job only if you need that one anyway.
 - Give every job that compiles Rust `timeout: 7200000`. A job with 12 GiB or less and a limit of an hour or less may be sent to a small overflow machine, where our builds hit the memory limit and crawl for hours.
 - Everything else (scripts, TypeScript, the small crates) fits in `runon: "linux,4c,12gb"`.
 - `cargo check` and `cargo clippy` don't generate code. Checking the whole `ck-prefrontal` binary peaks at about 3.6 GiB, and clippy on `prefrontal-core-module` with `--all-targets` at about 6.2 GiB, so use `runon: "linux,4c"` with no memory size.
