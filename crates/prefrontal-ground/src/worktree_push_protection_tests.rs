@@ -38,6 +38,14 @@ struct Fixture {
     worker: TaskWorktree,
 }
 
+/// Whether a push to the remote's own address was refused by us. Git before 2.46
+/// has that address rewritten to one that can't work, so it never gets as far as
+/// the hook.
+fn names_the_refusal(error: &str) -> bool {
+    error.contains(REFUSAL)
+        || !prefrontal_process::git_at_least(2, 46) && error.contains(REFUSED_PATH)
+}
+
 fn command(dir: &Path, args: &[&str]) -> Command {
     let mut cmd = Command::new("git");
     // Tooling may inject command-scope configuration (notably hooksPath).
@@ -366,7 +374,7 @@ fn pre_push_layer_refuses_explicit_urls_with_credentials_and_preserves_other_hoo
     );
     assert_eq!(std::fs::read_to_string(&marker).unwrap(), "hook ran\n");
     let error = f.refused(&["push", f.remote.to_str().unwrap(), &f.worker.branch]);
-    assert!(error.contains(REFUSAL), "{error}");
+    assert!(names_the_refusal(&error), "{error}");
     let https = f.https();
     let helper_override = format!("credential.helper={}", f.helper());
     let error = f.refused(&["-c", &helper_override, "push", &https.url, &f.worker.branch]);
@@ -1713,14 +1721,13 @@ fn tampered_shared_hooks_republish_and_new_worktree_launches_without_executing_f
         !marker.exists(),
         "foreign hooks must never execute during recovery"
     );
-    assert!(String::from_utf8_lossy(
-        &output(
-            Path::new(&next.path),
-            &["push", f.remote.to_str().unwrap(), "HEAD:refs/heads/repair"]
-        )
-        .stderr
-    )
-    .contains(REFUSAL));
+    let push = output(
+        Path::new(&next.path),
+        &["push", f.remote.to_str().unwrap(), "HEAD:refs/heads/repair"],
+    );
+    assert!(!push.status.success());
+    let error = String::from_utf8_lossy(&push.stderr);
+    assert!(names_the_refusal(&error), "{error}");
 }
 
 #[test]
