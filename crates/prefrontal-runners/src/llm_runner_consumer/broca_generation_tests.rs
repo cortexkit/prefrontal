@@ -35,7 +35,7 @@ impl RawCallTransport for CapturedReply {
             let request: Value = serde_json::from_slice(&body).unwrap();
             Ok(match request["method"].as_str().unwrap() {
                 "role.describe" => self.describe.clone(),
-                "run.status" | "run.result" => self.reply.clone(),
+                "run.status" | "run.result" | "session.send_status" => self.reply.clone(),
                 "session.read" => {
                     assert_eq!(request["params"]["include_display_facts"], true);
                     self.reply.clone()
