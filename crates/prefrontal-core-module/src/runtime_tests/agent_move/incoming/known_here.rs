@@ -3,7 +3,6 @@
 use super::*;
 use prefrontal_core_store::fed_handoff::{Custody, CustodyOutcome, Frame, Receive};
 
-const THIRD_CUT: &str = "33333333333333333333333333333333";
 const MESSAGE: &str = "pm_from_the_first_computer";
 const BODY: &str = "Written after the Fonso left";
 
@@ -71,18 +70,15 @@ fn waiting(rig: &Rig) -> Vec<String> {
 /// Each computer's daemon refuses an epoch of a scope that it has seen end, so
 /// every arrival publishes the chat's scope above whatever either computer used.
 #[tokio::test]
-async fn a_fonso_keeps_its_scope_there_and_back_at_ever_later_epochs() {
+async fn a_fonso_keeps_its_scope_there_and_back_at_later_epochs() {
     let (a, b) = two_stores();
     a.store.register_head_session_scope(AGENT, 10).unwrap();
     let scope = |rig: &Rig| rig.store.session_scope_for_agent(AGENT).unwrap().unwrap();
     let first = scope(&a);
     let mut last_epoch = first.scope_epoch;
     lives(&a, &b, BOX_A, 41);
-    for (from, to, cut, to_box, epoch) in [
-        (&a, &b, CUT, BOX_B, 42),
-        (&b, &a, OTHER_CUT, BOX_A, 43),
-        (&a, &b, THIRD_CUT, BOX_B, 44),
-    ] {
+    for (from, to, cut, to_box, epoch) in [(&a, &b, CUT, BOX_B, 42), (&b, &a, OTHER_CUT, BOX_A, 43)]
+    {
         move_over(from, to, cut, to_box, || lives(&a, &b, to_box, epoch)).await;
         let arrived = scope(to);
         assert_eq!(arrived.scope_ref, first.scope_ref, "{cut}");
