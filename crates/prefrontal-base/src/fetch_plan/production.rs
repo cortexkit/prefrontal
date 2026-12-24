@@ -621,6 +621,7 @@ fn final_route_open_refusal(
         module: module.into(),
         code: refusal.code.clone(),
         message: refusal.message.clone(),
+        temporary: super::preflight::refusal_retry_class(refusal.detail.as_ref()),
     })
 }
 
@@ -796,6 +797,7 @@ fn preflight_call_error(module: &str, error: CallError) -> PreflightError {
         }
         CallError::Module(body) => PreflightError::Refused {
             module: module.into(),
+            temporary: super::preflight::refusal_retry_class(body.detail.as_ref()),
             code: body.code,
             message: body.message,
         },
@@ -1129,6 +1131,7 @@ pub fn planned_core_manifest(
     )
     .map_err(|body| PreflightError::Refused {
         module: CORE_PROVIDER.to_owned(),
+        temporary: super::preflight::refusal_retry_class(body.detail.as_ref()),
         code: body.code,
         message: body.message,
     })?;
@@ -1143,6 +1146,7 @@ fn core_catalog(
     let served = crate::forwarding_provider::ServedTools::from_catalog_modules(modules);
     let refused = |body: subc_protocol::ErrorBody| PreflightError::Refused {
         module: CORE_PROVIDER.to_owned(),
+        temporary: super::preflight::refusal_retry_class(body.detail.as_ref()),
         code: body.code,
         message: body.message,
     };
@@ -1839,6 +1843,7 @@ async fn compose_session_once<P: PreflightPort>(
                 module: "basal".into(),
                 code: crate::flow_approvals::CAPABILITY_REQUIRED.into(),
                 message: crate::flow_approvals::CAPABILITY_REQUIRED_MESSAGE.into(),
+                temporary: None,
             }));
         }
         if basal_registered {

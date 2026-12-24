@@ -1098,6 +1098,7 @@ async fn worker_compaction_auth_refusals_are_not_unsupported() {
                 module: MAGIC_CONTEXT_PROVIDER.into(),
                 code: "scope_not_authorized".into(),
                 message: "fixture refusal".into(),
+                temporary: None,
             },
         ));
         let result = try_compose_with_runner_policy(

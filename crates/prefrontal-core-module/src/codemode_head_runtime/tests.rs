@@ -2445,7 +2445,7 @@ async fn work_tool_ask_show_read_answers_before_notice_delivery() {
         let reply = crate::work_tool_runtime::execute(
             &f.state,
             &f.head,
-            &json!({"action":"prompt","id":target,"prompt":"Use the safer route"}),
+            &json!({"action":"prompt","id":"ask_work_tool_seen","prompt":"Use the safer route"}),
             "answer-question",
             seen + 1,
         )
@@ -2497,7 +2497,7 @@ mod work_list_campaigns;
 mod work_list_sidekick;
 
 #[tokio::test]
-async fn work_tool_ask_unseen_prompt_is_refused_and_steered() {
+async fn work_tool_text_to_the_item_is_a_message_and_leaves_the_question_open() {
     let f = Fixture::new().await;
     let item = seed_work_tool_ask(&f, false);
     let reply = crate::work_tool_runtime::execute(
@@ -2509,9 +2509,9 @@ async fn work_tool_ask_unseen_prompt_is_refused_and_steered() {
     )
     .await
     .unwrap();
-    assert!(reply.text.starts_with(&format!(
-        "Not taken as an answer: ask ask_work_tool_seen: you haven't seen this question yet, so this text went to the worker as a steer. Read it with work(action=\"show\", id=\"{item}\"), then send your answer again. Its question: \"Which plan?\"."
-    )), "{}", reply.text);
+    assert!(reply.text.starts_with(
+        "Sent to the worker as a message. The question is still open: \"Which plan?\". If this was the answer, send it with work(action=\"prompt\", id=\"ask_work_tool_seen\", prompt=\"<your answer>\")."
+    ), "{}", reply.text);
     assert!(work_tool_ask_wire(&f)["answeredAt"].is_null());
     let task = f
         .state
@@ -2543,8 +2543,8 @@ async fn work_tool_ask_other_head_read_does_not_authorize_answer() {
     let reply = crate::work_tool_runtime::execute(
         &f.state,
         &f.head,
-        &json!({"action":"prompt","id":item,"prompt":"Use the safer route"}),
-        "owner-unseen-steer",
+        &json!({"action":"prompt","id":"ask_work_tool_seen","prompt":"Use the safer route"}),
+        "owner-unseen-answer",
         now_ms() as i64,
     )
     .await

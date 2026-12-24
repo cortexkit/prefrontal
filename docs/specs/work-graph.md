@@ -32,7 +32,7 @@ The module owns the served schema and validates action-specific parameters befor
 | Action | Request, result, and refusal behavior |
 |---|---|
 | `run` | Inline `prompt` and integer `iq` (0-100) mint a standalone leaf; `eq` defaults to 0. Optional `title` is mint-only; `base`, absolute `root`, and `file_fence` select the checkout. With an open standalone leaf `id`, retries its original brief, appending any `prompt` as an addendum; an id-only retry resends an undelivered brief unchanged. The retry continuity rules and the run reply's continue-or-fresh decision are described below. With a campaign slice `id`, only the campaign owner re-arms an owner-cancelled, strike-cancelled or infrastructure-failed slice; optional `model`, `iq` and `eq` set that slice's next dispatch. The reply names restored slices and their original dependencies remain. Other campaign items, epics, terminal standalone leaves and raw execution/research IDs refuse. A definite launcher refusal saves the brief under `.cortexkit/prefrontal/prompts/` and names its path; validation and uncertain transport failures do not. |
-| `prompt` | Requires `id` (item, alias, `bg_`, `ct_`, or permission ask `acc_`). Text in `prompt` answers that target's pending prose ask only after its notice reached the head; otherwise it steers. A worker/item prompt never answers a permission ask: with only a permission ask pending, it steers and names the still-open `acc_` ID. With both kinds pending, it answers the seen prose ask only. Permission decisions require the `acc_` ID. Omit text for a nudge only when no prose ask is pending. An item targets its newest execution; a raw execution ID targets that execution, including an older ask. |
+| `prompt` | Requires `id` (item, alias, `bg_`, `ct_`, a worker's question `ask_tool_`, or permission ask `acc_`). The id decides what the text is. Sent to a worker's question, it is the answer, but only after the question reached the head; otherwise nothing is recorded or sent. Sent to the worker or its item, it is a message, and the reply says that an open question stays open and names its id. The one exception is text that starts with an option the question offers: it answers from the worker's id too. A form takes `answers` under any of these ids. A worker/item prompt never answers a permission ask: it steers and names the still-open `acc_` ID. Permission decisions require the `acc_` ID. Omit text for a nudge. An item targets its newest execution; a raw execution ID targets that execution, including an older ask. |
 | `wait` | Optional `id` is one item, alias, execution or research handle, or a list; returns one block per supplied ID. Optional non-negative `timeout_ms` bounds the wait. Without IDs, a primary caller waits on its live children. |
 | `cancel` | Takes only `id`. Stops an execution or a standalone item's workers; campaign item cancellation cascades dependencies and stops their workers. A `ct_` also stops the controller. Completed, unfinalized deliveries are preserved for review, not discarded. |
 | `show` | Requires `id` (item, alias, execution, campaign or research handle). Renders a readable header; `delivery="files"` or `"full"` adds a review package, with optional `range` and `paths` selectors. Integer `transcript` counts messages (0 means absent), rendered as A/T/N lines with stable stored message indices. `transcript_message=K` reads exactly one listed index in full, without a header or delivery package; it cannot be combined with `transcript` or delivery selectors. Pages contain at most 48,000 Unicode characters of message content; follow the explicit continuation with `work(action="show", id="wi_...", transcript_message=K, offset=N)`. A truncated listing links to the full read, and an open ask's header links to the last assistant text before the ask. An unknown message index refuses with `transcript_message_out_of_range`. Campaigns render readiness and have no transcript; research handles retain their visibility authorization. |
@@ -113,6 +113,16 @@ latest declared disposition, **continue or fresh**, preserved tip and ref, revie
 base, and skipped paths. Preservation still in progress returns a queued receipt
 instead of claiming that a new execution exists. Preserved work is unreviewed and
 must be inspected and reverified by the new worker. Callers cannot ask to discard eligible carried work.
+
+Every retry starts a new model session. Its brief therefore repeats, after the
+original brief, what all earlier executions of the item were sent after theirs:
+the head's prompts that core accepted (`worker_prompt`, without nudges, refused
+texts and texts that never arrived) and the answered questions. They are dated,
+in order and at most 16,000 bytes together; older ones are left out first, and the
+section says how many. When `retry_refused_provider: true` allows a provider again
+that refused the item, the new prompt replaces all of it. The prompts are deleted together with the execution's initial instructions.
+(`crates/prefrontal-base/src/task_lifecycle/retry_messages.rs`,
+`crates/prefrontal-core-store/src/worker_prompt.rs`)
 
 ### Continuing a chosen execution (`continue_from`)
 

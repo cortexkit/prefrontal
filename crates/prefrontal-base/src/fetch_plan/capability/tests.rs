@@ -61,6 +61,7 @@ impl PreflightPort for Arc<Providers> {
                         module: module.into(),
                         code: "invalid_request".into(),
                         message: message.into(),
+                        temporary: None,
                     });
                 }
                 return self
@@ -87,6 +88,7 @@ impl PreflightPort for Arc<Providers> {
                     module: module.into(),
                     code: "invalid_request".into(),
                     message: "no variants or system text are served".into(),
+                    temporary: None,
                 });
             }
             assert!(request["params"].get("capabilities").is_none(), "{request}");

@@ -1,0 +1,109 @@
+//! The messages a head sent to a worker after its brief, kept so that a retry
+//! of the work item can pass them on.
+
+use rusqlite::params;
+
+use crate::ask::row_to_ask;
+use crate::{AlfonsoCoreStore, CoreStoreError};
+
+pub(crate) const NAMESPACE: &str = "worker_prompt";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkerPrompt {
+    /// The id of the send that carried the text.
+    pub message_key: String,
+    pub sent_at_ms: i64,
+    pub body: String,
+    /// The state of that send. `None` for a message that has no send of its
+    /// own: it still waits in the task, or an owner's resume carried it.
+    pub send_status: Option<String>,
+    /// The worker is paused and hasn't got the message yet.
+    pub waits_for_resume: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkerAnswer {
+    pub answered_at_ms: i64,
+    pub question: String,
+    pub answer: String,
+}
+
+impl AlfonsoCoreStore {
+    /// Keep a prompt that core accepted for the worker. A repeated call with
+    /// the same key keeps the first text.
+    pub fn record_worker_prompt(
+        &self,
+        task_id: &str,
+        message_key: &str,
+        body: &str,
+        sent_at_ms: i64,
+    ) -> Result<(), CoreStoreError> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "INSERT OR IGNORE INTO worker_prompt(background_task_id, message_key, sent_at_ms, body)
+                 SELECT background_task_id, ?2, ?3, ?4 FROM manager_task WHERE background_task_id = ?1",
+                params![task_id, message_key, sent_at_ms, body],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// The recorded prompts of a worker, oldest first, with what became of them.
+    pub fn worker_prompts(&self, task_id: &str) -> Result<Vec<WorkerPrompt>, CoreStoreError> {
+        self.with_read(|conn| {
+            conn.prepare(
+                "SELECT p.message_key, p.sent_at_ms, p.body, COALESCE(e.status, t.status),
+                   EXISTS (
+                     SELECT 1 FROM manager_task_pause_message m
+                     JOIN manager_task_pause q USING (background_task_id)
+                     WHERE m.background_task_id = p.background_task_id
+                       AND m.message_key = p.message_key AND q.resumed_at IS NULL)
+                 FROM worker_prompt p
+                 LEFT JOIN effect_intent e ON e.effect_id = p.message_key
+                 LEFT JOIN effect_intent_tombstone t ON t.effect_id = p.message_key
+                 WHERE p.background_task_id = ?1
+                 ORDER BY p.sent_at_ms, p.message_key",
+            )?
+            .query_map([task_id], |row| {
+                Ok(WorkerPrompt {
+                    message_key: row.get(0)?,
+                    sent_at_ms: row.get(1)?,
+                    body: row.get(2)?,
+                    send_status: row.get(3)?,
+                    waits_for_resume: row.get(4)?,
+                })
+            })?
+            .collect()
+        })
+    }
+
+    /// The answers a worker got to its questions, oldest first. Permission
+    /// decisions held for the asking worker only, so they are left out.
+    pub fn worker_answers(&self, task_id: &str) -> Result<Vec<WorkerAnswer>, CoreStoreError> {
+        self.with_read(|conn| {
+            let asks = conn
+                .prepare(
+                    "SELECT * FROM ask_requests
+                     WHERE task_id = ?1 AND answered_at IS NOT NULL AND canceled_at IS NULL
+                       AND purpose = 'general'
+                     ORDER BY answered_at, request_id",
+                )?
+                .query_map([task_id], row_to_ask)?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(asks
+                .into_iter()
+                .filter_map(|ask| {
+                    Some(WorkerAnswer {
+                        answered_at_ms: ask.answered_at?,
+                        question: ask.question,
+                        answer: ask.answer.filter(|answer| !answer.trim().is_empty())?,
+                    })
+                })
+                .collect())
+        })
+    }
+}
+
+#[cfg(test)]
+#[path = "worker_prompt_tests.rs"]
+mod tests;

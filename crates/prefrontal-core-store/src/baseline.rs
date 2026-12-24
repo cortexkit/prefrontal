@@ -165,6 +165,13 @@ pub const AFTER: &[(&str, &[Migration])] = &[
             statements: include_str!("../migrations/907_runner_head_restart_prompt.sql"),
         }],
     ),
+    (
+        crate::worker_prompt::NAMESPACE,
+        &[Migration {
+            version: 1,
+            statements: include_str!("../migrations/909_worker_prompt.sql"),
+        }],
+    ),
 ];
 
 /// A namespace whose recorded version differs from what this build expects.

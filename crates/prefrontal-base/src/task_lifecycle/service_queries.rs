@@ -114,7 +114,7 @@ impl WorkService {
             AskStore::get_active_for_task(self.ctx.store.as_ref(), &task.background_task_id)
         {
             if self.parent_ask_blocks_display(task, &ask, None) {
-                v["awaitingParent"] = json!({ "question": ask.question, "askedAt": ask.asked_at });
+                v["awaitingParent"] = json!({ "requestID": ask.request_id, "question": ask.question, "askedAt": ask.asked_at });
             }
         }
         if let Some(wait) = self.project_cap_wait(task) {

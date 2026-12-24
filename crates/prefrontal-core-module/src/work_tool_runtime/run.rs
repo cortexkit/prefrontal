@@ -6,6 +6,7 @@ use std::io::Read;
 use prefrontal_base::routing_cooldown::{
     routing_refusal_summary, PROVIDER_POLICY_REFUSAL_NO_ROUTE,
 };
+use prefrontal_base::task_lifecycle::retry_messages::earlier_messages;
 use sha2::{Digest, Sha256};
 
 use super::*;
@@ -935,7 +936,26 @@ pub(super) async fn run(work: &Work<'_>) -> Result<String, ErrorBody> {
             })
         }
     };
-    let brief = task_prompt(&prompt, file_fence.as_deref(), allow_paths.as_ref());
+    // The launch key and the saved brief leave these messages out: a resent
+    // call finds its launch without them, and core adds them again to a retry
+    // from the saved brief. A new prompt after a provider's refusal replaces
+    // everything the earlier worker was told.
+    let earlier_messages =
+        if retry.is_some() && !original_brief.is_empty() && !retry_refused_provider {
+            earlier_messages(&work.state.store, &execution_ids)
+                .map_err(|error| refused("store_error", error))?
+        } else {
+            None
+        };
+    let instructions = match earlier_messages {
+        // `prompt` is the original brief followed by the retry addenda.
+        Some(messages) => {
+            let addenda = &prompt[original_brief.len()..];
+            format!("{original_brief}\n\n{messages}{addenda}")
+        }
+        None => prompt.clone(),
+    };
+    let brief = task_prompt(&instructions, file_fence.as_deref(), allow_paths.as_ref());
     let mut params = defined(vec![
         ("backgroundTaskId", json!(background_task_id)),
         ("providerId", json!(format!("runner-head:{session}"))),

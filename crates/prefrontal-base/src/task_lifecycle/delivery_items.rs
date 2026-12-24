@@ -1,4 +1,4 @@
-use crate::ask_reminder::work_prompt_target;
+use crate::ask_reminder::{answer_id, work_prompt_target};
 use crate::clock::now_ms;
 use crate::core_context::ManagerObservable;
 #[cfg(any(test, feature = "test-support"))]
@@ -587,6 +587,7 @@ pub fn build_notify_payload_with_notice(
         work_item_title,
         notice,
         recovery_advice,
+        None,
     )
 }
 
@@ -601,6 +602,7 @@ pub(super) fn build_notify_payload_with_state(
     work_item_title: Option<&str>,
     notice: Option<&str>,
     recovery_advice: Option<&str>,
+    declared: Option<&crate::delivery::DeclaredUnfinished>,
 ) -> Value {
     let unknown = &run_state.unknown_send_ids;
     let mut notices: Vec<String> = notice
@@ -689,8 +691,15 @@ pub(super) fn build_notify_payload_with_state(
             None => terminal_reason.to_string(),
         }
     };
-    let mut body =
-        crate::delivery::worker_completion_header(&task.background_task_id, verb, &reason);
+    // A completed run whose worker declared itself blocked or failed is not a
+    // finished delivery: the notice says what the worker declared, and why.
+    let declared = declared.filter(|_| succeeded);
+    let mut body = match declared {
+        Some(declared) => {
+            crate::delivery::declared_unfinished_header(&task.background_task_id, declared)
+        }
+        None => crate::delivery::worker_completion_header(&task.background_task_id, verb, &reason),
+    };
     if !routing_blockers.is_empty() {
         body.push('\n');
         body.push_str(routing_blockers);
@@ -785,7 +794,7 @@ pub(super) fn build_notify_payload_with_state(
         "target_session_id": parent_session_id,
         "no_reply": no_reply,
         "source_task_id": task.background_task_id,
-        "outcome": verb,
+        "outcome": declared.map_or(verb, |declared| declared.status),
         // The MODULE decides the transport from whether the PARENT is itself a managed subagent
         // (target_is_subagent): a subagent-parent wake stays in_process (its runner is in-process-
         // owned, and routing it through the live listener is the runner split that forks
@@ -1129,7 +1138,7 @@ pub fn unlaunched_campaign_item_refusal(
         format!("Campaign {campaign} has no pending asks.")
     } else {
         let lines = asks.iter().map(|ask| {
-            let target = work_prompt_target(ask).unwrap_or(campaign);
+            let target = answer_id(&ask.request_id, work_prompt_target(ask).unwrap_or(campaign));
             format!("- {}: {}\n  Answer with work(action=\"prompt\", id=\"{target}\", prompt=\"<your answer>\")", ask.request_id, ask.question.lines().next().unwrap_or(""))
         }).collect::<Vec<_>>().join("\n");
         format!(

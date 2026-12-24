@@ -608,6 +608,23 @@ impl ManifestCache {
     }
 }
 
+/// Whether a refusal's `detail` calls the refusal temporary, or `None` when it
+/// says nothing about trying again. Modules state it in one of two members:
+/// `class` (`transient` or `permanent`) or `retryable` (a boolean). A refusal
+/// that contradicts itself counts as saying nothing.
+pub(crate) fn refusal_retry_class(detail: Option<&Value>) -> Option<bool> {
+    let detail = detail?;
+    let class = match detail["class"].as_str() {
+        Some("transient") => Some(true),
+        Some("permanent") => Some(false),
+        _ => None,
+    };
+    match (class, detail["retryable"].as_bool()) {
+        (Some(class), Some(retryable)) if class != retryable => None,
+        (class, retryable) => class.or(retryable),
+    }
+}
+
 /// Why a preflight produced no manifest.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PreflightError {
@@ -622,6 +639,9 @@ pub enum PreflightError {
         module: String,
         code: String,
         message: String,
+        /// What the refusal itself says about trying again; see
+        /// [`refusal_retry_class`].
+        temporary: Option<bool>,
     },
     PlanParamRefused {
         module: String,
@@ -685,6 +705,7 @@ impl std::fmt::Display for PreflightError {
                 module,
                 code,
                 message,
+                ..
             } => write!(f, "{module} refused its preflight: {code}: {message}"),
             Self::PlanParamRefused { module, message, detail } => {
                 write!(f, "{module} refused its preflight: plan_param_refused: {message}: {detail}")?;

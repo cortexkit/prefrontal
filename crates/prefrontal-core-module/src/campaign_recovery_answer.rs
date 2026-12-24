@@ -37,13 +37,11 @@ pub(crate) fn unseen_refusal(
     text: &str,
     received_at: i64,
 ) -> Result<Option<String>, String> {
-    let Some(notice) =
-        prefrontal_core_module::parked_ask_prompt::unobserved_campaign_question_notice(
-            wire,
-            target,
-            received_at,
-        )
-    else {
+    let Some(notice) = prefrontal_core_module::parked_ask_prompt::unobserved_question_notice(
+        wire,
+        target,
+        received_at,
+    ) else {
         return Ok(None);
     };
     let dispatch_drift_option = ask.request_id.starts_with("spec-dispatch-check-")

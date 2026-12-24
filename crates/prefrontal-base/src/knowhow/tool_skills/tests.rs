@@ -59,6 +59,7 @@ impl PreflightPort for BrowserGuidePort {
                     module: module.into(),
                     code: "fixture_unavailable".into(),
                     message: "Fixture catalog unavailable".into(),
+                    temporary: None,
                 })?;
             Ok(json!({"tools":[tool], "capability_guides":guides}))
         })

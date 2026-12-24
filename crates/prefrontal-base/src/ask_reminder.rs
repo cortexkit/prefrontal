@@ -174,6 +174,17 @@ pub fn work_prompt_target(ask: &AskRequest) -> Option<&str> {
         })
 }
 
+/// The id that an answer to `ask_id` is sent to, given the ask's
+/// [`work_prompt_target`]. A worker's question is answered by its own id,
+/// because text to the worker's id is a message to it.
+pub fn answer_id<'a>(ask_id: &'a str, target: &'a str) -> &'a str {
+    if target.starts_with("bg_") {
+        ask_id
+    } else {
+        target
+    }
+}
+
 pub fn format_full_ask_reminder(ask_id: &str, question: &str, target: Option<&str>) -> String {
     if target.is_some_and(|id| id.starts_with("acc_")) {
         return format!(
@@ -184,7 +195,7 @@ pub fn format_full_ask_reminder(ask_id: &str, question: &str, target: Option<&st
     // A first reminder must still be answerable, including its options. Later
     // reminders use a one-line preview instead of repeating this decision text.
     let shown = question.chars().take(2000).collect::<String>();
-    let instruction = match target {
+    let instruction = match target.map(|target| answer_id(ask_id, target)) {
         // A question that already names its answer call on this target gets no
         // second, differently worded call beside it.
         Some(id) if shown.contains(&format!("work(action=\"prompt\", id=\"{id}\"")) => String::new(),

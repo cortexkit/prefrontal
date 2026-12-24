@@ -473,6 +473,7 @@ impl PreflightPort for HeadCatalog {
                     module: module.to_owned(),
                     code: "fixture_unavailable".into(),
                     message: "The provider is unavailable".into(),
+                    temporary: None,
                 })
             }
         })

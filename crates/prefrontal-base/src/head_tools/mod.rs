@@ -1350,6 +1350,9 @@ impl HeadTools {
                         module: "head tools".into(),
                         code: error.code.clone(),
                         message: error.message.clone(),
+                        temporary: crate::fetch_plan::preflight::refusal_retry_class(
+                            error.detail.as_ref(),
+                        ),
                     });
                     *last_error.lock().unwrap() = Some(error);
                     ComposeError::Preflight(cause)

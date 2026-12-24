@@ -115,7 +115,7 @@ impl ProviderPolicyRefusal {
 
     /// The owner's retry instructions for this refusal. `refused` is the kind of input the
     /// refused execution last received: a refused owner prompt is not part of the item's
-    /// brief, so the advice says how to carry it into the retry. `pin` is the work item's
+    /// brief, so the advice says that the retry sends it again too. `pin` is the work item's
     /// model pin, which a plain retry reuses. A pin on the refused provider cannot move to
     /// another provider, and routing now excludes that provider for the item, so a plain
     /// retry is refused: the advice names the two retries that do work instead.
@@ -127,12 +127,12 @@ impl ProviderPolicyRefusal {
         }) {
             let pinned = format!("{provider} refused this item ({code}), and the item is pinned to {pin}, which routing now excludes after that refusal, so a plain retry is refused.");
             if refused == SendInput::OwnerPrompt {
-                return format!("{pinned} The refused input was an owner prompt sent after launch, not the original brief; a plain retry resends only the original brief and drops that prompt. To retry on {provider}, reword the brief: work(action=\"run\", id=\"{item}\", prompt=\"<new reworded brief>\", retry_refused_provider=true). The new prompt replaces the original brief. To run on another provider instead and keep that prompt, retry with a different pin: work(action=\"run\", id=\"{item}\", model=\"<provider/model>\", prompt=\"<that prompt>\"), which adds it to the original brief.");
+                return format!("{pinned} The refused input was an owner prompt sent after launch, not the original brief. To retry on {provider}, reword the brief: work(action=\"run\", id=\"{item}\", prompt=\"<new reworded brief>\", retry_refused_provider=true). The new prompt replaces the original brief. To run on another provider instead, retry with a different pin: work(action=\"run\", id=\"{item}\", model=\"<provider/model>\"), which sends the original brief and that prompt again.");
             }
             return format!("{pinned} To retry on {provider}, reword the brief: work(action=\"run\", id=\"{item}\", prompt=\"<new reworded brief>\", retry_refused_provider=true). The new prompt replaces the original brief. To run the same brief on another provider instead, retry with a different pin: work(action=\"run\", id=\"{item}\", model=\"<provider/model>\").");
         }
         if refused == SendInput::OwnerPrompt {
-            return format!("By default the retry will use a different provider: {} is excluded for this work item after its {} refusal. The refused input was an owner prompt sent after launch, not the original brief. A plain work(action=\"run\", id=\"{item}\") resends only the original brief and drops that prompt; to keep it, retry with work(action=\"run\", id=\"{item}\", prompt=\"<that prompt>\"), which adds it to the brief for the next provider. To explicitly re-allow refused providers for one attempt, the owner may use work(action=\"run\", id=\"{item}\", prompt=\"<new reworded brief>\", retry_refused_provider=true). The new prompt replaces the original brief; a new refusal is recorded as usual.", self.provider, self.provider_code);
+            return format!("By default the retry will use a different provider: {} is excluded for this work item after its {} refusal. The refused input was an owner prompt sent after launch, not the original brief. A plain retry sends the original brief and that prompt again: work(action=\"run\", id=\"{item}\"). To explicitly re-allow refused providers for one attempt, the owner may use work(action=\"run\", id=\"{item}\", prompt=\"<new reworded brief>\", retry_refused_provider=true). The new prompt replaces the original brief; a new refusal is recorded as usual.", self.provider, self.provider_code);
         }
         format!("By default the retry will use a different provider: {} is excluded for this work item after its {} refusal. Retry with work(action=\"run\", id=\"{item}\"); no rewording or model override is needed. To explicitly re-allow refused providers for one attempt, the owner may use work(action=\"run\", id=\"{item}\", prompt=\"<new reworded brief>\", retry_refused_provider=true). The new prompt replaces the original brief; a new refusal is recorded as usual.", self.provider, self.provider_code)
     }
@@ -210,10 +210,10 @@ mod tests {
     }
 
     #[test]
-    fn refused_owner_prompt_advice_says_a_plain_retry_drops_it() {
+    fn refused_owner_prompt_advice_says_a_plain_retry_sends_it_again() {
         assert_eq!(
             refusal().retry_advice("wi_1", SendInput::OwnerPrompt, None),
-            "By default the retry will use a different provider: openai is excluded for this work item after its cyber_policy refusal. The refused input was an owner prompt sent after launch, not the original brief. A plain work(action=\"run\", id=\"wi_1\") resends only the original brief and drops that prompt; to keep it, retry with work(action=\"run\", id=\"wi_1\", prompt=\"<that prompt>\"), which adds it to the brief for the next provider. To explicitly re-allow refused providers for one attempt, the owner may use work(action=\"run\", id=\"wi_1\", prompt=\"<new reworded brief>\", retry_refused_provider=true). The new prompt replaces the original brief; a new refusal is recorded as usual."
+            "By default the retry will use a different provider: openai is excluded for this work item after its cyber_policy refusal. The refused input was an owner prompt sent after launch, not the original brief. A plain retry sends the original brief and that prompt again: work(action=\"run\", id=\"wi_1\"). To explicitly re-allow refused providers for one attempt, the owner may use work(action=\"run\", id=\"wi_1\", prompt=\"<new reworded brief>\", retry_refused_provider=true). The new prompt replaces the original brief; a new refusal is recorded as usual."
         );
     }
 
@@ -242,13 +242,10 @@ mod tests {
         );
         assert!(owner.contains("so a plain retry is refused"), "{owner}");
         assert!(
-            owner.contains("resends only the original brief and drops that prompt"),
+            owner.contains("which sends the original brief and that prompt again"),
             "{owner}"
         );
-        assert!(
-            owner.contains("model=\"<provider/model>\", prompt=\"<that prompt>\""),
-            "{owner}"
-        );
+        assert!(owner.contains("model=\"<provider/model>\")"), "{owner}");
         assert!(
             !owner.contains("no rewording or model override is needed"),
             "{owner}"

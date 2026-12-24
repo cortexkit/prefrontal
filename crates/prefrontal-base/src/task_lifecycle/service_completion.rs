@@ -1995,19 +1995,23 @@ impl WorkService {
                     branch_commits.as_ref(),
                 )
                 .await;
-            let has_delivery = self
+            let current_result = self
                 .ctx
                 .store
                 .get_result(&task.background_task_id)
                 .ok()
                 .map(|result| {
-                    result.as_ref().is_some_and(|result| {
+                    result.filter(|result| {
                         crate::delivery::current_run_delivery(
                             result,
                             task.started_at.unwrap_or(task.time_created),
                         )
                     })
                 });
+            let has_delivery = current_result.as_ref().map(Option::is_some);
+            let declared = current_result.flatten().and_then(|result| {
+                crate::delivery::declared_unfinished(result.result_text.as_deref())
+            });
             let recovery_advice = match has_delivery {
                 _ if !succeeded && terminal_reason == prefrontal_core::manager::provider_policy::PROVIDER_POLICY_REFUSAL => {
                     prefrontal_core::manager::provider_policy::ProviderPolicyRefusal::from_task(&notification_task)
@@ -2042,6 +2046,7 @@ impl WorkService {
                 linked_work_item_title.as_deref(),
                 failure_notice.as_deref(),
                 Some(recovery_advice.as_str()),
+                declared.as_ref(),
             );
             if let Some(item_id) = linked_work_item.as_deref() {
                 board_notices::attach_board_notice_metadata(

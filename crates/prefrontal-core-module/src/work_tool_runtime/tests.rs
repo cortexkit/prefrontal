@@ -595,10 +595,14 @@ impl PromptFixture {
     }
 
     async fn prompt(&self, text: &str) -> String {
+        self.prompt_to("bg_prompt_context", text).await
+    }
+
+    async fn prompt_to(&self, id: &str, text: &str) -> String {
         let reply = execute(
             &self.state,
             &self.head,
-            &json!({"action":"prompt", "id":"bg_prompt_context", "prompt":text}),
+            &json!({"action":"prompt", "id":id, "prompt":text}),
             "context-prompt",
             crate::now_ms() as i64,
         )
@@ -707,6 +711,59 @@ async fn work_prompt_checkout_timeout_does_not_store_a_steer() {
         .unwrap()
         .is_none());
     assert!(!std::path::Path::new(&fixture.worktree.path).exists());
+}
+
+/// Only an instruction that core accepted is kept for a later retry.
+#[tokio::test]
+async fn work_prompt_keeps_an_accepted_instruction_for_a_retry() {
+    let fixture = PromptFixture::new().await;
+    for (key, args, accepted) in [
+        (
+            "kept",
+            json!({"action":"prompt", "id":"bg_prompt_context", "prompt":"look at the parser"}),
+            true,
+        ),
+        (
+            "nudge",
+            json!({"action":"prompt", "id":"bg_prompt_context"}),
+            true,
+        ),
+        (
+            "refused",
+            json!({"action":"prompt", "id":"bg_prompt_context", "prompt":"not this"}),
+            false,
+        ),
+    ] {
+        execute_with_call_stub(
+            &fixture.state,
+            &fixture.head,
+            &args,
+            key,
+            7,
+            Box::new(move |method, _| {
+                (method == "manager.prompt").then(|| {
+                    Ok(if accepted {
+                        json!({"ok": true, "action": "steered", "delivery": "pending"})
+                    } else {
+                        json!({"ok": false, "code": "not_sent", "error": "refused"})
+                    })
+                })
+            }),
+        )
+        .await
+        .unwrap();
+    }
+    let kept = fixture
+        .state
+        .store
+        .worker_prompts("bg_prompt_context")
+        .unwrap();
+    assert_eq!(
+        kept.iter()
+            .map(|prompt| (prompt.body.as_str(), prompt.sent_at_ms))
+            .collect::<Vec<_>>(),
+        [("look at the parser", 7)]
+    );
 }
 
 /// A steer core keeps for later delivery reaches the caller with the reply's note and
@@ -1336,7 +1393,7 @@ async fn work_prompt_held_ask_writer_history() {
     let head_fence_calls = measure_fence("head-ask-writer-history");
 
     store.take_max_writer_hold_for_rehearsal();
-    let reply = store_labelled("tool_call.work:prompt", fixture.prompt(&answer)).await;
+    let reply = store_labelled("tool_call.work:prompt", fixture.prompt_to(id, &answer)).await;
     let held = store.take_max_writer_hold_for_rehearsal();
     eprintln!("work(prompt) maximum writer hold: {held:?}");
     assert!(reply.starts_with("Answered parked ask"), "{reply}");

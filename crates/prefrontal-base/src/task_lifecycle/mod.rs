@@ -44,6 +44,7 @@ pub use runtime::task_lifecycle_methods;
 
 #[path = "../quota_wait_notice.rs"]
 pub mod quota_wait_notice;
+pub mod retry_messages;
 #[path = "delivery_items.rs"]
 pub mod work_delivery_items;
 #[path = "launch_items.rs"]

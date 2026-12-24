@@ -1,6 +1,7 @@
 //! `work prompt`, `wait`, `cancel`, `pause` and `resume`.
 
 use super::*;
+use prefrontal_core::ask::{store::AskStore, types::AskPurpose};
 use prefrontal_core::manager::ManagerTaskStore;
 use prefrontal_core_module::worktree::{
     hydrate_follow_up_context_checked, task_checkout_is_missing, FollowUpHydrationError,
@@ -13,7 +14,9 @@ use prefrontal_core_module::worktree::{
 const WAIT_MAX_MS: u64 = prefrontal_core_module::runner_head_tools::WORK_WAIT_MAX_MS;
 const PROMPT_CHECKOUT_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
-use prefrontal_core_module::parked_ask_prompt::{question_preview, unseen_question_notice};
+use prefrontal_core_module::parked_ask_prompt::{
+    names_option, question_preview, unobserved_question_notice, OpenQuestion,
+};
 
 pub(super) async fn worker_control(work: &Work<'_>, action: &str) -> Result<String, ErrorBody> {
     let id = work.id.as_deref().unwrap_or_default();
@@ -286,10 +289,14 @@ async fn current_execution(work: &Work<'_>, item_id: &str) -> Result<Option<Stri
 }
 
 /// What a prompt to a parked ask did: answered or refused it (the text), or
-/// left a note for the steer, or named a permission ask it can't answer.
+/// left the question open for a steer, or named a permission ask it can't answer.
 enum Parked {
     Text(String),
-    SteerNotice(String),
+    OpenQuestion {
+        question: OpenQuestion,
+        /// The worker is still inside the call that asked.
+        in_call: bool,
+    },
     PermissionAsk(String),
     EndedAsk(String),
 }
@@ -329,9 +336,14 @@ fn prompt_after_ended_ask(
 }
 
 /// Route `prompt` or `answers` to the ask parked on `target`, if any.
+///
+/// `question_id` is the question's own id when the call named that. Only then
+/// is text for a worker its answer: text to the worker's or the item's id is a
+/// message, unless it starts with one of the offered options.
 async fn prompt_parked_ask(
     work: &Work<'_>,
     target: &str,
+    question_id: Option<&str>,
     demand: Option<Value>,
 ) -> Result<Option<Parked>, ErrorBody> {
     let session = work.session().to_owned();
@@ -411,7 +423,39 @@ async fn prompt_parked_ask(
     let ask = work
         .call("ask.get_active_for_task", json!({"taskID": target}))
         .await?;
+    let text = prompt
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_owned();
+    if let Some(id) = question_id {
+        let is_open = ask["requestID"] == id;
+        // A call that ended without an answer leaves its question behind.
+        let ended_question = || -> Result<bool, ErrorBody> {
+            let named = work
+                .state
+                .store
+                .get(id)
+                .map_err(|e| refused("store_error", e.to_string()))?;
+            let ended = work
+                .state
+                .store
+                .latest_ended_held_worker_question(target)
+                .map_err(|e| refused("store_error", e.to_string()))?;
+            Ok(ended.is_some() && named.map(|ask| ask.question) == ended)
+        };
+        if !is_open && (!ask.is_null() || !ended_question()?) {
+            return Ok(Some(Parked::Text(format!(
+                "Error: question {id} is closed, so nothing was sent. To send the worker a message, use its own id: work(action=\"prompt\", id=\"{target}\", prompt=\"<your message>\")."
+            ))));
+        }
+    }
+    let answers_question =
+        question_id.is_some() || (ask["answerKind"] != "form" && names_option(&ask, &text));
     if ask.is_null() {
+        if !answers_question && answers.is_none() {
+            return Ok(None);
+        }
         if let Some(question) = work
             .state
             .store
@@ -448,6 +492,38 @@ async fn prompt_parked_ask(
     } else {
         ask["askerSessionID"].as_str()
     };
+    // A held call belongs to its original run; seeing its question cannot make
+    // it answerable after that run ends.
+    let held = work
+        .state
+        .store
+        .is_held_worker_ask(&request_id)
+        .map_err(|e| refused("store_error", e.to_string()))?;
+    let held_task = if held {
+        let task = work.task(target).await?;
+        let restarted = ask["askedAt"]
+            .as_i64()
+            .zip(task["startedAt"].as_i64())
+            .is_some_and(|(asked, started)| asked < started);
+        (restarted || task_is_terminal(&task)).then_some(task)
+    } else {
+        None
+    };
+    if !answers_question && answers.is_none() {
+        // The question's call has ended, or it is someone else's to answer.
+        if held_task.is_some() || recipient != Some(session.as_str()) {
+            return Ok(None);
+        }
+        let in_call = work
+            .state
+            .store
+            .task_has_unanswered_held_worker_ask(target)
+            .map_err(|e| refused("store_error", e.to_string()))?;
+        return Ok(Some(Parked::OpenQuestion {
+            question: OpenQuestion::new(&ask),
+            in_call,
+        }));
+    }
     if recipient != Some(session.as_str()) {
         return Ok(Some(Parked::Text(format!(
             "Error: ask {request_id} is addressed to session {}, not caller session {session}.",
@@ -505,52 +581,35 @@ async fn prompt_parked_ask(
     }
     if answers.is_some() {
         return Ok(Some(Parked::Text(format!(
-            "Error: ask {request_id} is a one-question ask; send prompt, not answers."
+            "Error: ask {request_id} is a one-question ask; send prompt with that id, not answers."
         ))));
     }
-    let text = prompt
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .trim()
-        .to_owned();
-    // A held call belongs to its original run; seeing its question cannot make
-    // it answerable after that run ends.
-    if work
-        .state
-        .store
-        .is_held_worker_ask(&request_id)
-        .map_err(|e| refused("store_error", e.to_string()))?
-    {
-        let task = work.task(target).await?;
-        let restarted = ask["askedAt"]
-            .as_i64()
-            .zip(task["startedAt"].as_i64())
-            .is_some_and(|(asked, started)| asked < started);
-        if restarted || task_is_terminal(&task) {
-            return Ok(Some(prompt_after_ended_ask(
-                work,
-                target,
-                &task,
-                false,
-                question.to_owned(),
-            )?));
-        }
-    }
-    let read_target = work
-        .item(target)
-        .await?
-        .and_then(|item| item["id"].as_str().map(str::to_owned))
-        .unwrap_or_else(|| target.to_owned());
-    if let Some(notice) = unseen_question_notice(&ask, &read_target, &text, work.now) {
-        if text.is_empty() || !super::ask_wake::observed_during_run(work, &ask).await {
-            return Ok(Some(Parked::SteerNotice(notice)));
-        }
+    if let Some(task) = held_task {
+        return Ok(Some(prompt_after_ended_ask(
+            work,
+            target,
+            &task,
+            false,
+            question.to_owned(),
+        )?));
     }
     if text.is_empty() {
         return Ok(Some(Parked::Text(format!(
             "Error: work prompt requires prompt to answer ask {request_id}: {}.",
             json!(question)
         ))));
+    }
+    if !names_option(&ask, &text) {
+        let read_target = work
+            .item(target)
+            .await?
+            .and_then(|item| item["id"].as_str().map(str::to_owned))
+            .unwrap_or_else(|| target.to_owned());
+        if let Some(refusal) = unobserved_question_notice(&ask, &read_target, work.now) {
+            if !super::ask_wake::observed_during_run(work, &ask).await {
+                return Ok(Some(Parked::Text(refusal)));
+            }
+        }
     }
     let task = work.task(target).await?;
     let hydration_notice = hydrate_prompt_inputs(
@@ -593,6 +652,29 @@ async fn prompt_parked_ask(
         None => rendered,
     };
     Ok(Some(Parked::Text(rendered)))
+}
+
+/// The worker whose question has the id `id`, or `None` when `id` names
+/// something else. Permission and campaign asks keep their own targets.
+pub(super) fn worker_question_task(
+    state: &CoreState,
+    id: &str,
+) -> Result<Option<String>, ErrorBody> {
+    if ["bg_", "ct_", "acc_"]
+        .iter()
+        .any(|prefix| id.starts_with(prefix))
+        || prefrontal_core_module::work_run_state::is_work_item_id(id)
+    {
+        return Ok(None);
+    }
+    let ask = state
+        .store
+        .get(id)
+        .map_err(|e| refused("store_error", e.to_string()))?;
+    Ok(ask
+        .filter(|ask| ask.purpose == AskPurpose::General)
+        .and_then(|ask| ask.task_id)
+        .filter(|task| task.starts_with("bg_")))
 }
 
 pub(super) async fn prompt(work: &Work<'_>) -> Result<String, ErrorBody> {
@@ -643,18 +725,21 @@ pub(super) async fn prompt(work: &Work<'_>) -> Result<String, ErrorBody> {
         return Ok("Error: demand overrides require an unstarted campaign slice id; after dispatch use work(action=\"run\", id=\"<slice id>\") for the existing retry path.".into());
     }
     if id.starts_with("acc_") {
-        return Ok(match prompt_parked_ask(work, &id, None).await? {
+        return Ok(match prompt_parked_ask(work, &id, None, None).await? {
             Some(Parked::Text(text)) => text,
             _ => String::new(),
         });
     }
-    if !id.starts_with("bg_") && !id.starts_with("ct_") {
+    let question_task = worker_question_task(work.state, &id)?;
+    let question_id = question_task.is_some().then_some(id.as_str());
+    if question_id.is_none() && !id.starts_with("bg_") && !id.starts_with("ct_") {
         if let Some(slice) = work
             .item(&id)
             .await?
             .and_then(|item| item["id"].as_str().map(str::to_owned))
         {
-            let held = prompt_parked_ask(work, &slice, has_demand.then(|| demand.clone())).await?;
+            let held =
+                prompt_parked_ask(work, &slice, None, has_demand.then(|| demand.clone())).await?;
             if let Some(Parked::Text(text)) = held {
                 return Ok(text);
             }
@@ -665,7 +750,9 @@ pub(super) async fn prompt(work: &Work<'_>) -> Result<String, ErrorBody> {
             "Error: demand overrides require an unstarted campaign slice; {id} was not amended."
         ));
     }
-    let target = if id.starts_with("bg_") || id.starts_with("ct_") {
+    let target = if question_task.is_some() {
+        question_task.clone()
+    } else if id.starts_with("bg_") || id.starts_with("ct_") {
         Some(id.clone())
     } else {
         work.executions(&id).await?.last().cloned()
@@ -673,7 +760,7 @@ pub(super) async fn prompt(work: &Work<'_>) -> Result<String, ErrorBody> {
     let Some(target) = target else {
         return Ok(format!("Error: no execution found for {id}."));
     };
-    let parked = prompt_parked_ask(work, &target, None).await?;
+    let parked = prompt_parked_ask(work, &target, question_id, None).await?;
     if let Some(Parked::Text(text)) = parked {
         return Ok(text);
     }
@@ -687,7 +774,17 @@ pub(super) async fn prompt(work: &Work<'_>) -> Result<String, ErrorBody> {
         Some(Parked::PermissionAsk(ask)) if !reply.starts_with("Error:") => {
             format!("{reply}\nPermission ask {ask} remains open; this prompt did not answer it.")
         }
-        Some(Parked::SteerNotice(notice)) => format!("{notice}\n{reply}"),
+        Some(Parked::OpenQuestion { question, in_call }) => {
+            let sent = work
+                .arg_str("prompt")
+                .is_some_and(|text| !text.trim().is_empty())
+                && !reply.starts_with("Error:");
+            if sent {
+                format!("{}\n{reply}", question.sent(in_call))
+            } else {
+                format!("{reply}\n{}", question.still_open())
+            }
+        }
         _ => reply,
     })
 }
@@ -867,6 +964,17 @@ async fn steer(
             return Ok(message);
         }
         return Ok(format!("Error: {message}"));
+    }
+    if supplied.is_some() {
+        // A retry of this item starts a new session and gets this text from here.
+        let sent = framed_answer.as_deref().unwrap_or(&text);
+        if let Err(error) = work
+            .state
+            .store
+            .record_worker_prompt(target, &work.key, sent, work.now)
+        {
+            tracing::warn!(%error, "a prompt to a worker wasn't kept for a later retry");
+        }
     }
     let (status, has_session) = prompt_receipt(work, target).await;
     let mut view = json!({

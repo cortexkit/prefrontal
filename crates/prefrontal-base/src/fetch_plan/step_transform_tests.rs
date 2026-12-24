@@ -245,6 +245,7 @@ async fn a_transient_declare_failure_keeps_the_last_declaration_and_a_refusal_dr
             module: "st-provider-d".into(),
             code: "invalid_params".into(),
             message: "unknown preset".into(),
+            temporary: None,
         }),
         Err(unavailable("st-provider-d")),
     ]));

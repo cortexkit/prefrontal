@@ -416,6 +416,7 @@ impl PreflightPort for SearchCatalogPort {
                         module: module.into(),
                         code: "invalid_request".into(),
                         message: "no variants or system text are served".into(),
+                        temporary: None,
                     });
                 }
                 return Ok(if module == "basal" {
@@ -518,6 +519,7 @@ impl PreflightPort for CodemodePlanPort {
                         module: module.into(),
                         code: "invalid_request".into(),
                         message: "Basal serves no named presets".into(),
+                        temporary: None,
                     });
                 }
                 let codemode = json!({"name":"codemode","capabilities":["basal:codemode/v1"]});
@@ -1120,6 +1122,7 @@ async fn runner_head_codemode_catalog_outage_is_an_inconclusive_provider_observa
                         module: module.into(),
                         code: "module_warming".into(),
                         message: "warming".into(),
+                        temporary: None,
                     });
                 }
                 CodemodePlanPort { filtering: true }
@@ -1926,6 +1929,7 @@ async fn direct_search_preflight_other_errors_skip_provider_without_failing_laun
             module: "plexus".into(),
             code: "invalid_request".into(),
             message: "search preset refused".into(),
+            temporary: None,
         }),
         Err(PreflightError::PlanParamRefused {
             module: "plexus".into(),
@@ -2291,6 +2295,7 @@ impl PreflightPort for &LaunchCatalogPort {
                     module: "aft".into(),
                     code: "policy_refused".into(),
                     message: "project policy forbids this catalog".into(),
+                    temporary: None,
                 }),
                 LaunchCatalogReply::Ready | LaunchCatalogReply::ReadyAfter(_) => {
                     if let LaunchCatalogReply::ReadyAfter(delay) = reply {
@@ -3672,4 +3677,44 @@ async fn concurrent_callers_share_route_open_probes_during_a_module_restart() {
         opens <= CALLERS + 8,
         "besides one successful route per caller, only shared probes are needed: {opens} opens"
     );
+}
+
+#[test]
+fn a_refusals_own_retry_class_decides_before_the_code_list() {
+    use super::super::provider::ProviderObservation;
+    let temporary = |code: &str, detail: Value| {
+        let body = subc_protocol::ErrorBody {
+            code: code.into(),
+            message: "refused".into(),
+            detail: (!detail.is_null()).then_some(detail),
+        };
+        let error = preflight_call_error("aft", CallError::Module(body));
+        matches!(
+            ProviderObservation::failed("tool.catalog", &error),
+            ProviderObservation::Unavailable { .. }
+        )
+    };
+    for (code, detail, expected) in [
+        ("index_rebuilding", json!({"class":"transient"}), true),
+        ("index_rebuilding", json!({"retryable":true}), true),
+        ("index_rebuilding", json!({"class":"permanent"}), false),
+        ("index_rebuilding", json!({"retryable":false}), false),
+        // The refusal's own word also overrides a code from the list.
+        ("module_warming", json!({"class":"permanent"}), false),
+        ("module_warming", json!({"retryable":false}), false),
+        // Without a usable word of its own, the code list decides.
+        ("module_warming", Value::Null, true),
+        ("module_warming", json!({"class":"sideways"}), true),
+        ("index_rebuilding", Value::Null, false),
+        ("index_rebuilding", json!({"retry_after_ms":5}), false),
+        (
+            "index_rebuilding",
+            json!({"class":"permanent","retryable":true}),
+            false,
+        ),
+        ("plan_param_refused", json!({"field":"preset"}), false),
+        ("plan_param_refused", json!({"retryable":true}), true),
+    ] {
+        assert_eq!(temporary(code, detail.clone()), expected, "{code} {detail}");
+    }
 }

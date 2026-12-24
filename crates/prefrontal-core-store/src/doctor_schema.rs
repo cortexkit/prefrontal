@@ -205,6 +205,7 @@ pub fn expected_schema_versions() -> BTreeMap<&'static str, i64> {
         ("work_parent_lookup", 1),
         ("work_settlement_claim_fences", 1),
         ("worker_escape", 1),
+        ("worker_prompt", 1),
         ("worker_scope_harness", 1),
         ("write_ledger", 2),
     ]

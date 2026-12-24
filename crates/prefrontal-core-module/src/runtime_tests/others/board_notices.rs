@@ -90,6 +90,14 @@ async fn completion_notice(
     rt: &ManagerRuntime,
     task_id: &str,
 ) -> prefrontal_core_store::inbox::InboxItem {
+    completion_notice_of(rt, task_id, "delivery").await
+}
+
+async fn completion_notice_of(
+    rt: &ManagerRuntime,
+    task_id: &str,
+    result_text: &str,
+) -> prefrontal_core_store::inbox::InboxItem {
     rt.work
         .transition_task(
             rt.work_context().ports,
@@ -102,7 +110,7 @@ async fn completion_notice(
     rt.store
         .snapshot_result(&SnapshotTaskResultInput {
             background_task_id: task_id.into(),
-            result_text: Some("delivery".into()),
+            result_text: Some(result_text.into()),
             source_session_id: format!("session-{task_id}"),
             snapshotted_at: now_ms(),
             ..Default::default()
@@ -153,6 +161,34 @@ fn delivered_text(rt: &ManagerRuntime, item: &prefrontal_core_store::inbox::Inbo
         &crate::inbox::family_a::CoreTemplates::new(Arc::clone(&rt.store)),
     )
     .unwrap()
+}
+
+#[tokio::test]
+async fn a_run_its_worker_declared_blocked_is_not_announced_as_finished() {
+    let rt = runtime();
+    update(&rt, "board-owner", json!([]));
+    let work = seed_task(&rt, "bg-blocked");
+    let declaration = json!({
+        "status": "blocked", "changed_files": [], "commit_sha": "",
+        "notes": ["The release key is missing. Ask the owner for it, then retry."],
+    });
+    let item = completion_notice_of(
+        &rt,
+        "bg-blocked",
+        &format!(
+            "I stopped.\n<alfonso_background_result>{declaration}</alfonso_background_result>"
+        ),
+    )
+    .await;
+    assert_eq!(notice_slots(&item)["payload"]["outcome"], "blocked");
+    let text = delivered_text(&rt, &item);
+    assert!(
+        text.contains(&format!(
+            "Work {work} \"bg-blocked\" ended as blocked: The release key is missing. Ask the owner for it, then retry.\nReview the delivery with work(\"show\", id={work})"
+        )),
+        "{text}"
+    );
+    assert!(!text.contains("finished"), "{text}");
 }
 
 #[tokio::test]

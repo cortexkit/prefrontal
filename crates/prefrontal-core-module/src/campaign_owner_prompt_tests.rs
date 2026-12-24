@@ -823,7 +823,7 @@ mod campaign_owner_prompt {
         }), &store, None).unwrap();
         assert!(read["ownerSeenAtMs"].is_i64());
         assert_eq!(store.inbox_get(&item.item_id).unwrap().unwrap().state, ItemState::Pending);
-        let reply = prompt_ask_through_work(&store, task, OWNER).await;
+        let reply = prompt_ask_through_work(&store, id, OWNER).await;
         assert!(reply.starts_with(&format!("Answered parked ask {id}:")), "{reply}");
         let answered = store.get(id).unwrap().unwrap();
         assert_eq!(answered.answer.as_deref(), Some("keep parked"));
@@ -918,7 +918,7 @@ mod campaign_owner_prompt {
         let templates = CoreTemplates::new(store.clone());
         let tools = InboxTools::new(&store, &templates, &["ask_wake"]);
         let route = InboxToolRoute { session: OWNER, worker_route: false };
-        for (target, id) in [(CAMPAIGN, campaign_ask), (worker, worker_ask)] {
+        for (target, id) in [(CAMPAIGN, campaign_ask), (worker_ask, worker_ask)] {
             let ask = store.get(id).unwrap().unwrap();
             let item = store.inbox_core_item_by_source("ask_wake", "key", id).unwrap().unwrap();
             assert!(item.attempt_id.is_none());

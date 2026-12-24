@@ -1094,16 +1094,23 @@ fn render_worker_question_body(
     let text = if ask.purpose == AskPurpose::ToolPermission {
         format!("Request `{}`:\n{}", ask.request_id, ask.question)
     } else {
+        // A worker's question is answered by its own id: text to the worker's
+        // id is a message to it.
+        let answer = if ask.task_id.is_some_and(|task| task.starts_with("bg_")) {
+            ask.request_id
+        } else {
+            action
+        };
         // A question that already names its answer call on this target gets
         // no second, differently worded call beside it (the legacy reminder's
         // rule): for an unlaunched slice the footer's id would not work.
         let footer = if ask
             .question
-            .contains(&format!("work(action=\"prompt\", id=\"{action}\""))
+            .contains(&format!("work(action=\"prompt\", id=\"{answer}\""))
         {
             String::new()
         } else {
-            format!("\n\nReply with work(action=\"prompt\", id=\"{action}\", prompt=\"<your answer>\").\nFull ask: work(action=\"show\", id=\"{action}\")")
+            format!("\n\nReply with work(action=\"prompt\", id=\"{answer}\", prompt=\"<your answer>\").\nFull ask: work(action=\"show\", id=\"{action}\")")
         };
         format!(
             "Background task `{}` asks (request `{}`):\n\n{}{details}{thread_text}{footer}",

@@ -4323,7 +4323,7 @@ mod athena_v2_driver_tests {
     }
 
     #[test]
-    fn full_ask_reminder_targets_task_or_campaign_not_request_id() {
+    fn full_ask_reminder_targets_a_workers_question_by_its_id_and_others_by_task_or_campaign() {
         for (task, asker, target) in [
             (Some("bg_worker"), "ses_worker", Some("bg_worker")),
             (Some("wi_item"), "ses_worker", Some("wi_item")),
@@ -4338,7 +4338,9 @@ mod athena_v2_driver_tests {
             })).unwrap();
             assert_eq!(work_prompt_target(&ask), target);
             let text = format_full_ask_reminder(&ask.request_id, &ask.question, work_prompt_target(&ask));
-            let instruction = match target {
+            // Text to a worker's own id is a message to it, not an answer.
+            let answer = if target == Some("bg_worker") { Some("ask_question") } else { target };
+            let instruction = match answer {
                 Some(id) => format!("Answer with: work(action=\"prompt\", id=\"{id}\", prompt=\"<your answer>\")"),
                 None => "Find the item or campaign with work(action=\"list\"), then answer with work(action=\"prompt\", id=\"<item or campaign id>\", prompt=\"<your answer>\")".to_string(),
             };

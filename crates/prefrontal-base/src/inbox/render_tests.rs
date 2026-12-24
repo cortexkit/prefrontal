@@ -144,6 +144,26 @@ fn accepted_head_without_coordination_tools_gets_messages_and_results_without_to
         .contains("This result was cut to fit, and the full text can't be opened in this chat."));
     assert!(!text.contains("work("));
 
+    // Older notices sent the answer to the worker's or the item's id.
+    for answer in ["wi_1", "ask_tool_1"] {
+        let body = format!("Which file?\n\nReply with work(action=\"prompt\", id=\"{answer}\", prompt=\"<your answer>\").\nFull ask: work(action=\"show\", id=\"wi_1\")");
+        let question = f.item(
+            "question",
+            "ask_wake",
+            "prefrontal",
+            "worker",
+            Attention::Wake,
+            Content::text(body),
+        );
+        let text = f.render(&[question], &[], RenderMode::Idle);
+        assert!(text.contains("Which file?"), "{text}");
+        assert!(
+            text.contains("This chat can't send an answer to this question."),
+            "{text}"
+        );
+        assert!(!text.contains("work("), "{text}");
+    }
+
     let with_work = plan(&["work"]);
     binding.plan = with_work.value;
     binding.plan_identity = with_work.identity;
@@ -1087,6 +1107,13 @@ fn scenario_probe_shared_ask_formatters_pin_pre_refactor_live_bytes() {
             .as_bytes(),
         expected.as_bytes()
     );
+    // A running worker's question names its own id for the answer: text to the
+    // worker's or the item's id is a message to the worker.
+    let mut worker_ask = ask;
+    worker_ask.task_id = Some("bg_sample".into());
+    let text =
+        prefrontal_core_store::inbox::render_worker_question(&worker_ask, "wi_sample", "", false);
+    assert!(text.ends_with("\n\nReply with work(action=\"prompt\", id=\"ask_sample\", prompt=\"<your answer>\").\nFull ask: work(action=\"show\", id=\"wi_sample\")"), "{text}");
     let answered = crate::scenario::memory_ask("ask_sample", "Which file?", &[], Some("a"));
     let expected = "The user answered your parked question ask_sample.\nQuestion: Which file?\nAnswer: a\nThis ask is now closed; no dismiss is needed. Continue accordingly.";
     assert_eq!(

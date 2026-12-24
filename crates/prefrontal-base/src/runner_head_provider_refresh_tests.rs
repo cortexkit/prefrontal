@@ -19,8 +19,16 @@ pub(super) enum Probe {
     CatalogTimeout,
     Warming,
     CatalogRefused,
+    /// A refusal with a code that core doesn't know. The refusal may itself say
+    /// whether it is temporary.
+    UnknownRefusal {
+        temporary: Option<bool>,
+    },
     Absent,
-    MissingClaim { ready: bool, empty_provides: bool },
+    MissingClaim {
+        ready: bool,
+        empty_provides: bool,
+    },
     DropsTools,
 }
 
@@ -93,6 +101,15 @@ impl PreflightPort for Providers {
                         module: module.into(),
                         code: "module_warming".into(),
                         message: "warming after restart".into(),
+                        temporary: None,
+                    });
+                }
+                if let Probe::UnknownRefusal { temporary } = self.0 {
+                    return Err(PreflightError::Refused {
+                        module: module.into(),
+                        code: "index_rebuilding".into(),
+                        message: "the index is being rebuilt".into(),
+                        temporary,
                     });
                 }
                 if matches!(self.0, Probe::CatalogRefused) {
@@ -284,8 +301,20 @@ async fn discovery_timeout_keeps_magic_context_items_without_refresh() {
 
 #[tokio::test]
 async fn definite_catalog_refusal_removes_magic_context_on_prefix_rebuild() {
+    for probe in [
+        Probe::CatalogRefused,
+        Probe::UnknownRefusal { temporary: None },
+        Probe::UnknownRefusal {
+            temporary: Some(false),
+        },
+    ] {
+        refused_catalog_removes_magic_context(probe).await;
+    }
+}
+
+async fn refused_catalog_removes_magic_context(probe: Probe) {
     let (store, binding, _) = setup_head().await;
-    let candidate = composed(Probe::CatalogRefused).await;
+    let candidate = composed(probe).await;
     let runner = runner(vec![accepted(1, Policy::OnPrefixRebuild)]);
     refresh_composed(&store, &binding, &runner, &candidate, None, false, 2)
         .await
@@ -644,6 +673,9 @@ async fn inconclusive_catalog_and_malformed_describe_keep_applied_items() {
         Probe::CatalogTimeout,
         Probe::Warming,
         Probe::MalformedDescribe,
+        Probe::UnknownRefusal {
+            temporary: Some(true),
+        },
     ] {
         let (store, binding, _) = setup_head().await;
         let candidate = composed(probe).await;

@@ -160,6 +160,7 @@ impl crate::head_tools::Port for ProviderCatalog {
                             module: module.into(),
                             code: code.into(),
                             message: "scope does not authorize the provider read".into(),
+                            temporary: None,
                         }),
                         None => None,
                     }

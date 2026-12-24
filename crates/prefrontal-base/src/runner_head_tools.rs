@@ -404,6 +404,7 @@ pub fn use_runner_head_tools_with_selection(
     )
     .map_err(|body| PreflightError::Refused {
         module: CORE_PROVIDER.to_owned(),
+        temporary: crate::fetch_plan::preflight::refusal_retry_class(body.detail.as_ref()),
         code: body.code,
         message: body.message,
     })?;

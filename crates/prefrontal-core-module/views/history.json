@@ -4513,7 +4513,7 @@
     "schema_digest": "5d622e8ac28e0af9df2622d47a47d639b6e57a4d5df12e5e0dde88ca0c23dcb0",
     "semantics": 1,
     "view": {
-      "template_revision": 3,
+      "template_revision": 4,
       "record_schema": {
         "name": "core.work",
         "revision": 1,

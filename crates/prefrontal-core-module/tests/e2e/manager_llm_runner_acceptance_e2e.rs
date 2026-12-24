@@ -1411,9 +1411,9 @@ async fn real_llm_runner_ask_answer_completion_contract() {
         "active ask blocks gate: {blocked}"
     );
 
-    // Core takes a head's prompt as the answer only to a question the head has
-    // seen; otherwise it steers the text to the worker. Read the work item first,
-    // as the refusal tells a head to.
+    // Core takes text sent to the question's id as the answer only once the head
+    // has seen the question. Read the work item first, as the refusal tells a
+    // head to.
     let work_item = launch
         .text
         .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
@@ -1428,7 +1428,7 @@ async fn real_llm_runner_ask_answer_completion_contract() {
         .head_work(
             parent,
             json!({
-                "action":"prompt", "id":task_id, "prompt":"Use the pinned route."
+                "action":"prompt", "id":request_id, "prompt":"Use the pinned route."
             }),
         )
         .await;

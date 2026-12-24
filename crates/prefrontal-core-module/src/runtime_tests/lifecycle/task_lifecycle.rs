@@ -33646,7 +33646,7 @@ fn record_runtime_form(rt: &Arc<ManagerRuntime>, id: &str, policy: Option<prefro
     }
 
     #[tokio::test]
-    async fn parked_ask_reminder_suggests_an_id_resolved_by_the_scoped_work_tool() {
+    async fn a_worker_question_takes_its_answer_by_its_own_id_and_is_read_by_an_id_the_work_tool_resolves() {
         let rt = runtime();
         record_parent_route_ask(&rt, BROCA_SUBSTRATE_OWNER, "pruned-launch-host");
         let item = rt
@@ -33669,14 +33669,17 @@ fn record_runtime_form(rt: &Arc<ManagerRuntime>, id: &str, policy: Option<prefro
             .await
             .unwrap();
         let text = group_b_text(&rt, &group_b_notice(&rt, "ask_wake", "ask_parent_route"));
-        let suggested = text
-            .split_once("work(action=\"prompt\", id=\"")
-            .expect("the delivered reminder must name its reply target")
-            .1
-            .split('"')
-            .next()
-            .unwrap();
-        assert_eq!(suggested, "bg_parent_route", "{text}");
+        let named = |call: &str| {
+            text.split_once(call)
+                .expect("the delivered reminder must name this call")
+                .1
+                .split('"')
+                .next()
+                .unwrap()
+        };
+        // Text to the worker's id would be a message to it, not the answer.
+        assert_eq!(named("work(action=\"prompt\", id=\""), "ask_parent_route", "{text}");
+        let suggested = named("work(action=\"show\", id=\"");
         let resolved = rt
             .dispatch(
                 "work.resolve_alias",
@@ -33686,7 +33689,7 @@ fn record_runtime_form(rt: &Arc<ManagerRuntime>, id: &str, policy: Option<prefro
             .unwrap();
         assert_eq!(
             resolved["workItemId"], item.id,
-            "the suggested reply must use the tool's scoped resolver"
+            "the suggested read must use the tool's scoped resolver"
         );
     }
 
@@ -40954,10 +40957,10 @@ fn record_runtime_form(rt: &Arc<ManagerRuntime>, id: &str, policy: Option<prefro
     }
 
     /// A provider can refuse an owner prompt sent after launch, such as a round-2 prompt that
-    /// revives a completed worker. A plain retry resends only the item's brief, so both the
-    /// minted failure notice and its later refresh say how to carry the prompt into the retry.
+    /// revives a completed worker. Both the minted failure notice and its later refresh say
+    /// that a plain retry sends that prompt again with the brief.
     #[tokio::test]
-    async fn policy_refusal_notice_after_an_owner_prompt_says_a_plain_retry_drops_it() {
+    async fn policy_refusal_notice_after_an_owner_prompt_says_a_plain_retry_sends_it_again() {
         let rt = runtime();
         register_parent_heads(&rt);
         let item = seed_policy_refusal_item(&rt);
@@ -41035,10 +41038,10 @@ fn record_runtime_form(rt: &Arc<ManagerRuntime>, id: &str, policy: Option<prefro
         }
     }
 
-    /// A pinned item whose refused input was an owner prompt still learns that a plain retry
-    /// drops that prompt, alongside the pinned retries that work.
+    /// A pinned item whose refused input was an owner prompt learns that a retry with
+    /// another pin sends that prompt again.
     #[tokio::test]
-    async fn policy_refusal_notice_for_a_pinned_item_after_an_owner_prompt_says_a_plain_retry_drops_it() {
+    async fn policy_refusal_notice_for_a_pinned_item_after_an_owner_prompt_names_the_retry_that_keeps_it() {
         let rt = runtime();
         register_parent_heads(&rt);
         let item = seed_policy_refusal_item(&rt);
@@ -41052,8 +41055,7 @@ fn record_runtime_form(rt: &Arc<ManagerRuntime>, id: &str, policy: Option<prefro
         for text in [&minted, &refreshed] {
             assert!(text.contains("pinned to openai/gpt-6.2-sol:xhigh") && text.contains("so a plain retry is refused"), "{text}");
             assert!(text.contains("The refused input was an owner prompt sent after launch"), "{text}");
-            assert!(text.contains("a plain retry resends only the original brief and drops that prompt"), "{text}");
-            assert!(text.contains(&format!("work(action=\"run\", id=\"{item}\", model=\"<provider/model>\", prompt=\"<that prompt>\")")), "{text}");
+            assert!(text.contains(&format!("work(action=\"run\", id=\"{item}\", model=\"<provider/model>\"), which sends the original brief and that prompt again.")), "{text}");
             assert!(!text.contains("retry will use a different provider"), "{text}");
         }
     }
@@ -44810,12 +44812,12 @@ fn record_runtime_form(rt: &Arc<ManagerRuntime>, id: &str, policy: Option<prefro
 
     impl crate::fetch_plan::preflight::PreflightPort for RefusingMasonPreflight {
         fn catalog<'a>(&'a self, module: &'a str, _cwd: &'a Path, _request: Value) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Value, crate::fetch_plan::preflight::PreflightError>> + Send + 'a>> {
-            Box::pin(async move { Err(crate::fetch_plan::preflight::PreflightError::Refused { module: module.into(), code: "invalid_request".into(), message: "unsupported catalog parameter".into() }) })
+            Box::pin(async move { Err(crate::fetch_plan::preflight::PreflightError::Refused { module: module.into(), code: "invalid_request".into(), message: "unsupported catalog parameter".into(), temporary: None }) })
         }
         fn describe<'a>(&'a self, module: &'a str, _cwd: &'a Path) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Value, crate::fetch_plan::preflight::PreflightError>> + Send + 'a>> {
             Box::pin(async move {
                 if self.describe {
-                    Err(crate::fetch_plan::preflight::PreflightError::Refused { module: module.into(), code: "invalid_request".into(), message: "unsupported harness namespace".into() })
+                    Err(crate::fetch_plan::preflight::PreflightError::Refused { module: module.into(), code: "invalid_request".into(), message: "unsupported harness namespace".into(), temporary: None })
                 } else {
                     // A complete typed description: discovery deserializes it strictly, and a
                     // description it cannot parse skips the provider before its catalog is asked.

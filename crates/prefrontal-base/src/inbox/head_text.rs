@@ -56,9 +56,12 @@ pub(super) fn notice_body<'a>(
         replace_footer(&mut question, HeadText::QuestionReply, served, |text| {
             let (prefix, id) = text.rsplit_once("\nFull ask: work(action=\"show\", id=\"")?;
             let id = id.strip_suffix("\")")?;
-            prefix.strip_suffix(&format!(
-                "\n\nReply with work(action=\"prompt\", id=\"{id}\", prompt=\"<your answer>\")."
-            ))
+            // The answer goes to the question's id, the full ask is read by
+            // the worker's or the item's. Older notices name that one twice.
+            let (question, answer) =
+                prefix.rsplit_once("\n\nReply with work(action=\"prompt\", id=\"")?;
+            let answer = answer.strip_suffix("\", prompt=\"<your answer>\").")?;
+            (!id.contains('"') && !answer.contains('"')).then_some(question)
         });
         if !pause.is_empty() || question != original {
             let pause = if pause.is_empty() {

@@ -393,6 +393,60 @@ pub fn worker_completion_header(task_id: &str, verb: &str, reason: &str) -> Stri
     format!("Background task {task_id} {verb} ({reason}).")
 }
 
+/// How a run ended when its worker declared `blocked` or `failed`. The task
+/// itself completed, but the worker says it did not do the work.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeclaredUnfinished {
+    pub status: &'static str,
+    /// The declaration's notes in one bounded line; empty when it has none.
+    pub reason: String,
+}
+
+/// The unfinished end that a run's recorded result declares, or `None` when it
+/// declares `completed` or nothing.
+pub fn declared_unfinished(result_text: Option<&str>) -> Option<DeclaredUnfinished> {
+    let declaration = crate::finalization_contract::mason_declaration_value(result_text?)?;
+    let status = match declaration["status"].as_str()? {
+        "blocked" => "blocked",
+        "failed" => "failed",
+        _ => return None,
+    };
+    // The contract gives the reason no field of its own; it is one of the notes.
+    let notes = declaration["notes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::trim)
+        .filter(|note| !note.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    Some(DeclaredUnfinished {
+        status,
+        reason: crate::task_lifecycle::work_session_items::sanitize_broca_text(&notes),
+    })
+}
+
+/// The first words of [`declared_unfinished_header`] after the task's name. They
+/// differ from the header of a run that failed on its own, because that one's
+/// notice gets recovery advice added at delivery.
+const DECLARED_END_MARKER: &str = "ended as ";
+
+/// The completion header of a run whose worker declared it unfinished.
+pub fn declared_unfinished_header(task_id: &str, declared: &DeclaredUnfinished) -> String {
+    let status = declared.status;
+    if declared.reason.is_empty() {
+        format!(
+            "Background task {task_id} {DECLARED_END_MARKER}{status}. The worker gave no reason."
+        )
+    } else {
+        format!(
+            "Background task {task_id} {DECLARED_END_MARKER}{status}: {}",
+            declared.reason
+        )
+    }
+}
+
 /// Rewrite a worker completion's text parts for the reader: name the work item,
 /// keep the execution on failures, and add a `work("show")` pointer for a finished task.
 fn compose_worker_completion_text(
@@ -431,11 +485,12 @@ fn compose_worker_completion_text(
         .and_then(Value::as_str)
         .map(str::to_lowercase);
     let finished_marker = format!("{marker}finished (");
+    let declared_marker = format!("{marker}{DECLARED_END_MARKER}");
     let failed_marker = format!("{marker}failed (");
     let legacy_failed_marker = format!("{marker}finished (failed)");
     let hint = text
         .iter()
-        .any(|part| part.contains(&finished_marker))
+        .any(|part| part.contains(&finished_marker) || part.contains(&declared_marker))
         .then(|| {
             HeadText::CompletionPointer.when_available(served, || {
                 if source_agent
@@ -627,6 +682,49 @@ mod tests {
             composed_notice(Some("Check delivery"), "finished (completed)"),
             "Work wi_123 \"Check delivery\" finished (completed).\nReview the delivery with work(\"show\", id=wi_123)"
         );
+    }
+
+    #[test]
+    fn a_worker_that_declares_blocked_or_failed_is_announced_with_its_reason() {
+        use super::{declared_unfinished, declared_unfinished_header};
+        let result = |declaration: Value| {
+            format!(
+                "Stopped.\n<alfonso_background_result>{declaration}</alfonso_background_result>"
+            )
+        };
+        for status in ["blocked", "failed"] {
+            let text = result(serde_json::json!({
+                "status": status, "changed_files": [], "commit_sha": "",
+                "notes": ["The schema file is missing.\nIt was never committed.", " ", "Commit it and retry."],
+            }));
+            let declared = declared_unfinished(Some(&text)).unwrap();
+            let header = declared_unfinished_header("bg_123", &declared);
+            let status_and_reason = header.strip_prefix("Background task bg_123 ").unwrap();
+            assert!(status_and_reason.starts_with(&format!("ended as {status}: ")));
+            // `composed_notice` ends its header with a period.
+            let notice = composed_notice(
+                Some("Check delivery"),
+                status_and_reason.trim_end_matches('.'),
+            );
+            assert_eq!(
+                notice,
+                format!("Work wi_123 \"Check delivery\" ended as {status}: The schema file is missing. It was never committed. Commit it and retry.\nReview the delivery with work(\"show\", id=wi_123)")
+            );
+        }
+        let long = result(serde_json::json!({
+            "status": "blocked", "changed_files": [], "notes": ["x".repeat(5_000)],
+        }));
+        let header =
+            declared_unfinished_header("bg_123", &declared_unfinished(Some(&long)).unwrap());
+        assert!(header.len() < 400, "{}", header.len());
+        let silent = result(serde_json::json!({"status": "blocked", "changed_files": []}));
+        assert_eq!(
+            declared_unfinished_header("bg_123", &declared_unfinished(Some(&silent)).unwrap()),
+            "Background task bg_123 ended as blocked. The worker gave no reason."
+        );
+        let done = result(serde_json::json!({"status": "completed", "changed_files": []}));
+        assert_eq!(declared_unfinished(Some(&done)), None);
+        assert_eq!(declared_unfinished(Some("plain text")), None);
     }
 
     #[test]

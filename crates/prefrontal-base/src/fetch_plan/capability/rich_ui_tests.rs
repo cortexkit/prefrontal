@@ -734,6 +734,7 @@ async fn rich_ui_teaching_refusals_log_once_per_boot_and_do_not_prevent_recovery
             module: "occipital".into(),
             code: "invalid_request".into(),
             message: "provider not ready".into(),
+            temporary: None,
         };
         match reason {
             "unconfirmed" => {

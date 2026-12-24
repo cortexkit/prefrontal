@@ -4438,6 +4438,7 @@ fn lane_fixture_catalog(
         module: module.into(),
         code: "invalid_request".into(),
         message: message.into(),
+        temporary: None,
     };
     let preset = request["preset"].as_str().unwrap_or_default();
     if request["params"] != json!({})

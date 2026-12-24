@@ -136,7 +136,8 @@ fn mark_held_ask_seen(state: &Arc<CoreState>, key: &str) -> i64 {
 
 async fn head_answers_held_ask(state: &Arc<CoreState>, key: &str) -> String {
     let at = mark_held_ask_seen(state, key);
-    prompt_held_head_work(state, TASK_ID, "project route", &format!("answer-{key}"), at).await.0
+    let id = deterministic_tool_ask_request_id("reserved:broca", key);
+    prompt_held_head_work(state, &id, "project route", &format!("answer-{key}"), at).await.0
 }
 
 async fn prompt_held_head_work(
@@ -250,8 +251,11 @@ async fn held_worker_ask_head_answer_reports_withdrawn_or_ended_call() {
     }
 }
 
+/// Text to the question's own id names the question it answers. Text to the
+/// worker or its item is an ordinary message, whatever the worker once asked.
 async fn assert_ended_held_ask_prompt_steers(ended: &str, seen: bool) {
-    for target in [TASK_ID, "wi_held_answer"] {
+    let ask_id = deterministic_tool_ask_request_id("reserved:broca", "ended-answer");
+    for target in [ask_id.as_str(), TASK_ID, "wi_held_answer"] {
         let state = state_with_ended_held_head_ask(ended).await;
         assert_eq!(state.store.get_task(TASK_ID).unwrap().unwrap().task_state.as_deref(), Some("running"));
         assert!(state.store.task_has_ended_held_worker_ask(TASK_ID).unwrap());
@@ -261,10 +265,15 @@ async fn assert_ended_held_ask_prompt_steers(ended: &str, seen: bool) {
             &state, target, "Continue with the safer route", "ended-ask-steer", at,
         ).await;
         assert!(reply.starts_with(&format!("{TASK_ID} prompt: accepted into run")), "{target}: {reply}");
-        assert!(reply.ends_with("The worker's earlier question ended unanswered: its call is gone. This text was sent as a new message that names the question it answers."), "{target}: {reply}");
         assert_eq!(steers.len(), 1, "{target}: {steers:?}");
         assert_eq!(steers[0]["backgroundTaskId"], TASK_ID);
-        assert_eq!(steers[0]["prompt"], "Your head's answer to your question \"Pick?\". That question's call ended before the answer came, so it arrives as this message:\n\nContinue with the safer route");
+        if target == ask_id {
+            assert!(reply.ends_with("The worker's earlier question ended unanswered: its call is gone. This text was sent as a new message that names the question it answers."), "{target}: {reply}");
+            assert_eq!(steers[0]["prompt"], "Your head's answer to your question \"Pick?\". That question's call ended before the answer came, so it arrives as this message:\n\nContinue with the safer route");
+        } else {
+            assert!(!reply.contains("question"), "{target}: {reply}");
+            assert_eq!(steers[0]["prompt"], "Continue with the safer route");
+        }
         assert_eq!(steers[0]["parentSessionId"], "ses_parent");
         assert_eq!(steers[0]["steerOnly"], true);
         let id = deterministic_tool_ask_request_id("reserved:broca", "ended-answer");
@@ -305,7 +314,7 @@ async fn held_worker_ask_cut_by_pause_is_named_in_the_next_head_prompt() {
     assert!(resumed.contains("resumed"), "{resumed}");
     assert!(!state.store.is_task_paused(TASK_ID).unwrap());
 
-    let (_, steers) = prompt_held_head_work(&state, TASK_ID, "go ahead", "after-resume", at).await;
+    let (_, steers) = prompt_held_head_work(&state, &id, "go ahead", "after-resume", at).await;
     assert_eq!(steers.len(), 1, "{steers:?}");
     assert_eq!(
         steers[0]["prompt"],
@@ -355,7 +364,7 @@ async fn held_worker_ask_answered_during_pause_is_in_the_first_resume_input() {
 
     let answer = "Build 519 released the simulator. The next turn is yours.";
     let receipt = crate::work_tool_runtime::execute(
-        &state, &head, &json!({"action":"prompt","id":item,"prompt":answer}), "answer", at,
+        &state, &head, &json!({"action":"prompt","id":ask_id,"prompt":answer}), "answer", at,
     ).await.unwrap().text;
     assert!(
         receipt.starts_with(&format!("Answered parked ask {ask_id}:")),
@@ -402,6 +411,29 @@ async fn held_worker_ask_unseen_restarted_prompt_is_a_steer() {
     assert_ended_held_ask_prompt_steers("restarted", false).await;
 }
 
+/// A worker can't read a message while its question's call is open, and the
+/// message doesn't answer the question.
+#[tokio::test]
+async fn held_worker_ask_prompt_to_the_worker_leaves_the_question_open() {
+    for target in [TASK_ID, "wi_held_answer"] {
+        let state = state_with_held_head_work();
+        negotiated_ask(&state, held_route(), "open", "tool").await;
+        let id = deterministic_tool_ask_request_id("reserved:broca", "open");
+        let at = mark_held_ask_seen(&state, "open");
+        let (reply, steers) =
+            prompt_held_head_work(&state, target, "Main moved, rebase later", "note", at).await;
+        assert!(reply.starts_with(&format!("Sent to the worker as a message; it reads it when its question is answered. The question is still open: \"Pick?\". If this was the answer, send it with work(action=\"prompt\", id=\"{id}\", prompt=\"<your answer>\").\n{TASK_ID} prompt: accepted into run")), "{target}: {reply}");
+        assert_eq!(steers.len(), 1, "{steers:?}");
+        assert_eq!(steers[0]["prompt"], "Main moved, rebase later");
+        assert!(state.store.get(&id).unwrap().unwrap().answered_at.is_none());
+        assert!(head_answers_held_ask(&state, "open").await.starts_with("Answered parked ask"));
+        let (again, steers) =
+            prompt_held_head_work(&state, &id, "another answer", "again", at + 1).await;
+        assert!(again.starts_with(&format!("Error: question {id} is closed, so nothing was sent.")), "{again}");
+        assert_eq!(steers, Vec::<Value>::new());
+    }
+}
+
 #[tokio::test]
 async fn held_worker_ask_answered_prompt_stays_plain() {
     let state = state_with_held_head_work();
@@ -435,7 +467,7 @@ async fn held_worker_ask_delivered_prompt_routes_to_follow_up_and_closes_ask() {
                 Box::new(move |method, params| {
                     if method != "manager.prompt" { return None; }
                     assert_eq!(params["backgroundTaskId"], TASK_ID);
-                    assert_eq!(params["prompt"], "Your head's answer to your question \"Pick?\". That question's call ended before the answer came, so it arrives as this message:\n\nRevise the delivered work");
+                    assert_eq!(params["prompt"], "Revise the delivered work");
                     assert_eq!(params["steerOnly"], true);
                     let task = store.get_task(TASK_ID).unwrap().unwrap();
                     let intent = FinalizationIntentSpec {
@@ -472,7 +504,7 @@ async fn held_worker_ask_cancelled_prompt_with_ended_call_keeps_follow_up_refusa
         let id = deterministic_tool_ask_request_id("reserved:broca", "ended-answer");
         let before = state.store.get(&id).unwrap().unwrap();
         let reply = crate::work_tool_runtime::execute(&state, &route("ses_parent"),
-            &json!({"action":"prompt","id":TASK_ID,"prompt":"project route"}),
+            &json!({"action":"prompt","id":id,"prompt":"project route"}),
             "terminal-steer", at).await.unwrap().text;
         assert_eq!(reply, "Not delivered: the call that asked this has ended, so the worker can't receive this answer. If it still needs it, include the answer when you steer or retry the worker.", "{ended}");
         assert_eq!(state.store.get(&id).unwrap().unwrap(), before);

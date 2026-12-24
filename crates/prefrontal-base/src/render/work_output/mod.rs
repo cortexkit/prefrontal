@@ -782,8 +782,11 @@ fn task_timing(task: &Value, now_ms: i64) -> Option<String> {
 
 fn task_action(task: &Value, source: &str) -> Option<String> {
     if let Some(question) = nonempty(&task["awaitingParent"], "question") {
+        let id = nonempty(&task["awaitingParent"], "requestID")
+            .map(|id| format!(", id=\"{id}\""))
+            .unwrap_or_default();
         return Some(format!(
-            "awaiting parent: {} · answer via work(action=\"prompt\")",
+            "awaiting parent: {} · answer via work(action=\"prompt\"{id})",
             inline_text(question, 200)
         ));
     }

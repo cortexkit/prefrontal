@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{json, Value};
 
 use super::plan::{jcs_digest, PlanError};
-use super::preflight::PreflightError;
+use super::preflight::{refusal_retry_class, PreflightError};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProviderObservation {
@@ -31,7 +31,15 @@ impl ProviderObservation {
             return Self::failed(stage, last_cause);
         }
         let definite = match error {
-            PreflightError::PlanParamRefused { .. } => true,
+            PreflightError::PlanParamRefused { detail, .. } => {
+                refusal_retry_class(Some(detail)) != Some(true)
+            }
+            // What the refusal says about itself decides. The code list only
+            // judges refusals that don't say whether they are temporary.
+            PreflightError::Refused {
+                temporary: Some(temporary),
+                ..
+            } => !temporary,
             PreflightError::Refused { code, .. } => !matches!(
                 code.as_str(),
                 "module_warming"

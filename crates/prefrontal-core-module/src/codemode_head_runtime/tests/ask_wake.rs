@@ -15,7 +15,6 @@ const PROMPT: &str = "Use the safer route";
 
 struct Wake {
     binding: RunnerHeadBinding,
-    item: String,
     notice: String,
     now: i64,
 }
@@ -71,7 +70,7 @@ impl Wake {
         assert!(store
             .mark_runner_head_adopted(&binding.agent_id, &binding.plan_identity, 1)
             .unwrap());
-        let item = record();
+        record();
         let now = now_ms() as i64;
         let target = InboxTarget::Head(binding.agent_id.clone());
         let notice = store
@@ -83,7 +82,6 @@ impl Wake {
             .item_id;
         Self {
             binding,
-            item,
             notice,
             now,
         }
@@ -204,7 +202,7 @@ impl Wake {
         crate::work_tool_runtime::execute(
             &f.state,
             &f.head,
-            &json!({"action":"prompt","id":self.item,"prompt":prompt}),
+            &json!({"action":"prompt","id":ASK_ID,"prompt":prompt}),
             CALL_KEY,
             self.now + 4,
         )
@@ -238,7 +236,7 @@ impl Wake {
         execute_with_ask_wake_probe(
             &f.state,
             &route,
-            &json!({"action":"prompt","id":self.item,"prompt":PROMPT}),
+            &json!({"action":"prompt","id":ASK_ID,"prompt":PROMPT}),
             CALL_KEY,
             self.now + 3,
             Some(Probe {
@@ -331,9 +329,11 @@ fn call_row(outcome: &str) -> Value {
         "args":{"action":"prompt","prompt":PROMPT},"outcome":outcome,"ordinal":2})
 }
 
-fn assert_refused_and_steered(f: &Fixture, reply: ProgramReply) {
+fn assert_refused(f: &Fixture, reply: ProgramReply) {
     assert!(
-        reply.text.contains("you haven't seen this question yet"),
+        reply
+            .text
+            .contains("you haven't seen this question yet, so nothing was recorded"),
         "{}",
         reply.text
     );
@@ -344,8 +344,9 @@ fn assert_refused_and_steered(f: &Fixture, reply: ProgramReply) {
         .get_task("bg_program_starting")
         .unwrap()
         .unwrap();
-    let progress: Value = serde_json::from_str(task.progress_json.as_deref().unwrap()).unwrap();
-    assert_eq!(progress["startupSteers"][0]["text"], PROMPT);
+    assert!(task
+        .progress_json
+        .is_none_or(|progress| !progress.contains("startupSteers")));
 }
 
 #[tokio::test]
@@ -391,7 +392,7 @@ async fn work_prompt_answers_full_ask_wake_landed_in_runner_session() {
 }
 
 #[tokio::test]
-async fn work_prompt_steers_after_count_only_ask_wake_lands() {
+async fn work_prompt_refuses_answer_after_count_only_ask_wake_lands() {
     let f = Fixture::with_harness("opencode2", |_| {}).await;
     let wake = Wake::new(&f, "opencode2", "thalamus-harness");
     let (send, text) = wake.mark_sending_as(&f, true);
@@ -399,12 +400,12 @@ async fn work_prompt_steers_after_count_only_ask_wake_lands() {
     assert!(!text.contains("Which plan?"), "{text}");
     wake.land(&f, &send);
     wake.assert_landing(&f, &send, "summary");
-    assert_refused_and_steered(&f, wake.prompt_after_receipt(&f, PROMPT).await);
+    assert_refused(&f, wake.prompt_after_receipt(&f, PROMPT).await);
     assert!(work_tool_ask_wire(&f)["ownerSeenAtMs"].is_null());
 }
 
 #[tokio::test]
-async fn work_prompt_steers_after_elided_ask_wake_body_lands() {
+async fn work_prompt_refuses_answer_after_elided_ask_wake_body_lands() {
     for receipt_recorded in [true, false] {
         let f = Fixture::with_harness("opencode2", |_| {}).await;
         let question = format!("Which plan? {} The final detail.", "detail ".repeat(20_000));
@@ -424,7 +425,7 @@ async fn work_prompt_steers_after_elided_ask_wake_body_lands() {
             );
             wake.prompt(&f, &script).await
         };
-        assert_refused_and_steered(&f, reply);
+        assert_refused(&f, reply);
     }
 }
 
@@ -480,14 +481,14 @@ async fn work_prompt_answers_mid_turn_ask_wake_before_store_receipt() {
 }
 
 #[tokio::test]
-async fn work_prompt_steers_while_ask_wake_is_queued() {
+async fn work_prompt_refuses_answer_while_ask_wake_is_queued() {
     let f = Fixture::with_harness("broca", |_| {}).await;
     let wake = Wake::new(&f, "broca", "broca");
-    assert_refused_and_steered(&f, wake.prompt(&f, &Script::default()).await);
+    assert_refused(&f, wake.prompt(&f, &Script::default()).await);
 }
 
 #[tokio::test]
-async fn work_prompt_steers_while_ask_wake_is_pending_at_runner() {
+async fn work_prompt_refuses_answer_while_ask_wake_is_pending_at_runner() {
     let f = Fixture::with_harness("broca", |_| {}).await;
     let wake = Wake::new(&f, "broca", "broca");
     let send = wake.mark_sending(&f);
@@ -495,7 +496,7 @@ async fn work_prompt_steers_while_ask_wake_is_pending_at_runner() {
         pending_send_id: Some(send.send_id),
         ..Script::default()
     };
-    assert_refused_and_steered(&f, wake.prompt(&f, &script).await);
+    assert_refused(&f, wake.prompt(&f, &script).await);
     assert!(
         script
             .pending_reads
@@ -506,7 +507,7 @@ async fn work_prompt_steers_while_ask_wake_is_pending_at_runner() {
 }
 
 #[tokio::test]
-async fn work_prompt_steers_when_broca_closed_call_before_wake_step() {
+async fn work_prompt_refuses_answer_when_broca_closed_call_before_wake_step() {
     // A recorded outcome makes a later step possible even while core is still
     // serving the call. Indeterminate alone cannot distinguish open from sealed.
     for (cause, outcome, result_ordinal) in [
@@ -523,7 +524,7 @@ async fn work_prompt_steers_when_broca_closed_call_before_wake_step() {
         row["result_bytes"] = json!(33);
         row["args"]["cause"] = json!(cause);
         script.calls(json!({"run_id":RUN}), json!({"run_id":RUN,"calls":[row]}));
-        assert_refused_and_steered(&f, wake.prompt(&f, &script).await);
+        assert_refused(&f, wake.prompt(&f, &script).await);
         script.completed();
     }
 }
@@ -551,14 +552,14 @@ async fn work_prompt_checks_the_broca_wake_turn_for_the_open_call() {
             );
             assert_eq!(work_tool_ask_wire(&f)["answer"], PROMPT);
         } else {
-            assert_refused_and_steered(&f, reply);
+            assert_refused(&f, reply);
         }
         script.completed();
     }
 }
 
 #[tokio::test]
-async fn work_prompt_steers_when_unordered_runner_reports_step() {
+async fn work_prompt_refuses_answer_when_unordered_runner_reports_step() {
     let f = Fixture::with_harness("opencode2", |_| {}).await;
     let wake = Wake::new(&f, "opencode2", "agent-runner");
     let send = wake.mark_sending(&f);
@@ -570,7 +571,7 @@ async fn work_prompt_steers_when_unordered_runner_reports_step() {
         vec![send.send_id.clone()]
     );
     let script = Script::with_receipt(&send);
-    assert_refused_and_steered(&f, wake.prompt(&f, &script).await);
+    assert_refused(&f, wake.prompt(&f, &script).await);
     assert_eq!(
         script.reads.lock().unwrap().len(),
         1,
@@ -579,7 +580,7 @@ async fn work_prompt_steers_when_unordered_runner_reports_step() {
 }
 
 #[tokio::test]
-async fn work_prompt_steers_on_mismatched_carried_or_unknown_ask_wake_receipt() {
+async fn work_prompt_refuses_answer_on_mismatched_carried_or_unknown_ask_wake_receipt() {
     for delivered in [
         json!({"as":"turn","ref":"some-other-run"}),
         json!({"as":"step","ref":RUN,"call_key":"a-tool-result-carrier"}),
@@ -592,7 +593,7 @@ async fn work_prompt_steers_on_mismatched_carried_or_unknown_ask_wake_receipt() 
             &send,
             json!({"state":"active","run_id":RUN,"delivered":delivered}),
         );
-        assert_refused_and_steered(&f, wake.prompt(&f, &script).await);
+        assert_refused(&f, wake.prompt(&f, &script).await);
         script.completed();
     }
 }
@@ -891,7 +892,7 @@ async fn assert_program_owner_loop_prompt(delivery: OwnerWake) {
 }
 
 #[tokio::test]
-async fn work_prompt_steers_without_an_ordered_opencode2_turn_receipt() {
+async fn work_prompt_refuses_answer_without_an_ordered_opencode2_turn_receipt() {
     for status in [
         json!({"state":"pending","delivered":{"as":"pending"}}),
         json!({"state":"active","run_id":RUN,"delivered":{"as":"turn","ref":"another-run"}}),
@@ -908,13 +909,13 @@ async fn work_prompt_steers_without_an_ordered_opencode2_turn_receipt() {
         if status["state"] == "pending" {
             script.pending_send_id = Some(send.send_id);
         }
-        assert_refused_and_steered(&f, wake.prompt(&f, &script).await);
+        assert_refused(&f, wake.prompt(&f, &script).await);
         script.completed();
     }
 }
 
 #[tokio::test]
-async fn work_prompt_steers_on_agent_runner_result_ride() {
+async fn work_prompt_refuses_answer_on_agent_runner_result_ride() {
     let f = Fixture::with_harness("opencode2", |_| {}).await;
     let wake = Wake::new(&f, "opencode2", "thalamus-harness");
     let send = wake.mark_sending(&f);
@@ -922,12 +923,12 @@ async fn work_prompt_steers_on_agent_runner_result_ride() {
         &send,
         json!({"state":"active","delivered":{"as":"step","ref":"host-message","call_key":CALL_KEY}}),
     );
-    assert_refused_and_steered(&f, wake.prompt(&f, &script).await);
+    assert_refused(&f, wake.prompt(&f, &script).await);
     script.completed();
 }
 
 #[tokio::test]
-async fn work_prompt_steers_if_control_reaches_core_during_agent_runner_probe() {
+async fn work_prompt_refuses_answer_if_control_reaches_core_during_agent_runner_probe() {
     use std::sync::atomic::{AtomicBool, Ordering};
     for (control, status) in [
         (
@@ -1000,7 +1001,7 @@ async fn work_prompt_steers_if_control_reaches_core_during_agent_runner_probe() 
             assert!(!still_waiting(), "{control} must invalidate the proof");
             release.notify_one();
         });
-        assert_refused_and_steered(&f, reply);
+        assert_refused(&f, reply);
         script.completed();
     }
 }
@@ -1134,7 +1135,7 @@ async fn work_prompt_reads_llm_runner_0_10_40_receipt_samples() {
                 );
                 assert_eq!(work_tool_ask_wire(&f)["answer"], PROMPT, "{name}");
             } else {
-                assert_refused_and_steered(&f, reply);
+                assert_refused(&f, reply);
             }
             script.completed();
         }
@@ -1169,7 +1170,7 @@ async fn work_prompt_reads_thalamus_turn_receipt_v1_samples() {
                 );
                 assert_eq!(work_tool_ask_wire(&f)["answer"], PROMPT, "{name}");
             } else {
-                assert_refused_and_steered(&f, reply);
+                assert_refused(&f, reply);
             }
             script.completed();
         }

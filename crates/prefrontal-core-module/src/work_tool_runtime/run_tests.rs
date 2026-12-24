@@ -759,3 +759,102 @@ async fn concurrency_full_work_run_reports_created_work_held_until_the_reset() {
         "the held reply names routing's reset: {text}"
     );
 }
+
+/// A retry starts a new session, so its brief repeats what every earlier
+/// attempt was sent after its own brief: prompts and answers, in order.
+#[tokio::test]
+async fn retry_passes_on_the_messages_the_earlier_workers_got() {
+    let (state, route) = fixture().await;
+    state
+        .store
+        .with_board_write_for_test(|conn| {
+            for (task, progress) in [
+                ("bg_first", None),
+                (
+                    "bg_second",
+                    Some(json!({"startupSteers":[{"effectId":"queued","text":"never drained","state":"dropped"}]}).to_string()),
+                ),
+            ] {
+                conn.execute(
+                    "INSERT INTO manager_task(background_task_id,description,substrate,task_state,status_snapshot,time_created,time_updated,started_at,session_id,progress_json)
+                     VALUES(?1,?1,'broca','error','error',1,1,1,?1,?2)",
+                    (task, progress),
+                )?;
+            }
+            for (key, status) in [
+                ("steer", "completed"),
+                ("refused", "terminal"),
+                ("joined", "waiting_on_run"),
+            ] {
+                conn.execute(
+                    "INSERT INTO effect_intent(effect_id,effect_type,owner_provider,intent_epoch,payload_json,status,created_at)
+                     VALUES(?1,'prompt_session','p',0,'{}',?2,1)",
+                    (key, status),
+                )?;
+            }
+            conn.execute(
+                "INSERT INTO ask_requests(request_id,recipient_kind,asker_session_id,task_id,question,asked_at,answered_at,answer)
+                 VALUES('ask','parent_session','bg_first','bg_first','Which key?',90000,120000,'The new one.')",
+                [],
+            )
+        })
+        .unwrap();
+    for (task, key, at, text) in [
+        ("bg_first", "steer", 60_000, "Don't touch the lockfile."),
+        ("bg_first", "refused", 70_000, "never arrived"),
+        ("bg_second", "queued", 170_000, "never drained"),
+        ("bg_second", "joined", 180_000, "Name the test."),
+    ] {
+        state
+            .store
+            .record_worker_prompt(task, key, text, at)
+            .unwrap();
+    }
+    let brief = |args: Value| {
+        let (state, route) = (&state, &route);
+        async move {
+            let calls = Calls::default();
+            let mut work = work(state, route, &args, &calls, false, None);
+            let fallback = work.call_stub.take().unwrap();
+            work.call_stub = Some(Box::new(move |method, params| {
+                if method == "work.executions" {
+                    return Some(Ok(json!(["bg_first", "bg_second"])));
+                }
+                fallback(method, params)
+            }));
+            run(&work).await.unwrap();
+            let calls = calls.lock().unwrap();
+            let params = &calls
+                .iter()
+                .find(|(method, _)| method == "manager.launch")
+                .unwrap()
+                .1;
+            let text = params["initialPrompt"]["parts"][0]["text"]
+                .as_str()
+                .unwrap();
+            assert_eq!(params["prompt"], text);
+            (
+                text.to_owned(),
+                params["launchIdempotencyKey"].as_str().unwrap().to_owned(),
+            )
+        }
+    };
+    let (text, key) =
+        brief(json!({"action":"run", "id":"wi_retry", "iq":50, "prompt":"Try again."})).await;
+    assert_eq!(
+        text,
+        "Original brief\n\n## Messages to the earlier worker\n\nAn earlier worker had this task and got these messages after the brief. They still count; where two disagree, the later one does.\n\n### 1970-01-01 00:01 UTC, instruction\nDon't touch the lockfile.\n\n### 1970-01-01 00:02 UTC, answer to its question\nQuestion: Which key?\nAnswer: The new one.\n\n### 1970-01-01 00:03 UTC, instruction\nName the test.\n\n## Retry addendum\n\nTry again."
+    );
+    // A resent call finds the same launch, also after a message was added.
+    state
+        .store
+        .record_worker_prompt("bg_second", "later", "One more.", 190_000)
+        .unwrap();
+    let (later, same_key) =
+        brief(json!({"action":"run", "id":"wi_retry", "iq":50, "prompt":"Try again."})).await;
+    assert!(later.contains("One more."), "{later}");
+    assert_eq!(same_key, key);
+    // This prompt replaces what the provider refused, so nothing else is sent.
+    let (replaced, _) = brief(json!({"action":"run", "id":"wi_retry", "iq":50, "prompt":"Reworded.", "retry_refused_provider":true})).await;
+    assert_eq!(replaced, "Reworded.");
+}

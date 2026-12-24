@@ -270,6 +270,7 @@ pub mod session_scope;
 mod tool_permission;
 pub mod worker_describe;
 pub mod worker_escape;
+pub mod worker_prompt;
 pub use tool_permission::ToolPermissionNoticeReceipt;
 mod consult_pause;
 mod worker_pause;

@@ -487,6 +487,7 @@ impl crate::fetch_plan::preflight::PreflightPort for RefusingTextPort {
                 module: module.into(),
                 code: "provider_refusal".into(),
                 message: "provider's exact words".into(),
+                temporary: None,
             })
         })
     }

@@ -1754,6 +1754,7 @@ async fn preflight_discovery_refused_describe_returns_the_logged_reason() {
         module: "aft".into(),
         code: "invalid_request".into(),
         message: "unsupported harness namespace".into(),
+        temporary: None,
     });
     let preflighter = preflighter(&fake);
     let claiming = [json!({"module_id":"aft","capabilities":{"provides":["tool-provider/v1"]}})];

@@ -1226,7 +1226,7 @@ async fn tool_call_ask_parks_idempotently_and_blocks_gate() {
         .head_tool(
             "unrelated-head",
             "work",
-            json!({"action":"prompt", "id":task_id, "prompt":"Do not use the project route."}),
+            json!({"action":"prompt", "id":request_id, "prompt":"Do not use the project route."}),
         )
         .await;
     let refusal = unrelated_head["content"][0]["text"].as_str().unwrap();
