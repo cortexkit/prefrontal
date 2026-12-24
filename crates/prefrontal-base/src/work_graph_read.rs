@@ -209,14 +209,24 @@ impl Graph {
     fn into_reply(mut self, id: &str) -> Value {
         self.nodes.sort_by(|a, b| a.order_key().cmp(&b.order_key()));
         // The version covers every node, including any a truncated reply omits,
-        // so a change past the bound still changes what the phone compares.
+        // so a change past the bound still changes what the phone compares. The
+        // total of a pause that lasts still grows with the clock, which is no
+        // change: a phone would load the whole picture again at every look.
+        let nodes: Vec<_> = self
+            .nodes
+            .iter()
+            .map(|node| Node {
+                paused_total_ms: node.paused_total_ms.filter(|_| node.paused_at_ms.is_none()),
+                ..node.clone()
+            })
+            .collect();
         let mut hasher = Sha256::new();
         hasher.update(
             serde_json::to_vec(&serde_json::json!({
                 "kind": self.kind,
                 "title": self.title,
                 "state": self.state,
-                "nodes": self.nodes,
+                "nodes": nodes,
             }))
             .expect("graph serializes"),
         );
@@ -1673,6 +1683,13 @@ mod tests {
         assert_eq!(execution["pausedAtMs"], fx::T + 25_000);
         assert_eq!(execution["pausedReason"], reason);
         assert_eq!(execution["session"]["session"], "alfonso:session-bg_wg_s2b");
+        let execution_paused_total = execution["pausedTotalMs"].clone();
+        let later = build_at(
+            &store,
+            json!({"id": fx::CAMPAIGN}),
+            fx::T + 100_000 + 60_000,
+        )
+        .unwrap();
         assert_eq!(
             node(&paused, &format!("item:wi:{}:0:s2", fx::CAMPAIGN))["state"],
             "paused"
@@ -1700,6 +1717,11 @@ mod tests {
             "running"
         );
         assert_ne!(paused["version"], resumed["version"]);
+        assert_eq!(later["version"], paused["version"]);
+        assert_ne!(
+            node(&later, "execution:x_wg_s2b")["pausedTotalMs"],
+            execution_paused_total
+        );
 
         for reason in ["", &"界".repeat(201)] {
             assert!(store
