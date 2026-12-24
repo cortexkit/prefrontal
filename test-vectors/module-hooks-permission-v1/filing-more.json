@@ -30,7 +30,7 @@
         "label": "Don't allow"
       }
     ],
-    "prompt": "Can read your messages and change them before the model sees them\nNew: Can see what tools return and change it before the model or a program sees it\nIt counts for all your Fonsos on ufuk-mac and for the work they hand out, until you remove it on the Permissions page.\nIf it isn't running, your messages wait.\nNew: If it isn't running, the model doesn't get what these tools return.",
+    "prompt": "Can read your messages and change them before the model sees them\nNew: Can see what tools return and change it before the model or a program sees it\nIt counts for all your Fonsos on example-mac and for the work they hand out, until you remove it on the Permissions page.\nIf it isn't running, your messages wait.\nNew: If it isn't running, the model doesn't get what these tools return.",
     "require_presence": true,
     "scope": {
       "hooks": [
@@ -57,7 +57,7 @@
       "kind": "module",
       "label": "key-guard"
     },
-    "title": "Allow \"key-guard\" to do more in your chats on ufuk-mac?",
+    "title": "Allow \"key-guard\" to do more in your chats on example-mac?",
     "urgency": "normal"
   }
 }

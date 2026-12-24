@@ -160,7 +160,7 @@ impl Computer {
             store: &self.store,
             approvals: Some(&self.client),
             programs: &Installed,
-            computer: "ufuk-mac",
+            computer: "example-mac",
             now: 10_000,
         }
         .run(&self.state, &catalog)
@@ -226,7 +226,7 @@ async fn one_card_for_a_stranger_and_none_for_our_own() {
     let filing = &computer.approvals.filings()[0];
     assert_eq!(
         filing["title"],
-        "Allow \"key-guard\" in your chats on ufuk-mac?"
+        "Allow \"key-guard\" in your chats on example-mac?"
     );
     assert_eq!(filing["require_presence"], true);
     assert!(filing.get("expires_in_ms").is_none());
@@ -303,7 +303,7 @@ async fn a_version_that_wants_more_keeps_the_old_yes_until_the_answer() {
     let filing = computer.approvals.filings().pop().unwrap();
     assert_eq!(
         filing["title"],
-        "Allow \"key-guard\" to do more in your chats on ufuk-mac?"
+        "Allow \"key-guard\" to do more in your chats on example-mac?"
     );
     assert!(filing["prompt"]
         .as_str()
@@ -455,7 +455,7 @@ async fn the_person_hears_once_that_chats_go_on_without_a_module() {
     computer.pass(vec![in_state("disabled")]).await;
     let notice = computer.notice().unwrap();
     assert_eq!(notice.delivered_severity, "attention");
-    assert_eq!(notice.title, "key-guard has been stopped on ufuk-mac.");
+    assert_eq!(notice.title, "key-guard has been stopped on example-mac.");
     assert_eq!(
         notice.body.as_deref(),
         Some("Your chats go on without it: what it would have checked or changed now goes to the model as it is.")
@@ -467,7 +467,7 @@ async fn the_person_hears_once_that_chats_go_on_without_a_module() {
     computer.pass(vec![]).await;
     assert_eq!(
         computer.notice().unwrap().title,
-        "key-guard has been removed from ufuk-mac."
+        "key-guard has been removed from example-mac."
     );
 }
 

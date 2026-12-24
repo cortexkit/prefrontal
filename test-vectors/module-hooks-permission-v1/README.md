@@ -3,7 +3,7 @@
 Samples of how Prefrontal asks for, lists, removes and uses the permission of a
 module that isn't CortexKit's own to work in chats. The names, times and card
 ids are invented: `key-guard` takes keys out of messages and tool results, and
-`word-counter` reads answers. The computer is `ufuk-mac`.
+`word-counter` reads answers. The computer is `example-mac`.
 
 | File | What it shows |
 | --- | --- |

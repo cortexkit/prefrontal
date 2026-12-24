@@ -9,14 +9,14 @@ fn list(value: Value) -> HookList {
 fn asked<'a>(hooks: &'a HookList, allowed: Option<&'a HookList>) -> Asked<'a> {
     Asked {
         module: "key-guard",
-        computer: "ufuk-mac",
+        computer: "example-mac",
         program: Some("/opt/key-guard/bin/key-guard"),
         hooks,
         allowed,
     }
 }
 
-const COUNTS: &str = "It counts for all your Fonsos on ufuk-mac and for the work they hand out, until you remove it on the Permissions page.";
+const COUNTS: &str = "It counts for all your Fonsos on example-mac and for the work they hand out, until you remove it on the Permissions page.";
 
 #[test]
 fn each_entry_has_its_sentence() {
@@ -110,7 +110,7 @@ fn a_card_for_more_marks_only_what_the_yes_does_not_cover() {
     let card = asked(&hooks, Some(&yes));
     assert_eq!(
         card.title(),
-        "Allow \"key-guard\" to do more in your chats on ufuk-mac?"
+        "Allow \"key-guard\" to do more in your chats on example-mac?"
     );
     assert_eq!(
         card.lines(),
@@ -132,7 +132,7 @@ fn the_filing_asks_for_the_device_check_and_names_every_tool() {
     assert!(filing["prompt"].as_str().unwrap().starts_with(sentence));
     assert_eq!(
         filing["title"],
-        "Allow \"key-guard\" in your chats on ufuk-mac?"
+        "Allow \"key-guard\" in your chats on example-mac?"
     );
     assert_eq!(
         filing["facts"],

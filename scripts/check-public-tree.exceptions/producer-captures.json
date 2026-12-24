@@ -760,5 +760,47 @@
     "category": "execution-id",
     "sha256": "2e42a7b2980e0c6cde729674100ee68e5fddc0b1417546e24c0c7b9c9b563f99",
     "reason": "Entorhinal's recorded hire reviews use invented agent ids that begin with 5f and zeros."
+  },
+  {
+    "path": "test-vectors/cingulate-module-card-v1/decline-requester-get-reply.json",
+    "category": "home-path",
+    "sha256": "0491156ef697d9b0ed8960a7a426dd76a51070d642fddff6a84fe94c5cc96031",
+    "reason": "Approvals' card tests use the invented home folder of Zoe; the reader pins the producer's exact bytes."
+  },
+  {
+    "path": "test-vectors/cingulate-module-card-v1/desktop-approval-requester-get-reply.json",
+    "category": "home-path",
+    "sha256": "2171ced1d233bd30da8de5c11c951310a24514dbce80a801549d9507efbb5e5c",
+    "reason": "Approvals' card tests use the invented home folder of Zoe; the reader pins the producer's exact bytes."
+  },
+  {
+    "path": "test-vectors/cingulate-module-card-v1/filing.json",
+    "category": "home-path",
+    "sha256": "55697ae487cdb9ab6607a36d6024b46f1df6c299583f800784fa07ca14c22070",
+    "reason": "Approvals' card tests use the invented home folder of Zoe; the reader pins the producer's exact bytes."
+  },
+  {
+    "path": "test-vectors/cingulate-module-card-v1/paired-approval-requester-get-reply.json",
+    "category": "home-path",
+    "sha256": "1407fa46946ea0b07f4f44f5bd62df8bdc8f3a61764e5698661f45b2d83e571b",
+    "reason": "Approvals' card tests use the invented home folder of Zoe; the reader pins the producer's exact bytes."
+  },
+  {
+    "path": "test-vectors/cingulate-module-card-v1/phone-approval-requester-get-reply.json",
+    "category": "home-path",
+    "sha256": "1407fa46946ea0b07f4f44f5bd62df8bdc8f3a61764e5698661f45b2d83e571b",
+    "reason": "Approvals' card tests use the invented home folder of Zoe; the reader pins the producer's exact bytes."
+  },
+  {
+    "path": "test-vectors/cingulate-module-card-v1/replace-old-requester-get-reply.json",
+    "category": "home-path",
+    "sha256": "990ae5f144617e0ba32c3dbcdab6d707530c364c3e482caecbf80be0a30b5ede",
+    "reason": "Approvals' card tests use the invented home folder of Zoe; the reader pins the producer's exact bytes."
+  },
+  {
+    "path": "test-vectors/cingulate-module-card-v1/withdraw-withdraw-reply.json",
+    "category": "home-path",
+    "sha256": "990ae5f144617e0ba32c3dbcdab6d707530c364c3e482caecbf80be0a30b5ede",
+    "reason": "Approvals' card tests use the invented home folder of Zoe; the reader pins the producer's exact bytes."
   }
 ]
