@@ -18,6 +18,10 @@ pub enum RunnerReply {
     RefuseStart,
     RefuseSend,
     Busy,
+    /// A module that the persona needs doesn't say what it checks.
+    CapabilityUnserved,
+    /// A module doesn't answer while the plan is composed.
+    ProviderLate,
 }
 
 pub async fn finish(
@@ -240,6 +244,23 @@ impl RunnerHeadStartBackend for FixtureRunner<'_> {
         target: &RunnerHeadPlanTarget,
         _: bool,
     ) -> Result<FetchPlan, ErrorBody> {
+        use crate::fetch_plan::required::{Unserved, UnservedReason};
+
+        match self.reply {
+            RunnerReply::CapabilityUnserved => {
+                return Err(Unserved::new("team-rules:command_check/v1")
+                    .by("team-rules")
+                    .because(UnservedReason::NotAnswering)
+                    .refusal());
+            }
+            RunnerReply::ProviderLate => {
+                return Err(crate::runner_head::provider_late(
+                    "team-rules",
+                    "tool.catalog",
+                ));
+            }
+            _ => (),
+        }
         let configured = self
             .store
             .agent_configuration(&request.agent_id)

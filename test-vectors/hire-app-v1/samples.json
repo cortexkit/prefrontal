@@ -2735,6 +2735,7 @@
     "reply": {
       "result": {
         "code": "placement_taken",
+        "detail": "The project already has its first Fonso, head. Hire this one as a Fonso that reports to head.",
         "state": "refused"
       }
     },
@@ -2754,6 +2755,33 @@
         "purpose": "Triage new GitHub issues for this project.",
         "request_key": "taken",
         "tag": "taken"
+      }
+    }
+  },
+  "hire-placement-taken-by-unfinished-hire": {
+    "reply": {
+      "result": {
+        "code": "placement_taken",
+        "detail": "The project already has a Fonso, needs-team-rules, whose hire didn't finish. Try that hire again, or retire needs-team-rules first.",
+        "state": "refused"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "second-head",
+        "persona": "@cortexkit/persona-swe-head",
+        "placement": {
+          "project_id": "project-reef"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "request_key": "second-head",
+        "tag": "second-head"
       }
     }
   },
@@ -3084,6 +3112,35 @@
         "purpose": "Triage new GitHub issues for this project.",
         "request_key": "start-failed",
         "tag": "start-failed"
+      }
+    }
+  },
+  "hire-start-persona-capability-unserved": {
+    "reply": {
+      "result": {
+        "agent_id": "agent_00000002",
+        "code": "start_failed",
+        "detail": "A capability this Fonso's persona requires isn't served by any module on this computer, so its plan can't be built. The team-rules module offers it but doesn't answer right now. Try again in a minute.",
+        "state": "failed",
+        "step": "d"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "needs-team-rules",
+        "persona": "@cortexkit/persona-swe-head",
+        "placement": {
+          "project_id": "project-reef"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "request_key": "needs-team-rules",
+        "tag": "needs-team-rules"
       }
     }
   },

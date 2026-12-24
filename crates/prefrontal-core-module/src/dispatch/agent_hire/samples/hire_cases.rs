@@ -591,12 +591,14 @@ pub(super) async fn collect(f: &Fixture, samples: &mut Samples) -> Hired {
         if code == "project_has_no_head" {
             approve_project(f.manager(), EMPTY_PROJECT, true);
         }
-        assert_reply(
-            &capture(f, samples, name, &desktop, input, Accept).await,
-            "refused",
-            code,
-            "",
-        );
+        let reply = capture(f, samples, name, &desktop, input, Accept).await;
+        assert_reply(&reply, "refused", code, "");
+        if code == "placement_taken" {
+            assert_eq!(
+                reply["detail"],
+                "The project already has its first Fonso, head. Hire this one as a Fonso that reports to head."
+            );
+        }
         approve_project(f.manager(), PROJECT, true);
     }
     for (name, code, field, value) in [
@@ -865,6 +867,22 @@ pub(super) async fn collect_paired_desktop_catalog_hire(
         "hire-catalog-change-first-paired-desktop",
         &paired_desktop(),
         input,
+        RunnerReply::AcceptWithCatalogPlan,
+    )
+    .await;
+    assert_reply(&hired, "started", "", "");
+
+    // The same without a proposal: the person hires into a project whose
+    // folder is on the serving computer, not on their own.
+    let mut direct = params("paired-desktop-direct", hiree());
+    direct["start_folder"] = json!(f.root.join("project"));
+    direct["persona"] = json!({"package":"@cortexkit/persona-swe-head"});
+    let hired = capture(
+        f,
+        samples,
+        "hire-paired-desktop",
+        &paired_desktop(),
+        direct,
         RunnerReply::AcceptWithCatalogPlan,
     )
     .await;

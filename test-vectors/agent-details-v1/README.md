@@ -378,6 +378,9 @@ work without exposing a made-up `startedAtMs`.
   and retirement, item addition/removal, done, blocked with wait, reopened, and a
   `nextCursor`. A status post and a lane have equal timestamps.
 - `timeline-next.json`: follows that cursor to an older, pre-deploy status post.
+- `start-failed.json`: an agent whose hire was approved, but whose chat couldn't
+  start. `status` is `{state: "failed", code, text, detail?}`: show `text`.
+  `detail` is there when the reason is known, and `text` then ends with it.
 - `refused-non-operator.json`: the same phone-like harness on a `Direct` carrier
   is refused by name before the builder reads the selected agent.
 - `refused-work-filter.json`: a cursor from a real `kinds:["mason"], limit:1`

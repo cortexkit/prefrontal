@@ -782,6 +782,43 @@ async fn step_a_refusals_never_claim_and_a_legacy_intent_is_not_replayed() {
     ));
 }
 
+fn placement_taken(detail: &str) -> HireReply {
+    serde_json::from_value(json!({"state":"refused","code":"placement_taken","detail":detail}))
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_taken_place_names_its_fonso_and_the_way_on() {
+    let f = Fixture::new(false);
+    let relay = f.relay(Effect::Commit);
+    let checks = f.checks(PersonaEffect::Activate);
+    let refused = async |key: &str| {
+        let mut other = head(key);
+        other["name"] = json!("Other");
+        run(&f.store, &relay, &checks, other).await
+    };
+    let unfinished = placement_taken("The project already has a Fonso, Ada, whose hire didn't finish. Try that hire again, or retire Ada first.");
+    let running = placement_taken("The project already has its first Fonso, Ada. Hire this one as a Fonso that reports to Ada.");
+    let HireReply::Started { agent_id } = run(&f.store, &relay, &checks, head("first")).await
+    else {
+        panic!("the first hire didn't start");
+    };
+    assert_eq!(refused("while-it-runs").await, running);
+
+    // The hire already answered `started`, but its chat waits for its persona.
+    let sql = rusqlite::Connection::open(f.dir.join("store.db")).unwrap();
+    sql.execute(
+        "INSERT INTO catalog_hire_deferred_start(request_key,agent_id,package,state)
+         VALUES('first',?1,'@example/persona','waiting')",
+        [&agent_id],
+    )
+    .unwrap();
+    assert_eq!(refused("while-it-waits").await, unfinished);
+    sql.execute("UPDATE catalog_hire_deferred_start SET state='started'", [])
+        .unwrap();
+    assert_eq!(refused("after-its-start").await, running);
+}
+
 #[tokio::test]
 async fn competing_project_head_claim_loses_while_the_winner_is_in_step_b() {
     let place = json!({"project_id":PROJECT});
@@ -800,7 +837,10 @@ async fn competing_project_head_claim_loses_while_the_winner_is_in_step_b() {
         refused
     };
     let (winner, loser) = tokio::join!(winner, loser);
-    assert_eq!(loser, HireReply::refused("placement_taken"));
+    assert_eq!(
+        loser,
+        placement_taken("The project already has a Fonso, Ada, whose hire didn't finish. Try that hire again, or retire Ada first.")
+    );
     assert!(matches!(winner, HireReply::Started { .. }), "{winner:?}");
     assert_eq!(relay.calls.lock().unwrap().len(), 1);
 }
@@ -866,7 +906,7 @@ async fn step_b_pending_keeps_the_claim_and_known_identity() {
         assert_eq!(row.reply, Some(failed));
         assert_eq!(
             run(&f.store, &relay, &checks, head("racer")).await,
-            HireReply::refused("placement_taken")
+            placement_taken("The project already has a Fonso, Ada, whose hire didn't finish. Try that hire again, or retire Ada first.")
         );
         if known {
             relay.apply_snapshot();
@@ -898,7 +938,7 @@ async fn step_b_freeze_store_error_is_resumable_and_upstream_refusal_is_terminal
     );
     assert_eq!(
         run(&f.store, &relay, &checks, head("contender")).await,
-        HireReply::refused("placement_taken")
+        placement_taken("The project already has a Fonso, Ada, whose hire didn't finish. Try that hire again, or retire Ada first.")
     );
     assert!(relay.calls.lock().unwrap().is_empty());
     sql.execute_batch("DROP TRIGGER reject_hire_intent;")

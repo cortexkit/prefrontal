@@ -83,10 +83,16 @@ pub const AFTER: &[(&str, &[Migration])] = &[
     ),
     (
         "agent_configuration",
-        &[Migration {
-            version: 16,
-            statements: include_str!("../migrations/895_agent_autonomy_level.sql"),
-        }],
+        &[
+            Migration {
+                version: 16,
+                statements: include_str!("../migrations/895_agent_autonomy_level.sql"),
+            },
+            Migration {
+                version: 17,
+                statements: include_str!("../migrations/912_hire_start_failure_detail.sql"),
+            },
+        ],
     ),
     (
         "head_catalog_hold",

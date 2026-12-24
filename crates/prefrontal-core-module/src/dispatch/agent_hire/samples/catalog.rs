@@ -1066,7 +1066,18 @@ async fn assert_deferred_waiting(f: &Fixture, agent: &str, code: &str) {
     // Agent details report the last failed start while the durable hire is still waiting.
     assert_eq!(status["state"], "failed");
     assert_eq!(status["code"], code);
-    assert!(status["text"].as_str().unwrap().contains(code));
+    assert!(status.get("detail").is_none(), "{status}");
+    let text = match code {
+        "folder_not_approved" => {
+            "Couldn't start its chat: the start folder isn't approved for this project."
+        }
+        "model_not_offered" => "Couldn't start its chat: the model isn't offered on this computer any more. Choose another one.",
+        "runner_busy" => {
+            "Couldn't start its chat: the program that runs it is busy. Try again in a minute."
+        }
+        _ => panic!("no text expected for {code}"),
+    };
+    assert_eq!(status["text"], text);
 }
 
 #[tokio::test]
@@ -1231,7 +1242,7 @@ async fn deferred_catalog_hire_starts_session_persona_when_it_publishes() {
     );
 }
 
-async fn deferred_operator_hire(
+pub(super) async fn deferred_operator_hire(
     model: &str,
 ) -> (Fixture, String, Arc<std::sync::atomic::AtomicBool>) {
     let (f, _, _, _relay) = setup(Scenario::Already).await;
@@ -1258,7 +1269,7 @@ async fn deferred_operator_hire(
     (f, agent, publish)
 }
 
-async fn publish_persona(f: &Fixture, publish: &std::sync::atomic::AtomicBool) {
+pub(super) async fn publish_persona(f: &Fixture, publish: &std::sync::atomic::AtomicBool) {
     publish.store(true, std::sync::atomic::Ordering::SeqCst);
     f.manager()
         .persona
@@ -1277,7 +1288,7 @@ async fn publish_persona(f: &Fixture, publish: &std::sync::atomic::AtomicBool) {
         .is_some());
 }
 
-async fn deferred_details_status(f: &Fixture, agent: &str) -> Value {
+pub(super) async fn deferred_details_status(f: &Fixture, agent: &str) -> Value {
     let mut module = ModuleHarness::start(|_| f.handler.clone(), std::iter::empty()).await;
     let desktop = module
         .bind_route(crate::operator_app_authority::desktop_bind_request(

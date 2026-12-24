@@ -17,7 +17,7 @@ pub struct DeferredCatalogHire {
 
 pub enum CatalogHireStartStatus {
     WaitingForPersona,
-    StartFailed(String),
+    StartFailed(HireFailure),
 }
 
 pub(super) fn encode<T: Serialize>(value: &T) -> rusqlite::Result<String> {
@@ -116,7 +116,7 @@ impl AlfonsoCoreStore {
         retracted: bool,
     ) -> Result<(), CoreStoreError> {
         self.with_conn(|c| {
-            c.execute("UPDATE catalog_hire_deferred_start SET state=?2,last_error=NULL WHERE request_key=?1 AND state='waiting'",
+            c.execute("UPDATE catalog_hire_deferred_start SET state=?2,last_error=NULL,last_error_detail=NULL WHERE request_key=?1 AND state='waiting'",
                 params![key, if retracted {"persona_retracted"} else {"started"}])?;
             Ok(())
         })
@@ -131,13 +131,26 @@ impl AlfonsoCoreStore {
         agent: &str,
     ) -> Result<Option<CatalogHireStartStatus>, CoreStoreError> {
         self.with_read(|c| {
+            // Read-only startup skips migrations, so an older store can lack this column.
+            let has_detail = !self.is_read_only()
+                || c.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM pragma_table_info('catalog_hire_deferred_start') WHERE name='last_error_detail')",
+                    [],
+                    |row| row.get(0),
+                )?;
+            let detail = if has_detail { "last_error_detail" } else { "NULL" };
             c.query_row(
-                "SELECT last_error FROM catalog_hire_deferred_start WHERE agent_id=?1
-                   AND state IN ('waiting','failed')",
+                &format!(
+                    "SELECT last_error,{detail} FROM catalog_hire_deferred_start WHERE agent_id=?1
+                       AND state IN ('waiting','failed')"
+                ),
                 [agent],
                 |row| {
                     Ok(match row.get::<_, Option<String>>(0)? {
-                        Some(code) => CatalogHireStartStatus::StartFailed(code),
+                        Some(code) => CatalogHireStartStatus::StartFailed(HireFailure {
+                            code,
+                            detail: row.get(1)?,
+                        }),
                         None => CatalogHireStartStatus::WaitingForPersona,
                     })
                 },
@@ -151,22 +164,22 @@ impl AlfonsoCoreStore {
         key: &str,
         agent: &str,
         step: HireStep,
-        code: &str,
+        failure: &HireFailure,
         terminal: bool,
         now: i64,
     ) -> Result<Option<String>, CoreStoreError> {
         self.with_conn(|c| {
             let tx = crate::board_generations::transaction_with_behavior(c, TransactionBehavior::Immediate)?;
             if tx.execute(
-                "UPDATE catalog_hire_deferred_start SET state=?2,failed_attempts=failed_attempts+1,last_error=?3
+                "UPDATE catalog_hire_deferred_start SET state=?2,failed_attempts=failed_attempts+1,last_error=?3,last_error_detail=?5
                  WHERE request_key=?1 AND agent_id=?4 AND state='waiting'",
-                params![key, if terminal { "failed" } else { "waiting" }, code, agent],
+                params![key, if terminal { "failed" } else { "waiting" }, failure.code, agent, failure.detail],
             )? == 0 {
                 return Ok(None);
             }
             let proposer = if terminal {
                 // Deferral marks the request Started before the runner starts. Only the deferred starter may replace that reply.
-                let reply = HireReply::failed(step, code, Some(agent.to_owned()));
+                let reply = HireReply::failed(step, failure.clone(), Some(agent.to_owned()));
                 if tx.execute(
                     "UPDATE hire_requests SET state='failed',reply_json=?2,updated_at_ms=?3
                      WHERE request_key=?1 AND agent_id=?4 AND state='started' AND last_completed_step='c'",
@@ -174,7 +187,7 @@ impl AlfonsoCoreStore {
                 )? != 1 {
                     return Err(rusqlite::Error::QueryReturnedNoRows);
                 }
-                crate::ask::hire_decision::notify_deferred_hire_failure(&tx, key, agent, code, now)?
+                crate::ask::hire_decision::notify_deferred_hire_failure(&tx, key, agent, failure, now)?
             } else {
                 None
             };

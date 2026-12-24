@@ -958,10 +958,12 @@ pub fn build(
         Some(CatalogHireStartStatus::WaitingForPersona) => {
             reply["status"] = json!({"state":"waiting", "text":"Waiting for its persona to arrive from the catalog"});
         }
-        Some(CatalogHireStartStatus::StartFailed(code)) => {
-            let text = format!("Couldn't start after the hire was approved: {code}");
-            reply["status"] = json!({"state":"failed", "code":code,
-                "text":text});
+        Some(CatalogHireStartStatus::StartFailed(failure)) => {
+            reply["status"] = json!({"state":"failed", "code":failure.code,
+                "text":start_failure_text(&failure)});
+            if let Some(detail) = failure.detail {
+                reply["status"]["detail"] = json!(detail);
+            }
         }
         None => {}
     }
@@ -1115,6 +1117,31 @@ pub fn build(
         reply["reports"] = json!(tree.reports);
     }
     Ok(reply)
+}
+
+/// What a person reads about a hired agent whose chat didn't start.
+fn start_failure_text(failure: &prefrontal_core_store::hire_request::HireFailure) -> String {
+    if let Some(detail) = &failure.detail {
+        return format!("Couldn't start its chat. {detail}");
+    }
+    let text = match failure.code.as_str() {
+        "start_failed" => "Couldn't start its chat. Try the hire again.",
+        "model_not_offered" => "Couldn't start its chat: the model isn't offered on this computer any more. Choose another one.",
+        "folder_missing" => "Couldn't start its chat: the start folder no longer exists.",
+        "folder_not_approved" => "Couldn't start its chat: the start folder isn't approved for this project.",
+        "placement_root_changed" => "Couldn't start its chat: the start folder no longer belongs to the project.",
+        "runner_unavailable" => "Couldn't start its chat: the program that runs it isn't answering. Try again in a minute.",
+        "runner_busy" => "Couldn't start its chat: the program that runs it is busy. Try again in a minute.",
+        "runner_unsupported" | "harness_not_supported" => "Couldn't start its chat: the program that runs it can't start new chats. Update it, then try again.",
+        "persona_not_ready" => "Couldn't start its chat: the persona isn't ready yet. Try again in a minute.",
+        "rootless_workspace_unavailable" => "Couldn't start its chat: its working folder can't be opened.",
+        "workspace_root_unset" => "Couldn't start its chat: the workspace has no folder yet.",
+        "workspace_root_not_approved" => "Couldn't start its chat: the workspace's folder isn't approved yet.",
+        "workspace_root_not_on_this_computer" => "Couldn't start its chat: the workspace's folder isn't on this computer.",
+        "note_failed" => "Its chat started, but its first message couldn't be sent. Try the hire again.",
+        code => return format!("Couldn't start its chat ({code})."),
+    };
+    text.to_owned()
 }
 
 #[cfg(test)]

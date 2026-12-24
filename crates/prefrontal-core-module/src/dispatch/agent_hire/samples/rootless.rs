@@ -57,6 +57,7 @@ pub(super) async fn collect(samples: &mut Samples) {
     let HireReply::Failed {
         step: HireStep::D,
         code,
+        detail: None,
         agent_id: Some(agent_id),
     } = &failed
     else {

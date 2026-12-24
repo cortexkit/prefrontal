@@ -66,7 +66,7 @@ pub fn expected_schema_versions() -> BTreeMap<&'static str, i64> {
     // Keep sorted by namespace; the complete-open test enforces freshness.
     [
         ("agent_ability_flow", 1),
-        ("agent_configuration", 16),
+        ("agent_configuration", 17),
         ("agent_delivery_handoff_expiry", 1),
         ("agent_delivery_queued_facts", 1),
         ("agent_details", 12),

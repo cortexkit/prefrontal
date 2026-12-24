@@ -1,0 +1,44 @@
+{
+  "reply": {
+    "result": {
+      "activeCounts": {},
+      "closedAsks": [],
+      "paused": [],
+      "pausedCounts": {},
+      "project": {
+        "id": "project-reef",
+        "roots": [
+          "/work/hire-app/project"
+        ],
+        "working_root": "/work/hire-app/project"
+      },
+      "purpose": "Triage new GitHub issues for this project.",
+      "running": [],
+      "runningCounts": {},
+      "start_folder": "/work/hire-app/project",
+      "status": {
+        "code": "start_failed",
+        "detail": "A capability this Fonso's persona requires isn't served by any module on this computer, so its plan can't be built. The team-rules module offers it but doesn't answer right now. Try again in a minute.",
+        "state": "failed",
+        "text": "Couldn't start its chat. A capability this Fonso's persona requires isn't served by any module on this computer, so its plan can't be built. The team-rules module offers it but doesn't answer right now. Try again in a minute."
+      },
+      "statusHistory": [],
+      "supervisorAgentId": "agent_00000002",
+      "timeline": {
+        "events": []
+      },
+      "work": [],
+      "workCounts": {}
+    }
+  },
+  "request": {
+    "method": "agent.details",
+    "params": {
+      "agentId": "agent_5f00000000000002"
+    }
+  },
+  "route": {
+    "harness": "fed-phone:details",
+    "principal": "reserved:callosum"
+  }
+}

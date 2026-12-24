@@ -744,6 +744,7 @@ fn a_store_at_890_runs_only_the_later_migrations_and_matches_a_fresh_open() {
         [
             ("agent_ability_flow", 1),
             ("agent_configuration", 16),
+            ("agent_configuration", 17),
             ("agent_move", 16),
             ("ask", 54),
             ("ask", 55),
@@ -823,11 +824,11 @@ fn a_store_a_newer_build_migrated_is_refused_as_ahead() {
     execute(
         &path,
         "INSERT INTO cortexkit_schema_version VALUES (?1, ?2, 0)",
-        params!["agent_configuration", 17],
+        params!["agent_configuration", 18],
     );
     let error = open_error(&path);
     assert!(
-        error.contains("store_ahead: namespace agent_configuration is at version 17 but this binary knows only up to 16"),
+        error.contains("store_ahead: namespace agent_configuration is at version 18 but this binary knows only up to 17"),
         "{error}"
     );
 }

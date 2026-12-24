@@ -7,7 +7,7 @@ use prefrontal_base::agent_hire::{
 };
 use prefrontal_core_store::agent_registry::ResidenceState;
 use prefrontal_core_store::hire_request::{
-    DeferredCatalogHire, HireLaunch, HirePlacement, HireReply, HireRequest, HireStep,
+    DeferredCatalogHire, HireFailure, HireLaunch, HirePlacement, HireReply, HireRequest, HireStep,
     ROOTLESS_WORKSPACE_UNAVAILABLE,
 };
 use prefrontal_core_store::inbox::{CoreNotice, CoreNoticeOutcome, InboxTarget};
@@ -16,8 +16,10 @@ use serde_json::{json, Value};
 use subc_protocol::ErrorBody;
 
 use crate::clock::now_ms;
+use crate::fetch_plan::required::UNSERVED_CODE;
 use crate::inbox::runner_head::{verdict, Verdict};
 use crate::manager_runtime::ManagerRuntime;
+use crate::runner_head::PROVIDER_LATE;
 use crate::runner_head_runtime::RunnerHeadStartBackend;
 
 pub(crate) const SUPERVISOR_NOTICE_FAMILY: &str = "hire_supervisor";
@@ -177,7 +179,9 @@ impl ManagerRuntime {
                 }
                 _ => return HireReply::refused("store_error"),
             };
-            let fail = |code| failed(&self.store, &request, step, code, Some(agent.clone()));
+            let fail = |failure: HireFailure| {
+                failed(&self.store, &request, step, failure, Some(agent.clone()))
+            };
             match self
                 .store
                 .abandon_retired_hire_request(&request.request_key, now_ms())
@@ -186,7 +190,7 @@ impl ManagerRuntime {
                 Ok(None) => (),
                 Err(error) => {
                     tracing::warn!(%error, "could not check whether the hire's agent retired");
-                    return fail(fallback);
+                    return fail(fallback.into());
                 }
             }
             let effect = match step {
@@ -194,8 +198,8 @@ impl ManagerRuntime {
                     self.start_hire(&request, &agent, &launch, checks, backend)
                         .await
                 }
-                HireStep::E => {
-                    self.send_hire_note(
+                HireStep::E => self
+                    .send_hire_note(
                         &request,
                         &agent,
                         &launch,
@@ -204,12 +208,14 @@ impl ManagerRuntime {
                         send.take().expect("only step E sends the hire note"),
                     )
                     .await
-                }
-                HireStep::F => self.notice_hire_supervisor(&request, &agent, proposer),
+                    .map_err(HireFailure::from),
+                HireStep::F => self
+                    .notice_hire_supervisor(&request, &agent, proposer)
+                    .map_err(HireFailure::from),
                 _ => unreachable!("only steps D through F have effects here"),
             };
-            if let Err(code) = effect {
-                return fail(code);
+            if let Err(failure) = effect {
+                return fail(failure);
             }
             match self
                 .store
@@ -218,7 +224,7 @@ impl ManagerRuntime {
                 Ok(checkpoint) => request = checkpoint,
                 Err(error) => {
                     tracing::warn!(%error, ?step, "could not checkpoint the hire step");
-                    return fail(fallback);
+                    return fail(fallback.into());
                 }
             }
         }
@@ -338,23 +344,23 @@ impl ManagerRuntime {
                 .start_hire(request, agent, launch, checks, backend)
                 .await
             {
-                Err(code) => Err((HireStep::D, code)),
+                Err(failure) => Err((HireStep::D, failure)),
                 Ok(()) => self
                     .send_hire_note(request, agent, launch, checks, proposer, send)
                     .await
-                    .map_err(|code| (HireStep::E, code)),
+                    .map_err(|code| (HireStep::E, code.into())),
             },
         };
-        let Err((step, code)) = result else {
+        let Err((step, failure)) = result else {
             self.seed_hire_default_pack(request).await;
             return self.store.finish_deferred_catalog_hire(key, false).is_err();
         };
-        let terminal = !HireReply::failed(step, code, None).is_retryable();
+        let terminal = !HireReply::failed(step, failure.clone(), None).is_retryable();
         match self.store.record_deferred_catalog_hire_failure(
             key,
             agent,
             step,
-            code,
+            &failure,
             terminal,
             now_ms(),
         ) {
@@ -378,7 +384,7 @@ impl ManagerRuntime {
         launch: &HireLaunch,
         checks: &dyn HireChecks,
         backend: &dyn RunnerHeadStartBackend,
-    ) -> Result<(), &'static str> {
+    ) -> Result<(), HireFailure> {
         let launch = self.effective_hire_launch(request, agent, launch, "start_failed")?;
         let launch = launch.as_ref();
         let done = self.hire_binding_done(agent, launch)?;
@@ -391,7 +397,7 @@ impl ManagerRuntime {
 
         let harness = HireHarness::parse(&launch.harness).ok_or("harness_not_supported")?;
         if harness.runner_module() != launch.runner_module {
-            return Err("harness_not_supported");
+            return Err("harness_not_supported".into());
         }
         let model = serde_json::from_value(launch.model.clone()).map_err(|_| "start_failed")?;
         if !checks
@@ -402,7 +408,7 @@ impl ManagerRuntime {
                 "start_failed"
             })?
         {
-            return Err("model_not_offered");
+            return Err("model_not_offered".into());
         }
         self.recheck_hire_folder(request, launch, "start_failed", checks)
             .await?;
@@ -432,7 +438,7 @@ impl ManagerRuntime {
             }
             Err(error) => {
                 tracing::warn!(code = %error.code, "could not start the hired agent's chat");
-                Err(match error.code.as_str() {
+                let code = match error.code.as_str() {
                     "runner_head_host_start_unadvertised" | "runner_head_adopt_unadvertised" => {
                         "runner_unsupported"
                     }
@@ -452,6 +458,10 @@ impl ManagerRuntime {
                     "workspace_root_not_approved" => "workspace_root_not_approved",
                     "workspace_root_not_on_this_computer" => "workspace_root_not_on_this_computer",
                     _ => "start_failed",
+                };
+                Err(HireFailure {
+                    code: code.into(),
+                    detail: start_refusal_detail(&error),
                 })
             }
         }
@@ -711,6 +721,21 @@ impl ManagerRuntime {
                 Err("notice_failed")
             }
         }
+    }
+}
+
+/// What a person can do something about: a module that the persona needs doesn't
+/// serve it, or a module didn't answer while the plan was composed.
+fn start_refusal_detail(error: &ErrorBody) -> Option<String> {
+    match error.code.as_str() {
+        UNSERVED_CODE => Some(error.message.clone()),
+        PROVIDER_LATE => {
+            let provider = error.detail.as_ref()?["provider"].as_str()?;
+            Some(format!(
+                "The {provider} module didn't answer in time. Try again in a minute."
+            ))
+        }
+        _ => None,
     }
 }
 

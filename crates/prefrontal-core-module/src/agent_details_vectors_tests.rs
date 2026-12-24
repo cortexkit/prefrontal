@@ -711,6 +711,11 @@ async fn agent_details_vectors_match_real_serving_builder() {
         sample["route"] = json!({"principal":"reserved:callosum","harness":"fed-phone:details"});
         vectors.insert(format!("{name}.json"), sample);
     }
+    let mut sample =
+        crate::dispatch::agent_hire::samples::start_failure::capture_agent_details().await;
+    sample["reply"] = without_persona(sample["reply"].take());
+    sample["route"] = json!({"principal":"reserved:callosum","harness":"fed-phone:details"});
+    vectors.insert("start-failed.json".into(), sample);
     if std::env::var_os("PRINT_AGENT_DETAILS_VECTORS").is_some() {
         println!(
             "AGENT_DETAILS_VECTORS={}",

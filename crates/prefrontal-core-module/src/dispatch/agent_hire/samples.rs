@@ -22,6 +22,7 @@ mod hire_cases;
 mod persona;
 pub(crate) mod reporting_tree;
 mod rootless;
+pub(crate) mod start_failure;
 mod start_folder;
 
 const PROJECT: &str = "project-reef";
@@ -397,8 +398,19 @@ impl IdentityRelay for Relay {
             "agent.create" => self.create(body),
             "catalog.hire_prepare" => {
                 assert_eq!(body["package"], DEFAULT_HEAD_PERSONA);
-                Ok(json!({"already":true, "agent_id":"agent_5f00000000000002",
-                    "persona":{"name":DEFAULT_HEAD_PERSONA,"version":"1.2.3"}}))
+                let prepared = "agent_5f000000000000";
+                let hired = self
+                    .identity
+                    .lock()
+                    .unwrap()
+                    .agents
+                    .iter()
+                    .filter(|agent| agent.agent_id.starts_with(prepared))
+                    .count();
+                Ok(
+                    json!({"already":true, "agent_id":format!("{prepared}{:02x}", hired + 2),
+                    "persona":{"name":DEFAULT_HEAD_PERSONA,"version":"1.2.3"}}),
+                )
             }
             "agent.set_avatar" => self.set_avatar(body),
             "agent.set_supervisor" => self.set_supervisor(body),
@@ -578,6 +590,7 @@ async fn hire_app_samples_match_real_handlers() {
     app_reads::collect(&fixture, hired, &mut samples).await;
     hire_cases::collect_avatars(&fixture, &mut samples).await;
     rootless::collect(&mut samples).await;
+    start_failure::collect(&mut samples).await;
     start_folder::collect_refusals(&fixture, &mut samples).await;
     let paired = hire_cases::collect_paired_desktop_hire(&fixture, &head, &mut samples).await;
     app_reads::collect_paired_desktop(&fixture, &paired, &mut samples).await;

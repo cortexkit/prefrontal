@@ -546,6 +546,85 @@ async fn edited_local_hire_retries_on_the_card_schedule_and_reports_the_last_fai
     assert_eq!(store.prune_resolved_asks(i64::MAX, 10).unwrap(), 0);
 }
 
+/// The proposer reads why, whether the hire failed itself, or its deferred
+/// start failed before or after the approval closed.
+#[test]
+fn the_proposers_notice_says_why_the_start_failed() {
+    use prefrontal_core_store::hire_request::HireFailure;
+
+    let code = "start_failed";
+    for detail in [
+        Some("The team-rules module didn't answer in time. Try again in a minute."),
+        None,
+    ] {
+        let failure = HireFailure {
+            code: code.into(),
+            detail: detail.map(str::to_owned),
+        };
+        for (deferred, closed_first) in [(false, false), (true, false), (true, true)] {
+            let (dir, store) = fixture();
+            let ask = edited_hire(&dir, &store, deferred);
+            let decision = store.active_edited_hire(EDITED_KEY).unwrap().unwrap();
+            let finish = |code| {
+                assert!(store
+                    .finish_hire_decision(&decision, code, Some(HIREE), false, AT + 1)
+                    .unwrap());
+            };
+            if deferred {
+                let package = Some("@example/persona");
+                assert!(store
+                    .prepare_deferred_catalog_hire_start(EDITED_KEY, HIREE, package, None)
+                    .unwrap());
+                store
+                    .defer_catalog_hire_start(EDITED_KEY, HIREE, AT)
+                    .unwrap();
+                if closed_first {
+                    finish("started");
+                }
+                store
+                    .record_deferred_catalog_hire_failure(
+                        EDITED_KEY,
+                        HIREE,
+                        HireStep::D,
+                        &failure,
+                        true,
+                        AT,
+                    )
+                    .unwrap();
+                if !closed_first {
+                    finish("started");
+                }
+            } else {
+                let reply = HireReply::failed(HireStep::D, failure.clone(), Some(HIREE.into()));
+                store.record_hire_reply(EDITED_KEY, &reply, AT).unwrap();
+                finish(code);
+            }
+            let key = if closed_first {
+                format!("hire-deferred-failure:{}", ask.request_id)
+            } else {
+                format!("hire-outcome:{}", ask.request_id)
+            };
+            let text: String = store
+                .with_board_write_for_test(|conn| {
+                    conn.query_row(
+                        "SELECT json_extract(notice_json,'$.content.text') FROM inbox_item
+                         WHERE idempotency_key=?1",
+                        [&key],
+                        |row| row.get(0),
+                    )
+                })
+                .unwrap();
+            let why = detail
+                .map(|detail| format!(" {detail}"))
+                .unwrap_or_default();
+            assert_eq!(
+                text,
+                format!("Your proposal was approved but didn't finish (start_failed).{why} {HIREE} exists without a finished start; it shows as failed in hire(action=\"list\"), and you can propose retiring it.")
+            );
+        }
+    }
+}
+
 #[tokio::test]
 async fn edited_hire_can_still_finish_with_started() {
     let (dir, store) = fixture();

@@ -425,11 +425,16 @@ async fn an_unrequired_hooks_provider_never_holds_up_a_new_session() {
         ..Default::default()
     };
     let plain = head.plan_with(starting(None)).await;
-    for declares in [Declares::Hangs, Declares::Unavailable] {
+    for (declares, longest) in [
+        // A module that never answers costs one request.
+        (Declares::Hangs, Duration::from_secs(11)),
+        (Declares::Unavailable, Duration::ZERO),
+        (Declares::Refuses, Duration::ZERO),
+    ] {
         let rules = Rules::new(declares);
         let before = tokio::time::Instant::now();
         let plan = head.plan_with(starting(Some(rules.clone()))).await;
-        assert!(before.elapsed() < Duration::from_secs(12));
+        assert!(before.elapsed() <= longest);
         assert_eq!(*rules.asked.lock().unwrap(), 1);
         assert_eq!(plan.value, plain.value);
         assert_eq!(plan.identity, plain.identity);

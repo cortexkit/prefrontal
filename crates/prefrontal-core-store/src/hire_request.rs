@@ -103,12 +103,31 @@ pub enum HireReply {
         step: HireStep,
         code: String,
         #[serde(skip_serializing_if = "Option::is_none", default)]
+        detail: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none", default)]
         agent_id: Option<String>,
     },
     Abandoned {
         code: String,
         agent_id: String,
     },
+}
+
+/// Why a hire stopped at a step: the code the apps know and, when the reason is
+/// known, text a person reads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HireFailure {
+    pub code: String,
+    pub detail: Option<String>,
+}
+
+impl From<&str> for HireFailure {
+    fn from(code: &str) -> Self {
+        Self {
+            code: code.into(),
+            detail: None,
+        }
+    }
 }
 
 impl HireReply {
@@ -125,10 +144,25 @@ impl HireReply {
         }
     }
 
-    pub fn failed(step: HireStep, code: &str, agent_id: Option<String>) -> Self {
+    fn placement_taken(detail: Option<String>) -> Self {
+        Self::Refused {
+            code: "placement_taken".into(),
+            detail,
+            dependency: None,
+            private_persona: Default::default(),
+        }
+    }
+
+    pub fn failed(
+        step: HireStep,
+        failure: impl Into<HireFailure>,
+        agent_id: Option<String>,
+    ) -> Self {
+        let HireFailure { code, detail } = failure.into();
         Self::Failed {
             step,
-            code: code.into(),
+            code,
+            detail,
             agent_id,
         }
     }
@@ -487,8 +521,8 @@ impl AlfonsoCoreStore {
                         }
                     },
                     HirePlacement::Head(project_id) => {
-                        if project_head_taken(&tx, project_id, now)? {
-                            refusal = Some(HireReply::refused("placement_taken"));
+                        if let Some(holder) = project_head_holder(&tx, project_id, now)? {
+                            refusal = Some(HireReply::placement_taken(holder.advice()));
                         }
                         None
                     }
@@ -759,14 +793,45 @@ fn update_reply_at(
 }
 
 fn live_project_head(conn: &Connection, project: &str) -> rusqlite::Result<Option<String>> {
+    live_project_head_named(conn, project).map(|head| head.map(|(id, _)| id))
+}
+
+fn live_project_head_named(
+    conn: &Connection,
+    project: &str,
+) -> rusqlite::Result<Option<(String, String)>> {
     conn.query_row(
-        "SELECT agent_id FROM agent WHERE project_id = ?1 AND role = 'head' AND terminal_reason IS NULL LIMIT 1",
+        "SELECT agent_id, name FROM agent WHERE project_id = ?1 AND role = 'head' AND terminal_reason IS NULL LIMIT 1",
         [project],
-        |row| row.get(0),
+        |row| Ok((row.get(0)?, row.get(1)?)),
     ).optional()
 }
 
-fn project_head_taken(conn: &Connection, project: &str, now: i64) -> rusqlite::Result<bool> {
+/// Who holds a project's place for a head. A hire that is refused because of it
+/// names that agent and says what the person can do instead.
+enum PlaceHolder {
+    /// Its own hire failed, or still waits for its start.
+    Unfinished(String),
+    Running(String),
+    /// The place is claimed, but no live agent holds it.
+    Unnamed,
+}
+
+impl PlaceHolder {
+    fn advice(self) -> Option<String> {
+        match self {
+            Self::Unfinished(name) => Some(format!("The project already has a Fonso, {name}, whose hire didn't finish. Try that hire again, or retire {name} first.")),
+            Self::Running(name) => Some(format!("The project already has its first Fonso, {name}. Hire this one as a Fonso that reports to {name}.")),
+            Self::Unnamed => None,
+        }
+    }
+}
+
+fn project_head_holder(
+    conn: &Connection,
+    project: &str,
+    now: i64,
+) -> rusqlite::Result<Option<PlaceHolder>> {
     let claim_key = format!("head:{project}");
     // Retired agents no longer occupy the seat, including when a committed create
     // was retired before the hire had a chance to record the relay's agent id.
@@ -779,11 +844,41 @@ fn project_head_taken(conn: &Connection, project: &str, now: i64) -> rusqlite::R
                   WHERE r.request_key = 'hire:' || h.request_key AND r.op = 'agent.create')))",
         params![claim_key, now],
     )?;
-    let claimed = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM hire_requests WHERE claim_key = ?1
-         AND claim_released_at_ms IS NULL AND state NOT IN ('refused', 'abandoned'))",
-        [&claim_key],
-        |row| row.get::<_, bool>(0),
-    )?;
-    Ok(claimed || live_project_head(conn, project)?.is_some())
+    // A deferred start answers `started` before the chat runs. Until then its
+    // hire isn't finished.
+    let claim = conn
+        .query_row(
+            "SELECT a.agent_id, coalesce(a.name, json_extract(h.params_json, '$.name')),
+                h.state IN ('pending', 'failed') OR EXISTS (
+                    SELECT 1 FROM catalog_hire_deferred_start d
+                    WHERE d.request_key = h.request_key AND d.state = 'waiting')
+             FROM hire_requests h LEFT JOIN agent a ON a.agent_id = coalesce(h.agent_id, (
+                  SELECT r.agent_id FROM agent_identity_relay r
+                  WHERE r.request_key = 'hire:' || h.request_key AND r.op = 'agent.create'))
+             WHERE h.claim_key = ?1 AND h.claim_released_at_ms IS NULL
+               AND h.state NOT IN ('refused', 'abandoned') LIMIT 1",
+            [&claim_key],
+            |row| {
+                Ok((
+                    row.get::<_, Option<String>>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, bool>(2)?,
+                ))
+            },
+        )
+        .optional()?;
+    let live = live_project_head_named(conn, project)?;
+    Ok(match (claim, live) {
+        (Some((agent, Some(name), true)), live)
+            // The hire doesn't know its agent while the reply that names it is
+            // lost. A live head is then the one it created.
+            if agent.is_none()
+                || live.as_ref().is_none_or(|(id, _)| agent.as_ref() == Some(id)) =>
+        {
+            Some(PlaceHolder::Unfinished(name))
+        }
+        (_, Some((_, name))) => Some(PlaceHolder::Running(name)),
+        (Some(_), None) => Some(PlaceHolder::Unnamed),
+        (None, None) => None,
+    })
 }

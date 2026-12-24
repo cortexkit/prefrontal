@@ -407,9 +407,13 @@ pub fn plan_stale(error: &ErrorBody) -> bool {
     error.code == cortexkit_role_llm_runner::errors::PLAN_STALE
 }
 
+/// The refusal of a plan that a provider's missing answer would leave
+/// incomplete. Its detail names the `provider`.
+pub const PROVIDER_LATE: &str = "runner_head_provider_late";
+
 pub fn provider_late(provider: &str, stage: &str) -> ErrorBody {
     let mut error = refusal(
-        "runner_head_provider_late",
+        PROVIDER_LATE,
         format!("The {provider} module didn't answer its {stage} request in time, so the session wasn't started with an incomplete plan. Nothing was sent to the runner. Try again in a minute."),
     );
     error.detail = Some(json!({"provider": provider, "stage": stage, "retryable": true}));

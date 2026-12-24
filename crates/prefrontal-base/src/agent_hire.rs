@@ -9,8 +9,8 @@ use std::time::Duration;
 use prefrontal_core_store::agent_configuration::{ConfigurationChange, InitialAgentConfiguration};
 use prefrontal_core_store::agent_purpose::normalize_purpose;
 use prefrontal_core_store::hire_request::{
-    hire_create_relay_key, CatalogHireMarker, HireLaunch, HirePlacement, HireReply, HireRequest,
-    HireStep, RegisterHireRequest, FOLDER_NOT_ON_THIS_COMPUTER, INVALID_START_FOLDER,
+    hire_create_relay_key, CatalogHireMarker, HireFailure, HireLaunch, HirePlacement, HireReply,
+    HireRequest, HireStep, RegisterHireRequest, FOLDER_NOT_ON_THIS_COMPUTER, INVALID_START_FOLDER,
 };
 use prefrontal_core_store::{AlfonsoCoreStore, CoreStoreError};
 use serde::Deserialize;
@@ -1567,10 +1567,10 @@ pub fn failed(
     store: &AlfonsoCoreStore,
     request: &HireRequest,
     step: HireStep,
-    code: &str,
+    failure: impl Into<HireFailure>,
     agent_id: Option<String>,
 ) -> HireReply {
-    let reply = HireReply::failed(step, code, agent_id);
+    let reply = HireReply::failed(step, failure, agent_id);
     if let Err(error) = store.record_hire_reply(&request.request_key, &reply, now_ms()) {
         tracing::warn!(%error, "could not record resumable hire failure");
     }

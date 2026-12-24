@@ -725,6 +725,11 @@ impl AlfonsoCoreStore {
                 } else {
                     None
                 };
+                let detail: Option<String> = tx.query_row(
+                    "SELECT json_extract(reply_json,'$.detail') FROM hire_requests
+                     WHERE request_key=?1 AND state='failed' AND json_extract(reply_json,'$.code')=?2",
+                    params![outcome_key, code], |r| r.get(0),
+                ).optional()?.flatten();
                 let id = agent_id.or(decision.agent_id.as_deref());
                 let retire = matches!(decision.action, HireDecisionAction::Retire { .. });
                 let (selection_lost, deferred): (bool, bool) = tx.query_row(
@@ -747,7 +752,7 @@ impl AlfonsoCoreStore {
                             "The person approved your hire proposal. {} has started as a workspace head and reports to you.",
                             id.unwrap_or("The new workspace head")
                         ),
-                    _ => outcome_text(code, id, edited.as_deref(), retire),
+                    _ => outcome_text(code, detail.as_deref(), id, edited.as_deref(), retire),
                 };
                 let text = match (code, decision.reply.as_deref()) {
                     ("declined", Some(reply)) => {
@@ -909,7 +914,7 @@ pub(crate) fn notify_deferred_hire_failure(
     tx: &rusqlite::Transaction<'_>,
     key: &str,
     agent: &str,
-    code: &str,
+    failure: &crate::hire_request::HireFailure,
     now: i64,
 ) -> rusqlite::Result<Option<String>> {
     use crate::inbox::{insert_core_notice_tx, CoreNotice, CoreNoticeOutcome, InboxTarget};
@@ -929,9 +934,15 @@ pub(crate) fn notify_deferred_hire_failure(
     let notice = CoreNotice {
         family: "hire_outcome",
         idempotency_key: format!("hire-deferred-failure:{ask_id}"),
-        text: outcome_text(code, Some(agent), None, false),
+        text: outcome_text(
+            &failure.code,
+            failure.detail.as_deref(),
+            Some(agent),
+            None,
+            false,
+        ),
         read_more: "ask".into(),
-        source: serde_json::json!({"ask_id": ask_id, "outcome": code, "agent_id": agent}),
+        source: serde_json::json!({"ask_id": ask_id, "outcome": failure.code, "agent_id": agent}),
         template: None,
         slots: Default::default(),
         replace_key: None,
@@ -948,11 +959,15 @@ pub(crate) fn notify_deferred_hire_failure(
 /// Render the outcome notice sent to the proposer when a hire or retire ends.
 fn outcome_text(
     code: &str,
+    detail: Option<&str>,
     agent_id: Option<&str>,
     changed: Option<&[&str]>,
     retire: bool,
 ) -> String {
     let agent = agent_id.unwrap_or("the new Fonso");
+    let reason = detail
+        .map(|detail| format!(" {detail}"))
+        .unwrap_or_default();
     match (code, retire) {
         ("declined", false) => "The person declined your hire proposal. No Fonso was created.".to_owned(),
         ("declined", true) => "The person declined your proposal to retire this Fonso.".to_owned(),
@@ -984,8 +999,8 @@ fn outcome_text(
         (crate::hire_request::PLACEMENT_ROOT_CHANGED, false) => crate::hire_request::START_FOLDER_REMOVED_MESSAGE.into(),
         (code, true) => format!("The person approved retiring {agent}, but the retire didn't finish ({code})."),
         (code, false) => match agent_id {
-            Some(id) => format!("Your proposal was approved but didn't finish ({code}). {id} exists without a finished start; it shows as failed in hire(action=\"list\"), and you can propose retiring it."),
-            None => format!("Your proposal was approved but didn't finish ({code}). Propose again if the work still needs it."),
+            Some(id) => format!("Your proposal was approved but didn't finish ({code}).{reason} {id} exists without a finished start; it shows as failed in hire(action=\"list\"), and you can propose retiring it."),
+            None => format!("Your proposal was approved but didn't finish ({code}).{reason} Propose again if the work still needs it."),
         },
     }
 }
