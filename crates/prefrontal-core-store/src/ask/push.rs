@@ -285,6 +285,45 @@ impl AlfonsoCoreStore {
         .map_err(err)
     }
 
+    /// Accepted delivery receipt times (`sent_at`, oldest first) per phone
+    /// fingerprint for the given cards, across every round of each card.
+    /// Only receipts with a recorded phone fingerprint and an accepted (or
+    /// possibly-sent) status count: retractions and failed submits never rang
+    /// a phone. A multi-route phone's `device` values can differ per route,
+    /// so receipts are grouped by `device_fingerprint`.
+    pub fn accepted_delivery_times_for_cards(
+        &self,
+        card_ids: &[String],
+    ) -> Result<std::collections::HashMap<String, Vec<i64>>, AskStoreError> {
+        let mut by_phone: std::collections::HashMap<String, Vec<i64>> =
+            std::collections::HashMap::new();
+        if card_ids.is_empty() {
+            return Ok(by_phone);
+        }
+        let placeholders = vec!["?"; card_ids.len()].join(", ");
+        let sql = format!(
+            "SELECT device_fingerprint, sent_at FROM ask_push_delivery
+             WHERE ask_id IN ({placeholders}) AND kind='delivery'
+               AND device_fingerprint IS NOT NULL
+               AND (apns_status LIKE '200%' OR apns_status LIKE 'may_have_been_sent:%')
+             ORDER BY sent_at, rowid"
+        );
+        let rows: Vec<(String, i64)> = self
+            .with_read(|conn| {
+                let mut statement = conn.prepare(&sql)?;
+                let rows = statement
+                    .query_map(rusqlite::params_from_iter(card_ids.iter()), |row| {
+                        Ok((row.get(0)?, row.get(1)?))
+                    })?;
+                rows.collect::<rusqlite::Result<Vec<_>>>()
+            })
+            .map_err(err)?;
+        for (phone, sent_at) in rows {
+            by_phone.entry(phone).or_default().push(sent_at);
+        }
+        Ok(by_phone)
+    }
+
     /// Phones due for a push retry at `now`, oldest first. With nothing due
     /// this reads only the retry index and writes nothing.
     pub fn due_push_redispatches(
@@ -762,6 +801,109 @@ mod tests {
             device_fingerprint: fingerprint.map(str::to_owned),
             device_name: Some("iPhone".into()),
         }
+    }
+
+    #[test]
+    fn accepted_delivery_times_for_cards_groups_accepted_delivery_receipts_per_phone() {
+        let store = store();
+        assert!(store
+            .accepted_delivery_times_for_cards(&[])
+            .unwrap()
+            .is_empty());
+
+        let insert = |id: &str,
+                      kind: &str,
+                      key: Option<&str>,
+                      device: &str,
+                      fp: Option<&str>,
+                      at: i64,
+                      status: &str| {
+            let mut row = receipt(device, fp, at, status);
+            row.ask_id = id.into();
+            row.kind = kind.into();
+            store.record_ask_push_delivery_with_key(&row, key).unwrap();
+        };
+        // Phone A across two cards and two rounds, inserted out of time order.
+        insert(
+            "el_1",
+            "delivery",
+            Some("el_1:elicitation:delivery"),
+            "fp-a",
+            Some("fp-a"),
+            3_000,
+            "200",
+        );
+        insert(
+            "el_1",
+            "delivery",
+            Some("el_1:elicitation:delivery:round:1"),
+            "fp-a",
+            Some("fp-a"),
+            4_000,
+            "200",
+        );
+        insert(
+            "el_2",
+            "delivery",
+            Some("el_2:elicitation:delivery"),
+            "fp-a:sandbox",
+            Some("fp-a"),
+            1_000,
+            "may_have_been_sent:upstream_timeout",
+        );
+        // Receipts that never rang phone A: retraction, failed submit, other card.
+        insert(
+            "el_1",
+            "retraction",
+            Some("el_1:elicitation:retraction"),
+            "fp-a",
+            Some("fp-a"),
+            2_000,
+            "200",
+        );
+        insert(
+            "el_1",
+            "delivery",
+            Some("el_1:elicitation:delivery"),
+            "fp-a",
+            Some("fp-a"),
+            2_500,
+            "retryable:unavailable",
+        );
+        insert(
+            "el_other",
+            "delivery",
+            Some("el_other:elicitation:delivery"),
+            "fp-a",
+            Some("fp-a"),
+            500,
+            "200",
+        );
+        // Phone B, and a legacy receipt with no phone fingerprint.
+        insert(
+            "el_2",
+            "delivery",
+            Some("el_2:elicitation:delivery"),
+            "fp-b",
+            Some("fp-b"),
+            2_000,
+            "200",
+        );
+        insert(
+            "el_1",
+            "delivery",
+            Some("el_1:elicitation:delivery"),
+            "iPhone",
+            None,
+            1_500,
+            "200",
+        );
+
+        let ids = ["el_1".to_owned(), "el_2".to_owned()];
+        let times = store.accepted_delivery_times_for_cards(&ids).unwrap();
+        assert_eq!(times.len(), 2, "{times:?}");
+        assert_eq!(times["fp-a"], vec![1_000, 3_000, 4_000]);
+        assert_eq!(times["fp-b"], vec![2_000]);
     }
 
     #[test]

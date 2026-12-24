@@ -60,6 +60,10 @@ into the push. Retractions carry no `cardKind`, `subject`, or `viaWorker` and
 have a higher `eventAtMs` than the delivery. Existing tool-access (`acc_`)
 pushes have no new keys and keep their exact bytes.
 
+A card that replaces an earlier one has `quiet: true` on a phone that rang for
+the earlier one within the last hour. The app shows it without a sound. The
+member is never `false`, and a card that opens again (`round`) never has it.
+
 Form titles and ask questions share the same notification-text rule: Unicode
 control characters and U+2028/U+2029 line separators become spaces, and text is
 limited to 150 Unicode scalar values (a long value keeps 149 and ends in `…`).
@@ -99,6 +103,7 @@ Fixtures, covering each kind core seals:
 | `card-sandbox-escape-worker-delivery` | `elicitation` | sandbox escape asked by a worker; includes `viaWorker: true` |
 | `card-sandbox-escape-head-delivery` | `elicitation` | sandbox escape asked by the head; no `viaWorker` |
 | `card-retraction` | `retraction` | retracts `el_secret` after its delivery; no summary or attribution |
+| `card-quiet-delivery` | `elicitation` | a card that replaces one this phone rang for within the hour: `quiet: true` |
 | `review-reply-one-note` | `review_reply` | one replied note on `plan.md`, with `agentName` and `agentId`; hosted kind `delivery`, collapse id `rv_reply` |
 | `review-reply-multi-note` | `review_reply` | three replied notes on the same review, with `agentName` and `agentId`; a later stamp replaces the one-note notification |
 | `room-mention` | `room_mention` | ordinary mention with `agentName` and `agentId`; collapse id `rm_mention:4` |

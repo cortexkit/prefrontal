@@ -910,6 +910,10 @@ impl ManagerRuntime {
                 return Some(std::collections::HashSet::new());
             }
         }
+        // A card that opens again asks a second time, so it always rings.
+        let quiet_phones = (kind == PushKind::Delivery && notice.round == 0)
+            .then(|| self.phones_that_rang_for_the_chain(id, &notice.fields, now))
+            .flatten();
         // Sealing may wait on the vault, so it runs before the delivery gate.
         let prepared = self
             .push_sender
@@ -926,6 +930,7 @@ impl ManagerRuntime {
                     accepted: Some(&already_accepted),
                     only: card_only.as_ref().or(only),
                 },
+                quiet_phones.as_ref(),
             )
             .await;
         if prepared.roster_unavailable() {
@@ -960,6 +965,34 @@ impl ManagerRuntime {
             self.retract_elicitation_if_closed(id, notice.round).await;
         }
         Some(reached)
+    }
+
+    /// The phones that shouldn't make a sound for a card that replaces earlier
+    /// ones, because they rang for one of those within the last hour. They still
+    /// get its banner, since the earlier one was taken away.
+    fn phones_that_rang_for_the_chain(
+        &self,
+        id: &str,
+        fields: &Value,
+        now: i64,
+    ) -> Option<std::collections::HashSet<String>> {
+        let earlier = replaces_chain_ids(id, fields);
+        if earlier.is_empty() {
+            return None;
+        }
+        let times = self
+            .store
+            .accepted_delivery_times_for_cards(&earlier)
+            .map_err(|error| {
+                eprintln!("[tool-permission-push] chain receipt read failed for {id}: {error}");
+            })
+            .ok()?;
+        let phones: std::collections::HashSet<String> = times
+            .into_iter()
+            .filter(|(_, times)| replacing_card_push_is_quiet(times, now))
+            .map(|(phone, _)| phone)
+            .collect();
+        (!phones.is_empty()).then_some(phones)
     }
 
     /// The recorded notice that closed `id`'s card in `round` (settled before
@@ -1267,6 +1300,62 @@ fn phone_only_card(fields: &serde_json::Value) -> bool {
             .as_str()
             .is_some_and(|kind| PHONE_ONLY_CARD_KINDS.contains(&kind)),
     }
+}
+
+/// How long after a phone's last ring for a chain of cards a card replacing
+/// another one stays silent on that phone.
+pub(crate) const CARD_RING_INTERVAL_MS: i64 = 60 * 60 * 1_000;
+
+/// Whether a card's delivery push should carry `quiet: true` for a phone,
+/// given that phone's accepted delivery receipt times for the chain's earlier
+/// cards, oldest first, and the current time in milliseconds.
+///
+/// A phone should hear a chain of cards ring once, then at most once per hour.
+/// The first receipt is a ring, and each later receipt is a ring only when at
+/// least an hour has passed since the last ring. Quiet pushes also leave
+/// accepted receipts, so rings are derived from receipt spacing rather than
+/// recorded per receipt.
+pub(crate) fn replacing_card_push_is_quiet(receipt_times_ms: &[i64], now_ms: i64) -> bool {
+    let mut last_ring_ms: Option<i64> = None;
+    for &sent_at in receipt_times_ms {
+        if last_ring_ms.is_none_or(|last| sent_at.saturating_sub(last) >= CARD_RING_INTERVAL_MS) {
+            last_ring_ms = Some(sent_at);
+        }
+    }
+    last_ring_ms.is_some_and(|last| now_ms.saturating_sub(last) < CARD_RING_INTERVAL_MS)
+}
+
+/// Earlier card ids named by an escalated notice's `fields.replaces`.
+///
+/// Cingulate lists every earlier card of a replacement chain, newest first,
+/// so the push reads no other card's notices to find the chain. A malformed
+/// list or entry is skipped with one warning per push attempt: a bad
+/// replacement hint must never hold back a banner.
+pub(crate) fn replaces_chain_ids(id: &str, fields: &Value) -> Vec<String> {
+    let Some(value) = fields.get("replaces") else {
+        return Vec::new();
+    };
+    let Some(entries) = value.as_array() else {
+        eprintln!("[tool-permission-push] ignoring non-list replaces in escalated notice for {id}");
+        return Vec::new();
+    };
+    let mut ids = Vec::new();
+    let mut invalid_entry = false;
+    for entry in entries.iter().take(16) {
+        match entry
+            .as_str()
+            .filter(|card_id| card_id.starts_with("acc_") || card_id.starts_with("el_"))
+        {
+            Some(card_id) => ids.push(card_id.to_owned()),
+            None => invalid_entry = true,
+        }
+    }
+    if invalid_entry {
+        eprintln!(
+            "[tool-permission-push] ignoring invalid replaces entries in escalated notice for {id}"
+        );
+    }
+    ids
 }
 
 /// The receipt key of a tool-permission card's push: one for its delivery

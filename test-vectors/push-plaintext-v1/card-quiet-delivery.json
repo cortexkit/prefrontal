@@ -1,0 +1,12 @@
+{
+  "agentId": "agent-grace",
+  "agentName": "Grace",
+  "cardKind": "secret_use",
+  "elicitationId": "el_secret_quiet",
+  "eventAtMs": 7005,
+  "kind": "elicitation",
+  "machineId": "machine-from-hello",
+  "quiet": true,
+  "subject": "Grace in project CortexKit",
+  "notificationId": "el_secret_quiet.a033b79e34025474"
+}

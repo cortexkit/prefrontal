@@ -1209,6 +1209,121 @@ async fn lookup_retry_held_briefly_reaches_the_phone() {
 }
 
 #[tokio::test]
+async fn replacing_card_redispatch_follows_ring_rule_at_retry_time() {
+    let rig = rig(
+        "push-redispatch-replacing-card",
+        &[("phone-a", "iPhone"), ("phone-b", "iPhone")],
+    )
+    .await;
+    acknowledge(&rig, "phone-a").await;
+    acknowledge(&rig, "phone-b").await;
+
+    let card_notice = |id: &str, replaces: Option<Value>| {
+        let mut fields =
+            json!({"card_kind": "config_plan", "subject": "Grace in project CortexKit"});
+        if let Some(replaces) = replaces {
+            fields["replaces"] = replaces;
+        }
+        crate::session_notice::Notice::parse(json!({
+            "elicitation_id": id, "purpose": "escalated", "fields": fields,
+        }))
+        .unwrap()
+    };
+    let record_open = |notice: &crate::session_notice::Notice| {
+        let body = serde_json::to_string(notice).unwrap();
+        rig.manager
+            .store
+            .record_tool_permission_notice(
+                &notice.elicitation_id,
+                "escalated",
+                &body,
+                None,
+                None,
+                &[],
+                1,
+            )
+            .unwrap();
+    };
+    let phone_a_only = HashSet::from(["phone-a".to_owned()]);
+    let phone_b_only = HashSet::from(["phone-b".to_owned()]);
+
+    // Card 1 rings on both phones.
+    let first = card_notice("el_chain_1", None);
+    record_open(&first);
+    rig.manager
+        .push_tool_permission_notice_to(&first, None)
+        .await;
+    assert_eq!(rig.transport.take().len(), 2);
+
+    // Replacing card 2: phone B's send fails sealing (a retryable failure
+    // without in-memory route backoff). Phone A gets a quiet banner; both
+    // phones rang for card 1 moments ago.
+    let second = card_notice("el_chain_2", Some(json!(["el_chain_1"])));
+    record_open(&second);
+    rig.vault.down.store(true, Ordering::SeqCst);
+    rig.manager
+        .push_tool_permission_notice_to(&second, Some(&phone_b_only))
+        .await;
+    rig.vault.down.store(false, Ordering::SeqCst);
+    assert!(rig.transport.take().is_empty());
+    assert_eq!(
+        due_at(&rig, i64::MAX),
+        1,
+        "phone B's failed push is due for retry"
+    );
+    rig.manager
+        .push_tool_permission_notice_to(&second, Some(&phone_a_only))
+        .await;
+    let sent_to_a = rig.transport.take();
+    assert_eq!(sent_to_a.len(), 1);
+    assert_eq!(sent_to_a[0].target_x25519_pubkey_hex, target_of("phone-a"));
+    assert_eq!(open_v2(&sent_to_a[0], MAC_SENDER_PK)["quiet"], json!(true));
+
+    // First retry of phone B runs less than an hour after its ring on card 1:
+    // phone B gets the banner with quiet: true, and phone A is not resent.
+    assert_eq!(rig.manager.redispatch_due_pushes(i64::MAX - 1).await, 1);
+    let resent = rig.transport.take();
+    assert_eq!(resent.len(), 1);
+    assert_eq!(resent[0].target_x25519_pubkey_hex, target_of("phone-b"));
+    let resent_text = open_v2(&resent[0], MAC_SENDER_PK);
+    assert_eq!(resent_text["quiet"], json!(true));
+    assert_eq!(resent_text["cardKind"], "config_plan");
+    assert_eq!(resent[0].kind, PushKind::Delivery);
+    assert_eq!(resent[0].interruption_level, "active");
+    assert_eq!(resent[0].collapse_id, sent_to_a[0].collapse_id);
+    assert_eq!(due_at(&rig, i64::MAX), 0, "phone B accepted the retry");
+
+    // A third card in the chain fails for phone B again, but by the time the
+    // retry runs phone B's chain rings are over an hour old, so it rings.
+    let third = card_notice("el_chain_3", Some(json!(["el_chain_2", "el_chain_1"])));
+    record_open(&third);
+    rig.vault.down.store(true, Ordering::SeqCst);
+    rig.manager
+        .push_tool_permission_notice_to(&third, Some(&phone_b_only))
+        .await;
+    rig.vault.down.store(false, Ordering::SeqCst);
+    assert!(rig.transport.take().is_empty());
+    assert_eq!(due_at(&rig, i64::MAX), 1);
+
+    let old = crate::clock::now_ms() - 61 * 60_000;
+    rusqlite::Connection::open(&rig.manager.core_ctx.sqlite_path)
+        .unwrap()
+        .execute(
+            "UPDATE ask_push_delivery SET sent_at=?1 + rowid WHERE ask_id IN ('el_chain_1', 'el_chain_2') AND device_fingerprint='phone-b'",
+            [old],
+        )
+        .unwrap();
+
+    assert_eq!(rig.manager.redispatch_due_pushes(i64::MAX - 1).await, 1);
+    let resent = rig.transport.take();
+    assert_eq!(resent.len(), 1);
+    assert_eq!(resent[0].target_x25519_pubkey_hex, target_of("phone-b"));
+    let resent_text = open_v2(&resent[0], MAC_SENDER_PK);
+    assert!(resent_text.get("quiet").is_none(), "{resent_text}");
+    assert_eq!(resent_text["cardKind"], "config_plan");
+}
+
+#[tokio::test]
 async fn lookup_retry_held_past_its_expiry_still_reaches_the_phone() {
     let rig = lookup_failure_then_desktop("lookup-presence-expired").await;
     // The last desktop check runs late, and after the original 901_000 expiry.

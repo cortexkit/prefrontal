@@ -1239,6 +1239,187 @@ macro_rules! session_notice_manager_tests {
                 }
             }
 
+            #[tokio::test]
+            async fn replacing_card_rings_once_an_hour_per_phone() {
+                let (_dir, mut rt, wire) = push_fixture();
+                let mut targets = ready_push_device().unwrap();
+                for (fingerprint, hex_digit) in [("phone-b", "22"), ("phone-c", "33")] {
+                    let mut extra = targets[0].clone();
+                    extra.fingerprint = fingerprint.into();
+                    extra.target_x25519_pubkey_hex = hex_digit.repeat(32);
+                    targets.push(extra);
+                }
+                crate::runtime_tests::others::push_auth::configure_lab_sender(
+                    rt.push_auth(),
+                    &["test-fingerprint", "phone-b", "phone-c"],
+                );
+                Arc::get_mut(&mut rt).unwrap().configure_push_sender_transport_for_test(
+                    Arc::new(NoticePushLookup(Ok(targets))), wire.clone(),
+                );
+
+                fn card(id: &str, replaces: Option<Value>) -> Value {
+                    let mut body = card_notice("config_plan");
+                    body["elicitation_id"] = json!(id);
+                    if let Some(replaces) = replaces {
+                        body["fields"]["replaces"] = replaces;
+                    }
+                    body
+                }
+                fn by_target(wire: &NoticePushTransport) -> std::collections::HashMap<String, (PushSubmission, Value)> {
+                    wire.submissions.lock().unwrap().iter()
+                        .map(|s| (s.target_x25519_pubkey_hex.clone(), (s.clone(), push_plaintext(s))))
+                        .collect()
+                }
+
+                // First card rings on every phone: no `quiet` member at all.
+                rt.dispatch_session_notice(Some(&cingulate()), card("el_c1", None)).await.unwrap();
+                let first = by_target(&wire);
+                assert_eq!(first.len(), 3);
+                for (submission, plaintext) in first.values() {
+                    assert_eq!(submission.kind, PushKind::Delivery);
+                    assert!(plaintext.get("quiet").is_none());
+                    assert_eq!(plaintext["cardKind"], "config_plan");
+                }
+                wire.submissions.lock().unwrap().clear();
+
+                // Phone A rang 10 min ago, phone B 70 min ago; phone C has no
+                // delivery receipt for `el_c1` (paired later or never reached).
+                let now = crate::clock::now_ms();
+                let sql = |query: &str, at: Option<i64>| {
+                    let conn = rusqlite::Connection::open(&rt.core_ctx.sqlite_path).unwrap();
+                    match at {
+                        Some(at) => conn.execute(query, [at]).unwrap(),
+                        None => conn.execute(query, []).unwrap(),
+                    }
+                };
+                sql("UPDATE ask_push_delivery SET sent_at=?1 WHERE ask_id='el_c1' AND kind='delivery' AND device_fingerprint='test-fingerprint'", Some(now - 10 * 60_000));
+                sql("UPDATE ask_push_delivery SET sent_at=?1 WHERE ask_id='el_c1' AND kind='delivery' AND device_fingerprint='phone-b'", Some(now - 70 * 60_000));
+                sql("DELETE FROM ask_push_delivery WHERE ask_id='el_c1' AND kind='delivery' AND device_fingerprint='phone-c'", None);
+
+                // The old card's `withdrawn` notice comes first, as Cingulate may send it.
+                rt.dispatch_session_notice(Some(&cingulate()), json!({
+                    "elicitation_id":"el_c1", "purpose":"withdrawn", "fields":{}
+                })).await.unwrap();
+                assert!(wire.submissions.lock().unwrap().iter().all(|s| s.kind == PushKind::Retraction));
+                wire.submissions.lock().unwrap().clear();
+
+                rt.dispatch_session_notice(Some(&cingulate()), card("el_c2", Some(json!(["el_c1"])))).await.unwrap();
+                {
+                    let second = by_target(&wire);
+                    assert_eq!(second.len(), 3, "every phone still gets the replacing banner");
+                    let (sub_a, text_a) = second.get(PUSH_TARGET).unwrap();
+                    assert_eq!(text_a["quiet"], json!(true));
+                    assert_eq!(text_a["cardKind"], "config_plan");
+                    assert_eq!(text_a["subject"], "Mason in project CortexKit");
+                    for fp_hex in ["22".repeat(32), "33".repeat(32)] {
+                        let (sub, text) = second.get(&fp_hex).unwrap();
+                        assert!(text.get("quiet").is_none(), "never quiet:false: {text}");
+                        assert_eq!(sub.kind, sub_a.kind);
+                        assert_eq!(sub.collapse_id, sub_a.collapse_id);
+                        assert_eq!(sub.interruption_level, sub_a.interruption_level);
+                    }
+                    assert_eq!(sub_a.collapse_id, "el_c2");
+                }
+                wire.submissions.lock().unwrap().clear();
+
+                let only_a = std::collections::HashSet::from(["test-fingerprint".to_owned()]);
+                async fn send_to_a(rt: &Arc<ManagerRuntime>, wire: &NoticePushTransport, only_a: &std::collections::HashSet<String>, id: &str, replaces: Value) -> Value {
+                    let notice = Notice::parse(card(id, Some(replaces))).unwrap();
+                    rt.push_tool_permission_notice_to(&notice, Some(only_a)).await;
+                    let map = by_target(wire);
+                    assert_eq!(map.len(), 1);
+                    wire.submissions.lock().unwrap().clear();
+                    map.values().next().unwrap().1.clone()
+                }
+
+                // Ring at -80m, then a quiet banner's receipt at -15m (65m later
+                // is a new ring at -15m): last ring 15m ago, so quiet.
+                sql("UPDATE ask_push_delivery SET sent_at=?1 WHERE ask_id='el_c1' AND kind='delivery' AND device_fingerprint='test-fingerprint'", Some(now - 80 * 60_000));
+                sql("UPDATE ask_push_delivery SET sent_at=?1 WHERE ask_id='el_c2' AND kind='delivery' AND device_fingerprint='test-fingerprint'", Some(now - 15 * 60_000));
+                assert_eq!(send_to_a(&rt, &wire, &only_a, "el_c3", json!(["el_c2", "el_c1"])).await["quiet"], json!(true));
+
+                // Ring at -70m and another receipt at -20m (only 50m after the
+                // ring, so that receipt was quiet): last ring is 70m ago, so
+                // this card rings again even though the last receipt is recent.
+                sql("UPDATE ask_push_delivery SET sent_at=?1 WHERE ask_id='el_c1' AND kind='delivery' AND device_fingerprint='test-fingerprint'", Some(now - 70 * 60_000));
+                sql("UPDATE ask_push_delivery SET sent_at=?1 WHERE ask_id='el_c2' AND kind='delivery' AND device_fingerprint='test-fingerprint'", Some(now - 20 * 60_000));
+                assert!(send_to_a(&rt, &wire, &only_a, "el_c4", json!(["el_c1", "el_c2"])).await.get("quiet").is_none());
+
+                // Chain ids come from `replaces` itself: a card with receipts
+                // but no recorded notices here still counts.
+                let key = crate::session_notice::elicitation_push_key("el_no_notice", PushKind::Delivery);
+                rt.store.record_ask_push_delivery_with_key(
+                    &prefrontal_core_store::AskPushDelivery {
+                        ask_id: "el_no_notice".into(),
+                        device: "test-fingerprint".into(),
+                        sent_at: crate::clock::now_ms() - 5 * 60_000,
+                        kind: "delivery".into(),
+                        apns_status: "200".into(),
+                        device_fingerprint: Some("test-fingerprint".into()),
+                        device_name: Some("phone".into()),
+                    },
+                    Some(&key),
+                ).unwrap();
+                assert_eq!(send_to_a(&rt, &wire, &only_a, "el_c5", json!(["el_no_notice"])).await["quiet"], json!(true));
+
+                // A replacing card that opens again rings, however recent the last ring.
+                {
+                    let mut body = card("el_reopened", Some(json!(["el_no_notice"])));
+                    body["round"] = json!(1);
+                    let notice = Notice::parse(body).unwrap();
+                    rt.push_tool_permission_notice_to(&notice, Some(&only_a)).await;
+                    let map = by_target(&wire);
+                    assert_eq!(map.len(), 1);
+                    assert!(map.values().all(|(_, text)| text.get("quiet").is_none()));
+                    wire.submissions.lock().unwrap().clear();
+                }
+
+                // A card without `replaces` (or with an empty list) never goes quiet.
+                for (id, replaces) in [("el_plain", None), ("el_empty_list", Some(json!([])))] {
+                    let notice = Notice::parse(card(id, replaces)).unwrap();
+                    rt.push_tool_permission_notice_to(&notice, Some(&only_a)).await;
+                    let map = by_target(&wire);
+                    assert_eq!(map.len(), 1);
+                    assert!(map.values().all(|(_, text)| text.get("quiet").is_none()));
+                    wire.submissions.lock().unwrap().clear();
+                }
+            }
+
+            #[tokio::test]
+            async fn replacing_card_invalid_replaces_never_stops_banners() {
+                let (_dir, rt, wire) = push_fixture();
+                let mut first = card_notice("config_plan");
+                first["elicitation_id"] = json!("el_prev");
+                rt.dispatch_session_notice(Some(&cingulate()), first).await.unwrap();
+                assert_eq!(wire.submissions.lock().unwrap().len(), 1);
+
+                let cases = [
+                    ("el_bad_str", json!("el_prev"), false),
+                    ("el_bad_null", json!(null), false),
+                    ("el_partial", json!(["el_prev", 123, "bogus", null, {}]), true),
+                    ("el_all_bad", json!([123, "bogus"]), false),
+                    ("el_good", json!(["el_prev"]), true),
+                ];
+                for (id, replaces, _) in &cases {
+                    let mut body = card_notice("config_plan");
+                    body["elicitation_id"] = json!(id);
+                    body["fields"]["replaces"] = replaces.clone();
+                    assert_eq!(rt.dispatch_session_notice(Some(&cingulate()), body).await.unwrap(), json!({"ok":true}), "{id}");
+                }
+
+                let submissions = wire.submissions.lock().unwrap();
+                assert_eq!(submissions.len(), 1 + cases.len(), "every banner is sent");
+                for (submission, (_, _, expect_quiet)) in submissions[1..].iter().zip(cases.iter()) {
+                    assert_eq!(submission.kind, PushKind::Delivery);
+                    let plaintext = push_plaintext(submission);
+                    if *expect_quiet {
+                        assert_eq!(plaintext["quiet"], json!(true));
+                    } else {
+                        assert!(plaintext.get("quiet").is_none(), "{plaintext}");
+                    }
+                }
+            }
+
             fn withdraw_vector(name: &str) -> Value {
                 crate::consent_client::tests::owner_withdraw_vector(name)
             }
@@ -2323,4 +2504,141 @@ macro_rules! session_notice_manager_tests {
         }
     };
 }
+mod quiet_chain_tests {
+    use crate::session_notice::{
+        replaces_chain_ids, replacing_card_push_is_quiet, CARD_RING_INTERVAL_MS,
+    };
+    use serde_json::{json, Value};
+
+    #[test]
+    fn ring_rule_rings_once_per_hour_across_a_chain() {
+        let hour = CARD_RING_INTERVAL_MS;
+        assert!(!replacing_card_push_is_quiet(&[], hour));
+        assert!(replacing_card_push_is_quiet(&[1_000], 1_000));
+        assert!(replacing_card_push_is_quiet(&[1_000], 1_000 + hour - 1));
+        assert!(!replacing_card_push_is_quiet(&[1_000], 1_000 + hour));
+
+        // Receipts of quiet banners do not push the next ring later: receipts
+        // at 30m and 40m were quiet, so at 50m the last ring is still t=0
+        // (quiet), and at 60m an hour has elapsed (ring).
+        let early = [0, 30 * 60_000, 40 * 60_000];
+        assert!(replacing_card_push_is_quiet(&early, 50 * 60_000));
+        assert!(replacing_card_push_is_quiet(&early, hour - 1));
+        assert!(!replacing_card_push_is_quiet(&early, hour));
+
+        // Chain over two hours: 0 rings, 20m is quiet, 60m rings, 70m is
+        // quiet; at 119m the 60m ring is 59m old (quiet), at 120m (ring).
+        let spanning = [0, 20 * 60_000, hour, hour + 10 * 60_000];
+        assert!(replacing_card_push_is_quiet(&spanning, 2 * hour - 1));
+        assert!(!replacing_card_push_is_quiet(&spanning, 2 * hour));
+
+        // Equal or out-of-order timestamps never create a new ring.
+        assert!(replacing_card_push_is_quiet(&[1_000, 1_000, 500], 2_000));
+    }
+
+    #[test]
+    fn replaces_list_rules_skip_bad_entries_and_cap_at_16() {
+        let ids =
+            |replaces: Value| replaces_chain_ids("el_cap_test", &json!({ "replaces": replaces }));
+        assert!(replaces_chain_ids("el_cap_test", &json!({})).is_empty());
+        assert_eq!(
+            ids(json!(["el_9", "acc_7"])),
+            vec!["el_9".to_owned(), "acc_7".to_owned()]
+        );
+        assert!(ids(json!([])).is_empty());
+
+        let mixed = ids(json!(["el_9", 123, "bogus", null, "acc_7", ["el_1"], {}]));
+        assert_eq!(mixed, vec!["el_9".to_owned(), "acc_7".to_owned()]);
+
+        // Only the first 16 raw entries are examined.
+        let first16_valid: Vec<Value> = (0..20)
+            .map(|n| {
+                if n < 16 {
+                    json!(format!("el_{n}"))
+                } else {
+                    json!("bad")
+                }
+            })
+            .collect();
+        let got = ids(Value::Array(first16_valid));
+        assert_eq!(got.len(), 16);
+        assert_eq!(got[15], "el_15");
+
+        let beyond_cap: Vec<Value> = (0..20)
+            .map(|n| {
+                if n == 1 {
+                    json!(false)
+                } else if n < 16 {
+                    json!(format!("el_{n}"))
+                } else {
+                    json!("el_ignored")
+                }
+            })
+            .collect();
+        let got = ids(Value::Array(beyond_cap));
+        assert_eq!(got.len(), 15);
+        assert!(!got.iter().any(|id| id == "el_1" || id == "el_ignored"));
+    }
+
+    #[test]
+    fn invalid_replaces_logs_one_line_per_notice() {
+        let output =
+            std::process::Command::new(prefrontal_test_support::current_test_exe().unwrap())
+                .args([
+                    "--exact",
+                    "session_notice::tests::quiet_chain_tests::replaces_stderr_logging_fixture",
+                    "--ignored",
+                    "--nocapture",
+                ])
+                .output()
+                .unwrap();
+        assert!(
+            output.status.success(),
+            "stdout: {}\nstderr: {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let lines: Vec<&str> = stderr
+            .lines()
+            .filter(|line| line.contains("replaces") && line.contains("[tool-permission-push]"))
+            .collect();
+        assert_eq!(lines.len(), 4, "{stderr}");
+        for id in ["el_nonlist", "el_null", "el_mixed", "el_allbad"] {
+            assert_eq!(
+                lines.iter().filter(|line| line.contains(id)).count(),
+                1,
+                "expected one line for {id}: {stderr}"
+            );
+        }
+        assert!(!stderr.contains("el_absent"), "{stderr}");
+        assert!(!stderr.contains("el_valid"), "{stderr}");
+        assert!(!stderr.contains("el_over_cap"), "{stderr}");
+    }
+
+    #[test]
+    #[ignore = "subprocess fixture for stderr assertions"]
+    fn replaces_stderr_logging_fixture() {
+        assert!(replaces_chain_ids("el_absent", &json!({})).is_empty());
+        assert_eq!(
+            replaces_chain_ids("el_valid", &json!({"replaces":["el_prev"]})),
+            vec!["el_prev".to_owned()]
+        );
+        let over_cap_values: Vec<Value> = (0..20).map(|n| json!(format!("el_{n}"))).collect();
+        let over_cap = json!({"replaces": over_cap_values});
+        assert_eq!(replaces_chain_ids("el_over_cap", &over_cap).len(), 16);
+
+        assert!(replaces_chain_ids("el_nonlist", &json!({"replaces":"el_prev"})).is_empty());
+        assert!(replaces_chain_ids("el_null", &json!({"replaces":null})).is_empty());
+        assert_eq!(
+            replaces_chain_ids(
+                "el_mixed",
+                &json!({"replaces":["el_prev", 123, "bad", null, false]}),
+            ),
+            vec!["el_prev".to_owned()]
+        );
+        assert!(replaces_chain_ids("el_allbad", &json!({"replaces":[7, {}]})).is_empty());
+    }
+}
+
 pub(crate) use session_notice_manager_tests;

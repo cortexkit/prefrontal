@@ -1288,6 +1288,7 @@ where
                 attribution,
                 None,
                 DeviceFilter::default(),
+                None,
             )
             .await;
         self.deliver(prepared, now_ms, &HashSet::new()).await
@@ -1305,6 +1306,7 @@ where
         attribution: Option<&PushAgentAttribution>,
         card: Option<ElicitationCard<'_>>,
         filter: DeviceFilter<'_>,
+        quiet_phones: Option<&HashSet<String>>,
     ) -> PreparedPush {
         self.prepare_elicitation_with_scope(
             id,
@@ -1317,6 +1319,7 @@ where
             card,
             filter,
             SCOPE_ELICITATION_PUSH_NOTIFICATIONS,
+            quiet_phones,
         )
         .await
     }
@@ -1334,6 +1337,7 @@ where
         card: Option<ElicitationCard<'_>>,
         filter: DeviceFilter<'_>,
         scope_enabled: bool,
+        quiet_phones: Option<&HashSet<String>>,
     ) -> PreparedPush {
         let mut plaintext = elicitation_push_plaintext(id, kind, round, event_at_ms);
         add_agent_attribution(&mut plaintext, attribution);
@@ -1356,6 +1360,7 @@ where
             plaintext,
             (kind == PushKind::Delivery && urgency == "high").then_some("time-sensitive"),
             filter,
+            quiet_phones,
         )
         .await
     }
@@ -1404,6 +1409,7 @@ where
             plaintext,
             None,
             filter,
+            None,
         )
         .await
     }
@@ -1434,6 +1440,7 @@ where
                 "active"
             }),
             filter,
+            None,
         )
         .await
     }
@@ -1460,6 +1467,7 @@ where
             plaintext,
             Some(interruption),
             filter,
+            None,
         )
         .await
     }
@@ -1481,6 +1489,7 @@ where
             plaintext,
             interruption_level,
             filter,
+            None,
         )
         .await
     }
@@ -1499,6 +1508,7 @@ where
         mut plaintext: serde_json::Value,
         interruption_level: Option<&str>,
         filter: DeviceFilter<'_>,
+        quiet_phones: Option<&HashSet<String>>,
     ) -> PreparedPush {
         let mut prepared = PreparedPush {
             results: Vec::new(),
@@ -1663,6 +1673,17 @@ where
         // stamp is made unique: a resend of the same event is still the same
         // event even though it carries a later stamp.
         let planned_event = plaintext.to_string();
+        // A replacing card can be silent on phones that already rang for its
+        // chain this hour. It still uses one stamp, one collapse id and one
+        // interruption level; only the phone's sealed text gains `quiet: true`.
+        let quiet_phones =
+            quiet_phones.filter(|phones| !phones.is_empty() && kind == PushKind::Delivery);
+        let mut quiet_value = quiet_phones.map(|_| {
+            let mut value = plaintext.clone();
+            value["quiet"] = json!(true);
+            value
+        });
+        let quiet_planned_event = quiet_value.as_ref().map(|value| value.to_string());
         let proposed = plaintext["eventAtMs"].as_i64().unwrap_or(now_ms);
         let stamp = match self.authority.stamp_event(receipt_key, proposed) {
             Ok(stamp) => stamp,
@@ -1695,11 +1716,26 @@ where
                 plaintext.as_object_mut().unwrap().remove(field);
             }
         }
+        if let Some(quiet) = quiet_value.as_mut() {
+            quiet["eventAtMs"] = plaintext["eventAtMs"].clone();
+        }
+        let quiet_plaintext = quiet_value.map(|value| value.to_string());
         let plaintext = plaintext.to_string();
         for (fingerprint, target_hex, push_seal_pubkey, routes) in ready_devices {
             if pulse.checked().await.is_err() {
                 return prepared;
             }
+            let quiet_for_phone = quiet_phones.is_some_and(|phones| phones.contains(&fingerprint));
+            let phone_planned_event = if quiet_for_phone {
+                quiet_planned_event.as_deref().unwrap_or(&planned_event)
+            } else {
+                &planned_event
+            };
+            let phone_plaintext = if quiet_for_phone {
+                quiet_plaintext.as_deref().unwrap_or(&plaintext)
+            } else {
+                &plaintext
+            };
             let mut pending = Vec::new();
             for (key, name, route) in routes {
                 // A deleted route is retired only for this enrollment/token. A new
@@ -1715,7 +1751,7 @@ where
                 // plaintext, and an ambiguous reply can repeat for many events.
                 let event_id = format!(
                     "{:x}",
-                    sha2::Sha256::digest(format!("{route_id}:{planned_event}"))
+                    sha2::Sha256::digest(format!("{route_id}:{phone_planned_event}"))
                 );
                 let result = |accounting_kind: &str, apns_status: &str| PushResult {
                     device: key.clone(),
@@ -1771,7 +1807,7 @@ where
             let sealed = match decode_hex(&push_seal_pubkey) {
                 Ok(key) => {
                     self.authority
-                        .seal_for(&fingerprint, &key, plaintext.as_bytes())
+                        .seal_for(&fingerprint, &key, phone_plaintext.as_bytes())
                         .await
                 }
                 Err(error) => SealOutcome::Invalid(error),

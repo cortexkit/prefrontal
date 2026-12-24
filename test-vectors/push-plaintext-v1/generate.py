@@ -149,6 +149,17 @@ VECTORS = {
         "machineId": "machine-from-hello",
         "subject": "Grace in project CortexKit",
     },
+    "card-quiet-delivery": {
+        "agentId": "agent-grace",
+        "agentName": "Grace",
+        "cardKind": "secret_use",
+        "elicitationId": "el_secret_quiet",
+        "eventAtMs": 7005,
+        "kind": "elicitation",
+        "machineId": "machine-from-hello",
+        "quiet": True,
+        "subject": "Grace in project CortexKit",
+    },
     "card-sandbox-escape-worker-delivery": {
         "agentId": "agent-grace",
         "agentName": "Grace",

@@ -74,9 +74,11 @@ Silent. The question is settled: take its notification away.
 An approval card waits for the person.
 
 - Always: `elicitationId`.
-- Optional: `notificationId`, `cardKind` and `subject` (what is asked, attested by Cingulate), `viaWorker` (`true` when a worker asked; otherwise missing), `round` (the card opened again), `agentName`, `agentId`.
+- Optional: `notificationId`, `cardKind` and `subject` (what is asked, attested by Cingulate), `viaWorker` (`true` when a worker asked; otherwise missing), `quiet` (`true` or missing), `round` (the card opened again), `agentName`, `agentId`.
 
 The app chooses the title from `cardKind`. For a `cardKind` it doesn't know it uses a general title such as "Approval needed".
+
+`quiet: true` comes when the card takes the place of one that already rang on this phone within the last hour. Show its notification without a sound or a vibration. The earlier notification has been taken away, so don't skip this one.
 
 ### `review_reply`
 

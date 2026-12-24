@@ -1335,6 +1335,7 @@ async fn submit_elicitation_scope_sample(
             }),
             DeviceFilter::default(),
             scope_enabled,
+            None,
         )
         .await;
     let results = sender.deliver(prepared, SCOPE_STAMP, &HashSet::new()).await;
@@ -1583,6 +1584,7 @@ async fn user_card_sealed_push_matches_plaintext_vectors() {
                 (kind == PushKind::Delivery).then_some(&attribution),
                 card,
                 DeviceFilter::default(),
+                None,
             )
             .await;
         sender.deliver(prepared, at, &HashSet::new()).await;
@@ -1624,6 +1626,204 @@ async fn user_card_sealed_push_matches_plaintext_vectors() {
             assert!(plaintext.get("subject").is_none());
         }
     }
+}
+
+#[tokio::test]
+async fn quiet_card_sealed_push_matches_plaintext_vector() {
+    let (sender, transport) = sender_with_machine_id(ready_read(), Value::Null, Some(MACHINE_ID));
+    let attribution = PushAgentAttribution {
+        agent_id: "agent-grace".into(),
+        agent_name: "Grace".into(),
+    };
+    let card = ElicitationCard {
+        card_kind: "secret_use",
+        subject: "Grace in project CortexKit",
+        via_worker: false,
+    };
+    let quiet = HashSet::from(["test-fingerprint".to_owned()]);
+    let prepared = sender
+        .prepare_elicitation(
+            "el_secret_quiet",
+            PushKind::Delivery,
+            0,
+            7005,
+            7005,
+            "normal",
+            Some(&attribution),
+            Some(card),
+            DeviceFilter::default(),
+            Some(&quiet),
+        )
+        .await;
+    sender.deliver(prepared, 7005, &HashSet::new()).await;
+
+    let (quiet_text, collapse_id, interruption_level, kind) = {
+        let submissions = transport.submissions.lock().unwrap();
+        assert_eq!(submissions.len(), 1);
+        let submission = &submissions[0];
+        assert_sealed_plaintext_vector("card-quiet-delivery", submission);
+        assert_eq!(submission.kind, PushKind::Delivery);
+        assert_eq!(submission.collapse_id, "el_secret_quiet.a033b79e34025474");
+        assert_eq!(submission.interruption_level, "active");
+        (
+            open(submission),
+            submission.collapse_id.clone(),
+            submission.interruption_level.clone(),
+            submission.kind,
+        )
+    };
+
+    // The same card without quiet phones seals byte-identical text minus `quiet`.
+    let ordinary = sender
+        .prepare_elicitation(
+            "el_secret_quiet",
+            PushKind::Delivery,
+            0,
+            7005,
+            7005,
+            "normal",
+            Some(&attribution),
+            Some(card),
+            DeviceFilter::default(),
+            None,
+        )
+        .await;
+    sender.deliver(ordinary, 7005, &HashSet::new()).await;
+    let submissions = transport.submissions.lock().unwrap();
+    assert_eq!(submissions.len(), 2);
+    let mut ordinary_text = open(&submissions[1]);
+    assert_eq!(ordinary_text.get("quiet"), None);
+    ordinary_text["eventAtMs"] = quiet_text["eventAtMs"].clone();
+    let mut stripped = quiet_text.clone();
+    stripped.as_object_mut().unwrap().remove("quiet");
+    assert_eq!(stripped, ordinary_text);
+    assert_eq!(submissions[1].collapse_id, collapse_id);
+    assert_eq!(submissions[1].interruption_level, interruption_level);
+    assert_eq!(submissions[1].kind, kind);
+}
+
+struct MultiPhoneLookup {
+    targets: Vec<PushTarget>,
+    machine_id: Option<String>,
+}
+impl PushTargetsLookup for MultiPhoneLookup {
+    fn read(&self) -> PushTargetsLookupFuture<'_> {
+        let targets = self.targets.clone();
+        Box::pin(async move { Ok(targets) })
+    }
+
+    fn machine_id(&self) -> Option<String> {
+        self.machine_id.clone()
+    }
+}
+
+#[tokio::test]
+async fn elicitation_push_seals_quiet_text_only_for_named_phones() {
+    let phones = [
+        ("phone-quiet", "22".repeat(32)),
+        ("phone-other", "33".repeat(32)),
+        ("phone-quiet-two", "44".repeat(32)),
+    ];
+    let targets = phones
+        .iter()
+        .map(|(fingerprint, target_hex)| PushTarget {
+            fingerprint: (*fingerprint).into(),
+            name: (*fingerprint).into(),
+            target_x25519_pubkey_hex: target_hex.clone(),
+            push: ready_read(),
+        })
+        .collect();
+    let transport = RecordingTransport::default();
+    let authority = Arc::new(TestSealAuthority::default());
+    let sender = PushSender::with_authority(
+        transport.clone(),
+        Arc::new(MultiPhoneLookup {
+            targets,
+            machine_id: Some(MACHINE_ID.into()),
+        }),
+        authority.clone(),
+    );
+    let card = Some(ElicitationCard {
+        card_kind: "consent",
+        subject: "Grace in project CortexKit",
+        via_worker: false,
+    });
+    let quiet = HashSet::from(["phone-quiet".to_owned(), "phone-quiet-two".to_owned()]);
+
+    let prepared = sender
+        .prepare_elicitation(
+            "el_chain_next",
+            PushKind::Delivery,
+            0,
+            10_000,
+            10_000,
+            "normal",
+            None,
+            card,
+            DeviceFilter::default(),
+            Some(&quiet),
+        )
+        .await;
+    sender.deliver(prepared, 10_000, &HashSet::new()).await;
+
+    // A retraction never carries `quiet`, even when quiet phones are passed.
+    let retraction = sender
+        .prepare_elicitation(
+            "el_chain_retract",
+            PushKind::Retraction,
+            0,
+            10_100,
+            10_100,
+            "normal",
+            None,
+            None,
+            DeviceFilter::default(),
+            Some(&quiet),
+        )
+        .await;
+    sender.deliver(retraction, 10_100, &HashSet::new()).await;
+
+    let submissions = transport.submissions.lock().unwrap();
+    assert_eq!(
+        submissions.len(),
+        6,
+        "three deliveries and three retractions"
+    );
+    let mut base_plaintext: Option<Value> = None;
+    for submission in &submissions[..3] {
+        assert_eq!(submission.kind, PushKind::Delivery);
+        assert_eq!(submission.interruption_level, "active");
+        assert_eq!(submission.collapse_id, "el_chain_next.a033b79e34025474");
+        let mut plaintext = open(submission);
+        let target = &submission.target_x25519_pubkey_hex;
+        if target == &phones[0].1 || target == &phones[2].1 {
+            assert_eq!(plaintext["quiet"], json!(true));
+            assert!(open_plaintext(submission).len() <= 2048);
+            plaintext.as_object_mut().unwrap().remove("quiet");
+        } else {
+            assert_eq!(target, &phones[1].1);
+            assert!(plaintext.get("quiet").is_none());
+        }
+        if let Some(base) = &base_plaintext {
+            assert_eq!(plaintext, *base);
+        } else {
+            base_plaintext = Some(plaintext);
+        }
+    }
+    for submission in &submissions[3..] {
+        assert_eq!(submission.kind, PushKind::Retraction);
+        assert_eq!(open(submission).get("quiet"), None);
+    }
+    assert_eq!(
+        authority
+            .stamps
+            .lock()
+            .unwrap()
+            .get("el_chain_next")
+            .copied(),
+        Some(10_000),
+        "both variants of one card share a single event stamp"
+    );
 }
 
 #[tokio::test]
@@ -2172,6 +2372,7 @@ async fn reopened_card_pushes_seal_rounds_and_strictly_increasing_stamps() {
                     via_worker: false,
                 }),
                 DeviceFilter::default(),
+                None,
             )
             .await;
         sender.deliver(prepared, 8000, &HashSet::new()).await;
