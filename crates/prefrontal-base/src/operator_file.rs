@@ -706,6 +706,44 @@ fn checked_path(path: &Path, denylist: &Denylist) -> Result<PathBuf, ManagerOpEr
     checked_path_with_policy(path, denylist, None)
 }
 
+/// Check a path as an app sent it, before anything touches it.
+///
+/// Opening `\\server\share` makes Windows sign in at that server as the person. Apps
+/// check the links in a chat by themselves, so any text in a chat could make this
+/// computer sign in wherever it says. A share with a drive letter stays readable: the
+/// person connected it.
+fn requested_path(path: &Path, denylist: &Denylist) -> Result<PathBuf, ManagerOpError> {
+    if !on_this_computer(path) {
+        return Err(error(
+            "path_denied",
+            "path is on another computer; give its share a drive letter to open it",
+        ));
+    }
+    checked_path(path, denylist)
+}
+
+#[cfg(windows)]
+fn on_this_computer(path: &Path) -> bool {
+    use std::path::{Component, Prefix};
+    let Some(Component::Prefix(prefix)) = path.components().next() else {
+        return true;
+    };
+    match prefix.kind() {
+        Prefix::Disk(_) | Prefix::VerbatimDisk(_) => true,
+        // The folders of a Linux system that runs on this computer.
+        Prefix::UNC(server, _) | Prefix::VerbatimUNC(server, _) => ["wsl$", "wsl.localhost"]
+            .iter()
+            .any(|wsl| server.eq_ignore_ascii_case(wsl)),
+        // A device or a pipe, not a file.
+        _ => false,
+    }
+}
+
+#[cfg(not(windows))]
+fn on_this_computer(_: &Path) -> bool {
+    true
+}
+
 /// Folder navigation must also reject descendants of a protected folder whose
 /// own name matches a rule normally used for files, such as a `.key` extension.
 pub(crate) fn checked_browse_path(
@@ -751,7 +789,7 @@ pub(crate) fn listing_name_order(left: &str, right: &str) -> std::cmp::Ordering 
 }
 
 fn status(path: &Path, denylist: &Denylist) -> Result<Value, ManagerOpError> {
-    let path = checked_path(path, denylist)?;
+    let path = requested_path(path, denylist)?;
     let metadata = fs::metadata(path).map_err(io_error)?;
     if !metadata.is_file() {
         return Ok(json!({"status": "not_a_regular_file"}));
@@ -790,7 +828,7 @@ struct ListingEntry {
 }
 
 fn list_directory(path: &Path, denylist: &Denylist, limit: usize) -> Result<Value, ManagerOpError> {
-    let resolved = checked_path(path, denylist).map_err(|error| {
+    let resolved = requested_path(path, denylist).map_err(|error| {
         if error.code == "not_a_regular_file" {
             // A non-directory ancestor means the requested folder does not exist.
             file_missing()
@@ -845,7 +883,13 @@ fn list_directory(path: &Path, denylist: &Denylist, limit: usize) -> Result<Valu
     });
     let total = entries.len();
     entries.truncate(limit);
-    let path = resolved
+    let shown = if on_this_computer(&resolved) {
+        prefrontal_process::strip_windows_verbatim_prefix(&resolved)
+    } else {
+        // A drive letter for a share resolves to the share, which an app can't open.
+        path.into()
+    };
+    let path = shown
         .to_str()
         .ok_or_else(|| error("path_denied", "path must be a UTF-8 string"))?;
     Ok(
@@ -923,7 +967,7 @@ fn read_page(
     unchanged: Option<&str>,
     on_change: ConcurrentChange,
 ) -> Result<FilePage, FileRangeError> {
-    let resolved = checked_path(path, denylist)?;
+    let resolved = requested_path(path, denylist)?;
     let metadata = fs::metadata(&resolved).map_err(io_error)?;
     if !metadata.is_file() {
         return Err(error("not_a_regular_file", "path is not a regular file").into());

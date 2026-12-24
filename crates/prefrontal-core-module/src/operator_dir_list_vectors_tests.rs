@@ -44,7 +44,9 @@ fn operator_file_dir_list_vectors_match_phone_route_dispatch() {
             assert_eq!(envelope["error"]["code"], code, "{name}");
         } else {
             let result = &mut envelope["result"];
-            assert_eq!(result["path"], json!(fs::canonicalize(&listing).unwrap()));
+            let resolved = fs::canonicalize(&listing).unwrap();
+            let resolved = prefrontal_process::strip_windows_verbatim_prefix(&resolved);
+            assert_eq!(result["path"], json!(resolved));
             assert_eq!(result["total"], 4);
             // Replace the machine-specific prefix only after checking the returned path.
             result["path"] = json!(folder);

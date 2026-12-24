@@ -388,3 +388,43 @@ fn operator_file_digest_cache_is_bounded_and_evicts_least_recently_used() {
     assert_eq!(cache.entries.len(), 64);
     assert_eq!(cache.get(&key).as_deref(), Some("edited"));
 }
+
+#[cfg(windows)]
+#[test]
+fn a_path_on_another_computer_is_refused_before_it_is_opened() {
+    let scratch = ScratchDir::new("operator-file-other-computer");
+    let denylist = Denylist::snapshot(scratch.path()).unwrap();
+    // `server.invalid` never exists, so a lookup would fail with another message.
+    for path in [
+        r"\\server.invalid\share\a.txt",
+        r"//server.invalid/share/a.txt",
+        r"\\?\UNC\server.invalid\share\a.txt",
+        r"\\.\pipe\example",
+    ] {
+        let path = Path::new(path);
+        for refused in [
+            status(path, &denylist).unwrap_err(),
+            list_directory(path, &denylist, 10).unwrap_err(),
+            super::read(path, &denylist, 0, 1, None).unwrap_err(),
+        ] {
+            assert_eq!(refused.code, "path_denied", "{}", path.display());
+            assert!(
+                refused.message.contains("another computer"),
+                "{}",
+                path.display()
+            );
+        }
+    }
+    for path in [
+        r"C:\a.txt",
+        "C:/a.txt",
+        r"\\?\C:\a.txt",
+        r"\\wsl$\Ubuntu\a.txt",
+    ] {
+        assert!(on_this_computer(Path::new(path)), "{path}");
+    }
+
+    std::fs::write(scratch.path().join("a.txt"), b"a").unwrap();
+    let listed = list_directory(scratch.path(), &denylist, 10).unwrap();
+    assert!(!listed["path"].as_str().unwrap().starts_with(r"\\?\"));
+}
