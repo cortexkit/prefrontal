@@ -88,6 +88,9 @@ pub(super) fn row_view(
         view["supervisorAgentId"] = json!(row.supervisor_agent_id);
         view["waitingOn"] = json!(row.waiting_on);
     }
+    if let Some(brought) = row.brought {
+        view["brought"] = json!({"memories": brought.memories, "notes": brought.notes});
+    }
     if let Some(stopped) = &row.failure {
         let (message, retryable) = failure_view(stopped);
         view["stopped"] = json!({"code": stopped.code, "message": message,

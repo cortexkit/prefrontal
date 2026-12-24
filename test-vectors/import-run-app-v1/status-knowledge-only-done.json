@@ -9,6 +9,10 @@
         "importId": "import-02020202020202020202020202020202",
         "rows": [
           {
+            "brought": {
+              "memories": 812,
+              "notes": 14
+            },
             "kind": "project",
             "projectId": "pj-maple-notes",
             "rowId": "row-01010101010101010101010101010101",

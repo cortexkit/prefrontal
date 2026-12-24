@@ -6,6 +6,11 @@ use super::*;
 
 const NOTES: &str = "pj-maple-notes";
 
+/// The same after a project's first import and after a later one.
+fn brought() -> Value {
+    json!({"memories": 812, "notes": 14})
+}
+
 fn start_params(project_id: &str) -> Value {
     json!({"requestKey": "start-maple-notes", "projects": [{"projectId": project_id}]})
 }
@@ -76,6 +81,8 @@ async fn capture_knowledge_only(samples: &mut Samples) {
     assert_eq!(done["import"]["state"], "done");
     assert_eq!(done["import"]["rows"].as_array().unwrap().len(), 1);
     assert_eq!(done["import"]["rows"][0]["state"], "done");
+    assert!(running["import"]["rows"][0].get("brought").is_none());
+    assert_eq!(done["import"]["rows"][0]["brought"], brought());
     for (name, status) in [("running", running), ("done", done)] {
         samples.add(
             &format!("status-knowledge-only-{name}"),
@@ -186,6 +193,7 @@ async fn capture_stopped(samples: &mut Samples) {
     let rows = stopped["import"]["rows"].as_array().unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0]["stopped"]["retryable"], false);
+    assert!(rows[0].get("brought").is_none());
     assert_eq!(
         rows[0]["stopped"]["message"],
         "The project's memories and notes couldn't be brought over (not_found)."
@@ -291,6 +299,8 @@ async fn capture_chat_after_knowledge(samples: &mut Samples) {
     );
     let params = json!({"importId": id});
     let done = f.ops().status(params.clone()).unwrap();
+    assert_eq!(done["import"]["rows"][0]["brought"], brought());
+    assert!(done["import"]["rows"][1].get("brought").is_none());
     samples.add(
         "status-chat-after-knowledge-done",
         STATUS,
@@ -302,10 +312,11 @@ async fn capture_chat_after_knowledge(samples: &mut Samples) {
 
 /// What Magic Context answers to the first import of a project, and to a later
 /// one, which finds everything there already.
-fn project_reply(again: bool) -> Value {
-    let (copied, there) = if again { (0, 12) } else { (12, 0) };
-    let counts = |memories: u64| json!({"memories": memories, "notes": 0, "primers": 0, "commits": 0, "user_memories": 0});
-    let mut done = counts(copied);
-    done["already_present"] = counts(there);
+pub(super) fn project_reply(again: bool) -> Value {
+    let all =
+        json!({"memories": 812, "notes": 14, "primers": 3, "commits": 2210, "user_memories": 40});
+    let none = json!({"memories": 0, "notes": 0, "primers": 0, "commits": 0, "user_memories": 0});
+    let (mut done, present) = if again { (none, all) } else { (all, none) };
+    done["already_present"] = present;
     json!({ "done": done })
 }

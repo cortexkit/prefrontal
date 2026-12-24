@@ -239,7 +239,7 @@ impl Owner {
         use OwnerCall::*;
         let mut binding = None;
         let reply = match request.call {
-            Knowledge => json!({"done": {"project_id": request.project.project_id}}),
+            Knowledge => super::knowledge::project_reply(false),
             Check if self.check_conflict => {
                 return OwnerOutcome::Stop {
                     code: "already_imported".into(),

@@ -22,6 +22,34 @@ pub struct ImportRowSnapshot {
     pub failure: Option<ImportFailure>,
     pub name_override: Option<String>,
     pub tag_override: Option<String>,
+    /// Only for a finished project row.
+    pub brought: Option<Brought>,
+}
+
+/// How many of a project's memories and notes are here after its import. An
+/// import of the same project again counts those that were here already, too.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Brought {
+    pub memories: u64,
+    pub notes: u64,
+}
+
+impl Brought {
+    fn of(row: &ImportRow) -> Option<Self> {
+        if row.role.is_some() || row.state != ImportRowState::Done {
+            return None;
+        }
+        let done = row.calls.get("knowledge")?.reply.as_ref()?.get("done")?;
+        let count = |kind: &str| {
+            let copied = done.get(kind)?.as_u64()?;
+            let present = done.get("already_present")?.get(kind)?.as_u64()?;
+            copied.checked_add(present)
+        };
+        Some(Self {
+            memories: count("memories")?,
+            notes: count("notes")?,
+        })
+    }
 }
 
 impl From<&ImportRow> for ImportRowSnapshot {
@@ -40,6 +68,7 @@ impl From<&ImportRow> for ImportRowSnapshot {
             failure: row.failure.clone(),
             name_override: row.name_override.clone(),
             tag_override: row.tag_override.clone(),
+            brought: Brought::of(row),
         }
     }
 }

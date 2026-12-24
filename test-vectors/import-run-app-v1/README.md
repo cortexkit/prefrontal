@@ -11,8 +11,13 @@ handlers against a scratch store with a fixed clock, ID source, and fake owners.
 the files and `SHA256SUMS` byte for byte.
 
 A project can be imported without a chat, for its memories and notes only. Such
-a project has one row, `kind: "project"`, and the status names no counts. Send it
-only to a version that declares `import-knowledge-only/v1`.
+a project has one row, `kind: "project"`. Send it only to a version that
+declares `import-knowledge-only/v1`.
+
+The finished row of every project, with chats or without, has `brought`: how many
+memories and notes of the project are here now. A second import counts those that
+were here already, too. The member is missing while the row runs, after a stop,
+and for an import by an older version.
 
 - `start-knowledge-only.json`: one project with only its `projectId`; `hires`
   may be left out, too.

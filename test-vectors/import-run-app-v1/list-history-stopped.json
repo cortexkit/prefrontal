@@ -10,6 +10,10 @@
           "importId": "import-04040404040404040404040404040404",
           "rows": [
             {
+              "brought": {
+                "memories": 812,
+                "notes": 14
+              },
               "kind": "project",
               "projectId": "pj-ada",
               "rowId": "row-03030303030303030303030303030303",
