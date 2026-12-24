@@ -145,8 +145,15 @@ async fn view(
                 )));
             }
             Ok(_) => {}
-            // An unknown id keeps core's own not-found rendering below.
-            Err(error) if error.message.contains("was not found") => {}
+            // An id without a consult has no owner either. Say that it doesn't
+            // exist, not that somebody else started it.
+            Err(error) if error.message.contains("was not found") => {
+                if action != "show" {
+                    return Ok(ProgramReply::text(
+                        prefrontal_base::athena_render::render_not_found(id),
+                    ));
+                }
+            }
             Err(error) => return Err(error),
         }
     }

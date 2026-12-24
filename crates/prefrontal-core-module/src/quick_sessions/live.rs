@@ -214,6 +214,7 @@ impl SessionPort for QuickRuntime<'_> {
             runner,
             harness,
             &request.model,
+            std::time::Duration::from_secs(3),
         )
         .await
         {

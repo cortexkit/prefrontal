@@ -3,9 +3,13 @@ use prefrontal_core_module::agent_registry_ops::RegistryCaller;
 use prefrontal_core_module::forwarding_provider::system_text::{
     check_head_agent, check_scope, GateCodes, ScopeGate, TextRoute,
 };
+use prefrontal_core_store::session_scope::{SessionScopeKind, SessionScopeRow};
 use prefrontal_core_store::WorkControlTarget;
 use serde_json::Value;
-use subc_protocol::{scope::ScopeKind, ErrorBody};
+use subc_protocol::{
+    scope::{ScopeKind, ScopeStamp},
+    ErrorBody,
+};
 
 use super::{
     operator_app_authority::operator_route, session_state_carriers, CoreState, RouteContext,
@@ -22,6 +26,27 @@ pub(super) fn registry_caller(route: Option<&RouteContext>) -> RegistryCaller {
         .filter(|scope| scope.kind == ScopeKind::Head)
         .and_then(|scope| scope.attributes.agent_id.clone())
         .map_or(RegistryCaller::Unauthenticated, RegistryCaller::ScopedAgent)
+}
+
+/// The scope row when it is a worker's that has no task, such as a sidekick
+/// session's. A route opened before the scope moved to a new epoch belongs to
+/// an earlier run of the session. It must not borrow the access of the run that
+/// holds the scope now, so it is refused.
+pub(super) fn current_taskless_worker<'a>(
+    row: Option<&'a SessionScopeRow>,
+    stamp: &ScopeStamp,
+) -> Result<Option<&'a SessionScopeRow>, ErrorBody> {
+    let row = row.filter(|row| row.kind == SessionScopeKind::Worker && row.task_id.is_none());
+    match row {
+        Some(row) if row.scope_epoch != stamp.scope_epoch => Err(ErrorBody::new(
+            "session_scope_epoch_mismatch",
+            format!(
+                "the route was opened at epoch {} of scope {}; its epoch is {}",
+                stamp.scope_epoch, stamp.scope_ref, row.scope_epoch
+            ),
+        )),
+        row => Ok(row),
+    }
 }
 
 pub(super) fn manager_task<'a>(method: &str, params: &'a Value) -> Option<WorkControlTarget<'a>> {
@@ -202,7 +227,8 @@ pub(super) fn tool_mutation<'a>(method: &str, params: &'a Value) -> Option<WorkC
         "work.set_status" if params["unexecutedOnly"] == true => {
             params["id"].as_str().map(WorkControlTarget::Item)
         }
-        "athena.cancel" => params["consultId"]
+        "athena.cancel" | "athena.cancel_view" | "athena.pause" | "athena.resume" => params
+            ["consultId"]
             .as_str()
             .map(WorkControlTarget::Campaign),
         _ => None,

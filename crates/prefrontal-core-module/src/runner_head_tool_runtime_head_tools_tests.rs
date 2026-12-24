@@ -834,6 +834,42 @@ async fn a_runner_heads_athena_controls_consults() {
 }
 
 #[tokio::test]
+async fn a_runner_heads_athena_cannot_control_another_heads_consult() {
+    let f = Fixture::new(&["athena"]).await;
+    let mut module = ModuleHarness::start(|_| f.handler.clone(), std::iter::empty()).await;
+    let route = f.bind(&mut module, 971).await;
+    let id = "ct_other_head";
+    f.seed_consult(id, "ses_other_head");
+    for action in ["pause", "resume", "cancel"] {
+        let (text, is_error, code) = call(
+            &mut module,
+            route,
+            "athena",
+            json!({"action":action,"consult_id":id}),
+        )
+        .await;
+        assert!(is_error, "{action}: {text}");
+        assert_eq!(code, "not_work_owner", "{action}: {text}");
+    }
+    assert!(!f.state.store.is_consult_paused(id).unwrap());
+    let row = ConsultStore::get_consult(f.state.store.as_ref(), id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.terminal_reason, None);
+
+    let (text, is_error, _) = call(
+        &mut module,
+        route,
+        "athena",
+        json!({"action":"cancel","consult_id":"ct_missing"}),
+    )
+    .await;
+    assert!(!is_error, "{text}");
+    assert_eq!(text, "Athena consult ct_missing was not found.");
+    module.shutdown().await;
+}
+
+#[tokio::test]
 async fn a_runner_heads_athena_refuses_arguments_from_other_actions() {
     let f = Fixture::new(&["athena"]).await;
     let mut module = ModuleHarness::start(|_| f.handler.clone(), std::iter::empty()).await;

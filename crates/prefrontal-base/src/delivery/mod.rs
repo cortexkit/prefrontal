@@ -616,7 +616,7 @@ pub fn failure_notice_worktree_line(task: &ManagerTaskRecord) -> Option<String> 
 
 /// The failure-notice sentence naming a task branch's commits, capitalized to start a line.
 pub fn branch_commits_notice_line(commits: &crate::delivery_review::TaskBranchCommits) -> String {
-    let summary = commits.summary();
+    let summary = commits.summary_marking("");
     let mut chars = summary.chars();
     let capitalized = chars
         .next()
@@ -625,10 +625,11 @@ pub fn branch_commits_notice_line(commits: &crate::delivery_review::TaskBranchCo
     let preserved = commits
         .newest
         .iter()
-        .filter(|(_, subject)| crate::worktree::is_preservation_commit_subject(subject))
-        .map(|(sha, _)| {
+        .filter(|commit| commit.preserved)
+        .map(|commit| {
             format!(
-                " Unreviewed auto-preserve {sha}: saved working changes, not a reviewed delivery."
+                " Unreviewed auto-preserve {}: saved working changes, not a reviewed delivery.",
+                commit.sha
             )
         })
         .collect::<String>();

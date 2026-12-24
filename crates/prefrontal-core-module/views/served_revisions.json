@@ -59,6 +59,10 @@
     "template_revision": 7,
     "sha256": "72526103a1163409702c281c9c804fef323fbaf25acd5bbae994fc128b42f283"
   },
+  "tp1:room:2155f71dc26f3d0165d74db6607bf5323c6bc268500408fd14c26c7da0793f8a:1": {
+    "template_revision": 7,
+    "sha256": "0e45fd438462512dce6475d1a72170adba5b09a517e0c84d6e18573d2c0b788e"
+  },
   "tp1:room:37f1bfadc8c82398dbc1eca072145d07b210f988f6cc9bd2bb53504e2e3b3159:1": {
     "template_revision": 6,
     "sha256": "d36e952e7a6e492d71088959649c10fe2193c876a9b9070f166ebe5f66a7476e"
@@ -158,6 +162,10 @@
   "tp2:peer_send:fd7251a7343b1b088bfa7dc3c1a8014b74a3083c4796b38b77f971772113e3ca:1": {
     "template_revision": 7,
     "sha256": "982f04bfc172296b725c2ba2a27dbdf3a60731520bc5afb4c887319b5db70da2"
+  },
+  "tp2:room:2155f71dc26f3d0165d74db6607bf5323c6bc268500408fd14c26c7da0793f8a:2": {
+    "template_revision": 7,
+    "sha256": "fec02990940e9f328d22eab54c29d5cdfb04727f09fb1c689b97cb5f0252bc1c"
   },
   "tp2:room:51b9069a4695e361c45f20d8fbfc952e03ba00aebcb59d860255bd2d90869ef0:2": {
     "template_revision": 7,

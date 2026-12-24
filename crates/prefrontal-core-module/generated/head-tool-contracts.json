@@ -974,6 +974,10 @@
           ],
           "type": "string"
         },
+        "all": {
+          "description": "list: show every room, also those with nothing unread and no post in the last 14 days",
+          "type": "boolean"
+        },
         "attest": {
           "description": "The user's exact words to show with this message. For an ask, {\"ask\": \"<ask id>\"} quotes its answer. When the user wrote in the ask's thread instead, add \"entries\": [N, …] with those entries' numbers from ask(action=\"read\"): an ask they never answered has no answer to quote. For their chat message with tag N, {\"user_message\": {\"tag\": N}}. Use it whenever the message relies on what the user said or approved; never paraphrase them as your authority. An entry that can't be verified refuses the whole send.",
           "items": {

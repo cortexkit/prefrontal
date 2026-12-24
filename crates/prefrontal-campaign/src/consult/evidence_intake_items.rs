@@ -556,7 +556,7 @@ pub fn evidence_include_display(record: &EvidenceIncludeRecord) -> String {
             selection
                 .blob_id
                 .as_ref()
-                .map(|blob| format!("HEAD {blob}"))
+                .map(|blob| format!("blob {blob}"))
                 .unwrap_or_else(|| "working-tree bytes".into())
         ),
         _ => path.to_string(),

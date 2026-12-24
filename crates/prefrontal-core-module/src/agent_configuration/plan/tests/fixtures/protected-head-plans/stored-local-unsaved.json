@@ -2968,6 +2968,10 @@
             ],
             "type": "string"
           },
+          "all": {
+            "description": "list: show every room, also those with nothing unread and no post in the last 14 days",
+            "type": "boolean"
+          },
           "attest": {
             "description": "The user's exact words to show with this message. For an ask, {\"ask\": \"<ask id>\"} quotes its answer. When the user wrote in the ask's thread instead, add \"entries\": [N, …] with those entries' numbers from ask(action=\"read\"): an ask they never answered has no answer to quote. For their chat message with tag N, {\"user_message\": {\"tag\": N}}. Use it whenever the message relies on what the user said or approved; never paraphrase them as your authority. An entry that can't be verified refuses the whole send.",
             "items": {
@@ -3080,9 +3084,9 @@
       "module": "prefrontal",
       "name": "room",
       "result_format": "tool-result/v1",
-      "schema_digest": "d0d269063046949a4dcb26a0b7b1c7c6820573a89d9e28e169ed20a3b4f9e34a",
+      "schema_digest": "2155f71dc26f3d0165d74db6607bf5323c6bc268500408fd14c26c7da0793f8a",
       "semantics": 1,
-      "version": "2.2.0"
+      "version": "2.3.0"
     },
     "room_wait": {
       "capabilities": [

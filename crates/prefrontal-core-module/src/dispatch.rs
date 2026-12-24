@@ -681,6 +681,7 @@ mod rooms {
     use prefrontal_core_store::bus_outbox::{with_room_announce_context, RoomAnnounceContext};
     mod hub_writes;
     mod invitees;
+    mod recent_list;
     use invitees::*;
     mod auto_rsvp;
     mod operations;
@@ -1098,14 +1099,6 @@ mod rooms {
         canonical
     }
 
-    fn tool_view_value(operation: &str, value: Value) -> Result<String, OpError> {
-        rooms_render::render(&json!({
-            "operation": operation,
-            if operation == "list" { "rows" } else { "result" }: value,
-        }))
-        .map_err(|error| invalid(error.message))
-    }
-
     const ROOM_ACTIONS: &str = "create, invite, join, post, leave, adjourn, list";
     const MEETING_ACTIONS: &str = "create, signal, poll_open, poll_vote, poll_close, grant_stage, release_stage, agenda_advance, adjourn";
 
@@ -1115,7 +1108,7 @@ mod rooms {
             ("room", "invite") => Some("room_id, invitees"),
             ("room", "join" | "leave" | "adjourn") => Some("room_id"),
             ("room", "post") => Some("room_id, text, reply_to_seq, urgent, attest"),
-            ("room", "list") => Some(""),
+            ("room", "list") => Some("all"),
             ("meeting", "create") => Some(
                 "title, chair_display_name, invitees, agenda, min_quorum, start_policy, deadlines",
             ),
@@ -1667,7 +1660,7 @@ mod rooms {
                 (tool == "room").then_some(store),
             )?
         } else {
-            tool_view_value(render_operation, outcome.value.clone())?
+            recent_list::render(&outcome.value, input, &params, store)?
         };
         if tool == "room" {
             let room_id = outcome.value["snapshot"]["room"]["roomId"]

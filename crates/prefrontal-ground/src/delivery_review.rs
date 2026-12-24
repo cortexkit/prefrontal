@@ -469,20 +469,53 @@ pub struct TaskBranchCommits {
     pub tip: String,
     /// Committer time of the tip, in epoch milliseconds.
     pub tip_committed_at_ms: i64,
-    /// Newest first, `(short sha, subject)`, at most [`TASK_BRANCH_COMMITS_LISTED`].
-    pub newest: Vec<(String, String)>,
+    /// Newest first, at most [`TASK_BRANCH_COMMITS_LISTED`].
+    pub newest: Vec<TaskBranchCommit>,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskBranchCommit {
+    /// The abbreviated commit id.
+    pub sha: String,
+    pub subject: String,
+    /// Core committed this to keep unsaved changes; the worker didn't write it.
+    pub preserved: bool,
+}
+
+/// Whether core made a commit to keep a worker's unsaved changes. Core ends
+/// the message of such a commit with an `Alfonso-Preserved` trailer; older
+/// ones have no trailer and are known by their subject.
+pub fn is_preservation_commit(subject: &str, preserved_trailer: &str) -> bool {
+    !preserved_trailer.trim().is_empty()
+        || crate::worktree::is_preservation_commit_subject(subject.trim())
+}
+
+/// What a commit list prints after a commit that core made to keep a worker's
+/// unsaved changes.
+pub const PRESERVED_COMMIT_MARK: &str =
+    " (saved by Prefrontal from the worker's uncommitted files; not a finished delivery)";
 
 /// How many commits a failure notice lists by name; the count and tip cover the rest.
 pub const TASK_BRANCH_COMMITS_LISTED: usize = 5;
 
 impl TaskBranchCommits {
-    /// One sentence for a failure notice or `work show`.
+    /// One sentence for `work show`; it marks the commits core made to keep
+    /// unsaved changes.
     pub fn summary(&self) -> String {
+        self.summary_marking(PRESERVED_COMMIT_MARK)
+    }
+
+    /// The same sentence with `mark` after each commit core made to keep
+    /// unsaved changes. A failure notice passes no mark because it names those
+    /// commits in a sentence of its own.
+    pub fn summary_marking(&self, mark: &str) -> String {
         let listed = self
             .newest
             .iter()
-            .map(|(sha, subject)| format!("{sha} {subject}"))
+            .map(|commit| {
+                let mark = if commit.preserved { mark } else { "" };
+                format!("{} {}{mark}", commit.sha, commit.subject)
+            })
             .collect::<Vec<_>>()
             .join("; ");
         let more = self.count.saturating_sub(self.newest.len() as u64);
@@ -507,7 +540,14 @@ impl TaskBranchCommits {
             "commits": self
                 .newest
                 .iter()
-                .map(|(sha, subject)| serde_json::json!({"sha": sha, "subject": subject}))
+                .map(|commit| {
+                    let mut value =
+                        serde_json::json!({"sha": commit.sha, "subject": commit.subject});
+                    if commit.preserved {
+                        value["preserved"] = true.into();
+                    }
+                    value
+                })
                 .collect::<Vec<_>>(),
             "summary": self.summary(),
         })
@@ -566,7 +606,7 @@ pub fn task_branch_commits(worktree: &TaskWorktree) -> Option<TaskBranchCommits>
         repo,
         &[
             "log",
-            "--format=%h %s",
+            "--format=%h%x1f%s%x1f%(trailers:key=Alfonso-Preserved,valueonly)%x1e",
             "-n",
             &limit,
             "--end-of-options",
@@ -575,10 +615,16 @@ pub fn task_branch_commits(worktree: &TaskWorktree) -> Option<TaskBranchCommits>
         ],
     )
     .ok()?
-    .lines()
-    .filter_map(|line| {
-        let (sha, subject) = line.split_once(' ').unwrap_or((line, ""));
-        (!sha.is_empty()).then(|| (sha.to_string(), subject.trim().to_string()))
+    .split('\u{1e}')
+    .filter_map(|record| {
+        let mut fields = record.trim().splitn(3, '\u{1f}');
+        let sha = fields.next().filter(|sha| !sha.is_empty())?;
+        let subject = fields.next().unwrap_or_default().trim();
+        Some(TaskBranchCommit {
+            sha: sha.to_string(),
+            subject: subject.to_string(),
+            preserved: is_preservation_commit(subject, fields.next().unwrap_or_default()),
+        })
     })
     .collect();
     Some(TaskBranchCommits {

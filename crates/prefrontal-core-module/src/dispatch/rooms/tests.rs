@@ -3060,3 +3060,77 @@ fn rooms_decode_reports_unknown_keys_without_rejecting_them() {
     });
     assert_eq!(unknown_keys("post", &params), vec!["futureOption"]);
 }
+
+/// The list names the rooms in use, counts the rest, and `all` names every one.
+#[test]
+fn room_list_leaves_out_quiet_rooms_unless_all_is_asked() {
+    let (store, path) = fresh_store_with_path("recent_rooms");
+    let day = 24 * 60 * 60 * 1000;
+    let now = now_ms();
+    let invitee =
+        json!({"identity": {"harness": "opencode", "sessionId": "helper"}, "role": "member"});
+    for (room, invitees) in [
+        ("rm_quiet", json!([])),
+        ("rm_recent", json!([])),
+        ("rm_unread", json!([invitee])),
+    ] {
+        let mut create = caller_params();
+        create["roomId"] = json!(room);
+        create["title"] = json!(room);
+        create["mode"] = json!("channel");
+        create["invitees"] = invitees;
+        seed_local_create(&store, create, None);
+        let mut post = caller_params();
+        post["roomId"] = json!(room);
+        if room == "rm_unread" {
+            post["sessionId"] = json!("helper");
+            dispatch("enter", post.clone(), &store, None, None).unwrap();
+        }
+        post["text"] = json!("a post");
+        dispatch("post", post, &store, None, None).unwrap();
+    }
+    let db = rusqlite::Connection::open(&path).unwrap();
+    // Every room and post is 20 days old, except one post 13 days old.
+    db.execute("UPDATE rooms SET created_at=?1", [now - 20 * day])
+        .unwrap();
+    db.execute(
+        "UPDATE room_events SET created_at=CASE room_id WHEN 'rm_recent' THEN ?1 ELSE ?2 END",
+        [now - 13 * day, now - 20 * day],
+    )
+    .unwrap();
+    let list = |input: Value| {
+        let mut params = caller_params();
+        params["tool"] = json!("room");
+        params["nowMs"] = json!(now);
+        params["input"] = input;
+        dispatch("tool", params, &store, None, None).unwrap().value["rendered_text"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let ids = |text: &str| {
+        text.lines()
+            .filter_map(|line| line.split('\t').next())
+            .filter(|id| id.starts_with("rm_"))
+            .map(str::to_owned)
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    let recent = list(json!({"action": "list"}));
+    assert_eq!(
+        ids(&recent),
+        ["rm_recent", "rm_unread"].map(str::to_owned).into(),
+        "{recent}"
+    );
+    let left_out = recent.lines().last().unwrap();
+    assert!(left_out.contains(" 1 "), "{left_out}");
+    assert!(left_out.contains("all=true"), "{left_out}");
+    let all = list(json!({"action": "list", "all": true}));
+    assert_eq!(
+        ids(&all),
+        ["rm_quiet", "rm_recent", "rm_unread"]
+            .map(str::to_owned)
+            .into(),
+        "{all}"
+    );
+    assert!(!all.contains("all=true"), "{all}");
+}

@@ -5668,3 +5668,37 @@ fn mutation_evidence_paths_accept_every_source_language() {
     assert_eq!(evidence_path("docs/notes.md | 2 +-"), None);
     assert_eq!(evidence_path("a:1"), Some("a".to_owned()));
 }
+
+#[test]
+fn branch_commits_mark_only_the_commits_core_made() {
+    let worktree = delivery_history_fixture("branch-commits-preserved", "main");
+    commit_worker_change(&worktree);
+    std::fs::write(
+        format!("{}/src/worker.rs", worktree.path),
+        "fn worker() -> u8 { 2 }\n",
+    )
+    .unwrap();
+    // The trailer alone must mark the commit, whatever its subject says.
+    budget_fixture_commit(
+        &worktree.path,
+        "saved changes\n\nBody text.\n\nAlfonso-Preserved: reclaim",
+    );
+    let commits = task_branch_commits(&worktree).unwrap();
+    let marks: Vec<_> = commits
+        .newest
+        .iter()
+        .map(|commit| (commit.subject.as_str(), commit.preserved))
+        .collect();
+    assert_eq!(marks, [("saved changes", true), ("worker change", false)]);
+    let value = commits.to_json();
+    assert_eq!(value["commits"][0]["preserved"], true);
+    assert!(value["commits"][1].get("preserved").is_none());
+    let summary = value["summary"].as_str().unwrap();
+    assert!(
+        summary.contains(&format!("saved changes{PRESERVED_COMMIT_MARK}")),
+        "{summary}"
+    );
+    assert_eq!(summary.matches(PRESERVED_COMMIT_MARK).count(), 1);
+    assert!(!commits.summary_marking("").contains(PRESERVED_COMMIT_MARK));
+    std::fs::remove_dir_all(&worktree.repo_root).unwrap();
+}

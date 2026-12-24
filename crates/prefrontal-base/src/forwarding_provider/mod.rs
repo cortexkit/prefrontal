@@ -138,7 +138,7 @@ pub fn owned_version(name: &str) -> ToolVersion {
         "meeting" => ToolVersion::new(2, 0, 0),
         "peer_inbox" => ToolVersion::new(1, 1, 0),
         "peer_send" => ToolVersion::new(1, 1, 1),
-        "room" => ToolVersion::new(2, 2, 0),
+        "room" => ToolVersion::new(2, 3, 0),
         "room_wait" => ToolVersion::new(1, 2, 0),
         "work" => ToolVersion::new(1, 4, 0),
         "workspace" => ToolVersion::new(1, 0, 1),

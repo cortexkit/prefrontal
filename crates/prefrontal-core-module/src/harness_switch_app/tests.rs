@@ -1159,15 +1159,18 @@ fn pinned_pair(case: &str) -> Value {
 
 #[test]
 fn pinned_routing_replies_distinguish_models_and_unhosted_harness() {
-    let claude = Model {
+    use prefrontal_base::agent_hire::head_choices;
+    let claude = prefrontal_base::runner_head::ModelRef {
         provider: "anthropic".into(),
         model: "claude".into(),
         variant: Some("high".into()),
+        service_tier: None,
     };
-    let openai = Model {
+    let openai = prefrontal_base::runner_head::ModelRef {
         provider: "openai".into(),
         model: "a-head".into(),
         variant: None,
+        service_tier: None,
     };
     for (sample, expected) in [
         ("harness-narrowed", (true, false)),
@@ -1177,19 +1180,19 @@ fn pinned_routing_replies_distinguish_models_and_unhosted_harness() {
         let body = serde_json::to_vec(&pinned_pair(sample)["reply"]).unwrap();
         assert_eq!(
             (
-                checks::model_served(&body, &claude).unwrap(),
-                checks::model_served(&body, &openai).unwrap()
+                head_choices::model_served(&body, &claude).unwrap(),
+                head_choices::model_served(&body, &openai).unwrap()
             ),
             expected
         );
     }
     let error =
         serde_json::from_value(pinned_pair("harness-unavailable")["refusal"].clone()).unwrap();
-    assert!(checks::harness_unavailable(&error));
-    assert!(!checks::harness_unavailable(
+    assert!(head_choices::harness_unavailable(&error));
+    assert!(!head_choices::harness_unavailable(
         &subc_protocol::ErrorBody::new("no_route", "no account")
     ));
-    assert!(checks::model_served(br#"{"result":{}}"#, &claude).is_err());
+    assert!(head_choices::model_served(br#"{"result":{}}"#, &claude).is_err());
 
     for (harness, runner, name) in [
         (Harness::ClaudeCode, THALAMUS, Some("claude-code")),
@@ -1197,8 +1200,11 @@ fn pinned_routing_replies_distinguish_models_and_unhosted_harness() {
         (Harness::Antigravity, THALAMUS, Some("antigravity")),
         (Harness::Broca, BROCA, None),
     ] {
-        let request: Value =
-            serde_json::from_slice(&checks::head_choices_request(harness)).unwrap();
+        let request: Value = serde_json::from_slice(&head_choices::host_choices_request(
+            harness.runner_module(),
+            harness.name(),
+        ))
+        .unwrap();
         assert_eq!(request["method"], "route.head_choices");
         assert_eq!(request["params"]["runner_module"], runner);
         assert_eq!(

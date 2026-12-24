@@ -1,5 +1,7 @@
 //! Source-root admission before task planning, adoption, or host effects.
-pub use crate::git_policy::execution_root::{binding_container, refusal, verify_git_identity};
+pub use crate::git_policy::execution_root::{
+    binding_container, foreign_root_refusal, refusal, verify_git_identity,
+};
 use crate::project_root_guard::root_paths_equal;
 use crate::projects_consumer::{
     BindingStatus, ExecutionBinding, ProjectAdmission, ProjectResolveVia, ProjectRootRecord,
@@ -467,21 +469,15 @@ pub async fn require_folder_approval(
     else {
         unreachable!()
     };
-    if expected_project.is_some_and(|expected| expected != project_id)
-        || !matches!(
-            via,
-            ProjectResolveVia::Registered
-                | ProjectResolveVia::Walk
-                | ProjectResolveVia::Containment
-        )
-        || gone == Some(true)
+    if !matches!(
+        via,
+        ProjectResolveVia::Registered | ProjectResolveVia::Walk | ProjectResolveVia::Containment
+    ) || gone == Some(true)
     {
-        return Err(refusal(
-            "root_not_in_project",
-            &query,
-            "absent or foreign",
-            "unknown",
-        ));
+        return Err(refusal("root_not_in_project", &query, "absent", "unknown"));
+    }
+    if let Some(expected) = expected_project.filter(|expected| *expected != project_id) {
+        return Err(foreign_root_refusal(&query, &project_id, expected));
     }
     if gone.is_none() {
         return Err(refusal(
@@ -716,10 +712,13 @@ async fn admit_with_policy(
                     .iter()
                     .any(|root| root_paths_equal(root, &query))
         {
+            if caller != project_id {
+                return Err(foreign_root_refusal(&query, &project_id, &caller));
+            }
             return Err(refusal(
                 "root_not_in_project",
                 &query,
-                "foreign or not a registered root",
+                "not a registered root",
                 "unknown",
             ));
         }
@@ -744,12 +743,10 @@ async fn admit_with_policy(
                 ProjectResolveVia::Registered | ProjectResolveVia::Walk
             )
         {
-            return Err(refusal(
-                "root_not_in_project",
-                &source,
-                "foreign",
-                "unknown",
-            ));
+            if owner != project_id {
+                return Err(foreign_root_refusal(&source, &owner, &project_id));
+            }
+            return Err(refusal("root_not_in_project", &source, "absent", "unknown"));
         }
         source_scope
     } else {
@@ -1806,6 +1803,29 @@ pub mod tests {
             "{refusal}"
         );
         assert!(refusal.contains("allow_paths"), "{refusal}");
+        assert!(!refusal.contains("ck projects approve"), "{refusal}");
+    }
+
+    #[cfg(test)]
+    #[tokio::test]
+    async fn a_folder_of_another_project_is_not_sent_to_approval() {
+        let f = Fixture::new();
+        f.approve_second();
+        let owner = require_folder_approval(&f.consumer, &f.second, None, false)
+            .await
+            .unwrap();
+        let refusal =
+            require_folder_approval(&f.consumer, &f.second, Some("pj-someone-else"), false)
+                .await
+                .unwrap_err();
+        assert_eq!(
+            manager_error(refusal.clone()).code,
+            "root_not_in_project",
+            "{refusal}"
+        );
+        assert!(refusal.contains("binding=foreign"), "{refusal}");
+        assert!(refusal.contains(&format!("owner={owner}")), "{refusal}");
+        assert!(refusal.contains("expected=pj-someone-else"), "{refusal}");
         assert!(!refusal.contains("ck projects approve"), "{refusal}");
     }
 

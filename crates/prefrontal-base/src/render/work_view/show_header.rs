@@ -223,9 +223,10 @@ fn worktree_line(execution: &Map<String, Value>, now_ms: i64, settled: bool) -> 
                 "last commit"
             };
             parts.push(format!(
-                "{label} {} ({}) \"{subject}\"",
+                "{label} {} ({}) \"{subject}\"{}",
                 utc(at),
-                age_since(now_ms, at)
+                age_since(now_ms, at),
+                preserved_mark(commit)
             ));
         }
     } else if !string(execution.get("state")).is_some_and(terminal) {
@@ -248,6 +249,15 @@ fn worktree_line(execution: &Map<String, Value>, now_ms: i64, settled: bool) -> 
         ));
     }
     (!parts.is_empty()).then(|| parts.join(" · "))
+}
+
+/// Tells a reviewer that core, not the worker, made this commit.
+fn preserved_mark(commit: &Map<String, Value>) -> &'static str {
+    if commit.get("preserved").and_then(Value::as_bool) == Some(true) {
+        crate::delivery_review::PRESERVED_COMMIT_MARK
+    } else {
+        ""
+    }
 }
 
 fn live_stall_label(value: &Value, execution: &Map<String, Value>) -> Option<String> {
@@ -803,7 +813,8 @@ pub(super) fn render(value: &Value, now_ms: i64, show_full_file_fence: bool) -> 
                         let subject = newest
                             .and_then(|commit| string(commit.get("subject")))
                             .unwrap_or("");
-                        format!(", newest {} \"{subject}\"", reference(sha))
+                        let mark = newest.and_then(Value::as_object).map_or("", preserved_mark);
+                        format!(", newest {} \"{subject}\"{mark}", reference(sha))
                     });
                 lines.push(format!("branch commits: {count}{tip}"));
             }
@@ -1701,6 +1712,22 @@ mod tests {
             "children 1/3 done",
             "campaign ct_header · dispatch · round 2/3",
         ].join("\n"));
+    }
+
+    #[test]
+    fn show_header_marks_a_commit_core_made_for_the_worker() {
+        let mark = crate::delivery_review::PRESERVED_COMMIT_MARK;
+        let mut value = composite();
+        assert!(!render_work_show(&value, NOW).contains(mark));
+        let execution = &mut value["executions"][2];
+        execution["lastCommit"]["preserved"] = json!(true);
+        execution["branchCommits"]["commits"][0]["preserved"] = json!(true);
+        let text = render_work_show(&value, NOW);
+        assert_eq!(
+            text.matches(&format!("\"Header commit\"{mark}")).count(),
+            2,
+            "{text}"
+        );
     }
 
     #[test]

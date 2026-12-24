@@ -41,6 +41,7 @@ const OTHER_PUBLISHED_PINS: &[&str] = &[
     "tp1:peer_send:fd7251a7343b1b088bfa7dc3c1a8014b74a3083c4796b38b77f971772113e3ca:1",
     "tp1:room:db23b48c000f59ed70668b0e6a596a0b1f0ea2bc6cc291d236f0d3ca94c7067f:1",
     "tp1:room:d0d269063046949a4dcb26a0b7b1c7c6820573a89d9e28e169ed20a3b4f9e34a:1",
+    "tp1:room:2155f71dc26f3d0165d74db6607bf5323c6bc268500408fd14c26c7da0793f8a:1",
 ];
 
 fn current_view_tools() -> impl Iterator<Item = CatalogTool> {

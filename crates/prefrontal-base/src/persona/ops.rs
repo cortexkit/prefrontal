@@ -604,15 +604,6 @@ use super::wire::{
 /// Dispatch one persona wire op. `actor` is the transport-derived
 /// authenticated session identity (route bind identity), never a param.
 /// Always returns a RESULT value: the success shape or the error envelope.
-pub fn dispatch(
-    method: &str,
-    params: Value,
-    actor: Option<AuthenticatedActor>,
-    store: &AlfonsoCoreStore,
-) -> Value {
-    dispatch_with_project(method, params, actor, store, None, None)
-}
-
 pub fn dispatch_with_project(
     method: &str,
     params: Value,

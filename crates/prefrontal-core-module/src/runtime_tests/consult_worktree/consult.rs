@@ -13339,7 +13339,7 @@ async fn evidence_directory_binary_skips_are_recorded_for_local_and_foreign() {
     )
     .unwrap();
     assert!(
-        rendered.contains(&format!("ranges.rs (excerpt: lines 2-3, 8-9 of 12 lines, HEAD {blob})")),
+        rendered.contains(&format!("ranges.rs (excerpt: lines 2-3, 8-9 of 12 lines, blob {blob})")),
         "{rendered}"
     );
     std::fs::remove_file(repo.join("ranges.rs")).unwrap();

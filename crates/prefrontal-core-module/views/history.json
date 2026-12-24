@@ -5385,5 +5385,140 @@
       ],
       "type": "object"
     }
+  },
+  {
+    "tool": "room",
+    "schema_digest": "2155f71dc26f3d0165d74db6607bf5323c6bc268500408fd14c26c7da0793f8a",
+    "semantics": 1,
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "description": "create | invite | join | leave | adjourn | post | list",
+          "enum": [
+            "create",
+            "invite",
+            "join",
+            "leave",
+            "adjourn",
+            "post",
+            "list"
+          ],
+          "type": "string"
+        },
+        "all": {
+          "description": "list: show every room, also those with nothing unread and no post in the last 14 days",
+          "type": "boolean"
+        },
+        "attest": {
+          "description": "The user's exact words to show with this message. For an ask, {\"ask\": \"<ask id>\"} quotes its answer. When the user wrote in the ask's thread instead, add \"entries\": [N, …] with those entries' numbers from ask(action=\"read\"): an ask they never answered has no answer to quote. For their chat message with tag N, {\"user_message\": {\"tag\": N}}. Use it whenever the message relies on what the user said or approved; never paraphrase them as your authority. An entry that can't be verified refuses the whole send.",
+          "items": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "ask": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "entries": {
+                    "description": "Numbers of the user's clarifications to quote, as ask(action=\"read\") numbers them. Without it, only the answer is shown.",
+                    "items": {
+                      "maximum": 9007199254740991,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "ask"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "user_message": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "tag": {
+                        "maximum": 9007199254740991,
+                        "minimum": 1,
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "tag"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "user_message"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "type": "array"
+        },
+        "invitees": {
+          "description": "create: required. Each is {agent} or {agent_id}, with optional display_name and role; [] makes a room with only you",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "agent": {
+                "type": "string"
+              },
+              "agent_id": {
+                "type": "string"
+              },
+              "display_name": {
+                "type": "string"
+              },
+              "role": {
+                "enum": [
+                  "member",
+                  "human"
+                ],
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "reply_to": {
+          "description": "post in an external room: the message ref to answer; the post goes into its thread",
+          "type": "string"
+        },
+        "reply_to_seq": {
+          "description": "post: reply target seq",
+          "type": "number"
+        },
+        "room_id": {
+          "description": "Room id for a room-targeted action",
+          "type": "string"
+        },
+        "text": {
+          "description": "post: text body",
+          "type": "string"
+        },
+        "title": {
+          "description": "create: title",
+          "type": "string"
+        },
+        "urgent": {
+          "description": "post: wake the members it addresses now, past their quiet hours and pacing; with @all, everyone",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "type": "object"
+    }
   }
 ]

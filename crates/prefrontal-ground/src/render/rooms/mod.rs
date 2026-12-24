@@ -390,8 +390,13 @@ fn render_list_case(input: &Value) -> Result<String, RenderError> {
         .get("rows")
         .and_then(Value::as_array)
         .ok_or_else(|| RenderError::invalid("rooms.tool_view list requires rows"))?;
+    let left_out = input.get("leftOut").and_then(Value::as_u64).unwrap_or(0);
+    let left_out = (left_out > 0).then(|| {
+        let rooms = if left_out == 1 { "room" } else { "rooms" };
+        format!("Not shown: {left_out} other {rooms} with nothing unread and no post in the last 14 days. room(action=\"list\", all=true) shows every room.")
+    });
     if rows.is_empty() {
-        return Ok("No rooms yet.".to_string());
+        return Ok(left_out.unwrap_or_else(|| "No rooms yet.".to_string()));
     }
     let mut lines =
         vec!["ROOM_ID\tMODE\tSTATE\tUNREAD\tPENDING_INVITE\tROLE\tRSVP\tTITLE".to_string()];
@@ -428,6 +433,7 @@ fn render_list_case(input: &Value) -> Result<String, RenderError> {
             room.title,
         ));
     }
+    lines.extend(left_out);
     Ok(lines.join("\n"))
 }
 

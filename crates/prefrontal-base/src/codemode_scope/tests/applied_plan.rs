@@ -17,10 +17,10 @@ fn plexus_plugin_catalog_sample() -> Value {
     use sha2::{Digest, Sha256};
 
     let bytes = include_bytes!(
-        "../../../../../test-vectors/plexus-reader-checks/plugin-codemode-v1-pretag/catalog.json"
+        "../../../../../test-vectors/plexus-reader-checks/plugin-codemode-v1/catalog.json"
     );
     let sums = include_str!(
-        "../../../../../test-vectors/plexus-reader-checks/plugin-codemode-v1-pretag/SHA256SUMS"
+        "../../../../../test-vectors/plexus-reader-checks/plugin-codemode-v1/SHA256SUMS"
     );
     assert_eq!(
         sums.trim_end(),

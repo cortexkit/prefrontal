@@ -3150,10 +3150,8 @@ fn check_scoped_carrier_grant(
                 .store
                 .session_scope_for_ref(&stamp.scope_ref)
                 .map_err(|error| subc_protocol::ErrorBody::new("store_error", error.to_string()))?;
-            let sidekick = match row.as_ref().filter(|row| {
-                row.kind == prefrontal_core_store::session_scope::SessionScopeKind::Worker
-                    && row.task_id.is_none()
-            }) {
+            let taskless_worker = authority::current_taskless_worker(row.as_ref(), stamp)?;
+            let sidekick = match taskless_worker {
                 Some(row) => state
                     .store
                     .sidekick_scope_binding(&row.scope_ref)
@@ -3173,14 +3171,7 @@ fn check_scoped_carrier_grant(
             }
             // Taskless worker subjects use their own durable composition for
             // core tool checks.
-            if let Some(session) = row
-                .as_ref()
-                .filter(|row| {
-                    row.kind == prefrontal_core_store::session_scope::SessionScopeKind::Worker
-                        && row.task_id.is_none()
-                })
-                .and_then(|row| row.bound_session.as_deref())
-            {
+            if let Some(session) = taskless_worker.and_then(|row| row.bound_session.as_deref()) {
                 if let Some(composition) = state.manager.repository_session_composition(session) {
                     return carrier_ops::check_session_plan(
                         route.carrier.as_ref(),

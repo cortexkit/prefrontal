@@ -22,11 +22,13 @@ pub async fn offered(
         target.runner_module(),
         target.name(),
         model,
+        Duration::from_secs(3),
     )
     .await
     .map(|model| model.unwrap_or(false))
 }
 
+/// Ask routing whether `harness` on `runner` offers `model`.
 /// `None` means the host is not available; `Some(false)` means the host is
 /// available but does not offer this exact model.
 pub async fn offered_for_host(
@@ -35,6 +37,7 @@ pub async fn offered_for_host(
     runner: &str,
     harness: &str,
     model: &ModelRef,
+    timeout: Duration,
 ) -> Result<Option<bool>, String> {
     if harness == "claude-code" && model.provider != "anthropic" {
         return Ok(Some(false));
@@ -44,11 +47,11 @@ pub async fn offered_for_host(
         .map_err(|error| error.message)?;
     let answer = crate::routing_target::call(
         &consumer,
-        BindIdentity::new(prefrontal_core::MODULE_ID, "agent-hire-choices"),
+        BindIdentity::new(prefrontal_core::MODULE_ID, "head-choices"),
         None,
         host_choices_request(runner, harness),
         CallOptions {
-            timeout: Duration::from_secs(3),
+            timeout,
             ..CallOptions::default()
         },
     )
@@ -60,7 +63,7 @@ pub async fn offered_for_host(
     }
 }
 
-fn host_choices_request(runner: &str, harness: &str) -> Vec<u8> {
+pub fn host_choices_request(runner: &str, harness: &str) -> Vec<u8> {
     let mut params = json!({"runner_module": runner});
     if runner != "broca" {
         params["harness"] = json!(harness);
@@ -86,7 +89,7 @@ struct Choice {
     variants: Vec<String>,
 }
 
-fn model_served(body: &[u8], model: &ModelRef) -> Result<bool, String> {
+pub fn model_served(body: &[u8], model: &ModelRef) -> Result<bool, String> {
     let reply: ChoicesReply = serde_json::from_slice(body)
         .map_err(|error| format!("decode route.head_choices: {error}"))?;
     Ok(reply.result.models.iter().any(|choice| {
@@ -99,7 +102,7 @@ fn model_served(body: &[u8], model: &ModelRef) -> Result<bool, String> {
     }))
 }
 
-fn harness_unavailable(error: &ErrorBody) -> bool {
+pub fn harness_unavailable(error: &ErrorBody) -> bool {
     error.code == "no_route"
         && error.detail.as_ref().and_then(|d| d["reason"].as_str()) == Some("harness_unavailable")
 }

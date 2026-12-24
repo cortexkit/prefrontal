@@ -1,5 +1,29 @@
 use super::*;
 
+impl AlfonsoCoreStore {
+    /// Of `room_ids`, the rooms whose newest post was made at or after `since_ms`.
+    pub fn rooms_posted_since<'a>(
+        &self,
+        room_ids: impl IntoIterator<Item = &'a str>,
+        since_ms: i64,
+    ) -> Result<std::collections::HashSet<String>, crate::CoreStoreError> {
+        self.with_read(|c| {
+            let mut newest = c.prepare(
+                "SELECT created_at FROM room_events WHERE room_id=?1 AND kind='post'
+                  ORDER BY seq DESC LIMIT 1",
+            )?;
+            let mut posted = std::collections::HashSet::new();
+            for room_id in room_ids {
+                let at: Option<i64> = newest.query_row([room_id], |row| row.get(0)).optional()?;
+                if at.is_some_and(|at| at >= since_ms) {
+                    posted.insert(room_id.to_owned());
+                }
+            }
+            Ok(posted)
+        })
+    }
+}
+
 /// `list_rooms_for_user`'s rows read on `c`, board choice included.
 pub(crate) fn list_rooms_for_user_in(
     c: &Connection,

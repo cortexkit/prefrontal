@@ -241,7 +241,7 @@ async fn registered_sidekick_reader_wire_search_is_admitted_and_budgeted() {
             .with_principal(Principal::Reserved {
                 module_id: "broca".into(),
             })
-            .with_scope(stamp),
+            .with_scope(stamp.clone()),
         )
         .await;
     // The runner pins the definition in the sidekick's plan. That is the search
@@ -284,5 +284,19 @@ async fn registered_sidekick_reader_wire_search_is_admitted_and_budgeted() {
         plexus.calls.lock().unwrap().len() as u64,
         WEB_SEARCH_CALL_BUDGET
     );
+    // The session's next run holds the scope under a new epoch. A route that
+    // still carries the earlier epoch must not keep the reader's access.
+    let mut stale = stamp;
+    stale.scope_epoch += 1;
+    let context = RouteContext {
+        scope: Some(stale),
+        carrier: Some(Principal::Reserved {
+            module_id: "broca".into(),
+        }),
+        ..f.head.clone()
+    };
+    let refusal =
+        check_scoped_carrier_grant(&f.state, Some(&context), "web_search", &json!({})).unwrap_err();
+    assert_eq!(refusal.code, "session_scope_epoch_mismatch");
     module.shutdown().await;
 }

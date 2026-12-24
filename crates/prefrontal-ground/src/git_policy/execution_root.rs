@@ -32,6 +32,13 @@ pub fn refusal(code: &str, root: &str, binding: &str, approval: &str) -> String 
     format!("{code}: root {root}; binding={binding}; approval={approval}. Run `ck projects approve {root}`; if project identity is unavailable, retry after Entorhinal recovers.")
 }
 
+/// The folder belongs to a project other than `expected`. Approving it can't
+/// put it into `expected`, so this refusal must not send the reader to
+/// `ck projects approve`.
+pub fn foreign_root_refusal(root: &str, owner: &str, expected: &str) -> String {
+    format!("root_not_in_project: root {root}; binding=foreign; owner={owner}; expected={expected}. This folder belongs to another project, so approving it doesn't help. Choose a folder of the expected project; for work in this folder, ask the Fonso of the project that owns it.")
+}
+
 pub fn binding_container(
     config: &crate::worktree::WorktreesConfig,
     binding: &ExecutionBinding,

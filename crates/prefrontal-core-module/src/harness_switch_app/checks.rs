@@ -1,15 +1,17 @@
-use super::{Harness, Model, BROCA, THALAMUS};
+use super::{Harness, Model};
 use prefrontal_base::harness_move::{
     sealed::HistoryRefusal,
     start::{SourceDeclarations, StartRefusal},
     DriverRegistry,
 };
-use prefrontal_base::{catalog_follower, entorhinal_sessions, route_open, routing_target};
+use prefrontal_base::{
+    agent_hire::head_choices, catalog_follower, entorhinal_sessions, route_open,
+    runner_head::ModelRef,
+};
 use prefrontal_core_store::runner_head::{switch_harness::SwitchHistory, RunnerHeadBinding};
-use serde::Deserialize;
-use serde_json::{json, Value};
-use subc_client_rs::{CallError, CallOptions, CatalogList};
-use subc_protocol::{BindIdentity, ErrorBody, RouteTarget};
+use serde_json::Value;
+use subc_client_rs::{CallOptions, CatalogList};
+use subc_protocol::{BindIdentity, RouteTarget};
 
 #[derive(Clone, Copy)]
 pub(super) enum AgentWhere {
@@ -122,28 +124,22 @@ impl StartReads for Live<'_> {
     }
 
     async fn head_choices(&self, target: Harness, model: &Model) -> Result<bool, String> {
-        let consumer = catalog_follower::shared_daemon_catalog_consumer(
+        head_choices::offered_for_host(
             self.connection_file,
             &self.runtime.catalog_consumer(),
+            target.runner_module(),
+            target.name(),
+            &ModelRef {
+                provider: model.provider.clone(),
+                model: model.model.clone(),
+                variant: model.variant.clone(),
+                service_tier: None,
+            },
+            super::START_READ_TIMEOUT,
         )
         .await
-        .map_err(|error| error.message)?;
-        let answer = routing_target::call(
-            &consumer,
-            BindIdentity::new(prefrontal_core::MODULE_ID, "harness-switch-choices"),
-            None,
-            head_choices_request(target),
-            CallOptions {
-                timeout: super::START_READ_TIMEOUT,
-                ..CallOptions::default()
-            },
-        )
-        .await;
-        match answer {
-            Ok(body) => model_served(&body, model),
-            Err(CallError::Module(error)) if harness_unavailable(&error) => Ok(false),
-            Err(error) => Err(format!("route.head_choices: {error}")),
-        }
+        // A harness that isn't hosted here offers no model either.
+        .map(|offered| offered.unwrap_or(false))
     }
 
     async fn catalog(&self) -> Result<CatalogList, String> {
@@ -214,48 +210,4 @@ impl StartReads for Live<'_> {
             Err(error) => Err(unread(error)),
         }
     }
-}
-
-pub(super) fn head_choices_request(target: Harness) -> Vec<u8> {
-    let params = match target {
-        Harness::Broca => json!({"runner_module": BROCA}),
-        _ => json!({"runner_module": THALAMUS, "harness": target.name()}),
-    };
-    serde_json::to_vec(&json!({"method": "route.head_choices", "params": params}))
-        .expect("route.head_choices request serializes")
-}
-
-#[derive(Deserialize)]
-struct ChoicesReply {
-    result: Choices,
-}
-
-#[derive(Deserialize)]
-struct Choices {
-    models: Vec<Choice>,
-}
-
-#[derive(Deserialize)]
-struct Choice {
-    provider: String,
-    model: String,
-    variants: Vec<String>,
-}
-
-pub(super) fn model_served(body: &[u8], model: &Model) -> Result<bool, String> {
-    let reply: ChoicesReply = serde_json::from_slice(body)
-        .map_err(|error| format!("decode route.head_choices: {error}"))?;
-    Ok(reply.result.models.iter().any(|choice| {
-        choice.provider == model.provider
-            && choice.model == model.model
-            && model
-                .variant
-                .as_ref()
-                .is_none_or(|variant| choice.variants.contains(variant))
-    }))
-}
-
-pub(super) fn harness_unavailable(error: &ErrorBody) -> bool {
-    error.code == "no_route"
-        && error.detail.as_ref().and_then(|d| d["reason"].as_str()) == Some("harness_unavailable")
 }
