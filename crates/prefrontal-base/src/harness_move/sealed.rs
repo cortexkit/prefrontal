@@ -16,15 +16,28 @@ pub struct HistoryFacts<'a> {
     pub runner_requires_parts: bool,
     pub source: Option<&'a SealedStores>,
     pub destination: Option<&'a SealedStores>,
+    /// Why the destination couldn't read the chat's messages, although it reads
+    /// their stores. `None` when it can, and between harnesses of one module,
+    /// where nothing is compared.
+    pub missing_format: Option<&'a contract::MissingFormat>,
     pub compaction_provider: bool,
+    /// Whether a runner can copy a whole chat between the two harnesses.
+    pub can_copy: bool,
 }
 
-/// Why a chat that depends on its parts can't switch now.
+/// Why a chat can't switch now, because its messages can't stay behind and it
+/// can't be copied either.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum HistoryRefusal {
     SourceCannotSeal,
     DestinationCannotSeal,
     DestinationCannotReadParts,
+    /// The source is too old to say which record formats the chat needs, or it
+    /// can't tell for this chat.
+    SourceOutdated,
+    /// The destination lacks a record format that the chat needs, or is too old
+    /// to say which ones it reads.
+    DestinationOutdated,
     CompactionProviderCannotFollow,
 }
 
@@ -33,20 +46,42 @@ impl HistoryRefusal {
     /// `harness_switch_app`.
     pub fn code(self) -> &'static str {
         match self {
-            Self::SourceCannotSeal => "sealed_history_source_unsupported",
-            Self::DestinationCannotSeal => "sealed_history_destination_unsupported",
+            Self::SourceCannotSeal | Self::SourceOutdated => "sealed_history_source_unsupported",
+            Self::DestinationCannotSeal | Self::DestinationOutdated => {
+                "sealed_history_destination_unsupported"
+            }
             Self::DestinationCannotReadParts => "sealed_history_parts_unreadable",
             Self::CompactionProviderCannotFollow => "sealed_history_compaction_unsupported",
         }
     }
 }
 
+impl From<&contract::MissingFormat> for HistoryRefusal {
+    fn from(missing: &contract::MissingFormat) -> Self {
+        use contract::MissingFormat::*;
+        match missing {
+            NeededUnknown | BothUnknown => Self::SourceOutdated,
+            Name { .. } | ReadableUnknown => Self::DestinationOutdated,
+            // A reason that a later contract adds must refuse as well.
+            _ => Self::DestinationOutdated,
+        }
+    }
+}
+
 /// Choose the kind of switch before anything is frozen or held. A chat that
 /// depends on its parts is never copied: the copy would lack its older messages.
+/// An outdated program is also named when no runner can copy this pair, because
+/// an update lets the chat move. The other obstacles then answer `Copy`, and the
+/// checks of a copy refuse the pair.
 pub fn choose_history(facts: HistoryFacts<'_>) -> Result<SwitchHistory, HistoryRefusal> {
     match sealing_obstacle(&facts) {
         None => Ok(SwitchHistory::Sealed),
         Some(refusal) if depends_on_parts(&facts) => Err(refusal),
+        Some(refusal @ (HistoryRefusal::SourceOutdated | HistoryRefusal::DestinationOutdated))
+            if !facts.can_copy =>
+        {
+            Err(refusal)
+        }
         Some(_) => Ok(SwitchHistory::Copy),
     }
 }
@@ -67,6 +102,9 @@ fn sealing_obstacle(facts: &HistoryFacts<'_>) -> Option<HistoryRefusal> {
     let parts = facts.stored_parts.unwrap_or_default();
     if !readable(&source.store) || !parts.iter().all(|part| readable(&part.store)) {
         return Some(HistoryRefusal::DestinationCannotReadParts);
+    }
+    if let Some(missing) = facts.missing_format {
+        return Some(missing.into());
     }
     (!facts.compaction_provider).then_some(HistoryRefusal::CompactionProviderCannotFollow)
 }

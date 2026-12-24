@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use prefrontal_base::catalog_follower::contains_management_operation;
 use prefrontal_base::fetch_plan::admission::{describe_advertises_plans, LLM_RUNNER_V1};
-use prefrontal_base::harness_move::start::{open_switch, NewSwitch};
+use prefrontal_base::harness_move::start::{copy_can_move, open_switch, NewSwitch};
 use prefrontal_base::runner_head::{declares_group, ADOPT_GROUP, OP_HOST_START, OP_SESSION_ADOPT};
 use prefrontal_core_store::runner_head::switch_harness::{
     app::{
@@ -494,7 +494,7 @@ async fn move_checks(
         .filter(|source| source.adopted_at_ms.is_some())
         .ok_or(Refusal("harness_unsupported", None))?;
 
-    if !copy_can_move(&source, harness) {
+    if !copy_can_move(&source, harness.name()) {
         let catalog = known(reads.catalog()).await?;
         if !can_choose(&catalog, &source, harness)
             || chosen(reads, &source, harness).await? != SwitchHistory::Sealed
@@ -529,13 +529,6 @@ async fn move_checks(
         }
     }
     Ok((source, SwitchHistory::Copy))
-}
-
-/// The pairs whose whole chat a runner can translate into the new harness.
-fn copy_can_move(source: &RunnerHeadBinding, harness: Harness) -> bool {
-    source.runner_module == THALAMUS
-        && matches!(source.harness.as_str(), "opencode2" | "claude-code")
-        && !matches!(harness, Harness::Pi)
 }
 
 /// Whether every module that has a say in how the history moves is there to be

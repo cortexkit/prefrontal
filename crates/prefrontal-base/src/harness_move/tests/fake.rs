@@ -130,6 +130,10 @@ impl SealedRunner for Fake {
         panic!("a running copy switch asked what a runner declares")
     }
 
+    async fn needed_formats(&self, _: &RunnerHeadBinding) -> CallResult<Option<Formats>> {
+        panic!("a running copy switch asked what its chat needs")
+    }
+
     async fn freeze_sealed(
         &self,
         _: &RunnerHeadBinding,

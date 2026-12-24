@@ -3,6 +3,7 @@
 //! The list of harnesses a chat can go to asks for the same choice, so it can't
 //! announce another kind of switch than the start then makes.
 
+use cortexkit_role_llm_runner::sealed::missing_format;
 use prefrontal_core_store::{
     runner_head::{
         switch_harness::{StartSwitch, SwitchHistory},
@@ -11,9 +12,10 @@ use prefrontal_core_store::{
     AlfonsoCoreStore, CoreStoreError,
 };
 use serde_json::Value;
+use tokio::sync::OnceCell;
 
 use super::{
-    ports::{CallFailure, SealedStores},
+    ports::{CallFailure, CallResult, Formats, SealedStores},
     sealed::{choose_history, HistoryFacts, HistoryRefusal},
     DriverRegistry,
 };
@@ -47,6 +49,13 @@ pub fn runner_module(harness: &str) -> &'static str {
     } else {
         "thalamus-harness"
     }
+}
+
+/// The pairs whose whole chat a runner can translate into the new harness.
+pub fn copy_can_move(source: &RunnerHeadBinding, harness: &str) -> bool {
+    source.runner_module == "thalamus-harness"
+        && matches!(source.harness.as_str(), "opencode2" | "claude-code")
+        && harness != "pi"
 }
 
 /// The name people see for a harness.
@@ -91,6 +100,10 @@ pub fn open_switch(
 pub struct SourceDeclarations {
     stores: Option<SealedStores>,
     compaction_provider: bool,
+    /// The record formats the chat needs. They are read when the first harness
+    /// of another module asks for them, and that answer, also a failed one,
+    /// serves every other harness.
+    needed_formats: OnceCell<CallResult<Option<Formats>>>,
 }
 
 impl DriverRegistry {
@@ -109,6 +122,7 @@ impl DriverRegistry {
         Ok(SourceDeclarations {
             stores,
             compaction_provider,
+            needed_formats: OnceCell::new(),
         })
     }
 
@@ -120,11 +134,37 @@ impl DriverRegistry {
         harness: &str,
     ) -> Result<SwitchHistory, StartRefusal> {
         let shared = self.shared();
+        let module = runner_module(harness);
         let to = shared
-            .sealed_runner(runner_module(harness))
-            .sealed_stores(runner_module(harness), harness)
+            .sealed_runner(module)
+            .sealed_stores(module, harness)
             .await
             .map_err(StartRefusal::DeclarationUnread)?;
+        // One module is the same program on both sides: it reads what it wrote.
+        let missing = match (&declared.stores, &to) {
+            (Some(_), Some(to)) if source.runner_module != module => {
+                let needed = declared
+                    .needed_formats
+                    .get_or_init(|| {
+                        shared
+                            .sealed_runner(&source.runner_module)
+                            .needed_formats(source)
+                    })
+                    .await
+                    .as_ref()
+                    .map_err(|failure| StartRefusal::DeclarationUnread(failure.clone()))?;
+                missing_format(needed.as_ref(), to.formats.as_ref()).err()
+            }
+            _ => None,
+        };
+        if let Some(missing) = &missing {
+            tracing::info!(
+                agent_id = source.agent_id,
+                harness,
+                %missing,
+                "the harness can't be shown to read this chat's messages"
+            );
+        }
         let stored = shared.store.runner_head_sealed_parts(&source.agent_id)?;
         choose_history(HistoryFacts {
             stored_parts: stored.as_deref(),
@@ -132,7 +172,9 @@ impl DriverRegistry {
                 && shared.store.runner_head_chat_depends_on_parts(source)?,
             source: declared.stores.as_ref(),
             destination: to.as_ref(),
+            missing_format: missing.as_ref(),
             compaction_provider: declared.compaction_provider,
+            can_copy: copy_can_move(source, harness),
         })
         .map_err(StartRefusal::History)
     }

@@ -3,7 +3,10 @@
 
 use std::collections::BTreeMap;
 
-use cortexkit_role_llm_runner::{capabilities::SEALED_HISTORY, ops, vectors};
+use cortexkit_role_llm_runner::{
+    capabilities::{self, SEALED_HISTORY},
+    ops, vectors,
+};
 use prefrontal_base::harness_move::start::NewSwitch;
 use prefrontal_core_module::harness_move_clients;
 use prefrontal_core_store::runner_head::switch_harness::SwitchHistory;
@@ -12,6 +15,8 @@ use tokio::sync::{mpsc, oneshot};
 use super::{owners::Reply, *};
 
 const ID: &str = "sealed-round";
+/// The session that a read of a harness's own description names.
+const DESCRIBE: &str = "prefrontal-switch-describe";
 const PAIRS: [(&str, &str); 3] = [
     ("opencode2", "claude-code"),
     ("opencode2", BROCA),
@@ -34,13 +39,28 @@ fn runner(harness: &str) -> &'static str {
     }
 }
 
-/// Both runners answer with the contract's samples.
+/// A freeze sample as a runner answers it that names the chat's formats.
+fn frozen(sample: &str) -> Value {
+    let mut answer = recorded(sample);
+    answer["sealed"]["formats"] = recorded("head-sealed-formats.json")["sealed_formats"].take();
+    answer
+}
+
+/// Both runners answer with the contract's samples, and each reads the other's
+/// parts.
 fn answer(call: &Call) -> Option<Reply> {
     if !matches!(call.owner.as_str(), THALAMUS | BROCA) {
         return None;
     }
     let result = match call.method.as_str() {
-        ops::HARNESS_MOVE_FREEZE => recorded("freeze-does-not-fit.json"),
+        "role.describe" if call.route["identity"]["session"] == DESCRIBE => {
+            let mut describe = sealing_describe(&call.owner, &[&call.owner, "maple", "cedar"]);
+            let mut formats = recorded("head-sealed-formats.json")["sealed_formats"].take();
+            formats[&call.owner] = json!(["record/v1"]);
+            describe["sealed_history"]["formats"] = formats;
+            describe
+        }
+        ops::HARNESS_MOVE_FREEZE => frozen("freeze-does-not-fit.json"),
         ops::HARNESS_MOVE_EXPORT => recorded("export-answer.json"),
         // The id of the new session is the harness's own, not the name.
         ops::HARNESS_MOVE_IMPORT => recorded("import-answer.json"),
@@ -340,12 +360,12 @@ async fn a_round_of_a_chat_without_a_summary_sends_an_empty_list_and_leaves_it_f
 
 /// The old session has no compaction provider, and its messages in use fit.
 fn answer_without_list(call: &Call) -> Option<Reply> {
-    let sample = match call.method.as_str() {
-        ops::HARNESS_MOVE_FREEZE => "freeze-fits.json",
-        ops::HARNESS_MOVE_IMPORT => "import-answer-no-list.json",
+    let result = match call.method.as_str() {
+        ops::HARNESS_MOVE_FREEZE => frozen("freeze-fits.json"),
+        ops::HARNESS_MOVE_IMPORT => recorded("import-answer-no-list.json"),
         _ => return answer(call),
     };
-    Some(Reply::Answer(Ok(json!({ "result": recorded(sample) }))))
+    Some(Reply::Answer(Ok(json!({ "result": result }))))
 }
 
 #[tokio::test]
@@ -650,8 +670,7 @@ async fn only_a_switch_where_everyone_declares_the_group_uses_the_new_calls() {
             .calls()
             .into_iter()
             .filter(|call| {
-                call.method == "role.describe"
-                    && call.route["identity"]["session"] == "prefrontal-switch-describe"
+                call.method == "role.describe" && call.route["identity"]["session"] == DESCRIBE
             })
             .map(|call| call.route["identity"]["harness"].clone())
             .collect();
@@ -659,6 +678,111 @@ async fn only_a_switch_where_everyone_declares_the_group_uses_the_new_calls() {
             asked.contains(&json!("opencode2")) && asked.contains(&json!("claude-code")),
             "{asked:?}"
         );
+        rig.close().await;
+    }
+}
+
+/// A chat on Model Runner, and Third-Party Harnesses as recorded. The head names
+/// `needed` for the chat, or fails with `needed`.
+async fn listed_from_model_runner(needed: Result<Value, Value>) -> (Rig, Value) {
+    let mut rig = Rig::new(BROCA, false).await;
+    let describe: Value = serde_json::from_str(include_str!(
+        "../../../../../../test-vectors/thalamus-sealed-history-describe-v3/with-sealed-history.json"
+    ))
+    .unwrap();
+    for harness in ["opencode2", "claude-code", "antigravity", "pi"] {
+        rig.owners.describe_thalamus(harness, describe.clone());
+    }
+    rig.owners
+        .follows_sealed_history
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    rig.owners.script(move |call| {
+        let answer = match (call.owner.as_str(), call.method.as_str()) {
+            (BROCA, "role.describe") => {
+                let mut describe = sealing_describe(BROCA, &[BROCA, THALAMUS]);
+                let moves = capabilities::HARNESS_MOVE;
+                describe["capabilities"] = json!([SEALED_HISTORY, moves]);
+                let served = describe["majors"][0]["ops"].as_array_mut().unwrap();
+                served.extend(
+                    capabilities::group_ops(moves)
+                        .unwrap()
+                        .iter()
+                        .map(|op| json!(op)),
+                );
+                describe["harness_move"] = json!({
+                    "format":"harness-move/v1", "exports":[BROCA], "imports":[BROCA], "within":[],
+                });
+                Ok(json!({ "result": describe }))
+            }
+            (BROCA, "session.head") => needed.clone().map(|formats| {
+                let mut head = recorded("head-sealed-formats.json");
+                head["sealed_formats"] = formats;
+                json!({ "result": head })
+            }),
+            _ => return None,
+        };
+        Some(Reply::Answer(answer))
+    });
+    let list = rig.request(app::TARGETS, json!({"agentId": AGENT})).await;
+    (rig, list["targets"].clone())
+}
+
+/// The old chat is asked once per list, on its own route, and what it needs is
+/// compared with what each harness describes.
+#[tokio::test]
+async fn a_list_reads_the_head_once_and_offers_what_can_read_the_chat() {
+    let known = json!({"broca": ["record-fields/v18", "session-storage/v1"]});
+    let newer = json!({"broca": ["record-fields/v18", "record-fields/v9999"]});
+    for (needed, offered) in [
+        (Ok(known), Some(true)),
+        (Ok(newer), Some(false)),
+        (
+            Err(json!({"code":"module_restarting", "message":"restarting"})),
+            None,
+        ),
+    ] {
+        let (rig, list) = listed_from_model_runner(needed).await;
+        let entry = |harness: &str| {
+            let entries = list.as_array().unwrap();
+            entries.iter().find(|entry| entry["harness"] == harness)
+        };
+        for harness in ["opencode2", "claude-code", "antigravity"] {
+            let entry = entry(harness);
+            assert_eq!(
+                entry.is_some(),
+                offered.is_some(),
+                "{:?}",
+                rig.logs.entries()
+            );
+            match offered {
+                None => {}
+                Some(true) => assert_eq!(entry.unwrap()["history"], "sealed", "{list}"),
+                Some(false) => {
+                    assert_eq!(entry.unwrap()["offered"], false, "{list}");
+                    assert_eq!(
+                        entry.unwrap()["reason"],
+                        "sealed_history_destination_unsupported"
+                    );
+                }
+            }
+        }
+        let calls = rig.owners.calls();
+        let heads: Vec<_> = calls
+            .iter()
+            .filter(|call| call.method == "session.head")
+            .collect();
+        assert_eq!(heads.len(), 1);
+        assert_eq!(heads[0].params, json!({}));
+        assert_eq!(
+            heads[0].route["identity"],
+            json!(BindIdentity::new(BROCA, app::tests::OLD))
+        );
+        let named = rig
+            .logs
+            .entries()
+            .iter()
+            .any(|entry| format!("{entry:?}").contains("record-fields/v9999"));
+        assert_eq!(named, offered == Some(false));
         rig.close().await;
     }
 }

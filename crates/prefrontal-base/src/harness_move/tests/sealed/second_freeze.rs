@@ -94,7 +94,10 @@ async fn a_source_that_does_not_move_the_border_keeps_the_first_one() {
                     code: "future_owner_error".into(),
                     message: "refused".into(),
                 }),
-                _ => Ok(Answer::Accepted(SealedFreeze::Frozen(None))),
+                _ => Ok(Answer::Accepted(SealedFreeze::Frozen {
+                    history: None,
+                    formats: None,
+                })),
             })
         });
         rig.switch(ID, "claude-code").await;
@@ -118,16 +121,17 @@ async fn a_lost_connection_is_never_taken_for_a_refusal() {
 async fn a_second_list_that_does_not_match_stops_the_switch() {
     let rig = long_chat();
     rig.world.state().polls_again = Box::new(|_| {
-        Some(Ok(Answer::Accepted(SealedFreeze::Frozen(Some(
-            SealedHistory {
+        Some(Ok(Answer::Accepted(SealedFreeze::Frozen {
+            history: Some(SealedHistory {
                 parts: vec![part(THALAMUS, 2, 7)],
                 fits: true,
                 through: NewestMessage {
                     mid: "m10".into(),
                     source_entry: 10,
                 },
-            },
-        )))))
+            }),
+            formats: None,
+        })))
     });
     rig.switch(ID, "claude-code").await;
     let detail = rig.assert_stopped_at(FIRST, SwitchStopCode::SealedHistoryMismatch);

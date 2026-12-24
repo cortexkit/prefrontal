@@ -56,6 +56,10 @@ fn parts_of(name: &str) -> Vec<SealedPart> {
     stored_parts(serde_json::from_str::<Vec<WirePart>>(raw(name)).unwrap())
 }
 
+fn formats_of(head: &str) -> Formats {
+    parse(json_of(head)["sealed_formats"].clone()).unwrap()
+}
+
 fn refused(refusal: &Value) -> WireReply {
     let mut error = refusal.clone();
     error["message"] = json!("owner refusal");
@@ -148,6 +152,7 @@ fn every_freeze_answer_says_where_the_chat_stands() {
             },
         })
     };
+    let answered = |history, formats| SealedFreeze::Frozen { history, formats };
     for (name, expected) in [
         (
             "freeze-sealing.json",
@@ -157,12 +162,13 @@ fn every_freeze_answer_says_where_the_chat_stands() {
             },
         ),
         ("freeze-draining.json", SealedFreeze::Busy(None)),
-        ("freeze-fits.json", SealedFreeze::Frozen(frozen(true))),
+        ("freeze-fits.json", answered(frozen(true), None)),
+        ("freeze-does-not-fit.json", answered(frozen(false), None)),
         (
-            "freeze-does-not-fit.json",
-            SealedFreeze::Frozen(frozen(false)),
+            "freeze-formats.json",
+            answered(frozen(true), Some(formats_of("head-sealed-formats.json"))),
         ),
-        ("freeze-no-seal.json", SealedFreeze::Frozen(None)),
+        ("freeze-no-seal.json", answered(None, None)),
     ] {
         assert_eq!(
             decode_freeze(answer_of(name)),
@@ -564,22 +570,35 @@ fn a_runner_seals_only_when_it_declares_the_group_correctly() {
         Ok(Some(SealedStores {
             store: "maple".into(),
             reads: vec!["maple".into(), "cedar".into()],
+            formats: None,
         }))
+    );
+    let named = json_of("describe-member-formats.json");
+    assert_eq!(
+        stores(sealing_describe(named.clone()))
+            .unwrap()
+            .unwrap()
+            .formats,
+        Some(parse(named["formats"].clone()).unwrap())
     );
     // Thalamus as it answers with sealed history switched on and off.
     let recorded = |text| serde_json::from_str::<Value>(text).unwrap();
+    let with = recorded(include_str!(
+        "../../../../../test-vectors/thalamus-sealed-history-describe-v3/with-sealed-history.json"
+    ));
+    let formats: Formats = parse(with["sealed_history"]["formats"].clone()).unwrap();
+    assert!(formats["broca"].contains(&"record-fields/v18".into()));
     assert_eq!(
-        stores(recorded(include_str!(
-            "../../../../../test-vectors/thalamus-sealed-history-describe-v2/with-sealed-history.json"
-        ))),
+        stores(with),
         Ok(Some(SealedStores {
             store: "thalamus-harness".into(),
             reads: vec!["thalamus-harness".into(), "broca".into()],
+            formats: Some(formats),
         }))
     );
     assert_eq!(
         stores(recorded(include_str!(
-            "../../../../../test-vectors/thalamus-sealed-history-describe-v2/without-sealed-history.json"
+            "../../../../../test-vectors/thalamus-sealed-history-describe-v3/without-sealed-history.json"
         ))),
         Ok(None)
     );
@@ -601,6 +620,31 @@ fn a_runner_seals_only_when_it_declares_the_group_correctly() {
             "{field}"
         );
     }
+}
+
+/// Only the runner itself can say that it can't tell. No answer, or one that
+/// can't be read, says nothing about the chat.
+#[test]
+fn a_chats_needed_formats_are_named_unknown_or_unanswered() {
+    let mut head = json_of("head-sealed-formats.json");
+    assert_eq!(
+        decode_needed_formats(answer_of("head-sealed-formats.json")),
+        Ok(Some(formats_of("head-sealed-formats.json")))
+    );
+    head.as_object_mut().unwrap().remove("sealed_formats");
+    assert_eq!(decode_needed_formats(WireReply::Result(head)), Ok(None));
+    for code in ["session_not_found", "future_code"] {
+        let refusal = refused(&json!({ "code": code }));
+        assert_eq!(decode_needed_formats(refusal), Ok(None), "{code}");
+    }
+    assert!(matches!(
+        decode_needed_formats(refused(&json!({"code":"module_restarting"}))),
+        Err(CallFailure::Transport { .. })
+    ));
+    assert_eq!(
+        decode_needed_formats(WireReply::Result(json!({}))),
+        Err(CallFailure::UnreadableReply)
+    );
 }
 
 #[test]

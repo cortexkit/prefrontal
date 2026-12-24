@@ -10,6 +10,7 @@ use cortexkit_role_llm_runner::{
     errors,
     harness_move::{Model, FORMAT},
     ops,
+    read::HeadMeta,
     sealed::{
         ExportAnswer, ExportRequest, FreezeAnswer, FreezeDestination, FreezeRequest,
         FreezeSealedRequest, ImportPackage, ImportReply, ImportRequest as WireImport, LeaveAnswer,
@@ -27,6 +28,7 @@ use crate::llm_runner_consumer::refusal_rule;
 
 const OP_INSTALL_VIEW: &str = "session.install_view";
 const OP_DESCRIBE: &str = "role.describe";
+const OP_HEAD: &str = "session.head";
 
 impl Clients {
     /// Call a chat on its own route. The old chat and a session that is dropped
@@ -74,6 +76,10 @@ impl SealedRunner for Clients {
             )
             .await?;
         decode_stores(reply)
+    }
+
+    async fn needed_formats(&self, source: &RunnerHeadBinding) -> CallResult<Option<Formats>> {
+        decode_needed_formats(self.sealed_call(&source.into(), OP_HEAD, json!({})).await?)
     }
 
     async fn freeze_sealed(
@@ -196,7 +202,23 @@ pub(super) fn decode_stores(reply: WireReply) -> CallResult<Option<SealedStores>
     Ok(describe.sealed_history.map(|member| SealedStores {
         store: member.store,
         reads: member.reads,
+        formats: member.formats,
     }))
+}
+
+/// A runner that refuses the read can't tell. The daemon's own refusal says only
+/// that the runner wasn't reached, so it stays an error.
+pub(super) fn decode_needed_formats(reply: WireReply) -> CallResult<Option<Formats>> {
+    match reply {
+        WireReply::Result(head) => Ok(parse::<HeadMeta>(head)?.sealed_formats),
+        WireReply::Error(error) => {
+            let Refused { code, message } = refusal_body(&error)?;
+            if refusal_rule::daemon_route_refusal("", &code) {
+                return Err(CallFailure::route_refused(code, message));
+            }
+            Ok(None)
+        }
+    }
 }
 
 /// The contract's requests name a model by provider and model only. The chosen
@@ -267,17 +289,23 @@ pub(super) fn decode_freeze(reply: WireReply) -> CallResult<Answer<SealedFreeze,
                 Some(reason) if !passes_while_frozen(&reason) => SealedFreeze::Paused(reason),
                 reason => SealedFreeze::Busy(reason.map(paused_blocker)),
             }),
-            (true, None, None) => Ok(SealedFreeze::Frozen(None)),
+            (true, None, None) => Ok(SealedFreeze::Frozen {
+                history: None,
+                formats: None,
+            }),
             (true, None, Some(sealed)) => {
                 let through = freeze.through.ok_or(CallFailure::UnreadableReply)?;
-                Ok(SealedFreeze::Frozen(Some(SealedHistory {
-                    parts: stored_parts(sealed.parts),
-                    fits: sealed.fits,
-                    through: NewestMessage {
-                        mid: through.mid,
-                        source_entry: through.source_entry,
-                    },
-                })))
+                Ok(SealedFreeze::Frozen {
+                    history: Some(SealedHistory {
+                        parts: stored_parts(sealed.parts),
+                        fits: sealed.fits,
+                        through: NewestMessage {
+                            mid: through.mid,
+                            source_entry: through.source_entry,
+                        },
+                    }),
+                    formats: sealed.formats,
+                })
             }
             // Still sealing means not frozen, so it can't be idle as well.
             (true, Some(_), _) => Err(CallFailure::UnreadableReply),

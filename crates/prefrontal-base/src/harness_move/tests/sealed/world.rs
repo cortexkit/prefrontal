@@ -37,6 +37,18 @@ pub const FIRST: &str = "ses_first";
 /// Messages the model still sees after a summary; the ones before them are closed.
 const IN_USE: u64 = 3;
 
+/// Both stores with these format names.
+pub fn formats(names: &[&str]) -> Formats {
+    ["broca", "thalamus-harness"]
+        .map(|store| {
+            (
+                store.into(),
+                names.iter().map(|&name| name.into()).collect(),
+            )
+        })
+        .into()
+}
+
 pub fn refused(code: &str) -> Refused {
     Refused {
         code: code.into(),
@@ -103,6 +115,13 @@ pub struct State {
     pub view: Value,
     pub stop: Option<(usize, Stop)>,
     pub seals: bool,
+    /// What a runner's describe says it reads, or that it doesn't answer.
+    pub readable: CallResult<Option<Formats>>,
+    /// What the old chat's `session.head` says it needs.
+    pub needed: CallResult<Option<Formats>>,
+    pub head_reads: usize,
+    /// What the frozen chat needs.
+    pub frozen_formats: Option<Formats>,
     pub compaction: bool,
     /// What the last model request took.
     pub size: u64,
@@ -260,10 +279,22 @@ impl World {
 #[async_trait]
 impl SealedRunner for World {
     async fn sealed_stores(&self, runner: &str, _: &str) -> CallResult<Option<SealedStores>> {
-        Ok(self.state().seals.then(|| SealedStores {
+        let state = self.state();
+        let formats = state.readable.clone()?;
+        Ok(state.seals.then(|| SealedStores {
             store: runner.into(),
             reads: vec!["thalamus-harness".into(), "broca".into()],
+            formats,
         }))
+    }
+
+    async fn needed_formats(&self, source: &RunnerHeadBinding) -> CallResult<Option<Formats>> {
+        // Other reads may ask while this one is under way.
+        tokio::task::yield_now().await;
+        let mut state = self.state();
+        assert!(state.chats.contains_key(&source.native_session));
+        state.head_reads += 1;
+        state.needed.clone()
     }
 
     async fn freeze_sealed(
@@ -309,7 +340,10 @@ impl SealedRunner for World {
                 state.chat(&source.native_session).frozen_by = Some(request.move_id.clone());
                 (state.size > 0).then(|| state.seal(&source.native_session))
             });
-            Ok(Answer::Accepted(SealedFreeze::Frozen(sealed)))
+            Ok(Answer::Accepted(SealedFreeze::Frozen {
+                history: sealed,
+                formats: state.frozen_formats.clone(),
+            }))
         })
         .await
     }
@@ -913,6 +947,10 @@ impl Rig {
                 view: json!({"moved": true}),
                 stop: None,
                 seals: true,
+                readable: Ok(Some(formats(&["record/v1", "record/v2"]))),
+                needed: Ok(Some(formats(&["record/v1"]))),
+                head_reads: 0,
+                frozen_formats: Some(formats(&["record/v1"])),
                 compaction: true,
                 size: 100,
                 limit: Some(1_000),

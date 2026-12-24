@@ -111,7 +111,7 @@ fn replay(recording: &str, calls: Vec<Call>) -> Vec<Vec<String>> {
                 switch.to = Some(to);
                 match accepted(decode_freeze(answer)) {
                     SealedFreeze::Sealing { done, total } => assert!(done < total),
-                    SealedFreeze::Frozen(history) => {
+                    SealedFreeze::Frozen { history, .. } => {
                         let history = history.expect("the chat can be sealed");
                         assert_eq!(
                             check_list(saved_parts.as_deref(), &history.parts),
@@ -207,7 +207,7 @@ fn a_recorded_list_with_parts_is_never_followed_by_an_empty_one() {
         .into_iter()
         .filter(|call| call.method == ops::HARNESS_MOVE_FREEZE)
         .filter_map(|call| match accepted(decode_freeze(call.answer)) {
-            SealedFreeze::Frozen(history) => Some(history.unwrap().parts),
+            SealedFreeze::Frozen { history, .. } => Some(history.unwrap().parts),
             _ => None,
         })
         .collect();

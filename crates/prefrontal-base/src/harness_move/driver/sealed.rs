@@ -2,6 +2,7 @@
 //! with a copy switch: draining the inbox, the summary, Magic Context's check
 //! and run, and the start of the destination.
 
+use cortexkit_role_llm_runner::sealed::{missing_format, MissingFormat};
 use prefrontal_core_store::runner_head::switch_harness::SwitchHistory;
 use serde_json::json;
 
@@ -15,6 +16,7 @@ const POLL: Duration = Duration::from_secs(2);
 const SEAL_STALLED: &str = "The move stopped: saving the chat's older messages made no progress for an hour. Nothing moved, and the Fonso kept working where it is. Try the move again later.";
 const MISMATCH: &str = "The move stopped: the list of this chat's saved older messages doesn't match the one from its last move. Nothing moved, so no message is lost, and the Fonso stays where it is. Another try won't help until the cause is fixed.";
 const UNAVAILABLE: &str = "The move stopped: the harness this Fonso runs on can't save the chat's older messages for the new harness. Nothing moved, and the Fonso stays where it is.";
+const FORMAT_UNREADABLE: &str = "The move stopped: the new harness can't read this chat's older messages yet. Nothing moved, and the Fonso stays where it is. Update CortexKit on this computer, then try the move again.";
 const NO_LIST: &str = "The move stopped: the new harness didn't get this chat's memory along. Nothing moved, and the Fonso stays where it is. Try again; if it stops here again, the old harness needs an update.";
 /// Past the point of no return: the old chat is frozen until the switch finishes.
 const MEMORY_JOINED: &str = "The move isn't finished: Magic Context was turned on while this Fonso moved, and it doesn't know the chat. The Fonso gets no messages until the move is done. Turn Magic Context off and try again; you can turn it on afterwards.";
@@ -53,6 +55,15 @@ pub(super) fn sealed_import(row: &HarnessSwitch) -> Result<SealedImport, CoreSto
 
 fn no_list_detail() -> Value {
     json!({"reason": "move_list_missing"})
+}
+
+fn format_unreadable_detail(missing: &MissingFormat) -> Value {
+    let mut detail = json!({"reason": "format_unreadable"});
+    if let MissingFormat::Name { store, name } = missing {
+        detail["store"] = json!(store);
+        detail["format"] = json!(name);
+    }
+    detail
 }
 
 impl Driver<'_> {
@@ -209,7 +220,9 @@ impl Driver<'_> {
                         self.record_freeze(call, &answer)?;
                     }
                     let delay = match &answer {
-                        SealedFreeze::Frozen(_) => return Ok(true),
+                        SealedFreeze::Frozen { .. } => {
+                            return self.destination_reads(row, SwitchStep::Hold, &answer).await;
+                        }
                         SealedFreeze::Paused(reason) => {
                             self.give_up_hold(AppSwitchStall::TurnPaused, Some(reason))?;
                             return Ok(false);
@@ -254,7 +267,7 @@ impl Driver<'_> {
             },
             SealedFreeze::Busy(blocker) => SealedFreezeReply::Busy(blocker.as_ref()),
             SealedFreeze::Paused(_) => SealedFreezeReply::Busy(None),
-            SealedFreeze::Frozen(sealed) => SealedFreezeReply::Frozen(sealed.as_ref()),
+            SealedFreeze::Frozen { history, .. } => SealedFreezeReply::Frozen(history.as_ref()),
         };
         let (store, now) = (self.store(), self.now());
         if call == SwitchCall::FreezeAgain {
@@ -263,6 +276,76 @@ impl Driver<'_> {
             store.record_sealed_freeze_reply(self.id, reply, now)?;
         }
         Ok(())
+    }
+
+    /// Whether the new harness can read the frozen chat's sealed parts. `false`
+    /// when it can't, and the switch then stops at `step`. This comparison decides;
+    /// the one at the start only spares the person the wait. The frozen chat can
+    /// need more formats than its head named, because a run that was still going
+    /// on wrote others or a runner was updated in between.
+    ///
+    /// The formats aren't stored. If this process ends after the frozen answer
+    /// was recorded and before this comparison, the switch goes on without it,
+    /// and a destination that can't read a part refuses at the import. The same
+    /// goes for a destination that doesn't describe itself now: the chat is
+    /// frozen already, and the import still checks.
+    async fn destination_reads(
+        &self,
+        row: &HarnessSwitch,
+        step: SwitchStep,
+        answer: &SealedFreeze,
+    ) -> Result<bool, CoreStoreError> {
+        let SealedFreeze::Frozen {
+            history: Some(history),
+            formats,
+        } = answer
+        else {
+            return Ok(true);
+        };
+        let module = runner_module(&row.target_harness);
+        // One module is the same program on both sides: it reads what it wrote.
+        if history.parts.is_empty()
+            || row.source.runner_module == module
+            || !self.active(Path::Forward)?
+        {
+            return Ok(true);
+        }
+        let described = self
+            .await_rpc(
+                self.destination_runner(row)
+                    .sealed_stores(module, &row.target_harness),
+            )
+            .await;
+        let stores = match described {
+            Ok(stores) => stores,
+            Err(failure) => {
+                tracing::warn!(
+                    switch_id = self.id,
+                    module,
+                    ?failure,
+                    "the new runner didn't say which formats it reads; its import checks them"
+                );
+                return Ok(true);
+            }
+        };
+        let readable = stores.as_ref().and_then(|stores| stores.formats.as_ref());
+        let Err(missing) = missing_format(formats.as_ref(), readable) else {
+            return Ok(true);
+        };
+        tracing::info!(
+            switch_id = self.id,
+            agent_id = row.source.agent_id,
+            harness = row.target_harness,
+            %missing,
+            "the new harness can't be shown to read the frozen chat"
+        );
+        self.stop_sealed(
+            step,
+            SwitchStopCode::SealedHistoryUnavailable,
+            FORMAT_UNREADABLE,
+            format_unreadable_detail(&missing),
+        )?;
+        Ok(false)
     }
 
     /// Judged only after an answer, so that the first one after a restart can
@@ -412,7 +495,11 @@ impl Driver<'_> {
             let delay = match self.owner_answer(Path::Forward, call, answer)? {
                 Owner::Answer(None) => return self.save(call, &false),
                 Owner::Answer(Some(answer)) => {
-                    if let SealedFreeze::Frozen(Some(sealed)) = &answer {
+                    if let SealedFreeze::Frozen {
+                        history: Some(sealed),
+                        ..
+                    } = &answer
+                    {
                         let saved = self
                             .store()
                             .runner_head_sealed_parts(&row.source.agent_id)?;
@@ -426,8 +513,15 @@ impl Driver<'_> {
                         self.record_freeze(call, &answer)?;
                     }
                     let delay = match &answer {
-                        SealedFreeze::Frozen(Some(_)) => return Ok(()),
-                        SealedFreeze::Frozen(None) => {
+                        SealedFreeze::Frozen {
+                            history: Some(_), ..
+                        } => {
+                            return self
+                                .destination_reads(row, SwitchStep::Export, &answer)
+                                .await
+                                .map(drop);
+                        }
+                        SealedFreeze::Frozen { history: None, .. } => {
                             tracing::warn!(
                                 switch_id = self.id,
                                 module = row.source.runner_module,

@@ -231,7 +231,7 @@ async fn a_sealed_move_needs_the_pair_from_the_runners_that_make_it() {
 #[tokio::test]
 async fn thalamus_moves_between_all_its_harnesses_as_it_declares() {
     let describe: Value = serde_json::from_str(include_str!(
-        "../../../../../test-vectors/thalamus-sealed-history-describe-v2/with-sealed-history.json"
+        "../../../../../test-vectors/thalamus-sealed-history-describe-v3/with-sealed-history.json"
     ))
     .unwrap();
     for source in &HARNESSES[..4] {
@@ -338,6 +338,8 @@ async fn a_chat_that_cant_leave_its_parts_is_refused_by_name_and_never_copied() 
         SourceCannotSeal,
         DestinationCannotSeal,
         DestinationCannotReadParts,
+        SourceOutdated,
+        DestinationOutdated,
         CompactionProviderCannotFollow,
     ] {
         for source in ["opencode2", "broca"] {

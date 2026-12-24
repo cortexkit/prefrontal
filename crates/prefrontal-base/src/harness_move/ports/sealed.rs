@@ -13,6 +13,7 @@ use prefrontal_core_store::runner_head::RunnerHeadBinding;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+pub use cortexkit_role_llm_runner::sealed::Formats;
 pub use prefrontal_core_store::runner_head::switch_harness::app::{
     NewestMessage, PartEnd, SealedHistory, SealedPart,
 };
@@ -30,6 +31,8 @@ pub struct SealedStores {
     pub store: String,
     /// Every store whose parts it can open.
     pub reads: Vec<String>,
+    /// Every record format it can read, by store. `None` when it doesn't say.
+    pub formats: Option<Formats>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -58,8 +61,14 @@ pub enum SealedFreeze {
     /// Frozen, but the running turn waits for the person, for the reason the
     /// runner names. Nothing resumes that turn while the chat is frozen.
     Paused(String),
-    /// Frozen and idle. `None` when the source can't seal this chat.
-    Frozen(Option<SealedHistory>),
+    /// Frozen and idle.
+    Frozen {
+        /// `None` when the source can't seal this chat.
+        history: Option<SealedHistory>,
+        /// Every record format that a reader of the frozen chat needs, by
+        /// store. `None` when the source doesn't say.
+        formats: Option<Formats>,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -120,6 +129,10 @@ pub trait SealedRunner: Send + Sync {
     /// when it doesn't seal. One module can run several harnesses and declares
     /// for each what that one can do.
     async fn sealed_stores(&self, runner: &str, harness: &str) -> CallResult<Option<SealedStores>>;
+
+    /// Every record format that a reader of this chat would need if it moved
+    /// now, by store. `None` when its runner can't tell.
+    async fn needed_formats(&self, source: &RunnerHeadBinding) -> CallResult<Option<Formats>>;
 
     async fn freeze_sealed(
         &self,

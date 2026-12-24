@@ -51,7 +51,7 @@ impl Rig {
         self.row(ID).app.unwrap()
     }
 
-    async fn start(&self, id: &str, harness: &str) -> Result<StartSwitch, StartRefusal> {
+    pub(super) async fn start(&self, id: &str, harness: &str) -> Result<StartSwitch, StartRefusal> {
         self.registry
             .start_switch(NewSwitch {
                 id,
