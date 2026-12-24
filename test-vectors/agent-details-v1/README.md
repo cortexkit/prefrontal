@@ -379,8 +379,10 @@ work without exposing a made-up `startedAtMs`.
   `nextCursor`. A status post and a lane have equal timestamps.
 - `timeline-next.json`: follows that cursor to an older, pre-deploy status post.
 - `start-failed.json`: an agent whose hire was approved, but whose chat couldn't
-  start. `status` is `{state: "failed", code, text, detail?}`: show `text`.
-  `detail` is there when the reason is known, and `text` then ends with it.
+  start. `status` is `{state: "failed", code, text, detail?, retrying}`: show
+  `text`, which gives the reason and then what the person can do. `detail` is only
+  the reason, when it is known. `retrying` says whether Prefrontal tries the start
+  again by itself. A direct hire that failed carries the same object.
 - `refused-non-operator.json`: the same phone-like harness on a `Direct` carrier
   is refused by name before the builder reads the selected agent.
 - `refused-work-filter.json`: a cursor from a real `kinds:["mason"], limit:1`

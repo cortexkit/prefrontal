@@ -14,6 +14,7 @@ use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
 
 use crate::entorhinal_residence::{HoldingComputer, WaitingModule};
+use crate::hire_request::{CatalogHireStartStatus, StartStatusReader};
 use crate::runner_head::switch_harness::SwitchState;
 use crate::runner_head_typed::{fleet_plan_candidates, fleet_plan_in, FleetPlan};
 use crate::{AlfonsoCoreStore, CoreStoreError, FleetBoardStatus};
@@ -89,6 +90,12 @@ impl FleetGroup {
                 "runner_head_probe_retry",
                 "entorhinal_head_session_end",
                 "agent_placement_workspace",
+                // Whether a hired agent's chat didn't start.
+                "hire_requests",
+                "catalog_hire_deferred_start",
+                "catalog_cutover_pending_local_hire",
+                "hire_decisions",
+                "ask_requests",
             ],
             FleetGroup::Board => &[
                 "board_block",
@@ -186,6 +193,9 @@ pub struct FleetAgent {
     pub session: Option<String>,
     pub released_here: Option<crate::ReleasedHere>,
     pub probe: bool,
+    /// Why a hired agent has no chat yet. `None` from `residence_in`, which
+    /// doesn't read it.
+    pub start_status: Option<CatalogHireStartStatus>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -391,7 +401,12 @@ pub(crate) fn fleet_status_in(
             return Err(FleetStatusReadError::NotActivated);
         }
     }
-    let agents = residence_in(c, cut, store.is_read_only())?;
+    let mut agents = residence_in(c, cut, store.is_read_only())?;
+    if let Some(mut starts) = StartStatusReader::new(c, store.is_read_only())? {
+        for agent in &mut agents {
+            agent.start_status = starts.read(&agent.agent_id)?;
+        }
+    }
     let placement_ready = c
         .query_row(
             "SELECT 1 FROM agent_placement_state WHERE singleton=1",
@@ -757,6 +772,7 @@ pub(crate) fn residence_in(
                 session,
                 released_here: released_here::from_row(r, 7)?,
                 probe: r.get(11)?,
+                start_status: None,
             })
         })?
         .collect()
@@ -850,6 +866,7 @@ mod tests {
             session: None,
             released_here: None,
             probe: false,
+            start_status: None,
         });
         for group in [FleetGroup::Board, FleetGroup::Work, FleetGroup::Asks] {
             let mut failures = Vec::new();
@@ -894,6 +911,7 @@ mod tests {
             session: None,
             released_here: None,
             probe: false,
+            start_status: None,
         });
         for heads in [agents.as_slice(), &[]] {
             let mut failures = Vec::new();

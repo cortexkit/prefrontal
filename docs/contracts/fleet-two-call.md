@@ -235,12 +235,22 @@ CoreRow   = {
   unavailableGroups?: string[],
   releasedHere?: boolean,
   probe?: true,
-  waitingModulesKnown: boolean
+  waitingModulesKnown: boolean,
+  status?: {state: "waiting", text: string}
+         | {state: "failed", code: string, text: string, detail?: string, retrying: boolean}
 }
 ```
 
 A row can also carry `switch`, `supervisorAgentId`, `seat`, `plan`, `workspace`,
 `reports_to` and `waitingModules`.
+
+`status` is there while a hired agent's chat hasn't started; `agent.details`
+serves the same object. `waiting` means that its persona hasn't arrived yet.
+`failed` means that the start, or the first message, failed: `text` is what a
+person reads, `detail` is only the reason, when it is known, and `retrying` says
+whether core tries again by itself. A watch patch clears it with `status: null`.
+See `response.start-failed.json` in the
+[fleet status samples](../../test-vectors/fleet-status-v1/README.md).
 
 Rows are keyed by durable `agent_id`, spelled **`agentId` on this wire**; the
 reply is an array, not an object dictionary. `residence` is always present on a

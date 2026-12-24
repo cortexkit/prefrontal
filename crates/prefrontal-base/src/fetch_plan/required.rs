@@ -37,7 +37,8 @@ pub struct RequiredCapabilities {
 }
 
 /// Why no module's hooks meet a mandatory capability.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum UnservedReason {
     NotInstalled,
     RunnerHasNoHooks,
@@ -66,7 +67,7 @@ impl UnservedReason {
         match self {
             Self::NotInstalled => "No module on this computer offers it.".into(),
             Self::RunnerHasNoHooks => "The Fonso's runner can't run a module's checks.".into(),
-            Self::NotAnswering => format!("The {module} module offers it but doesn't answer right now. Try again in a minute."),
+            Self::NotAnswering => format!("The {module} module offers it but doesn't answer right now."),
             Self::DeclarationRefused => format!("The {module} module offers it but refused to say what it checks."),
             Self::NothingDeclared => format!("The {module} module offers it but declares no checks for this kind of session."),
             Self::DeclaresLess => format!("The {module} module checks less now than when this session started, so the session keeps the plan it has."),
@@ -76,7 +77,7 @@ impl UnservedReason {
 }
 
 /// A mandatory capability that nothing in the plan meets.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
 pub struct Unserved {
     pub capability: String,
     pub module: Option<String>,
@@ -108,7 +109,19 @@ impl Unserved {
         self.reason == Some(UnservedReason::NotAnswering)
     }
 
+    /// What a caller that tries again itself reads.
     pub fn message(&self) -> String {
+        let reason = self.reason_text();
+        if self.retryable() {
+            format!("{reason} Try again in a minute.")
+        } else {
+            reason
+        }
+    }
+
+    /// The message without its advice, for a person who is told separately
+    /// whether Prefrontal tries the start again.
+    pub fn reason_text(&self) -> String {
         match self.reason {
             Some(reason) => format!(
                 "{UNSERVED} {}",
@@ -134,6 +147,18 @@ impl Unserved {
 
     pub fn refusal(&self) -> ErrorBody {
         ErrorBody::new(UNSERVED_CODE, self.message()).with_detail(self.detail())
+    }
+
+    /// Why a plan was refused with [`UNSERVED_CODE`], without the advice that
+    /// [`Unserved::message`] adds. Other refusals with that code name no
+    /// [`UnservedReason`], and their message is the reason.
+    pub fn refusal_reason(error: &ErrorBody) -> String {
+        error
+            .detail
+            .clone()
+            .and_then(|detail| serde_json::from_value::<Self>(detail).ok())
+            .filter(|unserved| unserved.reason.is_some())
+            .map_or_else(|| error.message.clone(), |unserved| unserved.reason_text())
     }
 
     /// The refusal of a worker's launch. It already waited for the module, so
@@ -414,6 +439,25 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn the_reason_of_a_refusal_is_its_message_without_the_advice() {
+        for (reason, advice) in [
+            (UnservedReason::NotAnswering, " Try again in a minute."),
+            (UnservedReason::HookNotRun, ""),
+        ] {
+            let error = Unserved::new(TAG)
+                .by("team-rules")
+                .because(reason)
+                .refusal();
+            let text = Unserved::refusal_reason(&error);
+            assert!(!text.contains("Try again"), "{text}");
+            assert_eq!(error.message, format!("{text}{advice}"));
+        }
+        let other =
+            ErrorBody::new(UNSERVED_CODE, "Another reason.").with_detail(json!({"capability":TAG}));
+        assert_eq!(Unserved::refusal_reason(&other), "Another reason.");
     }
 
     #[test]

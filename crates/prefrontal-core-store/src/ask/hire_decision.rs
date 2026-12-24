@@ -278,6 +278,62 @@ fn hire_decision_row(r: &Row<'_>) -> rusqlite::Result<HireDecision> {
     })
 }
 
+pub(crate) fn active_approved_hire_in(
+    conn: &Connection,
+    id: &str,
+) -> rusqlite::Result<Option<HireDecision>> {
+    conn.query_row(
+        &format!(
+            "SELECT {HIRE_DECISION_FIELDS} FROM hire_decisions d JOIN ask_requests a
+             ON a.request_id=d.ask_id WHERE d.ask_id=?1 AND {RECORDED_APPROVE}
+             AND (d.outcome IS NULL OR EXISTS (SELECT 1 FROM hire_requests h
+                 WHERE h.request_key='hire-ask:'||d.ask_id AND {CATALOG_HIRE_RECOVERY_PENDING}))"
+        ),
+        [id],
+        hire_decision_row,
+    )
+    .optional()
+}
+
+pub(crate) fn active_edited_hire_in(
+    conn: &Connection,
+    key: &str,
+) -> rusqlite::Result<Option<HireDecision>> {
+    conn.query_row(
+        &format!(
+            "SELECT {HIRE_DECISION_FIELDS} FROM hire_decisions d JOIN ask_requests a
+             ON a.request_id=d.ask_id WHERE d.edited_request_key=?1
+             AND d.outcome IS NULL AND {RECORDED_EDIT}"
+        ),
+        [key],
+        hire_decision_row,
+    )
+    .optional()
+}
+
+pub(crate) fn approval_runner_goes_on_sql() -> String {
+    format!(
+        "SELECT EXISTS(SELECT 1 {DRIVABLE_HIRE_DECISIONS} {} AND d.ask_id=?2 AND d.attempts<?3)
+             OR EXISTS(SELECT 1 {} AND d.edited_request_key=?1 AND d.attempts<?3)",
+        not_owned_by_catalog_recovery(),
+        drivable_edited_local_hires(),
+    )
+}
+
+/// Whether the approval runner still selects the decision behind the hire
+/// `key`, and the decision has an attempt left.
+pub(crate) fn approval_runner_goes_on(conn: &Connection, key: &str) -> rusqlite::Result<bool> {
+    conn.prepare_cached(&approval_runner_goes_on_sql())?
+        .query_row(
+            params![
+                key,
+                key.strip_prefix("hire-ask:"),
+                HIRE_DECISION_MAX_ATTEMPTS
+            ],
+            |row| row.get(0),
+        )
+}
+
 pub(crate) fn hire_proposal_placement_allowed_conn(
     conn: &Connection,
     proposer: &str,
@@ -453,37 +509,14 @@ impl AlfonsoCoreStore {
         &self,
         id: &str,
     ) -> Result<Option<HireDecision>, crate::CoreStoreError> {
-        self.with_read(|conn| {
-            conn.query_row(
-                &format!(
-                    "SELECT {HIRE_DECISION_FIELDS} FROM hire_decisions d JOIN ask_requests a
-                 ON a.request_id=d.ask_id WHERE d.ask_id=?1 AND {RECORDED_APPROVE}
-                 AND (d.outcome IS NULL OR EXISTS (SELECT 1 FROM hire_requests h
-                     WHERE h.request_key='hire-ask:'||d.ask_id AND {CATALOG_HIRE_RECOVERY_PENDING}))"
-                ),
-                [id],
-                hire_decision_row,
-            )
-            .optional()
-        })
+        self.with_read(|conn| active_approved_hire_in(conn, id))
     }
 
     pub fn active_edited_hire(
         &self,
         key: &str,
     ) -> Result<Option<HireDecision>, crate::CoreStoreError> {
-        self.with_read(|conn| {
-            conn.query_row(
-                &format!(
-                    "SELECT {HIRE_DECISION_FIELDS} FROM hire_decisions d JOIN ask_requests a
-                    ON a.request_id=d.ask_id WHERE d.edited_request_key=?1
-                    AND d.outcome IS NULL AND {RECORDED_EDIT}"
-                ),
-                [key],
-                hire_decision_row,
-            )
-            .optional()
-        })
+        self.with_read(|conn| active_edited_hire_in(conn, key))
     }
 
     pub fn pending_hire_replacements(

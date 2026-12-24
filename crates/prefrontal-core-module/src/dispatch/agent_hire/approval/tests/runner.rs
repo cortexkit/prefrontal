@@ -553,10 +553,7 @@ fn the_proposers_notice_says_why_the_start_failed() {
     use prefrontal_core_store::hire_request::HireFailure;
 
     let code = "start_failed";
-    for detail in [
-        Some("The team-rules module didn't answer in time. Try again in a minute."),
-        None,
-    ] {
+    for detail in [Some("The team-rules module didn't answer in time."), None] {
         let failure = HireFailure {
             code: code.into(),
             detail: detail.map(str::to_owned),

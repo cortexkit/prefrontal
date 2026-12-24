@@ -265,6 +265,7 @@ fn unavailable_work_is_omitted_instead_of_reported_as_zero() {
         session: None,
         released_here: None,
         probe: false,
+        start_status: None,
     });
     inputs.unavailable.insert(FleetGroup::Work);
     let values = inputs.values(None);
@@ -642,6 +643,116 @@ async fn the_writer_follows_commits_through_the_change_feed() {
     })
     .await
     .expect("the writer applied the commit");
+}
+
+/// The writer sends a failed start, each deferred attempt and the start that
+/// succeeded when they are committed, without the five-minute check.
+#[tokio::test]
+async fn the_writer_follows_a_hired_agents_start_until_it_succeeds() {
+    use prefrontal_core_store::hire_request::{HireLaunch, HirePlacement, HireReply, HireStep};
+
+    let mut f = Fixture::new("fleet-view-start-status");
+    f.view = FleetView::new(Arc::clone(&f.store), Arc::clone(&f.activity));
+    f.agent("agent-a", None, None);
+    f.agent("agent-b", None, None);
+    let (key, package) = ("hire-a", Some("@example/persona"));
+    let mut published = f.view.subscribe();
+    let first = f.view.ready(Duration::from_secs(10)).await.unwrap();
+    assert!(f.row("agent-a").get("status").is_none());
+
+    let launch = HireLaunch {
+        runner_module: "broca".into(),
+        harness: "broca".into(),
+        model: json!({"provider":"example","model":"example"}),
+        bound_folder: "/work".into(),
+    };
+    f.store
+        .register_hire_request(
+            key,
+            &json!({"name":"A","persona":{"package":package}}),
+            &HirePlacement::WorkspaceHead("workspace-a".into()),
+            Ok(&launch),
+            1,
+        )
+        .unwrap();
+    for step in [HireStep::B, HireStep::C] {
+        f.store
+            .checkpoint_hire_step(key, step, "agent-a", 1)
+            .unwrap();
+    }
+    let mut version = first.version();
+    let mut next = async |write: &dyn Fn(&AlfonsoCoreStore), expected: Value| {
+        published.borrow_and_update();
+        write(&f.store);
+        tokio::time::timeout(Duration::from_secs(10), published.changed())
+            .await
+            .expect("the writer applied the commit")
+            .unwrap();
+        let snapshot = f.view.snapshot();
+        assert_eq!(
+            snapshot.changes_since(version).unwrap(),
+            [json!({"agentId":"agent-a","status":expected})]
+        );
+        version = snapshot.version();
+        // The agent's page says the same.
+        let details = crate::agent_details::build(
+            &f.store,
+            json!({"agentId":"agent-a"}),
+            1,
+            &Default::default(),
+            &Default::default(),
+        )
+        .unwrap();
+        assert_eq!(details["status"], expected);
+        assert_eq!(details.get("status").is_none(), expected.is_null());
+        assert_eq!(
+            f.row("agent-a").get("status").is_none(),
+            expected.is_null(),
+            "a full row omits an absent status"
+        );
+    };
+    next(
+        &|store| {
+            let reply = HireReply::failed(HireStep::D, "start_failed", Some("agent-a".into()));
+            store.record_hire_reply(key, &reply, 2).unwrap();
+        },
+        json!({"state":"failed","code":"start_failed","retrying":true,
+            "text":"Couldn't start its chat. It's tried again automatically."}),
+    )
+    .await;
+    next(
+        &|store| {
+            assert!(store
+                .prepare_deferred_catalog_hire_start(key, "agent-a", package, None)
+                .unwrap());
+            store.defer_catalog_hire_start(key, "agent-a", 3).unwrap();
+        },
+        json!({"state":"waiting","text":"Waiting for its persona to arrive from the catalog"}),
+    )
+    .await;
+    next(
+        &|store| {
+            let failure = "runner_busy".into();
+            store
+                .record_deferred_catalog_hire_failure(
+                    key,
+                    "agent-a",
+                    HireStep::D,
+                    &failure,
+                    false,
+                    4,
+                )
+                .unwrap();
+        },
+        json!({"state":"failed","code":"runner_busy","retrying":true,
+            "text":"Couldn't start its chat: the program that runs it is busy. It's tried again automatically."}),
+    )
+    .await;
+    next(
+        &|store| store.finish_deferred_catalog_hire(key, false).unwrap(),
+        Value::Null,
+    )
+    .await;
 }
 
 #[tokio::test]

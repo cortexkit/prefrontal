@@ -1,0 +1,333 @@
+use prefrontal_core::rooms::types::RoomIdentity;
+use serde_json::json;
+
+use super::*;
+use crate::agent_registry::AgentRole;
+use crate::{dev_descriptor, ScratchDir};
+
+const AGENT: &str = "agent-a";
+const CATALOG: &str = "@example/persona";
+const LOCAL: &str = "local:triage";
+
+fn store() -> AlfonsoCoreStore {
+    let dir = ScratchDir::new("hire-start-status");
+    let store = crate::open_migrated_for_tests(&dev_descriptor(
+        "hire-start-status",
+        dir.join("store.db").to_string_lossy(),
+    ))
+    .unwrap()
+    .with_test_scratch(dir);
+    // The fleet read needs a committed placement for an agent with a project.
+    store
+        .replace_agent_placement(
+            &serde_json::from_value(
+                json!({"watermark":"1","last_success_ms":1,"lag_ms":0,"projects":[]}),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    store
+        .seed_board_agent_for_tests(
+            AGENT,
+            &RoomIdentity::new("opencode", "ses-a"),
+            AgentRole::Head,
+        )
+        .unwrap();
+    store
+}
+
+fn sql(store: &AlfonsoCoreStore, sql: &str) {
+    store
+        .with_board_write_for_test(|c| c.execute_batch(sql))
+        .unwrap();
+}
+
+/// A hire of [`AGENT`] that failed at `step`.
+fn failed(store: &AlfonsoCoreStore, key: &str, package: &str, step: HireStep, code: &str, at: i64) {
+    let launch = HireLaunch {
+        runner_module: "broca".into(),
+        harness: "broca".into(),
+        model: json!({"provider":"example","model":"example"}),
+        bound_folder: "/work".into(),
+    };
+    store
+        .register_hire_request(
+            key,
+            &json!({"name":"A","persona":{"package":package}}),
+            &HirePlacement::WorkspaceHead("workspace-a".into()),
+            Ok(&launch),
+            at,
+        )
+        .unwrap();
+    for done in [HireStep::B, HireStep::C, HireStep::D, HireStep::E] {
+        store.checkpoint_hire_step(key, done, AGENT, at).unwrap();
+        if step.predecessor() == Some(done) {
+            break;
+        }
+    }
+    store
+        .record_hire_reply(key, &HireReply::failed(step, code, Some(AGENT.into())), at)
+        .unwrap();
+}
+
+/// What both replies serve: the fleet row has to agree with `agent.details`.
+fn status(store: &AlfonsoCoreStore) -> Option<(String, bool)> {
+    let status = store.catalog_hire_start_status(AGENT).unwrap();
+    let fleet = store
+        .read_fleet_status(&Default::default(), None)
+        .unwrap()
+        .agents;
+    if let Some(row) = fleet.iter().find(|row| row.agent_id == AGENT) {
+        assert_eq!(row.start_status, status);
+    }
+    status.map(|status| match status {
+        CatalogHireStartStatus::StartFailed { failure, retrying } => (failure.code, retrying),
+        CatalogHireStartStatus::WaitingForPersona => ("waiting".into(), true),
+    })
+}
+
+fn failure(code: &str, retrying: bool) -> Option<(String, bool)> {
+    Some((code.into(), retrying))
+}
+
+const BIND: &str = "INSERT INTO runner_head_binding(agent_id,runner_module,harness,native_session,
+    project_root,model_json,plan_json,plan_identity,created_at_ms,updated_at_ms)
+    VALUES('agent-a','broca','broca','ses-a','/work','{}','{}','plan',1,1)";
+
+#[test]
+fn a_direct_hire_shows_a_failed_start_and_a_failed_first_message() {
+    let start = store();
+    failed(&start, "hire", CATALOG, HireStep::D, "start_failed", 1);
+    assert_eq!(status(&start), failure("start_failed", true));
+    sql(&start, BIND);
+    assert_eq!(status(&start), None, "its chat was started another way");
+
+    let note = store();
+    failed(&note, "hire", CATALOG, HireStep::E, "note_failed", 1);
+    sql(&note, BIND);
+    assert_eq!(status(&note), failure("note_failed", true));
+
+    let notice = store();
+    failed(&notice, "hire", CATALOG, HireStep::F, "notice_failed", 1);
+    assert_eq!(status(&notice), None, "the chat runs");
+}
+
+#[test]
+fn a_retired_agent_and_an_older_hire_show_nothing() {
+    let retired = store();
+    failed(&retired, "hire", CATALOG, HireStep::D, "start_failed", 1);
+    sql(
+        &retired,
+        "UPDATE agent SET terminal_reason='deleted',terminal_at_ms=2",
+    );
+    assert_eq!(status(&retired), None);
+
+    let hired_again = store();
+    failed(
+        &hired_again,
+        "first",
+        CATALOG,
+        HireStep::D,
+        "start_failed",
+        1,
+    );
+    failed(
+        &hired_again,
+        "second",
+        CATALOG,
+        HireStep::D,
+        "runner_busy",
+        2,
+    );
+    assert_eq!(status(&hired_again), failure("runner_busy", true));
+    sql(
+        &hired_again,
+        "UPDATE hire_requests SET state='started' WHERE request_key='second'",
+    );
+    assert_eq!(status(&hired_again), None);
+}
+
+#[test]
+fn a_direct_hire_is_retried_only_when_a_loop_goes_on_with_it() {
+    let permanent = store();
+    failed(
+        &permanent,
+        "hire",
+        CATALOG,
+        HireStep::D,
+        "runner_unsupported",
+        1,
+    );
+    assert_eq!(status(&permanent), failure("runner_unsupported", false));
+
+    let local = store();
+    failed(&local, "hire", LOCAL, HireStep::D, "start_failed", 1);
+    assert_eq!(status(&local), failure("start_failed", false));
+    sql(
+        &local,
+        "INSERT INTO catalog_cutover_pending_local_hire VALUES('hire')",
+    );
+    assert_eq!(status(&local), failure("start_failed", true));
+}
+
+#[test]
+fn an_approved_hire_is_retried_while_its_approval_allows_it() {
+    const APPROVED: &str = "INSERT INTO ask_requests(request_id,recipient_kind,asker_session_id,question,asked_at,purpose,answer,answered_at)
+            VALUES('ask-1','user','ses-b','Hire?',1,'hire_decision','Approve',1);
+        INSERT INTO hire_decisions(ask_id,proposer,action_json,decision,attempts)
+            VALUES('ask-1','agent-b','{\"action\":\"hire\",\"params\":{}}','Approve',9);";
+    let local = store();
+    sql(&local, APPROVED);
+    failed(
+        &local,
+        "hire-ask:ask-1",
+        LOCAL,
+        HireStep::D,
+        "start_failed",
+        1,
+    );
+    assert_eq!(status(&local), failure("start_failed", true));
+    sql(&local, "UPDATE hire_decisions SET attempts=10");
+    assert_eq!(status(&local), failure("start_failed", false));
+    sql(
+        &local,
+        "UPDATE hire_decisions SET attempts=9,outcome='start_failed'",
+    );
+    assert_eq!(status(&local), failure("start_failed", false));
+
+    let catalog = store();
+    failed(
+        &catalog,
+        "hire-ask:ask-1",
+        CATALOG,
+        HireStep::D,
+        "start_failed",
+        1,
+    );
+    assert_eq!(
+        status(&catalog),
+        failure("start_failed", false),
+        "recovery needs the recorded approval"
+    );
+    sql(&catalog, APPROVED);
+    // The catalog loop has no attempt limit and outlasts the approval.
+    sql(
+        &catalog,
+        "UPDATE hire_decisions SET attempts=10,outcome='start_failed'",
+    );
+    assert_eq!(status(&catalog), failure("start_failed", true));
+
+    let edited = store();
+    failed(&edited, "app-key", LOCAL, HireStep::D, "start_failed", 1);
+    sql(&edited, "INSERT INTO ask_requests(request_id,recipient_kind,asker_session_id,question,asked_at,purpose,answer,answered_at)
+            VALUES('ask-1','user','ses-b','Hire?',1,'hire_decision','approved_with_changes',1);
+        INSERT INTO hire_decisions(ask_id,proposer,action_json,decision,edited_request_key,attempts)
+            VALUES('ask-1','agent-b','{\"action\":\"hire\",\"params\":{}}','approved_with_changes','app-key',1);");
+    assert_eq!(status(&edited), failure("start_failed", true));
+    sql(&edited, "UPDATE hire_decisions SET outcome='start_failed'");
+    assert_eq!(status(&edited), failure("start_failed", false));
+}
+
+#[test]
+fn a_deferred_start_waits_fails_and_settles() {
+    for terminal in [false, true] {
+        let store = store();
+        failed(&store, "hire", CATALOG, HireStep::D, "start_failed", 1);
+        assert!(store
+            .prepare_deferred_catalog_hire_start("hire", AGENT, Some(CATALOG), None)
+            .unwrap());
+        store.defer_catalog_hire_start("hire", AGENT, 2).unwrap();
+        assert_eq!(status(&store), Some(("waiting".into(), true)));
+        store
+            .record_deferred_catalog_hire_failure(
+                "hire",
+                AGENT,
+                HireStep::D,
+                &"runner_busy".into(),
+                terminal,
+                3,
+            )
+            .unwrap();
+        assert_eq!(status(&store), failure("runner_busy", !terminal));
+        if !terminal {
+            store.finish_deferred_catalog_hire("hire", false).unwrap();
+            assert_eq!(status(&store), None);
+        }
+    }
+}
+
+#[test]
+fn a_read_only_store_from_before_the_hires_shows_no_status() {
+    let store = store();
+    failed(&store, "hire", CATALOG, HireStep::D, "start_failed", 1);
+    store
+        .with_read(|c| {
+            assert!(StartStatusReader::new(c, true)?
+                .unwrap()
+                .read(AGENT)?
+                .is_some());
+            Ok(())
+        })
+        .unwrap();
+    sql(&store, "DROP TABLE catalog_cutover_pending_local_hire");
+    store
+        .with_read(|c| {
+            assert!(StartStatusReader::new(c, true)?.is_none());
+            Ok(())
+        })
+        .unwrap();
+}
+
+/// The fleet reads this for every live agent on every pass, so nothing in it
+/// may grow with the number of finished hires, decisions or asks.
+#[test]
+fn the_start_status_seeks_by_agent_and_by_key() {
+    let dir = ScratchDir::new("hire-start-status-plan");
+    let store = crate::open_cut_migrated_for_tests(&dev_descriptor(
+        "hire-start-status-plan",
+        dir.join("store.db").to_string_lossy(),
+    ))
+    .unwrap();
+    store
+        .with_read(|c| {
+            for (sql, seeks) in [
+                (
+                    deferred_start_sql("last_error_detail"),
+                    &["catalog_hire_deferred_start USING INDEX sqlite_autoindex_catalog_hire_deferred_start_2 (agent_id=?)"][..],
+                ),
+                (
+                    FAILED_DIRECT_START.to_owned(),
+                    &["hire_requests USING INDEX idx_hire_requests_agent (agent_id=?)"][..],
+                ),
+                (
+                    catalog_recovery_sql(),
+                    &["h USING INDEX sqlite_autoindex_hire_requests_1 (request_key=?)"][..],
+                ),
+                (
+                    crate::ask::hire_decision::approval_runner_goes_on_sql(),
+                    &[
+                        "d USING INDEX sqlite_autoindex_hire_decisions_1 (ask_id=?)",
+                        "(edited_request_key=?)",
+                    ][..],
+                ),
+            ] {
+                let mut statement = c.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
+                let values = vec!["key"; statement.parameter_count()];
+                let plan = statement
+                    .query_map(rusqlite::params_from_iter(values), |row| {
+                        row.get::<_, String>(3)
+                    })?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                assert!(
+                    plan.iter()
+                        .all(|step| !step.starts_with("SCAN") || step == "SCAN CONSTANT ROW"),
+                    "{plan:#?}"
+                );
+                for seek in seeks {
+                    assert!(plan.iter().any(|step| step.contains(seek)), "{seek}: {plan:#?}");
+                }
+            }
+            Ok(())
+        })
+        .unwrap();
+}

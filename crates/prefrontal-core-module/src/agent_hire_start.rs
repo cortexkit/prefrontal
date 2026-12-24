@@ -16,7 +16,7 @@ use serde_json::{json, Value};
 use subc_protocol::ErrorBody;
 
 use crate::clock::now_ms;
-use crate::fetch_plan::required::UNSERVED_CODE;
+use crate::fetch_plan::required::{Unserved, UNSERVED_CODE};
 use crate::inbox::runner_head::{verdict, Verdict};
 use crate::manager_runtime::ManagerRuntime;
 use crate::runner_head::PROVIDER_LATE;
@@ -740,16 +740,15 @@ impl ManagerRuntime {
     }
 }
 
-/// What a person can do something about: a module that the persona needs doesn't
-/// serve it, or a module didn't answer while the plan was composed.
+/// Why the start was refused, when a person can do something about it: a module
+/// that the persona needs doesn't serve it, or a module didn't answer while the
+/// plan was composed. It holds no advice, because each reader adds its own.
 fn start_refusal_detail(error: &ErrorBody) -> Option<String> {
     match error.code.as_str() {
-        UNSERVED_CODE => Some(error.message.clone()),
+        UNSERVED_CODE => Some(Unserved::refusal_reason(error)),
         PROVIDER_LATE => {
             let provider = error.detail.as_ref()?["provider"].as_str()?;
-            Some(format!(
-                "The {provider} module didn't answer in time. Try again in a minute."
-            ))
+            Some(format!("The {provider} module didn't answer in time."))
         }
         _ => None,
     }

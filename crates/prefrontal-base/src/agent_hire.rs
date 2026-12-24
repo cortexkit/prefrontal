@@ -32,6 +32,7 @@ pub mod catalog;
 pub mod folder;
 pub mod head_choices;
 pub mod persona;
+pub mod start_status;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HireHarness {

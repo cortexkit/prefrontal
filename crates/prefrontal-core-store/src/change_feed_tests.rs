@@ -1616,6 +1616,18 @@ fn every_table_a_fleet_group_reads_is_a_declared_input() {
         );
     }
     let (store, _owner) = fleet_store("fleet-inputs");
+    // Only a failed hire makes the residence group read the hire's approval.
+    store
+        .with_board_write_for_test(|c| {
+            c.execute_batch(
+                r#"INSERT INTO hire_requests(request_key,params_json,placement,workspace_id,agent_id,
+                       state,last_completed_step,reply_json,created_at_ms,updated_at_ms)
+                   VALUES('hire-ask:ask-1','{"persona":{"package":"local:triage"}}','workspace_head',
+                       'workspace-a','agt_fleet','failed','c',
+                       '{"state":"failed","step":"d","code":"start_failed"}',1,1)"#,
+            )
+        })
+        .unwrap();
     let path = store
         .with_read(|c| Ok(c.path().unwrap().to_owned()))
         .unwrap();

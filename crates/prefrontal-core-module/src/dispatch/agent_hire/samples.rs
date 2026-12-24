@@ -558,6 +558,26 @@ impl Checks<'_> {
     }
 }
 
+/// Compare a `fleet.status` result with its published sample, or write it to the
+/// folder that the environment variable `output` names.
+fn check_fleet_sample(file: &str, output: &str, mut result: Value) {
+    result["token"] = json!("opaque-view-token");
+    let bytes = format!("{}\n", serde_json::to_string(&result).unwrap());
+    if let Some(output) = std::env::var_os(output).map(PathBuf::from) {
+        std::fs::create_dir_all(&output).unwrap();
+        std::fs::write(output.join(file), bytes).unwrap();
+    } else {
+        use sha2::{Digest, Sha256};
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-vectors/fleet-status-v1");
+        assert_eq!(std::fs::read_to_string(dir.join(file)).unwrap(), bytes);
+        let sha = format!("{:x}  {file}", Sha256::digest(bytes.as_bytes()));
+        assert!(std::fs::read_to_string(dir.join("SHA256SUMS"))
+            .unwrap()
+            .lines()
+            .any(|line| line == sha));
+    }
+}
+
 fn callosum() -> Principal {
     Principal::Reserved {
         module_id: "callosum".into(),
@@ -654,10 +674,14 @@ fn normalize(fixture: &Fixture, value: &mut Value) {
         ),
     ];
     // Use the fleet reply from before the retirements: a retired agent's binding is gone.
-    for row in ["fleet-hired-agents", "fleet-reporting-tree"]
-        .iter()
-        .filter_map(|name| value[*name]["reply"]["result"]["agents"].as_array())
-        .flatten()
+    for row in [
+        "fleet-hired-agents",
+        "fleet-reporting-tree",
+        "fleet-start-failed",
+    ]
+    .iter()
+    .filter_map(|name| value[*name]["reply"]["result"]["agents"].as_array())
+    .flatten()
     {
         if let Some(session) = row["residence"]["session"].as_str() {
             let id = row["agentId"]

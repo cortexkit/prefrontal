@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use crate::fleet_status::{residence_in, FleetGroup};
+use crate::hire_request::START_STATUS_INPUTS;
 use crate::{AlfonsoCoreStore, CoreStoreError};
 
 pub struct Approval {
@@ -21,6 +22,8 @@ pub struct ApprovalWorker {
 
 pub fn input_tables() -> Vec<&'static str> {
     let mut tables = FleetGroup::Residence.input_tables().to_vec();
+    // `residence_in` doesn't read the hires.
+    tables.retain(|table| !START_STATUS_INPUTS.contains(table));
     tables.extend([
         "awaited_work",
         "session_scope",

@@ -530,13 +530,19 @@
   {
     "path": "test-vectors/agent-details-v1/start-failed.json",
     "category": "execution-id",
-    "sha256": "4936861fc102c484a6cda961519dc1fabb67a0d12424d957fb5aab1c7028c6f6",
+    "sha256": "d5fe89ab111097bd16bc6b22b18ce4a3d0886c0ff9a9a41385497d68e1e7e536",
+    "reason": "The hired agent's id is the synthetic one (agent_5f…) from Entorhinal's published catalog-review vectors, which the test fixture replays."
+  },
+  {
+    "path": "test-vectors/fleet-status-v1/response.start-failed.json",
+    "category": "execution-id",
+    "sha256": "b70aa71305d517d33bb80d5468a3494780ed4767737be9c80dfacb76c46ebfa9",
     "reason": "The hired agent's id is the synthetic one (agent_5f…) from Entorhinal's published catalog-review vectors, which the test fixture replays."
   },
   {
     "path": "test-vectors/hire-app-v1/samples.json",
     "category": "execution-id",
-    "sha256": "6e53f6f5eed029672d1e92c1d0e1274ed34382fafa4e61f2553c41a6bb86b32f",
+    "sha256": "81d47e1de4ec1e5ff6086cb71392e56f30114582b72d45317ee812f5d9594667",
     "reason": "The catalog-hire samples replay Entorhinal's published catalog-review vectors, which use its synthetic agent ids (agent_5f…); prefrontal keeps those ids so the two sample sets line up."
   },
   {

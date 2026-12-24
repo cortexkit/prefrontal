@@ -271,18 +271,12 @@ async fn recover_catalog_hires<Fut: Future<Output = HireReply>>(
         ) {
             continue;
         }
-        let decision = if let Some(ask) = request.request_key.strip_prefix("hire-ask:") {
-            let Ok(Some(decision)) = store.active_approved_hire(ask) else {
+        let decision = match store.catalog_hire_recovery(&request.request_key) {
+            Ok(Some(decision)) => decision,
+            Ok(None) => continue,
+            Err(error) => {
+                tracing::warn!(key = %request.request_key, %error, "could not read the catalog hire's decision");
                 continue;
-            };
-            Some(decision)
-        } else {
-            match store.active_edited_hire(&request.request_key) {
-                Ok(decision) => decision,
-                Err(error) => {
-                    tracing::warn!(key = %request.request_key, %error, "could not read edited hire decision");
-                    continue;
-                }
             }
         };
         let retry = retries

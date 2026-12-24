@@ -86,25 +86,11 @@ async fn reporting_tree_hire_sets_the_supervisor() {
 #[tokio::test]
 async fn reporting_tree_reads_live_heads_not_hirees() {
     let mut samples = capture_reporting_tree().await;
-    let mut result = samples["fleet-reporting-tree"]["reply"]["result"].take();
-    result["token"] = json!("opaque-view-token");
-    let bytes = format!("{}\n", serde_json::to_string(&result).unwrap());
-    let output = std::env::var_os("FLEET_REPORTING_TREE_VECTOR_OUTPUT");
-    let file = "response.reporting-tree.json";
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-vectors/fleet-status-v1");
-    if let Some(output) = output {
-        let output = PathBuf::from(output);
-        std::fs::create_dir_all(&output).unwrap();
-        std::fs::write(output.join(file), bytes).unwrap();
-    } else {
-        use sha2::{Digest, Sha256};
-        assert_eq!(std::fs::read_to_string(dir.join(file)).unwrap(), bytes);
-        let sha = format!("{:x}  {file}", Sha256::digest(bytes.as_bytes()));
-        assert!(std::fs::read_to_string(dir.join("SHA256SUMS"))
-            .unwrap()
-            .lines()
-            .any(|line| line == sha));
-    }
+    check_fleet_sample(
+        "response.reporting-tree.json",
+        "FLEET_REPORTING_TREE_VECTOR_OUTPUT",
+        samples["fleet-reporting-tree"]["reply"]["result"].take(),
+    );
 }
 
 pub(crate) async fn capture_reporting_tree() -> Value {

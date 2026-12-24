@@ -16,6 +16,20 @@ cargo nextest run --locked -p prefrontal-core-module --lib --bins \
 
 Copy the result into this folder and update its entry in `SHA256SUMS`.
 
+`response.start-failed.json` shows a hire from the app whose chat couldn't start.
+The row carries `status: {state: "failed", code, text, detail?, retrying}`: show
+`text`. `detail` is only the reason, when it is known, and `retrying` says whether
+Prefrontal tries again by itself. A hire that waits for its persona carries
+`status: {state: "waiting", text}`. A row without a pending or failed start omits
+`status`, and a watch patch clears it with `status: null`. `agent.details` serves
+the same object; see `../agent-details-v1/start-failed.json`. Regenerate the
+sample like the one above, with `FLEET_START_FAILED_VECTOR_OUTPUT` and
+
+```sh
+cargo nextest run --locked -p prefrontal-core-module --lib --bins \
+  -E 'test(=dispatch::agent_hire::samples::start_failure::a_failed_direct_start_shows_in_the_fleet_and_in_the_details)'
+```
+
 `response.degraded-head.json` is captured from the real `fleet.status`
 management-route handler with two heads: `agent-a` has a mismatched board-room
 creator and an unreadable open ask, while `agent-b` remains healthy.

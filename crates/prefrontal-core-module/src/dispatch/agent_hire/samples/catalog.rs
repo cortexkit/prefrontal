@@ -1069,15 +1069,16 @@ async fn assert_deferred_waiting(f: &Fixture, agent: &str, code: &str) {
     assert!(status.get("detail").is_none(), "{status}");
     let text = match code {
         "folder_not_approved" => {
-            "Couldn't start its chat: the start folder isn't approved for this project."
+            "Couldn't start its chat: the start folder isn't approved for this project. It's tried again automatically."
         }
-        "model_not_offered" => "Couldn't start its chat: the model isn't offered on this computer any more. Choose another one.",
+        "model_not_offered" => "Couldn't start its chat: the model isn't offered on this computer any more. It's tried again automatically. If the model is gone for good, retire this Fonso and hire it with another one.",
         "runner_busy" => {
-            "Couldn't start its chat: the program that runs it is busy. Try again in a minute."
+            "Couldn't start its chat: the program that runs it is busy. It's tried again automatically."
         }
         _ => panic!("no text expected for {code}"),
     };
     assert_eq!(status["text"], text);
+    assert_eq!(status["retrying"], true);
 }
 
 #[tokio::test]
@@ -1127,6 +1128,8 @@ async fn deferred_catalog_hire_settles_permanent_failure_and_notifies_proposer_o
     let status = deferred_details_status(&f, &agent).await;
     assert_eq!(status["state"], "failed");
     assert_eq!(status["code"], "runner_unsupported");
+    assert_eq!(status["retrying"], false);
+    assert_eq!(status["text"], "Couldn't start its chat: the program that runs it can't start new chats. Update it, then retire this Fonso and hire it again.");
     assert_eq!(
         sample_runner::resume_deferred(
             f.manager(),

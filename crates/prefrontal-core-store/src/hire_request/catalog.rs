@@ -15,11 +15,6 @@ pub struct DeferredCatalogHire {
     pub failed_attempts: u32,
 }
 
-pub enum CatalogHireStartStatus {
-    WaitingForPersona,
-    StartFailed(HireFailure),
-}
-
 pub(super) fn encode<T: Serialize>(value: &T) -> rusqlite::Result<String> {
     serde_json::to_string(value)
         .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))
@@ -96,7 +91,7 @@ impl AlfonsoCoreStore {
 
     pub fn deferred_catalog_hire_starts(&self) -> Result<Vec<DeferredCatalogHire>, CoreStoreError> {
         self.with_read(|c| {
-            let mut s = c.prepare("SELECT request_key,package,proposer,failed_attempts FROM catalog_hire_deferred_start WHERE state='waiting'")?;
+            let mut s = c.prepare(&format!("SELECT request_key,package,proposer,failed_attempts FROM catalog_hire_deferred_start WHERE {}", start_status::DEFERRED_START_RESUMES))?;
             let rows = s.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
             rows.map(|row| {
                 let (key, package, proposer, failed_attempts) = row?;
@@ -124,39 +119,6 @@ impl AlfonsoCoreStore {
 
     pub fn catalog_hire_waiting_for_persona(&self, agent: &str) -> Result<bool, CoreStoreError> {
         self.with_read(|c| c.query_row("SELECT EXISTS(SELECT 1 FROM catalog_hire_deferred_start WHERE agent_id=?1 AND state='waiting')", [agent], |r| r.get(0)))
-    }
-
-    pub fn catalog_hire_start_status(
-        &self,
-        agent: &str,
-    ) -> Result<Option<CatalogHireStartStatus>, CoreStoreError> {
-        self.with_read(|c| {
-            // Read-only startup skips migrations, so an older store can lack this column.
-            let has_detail = !self.is_read_only()
-                || c.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM pragma_table_info('catalog_hire_deferred_start') WHERE name='last_error_detail')",
-                    [],
-                    |row| row.get(0),
-                )?;
-            let detail = if has_detail { "last_error_detail" } else { "NULL" };
-            c.query_row(
-                &format!(
-                    "SELECT last_error,{detail} FROM catalog_hire_deferred_start WHERE agent_id=?1
-                       AND state IN ('waiting','failed')"
-                ),
-                [agent],
-                |row| {
-                    Ok(match row.get::<_, Option<String>>(0)? {
-                        Some(code) => CatalogHireStartStatus::StartFailed(HireFailure {
-                            code,
-                            detail: row.get(1)?,
-                        }),
-                        None => CatalogHireStartStatus::WaitingForPersona,
-                    })
-                },
-            )
-            .optional()
-        })
     }
 
     pub fn record_deferred_catalog_hire_failure(

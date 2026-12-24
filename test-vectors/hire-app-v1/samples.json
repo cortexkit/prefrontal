@@ -1757,6 +1757,12 @@
               "harness": "opencode2",
               "state": "active"
             },
+            "status": {
+              "code": "folder_missing",
+              "retrying": false,
+              "state": "failed",
+              "text": "Couldn't start its chat: the start folder no longer exists. Retire this Fonso and hire it again."
+            },
             "supervisorAgentId": "agent_00000002",
             "unreadNoticeCount": 0,
             "waitingModulesKnown": false,
@@ -1785,6 +1791,12 @@
             "residence": {
               "harness": "opencode2",
               "state": "active"
+            },
+            "status": {
+              "code": "folder_not_approved",
+              "retrying": false,
+              "state": "failed",
+              "text": "Couldn't start its chat: the start folder isn't approved for this project. Retire this Fonso and hire it again."
             },
             "supervisorAgentId": "agent_00000002",
             "unreadNoticeCount": 0,
@@ -1815,6 +1827,12 @@
               "harness": "opencode2",
               "state": "active"
             },
+            "status": {
+              "code": "placement_root_changed",
+              "retrying": false,
+              "state": "failed",
+              "text": "Couldn't start its chat: the start folder no longer belongs to the project. Retire this Fonso and hire it again."
+            },
             "supervisorAgentId": "agent_00000002",
             "unreadNoticeCount": 0,
             "waitingModulesKnown": false,
@@ -1844,6 +1862,12 @@
               "harness": "opencode2",
               "state": "active"
             },
+            "status": {
+              "code": "model_not_offered",
+              "retrying": false,
+              "state": "failed",
+              "text": "Couldn't start its chat: the model isn't offered on this computer any more. Retire this Fonso and hire it again."
+            },
             "supervisorAgentId": "agent_00000002",
             "unreadNoticeCount": 0,
             "waitingModulesKnown": false,
@@ -1866,6 +1890,12 @@
               "state": "active"
             },
             "seat": "workspace_head",
+            "status": {
+              "code": "workspace_root_unset",
+              "retrying": false,
+              "state": "failed",
+              "text": "Couldn't start its chat: the workspace has no folder yet. Retire this Fonso and hire it again."
+            },
             "unreadNoticeCount": 0,
             "waitingModulesKnown": false,
             "work": {
@@ -1891,6 +1921,12 @@
               "state": "active"
             },
             "seat": "workspace_head",
+            "status": {
+              "code": "workspace_root_not_approved",
+              "retrying": false,
+              "state": "failed",
+              "text": "Couldn't start its chat: the workspace's folder isn't approved yet. Retire this Fonso and hire it again."
+            },
             "unreadNoticeCount": 0,
             "waitingModulesKnown": false,
             "work": {
@@ -1916,6 +1952,12 @@
               "state": "active"
             },
             "seat": "workspace_head",
+            "status": {
+              "code": "workspace_root_not_on_this_computer",
+              "retrying": false,
+              "state": "failed",
+              "text": "Couldn't start its chat: the workspace's folder isn't on this computer. Retire this Fonso and hire it again."
+            },
             "unreadNoticeCount": 0,
             "waitingModulesKnown": false,
             "work": {
@@ -3150,7 +3192,7 @@
       "result": {
         "agent_id": "agent_00000002",
         "code": "start_failed",
-        "detail": "A capability this Fonso's persona requires isn't served by any module on this computer, so its plan can't be built. The team-rules module offers it but doesn't answer right now. Try again in a minute.",
+        "detail": "A capability this Fonso's persona requires isn't served by any module on this computer, so its plan can't be built. The team-rules module offers it but doesn't answer right now.",
         "state": "failed",
         "step": "d"
       }

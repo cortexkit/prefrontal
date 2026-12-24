@@ -21,7 +21,10 @@ pub const HIRE_APPROVAL_INPUTS: &[&str] = &["hire_decisions", "ask_requests", "h
 
 mod catalog;
 pub(crate) use catalog::freeze_marker;
-pub use catalog::{CatalogHireMarker, CatalogHireStartStatus, DeferredCatalogHire};
+pub use catalog::{CatalogHireMarker, DeferredCatalogHire};
+mod start_status;
+pub use start_status::CatalogHireStartStatus;
+pub(crate) use start_status::{StartStatusReader, START_STATUS_INPUTS};
 
 pub(crate) const RETIRED_HIRE_REQUESTS: &str = include_str!("hire_request/retired_requests.sql");
 
