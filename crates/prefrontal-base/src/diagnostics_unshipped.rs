@@ -18,7 +18,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const GRACE_MS: i64 = 12 * 60 * 60 * 1_000;
@@ -46,9 +46,12 @@ fn cache_key(row: &SettledWorkRow) -> CacheKey {
     )
 }
 
+type Refs = Arc<[(String, String)]>;
+
 #[derive(Clone)]
 struct Containment {
-    refs: Vec<(String, String)>,
+    // Shared: a repository's settled rows are all checked against the same long list.
+    refs: Refs,
     // One containing ref is enough, including when it carries equivalent patches.
     witness: Option<(String, String)>,
     // Keep landing evidence separate so a ref move rechecks its reachability.
@@ -63,14 +66,14 @@ impl Containment {
         mut fast_forward: impl FnMut(&str, &str) -> bool,
     ) -> Result<Self, String> {
         if let Some(previous) = previous {
-            if previous.refs == refs {
+            if *previous.refs == *refs {
                 return Ok(previous.clone());
             }
             if let Some((name, old)) = &previous.witness {
                 if let Some((_, new)) = refs.iter().find(|(reference, _)| reference == name) {
                     if old == new || fast_forward(old, new) {
                         return Ok(Self {
-                            refs: refs.to_vec(),
+                            refs: refs.into(),
                             witness: Some((name.clone(), new.clone())),
                             landing: None,
                         });
@@ -95,7 +98,7 @@ impl Containment {
                 && matches!(contains(std::slice::from_ref(default)), Ok(true))
             {
                 return Ok(Self {
-                    refs: refs.to_vec(),
+                    refs: refs.into(),
                     witness: Some(default.clone()),
                     landing: None,
                 });
@@ -118,7 +121,7 @@ impl Containment {
             witness = possible.first().cloned();
         }
         Ok(Self {
-            refs: refs.to_vec(),
+            refs: refs.into(),
             witness,
             landing: None,
         })
@@ -553,6 +556,7 @@ impl State {
         let eligible: HashSet<_> = sweep.rows.values().map(cache_key).collect();
         cache.retain(|key, _| eligible.contains(key));
         let mut landing_candidates: HashMap<_, Vec<_>> = HashMap::new();
+        let mut ref_lists: HashSet<Refs> = HashSet::new();
         for row in &rows {
             let shipping = match &sweep.shipping[&row.repo_path] {
                 Ok(shipping) => shipping,
@@ -580,7 +584,7 @@ impl State {
                             != Some(shipping.refs.as_slice())
                 })
             });
-            let outcome = match Containment::check(
+            let mut outcome = match Containment::check(
                 previous,
                 &refs,
                 |tips| {
@@ -611,6 +615,10 @@ impl State {
                     continue;
                 }
             };
+            match ref_lists.get(&outcome.refs) {
+                Some(shared) => outcome.refs = shared.clone(),
+                None => drop(ref_lists.insert(outcome.refs.clone())),
+            }
             if outcome.witness.is_none() || outcome.witness.as_ref() == campaign_tip {
                 if let Some(base) = row.dispatch_base.as_deref() {
                     landing_candidates

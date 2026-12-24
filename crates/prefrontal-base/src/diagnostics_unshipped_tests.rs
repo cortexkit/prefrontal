@@ -298,10 +298,11 @@ fn a_default_probe_error_falls_back_to_the_full_search() {
 #[test]
 fn positive_cache_keeps_its_ref_across_fast_forwards_and_unrelated_rewrites() {
     let initial = Containment {
-        refs: vec![
+        refs: [
             ("main".into(), "main-1".into()),
             ("release".into(), "release-1".into()),
-        ],
+        ]
+        .into(),
         witness: Some(("release".into(), "release-1".into())),
         landing: None,
     };
@@ -2258,6 +2259,28 @@ fn merge_subject_landing(fixture: &Fixture) {
             "land/delivery",
         ],
     );
+}
+
+#[test]
+fn deliveries_of_one_repository_share_its_list_of_branches() {
+    let mut fixture = Fixture::new("unshipped-shared-refs");
+    fixture.seed("wi_first", None, OLD, true);
+    fixture.merged_ref = fixture.commit_file("second.txt", "second\n");
+    fixture.seed("wi_second", None, OLD, true);
+
+    let state = State::default();
+    let check = || {
+        let cache = state.containment.lock().unwrap();
+        let lists: Vec<_> = cache.values().map(|outcome| &outcome.refs).collect();
+        assert_eq!(lists.len(), 2);
+        assert!(Arc::ptr_eq(lists[0], lists[1]));
+    };
+    fixture.refresh(&state, NOW);
+    check();
+    git(&fixture.repo, &["switch", "-q", "main"]);
+    fixture.commit_file("main.txt", "main moved\n");
+    fixture.refresh(&state, NOW + 1);
+    check();
 }
 
 #[test]

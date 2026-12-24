@@ -85,6 +85,15 @@ fn a_shared_value_is_charged_to_its_first_owner_only() {
 }
 
 #[test]
+fn a_shared_list_is_charged_once_with_its_items() {
+    let list: Arc<[String]> = vec!["p".repeat(5_000), "q".repeat(5_000)].into();
+    let mut report = HeldReport::default();
+    report.plain("test.lists", &vec![Arc::clone(&list), list]);
+    let bytes = row(&report.into_rows(), "test.lists").bytes;
+    assert!((10_000..12_000).contains(&bytes), "{bytes}");
+}
+
+#[test]
 fn rows_are_largest_first_and_the_same_name_is_one_row() {
     let mut report = HeldReport::default();
     report.push("test.small", Some((1, 10)));
