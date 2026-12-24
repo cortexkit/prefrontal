@@ -462,10 +462,10 @@ async fn selected_openai_provider_fuses_only_with_the_current_dimensions() {
     applied.publish(view(Some(remote_config()), None));
     let (plan, vectors) = word_and_vector_choices(QUESTION);
     let (provider, vault, http) = remote(&applied, 2);
-    // Fusion puts the vector-only skill ahead of the word hit.
+    // Fusion puts the skill with the query's meaning ahead of the one with its words.
     assert_eq!(
         rank(&plan, QUESTION, &vectors, &provider).await.render(),
-        "id=z-vector\ttitle=Unrelated\toneliner=Summary\tsource=project\n\
+        "id=z-vector\ttitle=Rank\toneliner=Summary\tsource=project\n\
          id=a-words\ttitle=How do I rank skills?\toneliner=Summary\tsource=project"
     );
     let calls = http.calls.lock().unwrap();

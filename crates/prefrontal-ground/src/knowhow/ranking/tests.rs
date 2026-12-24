@@ -359,7 +359,7 @@ async fn identifier_uses_words_over_vectors_and_never_calls_rerank() {
     assert_eq!(
         search.await.render(),
         "id=a-words\ttitle=spec-campaigns\toneliner=Summary\tsource=project\n\
-         id=z-vector\ttitle=Unrelated\toneliner=Summary\tsource=project"
+         id=z-vector\ttitle=Rank\toneliner=Summary\tsource=project"
     );
     assert!(calls.try_recv().is_err());
 }
@@ -373,12 +373,19 @@ async fn pinned_only_results_need_neither_vectors_nor_a_notice() {
     assert!(calls.try_recv().is_err());
 }
 
-fn word_and_vector_choices(query: &str) -> (SearchPlan, [CurrentVector; 2]) {
+/// One skill has the query's words, the other its meaning. Both have vectors: a skill
+/// without them is ranked by its words alone, which would hide what the vectors do.
+fn word_and_vector_choices(query: &str) -> (SearchPlan, Vec<CurrentVector>) {
     let plan = SearchPlan::from_entries(
-        vec![skill("a-words", query), skill("z-vector", "Unrelated")],
+        vec![skill("a-words", query), skill("z-vector", "Rank")],
         query,
     );
-    (plan, vectors_for("z-vector"))
+    let far_off = vectors_for("a-words").map(|vector| CurrentVector {
+        values: vec![-1.0, 0.0],
+        ..vector
+    });
+    let vectors = vectors_for("z-vector").into_iter().chain(far_off).collect();
+    (plan, vectors)
 }
 
 #[tokio::test(start_paused = true)]

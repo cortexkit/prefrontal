@@ -165,7 +165,13 @@ async fn cold_search_uses_one_background_document_then_the_next_search_ranks() {
     let query = requests.try_recv().unwrap();
     assert_eq!(query.inputs, [format!("{QUERY_INSTRUCTION}{QUERY}")]);
     query.embed(&[1.0, 0.0]);
-    first(search.await, FIRST);
+    // The skill with the only vector joins the hits. The other one has none yet and is
+    // ranked by its words, which are the query's.
+    let SearchResolution::Respond(text) = search.await else {
+        panic!("expected a search response");
+    };
+    assert!(has_hits_without_fallback(&text), "{text}");
+    assert_eq!(ids(&text), [LEXICAL, FIRST]);
 
     let fill = next(&mut requests).await;
     assert!(!fill.inputs.iter().any(|input| input == "Zebras\nSummary"));
