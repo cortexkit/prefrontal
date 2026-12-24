@@ -570,7 +570,7 @@ fn a_runner_seals_only_when_it_declares_the_group_correctly() {
     let recorded = |text| serde_json::from_str::<Value>(text).unwrap();
     assert_eq!(
         stores(recorded(include_str!(
-            "../../../../../test-vectors/thalamus-sealed-history-describe-v1/with-sealed-history.json"
+            "../../../../../test-vectors/thalamus-sealed-history-describe-v2/with-sealed-history.json"
         ))),
         Ok(Some(SealedStores {
             store: "thalamus-harness".into(),
@@ -579,7 +579,7 @@ fn a_runner_seals_only_when_it_declares_the_group_correctly() {
     );
     assert_eq!(
         stores(recorded(include_str!(
-            "../../../../../test-vectors/thalamus-sealed-history-describe-v1/without-sealed-history.json"
+            "../../../../../test-vectors/thalamus-sealed-history-describe-v2/without-sealed-history.json"
         ))),
         Ok(None)
     );
