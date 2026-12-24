@@ -11,11 +11,13 @@
           "attachments": [
             {
               "artifactId": "<artifact-1>",
-              "byteCount": 24,
+              "byteCount": 131,
+              "height": 4,
               "kind": "file",
-              "mime": "image/webp",
+              "mime": "image/png",
               "sealed": true,
-              "title": "detail.webp"
+              "title": "detail.png",
+              "width": 9
             }
           ],
           "text": "Which part of this photo?",
@@ -31,7 +33,7 @@
       "attachments": [
         {
           "attachment_id": "<clarification-photo>",
-          "filename": "detail.webp"
+          "filename": "detail.png"
         }
       ],
       "requestID": "<ask>",

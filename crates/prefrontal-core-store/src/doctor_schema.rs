@@ -82,7 +82,7 @@ pub fn expected_schema_versions() -> BTreeMap<&'static str, i64> {
         ("agent_runtime_sleep_retirement", 1),
         ("agent_terminal_residence_repair", 1),
         ("antigravity_head_harness", 1),
-        ("artifact", 4),
+        ("artifact", 5),
         ("ask", 55),
         ("ask_agent_attribution", 2),
         ("ask_delivery_intent", 6),

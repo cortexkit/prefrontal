@@ -24,9 +24,10 @@ Every ask row the apps read carries `answerPhotos`, always present. It is `true`
 Reads retain the answer's existing text shape and add `answerArtifactIds` and
 `answerAttachments`. Thread entries retain `artifactIds` and add `attachments`.
 Each response attachment pointer includes `{artifactId, title, mime, byteCount}`
-using the existing artifact pointer shape (including its kind and sealed status). The
-existing top-level attachment list also includes associated artifacts, as it does
-for earlier thread attachments.
+using the existing artifact pointer shape (including its kind and sealed status).
+If the stored image header gives a usable display size, the pointer also carries
+both `width` and `height` in pixels. The existing top-level attachment list also
+includes associated artifacts, as it does for earlier thread attachments.
 
 File artifacts captured from disk also carry optional `sourcePath`: the absolute
 path on this machine that core read when the file was attached, after resolving
@@ -47,9 +48,11 @@ an inbox insertion failure and checks rollback before retrying the answer.
 
 ## Samples
 
-- `answer-two-photos.json`: one answer with ordered PNG and JPEG uploads.
-- `clarification-one-photo.json`: one clarification with a WebP upload.
+- `answer-two-photos.json`: one answer with ordered PNG and rotated JPEG uploads.
+- `clarification-one-photo.json`: one clarification with a PNG upload.
 - `ask-read-both.json`: the resulting ask, with both sets of attachment pointers.
+- `ask-read-pictures.json`: the complete picture has both dimensions; the
+  truncated and oversized headers have neither.
 - `clarification-after-agent-file.json`: a text-only clarification whose reply
   keeps the file pointer from an earlier agent entry, as `ask.get` does.
 - `ask-read-source-file.json`: an ask with a file core read from disk, including

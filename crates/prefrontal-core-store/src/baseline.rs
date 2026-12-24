@@ -199,6 +199,13 @@ pub const AFTER: &[(&str, &[Migration])] = &[
             statements: include_str!("../migrations/915_codemode_program_hooks.sql"),
         }],
     ),
+    (
+        "artifact",
+        &[Migration {
+            version: 5,
+            statements: include_str!("../migrations/917_artifact_image_dimensions.sql"),
+        }],
+    ),
 ];
 
 /// A namespace whose recorded version differs from what this build expects.

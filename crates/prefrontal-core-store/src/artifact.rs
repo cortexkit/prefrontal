@@ -38,6 +38,19 @@ pub struct ArtifactChunk {
     pub byte_count: i64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImageDimensions {
+    pub width: u32,
+    pub height: u32,
+}
+
+impl ImageDimensions {
+    fn from_columns(width: Option<u32>, height: Option<u32>) -> Option<Self> {
+        let (width, height) = (width?, height?);
+        (width > 0 && height > 0).then_some(Self { width, height })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ArtifactRecord {
     pub artifact_id: String,
@@ -50,6 +63,7 @@ pub struct ArtifactRecord {
     pub sealed: bool,
     pub digest: Option<String>,
     pub byte_count: Option<i64>,
+    pub image_dimensions: Option<ImageDimensions>,
     pub url: Option<String>,
     /// The absolute path on this machine that core read when attaching the file.
     /// It may have changed or been deleted (including a reclaimed worker checkout).
@@ -92,6 +106,7 @@ pub struct AdoptCommittedAttachment {
     pub mime: String,
     pub digest: String,
     pub byte_count: i64,
+    pub image_dimensions: Option<ImageDimensions>,
     pub created_at: i64,
 }
 
@@ -216,7 +231,8 @@ fn decode_chunks(raw: String) -> rusqlite::Result<Vec<ArtifactChunk>> {
 
 pub(crate) const ARTIFACT_COLUMNS: &str =
     "artifact_id,owner_agent_id,project_id,title,mime,kind,sealed,digest,byte_count,url,\
-     staged_from,declared_size,staging_chunks_json,created_at,sealed_at,source_path,maker_module";
+      staged_from,declared_size,staging_chunks_json,created_at,sealed_at,source_path,maker_module,\
+      image_width,image_height";
 
 pub(crate) fn row_to_artifact(row: &rusqlite::Row<'_>) -> rusqlite::Result<ArtifactRecord> {
     let kind: String = row.get(5)?;
@@ -238,6 +254,7 @@ pub(crate) fn row_to_artifact(row: &rusqlite::Row<'_>) -> rusqlite::Result<Artif
         sealed_at: row.get(14)?,
         source_path: row.get(15)?,
         maker_module: row.get(16)?,
+        image_dimensions: ImageDimensions::from_columns(row.get(17)?, row.get(18)?),
     };
     validate_shape(&record).map_err(|_| rusqlite::Error::InvalidQuery)?;
     Ok(record)
@@ -362,8 +379,9 @@ pub(crate) fn adopt_committed_attachment_in_transaction(
     transaction.execute(
         "INSERT INTO artifact(
            artifact_id,owner_agent_id,project_id,title,mime,kind,sealed,digest,
-           byte_count,url,staged_from,declared_size,staging_chunks_json,created_at,sealed_at
-         ) VALUES (?1,?2,?3,?4,?5,'file',1,?6,?7,NULL,?8,NULL,'[]',?9,?9)",
+            byte_count,url,staged_from,declared_size,staging_chunks_json,created_at,sealed_at,
+            image_width,image_height
+         ) VALUES (?1,?2,?3,?4,?5,'file',1,?6,?7,NULL,?8,NULL,'[]',?9,?9,?10,?11)",
         params![
             artifact_id,
             input.owner_agent_id,
@@ -374,6 +392,8 @@ pub(crate) fn adopt_committed_attachment_in_transaction(
             input.byte_count,
             input.attachment_id,
             input.created_at,
+            input.image_dimensions.map(|size| size.width),
+            input.image_dimensions.map(|size| size.height),
         ],
     )?;
     let released = transaction.execute(
@@ -459,7 +479,7 @@ impl AlfonsoCoreStore {
         &self,
         input: &CreateArtifact,
     ) -> Result<ArtifactRecord, CoreStoreError> {
-        self.create_artifact_inner(input, false, None, None)
+        self.create_artifact_inner(input, false, None, None, None)
             .map(|(record, _)| record)
     }
 
@@ -469,7 +489,7 @@ impl AlfonsoCoreStore {
         &self,
         input: &CreateArtifact,
     ) -> Result<(ArtifactRecord, bool), CoreStoreError> {
-        self.create_artifact_inner(input, true, None, None)
+        self.create_artifact_inner(input, true, None, None, None)
     }
 
     /// Store a producer's byte checksum atomically with the new sealed blob.
@@ -477,8 +497,9 @@ impl AlfonsoCoreStore {
         &self,
         input: &CreateArtifact,
         sha256: &str,
+        image_dimensions: Option<ImageDimensions>,
     ) -> Result<ArtifactRecord, CoreStoreError> {
-        self.create_artifact_inner(input, false, Some(sha256), None)
+        self.create_artifact_inner(input, false, Some(sha256), None, image_dimensions)
             .map(|(record, _)| record)
     }
 
@@ -486,8 +507,9 @@ impl AlfonsoCoreStore {
         &self,
         input: &CreateArtifact,
         sha256: &str,
+        image_dimensions: Option<ImageDimensions>,
     ) -> Result<(ArtifactRecord, bool), CoreStoreError> {
-        self.create_artifact_inner(input, true, Some(sha256), None)
+        self.create_artifact_inner(input, true, Some(sha256), None, image_dimensions)
     }
 
     pub fn create_artifact_deduplicated_with_maker(
@@ -495,8 +517,9 @@ impl AlfonsoCoreStore {
         input: &CreateArtifact,
         sha256: Option<&str>,
         maker_module: Option<&str>,
+        image_dimensions: Option<ImageDimensions>,
     ) -> Result<(ArtifactRecord, bool), CoreStoreError> {
-        self.create_artifact_inner(input, true, sha256, maker_module)
+        self.create_artifact_inner(input, true, sha256, maker_module, image_dimensions)
     }
 
     fn create_artifact_inner(
@@ -505,6 +528,7 @@ impl AlfonsoCoreStore {
         deduplicate: bool,
         sha256: Option<&str>,
         maker_module: Option<&str>,
+        image_dimensions: Option<ImageDimensions>,
     ) -> Result<(ArtifactRecord, bool), CoreStoreError> {
         if input.owner_agent_id.trim().is_empty()
             || input.title.trim().is_empty()
@@ -524,6 +548,7 @@ impl AlfonsoCoreStore {
             sealed: input.sealed,
             digest: input.digest.clone(),
             byte_count: input.byte_count,
+            image_dimensions,
             url: input.url.clone(),
             source_path: input.source_path.clone(),
             staged_from: input.staged_from.clone(),
@@ -572,8 +597,9 @@ impl AlfonsoCoreStore {
             transaction.execute(
                 "INSERT INTO artifact(
                    artifact_id,owner_agent_id,project_id,title,mime,kind,sealed,digest,
-                   byte_count,url,staged_from,declared_size,staging_chunks_json,created_at,sealed_at,source_path,maker_module
-                 ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,'[]',?13,?14,?15,?16)",
+                    byte_count,url,staged_from,declared_size,staging_chunks_json,created_at,sealed_at,
+                    source_path,maker_module,image_width,image_height
+                 ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,'[]',?13,?14,?15,?16,?17,?18)",
                 params![
                     artifact_id,
                     input.owner_agent_id,
@@ -591,6 +617,8 @@ impl AlfonsoCoreStore {
                     input.sealed_at,
                     input.source_path,
                     maker_module,
+                    image_dimensions.map(|size| size.width),
+                    image_dimensions.map(|size| size.height),
                 ],
             )?;
             let record = artifact_in_connection(&transaction, &artifact_id)?
@@ -713,7 +741,7 @@ impl AlfonsoCoreStore {
         byte_count: i64,
         sealed_at: i64,
     ) -> Result<ArtifactRecord, CoreStoreError> {
-        self.seal_artifact_inner(artifact_id, digest, byte_count, sealed_at, None, None)
+        self.seal_artifact_inner(artifact_id, digest, byte_count, sealed_at, None, None, None)
     }
 
     pub fn seal_artifact_with_mime_and_sha256(
@@ -724,6 +752,7 @@ impl AlfonsoCoreStore {
         sealed_at: i64,
         mime: &str,
         sha256: &str,
+        image_dimensions: Option<ImageDimensions>,
     ) -> Result<ArtifactRecord, CoreStoreError> {
         self.seal_artifact_inner(
             artifact_id,
@@ -732,6 +761,7 @@ impl AlfonsoCoreStore {
             sealed_at,
             Some(mime),
             Some(sha256),
+            image_dimensions,
         )
     }
 
@@ -770,6 +800,7 @@ impl AlfonsoCoreStore {
         sealed_at: i64,
         mime: Option<&str>,
         sha256: Option<&str>,
+        image_dimensions: Option<ImageDimensions>,
     ) -> Result<ArtifactRecord, CoreStoreError> {
         if !valid_artifact_digest(digest) || byte_count < 0 || sealed_at < 0 {
             return Err(invariant("seal metadata is invalid"));
@@ -805,9 +836,11 @@ impl AlfonsoCoreStore {
                 "UPDATE artifact
                  SET sealed=1,digest=?2,byte_count=?3,sealed_at=?4,
                       declared_size=NULL,staging_chunks_json='[]',
-                      mime=CASE WHEN mime='application/octet-stream' THEN COALESCE(?5,mime) ELSE mime END
+                       mime=CASE WHEN mime='application/octet-stream' THEN COALESCE(?5,mime) ELSE mime END,
+                       image_width=?6,image_height=?7
                  WHERE artifact_id=?1 AND kind='file' AND sealed=0",
-                params![artifact_id, digest, byte_count, sealed_at, mime],
+                 params![artifact_id, digest, byte_count, sealed_at, mime,
+                     image_dimensions.map(|size| size.width), image_dimensions.map(|size| size.height)],
             )?;
             if changed != 1 {
                 return Err(rusqlite::Error::InvalidQuery);

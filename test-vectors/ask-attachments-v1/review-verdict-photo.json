@@ -14,11 +14,13 @@
         "answerAttachments": [
           {
             "artifactId": "<review-artifact>",
-            "byteCount": 25,
+            "byteCount": 125,
+            "height": 3,
             "kind": "file",
             "mime": "image/png",
             "sealed": true,
-            "title": "margin.png"
+            "title": "margin.png",
+            "width": 6
           }
         ],
         "answerKind": "single",
@@ -32,12 +34,14 @@
           {
             "artifactId": "<review-artifact>",
             "attachedAtMs": 1000,
-            "byteCount": 25,
+            "byteCount": 125,
+            "height": 3,
             "kind": "file",
             "mime": "image/png",
             "sealed": true,
-            "sha256": "298296bb0742451c06cfe41e349702e1f433c70ba39cb621b0d630668434d94f",
-            "title": "margin.png"
+            "sha256": "2ffd6bb876a117a880d85ac4d208fb2a4d39e1b33467cde0eba28a6fc424d715",
+            "title": "margin.png",
+            "width": 6
           }
         ],
         "blocking": false,

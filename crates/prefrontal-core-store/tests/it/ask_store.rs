@@ -2861,6 +2861,7 @@ fn committed_upload_adoption(
         mime: "text/plain".into(),
         digest: "e".repeat(64),
         byte_count: 7,
+        image_dimensions: None,
         created_at: 1_200,
     }
 }

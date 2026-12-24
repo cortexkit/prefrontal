@@ -2,6 +2,32 @@ use super::*;
 use prefrontal_core::ask::store::AskStore;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
+use std::io::Cursor;
+
+fn picture(width: u32, height: u32, format: image::ImageFormat) -> Vec<u8> {
+    let mut bytes = Cursor::new(Vec::new());
+    image::DynamicImage::new_rgb8(width, height)
+        .write_to(&mut bytes, format)
+        .unwrap();
+    bytes.into_inner()
+}
+
+fn rotated_jpeg() -> Vec<u8> {
+    let jpeg = picture(12, 7, image::ImageFormat::Jpeg);
+    // APP1 with a single TIFF orientation entry: EXIF value 6 is 90° clockwise.
+    let exif = b"\xff\xe1\x00\x22Exif\0\0II\x2a\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0";
+    [&jpeg[..2], exif.as_slice(), &jpeg[2..]].concat()
+}
+
+fn assert_dimensions(pointer: &Value, width: u32, height: u32) {
+    assert_eq!(pointer["width"], width, "{pointer}");
+    assert_eq!(pointer["height"], height, "{pointer}");
+}
+
+fn assert_no_dimensions(pointer: &Value) {
+    assert!(pointer.get("width").is_none(), "{pointer}");
+    assert!(pointer.get("height").is_none(), "{pointer}");
+}
 
 pub(super) async fn upload(
     module: &mut ModuleHarness,
@@ -347,23 +373,16 @@ async fn ask_attachments_vectors_real_handler_atomic_retry_and_refusals() {
         &mut module,
         phone,
         "image/png",
-        b"\x89PNG first photo",
+        &picture(8, 5, image::ImageFormat::Png),
         true,
     )
     .await;
-    let second = upload(
-        &mut module,
-        phone,
-        "image/jpeg",
-        b"\xff\xd8second photo",
-        true,
-    )
-    .await;
+    let second = upload(&mut module, phone, "image/jpeg", &rotated_jpeg(), true).await;
     let clarification = upload(
         &mut module,
         phone,
-        "image/webp",
-        b"RIFF clarification photo",
+        "image/png",
+        &picture(9, 4, image::ImageFormat::Png),
         true,
     )
     .await;
@@ -371,7 +390,7 @@ async fn ask_attachments_vectors_real_handler_atomic_retry_and_refusals() {
         &mut module,
         phone,
         "image/png",
-        b"\x89PNG review verdict photo",
+        &picture(6, 3, image::ImageFormat::Png),
         true,
     )
     .await;
@@ -443,12 +462,13 @@ async fn ask_attachments_vectors_real_handler_atomic_retry_and_refusals() {
             json!({"request":{"method":"ask.persist_answer","params":params},"reply":reply}),
         );
     }
-    let clarify = json!({"requestID":id,"requestText":"Which part of this photo?","atMs":1500,"attachments":[{"attachment_id":clarification,"filename":"detail.webp"}]});
+    let clarify = json!({"requestID":id,"requestText":"Which part of this photo?","atMs":1500,"attachments":[{"attachment_id":clarification,"filename":"detail.png"}]});
     let reply = wire(&mut module, phone, "ask.request_clarification", &clarify).await;
     assert!(
         reply["result"]["thread"][0]["attachments"][0]["artifactId"].is_string(),
         "{reply}"
     );
+    assert_dimensions(&reply["result"]["thread"][0]["attachments"][0], 9, 4);
     assert_eq!(
         wire(&mut module, phone, "ask.request_clarification", &clarify).await,
         reply
@@ -478,6 +498,8 @@ async fn ask_attachments_vectors_real_handler_atomic_retry_and_refusals() {
             .len(),
         2
     );
+    assert_dimensions(&reply["result"]["request"]["answerAttachments"][0], 8, 5);
+    assert_dimensions(&reply["result"]["request"]["answerAttachments"][1], 7, 12);
     let artifact_count = count(&state.store, "artifact");
     assert_eq!(
         wire(&mut module, phone, "ask.persist_answer", &answer).await,
@@ -492,8 +514,11 @@ async fn ask_attachments_vectors_real_handler_atomic_retry_and_refusals() {
     let read = wire(&mut module, phone, "ask.get", &params).await;
     assert_eq!(
         read["result"]["thread"][0]["attachments"][0]["title"],
-        "detail.webp"
+        "detail.png"
     );
+    assert_dimensions(&read["result"]["thread"][0]["attachments"][0], 9, 4);
+    assert_dimensions(&read["result"]["answerAttachments"][0], 8, 5);
+    assert_dimensions(&read["result"]["answerAttachments"][1], 7, 12);
     for (index, part) in read["result"]["attachments"]
         .as_array()
         .unwrap()
@@ -599,6 +624,7 @@ async fn ask_attachments_vectors_real_handler_atomic_retry_and_refusals() {
     let reply = wire(&mut module, phone, "ask.persist_answer", &verdict).await;
     assert_eq!(reply["result"]["ok"], true, "{reply}");
     assert_eq!(reply["result"]["review"], "rv_photo_vector", "{reply}");
+    assert_dimensions(&reply["result"]["request"]["answerAttachments"][0], 6, 3);
     assert_eq!(
         reply["result"]["clientNoteIds"],
         json!({"c1":"n1"}),
@@ -682,6 +708,7 @@ async fn ask_attachments_vectors_real_handler_atomic_retry_and_refusals() {
         let params = json!({"requestID":ask});
         let read = wire(&mut module, phone, "ask.get", &params).await;
         let pointers = read["result"]["attachments"].as_array().unwrap();
+        pointers.iter().for_each(assert_no_dimensions);
         if name == "ask-read-source-file" {
             assert_eq!(pointers[0]["sourcePath"], path.to_str().unwrap());
         } else {
@@ -694,6 +721,71 @@ async fn ask_attachments_vectors_real_handler_atomic_retry_and_refusals() {
             json!({"request":{"method":"ask.get","params":params},"reply":read}),
         );
     }
+
+    let screenshot = picture(11, 6, image::ImageFormat::Png);
+    let broken = &screenshot[..16];
+    let mut enormous = picture(1, 1, image::ImageFormat::Png);
+    // Replace the PNG header and checksum to declare 2^31 - 1 by 1 pixels.
+    enormous[16..33].copy_from_slice(b"\x7f\xff\xff\xff\0\0\0\x01\x08\x02\0\0\0\x2f\x54\xa4\x8a");
+    let create_file = |title: &str, bytes: &[u8]| {
+        prefrontal_core_module::artifacts_v2::dispatch(
+            prefrontal_core_module::artifacts_v2::OP_CREATE,
+            json!({"kind":"file", "title":title, "mime":"image/png",
+                   "bytes_b64":base64::engine::general_purpose::STANDARD.encode(bytes)}),
+            &state.store,
+            &caller,
+        )
+        .unwrap()["artifact_id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let picture_id = create_file("screen.png", &screenshot);
+    let broken_id = create_file("broken.png", broken);
+    let enormous_id = create_file("enormous.png", &enormous);
+    let picture_ask = record_ask(
+        &state.store,
+        &route.session,
+        &[],
+        &[picture_id.clone(), broken_id.clone(), enormous_id.clone()],
+    );
+    state
+        .store
+        .with_board_write_for_test(|conn| {
+            conn.execute(
+                "UPDATE ask_requests SET asked_at=1000 WHERE request_id=?1",
+                [&picture_ask],
+            )
+        })
+        .unwrap();
+    let params = json!({"requestID":picture_ask});
+    let read = wire(&mut module, phone, "ask.get", &params).await;
+    let attached = &read["result"]["attachments"];
+    assert_eq!(attached[0]["artifactId"], picture_id);
+    assert_dimensions(&attached[0], 11, 6);
+    assert_eq!(attached[1]["artifactId"], broken_id);
+    assert_eq!(attached[1]["byteCount"], broken.len());
+    assert_no_dimensions(&attached[1]);
+    assert_eq!(attached[2]["artifactId"], enormous_id);
+    assert_no_dimensions(&attached[2]);
+    let list = wire(&mut module, phone, "ask.list_pending_for_user", &json!({})).await;
+    let listed = list["result"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["requestID"] == picture_ask)
+        .unwrap();
+    assert_eq!(&listed["attachments"], attached);
+    replacements.extend([
+        (picture_ask, "<ask-with-pictures>".into()),
+        (picture_id, "<attached-picture>".into()),
+        (broken_id, "<attached-broken-picture>".into()),
+        (enormous_id, "<attached-oversized-picture>".into()),
+    ]);
+    samples.insert(
+        "ask-read-pictures.json".into(),
+        json!({"request":{"method":"ask.get","params":params},"reply":read}),
+    );
 
     let ask = record_ask(&state.store, &route.session, &[], &[]);
     let artifact = from_path["artifact_id"].as_str().unwrap().to_string();

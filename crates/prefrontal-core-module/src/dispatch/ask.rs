@@ -16,6 +16,16 @@ use prefrontal_campaign::spec::runtime::owner_loop_veto_notice;
 pub(crate) const ASK_NOT_VISIBLE: &str =
     "No ask with this id is yours to read. A Fonso reads only the asks it filed or that were routed to it; if another Fonso filed this one, ask that Fonso to send you the answer with `attest`. Asks to the person are kept; your other answered asks are deleted 30 days after they close.";
 
+fn insert_image_dimensions(
+    response: &mut Value,
+    dimensions: Option<prefrontal_core_store::ImageDimensions>,
+) {
+    if let Some(size) = dimensions {
+        response["width"] = json!(size.width);
+        response["height"] = json!(size.height);
+    }
+}
+
 /// Optional string param (absent/empty -> None), for the nullable owner/parent
 /// scoping args whose TS signature is `(x?: string)`.
 fn opt_string(params: &Value, key: &str) -> Option<String> {
@@ -2116,6 +2126,7 @@ pub(super) fn dispatch_with_evidence_root(
             if let Some(digest) = read.get("digest") {
                 response["digest"] = digest.clone();
             }
+            insert_image_dimensions(&mut response, record.image_dimensions);
             Ok(response)
         }
         "request_clarification" => {

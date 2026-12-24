@@ -712,9 +712,41 @@ fn a_store_at_890_runs_only_the_later_migrations_and_matches_a_fresh_open() {
          VALUES ('legacy-ask', 'user', 'legacy-session', 'fixture', 1)",
         [],
     );
+    let legacy_photo = "art_0000000000000917";
+    let digest = "a".repeat(64);
+    execute(
+        &path,
+        "INSERT INTO artifact_blob (digest, byte_count, refcount, created_at)
+         VALUES (?1, 200, 1, 1)",
+        [&digest],
+    );
+    execute(
+        &path,
+        "INSERT INTO artifact (artifact_id, owner_agent_id, title, mime, kind, sealed, digest,
+                               byte_count, created_at, sealed_at)
+         VALUES (?1, 'legacy-agent', 'picture.png', 'image/png', 'file', 1, ?2, 200, 1, 1)",
+        [legacy_photo, digest.as_str()],
+    );
+    execute(
+        &path,
+        "INSERT INTO ask_artifact (request_id, ordinal, artifact_id)
+         VALUES ('legacy-ask', 0, ?1)",
+        [legacy_photo],
+    );
     let before = version_rows(&path);
     let store = AlfonsoCoreStore::open_cut_release(&descriptor(&path)).unwrap();
     store.check_foreign_keys().unwrap();
+    let photo = store.artifact(legacy_photo).unwrap().unwrap();
+    assert_eq!(photo.image_dimensions, None);
+    let ask = prefrontal_core::ask::store::AskStore::get(&store, "legacy-ask")
+        .unwrap()
+        .unwrap();
+    let projection = store.ask_wire_projection(&ask).unwrap();
+    let attachment = &projection["attachments"][0];
+    assert_eq!(attachment["artifactId"], legacy_photo);
+    assert_eq!(attachment["byteCount"], 200);
+    assert!(attachment.get("width").is_none());
+    assert!(attachment.get("height").is_none());
     store
         .with_read(|conn| {
             assert!(conn.query_row(
@@ -746,6 +778,7 @@ fn a_store_at_890_runs_only_the_later_migrations_and_matches_a_fresh_open() {
             ("agent_configuration", 16),
             ("agent_configuration", 17),
             ("agent_move", 16),
+            ("artifact", 5),
             ("ask", 54),
             ("ask", 55),
             (NAMESPACE, VERSION),

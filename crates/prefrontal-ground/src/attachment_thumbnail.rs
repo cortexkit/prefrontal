@@ -6,7 +6,88 @@
 
 use std::io::Cursor;
 
-use image::{codecs::jpeg::JpegEncoder, imageops::FilterType, ImageFormat, ImageReader};
+use image::{
+    codecs::jpeg::JpegEncoder, imageops::FilterType, metadata::Orientation, ImageDecoder,
+    ImageFormat, ImageReader, Limits,
+};
+use prefrontal_core_store::ImageDimensions;
+
+const MAX_HEADER_BYTES: usize = 256 * 1024;
+const MAX_IMAGE_EDGE: u32 = u16::MAX as u32;
+const MAX_IMAGE_PIXELS: u64 = 256 * 1024 * 1024;
+
+/// A bounded prefix collected while the producer is already reading the bytes.
+#[derive(Default)]
+pub struct ImageHeader {
+    bytes: Vec<u8>,
+    unsupported: bool,
+}
+
+impl ImageHeader {
+    pub fn append(&mut self, bytes: &[u8]) {
+        if self.unsupported {
+            return;
+        }
+        // Avoid keeping a prefix for uploads that have no supported signature.
+        let probe_len = bytes.len().min(8_usize.saturating_sub(self.bytes.len()));
+        self.bytes.extend_from_slice(&bytes[..probe_len]);
+        if self.bytes.len() == 8 && !supported_image(&self.bytes) {
+            self.unsupported = true;
+            self.bytes.clear();
+            return;
+        }
+        let take = bytes
+            .len()
+            .min(probe_len + MAX_HEADER_BYTES - self.bytes.len());
+        self.bytes.extend_from_slice(&bytes[probe_len..take]);
+    }
+
+    pub fn dimensions(&self) -> Option<ImageDimensions> {
+        image_dimensions(&self.bytes)
+    }
+}
+
+fn supported_image(bytes: &[u8]) -> bool {
+    matches!(
+        image::guess_format(bytes),
+        Ok(ImageFormat::Jpeg | ImageFormat::Png)
+    )
+}
+
+pub fn image_dimensions(bytes: &[u8]) -> Option<ImageDimensions> {
+    if !supported_image(bytes) {
+        return None;
+    }
+    // The JPEG decoder copies its input even for header-only calls. Bound that
+    // copy independently of the size declared by the image or upload.
+    let prefix = &bytes[..bytes.len().min(MAX_HEADER_BYTES)];
+    let mut reader = ImageReader::new(Cursor::new(prefix))
+        .with_guessed_format()
+        .ok()?;
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(MAX_IMAGE_EDGE);
+    limits.max_image_height = Some(MAX_IMAGE_EDGE);
+    limits.max_alloc = Some(MAX_HEADER_BYTES as u64);
+    reader.limits(limits);
+    let mut decoder = reader.into_decoder().ok()?;
+    let (width, height) = decoder.dimensions();
+    if width == 0 || height == 0 || u64::from(width) * u64::from(height) > MAX_IMAGE_PIXELS {
+        return None;
+    }
+    let swaps_axes = matches!(
+        decoder.orientation().ok()?,
+        Orientation::Rotate90
+            | Orientation::Rotate270
+            | Orientation::Rotate90FlipH
+            | Orientation::Rotate270FlipH
+    );
+    let (width, height) = if swaps_axes {
+        (height, width)
+    } else {
+        (width, height)
+    };
+    Some(ImageDimensions { width, height })
+}
 
 pub const MAX_LONG_EDGE: u32 = 512;
 pub const MAX_OUTPUT_BYTES: usize = 300 * 1024;

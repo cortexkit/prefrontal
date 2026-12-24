@@ -366,7 +366,7 @@ pub use agent_registry::{
 pub use artifact::{
     valid_artifact_digest, valid_artifact_id, AdoptCommittedAttachment, ArtifactAssociation,
     ArtifactBlobRecord, ArtifactChunk, ArtifactKind, ArtifactQueryScope, ArtifactRecord,
-    CreateArtifact,
+    CreateArtifact, ImageDimensions,
 };
 pub use ask::{
     parse_campaign_approval_answer, AskAnswerAuthority, AskArtifactPointer, AskAttachment,

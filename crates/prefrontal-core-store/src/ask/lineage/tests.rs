@@ -40,6 +40,7 @@ fn titled_file(
                 sealed_at: Some(1),
             },
             &digest.to_string().repeat(64),
+            None,
         )
         .unwrap()
         .artifact_id

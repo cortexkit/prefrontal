@@ -13,13 +13,14 @@ use base64::Engine;
 use prefrontal_core::manager::store::ManagerTaskStore;
 use prefrontal_core_store::{
     valid_artifact_id, AdoptCommittedAttachment, AlfonsoCoreStore, ArtifactAssociation,
-    ArtifactKind, ArtifactQueryScope, ArtifactRecord, CreateArtifact,
+    ArtifactKind, ArtifactQueryScope, ArtifactRecord, CreateArtifact, ImageDimensions,
 };
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use sha2::{Digest as ShaDigest, Sha256};
 use subc_protocol::manifest::{ManagementOperation, ManagementOperationKind};
 
+use crate::attachment_thumbnail::{image_dimensions, ImageHeader};
 use crate::attachments::ATTACHMENT_CHUNK_BYTES;
 
 pub const OP_CREATE: &str = "artifact.create";
@@ -508,7 +509,9 @@ fn prepare_committed_attachment_adoption(
         )));
     }
     let spool_path = spool_root.join(attachment_id);
-    let (actual_sha256, digest, byte_count) = adoption_digests(&spool_path, attachment_id)?;
+    let mut image_header = ImageHeader::default();
+    let (actual_sha256, digest, byte_count) =
+        adoption_digests(&spool_path, attachment_id, &mut image_header)?;
     if (actual_sha256 != upload.sha256 || byte_count != upload.size)
         && adoption_digest_check_enabled()
     {
@@ -546,6 +549,7 @@ fn prepare_committed_attachment_adoption(
         mime: mime.to_string(),
         digest,
         byte_count,
+        image_dimensions: image_header.dimensions(),
         created_at: now,
     }))
 }
@@ -565,6 +569,7 @@ fn remove_adopted_spool(spool_path: &Path, attachment_id: &str) {
 fn adoption_digests(
     path: &Path,
     attachment_id: &str,
+    image_header: &mut ImageHeader,
 ) -> Result<(String, String, i64), ArtifactOpError> {
     let mut source = File::open(path).map_err(|error| {
         ArtifactOpError::new(
@@ -583,6 +588,7 @@ fn adoption_digests(
         }
         sha256.update(&buffer[..read]);
         blake3.update(&buffer[..read]);
+        image_header.append(&buffer[..read]);
         byte_count = byte_count
             .checked_add(read as i64)
             .ok_or_else(|| ArtifactOpError::store("committed attachment size overflow"))?;
@@ -760,6 +766,7 @@ pub fn store_prepared_agent_file(
                 sealed_at: Some(now),
             },
             &sha256,
+            image_dimensions(bytes),
         )
         .map_err(ArtifactOpError::store)?;
     Ok((record, sha256))
@@ -831,6 +838,7 @@ fn create_with_provenance(
                         },
                         Some(&sha256),
                         maker_module,
+                        image_dimensions(&bytes),
                     )
                     .map_err(ArtifactOpError::store)?;
                 Ok(create_success(&record, existing))
@@ -859,6 +867,7 @@ fn create_with_provenance(
                         },
                         None,
                         maker_module,
+                        None,
                     )
                     .map_err(ArtifactOpError::store)?;
                 let lock = artifact_lock(&record.artifact_id);
@@ -929,6 +938,7 @@ fn create_with_provenance(
                     },
                     None,
                     maker_module,
+                    None,
                 )
                 .map_err(ArtifactOpError::store)?;
             Ok(create_success(&record, existing))
@@ -1107,7 +1117,8 @@ fn seal(
         }));
     }
     let byte_count = admission.extent;
-    let (digest, sha256) = publish_staging(root, &record.artifact_id, byte_count)?;
+    let (digest, sha256, image_dimensions) =
+        publish_staging(root, &record.artifact_id, byte_count)?;
     let bytes = File::open(cas_path(root, &digest)).map_err(ArtifactOpError::store)?;
     let mime = refined_agent_file_mime(&record.title, &record.mime, bytes)?;
     // The seal keeps this stream's id even when an identical artifact exists:
@@ -1120,6 +1131,7 @@ fn seal(
             now_ms(),
             &mime,
             &sha256,
+            image_dimensions,
         )
         .map_err(ArtifactOpError::store)?;
     remove_staging_after_seal(root, &record.artifact_id);
@@ -1998,6 +2010,7 @@ pub fn store_core_file(
                 sealed_at: Some(now),
             },
             &sha256,
+            image_dimensions(bytes),
         )
         .map_err(ArtifactOpError::store)?;
     Ok(record.artifact_id)
@@ -2120,7 +2133,7 @@ fn publish_staging(
     root: &Path,
     artifact_id: &str,
     extent: i64,
-) -> Result<(String, String), ArtifactOpError> {
+) -> Result<(String, String, Option<ImageDimensions>), ArtifactOpError> {
     let mut source = File::open(staging_path(root, artifact_id)).map_err(ArtifactOpError::store)?;
     let (temp, mut target) = TempFile::create(root, artifact_id)?;
     let mut hasher = blake3::Hasher::new();
@@ -2131,6 +2144,7 @@ fn publish_staging(
     );
     let mut remaining = extent as u64;
     let mut buffer = [0_u8; 64 * 1024];
+    let mut image_header = ImageHeader::default();
     while remaining > 0 {
         let wanted = usize::try_from(remaining.min(buffer.len() as u64)).unwrap_or(buffer.len());
         let read = source
@@ -2143,6 +2157,7 @@ fn publish_staging(
         }
         hasher.update(&buffer[..read]);
         sha256.update(&buffer[..read]);
+        image_header.append(&buffer[..read]);
         target
             .write_all(&buffer[..read])
             .map_err(ArtifactOpError::store)?;
@@ -2155,7 +2170,11 @@ fn publish_staging(
     crate::private_state::create_private_dir(path.parent().expect("CAS path has parent"))
         .map_err(ArtifactOpError::store)?;
     temp.publish(&path)?;
-    Ok((digest, format!("{:x}", sha256.finalize())))
+    Ok((
+        digest,
+        format!("{:x}", sha256.finalize()),
+        image_header.dimensions(),
+    ))
 }
 
 /// A file under the store's `.tmp` directory that is deleted when dropped

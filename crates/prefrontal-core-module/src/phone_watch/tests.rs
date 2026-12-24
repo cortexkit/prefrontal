@@ -645,6 +645,64 @@ async fn pending_ask_watch_exposes_desktop_delivery() {
 }
 
 #[tokio::test]
+async fn pending_ask_watch_projects_stored_picture_dimensions() {
+    use prefrontal_core_store::{ArtifactKind, CreateArtifact, ImageDimensions};
+
+    let mut rig = Rig::new().await;
+    let state = rig.state();
+    record_user_ask(&state, "ask-picture", "ses_a");
+    let phone = rig.phone(14).await;
+    let corr = rig
+        .send(phone, "ask.watch_pending_for_user", json!({}))
+        .await;
+    assert_eq!(rig.next(phone, corr).await.notice()["kind"], "resync");
+
+    let picture = state
+        .store
+        .create_artifact_with_sha256(
+            &CreateArtifact {
+                owner_agent_id: "head".into(),
+                project_id: None,
+                title: "screenshot.png".into(),
+                mime: "image/png".into(),
+                kind: ArtifactKind::File,
+                sealed: true,
+                digest: Some("a".repeat(64)),
+                byte_count: Some(200),
+                url: None,
+                staged_from: None,
+                source_path: None,
+                declared_size: None,
+                created_at: 1000,
+                sealed_at: Some(1000),
+            },
+            &"b".repeat(64),
+            Some(ImageDimensions {
+                width: 800,
+                height: 600,
+            }),
+        )
+        .unwrap();
+    state
+        .store
+        .append_ask_context_with_artifacts(
+            "ask-picture",
+            "Evidence",
+            &[],
+            &[picture.artifact_id],
+            262_144,
+            2000,
+        )
+        .unwrap();
+    let notice = rig.next(phone, corr).await.notice();
+    assert_eq!(notice["kind"], "changes", "{notice}");
+    let attachment = &notice["changed"][0]["row"]["attachments"][0];
+    assert_eq!(attachment["width"], 800, "{notice}");
+    assert_eq!(attachment["height"], 600, "{notice}");
+    rig.module.shutdown().await;
+}
+
+#[tokio::test]
 async fn pending_ask_watch_attachment_lineage_samples_match_list_and_get() {
     use prefrontal_core_store::{ArtifactKind, CreateArtifact, UpdateUserAskInput};
     let design = prefrontal_test_support::test_absolute_path!("/project/design.md");
@@ -678,6 +736,7 @@ async fn pending_ask_watch_attachment_lineage_samples_match_list_and_get() {
                         sealed_at: Some(1000),
                     },
                     &digest.to_string().repeat(64),
+                    None,
                 )
                 .unwrap()
                 .artifact_id

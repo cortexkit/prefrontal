@@ -351,6 +351,7 @@ async fn prepare_resumes_recorded_project_and_membership_and_replies_before_cut_
                     mime: "text/plain".into(),
                     digest,
                     byte_count: 4,
+                    image_dimensions: None,
                     created_at: 22,
                 }),
             ],

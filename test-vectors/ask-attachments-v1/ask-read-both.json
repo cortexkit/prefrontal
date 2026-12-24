@@ -9,19 +9,23 @@
       "answerAttachments": [
         {
           "artifactId": "<artifact-2>",
-          "byteCount": 16,
+          "byteCount": 130,
+          "height": 5,
           "kind": "file",
           "mime": "image/png",
           "sealed": true,
-          "title": "first.png"
+          "title": "first.png",
+          "width": 8
         },
         {
           "artifactId": "<artifact-3>",
-          "byteCount": 14,
+          "byteCount": 666,
+          "height": 12,
           "kind": "file",
           "mime": "image/jpeg",
           "sealed": true,
-          "title": "second.jpg"
+          "title": "second.jpg",
+          "width": 7
         }
       ],
       "answerKind": "free_form",
@@ -35,32 +39,38 @@
         {
           "artifactId": "<artifact-1>",
           "attachedAtMs": 1000,
-          "byteCount": 24,
+          "byteCount": 131,
+          "height": 4,
           "kind": "file",
-          "mime": "image/webp",
+          "mime": "image/png",
           "sealed": true,
-          "sha256": "966625430312a7518c63cecbd3067aa8334153d1f35bf12a4572fa6cd03bf6bd",
-          "title": "detail.webp"
+          "sha256": "6341abdfa26724688ad11b9819b0ae98e6f3033dc8a5190a380279a3888c2c94",
+          "title": "detail.png",
+          "width": 9
         },
         {
           "artifactId": "<artifact-2>",
           "attachedAtMs": 1000,
-          "byteCount": 16,
+          "byteCount": 130,
+          "height": 5,
           "kind": "file",
           "mime": "image/png",
           "sealed": true,
-          "sha256": "a1577e932318bf5666cdd1b78dacdf94348bf9bf9fce1a1d32a55bfeff0db93e",
-          "title": "first.png"
+          "sha256": "f01971185a043a71dcc90dba35d1be47dda59daf48fec61eda7328528aff4390",
+          "title": "first.png",
+          "width": 8
         },
         {
           "artifactId": "<artifact-3>",
           "attachedAtMs": 1000,
-          "byteCount": 14,
+          "byteCount": 666,
+          "height": 12,
           "kind": "file",
           "mime": "image/jpeg",
           "sealed": true,
-          "sha256": "f3c0ca6ffb3615fabb79ed1ffe6e0f51613cb07637f72b510ff1122b888a0a93",
-          "title": "second.jpg"
+          "sha256": "b96a9552a38eb7e003ee3a6e78c2edc6ae3d614c3edf0ec44e52fccda447b7dd",
+          "title": "second.jpg",
+          "width": 7
         }
       ],
       "blocking": false,
@@ -80,11 +90,13 @@
           "attachments": [
             {
               "artifactId": "<artifact-1>",
-              "byteCount": 24,
+              "byteCount": 131,
+              "height": 4,
               "kind": "file",
-              "mime": "image/webp",
+              "mime": "image/png",
               "sealed": true,
-              "title": "detail.webp"
+              "title": "detail.png",
+              "width": 9
             }
           ],
           "text": "Which part of this photo?",

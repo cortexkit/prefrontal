@@ -1,0 +1,60 @@
+{
+  "reply": {
+    "result": {
+      "answerKind": "free_form",
+      "answerPhotos": true,
+      "askedAt": 1000,
+      "askerAgentID": "<asking-agent>",
+      "askerSessionID": "<asking-session>",
+      "attachments": [
+        {
+          "artifactId": "<attached-picture>",
+          "attachedAtMs": 1000,
+          "byteCount": 135,
+          "height": 6,
+          "kind": "file",
+          "mime": "image/png",
+          "sealed": true,
+          "sha256": "c5a463e96617c48e4070ce8084e4add23f9081f74e79c0ef429bcf21b68212e2",
+          "title": "screen.png",
+          "width": 11
+        },
+        {
+          "artifactId": "<attached-broken-picture>",
+          "attachedAtMs": 1000,
+          "byteCount": 16,
+          "kind": "file",
+          "mime": "image/png",
+          "sealed": true,
+          "sha256": "02a3e298f1533f62558c58e4c70edcab9af5a50d62d925fd5390942020fb0fb8",
+          "title": "broken.png"
+        },
+        {
+          "artifactId": "<attached-oversized-picture>",
+          "attachedAtMs": 1000,
+          "byteCount": 72,
+          "kind": "file",
+          "mime": "image/png",
+          "sealed": true,
+          "sha256": "ec1574de5e0893d8c860b3236f54f0e87ee36b54ff42a284d164aba31493cd23",
+          "title": "enormous.png"
+        }
+      ],
+      "blocking": false,
+      "deliver": "phone",
+      "materialDamage": false,
+      "purpose": "general",
+      "question": "Which report?",
+      "recipientKind": "user",
+      "renudgeAttempts": 0,
+      "requestID": "<ask-with-pictures>",
+      "urgency": "normal"
+    }
+  },
+  "request": {
+    "method": "ask.get",
+    "params": {
+      "requestID": "<ask-with-pictures>"
+    }
+  }
+}

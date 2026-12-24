@@ -373,6 +373,8 @@ pub struct AskArtifactPointer {
     pub kind: crate::ArtifactKind,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub byte_count: Option<i64>,
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    pub image_dimensions: Option<crate::ImageDimensions>,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub url: Option<String>,
     /// The absolute path on this machine that core read when attaching the file.
@@ -398,6 +400,7 @@ impl From<&crate::ArtifactRecord> for AskArtifactPointer {
             mime: record.mime.clone(),
             kind: record.kind,
             byte_count,
+            image_dimensions: record.image_dimensions,
             url,
             source_path: record.source_path.clone(),
             sealed: record.sealed,
