@@ -17,6 +17,7 @@ use prefrontal_base::fetch_plan::{
         remove_tools_param, Discovery, Manifest, PreflightPort, Preflighter,
     },
     provider::{ProviderObservation, ProviderObservations},
+    required::{hooks_meet, tools_meet, unoffered, Unserved},
     tool_definitions,
 };
 use prefrontal_base::{
@@ -204,6 +205,19 @@ pub(crate) struct HeadPlanInput {
 }
 
 impl HeadPlanInput {
+    /// The capabilities the head's persona requires from modules. Prefrontal's
+    /// own groups are served natively: [`HeadToolGroups`] adds a required one to
+    /// the plan and refuses one that this version doesn't have.
+    pub(crate) fn mandatory_capabilities(&self) -> impl Iterator<Item = &str> {
+        self.configured
+            .lists
+            .capabilities
+            .iter()
+            .filter(|item| item.need == PersonaNeed::Mandatory)
+            .map(|item| item.capability.as_str())
+            .filter(|tag| !head_tool_groups::is_prefrontal_tag(tag))
+    }
+
     pub(crate) fn head_tool_groups(&self, reply_option: bool) -> Result<HeadToolGroups, ErrorBody> {
         HeadToolGroups::from_choices(
             &self.configured.lists.capabilities,
@@ -767,6 +781,14 @@ impl ManagerRuntime {
     ) -> Result<(), ErrorBody> {
         self.configure_head_tools_from(input, spec, preflighter, modules, root)
             .await?;
+        // A chosen provider can still be left out, for example when it can't
+        // serve only the tools the head may have.
+        if let Some(tag) = input
+            .mandatory_capabilities()
+            .find(|tag| !meets(spec, modules, tag))
+        {
+            return Err(Unserved::new(tag).refusal());
+        }
         if let Some(skills) = &input.resolved_skills {
             let pins = input.plan_pins.local(skills, &input.guard.signature.pins)?;
             if !pins.is_empty() {
@@ -863,7 +885,17 @@ impl ManagerRuntime {
             .filter(|item| searchable(item))
             .map(|item| item.capability.as_str())
             .collect();
-        let only_runner_defaults = (!runner_defaults.is_empty() || !search_defaults.is_empty())
+        // A mandatory capability isn't a default a plan can go without. When the
+        // plan meets it already, nothing changes; otherwise it is looked for as
+        // on a configured head, and refused if no module meets it.
+        let unmet_defaults: BTreeSet<_> = input
+            .mandatory_capabilities()
+            .filter(|tag| {
+                !has_saved_configuration && persona_default(tag) && !meets(spec, modules, tag)
+            })
+            .collect();
+        let added_defaults: BTreeSet<_> = search_defaults.union(&unmet_defaults).copied().collect();
+        let only_runner_defaults = (!runner_defaults.is_empty() || !added_defaults.is_empty())
             && !has_saved_configuration
             && !has_skill_pins
             && lists
@@ -876,7 +908,7 @@ impl ManagerRuntime {
             legacy.capabilities.retain(|item| {
                 !persona_default(&item.capability)
                     || runner_defaults.contains(item.capability.as_str())
-                    || search_defaults.contains(item.capability.as_str())
+                    || added_defaults.contains(item.capability.as_str())
             });
             legacy
         });
@@ -886,9 +918,10 @@ impl ManagerRuntime {
         if lists.capabilities.is_empty() && !has_skill_pins && !has_saved_configuration {
             return Ok(());
         }
-        let defaults = only_runner_defaults.then_some(&search_defaults);
+        let defaults = only_runner_defaults.then_some(&added_defaults);
         let (mut providers, inconclusive) =
             observed_provider_catalogs(spec, preflighter, modules, root, defaults).await;
+        let unanswered = inconclusive.keys().cloned().collect();
         retained::restore_catalogs(spec, preflighter, inconclusive, defaults, &mut providers);
         if has_saved_configuration && !lists.embedded_capability_defaults.is_empty() {
             preserve_runner_exclusions(spec, &mut providers);
@@ -898,6 +931,14 @@ impl ManagerRuntime {
                 .map(|(id, title)| (id, Some(title)))
                 .collect(),
             catalog: self.catalog_skills(&input.installed, lists),
+            without_tools: input
+                .mandatory_capabilities()
+                .map(|tag| {
+                    let met = hooks_meet(spec, modules, tag)
+                        .unwrap_or_else(|| Err(unoffered(modules, tag, &unanswered)));
+                    (tag.to_owned(), met)
+                })
+                .collect(),
             ..Inventory::default()
         };
         // Older configurations could save choices for provider aliases or traits
@@ -908,8 +949,7 @@ impl ManagerRuntime {
             .filter(|item| item.kind == ConfigurationItemKind::Capability)
             .map(|item| item.item_id.as_str())
             .chain(lists.capabilities.iter().filter_map(|item| {
-                (item.need == PersonaNeed::Mandatory && !persona_default(&item.capability))
-                    .then_some(item.capability.as_str())
+                (item.need == PersonaNeed::Mandatory).then_some(item.capability.as_str())
             }))
             .collect();
         for (module, provider) in &providers {
@@ -938,14 +978,16 @@ impl ManagerRuntime {
         }
         let available_lists = ((has_saved_configuration
             || !runner_defaults.is_empty()
-            || !search_defaults.is_empty())
+            || !added_defaults.is_empty())
             && has_persona_defaults)
             .then(|| {
                 let mut available = lists.clone();
-                // A shipped default cannot require installing a provider. The
-                // desktop still shows the declaration as unavailable there.
+                // A shipped default that isn't mandatory cannot require installing
+                // a provider. The desktop still shows the declaration as
+                // unavailable there.
                 available.capabilities.retain(|item| {
-                    !persona_default(&item.capability)
+                    item.need == PersonaNeed::Mandatory
+                        || !persona_default(&item.capability)
                         || inventory
                             .capabilities
                             .get(&item.capability)
@@ -1058,6 +1100,11 @@ impl ManagerRuntime {
         self.request_runner_head_recompose(agent);
         Err(refusal("configuration_changed"))
     }
+}
+
+/// Whether the plan meets a mandatory capability, with a tool or with hooks.
+fn meets(spec: &PlanSpec, modules: &[Value], tag: &str) -> bool {
+    tools_meet(spec, tag) || matches!(hooks_meet(spec, modules, tag), Some(Ok(())))
 }
 
 /// Edit the pins in the plan's prompt text item. Pins alone must not filter an

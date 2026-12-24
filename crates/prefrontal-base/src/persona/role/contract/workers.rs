@@ -41,7 +41,8 @@ impl WorkerContract {
 
 const READ: &str = "code.read/v1";
 const EDIT: &str = "code.edit/v1";
-const READ_ONLY_DENYLIST: &[&str] = &[EDIT, "shell.exec/v1"];
+/// Tools that change files or run commands.
+pub(crate) const READ_ONLY_DENYLIST: &[&str] = &[EDIT, "shell.exec/v1"];
 const READER_RESULTS: &[ResultChannel] = &[
     ResultChannel::Tool("submit"),
     ResultChannel::Tool("submit_result"),

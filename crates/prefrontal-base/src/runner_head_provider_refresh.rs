@@ -22,7 +22,7 @@ pub(super) struct PriorPlans<'a> {
 /// tools all run in programs can have a choice without having an item.
 fn recorded_providers(plan: &Value) -> BTreeSet<String> {
     let mut providers = BTreeSet::new();
-    for list in ["tool_items", "system_text_items"] {
+    for list in ["tool_items", "system_text_items", "step_transform_items"] {
         providers.extend(
             plan[list]
                 .as_array()

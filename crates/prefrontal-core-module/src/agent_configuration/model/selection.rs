@@ -69,11 +69,9 @@ impl Inventory {
                         tools.insert(name.to_owned());
                     }
                     if tools.is_empty() && item.locked() {
-                        return Err(ErrorBody::new(
-                            "persona_capability_unserved",
-                            "A capability this Fonso's persona requires isn't served by any module on this computer, so its plan can't be built.",
-                        )
-                            .with_detail(json!({"capability": item.id})));
+                        // Hooks aren't tools, so the selection has no entry for them.
+                        self.met_by_hooks(item.id)?;
+                        continue;
                     }
                     let guide = projected
                         .candidate
@@ -126,5 +124,20 @@ impl Inventory {
             }
         }
         Ok(selection)
+    }
+
+    /// Whether a module's hooks meet a mandatory capability that no selected
+    /// tool meets.
+    fn met_by_hooks(&self, tag: &str) -> Result<(), ErrorBody> {
+        let has_tools = self
+            .capabilities
+            .get(tag)
+            .is_some_and(|modules| modules.values().any(|module| !module.tools.is_empty()));
+        match self.without_tools.get(tag) {
+            Some(Ok(())) => Ok(()),
+            Some(Err(unserved)) if !has_tools => Err(unserved.refusal()),
+            // A module has such tools, but none that this configuration selects.
+            _ => Err(Unserved::new(tag).refusal()),
+        }
     }
 }

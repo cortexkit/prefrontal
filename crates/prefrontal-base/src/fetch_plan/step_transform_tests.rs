@@ -96,6 +96,28 @@ fn preflighter(port: DeclarePort) -> Preflighter<DeclarePort> {
     Preflighter::new(Arc::new(ManifestCache::new()), port, "machine")
 }
 
+/// The items of a session that requires nothing.
+async fn compose(
+    preflighter: &Preflighter<DeclarePort>,
+    modules: &[Value],
+    cwd: &Path,
+    kind: SessionKind,
+    step_hooks: StepHooks,
+) -> Vec<StepItem> {
+    let (needs, left_out) = (Needs::default(), LeftOut::default());
+    super::compose(
+        preflighter,
+        modules,
+        cwd,
+        kind,
+        step_hooks,
+        &needs,
+        &left_out,
+    )
+    .await
+    .items
+}
+
 /// The composer and the runner both see the same live transform declaration.
 pub struct ChangingDeclaration(Mutex<Value>);
 
@@ -125,6 +147,12 @@ impl ChangingDeclaration {
         .await;
         build_plan(&PlanSpec {
             step_transform_items,
+            // The provider answered, so a refresh uses what it declares now.
+            provider_observations: [(
+                "changing-transform-test".into(),
+                crate::fetch_plan::provider::ProviderObservation::Available,
+            )]
+            .into(),
             runner_capabilities: RunnerCapabilities {
                 step_hooks: pre_user(),
                 ..Default::default()
@@ -389,4 +417,184 @@ fn mode3_published_step_items_build_with_their_reduction_owner() {
             json!(subscriptions)
         );
     }
+}
+
+#[cfg(test)]
+#[test]
+fn a_capability_is_offered_only_by_the_module_it_names() {
+    let listing = |module: &str, provides: &[&str]| json!({"module_id": module, "capabilities": {"provides": provides}});
+    let tag = "team-rules:command_check/v1";
+    let modules = [
+        listing("other", &[STEP_TRANSFORM_PROVIDES, "command-check/v1"]),
+        listing("team-rules", &[STEP_TRANSFORM_PROVIDES, "command-check/v1"]),
+    ];
+    assert_eq!(offering(&modules, tag), Some("team-rules"));
+    assert_eq!(offering(&modules[..1], tag), None);
+    for provides in [
+        &["command-check/v1"][..],
+        &[STEP_TRANSFORM_PROVIDES],
+        &[STEP_TRANSFORM_PROVIDES, "command-check/v2"],
+    ] {
+        assert_eq!(offering(&[listing("team-rules", provides)], tag), None);
+    }
+    // A manifest can't list a name with a `.`, so only a tool serves it.
+    let dotted = [listing(
+        "team-rules",
+        &[STEP_TRANSFORM_PROVIDES, "command.check/v1"],
+    )];
+    assert_eq!(offering(&dotted, "team-rules:command.check/v1"), None);
+    assert_eq!(offering(&modules, "command-check/v1"), None);
+}
+
+/// The manifest and the persona package each accept their own spelling.
+#[cfg(test)]
+#[test]
+fn both_spellings_of_a_hook_capability_pass_their_grammar() {
+    let (_, entry) = hook_tag("team-rules:command_check/v1").unwrap();
+    assert_eq!(entry, "command-check/v1");
+    assert!(subc_protocol::manifest::is_valid_capability_identifier(
+        &entry
+    ));
+    assert!(!subc_protocol::manifest::is_valid_capability_identifier(
+        "command_check/v1"
+    ));
+}
+
+#[cfg(test)]
+#[test]
+fn a_declaration_holds_the_accepted_plan_unless_it_does_less() {
+    let subscription = |phase: &str, tools: &[&str], policy: &str| {
+        json!({"hook":"pre_tool","phase":phase,"tools":tools,"ops":[],
+            "on_unavailable":policy,"budget_ms":900})
+    };
+    let accepted = subscription("validate", &["bash", "write"], "refuse");
+    let every_tool = json!({"hook":"pre_tool","phase":"validate","ops":[],
+        "on_unavailable":"refuse","budget_ms":900});
+    for (declared, expected) in [
+        (vec![accepted.clone()], true),
+        (vec![every_tool.clone()], true),
+        (
+            vec![
+                subscription("validate", &["bash"], "refuse"),
+                subscription("validate", &["write"], "refuse"),
+            ],
+            true,
+        ),
+        (vec![subscription("validate", &["bash"], "refuse")], false),
+        (
+            vec![subscription("validate", &["bash", "write"], "pass")],
+            false,
+        ),
+        (
+            vec![subscription("mutate", &["bash", "write"], "refuse")],
+            false,
+        ),
+        (vec![], false),
+    ] {
+        assert_eq!(holds(&declared, &accepted), expected, "{declared:?}");
+    }
+    assert!(!holds(&[accepted], &every_tool));
+    let text = |ops: &[&str]| json!({"hook":"pre_user","ops":ops,"on_unavailable":"pass"});
+    assert!(holds(&[text(&["prepend", "append"])], &text(&["append"])));
+    assert!(!holds(&[text(&["append"])], &text(&["prepend", "append"])));
+}
+
+/// A catalog role's plan is composed without step transforms, so the hooks that
+/// its Fonso needs are added to it afterwards.
+#[cfg(test)]
+#[tokio::test]
+async fn a_catalog_role_worker_gets_the_hooks_it_inherits_or_no_plan() {
+    use crate::fetch_plan::plan::{ComposedTool, PlanSpec, RunnerCapabilities, ToolItem};
+    use crate::fetch_plan::production::{add_inherited_hooks, ComposeError};
+    use crate::fetch_plan::required::RequiredCapabilities;
+
+    let rules = |module: &str| json!({"module_id":module,"capabilities":{"provides":[STEP_TRANSFORM_PROVIDES,"command-check/v1"]}});
+    let module = "catalog-team-rules";
+    let other =
+        json!({"module_id":"other-hooks","capabilities":{"provides":[STEP_TRANSFORM_PROVIDES]}});
+    let checks = json!({"subscriptions":[
+        {"hook":"pre_tool","phase":"validate","ops":[],"budget_ms":900}
+    ]});
+    let spec = |tag: &str| PlanSpec {
+        tool_items: vec![ToolItem {
+            item: PlanItem::new("aft", "worker", json!({})),
+            tools: vec![ComposedTool::new("tool", &[tag])],
+        }],
+        runner_capabilities: RunnerCapabilities {
+            step_hooks: StepHooks {
+                pre_tool: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let add = |tool: &'static str, modules: Vec<Value>, tags: Vec<String>, replies| async move {
+        let mut spec = spec(tool);
+        let preflighter = preflighter(DeclarePort::new(replies)).with_required_capabilities(
+            RequiredCapabilities {
+                tags,
+                ..Default::default()
+            },
+        );
+        let deadline = crate::fetch_plan::production::launch_preflight_deadline();
+        add_inherited_hooks(
+            &preflighter,
+            &modules,
+            Path::new("/tmp"),
+            &mut spec,
+            deadline,
+        )
+        .await
+        .map(|()| (spec, preflighter_calls(&preflighter)))
+    };
+    let tags = vec![format!("{module}:command_check/v1")];
+    let modules = vec![other, rules(module)];
+    let shell = "shell.exec/v1";
+
+    let (planned, calls) = add(
+        shell,
+        modules.clone(),
+        tags.clone(),
+        vec![Ok(checks.clone())],
+    )
+    .await
+    .unwrap();
+    assert_eq!(planned.step_transform_items.len(), 1);
+    assert_eq!(planned.step_transform_items[0].item.provider, module);
+    assert_eq!(calls, [(module.to_owned(), "worker".to_owned())]);
+
+    let Err(ComposeError::RequiredCapabilityUnserved(unserved)) = add(
+        shell,
+        modules.clone(),
+        tags.clone(),
+        vec![Ok(json!({"subscriptions":[]}))],
+    )
+    .await
+    else {
+        panic!("a worker without the checks must not start");
+    };
+    assert_eq!(unserved.reason, Some(UnservedReason::NothingDeclared));
+    assert!(add(shell, vec![], tags.clone(), vec![]).await.is_err());
+
+    // A module that is still starting, or whose tools can't be read, doesn't
+    // show whether it has checks.
+    for silent in [
+        json!({"module_id":module,"ready":false}),
+        json!({"module_id":module,"ready":true,"capabilities":{"provides":["tool-provider/v1"]}}),
+    ] {
+        let Err(ComposeError::RequiredCapabilityUnserved(unserved)) =
+            add(shell, vec![silent], tags.clone(), vec![]).await
+        else {
+            panic!("a worker must not start while its module is silent");
+        };
+        assert_eq!(unserved.reason, Some(UnservedReason::NotAnswering));
+    }
+
+    // Nothing is inherited, so the plan keeps its bytes.
+    let (plain, calls) = add(shell, modules, vec![], vec![]).await.unwrap();
+    assert_eq!(plain, spec(shell));
+    assert!(calls.is_empty());
+    let (reader, _) = add("code.read/v1", vec![], tags, vec![]).await.unwrap();
+    assert!(reader.step_transform_items.is_empty());
 }

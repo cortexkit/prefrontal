@@ -15,6 +15,7 @@ use prefrontal_core_store::local_persona::{digest, LocalPersonaBytes};
 use prefrontal_core_store::session_scope::ScopeHarness;
 use prefrontal_core_store::{PersonaActivationInput, PersonaPointerWrite};
 
+mod mandatory_capabilities;
 mod persona_base_140;
 mod provider_restart;
 
@@ -44,9 +45,67 @@ struct Services {
     ability: Option<ConfigurationDelivery>,
     /// The provider of the ability tool stops answering just before it is asked for it.
     ability_unread: bool,
+    rules: Option<Rules>,
+    /// The hooks the head's runner runs.
+    step_hooks: prefrontal_base::fetch_plan::plan::StepHooks,
+    /// Compose for a new session, which waits for the providers it needs.
+    starting: bool,
 }
 
-struct SnapshotPort(ProviderPort, Vec<&'static str>);
+/// A module that has only hooks: `team-rules`, which checks commands.
+#[derive(Clone)]
+struct Rules {
+    declares: Declares,
+    asked: Arc<Mutex<usize>>,
+}
+
+#[derive(Clone)]
+enum Declares {
+    Answer(Value),
+    Refuses,
+    /// Fails at once, without having answered.
+    Unavailable,
+    /// Never answers.
+    Hangs,
+}
+
+impl Rules {
+    fn new(declares: Declares) -> Self {
+        Self {
+            declares,
+            asked: Default::default(),
+        }
+    }
+
+    fn module() -> Value {
+        json!({"module_id":"team-rules","ready":true,"capabilities":{"provides":[
+            prefrontal_base::fetch_plan::step_transform::STEP_TRANSFORM_PROVIDES,
+            "command-check/v1",
+        ]}})
+    }
+
+    async fn declare(&self, module: &str) -> Result<Value, PreflightError> {
+        assert_eq!(module, "team-rules");
+        *self.asked.lock().unwrap() += 1;
+        match &self.declares {
+            Declares::Answer(declaration) => Ok(declaration.clone()),
+            Declares::Refuses => Err(PreflightError::Refused {
+                module: module.into(),
+                code: "invalid_params".into(),
+                message: "unknown preset".into(),
+            }),
+            Declares::Unavailable => Err(PreflightError::Transport {
+                module: module.into(),
+                stage: "transform.declare",
+                code: "preflight_unavailable".into(),
+                message: "route closed".into(),
+            }),
+            Declares::Hangs => std::future::pending().await,
+        }
+    }
+}
+
+struct SnapshotPort(ProviderPort, Vec<&'static str>, Option<Rules>);
 
 impl SnapshotPort {
     fn check(&self, module: &str, stage: &'static str) -> Result<(), PreflightError> {
@@ -62,6 +121,15 @@ impl SnapshotPort {
 }
 
 impl PreflightPort for SnapshotPort {
+    fn transform_declare<'a>(
+        &'a self,
+        module: &'a str,
+        _: &'a Path,
+        _: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<Value, PreflightError>> + Send + 'a>> {
+        Box::pin(async move { self.2.as_ref().unwrap().declare(module).await })
+    }
+
     fn describe<'a>(
         &'a self,
         module: &'a str,
@@ -214,6 +282,17 @@ impl Head {
         legacy_pin: bool,
         services: Services,
     ) -> (PlanSpec, FetchPlan, Vec<Value>, PlanModel) {
+        self.try_compose_with(input, legacy_pin, services)
+            .await
+            .unwrap()
+    }
+
+    async fn try_compose_with(
+        &self,
+        input: &HeadPlanInput,
+        legacy_pin: bool,
+        services: Services,
+    ) -> Result<(PlanSpec, FetchPlan, Vec<Value>, PlanModel), ErrorBody> {
         let mut answers = provider_answers();
         if self.chat_reply {
             answers.insert("wernicke".into(), chat_reply_catalog());
@@ -256,6 +335,17 @@ impl Head {
                 })
             })
             .collect();
+        modules.extend(services.rules.as_ref().map(|_| Rules::module()));
+        let required = prefrontal_base::fetch_plan::required::RequiredCapabilities {
+            tags: input.mandatory_capabilities().map(str::to_owned).collect(),
+            wait: services.starting,
+            accepted_hooks: services
+                .accepted
+                .as_ref()
+                .map(|accepted| accepted.step_transform_items())
+                .unwrap_or_default(),
+            hooked: Default::default(),
+        };
         let mut preflighter = Preflighter::new(
             Arc::new(ManifestCache::new()),
             SnapshotPort(
@@ -266,9 +356,12 @@ impl Head {
                     ..Default::default()
                 },
                 services.silent,
+                services.rules,
             ),
             "test",
         )
+        .with_required_fetches(services.starting)
+        .with_required_capabilities(required)
         .with_accepted_head(services.accepted);
         if legacy_pin {
             // A pin-only catalog revision takes its capability tokens through
@@ -289,12 +382,14 @@ impl Head {
             self.root(),
             "thalamus-harness",
             &model,
-            Default::default(),
+            prefrontal_base::fetch_plan::plan::RunnerCapabilities {
+                step_hooks: services.step_hooks,
+                ..Default::default()
+            },
             None,
             crate::fetch_plan::production::launch_preflight_deadline(),
         )
-        .await
-        .unwrap();
+        .await?;
         if self.chat_reply {
             // Wernicke is available to capability selection, but the legacy
             // baseline has not already granted its chat tool.
@@ -380,8 +475,7 @@ impl Head {
         }
         self.runtime
             .configure_head_plan_from(input, &mut spec, &preflighter, &service, self.root())
-            .await
-            .unwrap();
+            .await?;
         if let Some(delivery) = services.ability {
             if services.ability_unread {
                 preflighter.port_mut_for_tests().1.push("cerebellum");
@@ -426,7 +520,7 @@ impl Head {
         }
 
         let plan = build_plan(&spec).unwrap();
-        (spec, plan, modules, model.plan_model())
+        Ok((spec, plan, modules, model.plan_model()))
     }
 
     fn render(

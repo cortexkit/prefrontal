@@ -338,6 +338,7 @@ pub(crate) fn spec_of(plan: &Value) -> PlanSpec {
             .iter()
             .map(item_of)
             .collect(),
+        step_transform_omissions: Default::default(),
         step_transform_items: plan["step_transform_items"]
             .as_array()
             .unwrap()

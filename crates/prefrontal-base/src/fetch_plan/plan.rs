@@ -188,6 +188,8 @@ pub struct PlanSpec {
     /// Bare module principals admitted to prepare isolated answer forks.
     pub fork_callers: Vec<String>,
     pub step_transform_items: Vec<StepItem>,
+    /// Step-transform providers whose hooks aren't in the plan, with the reason.
+    pub step_transform_omissions: BTreeMap<String, super::required::UnservedReason>,
     /// The capabilities the runner declares in `role.describe`.
     pub runner_capabilities: RunnerCapabilities,
     /// The repository provider's shell tool takes a `runon` argument: its input schema

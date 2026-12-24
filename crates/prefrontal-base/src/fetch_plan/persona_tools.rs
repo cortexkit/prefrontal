@@ -9,13 +9,12 @@ use super::{
     plan::{ComposedTool, PlanItem, PlanSpec, ToolItem},
     preflight::{PreflightPort, Preflighter},
     production::ComposeError,
+    required::UNSERVED_CODE,
 };
 use crate::{
     catalog_package_persona::{activation::revision_pin, CAPABILITY_UNSERVED},
     persona::revision::{CatalogRevisionCapabilities, CatalogRevisionPin},
 };
-
-const UNSERVED_CODE: &str = "persona_capability_unserved";
 
 impl<P: PreflightPort> Preflighter<P> {
     pub fn with_catalog_persona(
@@ -34,6 +33,9 @@ impl<P: PreflightPort> Preflighter<P> {
         &self,
         composed: Result<PlanSpec, ComposeError>,
     ) -> Result<PlanSpec, ErrorBody> {
+        if let Err(ComposeError::RequiredCapabilityUnserved(unserved)) = &composed {
+            return Err(unserved.refusal());
+        }
         if let Some((provider, stage)) = self.unavailable_provider() {
             return Err(crate::runner_head::provider_late(&provider, stage));
         }

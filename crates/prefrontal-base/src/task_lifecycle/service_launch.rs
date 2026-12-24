@@ -929,6 +929,9 @@ impl WorkService {
                 Err(MasonPlanUnavailable::CatalogRole(error)) => {
                     return Ok(super::mason_role::role_refusal(error))
                 }
+                Err(MasonPlanUnavailable::CapabilityUnserved(unserved)) => {
+                    return Ok(super::mason_role::role_refusal(unserved.wire_error()))
+                }
                 Err(
                     MasonPlanUnavailable::Transient { cause }
                     | MasonPlanUnavailable::Failed { cause }

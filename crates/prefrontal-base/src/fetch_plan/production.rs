@@ -1014,7 +1014,8 @@ pub async fn worker_shell_takes_runon_until<P: PreflightPort>(
         ComposeError::NoRepositoryProvider => {
             unreachable!("shell catalog does not discover providers")
         }
-        ComposeError::PersonaCapabilityUnserved { .. } => {
+        ComposeError::PersonaCapabilityUnserved { .. }
+        | ComposeError::RequiredCapabilityUnserved(_) => {
             unreachable!("worker shell catalog does not resolve persona capabilities")
         }
     })
@@ -1180,6 +1181,8 @@ pub enum ComposeError {
     PersonaCapabilityUnserved {
         capability: String,
     },
+    /// Neither a tool nor a module's hooks meet a mandatory capability.
+    RequiredCapabilityUnserved(super::required::Unserved),
 }
 
 impl std::fmt::Display for ComposeError {
@@ -1192,6 +1195,9 @@ impl std::fmt::Display for ComposeError {
             Self::Preflight(error) => write!(f, "{error}"),
             Self::PersonaCapabilityUnserved { capability } => {
                 super::persona_tools::display_unserved(capability, f)
+            }
+            Self::RequiredCapabilityUnserved(unserved) => {
+                write!(f, "{}", unserved.message())
             }
         }
     }
@@ -1290,7 +1296,8 @@ pub async fn compose_session_with_worker_params_until<P: PreflightPort>(
     head_compaction: Option<HeadCompaction<'_>>,
     deadline: tokio::time::Instant,
 ) -> Result<PlanSpec, ComposeError> {
-    retry_preflight_until(deadline, || async {
+    let left_out = super::step_transform::LeftOut::default();
+    let composed = retry_preflight_until(deadline, || async {
         preflighter.reset_required_fetches();
         let result = compose_session_once(
             runner_module,
@@ -1304,6 +1311,8 @@ pub async fn compose_session_with_worker_params_until<P: PreflightPort>(
             worker_params.clone(),
             workers_compaction,
             head_compaction,
+            deadline,
+            &left_out,
         )
         .await;
         match preflighter.required_fetch_error() {
@@ -1311,7 +1320,153 @@ pub async fn compose_session_with_worker_params_until<P: PreflightPort>(
             None => result,
         }
     })
-    .await
+    .await;
+    name_unanswered_capability(preflighter, modules, composed)
+}
+
+/// When the time ran out on a module whose hooks a mandatory capability needs,
+/// refuse with the capability instead of the module's failed request.
+fn name_unanswered_capability<T, P: PreflightPort>(
+    preflighter: &Preflighter<P>,
+    modules: &[Value],
+    composed: Result<T, ComposeError>,
+) -> Result<T, ComposeError> {
+    if !matches!(composed, Err(ComposeError::Preflight(_))) {
+        return composed;
+    }
+    let required = &preflighter.required_capabilities;
+    let unserved = preflighter
+        .unavailable_provider()
+        .filter(|(_, stage)| required.wait && *stage == super::step_transform::TRANSFORM_DECLARE)
+        .and_then(|(module, _)| {
+            let tag = required.tags.iter().find(|tag| {
+                super::step_transform::offering(modules, tag) == Some(module.as_str())
+            })?;
+            Some(
+                super::required::Unserved::new(tag)
+                    .by(&module)
+                    .because(super::required::UnservedReason::NotAnswering),
+            )
+        });
+    match unserved {
+        Some(unserved) => Err(ComposeError::RequiredCapabilityUnserved(unserved)),
+        None => composed,
+    }
+}
+
+/// Add the step-transform items to a plan whose tools are final, and refuse a
+/// worker's plan that misses a capability it inherits.
+async fn add_step_transforms<P: PreflightPort>(
+    preflighter: &Preflighter<P>,
+    providers: &[Value],
+    modules: &[Value],
+    cwd: &Path,
+    kind: SessionKind,
+    spec: &mut PlanSpec,
+    awaited: std::collections::BTreeSet<String>,
+    deadline: tokio::time::Instant,
+    left_out: &super::step_transform::LeftOut,
+) -> Result<(), ComposeError> {
+    use super::required::{acts_on_files, check_inherited, tools_meet};
+
+    let required = &preflighter.required_capabilities;
+    let inherits = kind != SessionKind::Head;
+    let tags: Vec<String> = if inherits && !acts_on_files(spec) {
+        Vec::new()
+    } else {
+        let unmet = required.tags.iter().filter(|tag| !tools_meet(spec, tag));
+        unmet.cloned().collect()
+    };
+    let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+    let composed = super::step_transform::compose(
+        preflighter,
+        providers,
+        cwd,
+        kind,
+        spec.runner_capabilities.step_hooks,
+        &super::step_transform::Needs {
+            tags: tags.iter().map(String::as_str).collect(),
+            wait: required.wait,
+            accepted: &required.accepted_hooks,
+            awaited,
+            // Such a call must end before the whole composition's time does.
+            limit: Some(remaining.saturating_sub(PREFLIGHT_WATCHDOG_MARGIN)),
+        },
+        left_out,
+    )
+    .await;
+    // A module without tools shows only here whether it answers. A refresh keeps
+    // the hooks of one that doesn't.
+    for module in super::step_transform::providers(providers) {
+        if !super::preflight::catalog_claims_tool_provider(modules, module) {
+            let observation = match composed.omissions.get(module) {
+                Some(super::required::UnservedReason::NotAnswering) => {
+                    super::provider::ProviderObservation::Unavailable {
+                        stage: super::step_transform::TRANSFORM_DECLARE,
+                        error: "rule=no_declaration".into(),
+                    }
+                }
+                _ => super::provider::ProviderObservation::Available,
+            };
+            spec.provider_observations
+                .insert(module.to_owned(), observation);
+        }
+    }
+    spec.step_transform_items = composed.items;
+    spec.step_transform_omissions = composed.omissions;
+    if inherits && !tags.is_empty() {
+        check_inherited(preflighter, spec, modules, cwd, &tags).await?;
+    }
+    Ok(())
+}
+
+/// Add the hooks that a catalog role's worker inherits from its Fonso. Its plan
+/// holds no other step transforms.
+pub(crate) async fn add_inherited_hooks<P: PreflightPort>(
+    preflighter: &Preflighter<P>,
+    modules: &[Value],
+    cwd: &Path,
+    spec: &mut PlanSpec,
+    deadline: tokio::time::Instant,
+) -> Result<(), ComposeError> {
+    let tags = &preflighter.required_capabilities.tags;
+    if tags.is_empty() {
+        return Ok(());
+    }
+    let providers: Vec<_> = modules
+        .iter()
+        .filter(|entry| {
+            tags.iter().any(|tag| {
+                super::step_transform::offering(std::slice::from_ref(entry), tag).is_some()
+            })
+        })
+        .cloned()
+        .collect();
+    let left_out = Default::default();
+    let bare = &*spec;
+    let composed = retry_preflight_until(deadline, || async {
+        preflighter.reset_required_fetches();
+        let mut spec = bare.clone();
+        let result = add_step_transforms(
+            preflighter,
+            &providers,
+            modules,
+            cwd,
+            SessionKind::Worker,
+            &mut spec,
+            Default::default(),
+            deadline,
+            &left_out,
+        )
+        .await;
+        match preflighter.required_fetch_error() {
+            Some(error) => Err(ComposeError::Preflight(error)),
+            None => result.map(|()| spec),
+        }
+    })
+    .await;
+    *spec = name_unanswered_capability(preflighter, modules, composed)?;
+    Ok(())
 }
 
 pub async fn retry_preflight_until<T, F, Fut>(
@@ -1437,6 +1592,8 @@ async fn compose_session_once<P: PreflightPort>(
     worker_params: Option<Value>,
     workers_compaction: bool,
     head_compaction: Option<HeadCompaction<'_>>,
+    deadline: tokio::time::Instant,
+    left_out: &super::step_transform::LeftOut,
 ) -> Result<PlanSpec, ComposeError> {
     let mut runner_capabilities = runner_capabilities;
     runner_capabilities.declares_compaction =
@@ -2024,14 +2181,43 @@ async fn compose_session_once<P: PreflightPort>(
         };
         preflighter.log_provider_skip(module, "composition", kind.role_preset(), reason);
     }
-    spec.step_transform_items = super::step_transform::compose(
+    let mut awaited = std::collections::BTreeSet::new();
+    if preflighter.require_complete_fetches {
+        // A new session waits for its context provider, and for a module whose
+        // tools meet a mandatory capability, to say which hooks they need.
+        let tags = &preflighter.required_capabilities.tags;
+        let meets = |tools: &[ComposedTool]| {
+            tools
+                .iter()
+                .flat_map(|tool| &tool.capabilities)
+                .any(|tag| tags.contains(tag))
+        };
+        awaited.extend(context_provider.map(str::to_owned));
+        awaited.extend(
+            spec.tool_items
+                .iter()
+                .map(|item| (&item.item.provider, &item.tools))
+                .chain(
+                    providers
+                        .iter()
+                        .map(|provider| (&provider.module, &provider.manifest.tools)),
+                )
+                .filter(|(_, tools)| meets(tools))
+                .map(|(module, _)| module.clone()),
+        );
+    }
+    add_step_transforms(
         preflighter,
+        modules,
         modules,
         cwd,
         kind,
-        runner_capabilities.step_hooks,
+        &mut spec,
+        awaited,
+        deadline,
+        left_out,
     )
-    .await;
+    .await?;
     if let Some(owner) = spec.compaction_item.as_ref().map(|item| &item.provider) {
         spec.step_transform_items
             .sort_by_key(|item| item.item.provider != *owner);

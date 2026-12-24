@@ -85,6 +85,13 @@ impl AcceptedHead {
         self.selection.as_ref()
     }
 
+    pub fn step_transform_items(&self) -> Vec<Value> {
+        self.accepted["step_transform_items"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+    }
+
     /// The providers that `observations` found unavailable, but not for long
     /// enough, or not surely enough, to remove their tools.
     pub fn retained(&self, observations: &ProviderObservations) -> BTreeSet<String> {

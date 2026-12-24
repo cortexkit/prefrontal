@@ -3041,13 +3041,30 @@ impl ManagerRuntime {
     ) -> Result<(crate::fetch_plan::plan::FetchPlan, Vec<Value>), ErrorBody> {
         let (configuration, persona_options) =
             self.capture_runner_head_persona(&head_scope.agent_id, root, probe)?;
+        // A read-only probe keeps its own fixed tools and isn't configured.
+        let mandatory: Vec<String> = configuration
+            .as_ref()
+            .filter(|_| !probe)
+            .into_iter()
+            .flat_map(|input| input.mandatory_capabilities())
+            .map(str::to_owned)
+            .collect();
+        let deadline = crate::fetch_plan::production::launch_preflight_deadline();
         let modules = if require_complete_fetches {
-            self.daemon_catalog_modules().await
+            crate::fetch_plan::required::settled_modules(&mandatory, deadline, || {
+                self.daemon_catalog_modules()
+            })
+            .await
         } else {
             // A refresh can run ahead of the catalog watch during a restart.
             crate::catalog_follower::read_daemon_catalog_modules_once(self.connection_file()).await
         }
         .map_err(|error| refuse(error.code, error.message))?;
+        if let Some(unserved) = crate::fetch_plan::required::still_starting(&modules, &mandatory)
+            .filter(|_| require_complete_fetches)
+        {
+            return Err(unserved.refusal());
+        }
         let machine_id = self
             .store
             .get_local_machine_binding()
@@ -3091,6 +3108,10 @@ impl ManagerRuntime {
         } else {
             Default::default()
         };
+        let accepted_hooks = accepted_head
+            .as_ref()
+            .map(crate::runner_head_refresh::AcceptedHead::step_transform_items)
+            .unwrap_or_default();
         let preflighter = crate::fetch_plan::production::head_preflighter(
             self.connection_file(),
             &machine_id,
@@ -3101,6 +3122,12 @@ impl ManagerRuntime {
         .with_catalog_model(model.plan_model())
         .with_read_only_repository(probe)
         .with_required_fetches(require_complete_fetches)
+        .with_required_capabilities(crate::fetch_plan::required::RequiredCapabilities {
+            tags: mandatory,
+            wait: require_complete_fetches,
+            accepted_hooks,
+            hooked: Default::default(),
+        })
         .with_system_text_preset_required(preset_required.clone());
         let preflighter = if configuration
             .as_ref()
@@ -3118,7 +3145,6 @@ impl ManagerRuntime {
                 "plan_compaction_omitted reason=harness_not_benchmarked"
             );
         }
-        let deadline = crate::fetch_plan::production::launch_preflight_deadline();
         let mut spec = compose_head_spec(
             &preflighter,
             &modules,

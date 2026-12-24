@@ -52,6 +52,7 @@ pub async fn compose_session_until(
     catalog_role: Option<&crate::persona::role::launch::CatalogRoleLaunch>,
     allow_compaction: bool,
     app_server_state: crate::fetch_plan::app_server::State,
+    inherited: crate::task_lifecycle::inherited_capabilities::Inherited,
     deadline: tokio::time::Instant,
 ) -> Result<PlanSpec, MasonPlanUnavailable> {
     let root = crate::remote_workspaces::repository_for_task(cwd, task);
@@ -121,19 +122,28 @@ pub async fn compose_session_until(
         declares_call_yield: consumer.mode3_feature_advertised("call_yield").await,
         ..Default::default()
     };
-    let modules =
-        crate::catalog_follower::read_daemon_catalog_modules(connection_file, catalog_consumer)
-            .await
-            .map_err(|error| {
-                MasonPlanUnavailable::from(crate::fetch_plan::production::ComposeError::Preflight(
-                    crate::fetch_plan::preflight::PreflightError::Transport {
-                        module: "subc".into(),
-                        stage: "catalog.list",
-                        code: "catalog_unavailable".into(),
-                        message: error.message,
-                    },
-                ))
-            })?;
+    let read_modules =
+        || crate::catalog_follower::read_daemon_catalog_modules(connection_file, catalog_consumer);
+    let awaited = if kind == SessionKind::Worker {
+        inherited.awaited()
+    } else {
+        Vec::new()
+    };
+    let modules = crate::fetch_plan::required::settled_modules(&awaited, deadline, read_modules)
+        .await
+        .map_err(|error| {
+            MasonPlanUnavailable::from(crate::fetch_plan::production::ComposeError::Preflight(
+                crate::fetch_plan::preflight::PreflightError::Transport {
+                    module: "subc".into(),
+                    stage: "catalog.list",
+                    code: "catalog_unavailable".into(),
+                    message: error.message,
+                },
+            ))
+        })?;
+    if let Some(unserved) = crate::fetch_plan::required::still_starting(&modules, &awaited) {
+        return Err(MasonPlanUnavailable::CapabilityUnserved(unserved));
+    }
     let machine_id = store
         .get_local_machine_binding()
         .ok()
@@ -154,7 +164,8 @@ pub async fn compose_session_until(
     })?;
     let preflighter =
         crate::fetch_plan::production::head_preflighter(connection_file, &machine_id, scope)
-            .with_app_server_state(app_server_state);
+            .with_app_server_state(app_server_state)
+            .with_required_capabilities(inherited.without_tools(&modules));
     if let Some((task, catalog_role)) = catalog_role {
         let preflighter = match model {
             Some(model) => preflighter.with_catalog_model(model.clone()),
@@ -181,6 +192,17 @@ pub async fn compose_session_until(
                 "the tool lists for the catalog mason role didn't arrive before the launch deadline"
                     .into(),
         })??;
+        crate::heap_future::heap_future(|| {
+            crate::fetch_plan::production::add_inherited_hooks(
+                &preflighter,
+                &modules,
+                cwd,
+                &mut spec,
+                deadline,
+            )
+        })
+        .await
+        .map_err(MasonPlanUnavailable::from)?;
         if let Some(harness) = worker_harness {
             let description = consumer
                 .role_description_result(consumer.connection_epoch())
@@ -413,6 +435,15 @@ impl WorkerPlanComposer for LaunchComposer {
                 .map_err(|error| format!("{}: {}", error.code, error.message))?;
         let state = parse_run_state(task);
         let previous = recorded_worker_plan(&state);
+        let head_session = task.parent_session_id.as_deref().unwrap_or_default();
+        let inherited = crate::task_lifecycle::inherited_capabilities::Inherited::read(
+            &self.store,
+            &self.persona,
+            Some(task),
+            head_session,
+            Some(previous.unwrap_or(&Value::Null)),
+        )
+        .map_err(|error| format!("{error:?}"))?;
         let spec = compose_session_until(
             &self.store,
             &self.files,
@@ -424,13 +455,14 @@ impl WorkerPlanComposer for LaunchComposer {
             kind,
             model.as_ref(),
             true,
-            task.parent_session_id.as_deref().unwrap_or_default(),
+            head_session,
             &crate::work_allow_paths::recorded_list(task).unwrap_or_else(|| json!([])),
             Some(worker_scope),
             Some(task),
             catalog_role.as_ref(),
             previous.and_then(compaction_provider).is_some(),
             app_server_state(&state, previous),
+            inherited,
             crate::fetch_plan::production::launch_preflight_deadline(),
         )
         .await

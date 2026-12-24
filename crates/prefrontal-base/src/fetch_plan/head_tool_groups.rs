@@ -98,7 +98,7 @@ pub fn protected_catalog_base(name: &str, version: &str) -> bool {
 
 pub(super) fn unserved(tag: &str) -> ErrorBody {
     let mut error = ErrorBody::new(
-        "persona_capability_unserved",
+        super::required::UNSERVED_CODE,
         "The persona requires a coordination capability that this version of Agent Coordination doesn't serve. `detail.capability` names it. Update Agent Coordination, or make the capability optional in the persona.",
     );
     error.detail = Some(json!({"capability": tag}));

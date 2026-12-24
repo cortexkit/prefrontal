@@ -30,6 +30,8 @@ pub enum MasonPlanUnavailable {
     HeadScopeUnavailable {
         cause: String,
     },
+    /// The worker's Fonso needs a module's hooks that this plan can't have.
+    CapabilityUnserved(crate::fetch_plan::required::Unserved),
 }
 
 impl MasonPlanUnavailable {
@@ -67,6 +69,9 @@ impl From<crate::fetch_plan::production::ComposeError> for MasonPlanUnavailable 
             ComposeError::PersonaCapabilityUnserved { .. } => Self::Failed {
                 cause: error.to_string(),
             },
+            ComposeError::RequiredCapabilityUnserved(unserved) => {
+                Self::CapabilityUnserved(unserved.clone())
+            }
             ComposeError::Preflight(preflight @ PreflightError::Timeout { .. }) => {
                 Self::Transient {
                     cause: format!("{}: {error}", preflight.code()),

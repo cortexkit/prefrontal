@@ -7,14 +7,16 @@
 //! composed; the runner checks them again at admission and calls only the
 //! hooks the plan names.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
 
 use serde_json::{json, Value};
 
 use super::plan::{PlanItem, SessionKind, StepHooks, StepItem};
-use super::preflight::{PreflightPort, Preflighter};
+use super::preflight::{PreflightError, PreflightPort, Preflighter};
+use super::required::UnservedReason;
 
 /// The capability a module lists in its manifest's `capabilities.provides`
 /// to offer step transforms.
@@ -27,18 +29,65 @@ pub const TRANSFORM_DECLARE: &str = "transform.declare";
 pub(super) fn providers(modules: &[Value]) -> Vec<&str> {
     modules
         .iter()
-        .filter(|entry| {
-            entry
-                .pointer("/capabilities/provides")
-                .and_then(Value::as_array)
-                .is_some_and(|provides| {
-                    provides
-                        .iter()
-                        .any(|role| role.as_str() == Some(STEP_TRANSFORM_PROVIDES))
-                })
-        })
+        .filter(|entry| lists(entry, STEP_TRANSFORM_PROVIDES))
         .filter_map(|entry| entry["module_id"].as_str())
         .collect()
+}
+
+fn lists(entry: &Value, capability: &str) -> bool {
+    entry
+        .pointer("/capabilities/provides")
+        .and_then(Value::as_array)
+        .is_some_and(|provides| {
+            provides
+                .iter()
+                .any(|role| role.as_str() == Some(capability))
+        })
+}
+
+/// The module that a persona's capability names, and the manifest entry with
+/// which that module offers to meet it with hooks. The two are written under
+/// different rules: a persona's tag separates words with `_`, a manifest entry
+/// with `-` and without the namespace. A name with a `.` has no manifest entry,
+/// so only tools can serve it.
+pub fn hook_tag(tag: &str) -> Option<(&str, String)> {
+    let (module, name) = tag.split_once(':')?;
+    (!name.contains('.')).then(|| (module, name.replace('_', "-")))
+}
+
+/// The step-transform provider whose hooks can meet a persona's mandatory
+/// capability: the module that the capability names, when it lists it.
+pub fn offering<'a>(modules: &'a [Value], tag: &str) -> Option<&'a str> {
+    let (module, entry) = hook_tag(tag)?;
+    modules
+        .iter()
+        .find(|listed| listed["module_id"] == module)
+        .filter(|listed| lists(listed, STEP_TRANSFORM_PROVIDES) && lists(listed, &entry))?
+        ["module_id"]
+        .as_str()
+}
+
+/// Whether `declared` holds everything that `accepted`, one subscription of a
+/// running session's plan, does: the same hook and phase for every tool, with
+/// its operations, and no `pass` where the plan refuses.
+fn holds(declared: &[Value], accepted: &Value) -> bool {
+    let covers = |tool: Option<&Value>| {
+        declared.iter().any(|new| {
+            let listed = |field: &str| new[field].as_array().map(Vec::as_slice);
+            new["hook"] == accepted["hook"]
+                && new["phase"] == accepted["phase"]
+                && listed("tools").is_none_or(|tools| tool.is_some_and(|tool| tools.contains(tool)))
+                && accepted["ops"].as_array().is_none_or(|ops| {
+                    ops.iter()
+                        .all(|op| listed("ops").is_some_and(|new| new.contains(op)))
+                })
+                && (accepted["on_unavailable"] != "refuse" || new["on_unavailable"] == "refuse")
+        })
+    };
+    match accepted["tools"].as_array() {
+        Some(tools) => tools.iter().all(|tool| covers(Some(tool))),
+        None => covers(None),
+    }
 }
 
 /// The planned subscriptions for a declaration: each declared subscription
@@ -100,79 +149,182 @@ fn last_declarations() -> &'static Mutex<HashMap<(String, String), Vec<Value>>> 
     LAST.get_or_init(Mutex::default)
 }
 
+/// Forget the declarations, as a restart does.
+#[cfg(any(test, feature = "test-support"))]
+pub fn forget_declarations() {
+    last_declarations().lock().unwrap().clear();
+}
+
+/// What a session needs from the step-transform providers.
+#[derive(Default)]
+pub(super) struct Needs<'a> {
+    /// Mandatory capabilities that no tool of the plan meets.
+    pub tags: Vec<&'a str>,
+    /// Wait for a module whose hooks one of `tags` depends on.
+    pub wait: bool,
+    /// The step-transform items of the plan a refreshed session runs on.
+    pub accepted: &'a [Value],
+    /// Modules whose declaration a new session waits for because it needs them
+    /// for something else: its context provider, and the providers whose tools
+    /// meet a mandatory capability.
+    pub awaited: BTreeSet<String>,
+    /// How long one call may take when the session doesn't depend on it.
+    pub limit: Option<Duration>,
+}
+
+/// The step-transform items of a plan, and the providers left out of it.
+#[derive(Debug, Default)]
+pub(super) struct Composed {
+    pub items: Vec<StepItem>,
+    pub omissions: BTreeMap<String, UnservedReason>,
+}
+
+/// Providers that didn't answer although the session doesn't depend on them.
+/// Later attempts at the same plan leave them out without asking again.
+pub(super) type LeftOut = Mutex<BTreeSet<String>>;
+
 /// The step-transform items for a session of `kind`: one per provider that
 /// declares subscriptions for the session's preset, when the runner lists
-/// every hook they name in its `step_hooks`. Anything left out is logged,
-/// never a plan failure.
+/// every hook they name in its `step_hooks`. Anything left out is logged and
+/// named in `omissions`, never a plan failure here. A provider that `needs`
+/// names is recorded as a pending fetch while it doesn't answer, so that the
+/// composition is tried again.
 pub(super) async fn compose<P: PreflightPort>(
     preflighter: &Preflighter<P>,
     modules: &[Value],
     cwd: &Path,
     kind: SessionKind,
     step_hooks: StepHooks,
-) -> Vec<StepItem> {
+    needs: &Needs<'_>,
+    left_out: &LeftOut,
+) -> Composed {
     let preset = kind.role_preset();
-    let mut items = Vec::new();
-    for module in providers(modules) {
-        if step_hooks == StepHooks::default() {
+    let mut composed = Composed::default();
+    let listed = providers(modules);
+    if step_hooks == StepHooks::default() {
+        for module in listed {
             log_once(module, preset, "skipped rule=runner_lists_no_step_hooks");
-            continue;
+            composed
+                .omissions
+                .insert(module.to_owned(), UnservedReason::RunnerHasNoHooks);
         }
-        let key = (module.to_owned(), preset.to_owned());
-        let subscriptions = match preflighter.transform_declare(module, cwd, preset).await {
-            Ok(declaration) => {
-                let planned = planned_subscriptions(&declaration);
-                last_declarations()
-                    .lock()
-                    .expect("step-transform declarations poisoned")
-                    .insert(key, planned.clone());
-                planned
-            }
-            Err(error) if error.is_retryable() => {
-                let last = last_declarations()
-                    .lock()
-                    .expect("step-transform declarations poisoned")
-                    .get(&key)
-                    .cloned();
-                match last {
-                    Some(planned) => planned,
-                    None => {
-                        log_once(
-                            module,
-                            preset,
-                            &format!("skipped declare_unavailable {error}"),
-                        );
-                        continue;
-                    }
-                }
-            }
-            Err(error) => {
-                last_declarations()
-                    .lock()
-                    .expect("step-transform declarations poisoned")
-                    .remove(&key);
-                log_once(module, preset, &format!("skipped declare_refused {error}"));
-                continue;
-            }
-        };
-        if subscriptions.is_empty() {
-            continue;
-        }
-        if !step_hooks.covers(&subscriptions) {
-            log_once(
-                module,
-                preset,
-                "skipped rule=runner_does_not_run_a_subscribed_hook",
-            );
-            continue;
-        }
-        log_once(module, preset, "added");
-        items.push(StepItem {
-            item: PlanItem::new(module, preset, json!({})),
-            subscriptions,
-        });
+        return composed;
     }
-    items
+    let offers = |module: &str| {
+        needs
+            .tags
+            .iter()
+            .any(|tag| offering(modules, tag) == Some(module))
+    };
+    let dependent = |module: &str| needs.wait && offers(module);
+    // Together, so that several modules that don't answer cost one deadline.
+    let answers = futures_util::future::join_all(listed.into_iter().map(|module| async move {
+        let awaited = needs.awaited.contains(module) || dependent(module);
+        if awaited {
+            preflighter.begin_fetch(module, TRANSFORM_DECLARE);
+        } else if left_out.lock().unwrap().contains(module) {
+            return (module, None);
+        }
+        let limit = needs.limit.filter(|_| !awaited);
+        let answer = preflighter
+            .transform_declare(module, cwd, preset, limit)
+            .await;
+        (module, Some(answer))
+    }))
+    .await;
+    for (module, answer) in answers {
+        let unanswered = matches!(&answer, Some(Err(error)) if error.is_retryable());
+        let subscriptions = declared(module, preset, answer);
+        let missing = subscriptions == Err(UnservedReason::NotAnswering);
+        if needs.awaited.contains(module) {
+            preflighter.finish_fetch(module, TRANSFORM_DECLARE, unanswered);
+        } else if dependent(module) {
+            preflighter.finish_fetch(module, TRANSFORM_DECLARE, missing);
+        } else if unanswered {
+            left_out.lock().unwrap().insert(module.to_owned());
+        }
+        let planned = subscriptions.and_then(|subscriptions| {
+            if subscriptions.is_empty() {
+                return Err(UnservedReason::NothingDeclared);
+            }
+            if !step_hooks.covers(&subscriptions) {
+                log_once(
+                    module,
+                    preset,
+                    "skipped rule=runner_does_not_run_a_subscribed_hook",
+                );
+                return Err(UnservedReason::HookNotRun);
+            }
+            let weaker = offers(module)
+                && needs
+                    .accepted
+                    .iter()
+                    .filter(|item| item["provider"] == module && item["preset"] == preset)
+                    .filter_map(|item| item["subscriptions"].as_array())
+                    .flatten()
+                    .any(|accepted| !holds(&subscriptions, accepted));
+            if weaker {
+                log_once(
+                    module,
+                    preset,
+                    "skipped rule=declares_less_than_the_accepted_plan",
+                );
+                return Err(UnservedReason::DeclaresLess);
+            }
+            Ok(subscriptions)
+        });
+        match planned {
+            Ok(subscriptions) => {
+                log_once(module, preset, "added");
+                composed.items.push(StepItem {
+                    item: PlanItem::new(module, preset, json!({})),
+                    subscriptions,
+                });
+            }
+            Err(reason) => {
+                composed.omissions.insert(module.to_owned(), reason);
+            }
+        }
+    }
+    composed
+}
+
+/// The subscriptions to plan for a provider's answer, or why it has none. `None`
+/// is a provider that wasn't asked again.
+fn declared(
+    module: &str,
+    preset: &str,
+    answer: Option<Result<Value, PreflightError>>,
+) -> Result<Vec<Value>, UnservedReason> {
+    let key = (module.to_owned(), preset.to_owned());
+    let mut last = last_declarations()
+        .lock()
+        .expect("step-transform declarations poisoned");
+    match answer {
+        Some(Ok(declaration)) => {
+            let planned = planned_subscriptions(&declaration);
+            last.insert(key, planned.clone());
+            Ok(planned)
+        }
+        Some(Err(error)) if !error.is_retryable() => {
+            last.remove(&key);
+            log_once(module, preset, &format!("skipped declare_refused {error}"));
+            Err(match error {
+                PreflightError::Malformed { .. } => UnservedReason::NothingDeclared,
+                _ => UnservedReason::DeclarationRefused,
+            })
+        }
+        unanswered => last.get(&key).cloned().ok_or_else(|| {
+            if let Some(Err(error)) = unanswered {
+                log_once(
+                    module,
+                    preset,
+                    &format!("skipped declare_unavailable {error}"),
+                );
+            }
+            UnservedReason::NotAnswering
+        }),
+    }
 }
 
 #[cfg(any(test, feature = "test-support"))]

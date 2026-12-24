@@ -13,6 +13,7 @@ pub mod comparison_argument;
 pub mod deleted_texts;
 pub mod execution_facts;
 mod first_send_plan;
+pub(crate) mod inherited_capabilities;
 pub mod launch_admission;
 pub(crate) mod mason_role;
 mod pinned_quota;

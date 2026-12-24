@@ -74,7 +74,8 @@ pub enum InitialPromptOutcome {
     TerminalFailure,
     /// A permanent send refusal, with the code and size retained at the launch boundary.
     SendFailure { code: String, message: String },
-    /// Catalog role checks refuse before the runner receives the first prompt.
+    /// A catalog role check, or a capability the worker inherits from its Fonso
+    /// and can't have, refuses before the runner receives the first prompt.
     RoleRefusal(crate::persona::wire::WireError),
     /// A Broca mason cannot launch with a fetch plan, and never launches without one. Fail the
     /// task like `TerminalFailure`, with this reason (`<code>: <cause>`, such as

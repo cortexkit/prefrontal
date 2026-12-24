@@ -742,6 +742,13 @@ impl WorkService {
             .transpose()
             .map_err(MasonPlanUnavailable::CatalogRole)?
             .flatten();
+        let inherited = super::inherited_capabilities::Inherited::read(
+            &self.ctx.store,
+            &self.persona,
+            scope_task,
+            head_session_id,
+            None,
+        )?;
         crate::heap_future::heap_future(|| {
             crate::llm_runner_consumer::worker_plan_refresh::compose_session_until(
                 &self.ctx.store,
@@ -761,6 +768,7 @@ impl WorkService {
                 catalog_role.as_ref(),
                 true,
                 Default::default(),
+                inherited,
                 deadline,
             )
         })
@@ -907,6 +915,9 @@ impl WorkService {
                 return Err(InitialPromptOutcome::RoleRefusal(error));
             }
             Ok(spec) => spec,
+            Err(MasonPlanUnavailable::CapabilityUnserved(unserved)) => {
+                return Err(InitialPromptOutcome::RoleRefusal(unserved.wire_error()));
+            }
             Err(MasonPlanUnavailable::ParamRefused { message, detail }) => {
                 return Err(self.fail_broca_mason_plan(
                     task_id,

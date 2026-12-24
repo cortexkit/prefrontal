@@ -8,6 +8,8 @@
 //!   by the daemon's spawn stream;
 //! - [`persona_check`]: a persona's capability requirements against the
 //!   composed session, checked before any worktree exists;
+//! - [`required`]: the capabilities a session can't go without, met by a tool
+//!   or by a module's hooks;
 //! - [`admission`]: the runner gate, putting a plan on a first send, and the
 //!   baseline the runner froze;
 //! - [`head`]: the rules a Broca head driver sends by (no such driver yet);
@@ -36,6 +38,7 @@ pub mod preflight;
 pub mod production;
 pub mod provider;
 pub mod reminders;
+pub mod required;
 pub mod session_notices;
 pub mod step_transform;
 pub mod system_text_facts;

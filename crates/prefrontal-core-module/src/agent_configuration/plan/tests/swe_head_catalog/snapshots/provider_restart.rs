@@ -100,12 +100,12 @@ async fn configured_head() -> Head {
 }
 
 impl Head {
-    async fn plan_with(&self, services: Services) -> FetchPlan {
+    pub(super) async fn plan_with(&self, services: Services) -> FetchPlan {
         self.compose_with(&self.capture(), false, services).await.1
     }
 
     /// Record `plan` as the one the head's runner accepted.
-    fn adopt(&self, plan: &FetchPlan, with_definitions: bool) -> RunnerHeadBinding {
+    pub(super) fn adopt(&self, plan: &FetchPlan, with_definitions: bool) -> RunnerHeadBinding {
         self.adopt_with(plan, with_definitions, None)
     }
 
@@ -150,7 +150,7 @@ impl Head {
         store.runner_head_binding(&self.agent).unwrap().unwrap()
     }
 
-    async fn refresh(
+    pub(super) async fn refresh(
         &self,
         binding: &RunnerHeadBinding,
         now: i64,
@@ -162,7 +162,7 @@ impl Head {
         self.send(binding, now, &plan).await
     }
 
-    async fn send(
+    pub(super) async fn send(
         &self,
         binding: &RunnerHeadBinding,
         now: i64,

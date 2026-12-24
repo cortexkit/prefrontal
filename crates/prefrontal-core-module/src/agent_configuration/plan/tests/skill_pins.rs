@@ -302,14 +302,20 @@ impl Head {
             .capture_head_plan_input(&self.agent, &self.root)?
             .unwrap();
         let (mut spec, _) = default_head_spec();
-        let modules = ["aft", "basal"].map(
+        // The fixture persona requires `board/v1`.
+        let board = json!({"tools":[{"name":"fixture_board","capabilities":["board/v1"]}]});
+        spec.tool_items.push(ToolItem {
+            item: PlanItem::new("fixture-board", "head", json!({})),
+            tools: manifest_from_answer("fixture-board", &board).unwrap().tools,
+        });
+        let modules = ["aft", "basal", "fixture-board"].map(
             |module| json!({"module_id":module,"capabilities":{"provides":["tool-provider/v1"]}}),
         );
-        let preflighter = Preflighter::new(
-            Arc::new(ManifestCache::new()),
-            ProviderPort::default(),
-            "test",
-        );
+        let port = ProviderPort {
+            fixture_catalogs: BTreeMap::from([("fixture-board".into(), board)]),
+            ..Default::default()
+        };
+        let preflighter = Preflighter::new(Arc::new(ManifestCache::new()), port, "test");
         self.runtime
             .configure_head_plan_from(&input, &mut spec, &preflighter, &modules, &self.root)
             .await?;

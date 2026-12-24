@@ -251,6 +251,42 @@ impl WorkService {
         Ok(spec)
     }
 
+    /// Compose the plan of a worker or reader that the Fonso in `head_session`
+    /// launches, or refresh its `accepted` plan, against scripted providers.
+    #[cfg(any(test, feature = "test-support"))]
+    pub async fn compose_inheriting_worker_for_test<
+        P: crate::fetch_plan::preflight::PreflightPort,
+    >(
+        &self,
+        head_session: &str,
+        accepted: Option<&Value>,
+        preflighter: crate::fetch_plan::preflight::Preflighter<P>,
+        modules: &[Value],
+        root: &std::path::Path,
+        kind: crate::fetch_plan::plan::SessionKind,
+        capabilities: crate::fetch_plan::plan::RunnerCapabilities,
+    ) -> Result<PlanSpec, super::worker_plan_admission::MasonPlanUnavailable> {
+        let inherited = super::inherited_capabilities::Inherited::read(
+            &self.ctx.store,
+            &self.persona,
+            None,
+            head_session,
+            accepted,
+        )?;
+        let preflighter = preflighter.with_required_capabilities(inherited.without_tools(modules));
+        Ok(crate::fetch_plan::production::compose_session(
+            "broca",
+            &preflighter,
+            modules,
+            root,
+            kind,
+            crate::fetch_plan::plan::worker_role_item("mason"),
+            capabilities,
+            accepted.is_some(),
+        )
+        .await?)
+    }
+
     /// Resolve catalog material for the runner's already-authorized worker scope.
     pub fn task_catalog_mason_text(
         &self,

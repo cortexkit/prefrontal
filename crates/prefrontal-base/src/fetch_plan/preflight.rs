@@ -1142,6 +1142,7 @@ pub struct Preflighter<P> {
     pub read_only_repository: bool,
     pub require_complete_fetches: bool,
     pub(super) system_text_preset_required: Option<String>,
+    pub(super) required_capabilities: super::required::RequiredCapabilities,
     required_fetches: RequiredFetches,
 }
 
@@ -1178,6 +1179,7 @@ impl<P: PreflightPort> Preflighter<P> {
             read_only_repository: false,
             require_complete_fetches: false,
             system_text_preset_required: None,
+            required_capabilities: Default::default(),
             required_fetches: RequiredFetches::default(),
         }
     }
@@ -1221,6 +1223,16 @@ impl<P: PreflightPort> Preflighter<P> {
         self
     }
 
+    /// The mandatory capabilities of the session's persona, or those a worker
+    /// inherits.
+    pub fn with_required_capabilities(
+        mut self,
+        required: super::required::RequiredCapabilities,
+    ) -> Self {
+        self.required_capabilities = required;
+        self
+    }
+
     pub fn with_system_text_preset_required(mut self, provider: Option<String>) -> Self {
         self.system_text_preset_required = provider;
         self
@@ -1244,8 +1256,17 @@ impl<P: PreflightPort> Preflighter<P> {
 
     fn begin_required_fetch(&self, module: &str, stage: &'static str) {
         if self.require_complete_fetches {
-            self.required_fetches.begin(module, stage);
+            self.begin_fetch(module, stage);
         }
+    }
+
+    /// Note a fetch that this composition can't do without, in any mode.
+    pub(super) fn begin_fetch(&self, module: &str, stage: &'static str) {
+        self.required_fetches.begin(module, stage);
+    }
+
+    pub(super) fn finish_fetch(&self, module: &str, stage: &'static str, unavailable: bool) {
+        self.required_fetches.finish(module, stage, unavailable);
     }
 
     fn record_unavailable<T>(
@@ -1807,30 +1828,25 @@ impl<P: PreflightPort> Preflighter<P> {
     }
 
     /// A step-transform provider's declaration for `preset`, under the same
-    /// deadline as a catalog preflight.
+    /// deadline as a catalog preflight, or under `limit` when that is shorter.
     pub async fn transform_declare(
         &self,
         module: &str,
         cwd: &Path,
         preset: &str,
+        limit: Option<Duration>,
     ) -> Result<Value, PreflightError> {
         let started = tokio::time::Instant::now();
-        self.begin_required_fetch(module, "transform.declare");
-        let result = match tokio::time::timeout(
-            self.deadline,
-            self.port.transform_declare(module, cwd, preset),
-        )
-        .await
-        {
-            Ok(result) => result,
-            Err(_) => Err(PreflightError::Timeout {
-                module: module.to_owned(),
-                stage: "transform.declare",
-                elapsed_ms: started.elapsed().as_millis(),
-            }),
-        };
-        self.record_unavailable(module, "transform.declare", &result);
-        result
+        let deadline = limit.map_or(self.deadline, |limit| limit.min(self.deadline));
+        tokio::time::timeout(deadline, self.port.transform_declare(module, cwd, preset))
+            .await
+            .unwrap_or_else(|_| {
+                Err(PreflightError::Timeout {
+                    module: module.to_owned(),
+                    stage: "transform.declare",
+                    elapsed_ms: started.elapsed().as_millis(),
+                })
+            })
     }
 
     /// Preflight the same text-only request a runner will fetch for a text item.

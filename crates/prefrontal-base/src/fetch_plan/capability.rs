@@ -65,7 +65,7 @@ impl ProviderCatalog {
     }
 }
 
-fn provider_names(modules: &[Value]) -> Vec<&str> {
+pub(super) fn provider_names(modules: &[Value]) -> Vec<&str> {
     let mut names: Vec<_> = modules
         .iter()
         .filter_map(|module| module["module_id"].as_str())

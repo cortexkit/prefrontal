@@ -5,6 +5,7 @@ use cortexkit_role_tool_provider::catalog::CapabilityGuide;
 pub(super) use prefrontal_base::fetch_plan::head_selection::CapabilityState as State;
 use prefrontal_base::fetch_plan::head_selection::{capability_text, magic_context_required};
 use prefrontal_base::fetch_plan::head_tool_groups;
+use prefrontal_base::fetch_plan::required::Unserved;
 use prefrontal_base::persona::manifest::{CapabilityDelivery, PersonaNeed, SkillDelivery};
 use prefrontal_core_store::agent_configuration::{
     AgentConfigurationItem, ConfigurationDelivery, ConfigurationItemChange, ConfigurationItemKind,
@@ -108,6 +109,9 @@ pub(super) struct Inventory {
     /// Fonso's plan. A plan leaves their tools out, so the page doesn't offer
     /// them.
     pub all_or_nothing: BTreeSet<String>,
+    /// For each mandatory capability, whether hooks in the plan meet it, or why
+    /// it is unmet when no tool does.
+    pub without_tools: BTreeMap<String, Result<(), Unserved>>,
 }
 
 // Notices on a catalog skill row: pinned past the 200-pin limit, listed by the
