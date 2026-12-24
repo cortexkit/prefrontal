@@ -7158,14 +7158,11 @@ impl AlfonsoCoreStore {
                 "settlement requires idempotency, merged, and provenance refs".into(),
             ));
         }
-        if input.unscored
-            && (input.work_quality.is_some()
-                || !input.integrated
-                || input
-                    .notes
-                    .as_ref()
-                    .is_none_or(|notes| notes.trim().is_empty()))
-        {
+        let no_notes = input
+            .notes
+            .as_ref()
+            .is_none_or(|notes| notes.trim().is_empty());
+        if input.unscored && (input.work_quality.is_some() || !input.integrated || no_notes) {
             return Err(WorkGraphStoreError(
                 "unscored settlement requires no score, merged work, and non-empty notes".into(),
             ));
@@ -7176,13 +7173,11 @@ impl AlfonsoCoreStore {
                     .accepted_ref
                     .as_ref()
                     .is_none_or(|reference| reference.trim().is_empty())
-                || input
-                    .notes
-                    .as_ref()
-                    .is_none_or(|notes| notes.trim().is_empty()))
+                // Git shows what was changed in a merged file, but not why one is missing.
+                || (no_notes && !input.left_out.is_empty()))
         {
             return Err(WorkGraphStoreError(
-                "partial settlement requires a merged portion, accepted ref, and notes".into(),
+                "a partial settlement requires a merged portion and an accepted ref, and notes when it leaves files out".into(),
             ));
         }
         // Settlement refusals travel out of the transaction as rusqlite

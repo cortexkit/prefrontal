@@ -19084,6 +19084,18 @@ async fn review_parent_answer_never_aborts_the_replacement_session() {
     }
 
     #[tokio::test]
+    async fn settle_with_named_changed_files_needs_no_notes() {
+        let rt = runtime();
+        let (item, mut request) =
+            settle_automatic_partial_fixture(&rt, "bg_named_changes", None, true);
+        request.as_object_mut().unwrap().remove("notes");
+        request["merged_with_changes"] = json!(["edit-a.txt", "edit-b.txt"]);
+        rt.work_settle_op(request).await.unwrap();
+        let record = rt.store.latest_settlement(&item).unwrap().unwrap();
+        assert_eq!(record.merged_with_changes, ["edit-a.txt", "edit-b.txt"]);
+    }
+
+    #[tokio::test]
     async fn settle_automatic_partial_records_both_hand_merged_files() {
         {
             let rt = runtime();
