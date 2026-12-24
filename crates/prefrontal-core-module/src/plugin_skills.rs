@@ -355,8 +355,9 @@ fn refusal(code: &str) -> ErrorBody {
 }
 
 /// Apply only after the event reader verifies Plexus as the sender. The
-/// revision is a hint, not an authorized listing or an inbox event.
-pub(crate) fn invalidate(body: &[u8]) -> Result<(), crate::bus::event_readers::ReadFailure> {
+/// revision is a hint, not an authorized listing or an inbox event. Returns
+/// the agent whose skills changed.
+pub(crate) fn invalidate(body: &[u8]) -> Result<String, crate::bus::event_readers::ReadFailure> {
     use crate::bus::event_readers::ReadFailure;
 
     #[derive(Deserialize)]
@@ -370,7 +371,7 @@ pub(crate) fn invalidate(body: &[u8]) -> Result<(), crate::bus::event_readers::R
         return Err(ReadFailure::Permanent);
     }
     plugin_access::mark_changed(&event.agent_id);
-    Ok(())
+    Ok(event.agent_id)
 }
 
 #[cfg(test)]

@@ -7037,6 +7037,51 @@ async fn stamped_broca_head() -> StampedHead {
     }
 }
 
+/// A program's open reply carries core's own catalog, made without a route. It
+/// must be what core's tool route answers Basal on that program's scope.
+#[tokio::test]
+async fn the_catalog_in_an_open_reply_is_what_core_answers_on_the_programs_scope() {
+    use subc_protocol::scope::{ScopeAttributes, ScopeKind, ScopeParent, ScopeStamp};
+
+    let head = stamped_broca_head().await;
+    let parent = head.scoped.scope.clone().unwrap();
+    let mut route = head.scoped.clone();
+    route.carrier = Some(subc_protocol::Principal::Reserved {
+        module_id: "basal".into(),
+    });
+    route.session = "basal:codemode:kestrel-run".into();
+    route.scope = Some(
+        ScopeStamp::new(
+            parent.owner.clone(),
+            "run:kestrel-run",
+            1,
+            ScopeKind::Ephemeral,
+        )
+        .with_parent(Some(ScopeParent::new(
+            parent.owner,
+            parent.scope_ref,
+            parent.scope_epoch,
+        )))
+        .with_attributes(
+            ScopeAttributes::new()
+                .with_agent_id(Some("agent_head".into()))
+                .with_run_id(Some("kestrel-run".into())),
+        ),
+    );
+    let served = head.fetch(&route, &json!({"params":{}})).unwrap();
+    let carried = prefrontal_core_module::forwarding_provider::answer_program_scope_catalog(
+        &prefrontal_core_module::forwarding_provider::ServedTools::from_catalog_modules(&[]),
+    )
+    .unwrap();
+    let tools = |answer: &Value| answer["tools"].as_array().unwrap().clone();
+    assert!(!tools(&served).is_empty());
+    assert_eq!(tools(&served).len(), tools(&carried).len());
+    for (served, carried) in tools(&served).iter().zip(tools(&carried)) {
+        assert_eq!(served, &carried, "{}", served["name"]);
+    }
+    assert_eq!(served, carried);
+}
+
 /// The production `system_text` path end to end below the transport: a
 /// Broca head registered in the store, a route bound with the daemon's
 /// stamp for that head's scope and carried by Broca, and the catalog

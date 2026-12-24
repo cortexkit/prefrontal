@@ -205,6 +205,8 @@ async fn runner_head_program_catalog_rejects_extras_without_exactly_one_granted_
         *plexus.extra.lock().unwrap() = Some(json!({
             "name": name, "capabilities": tags, "modes":["codemode"]
         }));
+        // Otherwise the answer kept from the last round is used again.
+        relay.forget_run_catalogs(AGENT);
         assert!(
             names(&relay.run_catalog(root, &scope).await.unwrap()).is_empty(),
             "{name}: {tags}"
@@ -272,4 +274,62 @@ async fn worker_and_quick_session_program_catalogs_neither_read_grants_nor_keep_
     scope.attributes = Default::default();
     assert!(names(&relay.run_catalog(root, &scope).await.unwrap()).is_empty());
     assert_eq!(plexus.reads.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn a_plugin_access_or_skills_event_makes_only_that_agents_next_program_read_again() {
+    use crate::bus::event_readers::{EventReader, PluginAccessChange, PluginAccessState};
+
+    const OTHER: &str = "agent_plugin_other";
+    let mut runtime = crate::manager_runtime::tests::runtime();
+    let fake = Arc::new(Fake::default());
+    *fake.modules_override.lock().unwrap() = Some(vec![json!({
+        "module_id":"replacement","capabilities":{"provides":["tool-provider/v1","call-modes/v1"]}
+    })]);
+    crate::agent_configuration::test_support::use_head_tools_port(
+        Arc::get_mut(&mut runtime).unwrap(),
+        fake.clone(),
+    );
+    let relay = runtime.core_ctx.head_tools.clone();
+    let root = Path::new(test_absolute_path!("/project"));
+    let read = |agent: &'static str| {
+        let (relay, fake) = (relay.clone(), fake.clone());
+        async move {
+            let mut scope = test_preflight_scope();
+            scope.agent_id = agent.into();
+            scope.scope_ref = format!("{agent}-scope");
+            let before = fake.catalog_requests.lock().unwrap().len();
+            relay.run_catalog(root, &scope).await.unwrap();
+            let after = fake.catalog_requests.lock().unwrap().len();
+            after - before
+        }
+    };
+    assert_eq!((read(AGENT).await, read(OTHER).await), (1, 1));
+    assert_eq!((read(AGENT).await, read(OTHER).await), (0, 0));
+
+    runtime
+        .plugin_access_changed(PluginAccessChange {
+            agent_id: AGENT.into(),
+            package: "@local/plugin-kestrel".into(),
+            state: PluginAccessState::None,
+            cause: None,
+            grant_instance: None,
+            title: None,
+            summary: None,
+            request: None,
+            message_id: "kestrel-off".into(),
+        })
+        .await
+        .unwrap();
+    assert_eq!((read(AGENT).await, read(OTHER).await), (1, 0));
+
+    runtime
+        .plugin_skills_changed(
+            json!({"agent_id":AGENT,"revision":"2"})
+                .to_string()
+                .as_bytes(),
+        )
+        .await
+        .unwrap();
+    assert_eq!((read(AGENT).await, read(OTHER).await), (1, 0));
 }

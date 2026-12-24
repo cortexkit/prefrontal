@@ -1,9 +1,10 @@
+use super::run_catalog::{CatalogReads, ProviderAnswer, RunCatalog};
 use super::HeadTools;
 use crate::codemode_scope::CatalogTool;
 use crate::flow_relay::HeadScope;
 use serde::Serialize;
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use subc_protocol::ErrorBody;
 
@@ -11,6 +12,8 @@ use subc_protocol::ErrorBody;
 pub struct ObservedRunCatalog {
     pub(crate) modules: Vec<Value>,
     pub(crate) live_plugin_tools: BTreeSet<String>,
+    /// Each admitted provider's own answer, by module id.
+    answers: BTreeMap<String, ProviderAnswer>,
     observations: RunCatalogObservations,
     head_tools: Option<Arc<HeadTools>>,
 }
@@ -20,6 +23,7 @@ impl From<Vec<Value>> for ObservedRunCatalog {
         Self {
             modules,
             live_plugin_tools: BTreeSet::new(),
+            answers: BTreeMap::new(),
             observations: RunCatalogObservations::default(),
             head_tools: None,
         }
@@ -30,6 +34,7 @@ impl From<Vec<Value>> for ObservedRunCatalog {
 pub(super) struct RunCatalogObservations {
     pub(super) providers: Vec<RunProviderObservation>,
     pub(super) failures: Vec<RunProviderFailure>,
+    pub(super) reads: CatalogReads,
 }
 
 #[derive(Serialize)]
@@ -108,14 +113,14 @@ pub(super) fn reply_admission_cause(count: Option<usize>) -> &'static str {
 
 impl ObservedRunCatalog {
     pub(super) fn with_observations(
-        modules: Vec<Value>,
-        live_plugin_tools: BTreeSet<String>,
+        catalog: RunCatalog,
         observations: RunCatalogObservations,
         head_tools: Arc<HeadTools>,
     ) -> Self {
         Self {
-            modules,
-            live_plugin_tools,
+            modules: catalog.modules,
+            live_plugin_tools: catalog.live_plugin_tools,
+            answers: catalog.answers,
             observations,
             head_tools: Some(head_tools),
         }
@@ -123,6 +128,14 @@ impl ObservedRunCatalog {
 
     pub(crate) fn take_failures(&mut self) -> Vec<RunProviderFailure> {
         std::mem::take(&mut self.observations.failures)
+    }
+
+    pub(crate) fn take_answers(&mut self) -> BTreeMap<String, ProviderAnswer> {
+        std::mem::take(&mut self.answers)
+    }
+
+    pub(crate) fn reads(&self) -> CatalogReads {
+        self.observations.reads
     }
 
     pub(crate) fn warn_empty(
@@ -232,8 +245,11 @@ fn head_program_catalog_remembers_only_empty_provider_warnings() {
         |provider, cause| RunProviderObservation::new(provider, None, Some(0), None, cause);
     for _ in 0..2 {
         ObservedRunCatalog::with_observations(
-            Vec::new(),
-            BTreeSet::new(),
+            RunCatalog {
+                modules: Vec::new(),
+                live_plugin_tools: BTreeSet::new(),
+                answers: BTreeMap::new(),
+            },
             RunCatalogObservations {
                 providers: vec![
                     observe("omitted", "empty_reply"),

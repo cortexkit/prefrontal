@@ -742,6 +742,13 @@ pub fn answer_catalog_offering(
     answer_catalog_offering_cached(arguments, served, text, offer_runner_head, None)
 }
 
+/// What core answers when Basal, which runs programs, asks for the catalog on a
+/// program's own scope: no preset, and no runner-head preset offered, because
+/// Basal is not the head's runner.
+pub fn answer_program_scope_catalog(served: &ServedTools) -> Result<Value, ErrorBody> {
+    answer_catalog_offering(&json!({"params":{}}), served, None, false)
+}
+
 pub fn answer_catalog_offering_cached(
     arguments: &Value,
     served: &ServedTools,

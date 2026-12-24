@@ -24,14 +24,17 @@ use subc_protocol::{ErrorBody, Principal};
 use crate::core_config::AppliedSettings;
 use crate::fetch_plan::{head_selection::HeadSelection, plan::SessionKind, tool_definitions};
 use crate::flow_relay::HeadScope;
-use crate::head_tools::ObservedRunCatalog;
+use crate::head_tools::{ObservedRunCatalog, ProviderAnswer};
 use crate::runner_head_tools::{
     is_cerebellum_head_tool, is_plexus_head_search, is_plexus_head_search_capability,
     CEREBELLUM_HEAD_PROVIDER, PLEXUS_HEAD_PROVIDER,
 };
 use crate::scope_owner::{lock_run_scope_open, FlowCatalogPort, RunScopeChange, RunScopeOwner};
+use open_phases::{timed, OpenPhases};
 
+mod open_phases;
 pub mod sidekick_run;
+mod tool_catalogs;
 
 pub const OPEN: &str = "codemode.run_scope.open";
 pub const CLOSE: &str = "codemode.run_scope.close";
@@ -881,7 +884,13 @@ pub async fn dispatch(
         ));
     }
     match op {
-        OPEN => open(store, config, owner, port, params, now).await,
+        OPEN => {
+            let run_id = params["run_id"].as_str().unwrap_or_default().to_owned();
+            let mut phases = OpenPhases::start();
+            let reply = open(store, config, owner, port, params, now, &mut phases).await;
+            phases.log_if_slow(&run_id, reply.is_ok());
+            reply
+        }
         CLOSE => close(store, owner, port, params, now).await,
         _ => Err(ErrorBody::new("unknown_method", op)),
     }
@@ -894,6 +903,7 @@ async fn open(
     port: &dyn FlowCatalogPort,
     params: Value,
     now: i64,
+    phases: &mut OpenPhases,
 ) -> Result<Value, ErrorBody> {
     let names_agent = params.get("agent_id").is_some();
     let request: OpenRequest = serde_json::from_value(params)
@@ -1090,6 +1100,7 @@ async fn open(
     let existing = store
         .owned_run_scope(&request.run_id)
         .map_err(store_error)?;
+    let mut provider_answers: BTreeMap<String, ProviderAnswer> = BTreeMap::new();
     let (catalog_json, omitted_providers) = match (existing, &sidekick) {
         (Some(row), _) => (row.catalog_json, Vec::new()),
         (None, Some(binding)) => {
@@ -1144,10 +1155,12 @@ async fn open(
                     .ok_or_else(|| {
                         ErrorBody::new("not_granted", "worker plan admission evidence is missing")
                     })?;
-                    let mut catalog = port
-                        .worker_run_catalog(project, &preflight_scope, &admitted.plan)
-                        .await
-                        .map_err(|error| unavailable(format!("catalog: {error}")))?;
+                    let mut catalog = timed(
+                        &mut phases.catalog,
+                        port.worker_run_catalog(project, &preflight_scope, &admitted.plan),
+                    )
+                    .await
+                    .map_err(|error| unavailable(format!("catalog: {error}")))?;
                     let tools = catalog_for_parent(&catalog.modules, false)?
                         .into_iter()
                         .filter(|tool| {
@@ -1157,6 +1170,8 @@ async fn open(
                         })
                         .collect();
                     let tools = worker_supported_tools(&catalog.modules, tools)?;
+                    phases.reads = catalog.reads();
+                    provider_answers = catalog.take_answers();
                     let mut failures = catalog.take_failures();
                     failures.retain(|failure| {
                         supports_worker_runs(&catalog.modules, &failure.module)
@@ -1173,15 +1188,20 @@ async fn open(
                         &preflight_scope.harness,
                         &preflight_scope.session_id,
                     )?;
-                    let (mut catalog, tools, before_config) = discover_head_program_catalog(
-                        config,
-                        port,
-                        project,
-                        &preflight_scope,
-                        plan.as_ref(),
-                        &routes,
+                    let (mut catalog, tools, before_config) = timed(
+                        &mut phases.catalog,
+                        discover_head_program_catalog(
+                            config,
+                            port,
+                            project,
+                            &preflight_scope,
+                            plan.as_ref(),
+                            &routes,
+                        ),
                     )
                     .await?;
+                    phases.reads = catalog.reads();
+                    provider_answers = catalog.take_answers();
                     let failures = catalog.take_failures();
                     catalog.warn_empty(&preflight_scope, &before_config, &tools);
                     (tools, failures)
@@ -1195,9 +1215,12 @@ async fn open(
         }
     };
     let coordinator = owner.coordinator();
-    let publication = lock_run_scope_open(owner.as_ref(), &coordinator, expires_at)
-        .await
-        .map_err(|error| unavailable(error.to_string()))?;
+    let publication = timed(
+        &mut phases.apply,
+        lock_run_scope_open(owner.as_ref(), &coordinator, expires_at),
+    )
+    .await
+    .map_err(|error| unavailable(error.to_string()))?;
     if !store
         .session_scope_for_ref(&scope.scope_ref)
         .map_err(store_error)?
@@ -1217,7 +1240,11 @@ async fn open(
         expires_at_ms: expires,
         catalog_json,
     };
-    let inserted = store.insert_owned_run_scope(&run).map_err(store_error)?;
+    let inserted = timed(&mut phases.store, async {
+        store.insert_owned_run_scope(&run)
+    })
+    .await
+    .map_err(store_error)?;
     let row = inserted.row;
     if row.owner() != stored_owner
         || row.invoking_ref != scope.scope_ref
@@ -1232,7 +1259,11 @@ async fn open(
     }
     if row.lifecycle == RunScopeLifecycle::Running {
         drop(publication);
-        hold_parent_routes(port, agent.as_ref(), &scope, key.as_deref(), &row, now).await;
+        timed(
+            &mut phases.parent_routes,
+            hold_parent_routes(port, agent.as_ref(), &scope, key.as_deref(), &row, now),
+        )
+        .await;
         let routes = run_tool_routes(store, config, port, &scope, key.as_deref()).await;
         return answer(&row, preset, routes);
     }
@@ -1248,7 +1279,7 @@ async fn open(
         }
     };
     let deadline = expires_at.min(tokio::time::Instant::now() + APPLY_WAIT);
-    let result = tokio::time::timeout_at(deadline, async {
+    let applied = tokio::time::timeout_at(deadline, async {
         loop {
             let generation = owner.next_generation(now);
             match owner
@@ -1273,24 +1304,36 @@ async fn open(
                 Ok(reply) => return Err(refused_apply(&row, &reply)),
             }
         }
-    })
-    .await
-    .unwrap_or_else(|_| Err(unavailable("scope_apply_timeout")));
+    });
+    let result = timed(&mut phases.apply, applied)
+        .await
+        .unwrap_or_else(|_| Err(unavailable("scope_apply_timeout")));
     if let Err(error) = result {
         store.end_run_scope(&row.run_id).map_err(store_error)?;
         crate::scope_owner::scope_set_changed();
         return Err(error);
     }
-    store.start_run_scope(&row.run_id).map_err(store_error)?;
+    timed(&mut phases.store, async {
+        store.start_run_scope(&row.run_id)
+    })
+    .await
+    .map_err(store_error)?;
     crate::scope_owner::scope_set_changed();
     // Route opens can take seconds; never hold up other scope publications.
     drop(publication);
-    hold_parent_routes(port, agent.as_ref(), &scope, key.as_deref(), &row, now).await;
+    timed(
+        &mut phases.parent_routes,
+        hold_parent_routes(port, agent.as_ref(), &scope, key.as_deref(), &row, now),
+    )
+    .await;
     let routes = run_tool_routes(store, config, port, &scope, key.as_deref()).await;
     let mut reply = answer(&row, preset, routes)?;
     // These diagnostics describe this admission, not the durable run catalog.
     if inserted.inserted && !omitted_providers.is_empty() {
         reply["omitted_providers"] = json!(omitted_providers);
+    }
+    if inserted.inserted {
+        tool_catalogs::add(&mut reply, provider_answers);
     }
     Ok(reply)
 }

@@ -1,0 +1,50 @@
+{
+  "catalog": [
+    {
+      "module": "prefrontal",
+      "op": "git_history",
+      "tool": "git_history"
+    },
+    {
+      "module": "prefrontal",
+      "op": "sidekick.reader.glob",
+      "tool": "glob"
+    },
+    {
+      "module": "prefrontal",
+      "op": "sidekick.reader.grep",
+      "tool": "grep"
+    },
+    {
+      "module": "prefrontal",
+      "op": "sidekick.reader.outline",
+      "tool": "outline"
+    },
+    {
+      "module": "prefrontal",
+      "op": "sidekick.reader.read",
+      "tool": "read"
+    },
+    {
+      "module": "prefrontal",
+      "op": "read_json",
+      "tool": "read_json"
+    },
+    {
+      "module": "prefrontal",
+      "op": "sidekick.reader.search",
+      "tool": "search"
+    },
+    {
+      "module": "prefrontal",
+      "op": "sidekick.reader.zoom",
+      "tool": "zoom"
+    }
+  ],
+  "expires_at_ms": 101000,
+  "preset": "reader",
+  "scope": {
+    "epoch": 1,
+    "ref": "run:sidekick-run"
+  }
+}

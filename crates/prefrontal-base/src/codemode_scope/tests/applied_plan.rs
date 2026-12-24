@@ -1017,10 +1017,18 @@ async fn run_scope_open_omits_transient_broca_failures_but_not_authority_refusal
     );
     assert!(reply.get("omitted_providers").is_none());
 
+    // An answer kept from the recovered program would hide the failures below,
+    // so each of them opens on a core that has read nothing yet.
+    let catalog = || {
+        RunCatalog(Arc::new(HeadTools::with_port(
+            f.store.clone(),
+            provider.clone(),
+        )))
+    };
     *broca_refusal.lock().unwrap() = Some(UNAVAILABLE);
     let mut unavailable = f.request();
     unavailable["run_id"] = json!("broca-transport-failed");
-    let reply = f.open_on(&catalog, unavailable).await.unwrap();
+    let reply = f.open_on(&catalog(), unavailable).await.unwrap();
     assert_eq!(reply["catalog"], json!([board]));
     assert_eq!(
         reply["omitted_providers"],
@@ -1037,7 +1045,7 @@ async fn run_scope_open_omits_transient_broca_failures_but_not_authority_refusal
         *broca_refusal.lock().unwrap() = Some(code);
         let mut denied = f.request();
         denied["run_id"] = json!(run_id);
-        let error = f.open_on(&catalog, denied).await.unwrap_err();
+        let error = f.open_on(&catalog(), denied).await.unwrap_err();
         assert_eq!(error.code, "codemode_unavailable");
         assert!(error.message.contains(code), "{error:?}");
         assert!(f.store.owned_run_scope(run_id).unwrap().is_none());
@@ -1090,8 +1098,12 @@ async fn worker_run_scope_open_leaves_out_a_restarting_provider_unless_none_rema
         .is_none());
 }
 
+/// These samples are older than `tool_catalogs`: without that member the reply
+/// must still be the same bytes.
 fn check_omission_vector(reply: &Value, name: &str, expected: &str) {
-    let bytes = format!("{}\n", serde_json::to_string_pretty(reply).unwrap());
+    let mut reply = reply.clone();
+    reply.as_object_mut().unwrap().remove("tool_catalogs");
+    let bytes = format!("{}\n", serde_json::to_string_pretty(&reply).unwrap());
     if let Some(directory) = std::env::var_os("CODEMODE_RUN_SCOPE_CAPTURE_DIR") {
         let directory = Path::new(&directory);
         std::fs::create_dir_all(directory).unwrap();

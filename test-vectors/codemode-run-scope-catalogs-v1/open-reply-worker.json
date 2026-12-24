@@ -1,0 +1,64 @@
+{
+  "catalog": [
+    {
+      "module": "aft",
+      "op": "read",
+      "tool": "read"
+    }
+  ],
+  "expires_at_ms": 101000,
+  "preset": "worker",
+  "scope": {
+    "epoch": 1,
+    "ref": "run:test-run"
+  },
+  "tool_catalogs": {
+    "aft": {
+      "answer": {
+        "catalog_digest": "aft-digest",
+        "generation": "kestrel-1",
+        "tools": [
+          {
+            "capabilities": [],
+            "description": "Read one nest record.",
+            "input_schema": {
+              "properties": {
+                "nest": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "modes": [
+              "classic",
+              "codemode"
+            ],
+            "name": "read",
+            "schema_digest": "digest-read",
+            "semantics": 1
+          },
+          {
+            "capabilities": [],
+            "description": "Count the nests on a ridge.",
+            "input_schema": {
+              "properties": {
+                "nest": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "modes": [
+              "classic",
+              "codemode"
+            ],
+            "name": "kestrel_count",
+            "schema_digest": "digest-kestrel_count",
+            "semantics": 1
+          }
+        ]
+      },
+      "preset": "worker"
+    }
+  }
+}

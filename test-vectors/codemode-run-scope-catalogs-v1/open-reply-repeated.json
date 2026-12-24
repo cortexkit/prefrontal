@@ -1,0 +1,105 @@
+{
+  "catalog": [
+    {
+      "module": "prefrontal",
+      "op": "ask",
+      "tool": "ask"
+    },
+    {
+      "module": "prefrontal",
+      "op": "athena",
+      "tool": "athena"
+    },
+    {
+      "module": "prefrontal",
+      "op": "board",
+      "tool": "board"
+    },
+    {
+      "module": "prefrontal",
+      "op": "hire",
+      "tool": "hire"
+    },
+    {
+      "module": "prefrontal",
+      "op": "inbox",
+      "tool": "inbox"
+    },
+    {
+      "module": "aft",
+      "op": "kestrel_count",
+      "tool": "kestrel_count"
+    },
+    {
+      "module": "entorhinal",
+      "op": "kestrel_find",
+      "tool": "kestrel_find"
+    },
+    {
+      "module": "plexus",
+      "op": "kestrel_search",
+      "tool": "kestrel_search"
+    },
+    {
+      "module": "prefrontal",
+      "op": "knowhow",
+      "tool": "knowhow"
+    },
+    {
+      "module": "prefrontal",
+      "op": "notify",
+      "tool": "notify"
+    },
+    {
+      "module": "prefrontal",
+      "op": "peer_inbox",
+      "tool": "peer_inbox"
+    },
+    {
+      "module": "prefrontal",
+      "op": "peer_list",
+      "tool": "peer_list"
+    },
+    {
+      "module": "prefrontal",
+      "op": "peer_send",
+      "tool": "peer_send"
+    },
+    {
+      "module": "aft",
+      "op": "read",
+      "tool": "read"
+    },
+    {
+      "module": "prefrontal",
+      "op": "review",
+      "tool": "review"
+    },
+    {
+      "module": "prefrontal",
+      "op": "room",
+      "tool": "room"
+    },
+    {
+      "module": "prefrontal",
+      "op": "room_wait",
+      "tool": "room_wait"
+    },
+    {
+      "module": "prefrontal",
+      "op": "sidekick",
+      "tool": "sidekick"
+    },
+    {
+      "module": "prefrontal",
+      "op": "work",
+      "tool": "work"
+    }
+  ],
+  "expires_at_ms": 101000,
+  "preset": "head",
+  "scope": {
+    "epoch": 1,
+    "ref": "run:test-run"
+  }
+}

@@ -10,6 +10,8 @@ pub mod transport;
 
 #[cfg(test)]
 mod aft_catalog_tp2_tests;
+#[cfg(test)]
+mod run_catalog_tests;
 pub use run_routes::RunParentRoutes;
 pub use transport::SubcPort;
 
@@ -204,12 +206,13 @@ impl CatalogState {
 // read a scoped session's cache: providers may answer differently by session.
 pub type DiscoveryKey = (PathBuf, Option<(String, u64)>);
 
+mod run_catalog;
+mod run_catalog_cache;
 mod run_catalog_observations;
+pub(crate) use run_catalog::{CatalogReads, ProviderAnswer};
 pub use run_catalog_observations::ObservedRunCatalog;
+use run_catalog_observations::RunCatalogObservations;
 pub(crate) use run_catalog_observations::RunProviderFailure;
-use run_catalog_observations::{
-    reply_admission_cause, RunCatalogObservations, RunProviderObservation,
-};
 
 /// The least time between two background refreshes of one discovery key. A
 /// refresh asks every provider for its description and catalog, and catalog
@@ -253,6 +256,8 @@ pub struct HeadTools {
     /// Program catalog reads that named tools a provider no longer serves,
     /// already logged, so each refresh doesn't log the same list again.
     omitted_tool_warnings: crate::fetch_plan::preflight::OmittedToolWarnings,
+    /// Provider answers kept between programs (see `run_catalog_cache`).
+    run_catalogs: Arc<run_catalog_cache::RunCatalogCache>,
 }
 
 pub fn error(code: &str, message: impl Into<String>) -> ErrorBody {
@@ -546,7 +551,7 @@ impl HeadTools {
     ) -> Result<Vec<Value>, String> {
         self.run_catalog_inner(root, scope, None, None, None)
             .await
-            .map(|(modules, _)| modules)
+            .map(|catalog| catalog.modules)
     }
 
     pub async fn worker_run_catalog(
@@ -557,7 +562,7 @@ impl HeadTools {
     ) -> Result<Vec<Value>, String> {
         self.run_catalog_inner(root, scope, None, Some(plan), None)
             .await
-            .map(|(modules, _)| modules)
+            .map(|catalog| catalog.modules)
     }
 
     pub async fn configured_run_catalog(
@@ -568,7 +573,7 @@ impl HeadTools {
     ) -> Result<Vec<Value>, String> {
         self.run_catalog_inner(root, scope, Some(selection), None, None)
             .await
-            .map(|(modules, _)| modules)
+            .map(|catalog| catalog.modules)
     }
 
     pub async fn observed_run_catalog(
@@ -598,458 +603,21 @@ impl HeadTools {
         worker_plan: Option<&Value>,
     ) -> Result<ObservedRunCatalog, String> {
         let mut observations = RunCatalogObservations::default();
-        let (modules, live_plugin_tools) = self
+        let catalog = self
             .run_catalog_inner(root, scope, selection, worker_plan, Some(&mut observations))
             .await?;
         Ok(ObservedRunCatalog::with_observations(
-            modules,
-            live_plugin_tools,
+            catalog,
             observations,
             Arc::clone(self),
         ))
     }
 
-    async fn run_catalog_inner(
-        &self,
-        root: &Path,
-        scope: &crate::flow_relay::HeadScope,
-        selection: Option<&crate::fetch_plan::head_selection::HeadSelection>,
-        worker_plan: Option<&Value>,
-        observations: Option<&mut RunCatalogObservations>,
-    ) -> Result<(Vec<Value>, BTreeSet<String>), String> {
-        use crate::fetch_plan::{
-            head_selection::{
-                runner_plexus_search_capabilities, runner_provider_tools, CatalogPreset,
-            },
-            plan::has_runner_head_core_item,
-        };
-        use crate::runner_head_tools::{
-            is_cerebellum_head_tool, is_plexus_head_search, is_plexus_head_search_capability,
-            plexus_search_names, CEREBELLUM_HEAD_PROVIDER, PLEXUS_HEAD_PROVIDER,
-            PLEXUS_HEAD_SEARCH,
-        };
-
-        let head_plan = if worker_plan.is_some() || scope.agent_id.is_empty() {
-            None
-        } else {
-            crate::codemode_scope::head_run_plan(
-                &self.store,
-                &scope.agent_id,
-                &scope.harness,
-                &scope.session_id,
-            )
-            .map_err(|error| error.message)?
-        };
-        let compaction_provider = head_plan.as_ref().and_then(|plan| {
-            plan["composition"]["compaction"]["provider"]
-                .as_str()
-                .or_else(|| plan["compaction_item"]["provider"].as_str())
-        });
-        let runner_plan = head_plan
-            .as_ref()
-            .filter(|plan| has_runner_head_core_item(plan));
-        let observed_head = observations.is_some() && worker_plan.is_none();
-        let (mut observations, mut failures) = match observations {
-            Some(observed) => (Some(&mut observed.providers), Some(&mut observed.failures)),
-            None => (None, None),
-        };
-        let mut record = |provider: &str, preset: Option<&str>, count, refusal, cause| {
-            if let Some(observations) = observations.as_mut() {
-                observations.push(RunProviderObservation::new(
-                    provider, preset, count, refusal, cause,
-                ));
-            }
-        };
-        let mut modules = self.port.modules().await?;
-        let mut live_plugin_tools = BTreeSet::new();
-        let mut plexus_grants = None;
-        for module in &mut modules {
-            let declares_runs = module["capabilities"]["provides"]
-                .as_array()
-                .is_some_and(|caps| {
-                    caps.iter()
-                        .any(|cap| cap == "call-modes/v1" || cap == "agent-run-scopes/v1")
-                });
-            if !declares_runs {
-                if let Some(id) = module["module_id"].as_str().filter(|id| {
-                    observed_head
-                        && crate::fetch_plan::preflight::catalog_claims_tool_provider(
-                            std::slice::from_ref(module),
-                            id,
-                        )
-                }) {
-                    record(id, None, None, None, "no_run_capability");
-                }
-                continue;
-            }
-            let id = module["module_id"]
-                .as_str()
-                .ok_or("run provider has no module id")?;
-            let state = module["state"].as_str();
-            if let Some(plan) = runner_plan
-                .filter(|_| matches!(id, PLEXUS_HEAD_PROVIDER | CEREBELLUM_HEAD_PROVIDER))
-            {
-                if !crate::fetch_plan::preflight::catalog_claims_tool_provider(
-                    std::slice::from_ref(module),
-                    id,
-                ) {
-                    record(id, None, None, None, "no_direct_catalog_request");
-                    module["roles"] = json!([{"role":"tool_provider", "tools":[]}]);
-                    continue;
-                }
-                let direct_item = || {
-                    plan["tool_items"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .find(|item| {
-                            item["provider"] == id
-                                && if id == PLEXUS_HEAD_PROVIDER {
-                                    item["preset"] == "head"
-                                } else {
-                                    item.get("preset").is_none()
-                                }
-                        })
-                        .map(CatalogPreset::from_wire_item)
-                };
-                let request = selection
-                    .and_then(|selection| selection.runner_provider_request(id))
-                    .cloned()
-                    .or_else(direct_item);
-                let expected = runner_provider_tools(plan, selection, id);
-                let granted = if id == PLEXUS_HEAD_PROVIDER {
-                    if plexus_grants.is_none() {
-                        plexus_grants = Some(
-                            match self.port.granted_plugin_tags(&scope.agent_id).await {
-                                Ok(tags) => tags,
-                                Err(error) => {
-                                    tracing::warn!(agent = %scope.agent_id, provider = id, %error,
-                                    "program catalog left out plugin tools because plugin access could not be read");
-                                    BTreeSet::new()
-                                }
-                            },
-                        );
-                    }
-                    plexus_grants.as_ref()
-                } else {
-                    None
-                };
-                let request = request.or_else(|| {
-                    granted
-                        .filter(|tags| !tags.is_empty())
-                        .map(|_| CatalogPreset {
-                            preset: Some("head".into()),
-                            params: Default::default(),
-                        })
-                });
-                let mut tools = Vec::new();
-                if let Some(mut request) = request {
-                    let preset = request.preset.clone();
-                    let preset = preset.as_deref();
-                    let search = runner_plexus_search_capabilities(plan, selection);
-                    let parse = |answer| {
-                        crate::fetch_plan::preflight::manifest_from_answer_for_preset(
-                            id, &answer, preset,
-                        )
-                        .map_err(|error| ErrorBody::new(error.code(), &error.to_string()))
-                    };
-                    let reply = async {
-                        if let Some(tags) = granted {
-                            // Never replay names from an applied plan: the provider
-                            // can rename a search without changing its capability.
-                            // The plan's `tools_missing` choice still applies to
-                            // the names chosen below.
-                            let omit = request
-                                .params
-                                .contains_key(crate::fetch_plan::preflight::TOOLS_MISSING_PARAM);
-                            crate::fetch_plan::preflight::remove_tools_param(&mut request.params);
-                            request.params.remove("direct");
-                            request.params.insert("capabilities".into(), json!(search));
-                            if search.len() < PLEXUS_HEAD_SEARCH.len() || !tags.is_empty() {
-                                let mut selectors = Vec::new();
-                                if !search.is_empty() {
-                                    let discovery = self
-                                        .full_run_catalog(
-                                            id,
-                                            root,
-                                            request.request(),
-                                            scope,
-                                            state,
-                                            &mut failures,
-                                        )
-                                        .await?;
-                                    let manifest = parse(discovery)?;
-                                    let names =
-                                        plexus_search_names(&manifest.tools, &search, false)
-                                            .ok_or_else(|| {
-                                                ErrorBody::new(
-                                                    "head_catalog_selection_mismatch",
-                                                    "search capability discovery mismatch",
-                                                )
-                                            })?;
-                                    selectors.extend(names.into_iter().map(str::to_owned));
-                                }
-                                selectors.extend(tags.iter().cloned());
-                                request.params.insert("tools".into(), json!(selectors));
-                                crate::fetch_plan::preflight::omit_unserved_tools(
-                                    &mut request.params,
-                                    omit,
-                                );
-                            }
-                        }
-                        self.full_run_catalog(
-                            id,
-                            root,
-                            request.request(),
-                            scope,
-                            state,
-                            &mut failures,
-                        )
-                        .await
-                    }
-                    .await;
-                    let count = reply
-                        .as_ref()
-                        .ok()
-                        .and_then(|answer| answer["tools"].as_array().map(Vec::len));
-                    let manifest = reply.and_then(parse);
-                    match manifest {
-                        Ok(manifest) => {
-                            let actual: BTreeSet<_> = manifest
-                                .tools
-                                .iter()
-                                .map(|tool| tool.name.as_str())
-                                .collect();
-                            let mut plugins = BTreeSet::new();
-                            let admitted = if let Some(grants) = granted {
-                                let (extensions, searches): (Vec<_>, Vec<_>) =
-                                    manifest.tools.iter().partition(|tool| {
-                                        tool.capabilities
-                                            .iter()
-                                            .any(|tag| plugin_programs::is_plugin_tag(tag))
-                                    });
-                                plexus_search_names(searches, &search, true).is_some()
-                                    && extensions.into_iter().all(|tool| {
-                                        !tool
-                                            .capabilities
-                                            .iter()
-                                            .any(|tag| is_plexus_head_search_capability(tag))
-                                            && plugin_programs::granted_extra(
-                                                &tool.capabilities,
-                                                grants,
-                                            )
-                                            && plugins.insert(tool.name.clone())
-                                    })
-                            } else {
-                                // A name the provider reported as omitted is one
-                                // it no longer serves, not a selection mismatch.
-                                expected
-                                    .iter()
-                                    .filter(|name| {
-                                        !manifest.omitted.iter().any(|gone| gone == *name)
-                                    })
-                                    .eq(actual.iter())
-                            };
-                            if admitted && actual.len() == manifest.tools.len() {
-                                record(id, preset, count, None, reply_admission_cause(count));
-                                live_plugin_tools.extend(plugins);
-                                tools = manifest.catalog_tools;
-                            } else {
-                                record(id, preset, count, None, "direct_selection_mismatch");
-                                tracing::warn!(
-                                    provider = id,
-                                    ?expected,
-                                    ?search,
-                                    ?actual,
-                                    "codemode_head_catalog_selection_mismatch"
-                                );
-                            }
-                        }
-                        Err(error) => {
-                            tracing::warn!(provider = id, code = %error.code, error = %error.message, "codemode_head_catalog_unavailable");
-                            record(id, preset, count, Some(error.code), "catalog_refused");
-                        }
-                    }
-                } else {
-                    record(id, None, None, None, "no_direct_catalog_request");
-                }
-                module["roles"] = json!([{"role":"tool_provider", "tools":tools}]);
-                continue;
-            }
-            if !crate::fetch_plan::preflight::catalog_claims_tool_provider(
-                std::slice::from_ref(module),
-                id,
-            ) {
-                record(id, None, None, None, "no_tool_provider_claim");
-                continue;
-            }
-            // Core's chat preset omits tools that it serves only to programs.
-            let planned = worker_plan
-                .or_else(|| {
-                    head_plan
-                        .as_ref()
-                        .filter(|_| !matches!(id, PLEXUS_HEAD_PROVIDER | CEREBELLUM_HEAD_PROVIDER))
-                })
-                .filter(|_| !prefrontal_core::is_self(id))
-                .and_then(|plan| plan["tool_items"].as_array())
-                .and_then(|items| items.iter().find(|item| item["provider"] == id))
-                .map(CatalogPreset::from_plan_item);
-            let request = if let Some(selection) = selection.filter(|selection| {
-                (!selection.runner_providers_only || selection.providers.contains_key(id))
-                    && !prefrontal_core::is_self(id)
-            }) {
-                let Some(provider) = selection.providers.get(id) else {
-                    record(id, None, None, None, "provider_not_selected");
-                    continue;
-                };
-                Some(provider)
-            } else {
-                planned.as_ref()
-            };
-            let preset = request.and_then(|request| request.preset.as_deref());
-            let mut request = request.map_or_else(|| json!({}), CatalogPreset::request);
-            if compaction_provider == Some(id) {
-                request["params"]["compacting"] = json!(true);
-            }
-            // Modes belong to the live tool catalog, not the manifest's tools.
-            // A failed read contributes no tools. The open handler decides
-            // whether the failure can be left out of the run.
-            let answer = match self
-                .full_run_catalog(id, root, request, scope, state, &mut failures)
-                .await
-            {
-                Ok(answer) => answer,
-                Err(error) => {
-                    if observed_head {
-                        self.warn_empty_run_catalog(
-                            scope,
-                            &RunProviderObservation::new(
-                                id,
-                                preset,
-                                None,
-                                Some(error.code.clone()),
-                                "catalog_refused",
-                            ),
-                        );
-                    }
-                    tracing::warn!(
-                        provider = id,
-                        code = %error.code,
-                        error = %error.message,
-                        "program catalog left out a provider that didn't answer"
-                    );
-                    module["roles"] = json!([{"role":"tool_provider", "tools":[]}]);
-                    continue;
-                }
-            };
-            crate::fetch_plan::preflight::presets_from_answer(id, &answer, preset)
-                .map_err(|error| error.to_string())?;
-            let mut tools = Value::Array(
-                answer["tools"]
-                    .as_array()
-                    .ok_or_else(|| format!("{id}: catalog has no tools array"))?
-                    .clone(),
-            );
-            if id == PLEXUS_HEAD_PROVIDER {
-                tools
-                    .as_array_mut()
-                    .expect("run tools")
-                    .retain(|tool| !plugin_programs::carries_plugin_tag(tool));
-            }
-            let count = answer["tools"].as_array().map(Vec::len);
-            record(id, preset, count, None, reply_admission_cause(count));
-            if module["capabilities"]["provides"]
-                .as_array()
-                .is_some_and(|caps| {
-                    caps.iter()
-                        .any(|cap| cap == crate::codemode_head::CAPABILITY)
-                })
-            {
-                // The provider's own catalog lists its program-only tools as
-                // codemode-only. The run catalog also tags shared classic
-                // tools as head program tools, so the parent scope filters
-                // all of them out for runs whose parent is not a head.
-                crate::codemode_head::declare_modes(&mut tools);
-                crate::codemode_head::declare_run_modes(&mut tools);
-                if scope.agent_id.is_empty() {
-                    // Remove head-only names before collision detection, so a
-                    // new head relay cannot shadow a worker's provider tool.
-                    tools.as_array_mut().expect("run tools").retain(|tool| {
-                        !tool["capabilities"].as_array().is_some_and(|caps| {
-                            caps.iter()
-                                .filter_map(Value::as_str)
-                                .any(crate::codemode_head::is_program_tool_tag)
-                        })
-                    });
-                }
-            }
-            module["roles"] = json!([{"role":"tool_provider", "tools":tools}]);
-        }
-        if !scope.agent_id.is_empty() {
-            for module in &mut modules {
-                let is_core = module["module_id"]
-                    .as_str()
-                    .is_some_and(|id| prefrontal_core::is_self(&id));
-                let managed = runner_plan.is_some();
-                let id = module["module_id"].as_str();
-                if (managed && matches!(id, Some(PLEXUS_HEAD_PROVIDER | CEREBELLUM_HEAD_PROVIDER)))
-                    || (!managed && is_core)
-                {
-                    continue;
-                }
-                for role in module["roles"].as_array_mut().into_iter().flatten() {
-                    if let Some(tools) = role["tools"].as_array_mut() {
-                        tools.retain(|tool| {
-                            if managed {
-                                !tool["name"].as_str().is_some_and(|name| {
-                                    is_plexus_head_search(name) || is_cerebellum_head_tool(name)
-                                })
-                            } else {
-                                // Heads without runner plans still use the legacy relay.
-                                tool["name"] != crate::web_search_relay::WEB_SEARCH_TOOL_NAME
-                            }
-                        });
-                    }
-                }
-            }
-        }
-        Ok((modules, live_plugin_tools))
-    }
-
-    async fn full_run_catalog(
-        &self,
-        id: &str,
-        root: &Path,
-        request: Value,
-        scope: &crate::flow_relay::HeadScope,
-        state: Option<&str>,
-        failures: &mut Option<&mut Vec<RunProviderFailure>>,
-    ) -> Result<Value, ErrorBody> {
-        let reply = async {
-            if let Some(state @ ("starting" | "restarting")) = state.filter(|_| failures.is_some())
-            {
-                return Err(ErrorBody::new("module_warming", state));
-            }
-            let catalog = |request| self.port.scoped_run_catalog(id, root, request, scope);
-            let answer = catalog(request.clone()).await?;
-            if crate::fetch_plan::preflight::is_digest_only_answer(&answer) {
-                catalog(request).await
-            } else {
-                Ok(answer)
-            }
-        }
-        .await;
-        if let Ok(answer) = &reply {
-            self.omitted_tool_warnings.warn(
-                &scope.agent_id,
-                id,
-                &crate::fetch_plan::preflight::omitted_tool_names(answer),
-            );
-        }
-        if let (Some(failures), Err(error)) = (failures, &reply) {
-            failures.push(RunProviderFailure::new(id, error));
-        }
-        reply
+    /// Forget the provider answers kept for `agent`'s programs. Call it as soon
+    /// as its plugin access or plugin skills change: a plugin that was switched
+    /// off must not stay in the next program's list.
+    pub fn forget_run_catalogs(&self, agent: &str) {
+        self.run_catalogs.forget_agent(agent);
     }
 
     async fn full_catalog(
@@ -1128,6 +696,7 @@ impl HeadTools {
             sidekick_inflight: None,
             run_parent_routes: Mutex::new(BTreeMap::new()),
             omitted_tool_warnings: Default::default(),
+            run_catalogs: Default::default(),
         }
     }
 

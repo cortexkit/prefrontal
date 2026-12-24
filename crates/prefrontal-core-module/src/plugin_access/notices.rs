@@ -82,6 +82,7 @@ impl ManagerRuntime {
         let agent = change.agent_id.as_str();
         let package = change.package.as_str();
         mark_access_changed(agent);
+        self.core_ctx.head_tools.forget_run_catalogs(agent);
         crate::agent_configuration::plugin_delivery::access_changed(&self.store, agent, package)?;
 
         let Some((cause, instance)) = change.cause.zip(change.grant_instance.as_deref()) else {

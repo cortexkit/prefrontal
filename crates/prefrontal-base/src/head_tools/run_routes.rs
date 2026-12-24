@@ -19,6 +19,7 @@
 //! and one that closed is opened again under the run's parent epoch.
 
 use super::{error, HeadTools, Port, RouteLease};
+use futures_util::future::FutureExt;
 use prefrontal_core_store::relay_record::RelayContext;
 use prefrontal_core_store::run_scope::RunScopeLifecycle;
 use prefrontal_core_store::AlfonsoCoreStore;
@@ -66,16 +67,15 @@ struct Ensurers {
 }
 
 impl Ensurers {
-    async fn ensure(
-        &self,
-        module: &str,
-        context: &RelayContext,
-    ) -> Result<Option<RouteLease>, ErrorBody> {
+    /// The providers this head reaches through core. The head's catalog is a
+    /// snapshot, except that its first read for a scope asks every provider in
+    /// place, so one read serves all providers of a run.
+    async fn relayed(&self, context: &RelayContext) -> Result<Arc<BTreeSet<String>>, ErrorBody> {
         // Only head runs come here: a worker's runner reaches its providers
         // directly, so core holds no routes for worker runs
         // (`codemode_scope::hold_parent_routes`).
         let Some(tools) = self.tools.upgrade() else {
-            return Ok(None);
+            return Ok(Arc::default());
         };
         let scope = tools.context_preflight_scope(context)?;
         let catalog = tools
@@ -85,15 +85,13 @@ impl Ensurers {
                 &scope,
             )
             .await?;
-        let relayed = catalog.is_some_and(|catalog| {
-            catalog["tools"]
-                .as_array()
-                .is_some_and(|tools| tools.iter().any(|tool| tool["module_id"] == module))
-        });
-        if !relayed {
-            return Ok(None);
-        }
-        self.port.ensure_head_route(module, context).await.map(Some)
+        Ok(Arc::new(
+            catalog
+                .iter()
+                .flat_map(|catalog| catalog["tools"].as_array().into_iter().flatten())
+                .filter_map(|tool| tool["module_id"].as_str().map(str::to_owned))
+                .collect(),
+        ))
     }
 }
 
@@ -188,19 +186,33 @@ async fn ensure_all(
     leases: &mut BTreeMap<String, RouteLease>,
     failing: &mut BTreeSet<String>,
 ) {
-    let attempts = hold.providers.iter().map(|module| async move {
-        let result = tokio::time::timeout(ENSURE_WAIT, ensurers.ensure(module, &hold.context))
-            .await
-            .unwrap_or_else(|_| {
-                Err(error(
-                    "provider_not_sent",
-                    format!(
-                        "the route open did not finish within {} s",
-                        ENSURE_WAIT.as_secs()
-                    ),
-                ))
-            });
-        (module, result)
+    let relayed = ensurers.relayed(&hold.context).shared();
+    let attempts = hold.providers.iter().map(|module| {
+        let relayed = relayed.clone();
+        async move {
+            let ensure = async {
+                if !relayed.await?.contains(module) {
+                    return Ok(None);
+                }
+                ensurers
+                    .port
+                    .ensure_head_route(module, &hold.context)
+                    .await
+                    .map(Some)
+            };
+            let result = tokio::time::timeout(ENSURE_WAIT, ensure)
+                .await
+                .unwrap_or_else(|_| {
+                    Err(error(
+                        "provider_not_sent",
+                        format!(
+                            "the route open did not finish within {} s",
+                            ENSURE_WAIT.as_secs()
+                        ),
+                    ))
+                });
+            (module, result)
+        }
     });
     for (module, result) in futures_util::future::join_all(attempts).await {
         match result {

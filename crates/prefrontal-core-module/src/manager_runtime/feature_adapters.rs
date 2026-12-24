@@ -413,7 +413,9 @@ impl EventReader for crate::manager_runtime::ManagerRuntime {
     }
 
     async fn plugin_skills_changed(&self, payload: &[u8]) -> Result<(), ReadFailure> {
-        crate::plugin_skills::invalidate(payload)
+        let agent = crate::plugin_skills::invalidate(payload)?;
+        self.core_ctx.head_tools.forget_run_catalogs(&agent);
+        Ok(())
     }
 }
 

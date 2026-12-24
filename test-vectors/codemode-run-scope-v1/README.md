@@ -29,6 +29,10 @@ some tools but leaves out unavailable providers. Each entry has `module`,
 ID returns its frozen catalog without the diagnostics; a new run ID discovers
 providers again.
 
+These samples leave out the optional member `tool_catalogs`, which is described
+and sampled in [`codemode-run-scope-catalogs-v1`](../codemode-run-scope-catalogs-v1/README.md).
+Everything else in a reply that has it is as shown here.
+
 Run `shasum -a 256 -c SHA256SUMS` from this directory to check the exact UTF-8
 bytes, including the final newlines. `open-reply.sha256` holds the digest of
 `open-reply.json`, kept from before `tool_routes` existed.

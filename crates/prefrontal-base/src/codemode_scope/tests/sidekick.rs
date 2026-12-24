@@ -95,7 +95,11 @@ pub(super) fn allowlist() -> Value {
 impl Fixture {
     /// Register a sidekick session scope under the head and have the daemon
     /// hold it, as core does when it opens a map or explore session.
-    fn sidekick_scope(&self, session: &str, expires_at_ms: Option<i64>) -> SessionScopeRow {
+    pub(super) fn sidekick_scope(
+        &self,
+        session: &str,
+        expires_at_ms: Option<i64>,
+    ) -> SessionScopeRow {
         let row = self
             .store
             .register_sidekick_session_scope(
@@ -118,7 +122,7 @@ impl Fixture {
         row
     }
 
-    fn sidekick_request(&self, scope: &SessionScopeRow) -> Value {
+    pub(super) fn sidekick_request(&self, scope: &SessionScopeRow) -> Value {
         json!({"invoking_scope":{"ref":scope.scope_ref,"epoch":scope.scope_epoch},"run_id":"sidekick-run","expires_at_ms":NOW + 100_000})
     }
 }

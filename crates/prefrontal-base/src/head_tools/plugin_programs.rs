@@ -4,7 +4,7 @@ use std::path::Path;
 use serde_json::{json, Value};
 use subc_protocol::ErrorBody;
 
-use crate::fetch_plan::preflight::{manifest_from_answer_for_preset, Manifest};
+use crate::fetch_plan::preflight::{manifest_from_answer_for_preset, omitted_tool_names, Manifest};
 use crate::runner_head_tools::PLEXUS_HEAD_PROVIDER;
 
 impl super::HeadTools {
@@ -12,7 +12,8 @@ impl super::HeadTools {
     /// program tools and capability guides. Plexus serves a plugin's tools
     /// only on a route stamped with the Fonso that holds the grant, so this
     /// reads on `scope` through the same call a head program's catalog read
-    /// uses, never on core's unscoped preflight route.
+    /// uses, never on core's unscoped preflight route. The answer is always
+    /// live: a notice about a changed plugin is written from it.
     pub async fn plugin_catalog(
         &self,
         root: &Path,
@@ -20,9 +21,19 @@ impl super::HeadTools {
         tags: &BTreeSet<String>,
     ) -> Result<Manifest, ErrorBody> {
         let request = json!({"preset": "head", "params": {"capabilities": [], "tools": tags}});
-        let answer = self
-            .full_run_catalog(PLEXUS_HEAD_PROVIDER, root, request, scope, None, &mut None)
-            .await?;
+        let answer = super::run_catalog_cache::read_full_catalog(
+            self.port.as_ref(),
+            PLEXUS_HEAD_PROVIDER,
+            root,
+            request,
+            scope,
+        )
+        .await?;
+        self.omitted_tool_warnings.warn(
+            &scope.agent_id,
+            PLEXUS_HEAD_PROVIDER,
+            &omitted_tool_names(&answer),
+        );
         manifest_from_answer_for_preset(PLEXUS_HEAD_PROVIDER, &answer, Some("head"))
             .map_err(|error| ErrorBody::new(error.code(), error.to_string()))
     }

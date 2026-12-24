@@ -359,6 +359,7 @@ mod applied_plan;
 mod parent_browser_route;
 mod parent_routes;
 mod sidekick;
+mod tool_catalogs;
 mod tool_routes;
 mod worker;
 

@@ -1,0 +1,2476 @@
+{
+  "catalog": [
+    {
+      "module": "prefrontal",
+      "op": "ask",
+      "tool": "ask"
+    },
+    {
+      "module": "prefrontal",
+      "op": "athena",
+      "tool": "athena"
+    },
+    {
+      "module": "prefrontal",
+      "op": "board",
+      "tool": "board"
+    },
+    {
+      "module": "prefrontal",
+      "op": "hire",
+      "tool": "hire"
+    },
+    {
+      "module": "prefrontal",
+      "op": "inbox",
+      "tool": "inbox"
+    },
+    {
+      "module": "aft",
+      "op": "kestrel_count",
+      "tool": "kestrel_count"
+    },
+    {
+      "module": "entorhinal",
+      "op": "kestrel_find",
+      "tool": "kestrel_find"
+    },
+    {
+      "module": "plexus",
+      "op": "kestrel_search",
+      "tool": "kestrel_search"
+    },
+    {
+      "module": "prefrontal",
+      "op": "knowhow",
+      "tool": "knowhow"
+    },
+    {
+      "module": "prefrontal",
+      "op": "notify",
+      "tool": "notify"
+    },
+    {
+      "module": "prefrontal",
+      "op": "peer_inbox",
+      "tool": "peer_inbox"
+    },
+    {
+      "module": "prefrontal",
+      "op": "peer_list",
+      "tool": "peer_list"
+    },
+    {
+      "module": "prefrontal",
+      "op": "peer_send",
+      "tool": "peer_send"
+    },
+    {
+      "module": "aft",
+      "op": "read",
+      "tool": "read"
+    },
+    {
+      "module": "prefrontal",
+      "op": "review",
+      "tool": "review"
+    },
+    {
+      "module": "prefrontal",
+      "op": "room",
+      "tool": "room"
+    },
+    {
+      "module": "prefrontal",
+      "op": "room_wait",
+      "tool": "room_wait"
+    },
+    {
+      "module": "prefrontal",
+      "op": "sidekick",
+      "tool": "sidekick"
+    },
+    {
+      "module": "prefrontal",
+      "op": "work",
+      "tool": "work"
+    }
+  ],
+  "expires_at_ms": 101000,
+  "preset": "head",
+  "scope": {
+    "epoch": 1,
+    "ref": "run:test-run"
+  },
+  "tool_catalogs": {
+    "aft": {
+      "answer": {
+        "catalog_digest": "aft-digest",
+        "generation": "kestrel-1",
+        "tools": [
+          {
+            "capabilities": [],
+            "description": "Read one nest record.",
+            "input_schema": {
+              "properties": {
+                "nest": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "modes": [
+              "classic",
+              "codemode"
+            ],
+            "name": "read",
+            "schema_digest": "digest-read",
+            "semantics": 1
+          },
+          {
+            "capabilities": [],
+            "description": "Count the nests on a ridge.",
+            "input_schema": {
+              "properties": {
+                "nest": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "modes": [
+              "classic",
+              "codemode"
+            ],
+            "name": "kestrel_count",
+            "schema_digest": "digest-kestrel_count",
+            "semantics": 1
+          }
+        ]
+      },
+      "preset": "head"
+    },
+    "entorhinal": {
+      "answer": {
+        "catalog_digest": "entorhinal-digest",
+        "generation": "kestrel-1",
+        "presets": [
+          "head"
+        ],
+        "removed": [
+          {
+            "message": "Mira switched Kestrel sorting off on 3 May.",
+            "name": "kestrel_sort"
+          }
+        ],
+        "tools": [
+          {
+            "capabilities": [],
+            "description": "Find a nest by its ridge.",
+            "input_schema": {
+              "properties": {
+                "nest": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "modes": [
+              "classic",
+              "codemode"
+            ],
+            "name": "kestrel_find",
+            "schema_digest": "digest-kestrel_find",
+            "semantics": 1
+          }
+        ]
+      }
+    },
+    "prefrontal": {
+      "answer": {
+        "catalog_digest": "37e7ef811139c8966fd408c485444bc617b30fcd106c864e15dc3189c2bd0580",
+        "generation": "f4c282b0f724eb01d14a064c46666635e45d2cad6371f2441414fb9f4ac38b27",
+        "presets": [
+          "head",
+          "worker",
+          "reader",
+          "sidekick"
+        ],
+        "tools": [
+          {
+            "capabilities": [
+              "prefrontal:sidekick.research/v1"
+            ],
+            "description": "Read-only research in up to six parallel tasks; the answers come back in task order. Each task is one kind. explore answers a question with citations: {explore: \"How are retries bounded?\"}. map returns the code excerpts needed to make a change: {map: \"The retry path in the worker loop\"}. review checks the comments and prose in a change: {review: \"uncommitted\"}. A review names staged, uncommitted, one commit, or a range A..B, meaning the commits after A up to B; files narrows it to repository-relative paths. Every task reads the current checkout; to read a sibling repository instead, set root to that checkout's absolute path. Sidekick cannot edit, run builds or tests, inspect live state, or judge correctness. A call has 30 minutes for all its tasks, and a map task returns about 10,000 tokens of excerpts by default. A task that asks for every place across a large codebase may end without an answer, so split it by directory or file. A call waits up to 100 seconds; after that it replies with a requestId, and the answers arrive later in one notice. Pass background: true to get the requestId at once.",
+            "input_schema": {
+              "additionalProperties": false,
+              "properties": {
+                "background": {
+                  "type": "boolean"
+                },
+                "tasks": {
+                  "items": {
+                    "oneOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "files": {
+                            "items": {
+                              "minLength": 1,
+                              "pattern": "\\S",
+                              "type": "string"
+                            },
+                            "minItems": 1,
+                            "type": "array"
+                          },
+                          "review": {
+                            "minLength": 1,
+                            "pattern": "\\S",
+                            "type": "string"
+                          },
+                          "root": {
+                            "minLength": 1,
+                            "pattern": "^/",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "review"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "map": {
+                            "minLength": 1,
+                            "pattern": "\\S",
+                            "type": "string"
+                          },
+                          "root": {
+                            "minLength": 1,
+                            "pattern": "^/",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "map"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "explore": {
+                            "minLength": 1,
+                            "pattern": "\\S",
+                            "type": "string"
+                          },
+                          "root": {
+                            "minLength": 1,
+                            "pattern": "^/",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "explore"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "maxItems": 6,
+                  "minItems": 1,
+                  "type": "array"
+                },
+                "title": {
+                  "description": "Optional short label for this request, shown in the apps (at most 80 characters). Without it, the first task supplies the title.",
+                  "maxLength": 80,
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "tasks"
+              ],
+              "type": "object"
+            },
+            "modes": [
+              "classic",
+              "codemode"
+            ],
+            "name": "sidekick",
+            "reply": {
+              "max_ms": 120000
+            },
+            "result_format": "tool-result/v1",
+            "schema_digest": "8c7cb0d028c249a7638459bbc3ff1c52fed757fbee35c2312e027a4123a9a360",
+            "semantics": 1,
+            "version": "1.0.0"
+          },
+          {
+            "capabilities": [
+              "prefrontal:review/v1"
+            ],
+            "description": "Read and answer reviews: notes the user pinned to a file, a diff or a text ask attachment, each with its own thread and a state (open, done or won't fix).\n- read: with `review`, that review's notes and threads, open notes first. Without it, your reviews that still have open notes.\n- reply: answer one note. Add `state` to mark it done, won't fix (`reason` required) or open again.\n- round: you made a new version of the reviewed file, attachment or diff. Give its `version` (the file or attachment's sha256, or the diff's new head commit) so the user sees what changed since their notes.\n- request: ask the user to review a file or a diff you made. This files an ask: the user is notified, and their verdict and notes come back to you as the ask's answer. Its ask carries only the verdict. When the file has open questions for the user, file an ask form with the file attached instead, the verdict first and then one question per open question, so the user answers them in the ask.\nEach note quotes the exact text it is about. Read the file, attachment or diff yourself for context. Either side can reopen a note.",
+            "input_schema": {
+              "additionalProperties": false,
+              "properties": {
+                "action": {
+                  "description": "read, reply, round or request.",
+                  "enum": [
+                    "read",
+                    "reply",
+                    "round",
+                    "request"
+                  ],
+                  "type": "string"
+                },
+                "default_decision": {
+                  "description": "request only: the verdict used if the user doesn't answer; one of options. Defaults to the last option.",
+                  "type": "string"
+                },
+                "note": {
+                  "description": "reply only: the id of the note you are answering.",
+                  "type": "string"
+                },
+                "offset": {
+                  "description": "Byte offset to continue from, copied from the previous page's continuation.",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "options": {
+                  "description": "request only: the verdicts the user picks from. Defaults to [\"Approve\", \"Request changes\"].",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "reason": {
+                  "description": "Why the note won't be fixed. Required with state wont_fix.",
+                  "type": "string"
+                },
+                "review": {
+                  "description": "The review id, from a review message or an earlier read.",
+                  "type": "string"
+                },
+                "state": {
+                  "description": "reply only: done, wont_fix or open.",
+                  "type": "string"
+                },
+                "subject": {
+                  "description": "request only: {\"kind\": \"file\", \"path\"} or {\"kind\": \"diff\", \"base\", \"head\", \"files\": [{\"path\", \"confidence\", \"reason\"}]}, with absolute paths. confidence is low, medium or high; reason is one line on why.",
+                  "type": "object"
+                },
+                "text": {
+                  "description": "reply: your answer. request: the question the user sees, such as what you want checked.",
+                  "type": "string"
+                },
+                "version": {
+                  "description": "round only: the new file or attachment's sha256, or the diff's new head commit.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "action"
+              ],
+              "type": "object"
+            },
+            "modes": [
+              "classic",
+              "codemode"
+            ],
+            "name": "review",
+            "result_format": "tool-result/v1",
+            "schema_digest": "ebe2c0d3643ee5b960a8c9977b1e0c1550988cfaa5e99a9eed3cf889484d0052",
+            "semantics": 1,
+            "version": "1.1.0"
+          },
+          {
+            "capabilities": [
+              "prefrontal:inbox/v1"
+            ],
+            "description": "Your inbox and your own do-not-disturb. Choose one action. list: shows items for you and for workers you launched, as metadata only. It counts unread and already-read items apart. family, state and task_id narrow the list; limit and offset page it. held: true means do-not-disturb holds the item. read: shows one item's body by its item_id from list, and marks it read. A message or result you read here won't also arrive as a notice, unless it was already on its way; room digests still arrive. You can't read an item the user's do-not-disturb holds until it ends. dnd_set: turns on your own do-not-disturb for the next `minutes`, 1 to 60. Notices wait, except the user's messages, answers to your asks, and news about work you delegated: your workers' results, questions and problems, sidekick answers, and Athena and campaign results. Calling it again replaces the end time. dnd_end: ends your own do-not-disturb now, and the held notices arrive together. It can't end the user's do-not-disturb.",
+            "input_schema": {
+              "additionalProperties": false,
+              "properties": {
+                "action": {
+                  "description": "What to do: list, read, dnd_set or dnd_end.",
+                  "enum": [
+                    "list",
+                    "read",
+                    "dnd_set",
+                    "dnd_end"
+                  ],
+                  "type": "string"
+                },
+                "family": {
+                  "description": "list: only items of this producer family.",
+                  "type": "string"
+                },
+                "item_id": {
+                  "description": "read: an item_id from list.",
+                  "type": "string"
+                },
+                "limit": {
+                  "description": "list: at most this many items, newest first (1 to 25, default 25).",
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "minutes": {
+                  "description": "dnd_set: how many minutes do-not-disturb lasts, 1 to 60.",
+                  "maximum": 60,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "offset": {
+                  "description": "list, or read of a long late tool result: copy it from the previous page's next arguments. Leave it out to start at the beginning.",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "state": {
+                  "description": "list: only items in this delivery state.",
+                  "enum": [
+                    "pending",
+                    "in_flight",
+                    "unconfirmed",
+                    "landed_summary"
+                  ],
+                  "type": "string"
+                },
+                "task_id": {
+                  "description": "list: only items of this worker task. It must be a task you launched.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "action"
+              ],
+              "type": "object"
+            },
+            "modes": [
+              "classic",
+              "codemode"
+            ],
+            "name": "inbox",
+            "result_format": "tool-result/v1",
+            "schema_digest": "36caa15d258473def895e8256ae4147a7535202fea1424801eaf52d919658da1",
+            "semantics": 1,
+            "version": "1.2.0"
+          },
+          {
+            "capabilities": [
+              "prefrontal:notify/v1"
+            ],
+            "description": "Tell the user something they should know but don't need to answer. Use ask instead when the user must decide something or do something only they can do.\n\nA notice shows in the user's notice list, and its severity decides whether it also reaches their devices: info only lists it; attention pushes the first one at once and gathers later ones into at most one summary an hour; urgent pushes at once. Use urgent only when the user must act soon.\n\nGive a notice a key when it describes a condition, such as a failing release or a stuck service. Sending the same key again updates that notice instead of adding one, and resolve with the key when the condition clears.\n\nPast 3 urgent notices in an hour, more urgent ones arrive as attention; past 20 notices in a day, more arrive as info. The reply says when that happened.\n\nActions: send (title; optional severity, info when left out, body, key, attachments), resolve (id or key; optional resolution), list (your notices, newest first).",
+            "input_schema": {
+              "additionalProperties": false,
+              "properties": {
+                "action": {
+                  "description": "send a notice, resolve one whose condition cleared, or list your notices.",
+                  "enum": [
+                    "send",
+                    "resolve",
+                    "list"
+                  ],
+                  "type": "string"
+                },
+                "attachments": {
+                  "description": "send: what the user would open to follow the notice: file paths, URLs or artifact ids as strings, or objects ({path} or {url}, optionally with title and mime, or {artifact_id}). Links in the text are added automatically; files must be attached. An attached file is a copy of its contents at send time.",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "mime": {
+                            "type": "string"
+                          },
+                          "path": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "path"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "mime": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "url": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "url"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "artifact_id": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "artifact_id"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "type": "array"
+                },
+                "body": {
+                  "description": "send: optional detail under the title.",
+                  "type": "string"
+                },
+                "id": {
+                  "description": "resolve: the notice id from the send reply or list.",
+                  "type": "integer"
+                },
+                "key": {
+                  "description": "send: names the condition, so a later send with the same key updates this notice. resolve: the notice to resolve.",
+                  "type": "string"
+                },
+                "resolution": {
+                  "description": "resolve: a short line saying how the condition cleared.",
+                  "type": "string"
+                },
+                "severity": {
+                  "description": "send: whether the notice also reaches the user's devices; info when left out.",
+                  "enum": [
+                    "info",
+                    "attention",
+                    "urgent"
+                  ],
+                  "type": "string"
+                },
+                "title": {
+                  "description": "send: the headline the user sees. Required for send.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "action"
+              ],
+              "type": "object"
+            },
+            "modes": [
+              "classic",
+              "codemode"
+            ],
+            "name": "notify",
+            "result_format": "tool-result/v1",
+            "schema_digest": "005daeb187fb5648ef79461c41a152a9d71e3e0d3e80fe120a67d80fb6b35341",
+            "semantics": 1,
+            "version": "1.0.0"
+          },
+          {
+            "capabilities": [
+              "prefrontal:runner_head_tools/v1"
+            ],
+            "description": "say: Send the user a message. It shows in their chat at once and returns `sent`, so keep working after it. The user reads you only through say: your text outside tool calls is a working note they may not see. When answering a message, write reply_to before text, and quote only when you answer one of several questions in it.\n\nlevel: chat (default) shows in the chat only; info also lists it in the user's notices; attention pushes the first one at once and at most one summary an hour; urgent pushes at once. Past 3 urgent messages in an hour, more arrive as attention; past 20 alerts in a day, more arrive as info.",
+            "input_schema": {
+              "additionalProperties": false,
+              "properties": {
+                "done": {
+                  "description": "With key: the condition has cleared.",
+                  "type": "boolean"
+                },
+                "key": {
+                  "description": "Names a condition; a later say with the same key updates it.",
+                  "type": "string"
+                },
+                "level": {
+                  "enum": [
+                    "chat",
+                    "info",
+                    "attention",
+                    "urgent"
+                  ],
+                  "type": "string"
+                },
+                "media": {
+                  "description": "Images, files, artifacts, links or a diff, by reference; never paste their content.",
+                  "items": {
+                    "oneOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "name": {
+                            "description": "Name shown for the file; defaults to its file name.",
+                            "type": "string"
+                          },
+                          "path": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "path"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "artifact_id": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "artifact_id"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "description": {
+                            "description": "One line shown under the link title.",
+                            "type": "string"
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "url": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "url"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "commit": {
+                            "type": "string"
+                          },
+                          "pr": {
+                            "type": "integer"
+                          },
+                          "range": {
+                            "type": "string"
+                          },
+                          "repo": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "repo"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "type": "array"
+                },
+                "quote": {
+                  "description": "A short exact excerpt of the question you answer, shown above your answer. Use it only when that message asked several things and you answer each in its own say. Needs reply_to.",
+                  "type": "string"
+                },
+                "reply_to": {
+                  "description": "Tag of the message this answers: one the user typed, or a request handed over from a live call.",
+                  "type": "integer"
+                },
+                "text": {
+                  "description": "Markdown with the display tags.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "text"
+              ],
+              "type": "object"
+            },
+            "modes": [
+              "classic"
+            ],
+            "name": "say",
+            "result_format": "tool-result/v1",
+            "schema_digest": "7e4101d69376196e4e213cc9360e2cf9f3c5fc3a588dc3e2877260fab8c40fda",
+            "semantics": 1,
+            "version": "1.0.0"
+          },
+          {
+            "capabilities": [
+              "prefrontal:runner_head_tools/v1"
+            ],
+            "description": "Ask your task-giver a question, or manage your asks. action defaults to create. From a worker, create blocks until the parent answers; from a head it parks for the user (for a hired Fonso, for the Fonso it reports to) and returns at once.\n- A question: question, plus options when the likely answers are known.\n- A decision also takes default_decision, why_it_matters, scope, context and reversibility. Use it when silence should act, when the action can't be undone, and to get a proposal, plan or design approved. The proposal goes in context or an attached file, never only in chat. Example: question \"Post the drafted reply to the review on the login pull request?\", options [\"Post the reply\", \"Hold the reply\"], default_decision \"Hold the reply\", why_it_matters \"The reply is public and appears under the project's GitHub account.\", scope \"One public pull request\", reversibility 0.3, attachments: the draft. Edits are asked for in chat, not with a third option.\n- A form: title and questions (1-6 across rounds), each with an id, a kind (single, multi, text, long_text or number) and a recommended answer, which silence uses. A form holds several questions about one decision or subject; separate concerns are separate asks. To get a document approved, attach it as Markdown, put the verdict (Approve or Request changes) first and one question per open question (the user can't answer a question that sits inside the document), and leave reversibility out so the ask waits for the user.\n- list {state?}; read {id} (entries or query show older clarification entries in full); update changes only the fields it sends (follow_up: true reopens an answered form with 1-3 new questions); dismiss {id, resolution}; append {id, text} answers a clarification.\n- answer {id, answer or answers} and escalate {id, note}: an ask that a Fonso reporting to you routed to you. Answer it yourself when you can decide; escalate passes it to the user with your note, and a copy of the user's answer comes back to you.",
+            "input_schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "additionalProperties": false,
+              "properties": {
+                "action": {
+                  "description": "create (default), list, read, update, dismiss, append, answer or escalate",
+                  "enum": [
+                    "create",
+                    "list",
+                    "read",
+                    "update",
+                    "dismiss",
+                    "append",
+                    "answer",
+                    "escalate"
+                  ],
+                  "type": "string"
+                },
+                "after": {
+                  "description": "list: copy the cursor from next to get older questions. Keep the same state.",
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "answer": {
+                  "description": "answer: your answer to a question routed to you, one of its options or your own words",
+                  "type": "string"
+                },
+                "answers": {
+                  "description": "answer: your answers to a form routed to you, by question id",
+                  "type": "object"
+                },
+                "attachments": {
+                  "description": "what the user would open to decide; attach it, never paste it into the text: file paths, URLs or artifact ids, as strings or {path}/{url}/{artifact_id} objects. Issue and pull request links in the text are added automatically; files are not. A file is a copy, refreshed when you write on the ask again.",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "mime": {
+                            "type": "string"
+                          },
+                          "path": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "path"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "mime": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "url": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "url"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "artifact_id": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "artifact_id"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "type": "array"
+                },
+                "context": {
+                  "description": "at most five short sentences: the problem this ask solves, what is true now, what each option does, and why the default",
+                  "type": "string"
+                },
+                "default_decision": {
+                  "description": "the option used if no answer arrives, copied word for word; with material damage, the option that changes nothing",
+                  "type": "string"
+                },
+                "entries": {
+                  "description": "read: entries to show in full: \"all\", or numbers and ranges such as \"12,30-34\"",
+                  "type": "string"
+                },
+                "follow_up": {
+                  "description": "update: reopen an answered form with 1-3 new questions",
+                  "type": "boolean"
+                },
+                "id": {
+                  "description": "the ask id, for read, update, dismiss, append, answer and escalate",
+                  "type": "string"
+                },
+                "material_damage": {
+                  "description": "true for credentials, money, deletion or production changes; these never proceed on silence",
+                  "type": "boolean"
+                },
+                "note": {
+                  "description": "escalate: what the user should know from you, in plain text",
+                  "maxLength": 600,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "offset": {
+                  "description": "Byte offset to continue from, copied from the previous page's continuation.",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "options": {
+                  "description": "two to four short, complete answers to tap; a form's option labels follow the same rules. Start each with a verb, and name who acts when it is unclear (\"Post the reply\", \"The Fonso restarts the database now\"). No I, me, we or you: a button can't say who they are. The user can't type into an option, so never \"other\" or \"talk it through\"; when no option fits, they answer in chat",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "query": {
+                  "description": "read: words to find in the clarification thread",
+                  "type": "string"
+                },
+                "question": {
+                  "description": "one sentence with no reasons in it, at most 240 characters, answerable with no prior context",
+                  "type": "string"
+                },
+                "questions": {
+                  "description": "form questions with stable ids and recommended answers; on update, replaces the open round",
+                  "items": {
+                    "additionalProperties": true,
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "integer": {
+                        "type": "boolean"
+                      },
+                      "kind": {
+                        "enum": [
+                          "single",
+                          "multi",
+                          "text",
+                          "long_text",
+                          "number"
+                        ],
+                        "type": "string"
+                      },
+                      "max": {
+                        "type": "number"
+                      },
+                      "min": {
+                        "type": "number"
+                      },
+                      "options": {
+                        "items": {
+                          "additionalProperties": true,
+                          "properties": {
+                            "detail": {
+                              "type": "string"
+                            },
+                            "id": {
+                              "type": "string"
+                            },
+                            "label": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "label"
+                          ],
+                          "type": "object"
+                        },
+                        "type": "array"
+                      },
+                      "recommended": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
+                          }
+                        ]
+                      },
+                      "step": {
+                        "type": "number"
+                      },
+                      "subtitle": {
+                        "type": "string"
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "unit": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "kind",
+                      "title",
+                      "recommended"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "recommended": {
+                  "description": "the option you prefer, copied word for word",
+                  "type": "string"
+                },
+                "resolution": {
+                  "description": "dismiss: what was decided",
+                  "type": "string"
+                },
+                "reversibility": {
+                  "description": "0..1: rename a variable 0.95, delete an uncommitted file or post a public comment 0.3, force-push 0.05, charge a card 0",
+                  "maximum": 1,
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "scope": {
+                  "description": "what the answer affects",
+                  "type": "string"
+                },
+                "state": {
+                  "description": "list: open (default), answered or all",
+                  "enum": [
+                    "open",
+                    "answered",
+                    "all"
+                  ],
+                  "type": "string"
+                },
+                "text": {
+                  "description": "append: your answer to the clarification",
+                  "type": "string"
+                },
+                "title": {
+                  "description": "form headline, 1-200 characters",
+                  "type": "string"
+                },
+                "urgency": {
+                  "description": "how urgently to notify the user",
+                  "enum": [
+                    "low",
+                    "normal",
+                    "high"
+                  ],
+                  "type": "string"
+                },
+                "why_it_matters": {
+                  "description": "what changes depending on the answer",
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "modes": [
+              "classic",
+              "codemode"
+            ],
+            "name": "ask",
+            "result_format": "tool-result/v1",
+            "schema_digest": "b7730c6ca14ebce88fb13624c3c4f71e327a47aa29838c1ddb4aef7152fd1e1b",
+            "semantics": 1,
+            "version": "1.5.1"
+          },
+          {
+            "capabilities": [
+              "prefrontal:head_program_tools/v1"
+            ],
+            "description": "Delegated work: masons (editing workers in their own git checkout), their items, spec campaigns and sidekick handles.\n- run {prompt, iq, eq?, title?}: launch a mason with the whole brief inline. Leave model unset. base, root, file_fence, allow_paths and attach shape its checkout.\n- run {id, prompt?}: retry an open item; a prompt is appended to its brief. The reply's first line says whether it continues the saved work or starts fresh.\n- prompt {id, prompt?}: with an ask_tool_ id answer that question, with the item's or execution's id steer the worker; no text nudges it. answers fills a worker form.\n- wait {id or list, timeout_ms?}. show {id, delivery?: files|full}: review a delivery. list: open work; waiting: true lists deliveries to review.\n- settle {id, score, merged_ref}: score the first delivery once it is merged; it checks containment and doesn't merge. A partial merge names left_out and merged_with_changes, or passes the comparison id from the refusal; unintegrated: true accepts unmerged work. reject {id, score 0-49, notes}: bad work. discard {id}: unwanted for reasons other than quality.\n- cancel: stop an execution, an item, a campaign or a sidekick. pause and resume: hold one Model Runner worker or a whole campaign.\n- spec {draft}: fire a spec campaign from an absolute draft path; spec {id, prompt or prompt_file}: refire it with rulings. integrate sets a campaign's branch; unblock drops a slice's file-overlap waits.\n- stamp, restamp and rescore correct a settled record.\nIds: wi_ items, bg_ executions (they resolve to their item), campaign ids and sk_ sidekick handles. A refusal names its remedy. For retry and continuation rules, campaign re-arms and addenda, partial or cancelled-slice settles and restamps after a history rewrite, read knowhow(id=\"work-tool\"). In a program, wait counts against the program's own time limit.",
+            "input_schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "additionalProperties": false,
+              "properties": {
+                "action": {
+                  "enum": [
+                    "run",
+                    "prompt",
+                    "wait",
+                    "cancel",
+                    "pause",
+                    "resume",
+                    "show",
+                    "list",
+                    "settle",
+                    "reject",
+                    "discard",
+                    "restamp",
+                    "rescore",
+                    "spec",
+                    "stamp",
+                    "integrate",
+                    "unblock"
+                  ],
+                  "type": "string"
+                },
+                "after": {
+                  "description": "list: continue a cut list from its reply",
+                  "type": "string"
+                },
+                "all": {
+                  "description": "list: add work that ended in the last 24 hours, and recent sidekick requests",
+                  "type": "boolean"
+                },
+                "allow_paths": {
+                  "description": "run: absolute paths outside the repository to pre-approve; sibling: true for a separate checkout",
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "mode": {
+                        "enum": [
+                          "read",
+                          "write"
+                        ],
+                        "type": "string"
+                      },
+                      "path": {
+                        "type": "string"
+                      },
+                      "sibling": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "path"
+                    ],
+                    "type": "object"
+                  },
+                  "maxItems": 64,
+                  "type": "array"
+                },
+                "answers": {
+                  "additionalProperties": true,
+                  "description": "prompt: answer a worker form by question id; omit prompt",
+                  "propertyNames": {
+                    "type": "string"
+                  },
+                  "type": "object"
+                },
+                "attach": {
+                  "description": "run: git-ignored regular files (not folders) in the repository to copy into the checkout, at most 20",
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 20,
+                  "type": "array"
+                },
+                "base": {
+                  "description": "run: the ref the worker starts from",
+                  "type": "string"
+                },
+                "commit_map": {
+                  "description": "restamp: absolute path of git filter-repo's commit map",
+                  "type": "string"
+                },
+                "comparison": {
+                  "description": "settle/restamp: the cmp_ id from a refusal, instead of left_out and merged_with_changes. Accepts exactly the differences that refusal counted; needs notes",
+                  "type": "string"
+                },
+                "continue_from": {
+                  "description": "run: continue this bg_ execution's saved work",
+                  "type": "string"
+                },
+                "delivery": {
+                  "description": "show: files (stats only) or full (review package)",
+                  "enum": [
+                    "files",
+                    "full"
+                  ],
+                  "type": "string"
+                },
+                "draft": {
+                  "description": "spec: absolute path of the draft",
+                  "type": "string"
+                },
+                "eq": {
+                  "description": "judgment demand 0-100, default 0",
+                  "maximum": 100,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "file_fence": {
+                  "description": "run: paths the worker may change; a trailing / includes new files",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "id": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  ],
+                  "description": "item, execution, campaign or sidekick handle; a list only for wait"
+                },
+                "integration_ref": {
+                  "description": "integrate: an existing local branch, never a SHA",
+                  "type": "string"
+                },
+                "iq": {
+                  "description": "reasoning demand 0-100",
+                  "maximum": 100,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "left_out": {
+                  "description": "settle/restamp: delivered paths that aren't at merged_ref",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "merged_ref": {
+                  "description": "settle/stamp/restamp: the ref that contains the work",
+                  "type": "string"
+                },
+                "merged_with_changes": {
+                  "description": "settle/restamp: delivered paths integrated with edits. Omit later edits to changes already verified as merged.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "model": {
+                  "description": "leave unset; pin provider/model or provider/model:variant only when the user names one or a refusal asks for it",
+                  "type": "string"
+                },
+                "notes": {
+                  "description": "review notes, or the reason for a correction",
+                  "type": "string"
+                },
+                "offset": {
+                  "description": "show: paging offset for a long message or answer",
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "paths": {
+                  "description": "show: only these paths",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "prompt": {
+                  "description": "the brief, a steer or answer, or spec rulings",
+                  "type": "string"
+                },
+                "prompt_file": {
+                  "description": "spec: absolute path of a rulings file",
+                  "type": "string"
+                },
+                "range": {
+                  "description": "show: diff range",
+                  "type": "string"
+                },
+                "reason": {
+                  "description": "pause and cancel: why",
+                  "type": "string"
+                },
+                "replaced_by": {
+                  "description": "settle a cancelled slice: the item that did its work",
+                  "type": "string"
+                },
+                "retry_refused_provider": {
+                  "description": "run retry: allow again a provider that refused on policy; the prompt replaces the brief",
+                  "type": "boolean"
+                },
+                "root": {
+                  "description": "run: absolute project root; restamp: the repository the rewrite changed",
+                  "type": "string"
+                },
+                "score": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string"
+                    }
+                  ],
+                  "description": "0-100; reject 0-49"
+                },
+                "service_tier": {
+                  "description": "run: standard, fast or ultrafast, only when the user asks; faster tiers use quota several times faster",
+                  "enum": [
+                    "standard",
+                    "fast",
+                    "ultrafast"
+                  ],
+                  "type": "string"
+                },
+                "timeout_ms": {
+                  "description": "wait: maximum milliseconds",
+                  "minimum": 0,
+                  "type": "number"
+                },
+                "title": {
+                  "description": "run: short title for a new item",
+                  "type": "string"
+                },
+                "transcript": {
+                  "description": "show: newest messages to include; 0 omits them",
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "transcript_filter": {
+                  "description": "show: only messages containing this text",
+                  "type": "string"
+                },
+                "transcript_message": {
+                  "description": "show: one listed message in full",
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "unintegrated": {
+                  "description": "settle/restamp: accepted without merging; needs notes",
+                  "type": "boolean"
+                },
+                "unscored": {
+                  "description": "settle: merged work that can't be judged; needs notes",
+                  "type": "boolean"
+                },
+                "waiting": {
+                  "description": "list: only deliveries waiting for review",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "action"
+              ],
+              "type": "object"
+            },
+            "modes": [
+              "codemode"
+            ],
+            "name": "work",
+            "result_format": "tool-result/v1",
+            "schema_digest": "6af043a6ad6a6df5745ac0f07f9b4ead6c5aa1a4e16079bb23d5a4e7742232cd",
+            "semantics": 1,
+            "version": "1.4.0"
+          },
+          {
+            "capabilities": [
+              "prefrontal:head_program_tools/v1"
+            ],
+            "description": "Your board: verb show or update. Items take eta (ISO-8601 with a timezone, at most 6 hours ahead; for a later date wait on a remind-at flow) and follow_up (what to do when the wait ends); null clears either. Estimate ETAs at agent speed: agent work is typically 20 to 50 times faster than a human developer's. Link files as [label](/absolute/path), artifacts as [title](art_…) and asks as [question](ask_…). The Board section of your prompt has the rules.",
+            "input_schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "additionalProperties": false,
+              "properties": {
+                "digest": {
+                  "description": "show only: return the compact digest fold instead of the lane view.",
+                  "type": "boolean"
+                },
+                "lane": {
+                  "description": "show only: render one lane by exact title or id.",
+                  "type": "string"
+                },
+                "offset": {
+                  "description": "Byte offset to continue from, copied from the previous page's continuation.",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "ops": {
+                  "description": "update ops: {op:\"post\",lane:\"status\",blockId:\"status.main\",kind:\"status\",props:{text,state}}; {op:\"item\",lane,item:\"<id or exact text>\",text?,state?,wait?,eta?,follow_up?,reopen?} changes one item; {op:\"add_item\",lane,item:{text,state,wait?,eta?,follow_up?}} appends one; {op:\"lane\",lane:{id?,title,status,items?,attach?,drop?}} creates or replaces a lane: omit items to keep them, an item sent with its id keeps it, and leaving out an open item is refused unless drop names it; {op:\"retire_lane\",id or title}; {op:\"retire\",blockId}; {op:\"decline\",ref:\"item:<agent_id>/<item_id>\",reason}. show takes {op:\"detail\"}. Only a blocked item has a wait {ref}: ask:, work:, consult:, peer:<agent>, item:<agent_id>/<item_id>, artifact:, flow: or external:<text> with an eta. Caps: title 40, status 100, item text 120, follow_up 600, 20 lanes, 25 items. Send only ids that board(show) or an update reply gave you; never send since_ms or updated_at_ms. Ops that pass apply even when another is refused.",
+                  "items": {
+                    "additionalProperties": true,
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "verb": {
+                  "description": "show reads the board; update applies each op on its own and names every refused op.",
+                  "enum": [
+                    "show",
+                    "update"
+                  ],
+                  "type": "string"
+                },
+                "waits_on_me": {
+                  "description": "show only: list the open items on other agents' boards that wait on you, grouped by the item of yours they wait on. Not combined with lane or digest.",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "verb"
+              ],
+              "type": "object"
+            },
+            "modes": [
+              "codemode"
+            ],
+            "name": "board",
+            "result_format": "tool-result/v1",
+            "schema_digest": "eb6517089f7bca3f7c7ea4cea4c39e999f3f9a123928e40eb86c0e09bef89367",
+            "semantics": 1,
+            "version": "1.2.1"
+          },
+          {
+            "capabilities": [
+              "prefrontal:head_program_tools/v1"
+            ],
+            "description": "Rooms are durable channels. action: create, invite, join, post, leave, adjourn or list. Invite registry agents by agent or agent_id; the person is in every room already, so never invite them. Rooms you create are invite-only. Read with room_wait. A post wakes only the members it @-names and the author it replies to; @all reaches everyone at their next wake, or at once with urgent: true. Cite posts as [#seq]. External rooms (ids starting ext:) are your chat bot's Slack, Discord or Teams channels: list shows them, post sends there (reply_to a message ref to answer it), and their text comes from outside the fleet.",
+            "input_schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "additionalProperties": false,
+              "properties": {
+                "action": {
+                  "description": "create | invite | join | leave | adjourn | post | list",
+                  "enum": [
+                    "create",
+                    "invite",
+                    "join",
+                    "leave",
+                    "adjourn",
+                    "post",
+                    "list"
+                  ],
+                  "type": "string"
+                },
+                "attest": {
+                  "description": "The user's exact words to show with this message. For an ask, {\"ask\": \"<ask id>\"} quotes its answer. When the user wrote in the ask's thread instead, add \"entries\": [N, …] with those entries' numbers from ask(action=\"read\"): an ask they never answered has no answer to quote. For their chat message with tag N, {\"user_message\": {\"tag\": N}}. Use it whenever the message relies on what the user said or approved; never paraphrase them as your authority. An entry that can't be verified refuses the whole send.",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "ask": {
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "entries": {
+                            "description": "Numbers of the user's clarifications to quote, as ask(action=\"read\") numbers them. Without it, only the answer is shown.",
+                            "items": {
+                              "maximum": 9007199254740991,
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "type": "array"
+                          }
+                        },
+                        "required": [
+                          "ask"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "user_message": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "tag": {
+                                "maximum": 9007199254740991,
+                                "minimum": 1,
+                                "type": "integer"
+                              }
+                            },
+                            "required": [
+                              "tag"
+                            ],
+                            "type": "object"
+                          }
+                        },
+                        "required": [
+                          "user_message"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "type": "array"
+                },
+                "invitees": {
+                  "description": "create: required. Each is {agent} or {agent_id}, with optional display_name and role; [] makes a room with only you",
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "agent": {
+                        "type": "string"
+                      },
+                      "agent_id": {
+                        "type": "string"
+                      },
+                      "display_name": {
+                        "type": "string"
+                      },
+                      "role": {
+                        "enum": [
+                          "member",
+                          "human"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "reply_to": {
+                  "description": "post in an external room: the message ref to answer; the post goes into its thread",
+                  "type": "string"
+                },
+                "reply_to_seq": {
+                  "description": "post: reply target seq",
+                  "type": "number"
+                },
+                "room_id": {
+                  "description": "Room id for a room-targeted action",
+                  "type": "string"
+                },
+                "text": {
+                  "description": "post: text body",
+                  "type": "string"
+                },
+                "title": {
+                  "description": "create: title",
+                  "type": "string"
+                },
+                "urgent": {
+                  "description": "post: wake the members it addresses now, past their quiet hours and pacing; with @all, everyone",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "action"
+              ],
+              "type": "object"
+            },
+            "modes": [
+              "codemode"
+            ],
+            "name": "room",
+            "result_format": "tool-result/v1",
+            "schema_digest": "d0d269063046949a4dcb26a0b7b1c7c6820573a89d9e28e169ed20a3b4f9e34a",
+            "semantics": 1,
+            "version": "2.2.0"
+          },
+          {
+            "capabilities": [
+              "prefrontal:head_program_tools/v1"
+            ],
+            "description": "Read any room immediately with budget_ms=0, or park for its next actionable update. Auto-enters invited members who haven't entered yet; a member who left reads without re-entering. Returns the transcript window and board. A parked call reports quiet, interrupted, or served; a served batch gives the next ack_through. A later wait folds that ack through N. A serve shows at most the newest 20 posts in full and the newest 20 older unread posts that address you as marked one-line summaries. Other older unread posts fold into a count; since_seq pages them in full. ack_through covers the entire served batch, including folded posts. Wakes are hint-fast with a 30s poll floor as backstop. An external room (ext: id) is read live and never parks: the first page is the newest messages, and before pages back.",
+            "input_schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "additionalProperties": false,
+              "properties": {
+                "ack_through": {
+                  "description": "Previous reply's ack-next seq; acknowledged before draining new events",
+                  "type": "number"
+                },
+                "before": {
+                  "description": "external rooms only: a message ref; reads the messages older than it",
+                  "type": "string"
+                },
+                "budget_ms": {
+                  "description": "0 reads immediately; default 600000, max 1800000",
+                  "type": "number"
+                },
+                "offset": {
+                  "description": "Byte offset to continue from, copied from the previous page's continuation.",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "room_id": {
+                  "description": "Room id to wait on",
+                  "type": "string"
+                },
+                "since_seq": {
+                  "description": "Read an older range starting at this seq in full (up to 20 posts) and return immediately",
+                  "type": "number"
+                }
+              },
+              "required": [
+                "room_id"
+              ],
+              "type": "object"
+            },
+            "modes": [
+              "codemode"
+            ],
+            "name": "room_wait",
+            "result_format": "tool-result/v1",
+            "schema_digest": "2151b84a6e39a09003d0b4692923c825465b18ae284b10c56df6d45e49c5279b",
+            "semantics": 1,
+            "version": "1.2.0"
+          },
+          {
+            "capabilities": [
+              "prefrontal:head_program_tools/v1"
+            ],
+            "description": "Create a meeting, request or withdraw stage, run polls, grant or release stage, advance the agenda, or adjourn with structured minutes. Use room for invitations, membership and posts; use meeting_wait for the transcript, board and chairing hints. Create, signal, poll_open, poll_vote, grant_stage and agenda_advance are retry-safe with the same host call id. All room-targeted actions require a meeting room.",
+            "input_schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "additionalProperties": false,
+              "properties": {
+                "action": {
+                  "description": "create | signal | poll_open | poll_vote | poll_close | grant_stage | release_stage | agenda_advance | adjourn",
+                  "enum": [
+                    "create",
+                    "signal",
+                    "poll_open",
+                    "poll_vote",
+                    "poll_close",
+                    "grant_stage",
+                    "release_stage",
+                    "agenda_advance",
+                    "adjourn"
+                  ],
+                  "type": "string"
+                },
+                "agenda": {
+                  "description": "create: agenda text",
+                  "type": "string"
+                },
+                "chair_display_name": {
+                  "description": "create: chair display name; defaults to the registry agent name, else the session identity",
+                  "type": "string"
+                },
+                "deadlines": {
+                  "additionalProperties": false,
+                  "description": "create: deadline overrides in milliseconds",
+                  "properties": {
+                    "adjourn_deadline_ms": {
+                      "type": "number"
+                    },
+                    "entry_grace_ms": {
+                      "type": "number"
+                    },
+                    "max_meeting_lifetime_ms": {
+                      "type": "number"
+                    },
+                    "stage_timeout_ms": {
+                      "type": "number"
+                    },
+                    "start_deadline_ms": {
+                      "type": "number"
+                    }
+                  },
+                  "type": "object"
+                },
+                "invitees": {
+                  "description": "Invitees as {agent} or {agent_id}, with optional display_name and role. Never list the person: they are in every room already",
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "agent": {
+                        "type": "string"
+                      },
+                      "agent_id": {
+                        "type": "string"
+                      },
+                      "display_name": {
+                        "type": "string"
+                      },
+                      "role": {
+                        "enum": [
+                          "member",
+                          "human"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "item": {
+                  "description": "agenda_advance: agenda item label",
+                  "type": "string"
+                },
+                "kind": {
+                  "description": "signal: REQUEST_STAGE or RAISE_WITHDRAW",
+                  "enum": [
+                    "REQUEST_STAGE",
+                    "RAISE_WITHDRAW"
+                  ],
+                  "type": "string"
+                },
+                "min_quorum": {
+                  "description": "create: minimum entered quorum",
+                  "type": "number"
+                },
+                "minutes": {
+                  "additionalProperties": false,
+                  "description": "adjourn: structured minutes with summary, decisions, action_items and open_questions",
+                  "properties": {
+                    "action_items": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "assignee": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "work_item_id": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "title"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "decisions": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "poll_id": {
+                            "type": "string"
+                          },
+                          "text": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "text"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "open_questions": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "summary": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "summary"
+                  ],
+                  "type": "object"
+                },
+                "note": {
+                  "description": "signal: short note",
+                  "type": "string"
+                },
+                "option": {
+                  "description": "poll_vote: selected option text",
+                  "type": "string"
+                },
+                "options": {
+                  "description": "poll_open: 2 to 8 options",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "poll_id": {
+                  "description": "poll_open: optional id; poll_vote and poll_close: required id",
+                  "type": "string"
+                },
+                "question": {
+                  "description": "poll_open: question",
+                  "type": "string"
+                },
+                "reason": {
+                  "description": "release_stage: reason; defaults to an empty reason",
+                  "type": "string"
+                },
+                "room_id": {
+                  "description": "Room id for a room-targeted action",
+                  "type": "string"
+                },
+                "start_policy": {
+                  "description": "create: start_without or cancel",
+                  "enum": [
+                    "start_without",
+                    "cancel"
+                  ],
+                  "type": "string"
+                },
+                "target_agent": {
+                  "description": "grant_stage: registry agent name",
+                  "type": "string"
+                },
+                "target_agent_id": {
+                  "description": "grant_stage: registry agent id",
+                  "type": "string"
+                },
+                "target_external": {
+                  "additionalProperties": false,
+                  "description": "grant_stage: external target {session_id, harness?}",
+                  "properties": {
+                    "harness": {
+                      "type": "string"
+                    },
+                    "session_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "session_id"
+                  ],
+                  "type": "object"
+                },
+                "title": {
+                  "description": "create: title",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "action"
+              ],
+              "type": "object"
+            },
+            "modes": [
+              "codemode"
+            ],
+            "name": "meeting",
+            "result_format": "tool-result/v1",
+            "schema_digest": "15adab49b544fd24d457ea3a8e86f103b3254b2aeb1ee6ce1304b510f9c4b62a",
+            "semantics": 1,
+            "version": "2.0.0"
+          },
+          {
+            "capabilities": [
+              "prefrontal:head_program_tools/v1"
+            ],
+            "description": "Read or wait on a meeting room, with meeting action hints. Refuses a channel. Auto-enters invited members who haven't entered yet; a member who left reads without re-entering. Returns the transcript window and board. A parked call reports quiet, interrupted, or served; a served batch gives the next ack_through. A later wait folds that ack through N. A serve shows at most the newest 20 posts in full and the newest 20 older unread posts that address you as marked one-line summaries. Other older unread posts fold into a count; since_seq pages them in full. ack_through covers the entire served batch, including folded posts. Wakes are hint-fast with a 30s poll floor as backstop. An external room (ext: id) is read live and never parks: the first page is the newest messages, and before pages back.",
+            "input_schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "additionalProperties": false,
+              "properties": {
+                "ack_through": {
+                  "description": "Previous reply's ack-next seq; acknowledged before draining new events",
+                  "type": "number"
+                },
+                "budget_ms": {
+                  "description": "0 reads immediately; default 600000, max 1800000",
+                  "type": "number"
+                },
+                "offset": {
+                  "description": "Byte offset to continue from, copied from the previous page's continuation.",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "room_id": {
+                  "description": "Room id to wait on",
+                  "type": "string"
+                },
+                "since_seq": {
+                  "description": "Read an older range starting at this seq in full (up to 20 posts) and return immediately",
+                  "type": "number"
+                }
+              },
+              "required": [
+                "room_id"
+              ],
+              "type": "object"
+            },
+            "modes": [
+              "codemode"
+            ],
+            "name": "meeting_wait",
+            "result_format": "tool-result/v1",
+            "schema_digest": "32147e89f06e1a2a295dcd316ddc18c5924fb482c105f9be1d947204aa0d4823",
+            "semantics": 1,
+            "version": "1.1.0"
+          },
+          {
+            "capabilities": [
+              "prefrontal:head_program_tools/v1"
+            ],
+            "description": "Queue a message to a registry agent by name or agent_id, an explicit external residence object, or a stored envelope sender with reply_to_pmid.",
+            "input_schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "additionalProperties": false,
+              "properties": {
+                "agent": {
+                  "description": "Registry agent name",
+                  "type": "string"
+                },
+                "agent_id": {
+                  "description": "Registry agent id",
+                  "type": "string"
+                },
+                "attest": {
+                  "description": "The user's exact words to show with this message. For an ask, {\"ask\": \"<ask id>\"} quotes its answer. When the user wrote in the ask's thread instead, add \"entries\": [N, …] with those entries' numbers from ask(action=\"read\"): an ask they never answered has no answer to quote. For their chat message with tag N, {\"user_message\": {\"tag\": N}}. Use it whenever the message relies on what the user said or approved; never paraphrase them as your authority. An entry that can't be verified refuses the whole send.",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "ask": {
+                            "minLength": 1,
+                            "type": "string"
+                          },
+                          "entries": {
+                            "description": "Numbers of the user's clarifications to quote, as ask(action=\"read\") numbers them. Without it, only the answer is shown.",
+                            "items": {
+                              "maximum": 9007199254740991,
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "type": "array"
+                          }
+                        },
+                        "required": [
+                          "ask"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "additionalProperties": false,
+                        "properties": {
+                          "user_message": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "tag": {
+                                "maximum": 9007199254740991,
+                                "minimum": 1,
+                                "type": "integer"
+                              }
+                            },
+                            "required": [
+                              "tag"
+                            ],
+                            "type": "object"
+                          }
+                        },
+                        "required": [
+                          "user_message"
+                        ],
+                        "type": "object"
+                      }
+                    ]
+                  },
+                  "type": "array"
+                },
+                "external": {
+                  "additionalProperties": false,
+                  "description": "Unregistered target: {session_id, harness?}",
+                  "properties": {
+                    "harness": {
+                      "type": "string"
+                    },
+                    "session_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "session_id"
+                  ],
+                  "type": "object"
+                },
+                "message": {
+                  "description": "Message body to deliver asynchronously",
+                  "type": "string"
+                },
+                "reply_to_pmid": {
+                  "description": "Reply to a peer_inbox message; any other address must name its sender",
+                  "type": "string"
+                },
+                "session_id": {
+                  "type": "string"
+                },
+                "urgency": {
+                  "description": "high | medium (default) | low",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "message"
+              ],
+              "type": "object"
+            },
+            "modes": [
+              "codemode"
+            ],
+            "name": "peer_send",
+            "result_format": "tool-result/v1",
+            "schema_digest": "fd7251a7343b1b088bfa7dc3c1a8014b74a3083c4796b38b77f971772113e3ca",
+            "semantics": 1,
+            "version": "1.1.1"
+          },
+          {
+            "capabilities": [
+              "prefrontal:head_program_tools/v1"
+            ],
+            "description": "List unread peer messages newest first (state: read or all includes history), read/discard one by PMID, or read a whole conversation with one Fonso or person (conversation: pmid of any message in it, or agent), both sides in order.",
+            "input_schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "additionalProperties": false,
+              "properties": {
+                "action": {
+                  "description": "list | read | discard | conversation",
+                  "enum": [
+                    "list",
+                    "read",
+                    "discard",
+                    "conversation"
+                  ],
+                  "type": "string"
+                },
+                "agent": {
+                  "description": "conversation: the other Fonso's name",
+                  "type": "string"
+                },
+                "agent_id": {
+                  "description": "conversation: the other Fonso's agent id",
+                  "type": "string"
+                },
+                "before": {
+                  "description": "conversation with someone outside the fleet: a message ref; reads the messages older than it",
+                  "type": "string"
+                },
+                "limit": {
+                  "description": "list page size (default 20)",
+                  "type": "number"
+                },
+                "offset": {
+                  "description": "list page offset (default 0)",
+                  "type": "number"
+                },
+                "pmid": {
+                  "description": "Message id, required for read and discard; for conversation, any message in it",
+                  "type": "string"
+                },
+                "state": {
+                  "description": "list state filter (default unread)",
+                  "enum": [
+                    "unread",
+                    "read",
+                    "all"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "action"
+              ],
+              "type": "object"
+            },
+            "modes": [
+              "codemode"
+            ],
+            "name": "peer_inbox",
+            "result_format": "tool-result/v1",
+            "schema_digest": "11b368326f0e63e6aa2269cefd7abcfd3367d5c6ba1d3facddad34053c9a05a3",
+            "semantics": 1,
+            "version": "1.1.0"
+          },
+          {
+            "capabilities": [
+              "prefrontal:head_program_tools/v1"
+            ],
+            "description": "List live registry agents you can message with peer_send by name or agent_id. Lists your workspace by default; scope widens it and query narrows it by name or tag.",
+            "input_schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "additionalProperties": false,
+              "properties": {
+                "query": {
+                  "description": "Case-insensitive text matched against agent names and tags",
+                  "type": "string"
+                },
+                "scope": {
+                  "description": "workspace (default): your workspace; outside: agents in other workspaces; all: every registry agent",
+                  "enum": [
+                    "workspace",
+                    "outside",
+                    "all"
+                  ],
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "modes": [
+              "codemode"
+            ],
+            "name": "peer_list",
+            "result_format": "tool-result/v1",
+            "schema_digest": "226254c21e682988bcd65989653dbf21dedc2b028689bdd2bcf793a9befb870b",
+            "semantics": 1,
+            "version": "1.0.0"
+          },
+          {
+            "capabilities": [
+              "prefrontal:head_program_tools/v1"
+            ],
+            "description": "Retrieve curated how-to skills without loading a standing prompt. Search mode: knowhow({ query: \"How do I start a spec campaign?\" }) returns ranked ids. Fetch mode: knowhow({ id: \"spec-campaigns\" }) returns one full skill. Search first, fetch one by id.",
+            "input_schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "description": "Stable skill slug returned by search.",
+                  "type": "string"
+                },
+                "offset": {
+                  "description": "Byte offset to continue from, copied from the previous page's continuation.",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "query": {
+                  "description": "Search prose, such as a how-to question.",
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "modes": [
+              "codemode"
+            ],
+            "name": "knowhow",
+            "result_format": "tool-result/v1",
+            "schema_digest": "49f9cde1f1742020393731fdd0f1ac32d4cc13dcf9cb3e0fcea3354547846924",
+            "semantics": 1,
+            "version": "1.1.0"
+          },
+          {
+            "capabilities": [
+              "prefrontal:head_program_tools/v1"
+            ],
+            "description": "Start or manage a durable Athena verdict consult: a multi-model panel over gathered evidence, which chooses a review, audit, diagnosis, evaluation or explanation. action start (the default) takes prompt, with optional evidence and panel_context; it returns the consult id at once, and completion arrives as a session wake with the output path. list shows your recent consults. show, pause, resume and cancel take consult_id: show reports progress, pause stops running seats at a safe point and keeps finished work, resume continues them, and cancel stops the consult. Spec campaigns are managed with work, not here.",
+            "input_schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "additionalProperties": false,
+              "properties": {
+                "action": {
+                  "description": "start (default), list, show, pause, resume or cancel",
+                  "enum": [
+                    "start",
+                    "list",
+                    "show",
+                    "pause",
+                    "resume",
+                    "cancel"
+                  ],
+                  "type": "string"
+                },
+                "consult_id": {
+                  "description": "The consult that show, pause, resume and cancel act on",
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "evidence": {
+                  "additionalProperties": false,
+                  "description": "start: optional evidence selection for the verdict",
+                  "properties": {
+                    "include": {
+                      "description": "Repository paths or absolute registered-sibling paths to freeze, including untracked or ignored files. Use path:START-END for 1-based inclusive excerpts; whole-file includes win over ranges",
+                      "items": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "ref": {
+                      "description": "Git ref to pin for every evidence read",
+                      "minLength": 1,
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                },
+                "offset": {
+                  "description": "Byte offset to continue from, copied from the previous page's continuation.",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "panel_context": {
+                  "description": "start: optional context for the verdict panel",
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "prompt": {
+                  "description": "start: the question or review request in plain prose",
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "modes": [
+              "codemode"
+            ],
+            "name": "athena",
+            "result_format": "tool-result/v1",
+            "schema_digest": "175e87ee536f375ac4e9e06b5d1cadad7601ba02b7201ad81f7cce43b1287ed0",
+            "semantics": 1,
+            "version": "1.2.0"
+          },
+          {
+            "capabilities": [
+              "prefrontal:head_program_tools/v1"
+            ],
+            "description": "Propose hiring a full Fonso for a special purpose, list the Fonsos you proposed or supervise, or propose retiring one you supervise. A project hire works in its project and reports to you; a workspace head may also propose another workspace head that reports to it. A hire has its own chat, board, inbox and memory. Every proposal files an ask the person approves or declines, nothing happens before that, and the outcome reaches you as a notice. Propose a hire only for work that keeps coming back, such as a stream of GitHub issues or one recurring kind of fix; one-off jobs go to work.",
+            "input_schema": {
+              "$schema": "https://json-schema.org/draft/2020-12/schema",
+              "additionalProperties": false,
+              "properties": {
+                "action": {
+                  "description": "propose files a hire for the person's approval; list shows the Fonsos you proposed or supervise, with their state; retire files a retire of one you supervise for the person's approval.",
+                  "enum": [
+                    "propose",
+                    "list",
+                    "retire"
+                  ],
+                  "type": "string"
+                },
+                "agent_id": {
+                  "description": "retire: the agent id of the Fonso to retire, from hire(action=\"list\").",
+                  "type": "string"
+                },
+                "configuration": {
+                  "description": "propose: changes from the persona's defaults you suggest, for example a recommended capability left off. The hire card lists them as changes. Leave it empty when the hire installs its persona ({package}): its choices come from the install review.",
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "checked": {
+                        "type": "boolean"
+                      },
+                      "delivery": {
+                        "enum": [
+                          "direct",
+                          "pinned",
+                          "search"
+                        ],
+                        "type": "string"
+                      },
+                      "id": {
+                        "type": "string"
+                      },
+                      "kind": {
+                        "enum": [
+                          "capability",
+                          "skill",
+                          "flow"
+                        ],
+                        "type": "string"
+                      },
+                      "served_by": {
+                        "type": "string"
+                      },
+                      "settings": {
+                        "type": "object"
+                      },
+                      "unticked_tools": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "id"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "harness": {
+                  "description": "propose: the hire's harness. Omit it to use your own.",
+                  "type": "string"
+                },
+                "model": {
+                  "additionalProperties": false,
+                  "description": "propose: the hire's model, {\"provider\", \"model\", \"variant\"?}. Omit it to use your own.",
+                  "properties": {
+                    "model": {
+                      "type": "string"
+                    },
+                    "provider": {
+                      "type": "string"
+                    },
+                    "service_tier": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "variant": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "provider",
+                    "model"
+                  ],
+                  "type": "object"
+                },
+                "name": {
+                  "description": "propose: the new Fonso's display name.",
+                  "type": "string"
+                },
+                "persona": {
+                  "description": "propose: how the hire works. Leave it out for the default software head, @cortexkit/persona-swe-head. Otherwise: an installed catalog persona by package name; a catalog persona to install with the hire, {package, version?}; a local persona from knowhow, {package}; or a new one, {compose}, when nothing fits. A composed persona is shown to the person as a Markdown file and saved in the workspace only if they approve.",
+                  "oneOf": [
+                    {
+                      "description": "propose: an installed catalog persona's package name, such as @cortexkit/persona-swe-head.",
+                      "pattern": "^@[^/]+/[^/]+$",
+                      "type": "string"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "package": {
+                          "description": "A catalog persona's package name, or a local persona's package name as knowhow lists it (local:persona-<name>).",
+                          "type": "string"
+                        },
+                        "version": {
+                          "description": "A catalog persona's version (the newest if omitted), or a local persona's digest from knowhow, required when that name has more than one version.",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "package"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "compose": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "capabilities": {
+                              "description": "Capabilities to add, with need and delivery.",
+                              "items": {
+                                "properties": {
+                                  "capability": {
+                                    "type": "string"
+                                  },
+                                  "delivery": {
+                                    "enum": [
+                                      "direct",
+                                      "pinned",
+                                      "search"
+                                    ],
+                                    "type": "string"
+                                  },
+                                  "need": {
+                                    "enum": [
+                                      "mandatory",
+                                      "recommended",
+                                      "optional"
+                                    ],
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "capability",
+                                  "need"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "extends": {
+                              "description": "The installed catalog persona this one builds on: @cortexkit/persona-base for any kind of work, or @cortexkit/persona-swe-head for software work. It keeps everything that persona makes mandatory.",
+                              "enum": [
+                                "@cortexkit/persona-base",
+                                "@cortexkit/persona-swe-head"
+                              ],
+                              "type": "string"
+                            },
+                            "flows": {
+                              "description": "Built-in flows to add, with need.",
+                              "items": {
+                                "properties": {
+                                  "flow": {
+                                    "type": "string"
+                                  },
+                                  "need": {
+                                    "enum": [
+                                      "mandatory",
+                                      "recommended",
+                                      "optional"
+                                    ],
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "flow",
+                                  "need"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "name": {
+                              "description": "Short lowercase name with hyphens, for example issue-triage. It becomes local:persona-<name>.",
+                              "type": "string"
+                            },
+                            "prompt": {
+                              "description": "The persona's prompt in Markdown: how it works, not what this hire is for. Purpose goes in purpose, so the persona can be reused.",
+                              "type": "string"
+                            },
+                            "skills": {
+                              "description": "Built-in skills to add, with need and delivery.",
+                              "items": {
+                                "properties": {
+                                  "delivery": {
+                                    "enum": [
+                                      "pinned",
+                                      "search"
+                                    ],
+                                    "type": "string"
+                                  },
+                                  "need": {
+                                    "enum": [
+                                      "mandatory",
+                                      "recommended",
+                                      "optional"
+                                    ],
+                                    "type": "string"
+                                  },
+                                  "skill": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "skill",
+                                  "need"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "summary": {
+                              "description": "One line on how this persona works, shown in knowhow and on the hire card.",
+                              "type": "string"
+                            },
+                            "title": {
+                              "description": "Display name, for example Issue Triage.",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "name",
+                            "title",
+                            "summary",
+                            "extends",
+                            "prompt"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "compose"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                },
+                "placement": {
+                  "description": "propose: where the hire works. A project hire: {\"project_id\": \"<project id>\", \"hire\": true}, for a project you lead or one in the workspace you head. A workspace head under you (workspace heads only): {\"role\": \"workspace_head\", \"workspace_id\": \"<your workspace id>\", \"reports_to\": \"<your agent id>\"}.",
+                  "properties": {
+                    "hire": {
+                      "type": "boolean"
+                    },
+                    "project_id": {
+                      "type": "string"
+                    },
+                    "reports_to": {
+                      "type": "string"
+                    },
+                    "role": {
+                      "const": "workspace_head",
+                      "type": "string"
+                    },
+                    "workspace_id": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                },
+                "purpose": {
+                  "description": "propose: what the hire is for, in a few plain sentences. It goes into the hire's prompt and into the person's ask.",
+                  "type": "string"
+                },
+                "reason": {
+                  "description": "propose and retire: why, written for the person who decides. It appears in the ask.",
+                  "type": "string"
+                },
+                "start_folder": {
+                  "description": "propose: the folder the new Fonso's chat starts in, one of the project's folders as an absolute path. Omit it to use your own folder when you hire into your own project, or the project's first folder otherwise. Either way it can work in every folder of its project.",
+                  "type": "string"
+                },
+                "tag": {
+                  "description": "propose: a short tag that names the new Fonso in messages and rooms, unique among all Fonsos.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "action"
+              ],
+              "type": "object"
+            },
+            "modes": [
+              "codemode"
+            ],
+            "name": "hire",
+            "result_format": "tool-result/v1",
+            "schema_digest": "7658af735dde0512dbac06988ba8829aa48a702c3fea4c3841dd8ddc01d80941",
+            "semantics": 1,
+            "version": "3.0.1"
+          }
+        ]
+      }
+    }
+  }
+}
