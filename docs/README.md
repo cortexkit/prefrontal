@@ -31,7 +31,7 @@ Consults and harnesses: [athena-consults](specs/athena-consults.md), [spec-campa
 
 Work verification and tool authoring: [spec campaign completion](spec-campaign-completion.md), [tool-prompt authoring](tool-prompt-authoring.md)
 
-Wire contracts: [two-call fleet view](contracts/fleet-two-call.md), [phone notifications](contracts/phone-notifications.md)
+Wire contracts: [two-call fleet view](contracts/fleet-two-call.md), [phone notifications](contracts/phone-notifications.md), [changes during a move](contracts/changes-during-a-move.md)
 
 Operations: [diagnostics](specs/diagnostics.md) (disk-write census, CPU profiler, and the watchdog for stalled requests)
 

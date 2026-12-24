@@ -17,6 +17,12 @@ impl ManagerRuntime {
         })? {
             return Err(refuse("runner_head_switch_busy", "This agent has an open harness switch. Commit or abort it before moving the agent."));
         }
+        self.refuse_moving_runner_head(agent)
+    }
+
+    /// Refuse a change to a head that is moving to another computer, or that
+    /// has already left this one.
+    pub(super) fn refuse_moving_runner_head(&self, agent: &str) -> Result<(), ErrorBody> {
         if let Some(holder) = self
             .store
             .agent_move_destination(agent)

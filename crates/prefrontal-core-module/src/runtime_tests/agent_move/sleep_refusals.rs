@@ -32,3 +32,31 @@ async fn sleep_of_a_moving_or_moved_head_says_that_it_moves() {
         assert_eq!(refused.message, released_refusal(&holder));
     }
 }
+
+/// The same for a new model, which is refused before anything is asked of the
+/// head's runner.
+#[tokio::test]
+async fn a_new_model_for_a_moving_or_moved_head_says_that_it_moves() {
+    let rig = Rig::new();
+    let manager = crate::manager_runtime::ManagerRuntime::new_for_tests(
+        rig.store.clone(),
+        rig.dir.join("no-connection"),
+        rig.dir.join("store.db"),
+        rig.dir.to_path_buf(),
+    );
+    let set = json!({"agent_id": AGENT, "model": {"provider": "anthropic", "model": "opus"}});
+
+    let (_, door) = export(&rig, CUT).await;
+    let refused = manager.runner_head_set_model(set.clone(), true).await;
+    let refused = refused.unwrap_err();
+    assert_eq!(refused.code, "agent_move_frozen", "{refused:?}");
+    assert_eq!(refused.message, FROZEN_REFUSAL);
+
+    rig.call(&door, "agent_data.release", &release_request(CUT, BOX_B))
+        .await
+        .unwrap();
+    let holder = rig.store.agent_move_destination(AGENT).unwrap().unwrap();
+    let refused = manager.runner_head_set_model(set, true).await.unwrap_err();
+    assert_eq!(refused.code, "agent_move_released", "{refused:?}");
+    assert_eq!(refused.message, released_refusal(&holder));
+}
