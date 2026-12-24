@@ -1802,6 +1802,16 @@ fn render_work_show_with_delivery(
     render_work_show_selected(value, now_ms, delivery_mode, None, None)
 }
 
+/// The answer when not even the item could be read. A row of "unknown" would read
+/// as if the work were lost, and an agent might start it again.
+fn unread_item(value: &Value) -> Option<String> {
+    let id = string(value.get("requestedId")).filter(|_| value.get("item").is_none())?;
+    let reason = value.pointer("/omitted/0").and_then(Value::as_str)?;
+    Some(format!(
+        "{id} couldn't be read just now ({reason}). That says nothing about the work itself: nothing is lost and nothing needs to be started again. Call work(show) again in a few seconds."
+    ))
+}
+
 fn render_work_show_selected(
     value: &Value,
     now_ms: i64,
@@ -1814,6 +1824,9 @@ fn render_work_show_selected(
         .filter(|value| value.contains_key("campaign") && value.contains_key("rows"))
     {
         return show_header::render_campaign_view(campaign, true, now_ms);
+    }
+    if let Some(unread) = unread_item(value) {
+        return unread;
     }
     let mut sections = show_header::pending_ask_sections(value);
     if let Some(notice) = string(value.get("degradedNotice")).filter(|notice| !notice.is_empty()) {

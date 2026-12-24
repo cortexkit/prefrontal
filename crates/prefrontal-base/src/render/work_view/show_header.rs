@@ -1546,10 +1546,10 @@ mod tests {
 
     #[test]
     fn partial_show_header_distinguishes_unread_item_facts_from_known_facts() {
-        let mut value = json!({"schema_version": 1, "requestedId": "bg_worker", "omitted": ["store projection exceeded 1s"]});
+        let mut value = json!({"schema_version": 1, "requestedId": "bg_worker", "omitted": ["store projection exceeded 10s"]});
         assert_eq!(
             render_work_show_with_delivery(&value, NOW, Some("files")),
-            "id unknown · title unknown · state unknown\nfile fence: unknown (not read in time)\nshow partial: store projection exceeded 1s"
+            "bg_worker couldn't be read just now (store projection exceeded 10s). That says nothing about the work itself: nothing is lost and nothing needs to be started again. Call work(show) again in a few seconds."
         );
 
         value["item"] = json!({"id": "wi_known", "title": "Known item", "status": "open"});

@@ -31,7 +31,9 @@ pub enum Phase {
 impl Phase {
     pub fn budget(self) -> Duration {
         match self {
-            Self::Store => Duration::from_secs(1),
+            // Without it there is nothing to show, so it may take its time on a
+            // busy computer. The reads below only add to what it found.
+            Self::Store => Duration::from_secs(10),
             Self::Git
             | Self::Delivery
             | Self::Transcript

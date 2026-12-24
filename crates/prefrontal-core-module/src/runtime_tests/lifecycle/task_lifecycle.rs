@@ -12696,13 +12696,13 @@ macro_rules! task_lifecycle_manager_tests_items {
     async fn show_store_timeout_does_not_fabricate_item_or_actions() {
         use crate::task_lifecycle::show_read::Phase;
         let rt = runtime();
-        let (entered, release) = install_show_read_stall(&rt, Phase::Store, std::time::Duration::from_secs(3));
+        let (entered, release) = install_show_read_stall(&rt, Phase::Store, std::time::Duration::from_secs(15));
         let shown = rt.dispatch("work.show_composite", json!({"id": "wi_unread", "callerDirectory": rt.core_ctx.project_root})).await.unwrap();
         entered.await.expect("store dependency was reached");
         let _ = release.send(());
         assert!(shown.get("item").is_none() && shown.get("waiting_on_you").is_none(), "{shown}");
         assert_eq!(shown["requestedId"], "wi_unread");
-        assert_eq!(shown["omitted"], json!(["store projection exceeded 1s"]));
+        assert_eq!(shown["omitted"], json!(["store projection exceeded 10s"]));
     }
 
     #[tokio::test]
