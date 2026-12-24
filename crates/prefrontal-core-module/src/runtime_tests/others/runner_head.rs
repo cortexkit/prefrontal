@@ -1144,6 +1144,7 @@ mod fresh_start {
                 composition_digest: "composition".into(),
                 tool_names: vec![],
                 provider_observations: Default::default(),
+                left_out_providers: None,
                 retained_providers: Default::default(),
                 unavailable_system_text: Default::default(),
                 system_text_preset_required: None,
@@ -1260,6 +1261,74 @@ mod fresh_start {
             .unwrap_err();
         assert_eq!(error.code, "root_not_approved", "{error:?}");
         assert!(backend.calls.lock().unwrap().is_empty());
+    }
+
+    /// Composes every start without the module `silent`, and nothing else.
+    struct StartsWithout<'a>(&'a Backend);
+
+    #[async_trait]
+    impl RunnerHeadStartBackend for StartsWithout<'_> {
+        async fn target(&self, request: &AdoptRequest) -> Result<RunnerHeadPlanTarget, ErrorBody> {
+            self.0.target(request).await
+        }
+        async fn compose(
+            &self,
+            request: &AdoptRequest,
+            target: &RunnerHeadPlanTarget,
+            compaction: bool,
+        ) -> Result<crate::fetch_plan::plan::FetchPlan, ErrorBody> {
+            self.0.compose(request, target, compaction).await
+        }
+        async fn compose_start(
+            &self,
+            request: &AdoptRequest,
+            target: &RunnerHeadPlanTarget,
+            compaction: bool,
+        ) -> Result<crate::fetch_plan::plan::FetchPlan, ErrorBody> {
+            use prefrontal_core_store::runner_head_typed::ProviderAbsence;
+            let row = ProviderAbsence::left_out(5, "role.describe", "no answer");
+            let mut plan = self.compose(request, target, compaction).await?;
+            plan.left_out_providers = Some([("silent".to_owned(), row)].into());
+            Ok(plan)
+        }
+        async fn sync_binding(&self) -> Result<(), ErrorBody> {
+            self.0.sync_binding().await
+        }
+        async fn register(&self, binding: &prefrontal_core_store::runner_head::RunnerHeadBinding) {
+            self.0.register(binding).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn a_start_records_the_modules_its_plan_goes_without_and_an_adoption_doesnt() {
+        for started in [true, false] {
+            let (runtime, backend, mut params, _dir) = fixture(ResidenceHarness::OpenCode2);
+            let agent = params["agent_id"].as_str().unwrap().to_owned();
+            let backend = StartsWithout(&backend);
+            if started {
+                runtime
+                    .runner_head_start_using(params, &backend)
+                    .await
+                    .unwrap();
+            } else {
+                params["runner_module"] = json!("thalamus-harness");
+                runtime
+                    .runner_head_adopt_using(params, &backend)
+                    .await
+                    .unwrap();
+            }
+            let store = &backend.0.store;
+            let rows = store.typed_runner_head_provider_absence(&agent).unwrap();
+            assert_eq!(rows.contains_key("silent"), started);
+            assert!(rows
+                .values()
+                .all(|row| row.is_left_out() && row.absent_since_ms == Some(5)));
+            let heads = store.runner_heads_started_without_providers().unwrap();
+            assert_eq!(
+                heads.get("silent"),
+                started.then(|| [agent].into()).as_ref()
+            );
+        }
     }
 
     #[tokio::test]

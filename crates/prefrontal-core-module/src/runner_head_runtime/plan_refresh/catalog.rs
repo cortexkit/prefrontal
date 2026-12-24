@@ -11,7 +11,7 @@ use crate::fetch_plan::{
 };
 use crate::persona::tool_gate::CODEMODE_CAPABILITY;
 use cortexkit_role_tool_provider::describe::RoleDescribe;
-use prefrontal_base::flow_approvals;
+use prefrontal_base::{flow_approvals, runner_head_refresh::started_without_providers};
 use prefrontal_core_store::AlfonsoCoreStore;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -108,7 +108,9 @@ pub(super) struct Changes {
     new_app_server: bool,
     basal_registered: bool,
     new_basal: bool,
-    waiting_move_heads: BTreeSet<String>,
+    /// Heads whose plan came without one of the modules that are ready now:
+    /// after a move, or because their session was started without it.
+    waiting_heads: BTreeSet<String>,
 }
 
 fn provides(entry: &CatalogEntry) -> impl Iterator<Item = &str> {
@@ -231,11 +233,11 @@ impl Changes {
             new_app_server,
             new_basal,
             basal_registered,
-            waiting_move_heads: BTreeSet::new(),
+            waiting_heads: BTreeSet::new(),
         })
     }
 
-    pub(super) fn find_waiting_move_heads(&mut self, store: &AlfonsoCoreStore) {
+    pub(super) fn find_waiting_heads(&mut self, store: &AlfonsoCoreStore) {
         let mut ready_tools = self
             .ready_tools
             .intersection(&self.ready_modules)
@@ -243,12 +245,19 @@ impl Changes {
         if ready_tools.peek().is_none() {
             return;
         }
+        let mut left_out = started_without_providers(store);
+        let started_without: Vec<_> = ready_tools
+            .clone()
+            .filter_map(|module| left_out.remove(module))
+            .flatten()
+            .collect();
         match store.heads_waiting_for_move_tools(ready_tools.map(String::as_str)) {
-            Ok(heads) => self.waiting_move_heads = heads,
+            Ok(heads) => self.waiting_heads = heads,
             Err(error) => {
                 tracing::warn!(%error, "could not read the missing tool providers recorded for moved Fonsos")
             }
         }
+        self.waiting_heads.extend(started_without);
     }
 
     pub(super) async fn describe_new_candidates(
@@ -284,8 +293,7 @@ impl Changes {
 
     /// Whether this change concerns the head `agent`, whose accepted plan uses `plan`.
     pub(super) fn affects(&self, agent: &str, plan: &PlanUse, store: &AlfonsoCoreStore) -> bool {
-        if self.waiting_move_heads.contains(agent)
-            || self.modules.iter().any(|id| plan.uses_module(id))
+        if self.waiting_heads.contains(agent) || self.modules.iter().any(|id| plan.uses_module(id))
         {
             return true;
         }
@@ -338,9 +346,44 @@ impl Changes {
                 .is_ok_and(|tags| tags.iter().any(|tag| missing(tag)))
     }
 
-    pub(super) fn wakes_waiting_move(&self, agent: &str) -> bool {
-        self.waiting_move_heads.contains(agent)
+    pub(super) fn wakes_waiting_head(&self, agent: &str) -> bool {
+        self.waiting_heads.contains(agent)
     }
+}
+
+/// The heads whose session was started without a tool provider that answers
+/// again. A provider that was only stuck comes back without a change in the
+/// module list, so the watcher asks it. Only `role.describe` is read here, once
+/// per provider; the refresh reads the rest under each head's own scope.
+pub(super) async fn heads_with_returned_providers(
+    store: &AlfonsoCoreStore,
+    port: &dyn PreflightPort,
+    heads: &[Arc<Head>],
+) -> BTreeSet<String> {
+    let left_out = started_without_providers(store).into_iter();
+    let asked = left_out.map(|(module, agents)| async move {
+        let live: Vec<_> = heads
+            .iter()
+            .filter(|head| agents.contains(&head.summary.agent_id))
+            .collect();
+        let root = Path::new(&live.first()?.summary.project_root);
+        let reply = tokio::time::timeout(PREFLIGHT_DEADLINE, port.describe(&module, root))
+            .await
+            .ok()?
+            .ok()?;
+        let role = serde_json::from_value::<RoleDescribe>(reply).ok()?;
+        describe_confirms_tool_provider(&role).then(|| {
+            live.iter()
+                .map(|head| head.summary.agent_id.clone())
+                .collect::<Vec<_>>()
+        })
+    });
+    futures_util::future::join_all(asked)
+        .await
+        .into_iter()
+        .flatten()
+        .flatten()
+        .collect()
 }
 
 #[cfg(test)]

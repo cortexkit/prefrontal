@@ -130,7 +130,7 @@ impl ManagerRuntime {
             true,
             &describe,
             probe,
-            true,
+            ProviderWait::All,
         )
         .await
         .map_err(not_sent)

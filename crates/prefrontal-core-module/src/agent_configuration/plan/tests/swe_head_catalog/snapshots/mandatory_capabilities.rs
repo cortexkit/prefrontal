@@ -243,6 +243,36 @@ async fn hooks_that_cannot_be_planned_refuse_the_plan_with_their_reason() {
     }
 }
 
+/// Only the whole plan shows whether a persona's capability is met, so a new
+/// session asks for the answers it lacks until the finished plan holds it.
+#[tokio::test(start_paused = true)]
+async fn a_new_session_waits_only_for_the_silent_modules_its_persona_needs() {
+    const SEARCH: &str = "web.search/v1";
+    let starting = |silent| Services {
+        silent,
+        starting: true,
+        ..Default::default()
+    };
+    let head = untouched(&[SEARCH]).await;
+    let everything = head.plan_with(starting(vec![])).await;
+    let before = tokio::time::Instant::now();
+    let plan = head.plan_with(starting(vec!["cerebellum"])).await;
+    assert_eq!(before.elapsed(), Duration::from_secs(30));
+    let items = |plan: &FetchPlan, without: &str| {
+        let items = plan.value["tool_items"].as_array().unwrap().iter();
+        let items = items.filter(|item| item["provider"] != without);
+        items.cloned().collect::<Vec<_>>()
+    };
+    assert!(!plan.value["tool_items"].to_string().contains("cerebellum"));
+    assert_eq!(items(&plan, ""), items(&everything, "cerebellum"));
+
+    let before = tokio::time::Instant::now();
+    let error = head.refused(starting(vec!["cerebellum", "plexus"])).await;
+    assert_eq!(before.elapsed(), Duration::from_secs(75));
+    assert_eq!(error.code, prefrontal_base::runner_head::PROVIDER_LATE);
+    assert_eq!(error.detail.unwrap()["provider"], "cerebellum");
+}
+
 #[tokio::test]
 async fn a_plan_with_the_hooks_meets_the_capability_and_changes_no_tool() {
     let without = Services {
@@ -458,7 +488,7 @@ fn worker_services(rules: Option<Rules>, tools: &[(&str, &[&str])]) -> (Vec<Valu
         fixture_catalogs: BTreeMap::from([("aft".into(), aft)]),
         ..Default::default()
     };
-    (modules, SnapshotPort(port, Vec::new(), rules))
+    (modules, SnapshotPort(port, Mutex::default(), rules))
 }
 
 #[tokio::test(start_paused = true)]

@@ -572,6 +572,10 @@ pub struct FetchPlan {
     /// Every tool name in the session, sorted.
     pub tool_names: Vec<String>,
     pub provider_observations: super::provider::ProviderObservations,
+    /// The listed providers that a new session's plan goes without because
+    /// they were silent or refused. `None` for every other plan.
+    pub left_out_providers:
+        Option<BTreeMap<String, prefrontal_core_store::runner_head_typed::ProviderAbsence>>,
     /// See [`PlanSpec::retained_providers`].
     pub retained_providers: BTreeSet<String>,
     pub unavailable_system_text: BTreeSet<String>,
@@ -964,6 +968,7 @@ pub fn build_plan(spec: &PlanSpec) -> Result<FetchPlan, PlanError> {
         identity,
         tool_names: owners.keys().map(|name| (*name).to_owned()).collect(),
         provider_observations: spec.provider_observations.clone(),
+        left_out_providers: None,
         retained_providers: spec.retained_providers.clone(),
         unavailable_system_text: spec.unavailable_system_text.clone(),
         system_text_preset_required: None,

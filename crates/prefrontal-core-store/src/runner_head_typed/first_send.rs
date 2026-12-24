@@ -60,6 +60,14 @@ impl PreparedFirstSend {
         self.plan = self.plan.with_route_projection(routes);
         self
     }
+
+    pub fn with_absences(
+        mut self,
+        absences: Option<std::collections::BTreeMap<String, super::ProviderAbsence>>,
+    ) -> Self {
+        self.plan = self.plan.with_absences(absences);
+        self
+    }
 }
 
 fn read(conn: &Connection, agent: &str) -> rusqlite::Result<Option<FirstSend>> {
@@ -127,6 +135,7 @@ impl AlfonsoCoreStore {
         now_ms: i64,
         guard: Option<&crate::catalog_plan::Guard>,
         routes: Option<super::RouteProjection>,
+        absences: Option<std::collections::BTreeMap<String, super::ProviderAbsence>>,
     ) -> Result<bool, CoreStoreError> {
         let agent = &previous.agent_id;
         if !previous.is_pending_broca_start()
@@ -137,8 +146,9 @@ impl AlfonsoCoreStore {
         {
             return Ok(false);
         }
-        let plan =
-            PreparedPlan::new(&next.plan_identity, &next.plan)?.with_route_projection(routes);
+        let plan = PreparedPlan::new(&next.plan_identity, &next.plan)?
+            .with_route_projection(routes)
+            .with_absences(absences);
         let app_server = encode(app_server).map_err(error)?;
         let model = encode(&next.model).map_err(error)?;
         self.with_conn(|conn| {

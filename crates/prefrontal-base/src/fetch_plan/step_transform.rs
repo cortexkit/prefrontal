@@ -222,7 +222,8 @@ pub(super) async fn compose<P: PreflightPort>(
         let awaited = needs.awaited.contains(module) || dependent(module);
         if awaited {
             preflighter.begin_fetch(module, TRANSFORM_DECLARE);
-        } else if left_out.lock().unwrap().contains(module) {
+        } else if preflighter.left_out.contains(module) || left_out.lock().unwrap().contains(module)
+        {
             return (module, None);
         }
         let limit = needs.limit.filter(|_| !awaited);
@@ -234,7 +235,13 @@ pub(super) async fn compose<P: PreflightPort>(
     .await;
     for (module, answer) in answers {
         let unanswered = matches!(&answer, Some(Err(error)) if error.is_retryable());
-        let subscriptions = declared(module, preset, answer);
+        let subscriptions = if answer.is_none() && preflighter.left_out.contains(module) {
+            // The plan goes without this module, so not even hooks that it
+            // declared before are planned.
+            Err(UnservedReason::NotAnswering)
+        } else {
+            declared(module, preset, answer)
+        };
         let missing = subscriptions == Err(UnservedReason::NotAnswering);
         if needs.awaited.contains(module) {
             preflighter.finish_fetch(module, TRANSFORM_DECLARE, unanswered);

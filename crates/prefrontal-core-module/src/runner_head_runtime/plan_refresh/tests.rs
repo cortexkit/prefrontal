@@ -232,6 +232,7 @@ impl RunnerHeadStartBackend for Backend {
             value: binding.plan,
             tool_names: vec![],
             provider_observations: Default::default(),
+            left_out_providers: None,
             retained_providers: Default::default(),
             unavailable_system_text: Default::default(),
             system_text_preset_required: preset_required,
@@ -492,6 +493,111 @@ async fn runner_head_refresh_chat_recomposes_when_the_scoped_catalog_adds_and_re
         composed_tool_names(&sent[1]["plan"], CHAT_GATEWAY).count(),
         0
     );
+}
+
+/// Record that the session of `agent` was started without [`PROVIDER`].
+fn start_without_provider(manager: &ManagerRuntime, agent: &str) {
+    use prefrontal_core_store::runner_head_typed::ProviderAbsence;
+    let binding = manager.store.runner_head_binding(agent).unwrap().unwrap();
+    let row = ProviderAbsence::left_out(1, "role.describe", "no answer");
+    assert!(manager
+        .store
+        .record_typed_runner_head_provider_absence(
+            &binding,
+            &Default::default(),
+            &[(PROVIDER.to_owned(), row)].into(),
+        )
+        .unwrap());
+}
+
+/// The restart of a module that no plan uses concerns only the heads that were
+/// started without it.
+#[tokio::test]
+async fn a_restarted_module_recomposes_the_head_that_was_started_without_it() {
+    let (manager, mut backend, heads, _dir) =
+        fixture_with_plans(ResidenceHarness::OpenCode2, |_, plan| {
+            plan["readers"] = json!([]);
+        });
+    backend.selection_only = true;
+    let agent = &heads[1];
+    start_without_provider(&manager, agent);
+
+    let (snapshots, updates) = watch::channel(None);
+    let dirty = reactive::Dirty::default();
+    let mut collector = pin!(reactive::collect(&dirty, updates.clone()));
+    let mut compositions = Compositions::new(updates);
+    for (generation, spawn) in [(1, 1), (2, 2)] {
+        catalog::publish(&snapshots, provider_catalog(generation, Some(spawn)));
+        assert!(futures_util::poll!(&mut collector).is_pending());
+    }
+    let pass = manager
+        .refresh_runner_heads(
+            dirty.take(),
+            &mut HeadPlans::default(),
+            &mut compositions,
+            &backend,
+        )
+        .await;
+    assert_eq!(pass.refreshed, BTreeSet::from([agent.clone()]));
+    assert_eq!(*backend.composed.lock().unwrap(), [agent.clone()]);
+}
+
+/// A module that was only stuck answers again without a change in the module list.
+#[tokio::test]
+async fn the_watcher_asks_a_left_out_module_once_for_all_its_heads() {
+    use crate::fetch_plan::preflight::{PreflightError, PreflightPort};
+    type Reply<'a> = std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<Value, PreflightError>> + Send + 'a>,
+    >;
+    #[derive(Default)]
+    struct Port {
+        answers: bool,
+        asked: Mutex<Vec<String>>,
+    }
+    impl PreflightPort for Port {
+        fn catalog<'a>(&'a self, _: &'a str, _: &'a std::path::Path, _: Value) -> Reply<'a> {
+            unreachable!("only role.describe is read")
+        }
+        fn describe<'a>(&'a self, module: &'a str, _: &'a std::path::Path) -> Reply<'a> {
+            self.asked.lock().unwrap().push(module.to_owned());
+            let answers = self.answers;
+            Box::pin(async move {
+                if answers {
+                    return Ok(json!({"implementation_version":"test","majors":[{
+                        "version":"tool-provider/v1","stability":"alpha",
+                        "ops":["role.describe","tool.catalog"]}]}));
+                }
+                Err(PreflightError::Timeout {
+                    module: module.into(),
+                    stage: "role.describe",
+                    elapsed_ms: 6_000,
+                })
+            })
+        }
+    }
+
+    let (manager, _, heads, _dir) = fixture();
+    let live = HeadPlans::default().live(&manager.store).unwrap();
+    let ask = |port: Port| {
+        let (manager, live) = (&manager, &live);
+        async move {
+            let heads = catalog::heads_with_returned_providers(&manager.store, &port, live).await;
+            (heads, port.asked.into_inner().unwrap())
+        }
+    };
+    let answers = || Port {
+        answers: true,
+        ..Port::default()
+    };
+    assert_eq!(ask(answers()).await, (BTreeSet::new(), vec![]));
+
+    let waiting = BTreeSet::from([heads[0].clone(), heads[2].clone()]);
+    for agent in &waiting {
+        start_without_provider(&manager, agent);
+    }
+    let asked = vec![PROVIDER.to_owned()];
+    assert_eq!(ask(Port::default()).await, (BTreeSet::new(), asked.clone()));
+    assert_eq!(ask(answers()).await, (waiting, asked));
 }
 
 #[tokio::test]

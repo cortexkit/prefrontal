@@ -677,7 +677,8 @@ impl ManagerRuntime {
                     crate::message_marks::strip_creating_send(&mut request);
                     let prepared = PreparedFirstSend::new(&replacement.plan_identity, &request)
                         .map_err(|error| refuse("runner_head_store", error.to_string()))?
-                        .with_route_projection(fresh.head_route_projection);
+                        .with_route_projection(fresh.head_route_projection)
+                        .with_absences(fresh.left_out_providers);
                     if !self
                         .store
                         .replace_typed_runner_head_first_send(

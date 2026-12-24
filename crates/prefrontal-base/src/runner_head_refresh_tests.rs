@@ -3454,6 +3454,7 @@ fn composed_with_catalog(plan: &Value, catalog_digest: &str) -> crate::fetch_pla
         value,
         tool_names: vec![],
         provider_observations: [("provider".to_owned(), ProviderObservation::Available)].into(),
+        left_out_providers: None,
         retained_providers: Default::default(),
         unavailable_system_text: Default::default(),
         system_text_preset_required: None,

@@ -106,11 +106,11 @@ impl Rules {
     }
 }
 
-struct SnapshotPort(ProviderPort, Vec<&'static str>, Option<Rules>);
+struct SnapshotPort(ProviderPort, Mutex<Vec<&'static str>>, Option<Rules>);
 
 impl SnapshotPort {
     fn check(&self, module: &str, stage: &'static str) -> Result<(), PreflightError> {
-        if self.1.contains(&module) {
+        if self.1.lock().unwrap().contains(&module) {
             return Err(PreflightError::Timeout {
                 module: module.into(),
                 stage,
@@ -356,7 +356,7 @@ impl Head {
                     fixture_catalogs: answers,
                     ..Default::default()
                 },
-                services.silent,
+                Mutex::new(services.silent),
                 services.rules,
             ),
             "test",
@@ -377,18 +377,60 @@ impl Head {
             variant: None,
             service_tier: None,
         };
-        let mut spec = compose_head_spec(
+        let deadline = crate::fetch_plan::production::launch_preflight_deadline();
+        let attempt = || {
+            self.compose_once(
+                input,
+                &preflighter,
+                modules.clone(),
+                &model,
+                services.step_hooks,
+                services
+                    .ability
+                    .map(|delivery| (delivery, services.ability_unread)),
+                deadline,
+            )
+        };
+        if !services.starting {
+            return attempt().await;
+        }
+        prefrontal_base::fetch_plan::new_session::compose(
             &preflighter,
+            &self.agent,
+            &modules,
+            self.root(),
+            false,
+            deadline,
+            attempt,
+        )
+        .await
+        .map(|(composed, _)| composed)
+    }
+
+    /// One attempt at the plan. `ability` is the delivery of the ability tool,
+    /// and whether its provider stops answering just before it is asked for it.
+    async fn compose_once(
+        &self,
+        input: &HeadPlanInput,
+        preflighter: &Preflighter<SnapshotPort>,
+        mut modules: Vec<Value>,
+        model: &crate::runner_head::ModelRef,
+        step_hooks: prefrontal_base::fetch_plan::plan::StepHooks,
+        ability: Option<(ConfigurationDelivery, bool)>,
+        deadline: tokio::time::Instant,
+    ) -> Result<(PlanSpec, FetchPlan, Vec<Value>, PlanModel), ErrorBody> {
+        let mut spec = compose_head_spec(
+            preflighter,
             &modules,
             self.root(),
             "thalamus-harness",
-            &model,
+            model,
             prefrontal_base::fetch_plan::plan::RunnerCapabilities {
-                step_hooks: services.step_hooks,
+                step_hooks,
                 ..Default::default()
             },
             None,
-            crate::fetch_plan::production::launch_preflight_deadline(),
+            deadline,
         )
         .await?;
         if self.chat_reply {
@@ -449,7 +491,7 @@ impl Head {
         }
         let service = service_entries(&modules);
         crate::fetch_plan::production::add_cerebellum_head_tools(
-            &preflighter,
+            preflighter,
             &mut spec,
             &service,
             self.root(),
@@ -457,14 +499,14 @@ impl Head {
         )
         .await;
         crate::fetch_plan::production::add_plexus_head_tools(
-            &preflighter,
+            preflighter,
             &mut spec,
             &service,
             self.root(),
             &plexus,
         )
         .await;
-        if services.ability.is_some() {
+        if ability.is_some() {
             use prefrontal_base::{
                 fetch_plan::provider::ProviderObservation,
                 runner_head_tools::{cerebellum_head_observation, ABILITY_USE},
@@ -475,15 +517,16 @@ impl Head {
             );
         }
         self.runtime
-            .configure_head_plan_from(input, &mut spec, &preflighter, &service, self.root())
+            .configure_head_plan_from(input, &mut spec, preflighter, &service, self.root())
             .await?;
-        if let Some(delivery) = services.ability {
-            if services.ability_unread {
-                preflighter.port_mut_for_tests().1.push("cerebellum");
+        if let Some((delivery, unread)) = ability {
+            if unread {
+                let silent = &preflighter.port_for_tests().1;
+                silent.lock().unwrap().push("cerebellum");
                 preflighter.cache.invalidate_all();
             }
             crate::fetch_plan::production::add_ability_head_tool(
-                &preflighter,
+                preflighter,
                 &mut spec,
                 &service,
                 self.root(),

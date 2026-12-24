@@ -18,6 +18,17 @@ pub(super) struct PriorPlans<'a> {
     pub applied_unknown: bool,
 }
 
+/// The agents whose session was started without a tool provider that hasn't
+/// answered since, by provider.
+pub fn started_without_providers(store: &AlfonsoCoreStore) -> BTreeMap<String, BTreeSet<String>> {
+    store
+        .runner_heads_started_without_providers()
+        .unwrap_or_else(|error| {
+            tracing::warn!(%error, "could not read the tool providers that sessions were started without");
+            BTreeMap::new()
+        })
+}
+
 /// Every provider whose items or tool choices `plan` records. A provider whose
 /// tools all run in programs can have a choice without having an item.
 fn recorded_providers(plan: &Value) -> BTreeSet<String> {
@@ -102,10 +113,19 @@ pub(super) fn decide(
         state.remove(prefrontal_core::LEGACY_MODULE_ID);
     }
     // An accepted plan used in place of unknown applied bytes cannot show
-    // which withdrawals the runner's applied plan still needs.
-    if !applied_unknown {
-        state.retain(|provider, _| providers.contains(provider));
-    }
+    // which withdrawals the runner's applied plan still needs. A provider that
+    // the session was started without isn't in its plans, and its row stays
+    // until it answers.
+    state.retain(|provider, absence| {
+        providers.contains(provider)
+            || if absence.is_left_out() {
+                observations
+                    .get(provider)
+                    .is_some_and(ProviderObservation::is_unanswered)
+            } else {
+                applied_unknown
+            }
+    });
     let mut retained = BTreeSet::new();
     let search_admission_known = PLEXUS_HEAD_SEARCH
         .iter()

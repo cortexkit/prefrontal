@@ -10,6 +10,7 @@
 //!   composed session, checked before any worktree exists;
 //! - [`required`]: the capabilities a session can't go without, met by a tool
 //!   or by a module's hooks;
+//! - [`new_session`]: which tool providers a new session waits for;
 //! - [`admission`]: the runner gate, putting a plan on a first send, and the
 //!   baseline the runner froze;
 //! - [`head`]: the rules a Broca head driver sends by (no such driver yet);
@@ -30,6 +31,7 @@ pub mod head;
 pub mod head_selection;
 pub mod head_text_tools;
 pub mod head_tool_groups;
+pub mod new_session;
 pub mod persona_check;
 mod persona_tools;
 pub use persona_tools::active_persona_tool_tags;

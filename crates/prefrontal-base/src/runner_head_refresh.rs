@@ -43,6 +43,7 @@ pub use pending::{flush_state, pending_changes, pending_changes_with_wait, waiti
 mod pass;
 #[path = "runner_head_provider_refresh.rs"]
 mod providers;
+pub use providers::started_without_providers;
 #[path = "runner_head_schema_refresh.rs"]
 pub mod schema_change;
 #[path = "runner_head_scope_parking.rs"]

@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -189,7 +189,29 @@ pub struct ProviderAbsence {
     pub last_usable: Option<Value>,
 }
 
+const LEFT_OUT: &str = "left_out";
+
 impl ProviderAbsence {
+    /// A listed provider that a session was started without, because it gave no
+    /// answer or refused. The session's plan doesn't name it.
+    pub fn left_out(now_ms: i64, stage: &str, reason: &str) -> Self {
+        Self {
+            absent_since_ms: Some(now_ms),
+            diagnostics: Some(ProviderDiagnostic {
+                action: LEFT_OUT.into(),
+                stage: stage.into(),
+                reason: reason.into(),
+            }),
+            last_usable: None,
+        }
+    }
+
+    pub fn is_left_out(&self) -> bool {
+        self.diagnostics
+            .as_ref()
+            .is_some_and(|diagnostic| diagnostic.action == LEFT_OUT)
+    }
+
     pub fn removal(&self) -> Option<&ProviderDiagnostic> {
         self.diagnostics
             .as_ref()
@@ -444,6 +466,27 @@ impl AlfonsoCoreStore {
     ) -> Result<BTreeMap<String, ProviderAbsence>, CoreStoreError> {
         self.with_read(|conn| read_providers(conn, agent))
             .map_err(error)
+    }
+
+    /// The agents whose session was started without a provider that hasn't
+    /// answered since, by provider.
+    pub fn runner_heads_started_without_providers(
+        &self,
+    ) -> Result<BTreeMap<String, BTreeSet<String>>, CoreStoreError> {
+        self.with_read(|conn| {
+            let mut query = conn.prepare_cached(
+                "SELECT provider, agent_id FROM runner_head_provider_absence
+                 WHERE json_extract(diagnostics_json, '$.action') = ?1",
+            )?;
+            let rows = query.query_map([LEFT_OUT], |row| Ok((row.get(0)?, row.get(1)?)))?;
+            let mut heads: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+            for row in rows {
+                let (provider, agent) = row?;
+                heads.entry(provider).or_default().insert(agent);
+            }
+            Ok(heads)
+        })
+        .map_err(error)
     }
 
     pub fn record_typed_runner_head_provider_absence(

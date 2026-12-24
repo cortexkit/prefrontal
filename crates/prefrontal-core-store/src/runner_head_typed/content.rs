@@ -30,6 +30,7 @@ pub struct PreparedPlan {
     pub(super) tool_definitions: Option<super::ToolDefinitions>,
     pub(super) route_projection: Option<super::RouteProjection>,
     pub(super) inherit_routes: bool,
+    pub(super) absences: Option<BTreeMap<String, super::ProviderAbsence>>,
 }
 
 fn templates(plan: &mut Value) -> impl Iterator<Item = (usize, &mut Value)> {
@@ -87,6 +88,7 @@ impl PreparedPlan {
             tool_definitions: None,
             route_projection: None,
             inherit_routes: false,
+            absences: None,
         })
     }
 
@@ -107,6 +109,16 @@ impl PreparedPlan {
 
     pub fn with_route_projection(mut self, projection: Option<super::RouteProjection>) -> Self {
         self.route_projection = projection;
+        self
+    }
+
+    /// Record, together with the plan a session starts with, the providers it
+    /// goes without. `None` leaves the recorded absences as they are.
+    pub fn with_absences(
+        mut self,
+        absences: Option<BTreeMap<String, super::ProviderAbsence>>,
+    ) -> Self {
+        self.absences = absences;
         self
     }
 

@@ -177,7 +177,8 @@ fn head_route_projection_replaces_pending_broca_start_on_equal_plan_bytes() {
             &json!({}),
             2,
             None,
-            Some(b.clone())
+            Some(b.clone()),
+            None,
         )
         .unwrap());
     assert_eq!(

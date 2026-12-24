@@ -300,6 +300,7 @@ impl RunnerHeadStartBackend for FixtureRunner<'_> {
             tool_routes: Default::default(),
             tool_names: vec![],
             provider_observations: Default::default(),
+            left_out_providers: None,
             retained_providers: Default::default(),
             unavailable_system_text: Default::default(),
             system_text_preset_required: None,

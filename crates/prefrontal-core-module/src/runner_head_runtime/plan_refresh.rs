@@ -6,7 +6,10 @@ use crate::runner_head_refresh::{head_lock, watcher_pass_line, RefreshAction};
 use plans::{HeadPlans, PlanUse};
 use prefrontal_core_store::runner_head::RunnerHeadBinding;
 use std::time::Duration;
-use std::{collections::BTreeSet, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 use subc_client_rs::CatalogList;
 use tokio::sync::{oneshot, watch, Notify};
 use tokio::time::Instant;
@@ -152,10 +155,12 @@ async fn watch_refresh(
                 std::future::pending::<()>().await;
             }
         };
+        let mut ask_left_out = false;
         let scheduled = tokio::select! {
             _ = dirty.ready.notified() => None,
             _ = roster.tick() => {
                 manager.sync_refresh_roster(&mut schedule, &mut head_plans, &mut compositions);
+                ask_left_out = true;
                 None
             },
             _ = schedule::EXPLICIT_REFRESHED.notified() => {
@@ -175,6 +180,11 @@ async fn watch_refresh(
             .await;
         let mut batch = dirty.take();
         batch.heads.extend(retries.take_due(Instant::now()));
+        if ask_left_out {
+            batch
+                .heads
+                .extend(manager.heads_with_returned_providers(&mut head_plans).await);
+        }
         if let Some(agent) = &scheduled {
             // Advance even if this refresh panics. Retrying an overdue timer
             // immediately would turn one broken head into a busy loop.
@@ -244,8 +254,16 @@ pub(super) async fn admit_plan(
     now: i64,
     guard: Option<&prefrontal_core_store::catalog_plan::Guard>,
     routes: Option<prefrontal_core_store::runner_head_typed::RouteProjection>,
+    left_out: Option<BTreeMap<String, prefrontal_core_store::runner_head_typed::ProviderAbsence>>,
 ) -> Result<prefrontal_core_store::runner_head::RunnerHeadBinding, ErrorBody> {
-    match store.record_rechecked_runner_head_plan_mode(binding, probe, now, guard, routes.clone()) {
+    match store.record_started_runner_head_plan(
+        binding,
+        probe,
+        now,
+        guard,
+        routes.clone(),
+        left_out.clone(),
+    ) {
         Err(super::RunnerHeadAdmissionError::InProgress) => {
             if let Err(error) = super::wait_for_conversion(store, &binding.agent_id).await {
                 // If conversion failed, admission may still replace the stored
@@ -255,7 +273,7 @@ pub(super) async fn admit_plan(
                 }
             }
             store
-                .record_rechecked_runner_head_plan_mode(binding, probe, now, guard, routes)
+                .record_started_runner_head_plan(binding, probe, now, guard, routes, left_out)
                 .map_err(super::admission_error)
         }
         result => result.map_err(super::admission_error),
@@ -281,6 +299,19 @@ impl ManagerRuntime {
         }
     }
 
+    async fn heads_with_returned_providers(&self, plans: &mut HeadPlans) -> BTreeSet<String> {
+        match plans.live(&self.store) {
+            Ok(heads) => {
+                let port = SubcPreflightPort::new(self.connection_file());
+                catalog::heads_with_returned_providers(&self.store, &port, &heads).await
+            }
+            Err(error) => {
+                tracing::warn!(%error, "Cannot list runner-hosted heads for refresh");
+                BTreeSet::new()
+            }
+        }
+    }
+
     async fn refresh_runner_heads(
         &self,
         mut batch: reactive::Batch,
@@ -293,7 +324,7 @@ impl ManagerRuntime {
             match plans.live(&self.store) {
                 Ok(heads) => {
                     if let Some(change) = &mut batch.catalog {
-                        change.find_waiting_move_heads(&self.store);
+                        change.find_waiting_heads(&self.store);
                         change
                             .describe_new_candidates(
                                 &SubcPreflightPort::new(self.connection_file()),
@@ -402,7 +433,7 @@ impl ManagerRuntime {
             Ok(Some(outcome)) if outcome.action == RefreshAction::Unchanged => {
                 // A resumed archive can already have the provider in its accepted binding.
                 // An unchanged refresh won't write the binding again to clear the wait.
-                if change.is_some_and(|change| change.wakes_waiting_move(agent)) {
+                if change.is_some_and(|change| change.wakes_waiting_head(agent)) {
                     if let Err(error) = self.store.clear_admitted_move_tools(agent) {
                         tracing::warn!(agent_id = agent, %error, "could not clear the missing tool providers recorded for a moved Fonso");
                     }

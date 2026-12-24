@@ -1109,9 +1109,27 @@ impl AlfonsoCoreStore {
         routes: Option<crate::runner_head_typed::RouteProjection>,
     ) -> Result<RunnerHeadBinding, crate::runner_head_typed::conversion::RunnerHeadAdmissionError>
     {
+        self.record_started_runner_head_plan(binding, probe, now_ms, guard, routes, None)
+    }
+
+    /// Like [`Self::record_rechecked_runner_head_plan_mode`], and in the same
+    /// transaction the providers that a new session's plan goes without.
+    pub fn record_started_runner_head_plan(
+        &self,
+        binding: &RunnerHeadBinding,
+        probe: bool,
+        now_ms: i64,
+        guard: Option<&crate::catalog_plan::Guard>,
+        routes: Option<crate::runner_head_typed::RouteProjection>,
+        absences: Option<
+            std::collections::BTreeMap<String, crate::runner_head_typed::ProviderAbsence>,
+        >,
+    ) -> Result<RunnerHeadBinding, crate::runner_head_typed::conversion::RunnerHeadAdmissionError>
+    {
         let plan =
             crate::runner_head_typed::PreparedPlan::new(&binding.plan_identity, &binding.plan)?
-                .with_route_projection(routes);
+                .with_route_projection(routes)
+                .with_absences(absences);
         self.record_runner_head_plan_mode_inner(binding, probe, now_ms, Some(&plan), guard)
     }
 

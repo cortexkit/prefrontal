@@ -656,6 +656,61 @@ async fn daemon_absence_keeps_items_until_grace_expires() {
     assert_eq!(detail["provider_removals"], json!([]));
 }
 
+/// The session was started without the module. Its row waits for an answer,
+/// however long that takes, and the answer brings the tools.
+#[tokio::test]
+async fn a_module_the_session_was_started_without_joins_the_plan_when_it_answers() {
+    use prefrontal_core_store::runner_head_typed::ProviderAbsence;
+
+    for later in [
+        Probe::DescribeTimeout,
+        Probe::CatalogTimeout,
+        Probe::Warming,
+        Probe::CatalogRefused,
+    ] {
+        let (store, mut binding) = setup();
+        let started = composed(Probe::DescribeTimeout).await;
+        assert!(!started.value.to_string().contains("ctx_search"));
+        binding.plan = started.value.clone();
+        binding.plan_identity = started.identity.clone();
+        let row = ProviderAbsence::left_out(1, "role.describe", "no answer");
+        store
+            .record_started_runner_head_plan(
+                &binding,
+                false,
+                1,
+                None,
+                None,
+                Some([("magic-context".to_owned(), row.clone())].into()),
+            )
+            .unwrap();
+        store
+            .mark_runner_head_adopted("head", &binding.plan_identity, 1)
+            .unwrap();
+        let rows = || store.typed_runner_head_provider_absence("head").unwrap();
+        assert_eq!(rows()["magic-context"], row);
+
+        // A refresh that gets no answer either changes nothing.
+        let candidate = composed(later).await;
+        let quiet = runner(vec![]);
+        refresh_composed(&store, &binding, &quiet, &candidate, None, false, 9_000_000)
+            .await
+            .unwrap();
+        assert!(quiet.calls.lock().unwrap().is_empty());
+        assert_eq!(rows()["magic-context"], row);
+
+        let answered = composed(Probe::Ready).await;
+        let runner = runner(vec![accepted(1, Policy::OnPrefixRebuild)]);
+        refresh_composed(&store, &binding, &runner, &answered, None, false, 9_000_001)
+            .await
+            .unwrap();
+        let calls = runner.calls.lock().unwrap();
+        assert_eq!(calls[0].1["plan"], answered.value);
+        assert_eq!(calls[0].1["policy"], "on_prefix_rebuild");
+        assert!(rows().is_empty());
+    }
+}
+
 #[tokio::test]
 async fn successful_catalog_tool_drop_is_not_retained() {
     let (store, binding, _) = setup_head().await;

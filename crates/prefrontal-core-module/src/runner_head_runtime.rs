@@ -7,6 +7,7 @@ use prefrontal_core_store::hire_request::ROOTLESS_WORKSPACE_UNAVAILABLE;
 use prefrontal_core_store::runner_head_typed::{
     conversion::RunnerHeadAdmissionError, PreparedFirstSend,
 };
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -360,6 +361,14 @@ impl RunnerHeadPort for SubcRunnerHeadPort {
             .store
             .runner_head_is_probe(&binding.agent_id)
             .map_err(|error| refuse("runner_head_store", error.to_string()))?;
+        let wait = if refresh {
+            ProviderWait::Never
+        } else if binding.is_pending_broca_start() && !probe {
+            // The first message still starts the session.
+            ProviderWait::NeededOnly
+        } else {
+            ProviderWait::All
+        };
         self.manager
             .compose_runner_head_plan_mode(
                 &self.root,
@@ -370,7 +379,7 @@ impl RunnerHeadPort for SubcRunnerHeadPort {
                 !refresh || !refused_plan["compaction_item"].is_null(),
                 &describe,
                 probe,
-                !refresh,
+                wait,
             )
             .await
             .map(Some)
@@ -879,6 +888,16 @@ pub(crate) trait RunnerHeadStartBackend: Send + Sync {
         target: &RunnerHeadPlanTarget,
         compaction: bool,
     ) -> Result<crate::fetch_plan::plan::FetchPlan, ErrorBody>;
+    /// Compose for a session that `runner_head.start` begins. It may go on
+    /// without a silent provider that it doesn't need.
+    async fn compose_start(
+        &self,
+        request: &AdoptRequest,
+        target: &RunnerHeadPlanTarget,
+        compaction: bool,
+    ) -> Result<crate::fetch_plan::plan::FetchPlan, ErrorBody> {
+        self.compose(request, target, compaction).await
+    }
     async fn compose_refresh(
         &self,
         request: &AdoptRequest,
@@ -905,6 +924,25 @@ pub(crate) trait RunnerHeadStartBackend: Send + Sync {
 
 #[async_trait]
 impl RunnerHeadStartBackend for ManagerRuntime {
+    async fn compose_start(
+        &self,
+        request: &AdoptRequest,
+        target: &RunnerHeadPlanTarget,
+        compaction: bool,
+    ) -> Result<crate::fetch_plan::plan::FetchPlan, ErrorBody> {
+        self.compose_runner_head_plan_mode(
+            &target.root,
+            &request.runner_module,
+            &request.model,
+            target.runner_capabilities,
+            target.head_scope.clone(),
+            compaction,
+            &target.describe,
+            false,
+            ProviderWait::NeededOnly,
+        )
+        .await
+    }
     async fn compose_refresh(
         &self,
         request: &AdoptRequest,
@@ -921,7 +959,7 @@ impl RunnerHeadStartBackend for ManagerRuntime {
             compaction,
             &target.describe,
             probe,
-            false,
+            ProviderWait::Never,
         )
         .await
     }
@@ -940,7 +978,7 @@ impl RunnerHeadStartBackend for ManagerRuntime {
             compaction,
             &target.describe,
             true,
-            true,
+            ProviderWait::All,
         )
         .await
     }
@@ -1919,7 +1957,7 @@ impl ManagerRuntime {
                 let plan = if probe {
                     backend.compose_probe(&resolved, &target, true).await?
                 } else {
-                    backend.compose(&resolved, &target, true).await?
+                    backend.compose_start(&resolved, &target, true).await?
                 };
                 let binding = prefrontal_core_store::runner_head::RunnerHeadBinding {
                     agent_id: request.agent_id.clone(),
@@ -1945,6 +1983,7 @@ impl ManagerRuntime {
                             now,
                             plan.catalog_guard.as_ref(),
                             plan.head_route_projection,
+                            plan.left_out_providers,
                         )
                         .map_err(|error| refuse("runner_head_store", error.to_string()))?
                     {
@@ -1960,6 +1999,7 @@ impl ManagerRuntime {
                         now,
                         plan.catalog_guard.as_ref(),
                         plan.head_route_projection,
+                        plan.left_out_providers,
                     )
                     .await?;
                     self.store
@@ -2013,7 +2053,7 @@ impl ManagerRuntime {
                 let fresh = if probe {
                     backend.compose_probe(&resolved, &target, true).await?
                 } else {
-                    backend.compose(&resolved, &target, true).await?
+                    backend.compose_start(&resolved, &target, true).await?
                 };
                 if fresh.identity != binding.plan_identity {
                     binding = self
@@ -2127,6 +2167,7 @@ impl ManagerRuntime {
             now,
             plan.catalog_guard.as_ref(),
             plan.head_route_projection,
+            None,
         )
         .await?;
         // Hold only once the plan composed, so a refused prepare holds nothing.
@@ -2243,6 +2284,7 @@ impl ManagerRuntime {
             crate::clock::now_ms(),
             plan.catalog_guard.as_ref(),
             plan.head_route_projection.clone(),
+            None,
         )
         .await?;
         // The binding makes the runner a carrier of the head's scope, which its
@@ -2578,6 +2620,7 @@ impl ManagerRuntime {
             crate::clock::now_ms(),
             catalog_guard.as_ref(),
             head_route_projection,
+            None,
         )
         .await?;
         if broca_probe {
@@ -2993,7 +3036,7 @@ impl ManagerRuntime {
             compaction,
             describe,
             probe,
-            true,
+            ProviderWait::All,
         )
         .await
     }
@@ -3008,7 +3051,7 @@ impl ManagerRuntime {
         compaction: bool,
         describe: &Value,
         probe: bool,
-        require_complete_fetches: bool,
+        wait: ProviderWait,
     ) -> Result<crate::fetch_plan::plan::FetchPlan, ErrorBody> {
         self.compose_runner_head_plan_on_catalog(
             root,
@@ -3019,7 +3062,7 @@ impl ManagerRuntime {
             compaction,
             describe,
             probe,
-            require_complete_fetches,
+            wait,
         )
         .await
         .map(|(plan, _)| plan)
@@ -3037,10 +3080,11 @@ impl ManagerRuntime {
         compaction: bool,
         describe: &Value,
         probe: bool,
-        require_complete_fetches: bool,
+        wait: ProviderWait,
     ) -> Result<(crate::fetch_plan::plan::FetchPlan, Vec<Value>), ErrorBody> {
-        let (configuration, persona_options) =
-            self.capture_runner_head_persona(&head_scope.agent_id, root, probe)?;
+        let require_complete_fetches = wait != ProviderWait::Never;
+        let captured = self.capture_runner_head_persona(&head_scope.agent_id, root, probe)?;
+        let (configuration, _) = &captured;
         // A read-only probe keeps its own fixed tools and isn't configured.
         let mandatory: Vec<String> = configuration
             .as_ref()
@@ -3137,6 +3181,69 @@ impl ManagerRuntime {
         } else {
             preflighter.with_catalog_persona(&self.store, &head_scope.agent_id)?
         };
+        let attempt = PlanAttempt {
+            preflighter: &preflighter,
+            modules: &modules,
+            root,
+            runner_module,
+            model,
+            runner_capabilities,
+            head_scope: &head_scope,
+            compaction,
+            describe,
+            probe,
+            same_reader_binding,
+            preset_required: &preset_required,
+            deadline,
+        };
+        if wait != ProviderWait::NeededOnly {
+            let plan = self.compose_plan_attempt(&attempt, captured).await?;
+            return Ok((plan, modules));
+        }
+        // An attempt uses up what was read of the persona and configuration.
+        let captured = Mutex::new(Some(captured));
+        let (mut plan, left_out) = crate::fetch_plan::new_session::compose(
+            &preflighter,
+            &head_scope.agent_id,
+            &modules,
+            root,
+            runner_capabilities.declares_delivery_order,
+            deadline,
+            || async {
+                let first = captured.lock().unwrap().take();
+                let captured = match first {
+                    Some(captured) => captured,
+                    None => self.capture_runner_head_persona(&head_scope.agent_id, root, probe)?,
+                };
+                self.compose_plan_attempt(&attempt, captured).await
+            },
+        )
+        .await?;
+        plan.left_out_providers = Some(left_out);
+        Ok((plan, modules))
+    }
+
+    /// Compose a head's plan once from what its providers answer now.
+    async fn compose_plan_attempt<P: crate::fetch_plan::preflight::PreflightPort>(
+        &self,
+        attempt: &PlanAttempt<'_, P>,
+        (configuration, persona_options): CapturedPersona,
+    ) -> Result<crate::fetch_plan::plan::FetchPlan, ErrorBody> {
+        let PlanAttempt {
+            preflighter,
+            modules,
+            root,
+            runner_module,
+            model,
+            runner_capabilities,
+            head_scope,
+            compaction,
+            describe,
+            probe,
+            same_reader_binding,
+            preset_required,
+            deadline,
+        } = *attempt;
         let benchmarked = crate::fetch_plan::plan::head_compaction_benchmarks(&head_scope.harness);
         if compaction && benchmarked.is_empty() {
             tracing::warn!(
@@ -3146,8 +3253,8 @@ impl ManagerRuntime {
             );
         }
         let mut spec = compose_head_spec(
-            &preflighter,
-            &modules,
+            preflighter,
+            modules,
             root,
             runner_module,
             model,
@@ -3165,7 +3272,7 @@ impl ManagerRuntime {
         .await?;
         let broca = runner_module == crate::session_ref::BROCA_RUNNER;
         let confined = self
-            .confine_window_canary_plan(&head_scope.agent_id, &mut spec, &preflighter, root)
+            .confine_window_canary_plan(&head_scope.agent_id, &mut spec, preflighter, root)
             .await?;
         option_delivery::stamp(&mut spec, &persona_options);
         let mut ability_delivery = None;
@@ -3180,7 +3287,7 @@ impl ManagerRuntime {
             let served = self
                 .compose_runner_core_tools(
                     &mut spec,
-                    &modules,
+                    modules,
                     root,
                     &head_scope.agent_id,
                     probe,
@@ -3220,17 +3327,17 @@ impl ManagerRuntime {
                 cerebellum.retain(|name| configuration.allows_runner_served_head_tool(name));
             }
             crate::fetch_plan::production::add_cerebellum_head_tools(
-                &preflighter,
+                preflighter,
                 &mut spec,
-                &modules,
+                modules,
                 root,
                 &cerebellum,
             )
             .await;
             crate::fetch_plan::production::add_plexus_head_tools(
-                &preflighter,
+                preflighter,
                 &mut spec,
-                &modules,
+                modules,
                 root,
                 &admitted,
             )
@@ -3251,10 +3358,10 @@ impl ManagerRuntime {
         let mut plan = self
             .finish_configured_head_plan(
                 spec,
-                &preflighter,
-                &modules,
+                preflighter,
+                modules,
                 root,
-                &head_scope,
+                head_scope,
                 runner_module,
                 describe,
                 model,
@@ -3265,8 +3372,8 @@ impl ManagerRuntime {
             )
             .await?;
         plan.head_route_projection = Some(persona_options.into_route_projection(confined));
-        plan.system_text_preset_required = preset_required;
-        Ok((plan, modules))
+        plan.system_text_preset_required = preset_required.clone();
+        Ok(plan)
     }
 
     fn capture_runner_head_persona(
@@ -3274,13 +3381,7 @@ impl ManagerRuntime {
         agent_id: &str,
         root: &Path,
         probe: bool,
-    ) -> Result<
-        (
-            Option<crate::agent_configuration::HeadPlanInput>,
-            HeadPersonaOptions,
-        ),
-        ErrorBody,
-    > {
+    ) -> Result<CapturedPersona, ErrorBody> {
         crate::persona::ledger::local_upgrade::check_local_persona_available(&self.store, agent_id)
             .map_err(|error| Self::persona_cutover_unavailable(agent_id, error))?;
         let configuration = self.capture_head_plan_input(agent_id, root)?;
@@ -3321,9 +3422,13 @@ impl ManagerRuntime {
         now: i64,
         guard: Option<&prefrontal_core_store::catalog_plan::Guard>,
         routes: Option<prefrontal_core_store::runner_head_typed::RouteProjection>,
+        left_out: Option<
+            BTreeMap<String, prefrontal_core_store::runner_head_typed::ProviderAbsence>,
+        >,
     ) -> Result<prefrontal_core_store::runner_head::RunnerHeadBinding, ErrorBody> {
         let binding =
-            plan_refresh::admit_plan(&self.store, binding, false, now, guard, routes).await?;
+            plan_refresh::admit_plan(&self.store, binding, false, now, guard, routes, left_out)
+                .await?;
         self.store
             .record_typed_runner_head_app_server(&binding, app_server, now)
             .map_err(|error| refuse("runner_head_store", error.to_string()))?;
@@ -3350,9 +3455,45 @@ impl ManagerRuntime {
             crate::clock::now_ms(),
             plan.catalog_guard.as_ref(),
             plan.head_route_projection.clone(),
+            plan.left_out_providers.clone(),
         )
         .await
     }
+}
+
+/// The configuration and persona options that shape one head plan.
+type CapturedPersona = (
+    Option<crate::agent_configuration::HeadPlanInput>,
+    HeadPersonaOptions,
+);
+
+/// Which silent tool providers a head's plan waits for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ProviderWait {
+    /// A refresh: the session keeps what it has from a silent provider.
+    Never,
+    /// The plan needs every provider's answer.
+    All,
+    /// A new session, which goes on without a silent provider once the plan
+    /// holds everything the session needs.
+    NeededOnly,
+}
+
+/// What every attempt at one head plan is composed from.
+struct PlanAttempt<'a, P> {
+    preflighter: &'a crate::fetch_plan::preflight::Preflighter<P>,
+    modules: &'a [Value],
+    root: &'a Path,
+    runner_module: &'a str,
+    model: &'a crate::runner_head::ModelRef,
+    runner_capabilities: RunnerCapabilities,
+    head_scope: &'a HeadScope,
+    compaction: bool,
+    describe: &'a Value,
+    probe: bool,
+    same_reader_binding: bool,
+    preset_required: &'a Option<String>,
+    deadline: tokio::time::Instant,
 }
 
 pub(crate) struct HeadPersonaOptions {

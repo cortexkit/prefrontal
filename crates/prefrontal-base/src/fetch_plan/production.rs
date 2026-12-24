@@ -1297,7 +1297,7 @@ pub async fn compose_session_with_worker_params_until<P: PreflightPort>(
     deadline: tokio::time::Instant,
 ) -> Result<PlanSpec, ComposeError> {
     let left_out = super::step_transform::LeftOut::default();
-    let composed = retry_preflight_until(deadline, || async {
+    let attempt = || async {
         preflighter.reset_required_fetches();
         let result = compose_session_once(
             runner_module,
@@ -1319,8 +1319,12 @@ pub async fn compose_session_with_worker_params_until<P: PreflightPort>(
             Some(error) => Err(ComposeError::Preflight(error)),
             None => result,
         }
-    })
-    .await;
+    };
+    let composed = if preflighter.left_out.repeats_attempts() {
+        attempt().await
+    } else {
+        retry_preflight_until(deadline, attempt).await
+    };
     name_unanswered_capability(preflighter, modules, composed)
 }
 
@@ -1693,7 +1697,9 @@ async fn compose_session_once<P: PreflightPort>(
         match provider {
             Ok(provider) => providers.push(provider),
             Err(error) => {
-                eprintln!("[preflight] provider discovery failed: {error}");
+                if !preflighter.left_out.explains(&error) {
+                    eprintln!("[preflight] provider discovery failed: {error}");
+                }
                 first_error.get_or_insert(error);
             }
         }

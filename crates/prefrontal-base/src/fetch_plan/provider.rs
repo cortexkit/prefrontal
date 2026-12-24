@@ -41,6 +41,20 @@ impl ProviderObservation {
             Self::Unavailable { stage, error }
         }
     }
+
+    /// Whether the provider still doesn't say what it serves. Composition
+    /// records the same variants when it can't use a provider that did answer;
+    /// then `error` holds composition's own reason, not the failed request.
+    pub fn is_unanswered(&self) -> bool {
+        match self {
+            Self::Unavailable { error, .. } => {
+                !error.starts_with("rule=")
+                    || error == super::preflight::TOOL_PROVIDER_CLAIM_REQUIRED
+            }
+            Self::Refused { error, .. } => error.contains(super::preflight::REFUSED_PREFLIGHT),
+            Self::Available | Self::Absent | Self::DependencyAbsent { .. } => false,
+        }
+    }
 }
 
 /// `new` with the entries of the `retained` providers from `old`. Each goes

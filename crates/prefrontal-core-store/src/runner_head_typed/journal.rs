@@ -294,6 +294,15 @@ pub(super) fn replace_zero(
         plan_identity=excluded.plan_identity,plan_key=excluded.plan_key",params![agent,plan.identity(),plan.key()])?;
     super::routes::stage(conn, agent, 0, plan)?;
     super::routes::mark(conn, agent, 0)?;
+    if let Some(absences) = &plan.absences {
+        conn.execute(
+            "DELETE FROM runner_head_provider_absence WHERE agent_id=?1",
+            [agent],
+        )?;
+        for (provider, absence) in absences {
+            super::state::write_provider(conn, agent, provider, absence)?;
+        }
+    }
     Ok(())
 }
 

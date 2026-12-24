@@ -721,6 +721,8 @@ impl PreflightError {
     }
 }
 
+pub(super) const REFUSED_PREFLIGHT: &str = "refused its preflight";
+
 impl std::fmt::Display for PreflightError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -733,9 +735,9 @@ impl std::fmt::Display for PreflightError {
                 code,
                 message,
                 ..
-            } => write!(f, "{module} refused its preflight: {code}: {message}"),
+            } => write!(f, "{module} {REFUSED_PREFLIGHT}: {code}: {message}"),
             Self::PlanParamRefused { module, message, detail } => {
-                write!(f, "{module} refused its preflight: plan_param_refused: {message}: {detail}")?;
+                write!(f, "{module} {REFUSED_PREFLIGHT}: plan_param_refused: {message}: {detail}")?;
                 if detail.get("reason").and_then(Value::as_str) == Some("head_not_held") {
                     if let Some(path) = detail.get("path").and_then(Value::as_str) {
                         write!(f, "\nRefused path: {path}.")?;
@@ -919,10 +921,12 @@ pub enum MissingToolProviderClaim {
     Withdrawn,
 }
 
+pub(super) const TOOL_PROVIDER_CLAIM_REQUIRED: &str = "rule=daemon_tool_provider_claim_required";
+
 impl MissingToolProviderClaim {
     pub(crate) fn observation(self) -> ProviderObservation {
         let stage = "discovery";
-        let error = || "rule=daemon_tool_provider_claim_required".into();
+        let error = || TOOL_PROVIDER_CLAIM_REQUIRED.into();
         match self {
             Self::Absent => ProviderObservation::Absent,
             Self::Unready => ProviderObservation::Unavailable {
@@ -1171,6 +1175,8 @@ pub struct Preflighter<P> {
     pub(super) system_text_preset_required: Option<String>,
     pub(super) required_capabilities: super::required::RequiredCapabilities,
     required_fetches: RequiredFetches,
+    /// The modules that a new session's plan is composed without.
+    pub(super) left_out: super::new_session::LeftOut,
 }
 
 impl<P: PreflightPort> Preflighter<P> {
@@ -1208,6 +1214,7 @@ impl<P: PreflightPort> Preflighter<P> {
             system_text_preset_required: None,
             required_capabilities: Default::default(),
             required_fetches: RequiredFetches::default(),
+            left_out: Default::default(),
         }
     }
 
@@ -1282,7 +1289,7 @@ impl<P: PreflightPort> Preflighter<P> {
     }
 
     fn begin_required_fetch(&self, module: &str, stage: &'static str) {
-        if self.require_complete_fetches {
+        if self.require_complete_fetches && !self.left_out.contains(module) {
             self.begin_fetch(module, stage);
         }
     }
@@ -1302,7 +1309,7 @@ impl<P: PreflightPort> Preflighter<P> {
         stage: &'static str,
         result: &Result<T, PreflightError>,
     ) {
-        if self.require_complete_fetches {
+        if self.require_complete_fetches && !self.left_out.contains(module) {
             self.required_fetches.finish(
                 module,
                 stage,
@@ -1392,6 +1399,10 @@ impl<P: PreflightPort> Preflighter<P> {
         error: &str,
         log: impl FnOnce(&str),
     ) {
+        // The session's start logs these modules itself.
+        if self.left_out.contains(module) {
+            return;
+        }
         // Scoped head preflighters have private approval caches, but share
         // warning-deduplication state across periodic refreshes and provider spawns.
         if self.diagnostics.mark_provider_skipped(module, stage) {
@@ -1450,6 +1461,7 @@ impl<P: PreflightPort> Preflighter<P> {
         module: &str,
         cwd: &Path,
     ) -> Result<Discovery, PreflightError> {
+        self.left_out.check(module, "role.describe")?;
         self.begin_required_fetch(module, "role.describe");
         let result = self.discover_provider(modules, module, cwd).await;
         self.record_unavailable(module, "role.describe", &result);
@@ -1459,7 +1471,7 @@ impl<P: PreflightPort> Preflighter<P> {
         result
     }
 
-    async fn discover_provider(
+    pub(super) async fn discover_provider(
         &self,
         modules: &[Value],
         module: &str,
@@ -1902,13 +1914,14 @@ impl<P: PreflightPort> Preflighter<P> {
         system_text: bool,
         notice_templates: bool,
     ) -> Result<Manifest, PreflightError> {
+        self.left_out.check(module, "tool.catalog")?;
         let mut key = self.key(module, cwd, preset, params);
         key.system_text = system_text;
         key.notice_templates = notice_templates;
         self.manifest_request_for_key(key, params, refresh).await
     }
 
-    async fn manifest_request_for_key(
+    pub(super) async fn manifest_request_for_key(
         &self,
         key: CacheKey,
         params: &Map<String, Value>,
