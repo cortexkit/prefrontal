@@ -765,6 +765,22 @@ fn seal_hooks(path: &Path, scripts: &BTreeMap<String, String>) -> Result<(), Str
     Ok(())
 }
 
+/// macOS 15 refuses to rename a folder that its owner can't write, so the folder
+/// is open while it moves. The publish lock keeps other launches from checking it
+/// then. A crash before the last step leaves a generation that fails its check,
+/// and the next launch publishes a new one.
+fn move_sealed(from: &Path, to: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(from, std::fs::Permissions::from_mode(0o700))?;
+        std::fs::rename(from, to)?;
+        std::fs::set_permissions(to, std::fs::Permissions::from_mode(0o500))
+    }
+    #[cfg(not(unix))]
+    std::fs::rename(from, to)
+}
+
 fn foreign_hook_names(path: &Path, scripts: &BTreeMap<String, String>) -> Vec<String> {
     let mut names = std::collections::BTreeSet::new();
     if let Ok(entries) = std::fs::read_dir(path) {
@@ -880,7 +896,7 @@ fn publish_hooks(root: &Path, scripts: &BTreeMap<String, String>) -> Result<Path
         }
         seal_hooks(&temporary, scripts)?;
         validate_hooks(&temporary, scripts)?;
-        match std::fs::rename(&temporary, &hooks) {
+        match move_sealed(&temporary, &hooks) {
             Ok(()) => Ok(()),
             Err(_) if hooks.try_exists().map_err(|e| e.to_string())? => {
                 validate_hooks(&hooks, scripts)
