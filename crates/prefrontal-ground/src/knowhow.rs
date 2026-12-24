@@ -1484,7 +1484,10 @@ mod tests {
             .find_map(|line| line.strip_prefix("skill root: "))
             .expect("skill root header");
         assert!(
-            prefrontal_process::paths_equal(Path::new(reported_root), &skill_root),
+            prefrontal_process::paths_equal(
+                Path::new(reported_root),
+                &skill_root.canonicalize().expect("skill root")
+            ),
             "{result}"
         );
         assert!(result.contains("bundled: references/ (1), scripts/ (2)"));

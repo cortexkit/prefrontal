@@ -1203,8 +1203,8 @@ pub fn configure_fixture_owner(repo: &Path) {
         "[user]\nname = Repository Owner\nemail = owner@example.com\n",
     )
     .unwrap();
-    let gitdir = platform::fixture_git_config_path(&repo.join(".git"));
-    // Git resolves owner.conf relative to the isolated .gitconfig.
+    // Git compares real folders, and finds owner.conf beside the isolated .gitconfig.
+    let gitdir = platform::fixture_git_config_path(&repo.join(".git").canonicalize().unwrap());
     std::fs::write(home.join(".gitconfig"), format!(
         "[user]\nname = Global Fallback\nemail = global@example.invalid\n[includeIf \"gitdir:{gitdir}\"]\npath = owner.conf\n[includeIf \"gitdir:{gitdir}/**\"]\npath = owner.conf\n",
     )).unwrap();

@@ -1380,7 +1380,9 @@ mod raw_probe_tests {
         write_connection_file(&path, Some(refused.local_addr().unwrap().port()), &new_key);
         let error = read_daemon_catalog_modules_once(&path).await.unwrap_err();
         assert!(
-            error.message.contains("connect subc catalog socket"),
+            error.message.contains("connect subc catalog socket")
+                // macOS doesn't answer at a port that is taken but not listening.
+                || cfg!(target_os = "macos") && error.message.contains("deadline elapsed"),
             "{error:?}"
         );
         assert_eq!(broca_supervisor_modules(&path).await, None);

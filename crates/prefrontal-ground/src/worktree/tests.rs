@@ -1634,6 +1634,10 @@ fn run_with_fake_tools(test_name: &str, bin: &Path, vars: &[(&str, String)]) {
 // Only Unix reads a teardown owner's start time through ps.
 #[cfg(unix)]
 #[test]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "macOS runs /bin/ps, which a test can't replace"
+)]
 fn a_slow_teardown_owner_probe_neither_hangs_the_claim_nor_blocks_other_worktrees() {
     const NAME: &str =
             "worktree::tests::a_slow_teardown_owner_probe_neither_hangs_the_claim_nor_blocks_other_worktrees";

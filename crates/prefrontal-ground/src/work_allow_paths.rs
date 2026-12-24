@@ -173,8 +173,11 @@ pub fn validate_sibling_checkouts(
         #[cfg(windows)]
         let at_top_level =
             prefrontal_process::paths_equal(std::path::Path::new(&top_level), sibling);
+        // The caller's path may lead through a link; Git reports the real folder.
         #[cfg(not(windows))]
-        let at_top_level = top_level == *path;
+        let at_top_level = sibling
+            .canonicalize()
+            .is_ok_and(|real| real == std::path::Path::new(&top_level));
         if !at_top_level {
             return Err(invalid("must be the top level of a Git checkout"));
         }
@@ -421,6 +424,14 @@ mod tests {
         init_git_checkout(sibling.path());
         let sibling_path = sibling.path().to_string_lossy().into_owned();
         validate_sibling_checkouts(&[(0, sibling_path.clone())], own.path()).unwrap();
+        #[cfg(unix)]
+        {
+            let links = prefrontal_test_support::ScratchDir::new("allow-path-links");
+            let link = links.path().join("sibling");
+            std::os::unix::fs::symlink(sibling.path(), &link).unwrap();
+            let link = link.to_string_lossy().into_owned();
+            validate_sibling_checkouts(&[(0, link)], own.path()).unwrap();
+        }
         #[cfg(windows)]
         validate_sibling_checkouts(
             &[(
