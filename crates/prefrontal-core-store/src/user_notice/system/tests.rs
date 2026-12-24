@@ -528,32 +528,3 @@ fn finished_import_summary_is_resolved_a_week_after_the_import_ends() {
         .unwrap()
         .is_some());
 }
-
-#[test]
-fn settings_conversion_raises_one_notice_listing_every_change() {
-    let (_scratch, store) = store("settings-conversion-notice");
-    let changes = vec![
-        "user file: /autonomy/quiet_hours moved to /notices/quiet_hours".to_owned(),
-        "user file: /disabled_tools removed".to_owned(),
-    ];
-    store.raise_settings_conversion_notice(&[], 10).unwrap();
-    store
-        .raise_settings_conversion_notice(&changes, 10)
-        .unwrap();
-    store
-        .raise_settings_conversion_notice(&changes, 20)
-        .unwrap();
-    let notices: Vec<UserNotice> = store
-        .with_read(|conn| {
-            conn.prepare("SELECT * FROM user_notice WHERE key LIKE 'settings-converted:%'")?
-                .query_map([], row_to_user_notice)?
-                .collect()
-        })
-        .unwrap();
-    assert_eq!(notices.len(), 1);
-    let body = notices[0].body.as_deref().unwrap();
-    for change in &changes {
-        assert!(body.contains(change.as_str()), "{body}");
-    }
-    assert_eq!(notices[0].delivered_severity, "info");
-}

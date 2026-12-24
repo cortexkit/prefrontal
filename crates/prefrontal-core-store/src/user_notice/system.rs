@@ -43,7 +43,6 @@ system_notice_prefixes! {
     BoardHistory => ("board-history", "old board history that couldn't be converted"),
     StalledMove => ("stalled-move", "agents waiting for the old computer to release their data"),
     Import => ("import", "chat imports"),
-    SettingsConverted => ("settings-converted", "settings files converted to new setting names"),
 }
 
 pub(crate) fn import_end_notice_key(import_id: &str, terminal_count: u32) -> String {
@@ -471,40 +470,6 @@ impl AlfonsoCoreStore {
         self.with_conn(|conn| {
             let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
             reconcile_conn(&tx, &key, Some(&room.agent), true, &content, now)?;
-            tx.commit()
-        })
-    }
-
-    /// Tell the person, once, which settings startup converted or dropped in
-    /// their settings files. `changes` holds one line per file and setting.
-    /// The same list never makes a second notice.
-    pub fn raise_settings_conversion_notice(
-        &self,
-        changes: &[String],
-        now: i64,
-    ) -> Result<(), CoreStoreError> {
-        if changes.is_empty() {
-            return Ok(());
-        }
-        let listed = changes
-            .iter()
-            .map(|line| format!("- {line}"))
-            .collect::<Vec<_>>()
-            .join("\n");
-        let content = UserNoticeContent {
-            title: "Agent Coordination updated your settings files".into(),
-            body: Some(format!(
-                "Some settings were renamed or removed. Agent Coordination changed these entries in your settings files and kept a copy of each original file:\n{listed}"
-            )),
-            severity: "info".into(),
-            key: None,
-            attachments: None,
-        };
-        let key = SystemNoticePrefix::SettingsConverted
-            .key(blake3::hash(listed.as_bytes()).to_hex().as_str());
-        self.with_conn(|conn| {
-            let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
-            reconcile_conn(&tx, &key, None, true, &content, now)?;
             tx.commit()
         })
     }

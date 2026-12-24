@@ -2,7 +2,7 @@ use serde_json::{json, Value};
 use subc_config::{Layer, LayerValue, RefusalCode, ValidationContext};
 use subc_protocol::config::ConfigReviewRequest;
 
-use super::{applied::fixtures::view, convert::convert_user_file, schema::managed_schema, *};
+use super::{applied::fixtures::view, schema::managed_schema, *};
 
 #[test]
 fn session_retention_settings_default_and_validate_each_workflow() {
@@ -410,294 +410,6 @@ fn managed_config_knowhow_refuses_non_api_key_references_without_echoing_values(
 }
 
 #[test]
-fn managed_config_conversion_preserves_comments_and_original_bytes() {
-    let scratch = prefrontal_test_support::ScratchDir::new("managed-settings-conversion");
-    let path = scratch.path().join("prefrontal.jsonc");
-    let data = scratch.path().join("data");
-    let old = r#"{
-  // User choices.
-  "disabled_tools": ["board", /* explicit duplicate */ "board", // retained
-    "meeting"],
-  "agents": { /* legacy comment */ "mason": {} },
-  "background_task": {
-    "maxDepth": 4, "provider_concurrency": {"anthropic": 2},
-    "silentStallStaleAfterMs": 120000
-  },
-  "workers": { "max_running": 2, "silent_stall_probe_interval_ms": 40000 },
-  "worktrees": { "hydrate": { "strategy": "copy-on-write" } },
-  "retention": { "wake_fire_days": null },
-  "board": { "enabled": true },
-}"#;
-    std::fs::write(&path, old).unwrap();
-    assert_eq!(
-        convert_user_file(&path, &data).unwrap(),
-        [
-            "/agents",
-            "/background_task",
-            "/disabled_tools",
-            "/board",
-            "/retention",
-            "/workers/silent_stall_probe_interval_ms",
-            "/worktrees/hydrate/strategy",
-        ]
-    );
-    let converted = std::fs::read_to_string(&path).unwrap();
-    for comment in [
-        "// User choices.",
-        "/* explicit duplicate */",
-        "// retained",
-        "/* legacy comment */",
-    ] {
-        assert_eq!(converted.matches(comment).count(), 1, "{converted}");
-    }
-    let value = crate::jsonc::parse_jsonc_value(&converted).unwrap();
-    assert_eq!(
-        value,
-        json!({
-            "workers": { "max_running": 2, "max_depth": 4 },
-            "worktrees": { "hydrate": {} },
-        })
-    );
-    let entries: Vec<_> = std::fs::read_dir(&data)
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .collect();
-    assert_eq!(entries.len(), 1);
-    assert_eq!(std::fs::read_to_string(&entries[0]).unwrap(), old);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        assert_eq!(
-            entries[0].metadata().unwrap().permissions().mode() & 0o777,
-            0o600
-        );
-    }
-    assert!(convert_user_file(&path, &data).unwrap().is_empty());
-    assert_eq!(std::fs::read_to_string(path).unwrap(), converted);
-    assert_eq!(std::fs::read_dir(data).unwrap().count(), 1);
-}
-
-#[test]
-fn managed_config_conversion_renames_moved_settings_to_their_new_units() {
-    let old = r#"{
-  "autonomy": { "preset": "checkpoint", "quiet_hours": { "start": "22:00", "end": "07:00" } },
-  "worktrees": {
-    "review_grace_ms": 43200000,
-    "cleanup": { "inactive_timeout_ms": 5400000 },
-    "pool": { "enabled": true },
-    "hydrate": { "enabled": false, "copy": ["node_modules"], "exclude": ["dist"] }
-  },
-  "attachments": { "max_bytes": 20971520 },
-  "artifacts": { "max_bytes": 1572864 }
-}"#;
-    let (text, changes) = convert::converted(old).unwrap().unwrap();
-    assert_eq!(
-        changes,
-        [
-            "/autonomy/quiet_hours -> /notices/quiet_hours",
-            "/worktrees/review_grace_ms -> /worktrees/review_grace_hours",
-            "/worktrees/cleanup/inactive_timeout_ms -> /worktrees/cleanup/inactive_minutes",
-            "/attachments/max_bytes -> /attachments/max_mb",
-            "/artifacts/max_bytes -> /artifacts/max_mb",
-            "/autonomy/preset -> /autonomy/level",
-            "/worktrees/pool/enabled -> /worktrees/pool/size",
-            "/worktrees/hydrate/copy",
-            "/worktrees/hydrate/exclude",
-        ]
-    );
-    let value = crate::jsonc::parse_jsonc_value(&text).unwrap();
-    assert_eq!(
-        value,
-        json!({
-            "autonomy": { "level": 0.4 },
-            "notices": { "quiet_hours": { "start": "22:00", "end": "07:00" } },
-            "worktrees": {
-                "review_grace_hours": 12,
-                "cleanup": { "inactive_minutes": 90 },
-                "pool": { "size": 2 },
-                "hydrate": { "enabled": false }
-            },
-            "attachments": { "max_mb": 20 },
-            "artifacts": { "max_mb": 1.5 }
-        })
-    );
-    // The converted file is a current settings file: it passes the check the
-    // daemon makes, so nothing is reported as an unknown setting.
-    assert!(parse_config_text(&text).is_ok());
-    assert!(convert::converted(&text).unwrap().is_none());
-}
-
-#[test]
-fn managed_config_conversion_folds_a_switched_off_pool_into_size_zero() {
-    for pool in [
-        json!({"enabled": false, "size": 4}),
-        json!({"enabled": false}),
-    ] {
-        let old = json!({"worktrees": {"pool": pool}}).to_string();
-        let (text, changes) = convert::converted(&old).unwrap().unwrap();
-        assert_eq!(changes, ["/worktrees/pool/enabled -> /worktrees/pool/size"]);
-        let value = crate::jsonc::parse_jsonc_value(&text).unwrap();
-        assert_eq!(value, json!({"worktrees": {"pool": {}}}), "{old}");
-    }
-    let (text, _) = convert::converted(r#"{"worktrees":{"pool":{"enabled":true,"size":5}}}"#)
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        crate::jsonc::parse_jsonc_value(&text).unwrap(),
-        json!({"worktrees": {"pool": {"size": 5}}})
-    );
-}
-
-#[test]
-fn managed_config_conversion_keeps_a_new_value_over_its_old_key() {
-    let (text, changes) =
-        convert::converted(r#"{"worktrees":{"review_grace_ms":60000,"review_grace_hours":3}}"#)
-            .unwrap()
-            .unwrap();
-    assert_eq!(
-        changes,
-        ["/worktrees/review_grace_ms -> /worktrees/review_grace_hours"]
-    );
-    assert_eq!(
-        crate::jsonc::parse_jsonc_value(&text).unwrap(),
-        json!({"worktrees": {"review_grace_hours": 3}})
-    );
-}
-
-#[test]
-fn managed_config_conversion_converts_workspace_and_project_files_too() {
-    let scratch = prefrontal_test_support::ScratchDir::new("layer-settings-conversion");
-    let path = scratch.path().join(".cortexkit/prefrontal.jsonc");
-    let data = scratch.path().join("data");
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    // A project-only setting stays; the user-file check would refuse it.
-    let old = r#"{"release_branches":["stable"],"tools":{"meetings":true},"autonomy":{"quiet_hours":{"start":"12:00","end":"13:00"}}}"#;
-    std::fs::write(&path, old).unwrap();
-    assert_eq!(
-        convert::convert_layer_file(&path, &data).unwrap(),
-        ["/autonomy/quiet_hours -> /notices/quiet_hours", "/tools"]
-    );
-    let value = crate::jsonc::parse_jsonc_value(&std::fs::read_to_string(&path).unwrap()).unwrap();
-    assert_eq!(
-        value,
-        json!({
-            "release_branches": ["stable"],
-            "autonomy": {},
-            "notices": {"quiet_hours": {"start": "12:00", "end": "13:00"}}
-        })
-    );
-    let context = ValidationContext::new(prefrontal_core::MODULE_ID, Some("p".into()));
-    assert!(managed_schema()
-        .review_tuple(
-            &[
-                LayerValue::new(Layer::User, json!({})),
-                LayerValue::new(Layer::Project, value),
-            ],
-            &context,
-        )
-        .is_ok());
-    assert!(convert::convert_layer_file(&path, &data)
-        .unwrap()
-        .is_empty());
-}
-
-#[test]
-fn managed_config_conversion_removes_only_lower_layer_remote_build_requests() {
-    let context = ValidationContext::new(prefrontal_core::MODULE_ID, Some("p".into()));
-    for (layer, remote) in [
-        (
-            Layer::Workspace,
-            r#""enabled" /* request */: true /* beside request */,
-    "default_demand": "linux", // server choice"#,
-        ),
-        (
-            Layer::Project,
-            r#""default_demand": "linux", // server choice
-    "enabled" /* request */: true /* beside request */,"#,
-        ),
-    ] {
-        let scratch = prefrontal_test_support::ScratchDir::new("layer-remote-build-conversion");
-        let path = scratch.path().join("prefrontal.jsonc");
-        let data = scratch.path().join("data");
-        let original = format!(
-            r#"{{
-  "remote_exec": {{
-    {remote}
-  }},
-  "workers": {{"stall": {{"tool_call_minutes": 45}}}}, // unrelated setting
-}}"#
-        );
-        std::fs::write(&path, &original).unwrap();
-        assert_eq!(
-            convert::convert_layer_file(&path, &data).unwrap(),
-            ["/remote_exec/enabled"]
-        );
-        let text = std::fs::read_to_string(&path).unwrap();
-        for comment in [
-            "/* request */",
-            "/* beside request */",
-            "// server choice",
-            "// unrelated setting",
-        ] {
-            assert_eq!(text.matches(comment).count(), 1, "{text}");
-        }
-        let value = crate::jsonc::parse_jsonc_value(&text).unwrap();
-        assert_eq!(
-            value,
-            json!({"remote_exec":{"default_demand":"linux"},"workers":{"stall":{"tool_call_minutes":45}}})
-        );
-        for enabled in [false, true] {
-            let tuple = managed_schema()
-                .review_tuple(
-                    &[
-                        LayerValue::new(Layer::User, json!({"remote_exec":{"enabled":enabled}})),
-                        LayerValue::new(layer, value.clone()),
-                    ],
-                    &context,
-                )
-                .unwrap();
-            assert_eq!(tuple.effective["remote_exec"]["enabled"], enabled);
-            assert_eq!(tuple.sources["/remote_exec/enabled"], Layer::User);
-        }
-        assert!(convert::convert_layer_file(&path, &data)
-            .unwrap()
-            .is_empty());
-        assert_eq!(std::fs::read_to_string(path).unwrap(), text);
-        let backups: Vec<_> = std::fs::read_dir(data).unwrap().collect();
-        assert_eq!(backups.len(), 1);
-        let backup = backups.into_iter().next().unwrap().unwrap().path();
-        assert_eq!(std::fs::read_to_string(backup).unwrap(), original);
-    }
-}
-
-#[test]
-fn managed_config_conversion_keeps_user_remote_build_choices_and_lower_layer_non_requests() {
-    let scratch = prefrontal_test_support::ScratchDir::new("layer-remote-build-unchanged");
-    let path = scratch.path().join("prefrontal.jsonc");
-    let data = scratch.path().join("data");
-    for value in ["true", "false"] {
-        let text = format!(r#"{{"remote_exec":{{"enabled":{value}}}}}"#);
-        std::fs::write(&path, &text).unwrap();
-        assert!(convert_user_file(&path, &data).unwrap().is_empty());
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
-    }
-    for value in ["false", "null", r#""true""#, "1", "{}", "[]"] {
-        let text = format!(r#"{{"remote_exec":{{"enabled":{value},"default_demand":"linux"}}}}"#);
-        std::fs::write(&path, &text).unwrap();
-        assert!(convert::convert_layer_file(&path, &data)
-            .unwrap()
-            .is_empty());
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
-    }
-    let ambiguous = r#"{"remote_exec":{"enabled":false,"enabled":true}}"#;
-    std::fs::write(&path, ambiguous).unwrap();
-    let error = convert::convert_layer_file(&path, &data).unwrap_err();
-    assert!(error.contains("duplicate object key"), "{error}");
-    assert_eq!(std::fs::read_to_string(path).unwrap(), ambiguous);
-    assert!(!data.exists());
-}
-
-#[test]
 fn managed_config_schema_has_none_of_the_removed_settings() {
     let schema = schema::core_config_schema();
     for removed in [
@@ -778,29 +490,11 @@ fn managed_config_schema_has_none_of_the_removed_settings() {
 }
 
 #[test]
-fn autonomy_conversion_preserves_blocking_choices_and_continuous_values() {
-    for (preset, expected) in [
-        ("close_watch", 0.0),
-        ("plan_gate", 0.0),
-        ("checkpoint", 0.4),
-        ("hands_off", 0.9),
-    ] {
-        let old = json!({"autonomy":{"preset":preset}}).to_string();
-        let (out, _) = convert::converted(&old).unwrap().unwrap();
-        let converted = crate::jsonc::parse_jsonc_value(&out).unwrap();
-        assert_eq!(converted["autonomy"]["level"].as_f64(), Some(expected));
-        assert!(converted["autonomy"].get("preset").is_none());
-        assert!(convert::converted(&out).unwrap().is_none());
-    }
+fn autonomy_level_accepts_continuous_values_in_bounds() {
     for invalid in [json!(-0.1), json!(1.01), json!("0.372"), json!(true)] {
         assert!(parse_config_value(&json!({"autonomy":{"level":invalid}})).is_err());
     }
-    for invalid in [
-        json!({"preset":"unknown"}),
-        json!({"preset":"plan_gate","level":1}),
-    ] {
-        assert!(convert::converted_text(&json!({"autonomy":invalid}).to_string()).is_err());
-    }
+    assert!(parse_config_value(&json!({"autonomy":{"preset":"checkpoint"}})).is_err());
     let chosen = view(Some(json!({"autonomy":{"level":0.372}})), None);
     assert_eq!(chosen.effective["autonomy"]["level"], json!(0.372));
 }
@@ -864,73 +558,27 @@ fn settings_show_runtime_defaults_without_a_parent_override() {
 }
 
 #[test]
-fn managed_config_conversion_drops_retired_plugin_switches_once() {
-    let scratch = prefrontal_test_support::ScratchDir::new("retired-plugin-settings");
-    let path = scratch.path().join("prefrontal.jsonc");
-    let data = scratch.path().join("data");
-    for (key, value) in [
-        ("disabled_hooks", json!(["hook"])),
-        ("disabled_mcps", json!({"server": true})),
-        ("harness", json!({"attach": {"attach_all": true}})),
-    ] {
-        let old = json!({(key): value, "plans": {"apply_at_next_view": false}});
-        assert!(parse_config_value(&old).is_err());
-        std::fs::write(&path, old.to_string()).unwrap();
-
-        assert_eq!(
-            convert_user_file(&path, &data).unwrap(),
-            [format!("/{key}")]
-        );
-        let converted = std::fs::read_to_string(&path).unwrap();
-        assert!(parse_config_text(&converted).is_ok());
-        assert_eq!(
-            crate::jsonc::parse_jsonc_value(&converted).unwrap(),
-            json!({"plans": {"apply_at_next_view": false}})
-        );
-        assert!(convert_user_file(&path, &data).unwrap().is_empty());
-    }
-}
-
-#[test]
 fn managed_config_schema_refuses_retired_keys_in_workspace_and_project() {
     let context = ValidationContext::new(prefrontal_core::MODULE_ID, Some("p".into()));
-    for layer in [Layer::Workspace, Layer::Project] {
-        let refusal_for = |key: &str| {
-            managed_schema()
-                .review_tuple(
-                    &[
-                        LayerValue::new(Layer::User, json!({})),
-                        LayerValue::new(layer, json!({(key): {}})),
-                    ],
-                    &context,
-                )
-                .unwrap_err()
-        };
-        let unknown_key = refusal_for("unknown_setting");
-        for key in ["disabled_hooks", "disabled_mcps", "flows", "harness"] {
+    for key in ["disabled_hooks", "disabled_mcps", "flows", "harness"] {
+        assert!(parse_config_value(&json!({(key): {}})).is_err(), "{key}");
+        for layer in [Layer::Workspace, Layer::Project] {
+            let refusal_for = |key: &str| {
+                managed_schema()
+                    .review_tuple(
+                        &[
+                            LayerValue::new(Layer::User, json!({})),
+                            LayerValue::new(layer, json!({(key): {}})),
+                        ],
+                        &context,
+                    )
+                    .unwrap_err()
+            };
+            let unknown_key = refusal_for("unknown_setting");
             let refusal = refusal_for(key);
             assert_eq!(refusal.code, unknown_key.code, "{key}");
             assert_eq!(refusal.path, format!("/{key}"));
         }
-    }
-}
-
-#[test]
-fn managed_config_conversion_leaves_new_or_unrecognized_files_alone() {
-    let scratch = prefrontal_test_support::ScratchDir::new("managed-settings-conversion-noop");
-    let path = scratch.path().join("prefrontal.jsonc");
-    let data = scratch.path().join("data");
-    for (text, succeeds) in [
-        (
-            "{ /* harmless */ \"plans\": { \"apply_at_next_view\": true } }",
-            true,
-        ),
-        (r#"{"attachments":{"max_bytes":"big"}}"#, false),
-    ] {
-        std::fs::write(&path, text).unwrap();
-        assert_eq!(convert_user_file(&path, &data).is_ok(), succeeds);
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
-        assert!(!data.exists());
     }
 }
 

@@ -13,7 +13,7 @@ The [Subconscious](https://github.com/cortexkit/subconscious) daemon reads these
 
 A project's setting wins over its workspace's, and that over yours. Objects merge key by key. A list replaces the whole list below it, even if it's empty. An unknown key or a value out of bounds refuses the whole file, and the last good settings stay in force. If your own file is still refused when Prefrontal starts again, it goes on with your last good settings, or with the defaults and remote execution off if there are none. A project whose file is refused at that point runs on your settings until you correct it. `diagnostics.findings` names the refused file and the reason, and a corrected file applies by itself.
 
-At startup Prefrontal converts older settings files: it renames moved settings, removes the ones it no longer reads, keeps your comments, and saves a copy of the original file in its data folder. One notice lists every change. `ck-prefrontal --check-config` checks the user file and names what to correct; it doesn't change the file.
+`ck-prefrontal --check-config` checks the user file and names what to correct; it doesn't change the file.
 
 ## Settings
 

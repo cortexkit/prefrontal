@@ -1,4 +1,4 @@
-//! Run config checking and startup migration against isolated user settings.
+//! Run config checking and startup against isolated user settings.
 
 use std::path::Path;
 use std::process::Output;
@@ -57,70 +57,50 @@ fn managed_config_cli_checks_only_prefrontal_at_xdg_or_home() {
     }
 }
 
-#[test]
-fn managed_config_startup_converts_before_connecting() {
-    let scratch = prefrontal_test_support::ScratchDir::new("managed-conversion-cli");
-    let directory = fenced_subc_env_dir(scratch.path(), "XDG_CONFIG_HOME").join("cortexkit");
-    std::fs::create_dir_all(&directory).unwrap();
-    let path = directory.join("prefrontal.jsonc");
-    let old = r#"{"disabled_tools":[/* preserve this */ "board"],"agent_nodark":{"enabled":true},"background_task":{"provider_concurrency":{"anthropic":2},"maxDepth":4}}"#;
-    std::fs::write(&path, old).unwrap();
-    let checked = run(scratch.path(), true, true);
-    let stderr = String::from_utf8_lossy(&checked.stderr);
-    assert!(checked.status.success(), "{stderr}");
-    assert!(stderr.contains("/background_task"), "{stderr}");
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), old);
-    let output = run(scratch.path(), true, false);
-    assert!(
-        !output.status.success(),
-        "the daemon connection file is absent"
-    );
-    let converted = std::fs::read_to_string(&path).unwrap();
-    assert!(converted.contains("/* preserve this */"));
-    assert!(!converted.contains("disabled_tools"), "{converted}");
-    assert!(!converted.contains("agent_nodark"), "{converted}");
-    assert!(!converted.contains("background_task"), "{converted}");
-    assert!(converted.contains("\"max_depth\": 4"), "{converted}");
-    assert!(run(scratch.path(), true, true).status.success());
+fn assert_no_settings_backups(root: &Path) {
+    for entry in std::fs::read_dir(root).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            assert_no_settings_backups(&path);
+        } else if path.file_name().is_some_and(|name| {
+            name.to_string_lossy()
+                .starts_with("prefrontal.before-managed-settings-")
+        }) {
+            panic!("startup wrote a settings backup at {}", path.display());
+        }
+    }
 }
 
 #[test]
-fn managed_config_startup_removes_and_logs_retired_flows() {
-    let scratch = prefrontal_test_support::ScratchDir::new("managed-conversion-flows");
-    let directory = fenced_subc_env_dir(scratch.path(), "XDG_CONFIG_HOME").join("cortexkit");
-    std::fs::create_dir_all(&directory).unwrap();
-    let path = directory.join("prefrontal.jsonc");
-    std::fs::write(
-        &path,
-        r#"{"flows":{"install":{"self":"ask","workspace":"allow","net_hosts":["example.com"],"llm_token_cap_ceiling":1024}},"plans":{"apply_at_next_view":false}}"#,
-    )
-    .unwrap();
+fn managed_config_startup_never_rewrites_old_settings_files() {
+    for old in [
+        r#"{"disabled_tools":[/* keep */ "board"],"agent_nodark":{"enabled":true}}"#,
+        r#"{"flows":{"install":{"self":"ask"}},"plans":{"apply_at_next_view":false}}"#,
+    ] {
+        let scratch = prefrontal_test_support::ScratchDir::new("managed-startup-no-conversion");
+        let directory = fenced_subc_env_dir(scratch.path(), "XDG_CONFIG_HOME").join("cortexkit");
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("prefrontal.jsonc");
+        std::fs::write(&path, old).unwrap();
 
-    let output = run(scratch.path(), true, false);
-    assert!(
-        !output.status.success(),
-        "the daemon connection file is absent"
-    );
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let lines: Vec<_> = stderr
-        .lines()
-        .filter(|line| line.contains("/flows"))
-        .collect();
-    assert_eq!(lines.len(), 1, "{stderr}");
-    assert!(lines[0].contains(&*path.to_string_lossy()), "{stderr}");
-    let converted = std::fs::read_to_string(&path).unwrap();
-    assert_eq!(
-        serde_json::from_str::<serde_json::Value>(&converted).unwrap(),
-        serde_json::json!({"plans":{"apply_at_next_view":false}})
-    );
-    let checked = run(scratch.path(), true, true);
-    assert!(
-        checked.status.success(),
-        "{}",
-        String::from_utf8_lossy(&checked.stderr)
-    );
+        let checked = run(scratch.path(), true, true);
+        assert!(
+            !checked.status.success(),
+            "old setting names fail --check-config: {}",
+            String::from_utf8_lossy(&checked.stderr)
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), old);
 
-    let next_start = run(scratch.path(), true, false);
-    let stderr = String::from_utf8_lossy(&next_start.stderr);
-    assert!(!stderr.contains("/flows"), "{stderr}");
+        let started = run(scratch.path(), true, false);
+        assert!(
+            !started.status.success(),
+            "the daemon connection file is absent"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            old,
+            "startup must leave a refused settings file as it is"
+        );
+        assert_no_settings_backups(scratch.path());
+    }
 }

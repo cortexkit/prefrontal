@@ -18,117 +18,6 @@ pub(super) fn declaration() -> ConfigDeclareRequest {
     )
 }
 
-/// Settings this start converted in the user file, kept until the one notice
-/// that lists every converted settings file is sent.
-static USER_FILE_CHANGES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
-
-/// Convert an old-shape user file once, before the schema is declared, and
-/// say in the log what changed or why the file was left alone.
-pub(super) fn convert_old_user_settings() {
-    let path = core_config::global_config_path();
-    let data = core_config::convert::backup_directory();
-    match core_config::convert::convert_user_file(&path, &data) {
-        Ok(changes) => {
-            for pointer in &changes {
-                eprintln!(
-                    "[{PREFRONTAL_MODULE_ID}] converted {pointer} in {} to the managed settings shape",
-                    path.display()
-                );
-            }
-            USER_FILE_CHANGES
-                .lock()
-                .unwrap_or_else(|error| error.into_inner())
-                .extend(
-                    changes
-                        .into_iter()
-                        .map(|change| format!("{}: {change}", path.display())),
-                );
-        }
-        Err(reason) => eprintln!(
-            "[{PREFRONTAL_MODULE_ID}] WARN: {} was left untouched and still has the old settings shape: {reason}",
-            path.display()
-        ),
-    }
-}
-
-/// How long startup keeps trying to reach the projects registry to find the
-/// workspace and project settings files.
-const REGISTRY_ATTEMPTS: u32 = 30;
-const REGISTRY_RETRY: std::time::Duration = std::time::Duration::from_secs(2);
-
-/// Convert the settings file of every registered workspace and project, then
-/// send one notice that lists what this start converted, the user file
-/// included. Projects whose settings were already requested are asked for
-/// again, so a view the old file had refused arrives.
-pub(super) fn spawn_settings_conversion(
-    manager: &Arc<ManagerRuntime>,
-    store: SharedStore,
-) -> tokio::task::JoinHandle<()> {
-    let manager = Arc::clone(manager);
-    tokio::spawn(async move {
-        let mut changes = std::mem::take(
-            &mut *USER_FILE_CHANGES
-                .lock()
-                .unwrap_or_else(|error| error.into_inner()),
-        );
-        let mut found = None;
-        for attempt in 1..=REGISTRY_ATTEMPTS {
-            match manager.shared_projects_consumer().load().enumerate().await {
-                Ok(enumeration) => {
-                    found = Some(enumeration);
-                    break;
-                }
-                Err(_) if attempt < REGISTRY_ATTEMPTS => tokio::time::sleep(REGISTRY_RETRY).await,
-                Err(cause) => eprintln!(
-                    "[{PREFRONTAL_MODULE_ID}] WARN: couldn't list workspaces and projects to convert their settings files ({cause:?}); they are converted at the next start"
-                ),
-            }
-        }
-        let mut layer_files_changed = false;
-        if let Some(enumeration) = found {
-            let data = core_config::convert::backup_directory();
-            let roots: std::collections::BTreeSet<String> = enumeration
-                .workspaces
-                .iter()
-                .filter_map(|workspace| workspace.root.clone())
-                .chain(
-                    enumeration
-                        .projects
-                        .iter()
-                        .flat_map(|project| project.roots.iter().cloned()),
-                )
-                .collect();
-            for root in roots {
-                let path = core_config::paths::project_config_path(Path::new(&root));
-                match core_config::convert::convert_layer_file(&path, &data) {
-                    Ok(converted) => {
-                        layer_files_changed |= !converted.is_empty();
-                        for change in converted {
-                            eprintln!(
-                                "[{PREFRONTAL_MODULE_ID}] converted {change} in {} to the current settings",
-                                path.display()
-                            );
-                            changes.push(format!("{}: {change}", path.display()));
-                        }
-                    }
-                    Err(reason) => eprintln!(
-                        "[{PREFRONTAL_MODULE_ID}] WARN: {} was left untouched and still has old settings: {reason}",
-                        path.display()
-                    ),
-                }
-            }
-        }
-        if layer_files_changed {
-            manager.core_config_files().refresh_bound();
-        }
-        if let Err(error) = store.raise_settings_conversion_notice(&changes, now_ms() as i64) {
-            eprintln!(
-                "[{PREFRONTAL_MODULE_ID}] WARN: couldn't send the notice about converted settings files: {error}"
-            );
-        }
-    })
-}
-
 pub(super) fn log_delivery_error(error: &ConfigError) {
     match error {
         ConfigError::Refused(body) => tracing::warn!(code = %body.code, "Managed settings refused"),
@@ -531,39 +420,17 @@ pub(super) fn check_core_config_files() -> Result<(), ModuleError> {
             )))
         }
     };
-    let changed = check_core_config_text(&path, &text).map_err(ModuleError::Message)?;
-    if !changed.is_empty() {
-        eprintln!(
-            "core config check: startup will convert {} once, changing {}",
-            path.display(),
-            changed.join(", ")
-        );
-    }
+    check_core_config_text(&path, &text).map_err(ModuleError::Message)?;
     eprintln!("core config check passed for {}", path.display());
     Ok(())
 }
 
-/// Startup converts a legacy user file once before declaring the schema, so the
-/// check validates the converted text. Returns the paths that conversion changes.
-pub(crate) fn check_core_config_text(
-    path: &std::path::Path,
-    text: &str,
-) -> Result<Vec<String>, String> {
-    use prefrontal_core_module::core_config::{self, convert, ConfigRefusal};
-    let (text, changed) = match convert::converted(text) {
-        Ok(Some((converted, changed))) => (converted, changed),
-        Ok(None) => (text.to_owned(), Vec::new()),
-        Err(reason) => {
-            return Err(format!(
-                "core config check: {} can't be converted to the current settings: {reason}",
-                path.display()
-            ))
-        }
-    };
-    core_config::parse_config_text(&text)
-        .map(|_| changed)
+/// Validate user settings text as written, without changing it.
+pub(crate) fn check_core_config_text(path: &std::path::Path, text: &str) -> Result<(), String> {
+    core_config::parse_config_text(text)
+        .map(|_| ())
         .map_err(|issues| {
-            ConfigRefusal {
+            core_config::ConfigRefusal {
                 file: path.to_owned(),
                 issues,
             }

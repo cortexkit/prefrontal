@@ -1,8 +1,7 @@
-//! The declared Prefrontal settings schema, startup conversion, and applied views.
+//! The declared Prefrontal settings schema and applied views.
 
 pub mod applied;
 pub mod cache;
-pub mod convert;
 pub mod guard;
 pub mod paths;
 pub mod quiet_hours;

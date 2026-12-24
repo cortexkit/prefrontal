@@ -1,7 +1,6 @@
 //! The quiet-hours setting and the clock times it holds.
 
-/// The settings path of the quiet hours. They moved from `autonomy` to
-/// `notices`, since they hold notices; old settings files are converted.
+/// The settings path of the quiet hours, under `notices` since they hold notices.
 pub const QUIET_HOURS_PATH: &str = "/notices/quiet_hours";
 
 pub fn parse_hhmm(value: &str) -> Option<i32> {

@@ -202,26 +202,15 @@ fn managed_config_declaration_carries_dependency_hints() {
 }
 
 #[test]
-fn config_check_accepts_a_legacy_file_that_startup_converts() {
+fn config_check_refuses_retired_setting_names() {
     let path = std::path::Path::new("/tmp/prefrontal.jsonc");
-    let legacy = r#"{
-  "disabled_tools": ["board"],
-  "agents": { "mason": {} },
-  "substrates": { "mason": "broca" },
-  "background_task": { "maxDepth": 4 },
-}"#;
-    // The schema refuses the file as written; startup converts it first.
-    assert!(prefrontal_core_module::core_config::parse_config_text(legacy).is_err());
-    let changed = check_core_config_text(path, legacy).expect("the converted file is valid");
     for key in ["agents", "substrates", "background_task", "disabled_tools"] {
-        assert!(
-            changed.iter().any(|change| change.contains(key)),
-            "{key}: {changed:?}"
-        );
+        let text = format!(r#"{{"{key}": []}}"#);
+        let refusal =
+            check_core_config_text(path, &text).expect_err("retired setting names fail the schema");
+        assert!(refusal.contains(&format!("/{key}")), "{key}: {refusal}");
+        assert!(refusal.contains(path.to_str().unwrap()), "{refusal}");
     }
-    let bad = r#"{ "disabled_tools": [1], "plans": { "apply_at_next_view": 1 } }"#;
-    let refusal = check_core_config_text(path, bad).unwrap_err();
-    assert!(refusal.contains("can't be converted"), "{refusal}");
 }
 
 #[test]

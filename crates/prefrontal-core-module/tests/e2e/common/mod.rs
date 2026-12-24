@@ -91,7 +91,7 @@ pub fn write_prefrontal_settings(rig: &Path, settings: &Value) {
 }
 
 pub fn isolated_worktree_settings(root: &Path) -> Value {
-    json!({"worktrees": {"enabled": true, "root": root, "hydrate": {"enabled": false}}})
+    json!({"worktrees": {"root": root, "hydrate": {"enabled": false}}})
 }
 
 /// The core store of a rig whose daemon uses `<rig>/data` as its data home,

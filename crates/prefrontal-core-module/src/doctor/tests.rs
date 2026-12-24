@@ -85,19 +85,23 @@ fn canonical_data_home_finds_the_boot_ledger_beside_the_store() {
 #[test]
 fn invalid_settings_are_quick_findings_without_rewriting_the_file() {
     let fixture = Fixture::new("settings");
-    let invalid = r#"{"plans":{"apply_at_next_view":"old"}}"#;
-    fs::write(&fixture.paths.settings, invalid).unwrap();
+    for invalid in [
+        r#"{"plans":{"apply_at_next_view":"old"}}"#,
+        r#"{"disabled_tools":["board"],"autonomy":{"preset":"checkpoint"}}"#,
+    ] {
+        fs::write(&fixture.paths.settings, invalid).unwrap();
 
-    let findings = fixture.check(Mode::Quick);
-    assert_eq!(ids(&findings), vec![SETTINGS_INVALID]);
-    assert_eq!(
-        only(&findings, SETTINGS_INVALID).severity(),
-        Severity::Error
-    );
-    assert_eq!(
-        fs::read_to_string(&fixture.paths.settings).unwrap(),
-        invalid
-    );
+        let findings = fixture.check(Mode::Quick);
+        assert_eq!(ids(&findings), vec![SETTINGS_INVALID]);
+        assert_eq!(
+            only(&findings, SETTINGS_INVALID).severity(),
+            Severity::Error
+        );
+        assert_eq!(
+            fs::read_to_string(&fixture.paths.settings).unwrap(),
+            invalid
+        );
+    }
 
     fs::write(&fixture.paths.settings, "{}").unwrap();
     assert!(fixture.check(Mode::Quick).is_empty());

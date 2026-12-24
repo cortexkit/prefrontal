@@ -502,12 +502,6 @@ impl CoreHandler {
         if breaker.is_none() {
             background_tasks
                 ._handles
-                .push(crate::managed_settings::spawn_settings_conversion(
-                    &manager,
-                    Arc::clone(&store),
-                ));
-            background_tasks
-                ._handles
                 .push(crate::app_operation::project_removal::spawn_expiry(
                     &manager,
                     Arc::clone(&store),
