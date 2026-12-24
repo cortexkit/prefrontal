@@ -438,11 +438,18 @@ fn a_check_after_a_failed_download_downloads_again_and_ends_the_wait_for_placeme
     );
     assert_eq!(fixture.source.fetches(), 1);
 
-    // A prefetch has no person who reads its refusal, but it follows a check.
+    // An installer that asks again at once gets the same answer without a download.
+    let again = fixture.source.card(&entry, None).unwrap_err();
+    assert_eq!(again.message, failed.message);
+    assert!(fixture.source.hash_report(&entry).is_none());
+    assert_eq!(fixture.source.fetches(), 1);
+
+    fixture.source.move_clock_forward(FAILED_REQUEST_RETRY);
     assert!(fixture.source.hash_report(&entry).is_none());
     assert_eq!(fixture.source.fetches(), 2);
 
     fixed.store(true, Ordering::SeqCst);
+    fixture.source.move_clock_forward(FAILED_REQUEST_RETRY);
     fixture.source.card(&entry, None).unwrap();
     assert_eq!(fixture.source.fetches(), 3);
     assert!(fixture.source.reconcile(&[&entry]).is_empty());

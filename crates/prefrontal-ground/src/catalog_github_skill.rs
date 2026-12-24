@@ -36,6 +36,11 @@ const CARD_BYTES: usize = 6 * 1024;
 /// person who has just fixed the cause expects the skill to arrive by itself.
 const FAILED_CHECK_RETRY: Duration = Duration::from_secs(60);
 const FAILED_CHECK_RETRY_MAX: Duration = Duration::from_secs(5 * 60);
+/// How long a check or a prefetch repeats the last failure instead of fetching
+/// again. An installer that asks every few seconds must not flood GitHub while
+/// this computer can't reach it; a person who has fixed the cause barely
+/// notices the wait.
+const FAILED_REQUEST_RETRY: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Entry {
@@ -311,8 +316,8 @@ pub struct Sources {
 /// Source checks that failed, shared by every [`Sources`] made from one blob
 /// cache. The install target is read every few seconds to minutes, so an
 /// unreachable or unusable repository must not be fetched again on each read.
-/// A check or a prefetch doesn't wait: a person who tries again has usually
-/// fixed the cause.
+/// A check or a prefetch waits only [`FAILED_REQUEST_RETRY`]: a person who tries
+/// again has usually fixed the cause.
 #[derive(Default)]
 pub(crate) struct FailedChecks {
     entries: Mutex<BTreeMap<Entry, FailedCheck>>,
@@ -325,6 +330,7 @@ pub(crate) struct FailedChecks {
 
 struct FailedCheck {
     failures: u32,
+    failed_at: Instant,
     retry_at: Instant,
     refusal: CatalogRefusal,
 }
@@ -343,6 +349,12 @@ impl FailedChecks {
         (self.now() < failed.retry_at).then(|| failed.refusal.clone())
     }
 
+    fn just_failed(&self, entry: &Entry) -> Option<CatalogRefusal> {
+        let entries = self.entries.lock().unwrap();
+        let failed = entries.get(entry)?;
+        (self.now() < failed.failed_at + FAILED_REQUEST_RETRY).then(|| failed.refusal.clone())
+    }
+
     fn record(&self, entry: &Entry, refusal: Option<&CatalogRefusal>) {
         let mut entries = self.entries.lock().unwrap();
         let Some(refusal) = refusal else {
@@ -356,11 +368,13 @@ impl FailedChecks {
         let delay = FAILED_CHECK_RETRY
             .saturating_mul(1 << (failures - 1).min(6))
             .min(FAILED_CHECK_RETRY_MAX);
+        let failed_at = self.now();
         entries.insert(
             entry.clone(),
             FailedCheck {
                 failures,
-                retry_at: self.now() + delay,
+                failed_at,
+                retry_at: failed_at + delay,
                 refusal: refusal.clone(),
             },
         );
@@ -427,7 +441,11 @@ impl Sources {
     /// For a check or a prefetch, which a person started.
     fn checked_on_request(&self, entry: &Entry) -> Result<Bundle, CatalogRefusal> {
         use Unavailable::{Busy, Local, NotFound, Unreachable};
-        self.checked(entry).map_err(|refusal| {
+        let checked = match self.failed.just_failed(entry) {
+            Some(refusal) => self.cached(entry).ok_or(refusal),
+            None => self.checked(entry),
+        };
+        checked.map_err(|refusal| {
             [NotFound, Unreachable, Busy, Local]
                 .into_iter()
                 .find(|cause| refusal.detail["reason"] == cause.reason())
