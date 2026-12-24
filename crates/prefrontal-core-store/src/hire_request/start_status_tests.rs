@@ -83,6 +83,9 @@ fn status(store: &AlfonsoCoreStore) -> Option<(String, bool)> {
     status.map(|status| match status {
         CatalogHireStartStatus::StartFailed { failure, retrying } => (failure.code, retrying),
         CatalogHireStartStatus::WaitingForPersona => ("waiting".into(), true),
+        CatalogHireStartStatus::WaitsForModule(hold) => {
+            panic!("no Fonso here is held for a module: {hold}")
+        }
     })
 }
 

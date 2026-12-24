@@ -339,6 +339,7 @@ pub(crate) fn spec_of(plan: &Value) -> PlanSpec {
             .map(item_of)
             .collect(),
         step_transform_omissions: Default::default(),
+        module_hooks: Default::default(),
         step_transform_items: plan["step_transform_items"]
             .as_array()
             .unwrap()
@@ -381,6 +382,7 @@ pub(crate) fn spec_of(plan: &Value) -> PlanSpec {
             declares_fork_answer: false,
             declares_sender_succession: false,
             declares_turn_end_word: plan["turn_end_word"].is_string(),
+            declares_pre_user_replace: false,
         },
         // Not part of the plan: it comes from the preflight catalog's schemas.
         shell_takes_runon: false,

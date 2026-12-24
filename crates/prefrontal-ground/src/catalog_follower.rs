@@ -1031,6 +1031,28 @@ async fn read_daemon_catalog_for(
 pub async fn read_daemon_catalog_modules_once(
     connection_file_path: &Path,
 ) -> Result<Vec<Value>, ManagerOpError> {
+    let mut modules = read_daemon_catalog_reply(connection_file_path)
+        .await?
+        .modules;
+    modules.retain(raw_catalog_entry_is_present);
+    Ok(modules)
+}
+
+/// One `catalog.list` reply as the daemon wrote it. The typed entries drop the
+/// members that this build's service library doesn't know, and the follower
+/// drops the modules that don't run.
+#[derive(Debug, Clone, Default)]
+pub struct RawCatalog {
+    /// Every installed module, also a stopped one.
+    pub modules: Vec<Value>,
+    /// Whether a module that isn't listed isn't installed. `None` from a daemon
+    /// that doesn't say.
+    pub complete: Option<bool>,
+}
+
+pub async fn read_daemon_catalog_reply(
+    connection_file_path: &Path,
+) -> Result<RawCatalog, ManagerOpError> {
     let conn = connection_file::read(connection_file_path)
         .map_err(|error| ManagerOpError::executor(format!("read subc connection file: {error}")))?;
     let endpoint = conn
@@ -1096,11 +1118,10 @@ pub async fn read_daemon_catalog_modules_once(
                     let mut value: Value = serde_json::from_slice(&frame.body).map_err(|error| {
                         ManagerOpError::executor(format!("decode catalog.list response: {error}"))
                     })?;
-                    let Some(Value::Array(mut modules)) = value.get_mut("modules").map(Value::take) else {
+                    let Some(Value::Array(modules)) = value.get_mut("modules").map(Value::take) else {
                         return Err(ManagerOpError::executor("catalog.list read response (request sent): the reply has no `modules` list"));
                     };
-                    modules.retain(raw_catalog_entry_is_present);
-                    return Ok(modules);
+                    return Ok(RawCatalog { modules, complete: value["catalog_complete"].as_bool() });
                 }
                 FrameType::Error => {
                     let value: Value = serde_json::from_slice(&frame.body).unwrap_or(Value::Null);

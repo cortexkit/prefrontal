@@ -218,6 +218,7 @@ pub use prefrontal_base::operator_file;
 pub use prefrontal_base::outbound_scope;
 pub use prefrontal_base::page_bundle;
 pub use prefrontal_base::peer_thread;
+pub mod module_permissions;
 mod plan_refresh_requests;
 pub use prefrontal_base::presence_delivery;
 pub(crate) use prefrontal_base::routing_wait;

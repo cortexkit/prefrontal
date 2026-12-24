@@ -65,6 +65,7 @@ async fn assert_one_schema_refresh(
     }
     let plan = FetchPlan {
         catalog_guard: None,
+        module_hooks: Default::default(),
         composition_digest: value["composition_digest"].as_str().unwrap().into(),
         identity: crate::fetch_plan::plan::plan_identity(&value).unwrap(),
         value,
@@ -326,6 +327,7 @@ async fn apply_sample_composition(
     value["tool_items"][0]["params"]["edition"] = json!(2);
     let plan = FetchPlan {
         catalog_guard: None,
+        module_hooks: Default::default(),
         composition_digest: value["composition_digest"].as_str().unwrap().into(),
         identity: crate::fetch_plan::plan::plan_identity(&value).unwrap(),
         value,

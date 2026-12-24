@@ -779,13 +779,21 @@ impl ManagerRuntime {
         modules: &[Value],
         root: &Path,
     ) -> Result<(), ErrorBody> {
+        // A running chat goes on without a module whose yes is gone, so that
+        // the module is out of it. Its Fonso then takes no new turn. A new chat
+        // is refused instead.
+        if preflighter.accepted_head.is_some() {
+            spec.module_hooks.missing = input
+                .mandatory_capabilities()
+                .find_map(|tag| not_allowed(spec, modules, tag));
+        }
         self.configure_head_tools_from(input, spec, preflighter, modules, root)
             .await?;
         // A chosen provider can still be left out, for example when it can't
         // serve only the tools the head may have.
         if let Some(tag) = input
             .mandatory_capabilities()
-            .find(|tag| !meets(spec, modules, tag))
+            .find(|tag| !meets(spec, modules, tag) && !held_for(spec, modules, tag))
         {
             return Err(Unserved::new(tag).refusal());
         }
@@ -934,8 +942,12 @@ impl ManagerRuntime {
             without_tools: input
                 .mandatory_capabilities()
                 .map(|tag| {
-                    let met = hooks_meet(spec, modules, tag)
-                        .unwrap_or_else(|| Err(unoffered(modules, tag, &unanswered)));
+                    let met = if held_for(spec, modules, tag) {
+                        Ok(())
+                    } else {
+                        hooks_meet(spec, modules, tag)
+                            .unwrap_or_else(|| Err(unoffered(modules, tag, &unanswered)))
+                    };
                     (tag.to_owned(), met)
                 })
                 .collect(),
@@ -1105,6 +1117,20 @@ impl ManagerRuntime {
 /// Whether the plan meets a mandatory capability, with a tool or with hooks.
 fn meets(spec: &PlanSpec, modules: &[Value], tag: &str) -> bool {
     tools_meet(spec, tag) || matches!(hooks_meet(spec, modules, tag), Some(Ok(())))
+}
+
+/// Why the person's answer alone keeps a mandatory capability unmet.
+fn not_allowed(spec: &PlanSpec, modules: &[Value], tag: &str) -> Option<Unserved> {
+    if meets(spec, modules, tag) {
+        return None;
+    }
+    let policy = spec.module_hooks.policy.as_ref()?;
+    policy.missing_permission(modules, tag)
+}
+
+/// Whether the plan is composed without `tag` because its Fonso will be held.
+fn held_for(spec: &PlanSpec, modules: &[Value], tag: &str) -> bool {
+    spec.module_hooks.missing.is_some() && not_allowed(spec, modules, tag).is_some()
 }
 
 /// Edit the pins in the plan's prompt text item. Pins alone must not filter an

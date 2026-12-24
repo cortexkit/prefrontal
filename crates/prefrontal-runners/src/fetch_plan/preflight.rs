@@ -1174,6 +1174,9 @@ pub struct Preflighter<P> {
     pub require_complete_fetches: bool,
     pub(super) system_text_preset_required: Option<String>,
     pub(super) required_capabilities: super::required::RequiredCapabilities,
+    /// Whose hooks may be in the plan. Without an answer of the person that is
+    /// CortexKit's own modules alone.
+    pub(super) hook_policy: Arc<super::module_hooks::HookPolicy>,
     required_fetches: RequiredFetches,
     /// The modules that a new session's plan is composed without.
     pub(super) left_out: super::new_session::LeftOut,
@@ -1213,6 +1216,7 @@ impl<P: PreflightPort> Preflighter<P> {
             require_complete_fetches: false,
             system_text_preset_required: None,
             required_capabilities: Default::default(),
+            hook_policy: Default::default(),
             required_fetches: RequiredFetches::default(),
             left_out: Default::default(),
         }
@@ -1264,6 +1268,11 @@ impl<P: PreflightPort> Preflighter<P> {
         required: super::required::RequiredCapabilities,
     ) -> Self {
         self.required_capabilities = required;
+        self
+    }
+
+    pub fn with_hook_policy(mut self, policy: Arc<super::module_hooks::HookPolicy>) -> Self {
+        self.hook_policy = policy;
         self
     }
 

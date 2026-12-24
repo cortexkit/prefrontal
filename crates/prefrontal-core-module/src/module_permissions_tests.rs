@@ -1,0 +1,495 @@
+use std::sync::Arc;
+
+use prefrontal_core_store::module_hook_permission::HookAnswer;
+use serde_json::json;
+use subc_protocol::scope::ScopeStamp;
+
+use super::*;
+use crate::consent_client::{ConsentCatalog, ConsentTransport};
+
+#[path = "module_permissions_tests/samples.rs"]
+mod samples;
+#[path = "module_permissions_tests/served.rs"]
+mod served;
+
+const GUARD: &str = "key-guard";
+
+/// Approvals as far as these cards need it: one card for a `dedup_key`, and
+/// the person's answers.
+struct Approvals {
+    declares: Mutex<Vec<&'static str>>,
+    cards: Mutex<Vec<Value>>,
+    calls: Mutex<Vec<Value>>,
+}
+
+impl Approvals {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            declares: Mutex::new(["consent/v1"].into_iter().chain(NEEDED).collect()),
+            cards: Mutex::default(),
+            calls: Mutex::default(),
+        })
+    }
+
+    fn open(&self) -> Vec<Value> {
+        let cards = self.cards.lock().unwrap();
+        let open = cards.iter().filter(|card| card["state"] == "pending");
+        open.cloned().collect()
+    }
+
+    fn answer(&self, choice: &str, verified: bool) {
+        let mut cards = self.cards.lock().unwrap();
+        let card = cards
+            .iter_mut()
+            .find(|card| card["state"] == "pending")
+            .expect("an open card");
+        card["state"] = json!("answered");
+        card["answered_choice_id"] = json!(choice);
+        card["answered_at_ms"] = json!(11_000);
+        if verified {
+            card["presence"] = json!("verified");
+        }
+    }
+
+    fn filings(&self) -> Vec<Value> {
+        let calls = self.calls.lock().unwrap();
+        let filings = calls
+            .iter()
+            .filter(|call| call["method"] == "consent.request");
+        filings.map(|call| call["params"].clone()).collect()
+    }
+}
+
+#[async_trait]
+impl ConsentTransport for Approvals {
+    async fn catalog(&self) -> Result<ConsentCatalog, ErrorBody> {
+        let declares = self.declares.lock().unwrap().clone();
+        if declares.is_empty() {
+            return Ok(ConsentCatalog::default());
+        }
+        Ok(ConsentCatalog::from_modules(&[
+            json!({"module_id":"cingulate","capabilities":{"provides":declares}}),
+        ]))
+    }
+
+    async fn call(
+        &self,
+        _: &str,
+        scope: Option<&ScopeStamp>,
+        body: Value,
+    ) -> Result<Value, ErrorBody> {
+        assert!(scope.is_none(), "these cards name no agent");
+        self.calls.lock().unwrap().push(body.clone());
+        let params = &body["params"];
+        let mut cards = self.cards.lock().unwrap();
+        if body["method"] == "consent.request" {
+            let same = cards.iter().position(|card| {
+                card["state"] == "pending" && card["dedup_key"] == params["dedup_key"]
+            });
+            if let Some(same) = same {
+                if cards[same]["filing"] == *params {
+                    return Ok(json!({"result":{"elicitation_id":cards[same]["elicitation_id"]}}));
+                }
+                cards[same]["state"] = json!("withdrawn");
+            }
+            let id = format!("el_{}", cards.len() + 1);
+            cards.push(
+                json!({"elicitation_id":id,"state":"pending","filing":params,
+                "dedup_key":params["dedup_key"]}),
+            );
+            return Ok(json!({"result":{"elicitation_id":id}}));
+        }
+        let card = cards
+            .iter_mut()
+            .find(|card| card["elicitation_id"] == params["elicitation_id"])
+            .ok_or_else(|| ErrorBody::new("elicitation_not_found", "gone"))?;
+        if body["method"] == "consent.withdraw" && card["state"] == "pending" {
+            card["state"] = json!("withdrawn");
+        }
+        Ok(json!({"result":card}))
+    }
+}
+
+struct Installed;
+
+#[async_trait]
+impl Programs for Installed {
+    async fn path(&self, module: &str) -> Result<Option<String>, String> {
+        Ok(Some(format!("/Applications/{module}")))
+    }
+}
+
+struct Computer {
+    _scratch: prefrontal_core_store::ScratchDir,
+    store: Arc<AlfonsoCoreStore>,
+    approvals: Arc<Approvals>,
+    client: ConsentClient,
+    state: State,
+}
+
+impl Computer {
+    fn new(label: &str) -> Self {
+        let scratch = prefrontal_core_store::ScratchDir::new(label);
+        let descriptor = prefrontal_core_store::dev_descriptor(
+            label,
+            scratch.join("store.db").to_string_lossy(),
+        );
+        let store = Arc::new(prefrontal_core_store::open_migrated_for_tests(&descriptor).unwrap());
+        let approvals = Approvals::new();
+        Self {
+            _scratch: scratch,
+            client: ConsentClient::new(store.clone(), approvals.clone()).unwrap(),
+            store,
+            approvals,
+            state: State::default(),
+        }
+    }
+
+    /// Prefrontal starts again with the same store.
+    fn restart(&mut self) {
+        self.state = State::default();
+        self.client = ConsentClient::new(self.store.clone(), self.approvals.clone()).unwrap();
+    }
+
+    async fn pass(&self, modules: Vec<Value>) -> bool {
+        let catalog = RawCatalog {
+            modules,
+            complete: Some(true),
+        };
+        Pass {
+            store: &self.store,
+            approvals: Some(&self.client),
+            programs: &Installed,
+            computer: "ufuk-mac",
+            now: 10_000,
+        }
+        .run(&self.state, &catalog)
+        .await
+        .unwrap()
+    }
+
+    fn row(&self) -> ModuleHookPermission {
+        self.store.module_hook_permission(GUARD).unwrap().unwrap()
+    }
+
+    fn checks(&self) -> Vec<String> {
+        findings(&self.state, 0)
+            .iter()
+            .map(|finding| {
+                assert_eq!(finding["severity"], "info");
+                finding["check"].as_str().unwrap().to_owned()
+            })
+            .collect()
+    }
+
+    fn notice(&self) -> Option<prefrontal_core_store::user_notice::UserNotice> {
+        self.store
+            .get_user_notice_by_key("system", "system", "module-stopped:key-guard")
+            .unwrap()
+            .filter(|notice| notice.resolved_at.is_none())
+    }
+}
+
+fn guard(hooks: Value) -> Value {
+    json!({"module_id":GUARD,"state":"running","configured_enabled":true,"nonce_verified":true,
+        "capabilities":{"provides":["step-transform-provider/v2"]},"hooks":hooks})
+}
+
+fn adds() -> Value {
+    json!([{"hook":"pre_user","ops":["append"]}])
+}
+
+fn masks() -> Value {
+    json!([{"hook":"pre_user","ops":["append","replace"]}])
+}
+
+fn hooks(answer: &Option<HookAnswer>) -> Option<Value> {
+    answer
+        .as_ref()
+        .map(|answer| serde_json::from_str(&answer.hooks).unwrap())
+}
+
+fn text(hooks: Value) -> Value {
+    HookList::read(&hooks).unwrap().to_value()
+}
+
+#[tokio::test]
+async fn one_card_for_a_stranger_and_none_for_our_own() {
+    let computer = Computer::new("module-permissions-first");
+    let mut own = guard(masks());
+    own["module_id"] = json!("magic-context");
+    let modules = vec![guard(masks()), own];
+    for _ in 0..3 {
+        computer.pass(modules.clone()).await;
+    }
+    assert_eq!(computer.approvals.filings().len(), 1);
+    let filing = &computer.approvals.filings()[0];
+    assert_eq!(
+        filing["title"],
+        "Allow \"key-guard\" in your chats on ufuk-mac?"
+    );
+    assert_eq!(filing["require_presence"], true);
+    assert!(filing.get("expires_in_ms").is_none());
+    assert_eq!(
+        filing["no_answer"],
+        "Until you answer, key-guard isn't used in any chat."
+    );
+    assert!(filing["facts"]
+        .as_array()
+        .unwrap()
+        .contains(&json!({"label":"Program","value":"/Applications/key-guard"})));
+    assert_eq!(computer.row().card.unwrap().card_id, "el_1");
+    assert_eq!(computer.checks(), ["module_hooks_card_open"]);
+}
+
+#[tokio::test]
+async fn a_card_that_was_filed_but_not_saved_is_found_again() {
+    let mut computer = Computer::new("module-permissions-crash");
+    computer.pass(vec![guard(masks())]).await;
+    assert!(computer
+        .store
+        .close_module_hook_card(GUARD, "el_1")
+        .unwrap());
+    computer.restart();
+    computer.pass(vec![guard(masks())]).await;
+    assert_eq!(computer.approvals.open().len(), 1);
+    assert_eq!(computer.row().card.unwrap().card_id, "el_1");
+}
+
+#[tokio::test]
+async fn a_yes_counts_once_and_only_with_the_check() {
+    let mut computer = Computer::new("module-permissions-yes");
+    computer.pass(vec![guard(masks())]).await;
+    computer.approvals.answer(card::ALLOW, false);
+    computer.pass(vec![guard(masks())]).await;
+    assert_eq!(computer.row().allowed, None, "nobody checked who it was");
+    assert_eq!(computer.approvals.open().len(), 1, "it asks again");
+
+    computer.approvals.answer(card::ALLOW, true);
+    computer.restart();
+    assert!(computer.pass(vec![guard(masks())]).await, "plans change");
+    let row = computer.row();
+    assert_eq!(hooks(&row.allowed), Some(text(masks())));
+    assert_eq!(row.allowed.as_ref().unwrap().at_ms, 11_000);
+    assert_eq!(row.card, None);
+    assert!(!computer.pass(vec![guard(masks())]).await);
+    assert_eq!(computer.row(), row);
+    assert!(computer.approvals.open().is_empty());
+    assert!(computer.checks().is_empty());
+}
+
+#[tokio::test]
+async fn an_answer_to_a_card_that_was_replaced_is_not_used() {
+    let computer = Computer::new("module-permissions-replaced");
+    computer.pass(vec![guard(adds())]).await;
+    // The new version runs before the person answers.
+    computer.pass(vec![guard(masks())]).await;
+    assert_eq!(computer.approvals.open().len(), 1);
+    assert_eq!(computer.row().card.unwrap().card_id, "el_2");
+    // They saw the first card and said yes to it at the same moment.
+    computer.approvals.cards.lock().unwrap()[0]["state"] = json!("pending");
+    computer.approvals.answer(card::ALLOW, true);
+    computer.pass(vec![guard(masks())]).await;
+    assert_eq!(computer.row().allowed, None);
+}
+
+#[tokio::test]
+async fn a_version_that_wants_more_keeps_the_old_yes_until_the_answer() {
+    let computer = Computer::new("module-permissions-more");
+    computer.pass(vec![guard(adds())]).await;
+    computer.approvals.answer(card::ALLOW, true);
+    computer.pass(vec![guard(adds())]).await;
+    computer.pass(vec![guard(masks())]).await;
+    let filing = computer.approvals.filings().pop().unwrap();
+    assert_eq!(
+        filing["title"],
+        "Allow \"key-guard\" to do more in your chats on ufuk-mac?"
+    );
+    assert!(filing["prompt"]
+        .as_str()
+        .unwrap()
+        .starts_with("New: Can read your messages and change them before the model sees them\n"));
+    assert_eq!(hooks(&computer.row().allowed), Some(text(adds())));
+
+    // The old version is back, so the question is gone.
+    computer.pass(vec![guard(adds())]).await;
+    assert!(computer.approvals.open().is_empty());
+    assert_eq!(computer.row().card, None);
+
+    computer.pass(vec![guard(masks())]).await;
+    computer.approvals.answer(card::DENY, false);
+    computer.pass(vec![guard(masks())]).await;
+    let row = computer.row();
+    assert_eq!(hooks(&row.allowed), Some(text(adds())));
+    assert_eq!(hooks(&row.declined), Some(text(masks())));
+    assert!(computer.approvals.open().is_empty());
+}
+
+#[tokio::test]
+async fn a_no_is_remembered_for_its_list_also_after_a_restart() {
+    let mut computer = Computer::new("module-permissions-no");
+    computer.pass(vec![guard(adds())]).await;
+    computer.approvals.answer(card::DENY, false);
+    computer.pass(vec![guard(adds())]).await;
+    computer.restart();
+    computer.pass(vec![guard(adds())]).await;
+    assert!(computer.approvals.open().is_empty());
+    computer.pass(vec![guard(masks())]).await;
+    assert_eq!(computer.approvals.open().len(), 1);
+}
+
+#[tokio::test]
+async fn a_list_that_cannot_be_read_asks_nothing_and_keeps_the_yes() {
+    let computer = Computer::new("module-permissions-malformed");
+    computer.pass(vec![guard(adds())]).await;
+    computer.approvals.answer(card::ALLOW, true);
+    computer.pass(vec![guard(adds())]).await;
+    let allowed = computer.row().allowed;
+    computer
+        .pass(vec![guard(json!({"malformed":"ops is missing"}))])
+        .await;
+    assert!(computer.approvals.open().is_empty());
+    assert_eq!(computer.row().allowed, allowed);
+    let findings = findings(&computer.state, 0);
+    assert_eq!(findings.len(), 1);
+    assert!(findings[0]["summary"]
+        .as_str()
+        .unwrap()
+        .contains("ops is missing"));
+
+    let mut silent = guard(adds());
+    silent.as_object_mut().unwrap().remove("hooks");
+    computer.pass(vec![silent]).await;
+    assert_eq!(
+        super::findings(&computer.state, 0)[0]["summary"],
+        "The module key-guard changes chats but doesn't say how in its manifest. It needs a version that does."
+    );
+}
+
+#[tokio::test]
+async fn a_missing_or_old_approvals_is_a_line_and_nothing_more() {
+    let computer = Computer::new("module-permissions-old");
+    for declares in [vec![], vec!["consent/v1", CAP_CONSENT_NO_EXPIRY_V1]] {
+        *computer.approvals.declares.lock().unwrap() = declares;
+        computer.pass(vec![guard(adds())]).await;
+        assert!(computer.approvals.filings().is_empty());
+        assert_eq!(computer.checks(), ["module_hooks_not_asked"]);
+    }
+}
+
+#[tokio::test]
+async fn a_program_that_the_service_did_not_start_gets_no_card() {
+    let computer = Computer::new("module-permissions-by-hand");
+    let mut by_hand = guard(adds());
+    by_hand["nonce_verified"] = json!(false);
+    computer.pass(vec![by_hand]).await;
+    assert!(computer.approvals.filings().is_empty());
+}
+
+#[tokio::test]
+async fn a_removed_yes_brings_no_card_until_its_no_is_removed_too() {
+    let computer = Computer::new("module-permissions-revoke");
+    computer.pass(vec![guard(adds())]).await;
+    computer.approvals.answer(card::ALLOW, true);
+    computer.pass(vec![guard(adds())]).await;
+    // A new version asks for more, and its card is open.
+    computer.pass(vec![guard(masks())]).await;
+
+    let rows = |params: Value| list(&computer.store, &params).unwrap()["grants"].clone();
+    let grants = rows(json!({}));
+    assert_eq!(
+        grants,
+        json!([{
+            "id": "module-hooks:allow:key-guard",
+            "holder": {"kind":"installed_module","module_id":GUARD,"label":GUARD},
+            "module": "prefrontal", "subject_label": "Your chats", "scope": "module_hooks",
+            "scope_label": "Can read your messages and add text to them.",
+            "granted_at_ms": 11_000, "source": "person", "card_ref": "el_1",
+            "removal_note": "From now on, your Fonsos see your messages and results without it.",
+        }])
+    );
+    assert_eq!(rows(json!({"agent_id":"agent-a"})), json!([]));
+
+    let revoke = |id: &Value| revoke(&computer.store, &computer.state, &json!({"id":id})).unwrap();
+    assert_eq!(revoke(&grants[0]["id"]), json!({"outcome":"revoked"}));
+    assert_eq!(revoke(&grants[0]["id"]), json!({"outcome":"not_found"}));
+    assert_eq!(revoke(&json!("grt_1")), json!({"outcome":"not_found"}));
+    assert!(computer.pass(vec![guard(masks())]).await, "plans change");
+    assert!(computer.approvals.open().is_empty(), "the open card goes");
+    // Neither the list that was allowed nor the new one is asked about.
+    computer.pass(vec![guard(adds())]).await;
+    assert!(computer.approvals.open().is_empty());
+
+    let denied = rows(json!({}));
+    assert_eq!(denied[0]["effect"], "deny");
+    assert_eq!(
+        denied[0]["scope_label"],
+        "key-guard may not work in your chats"
+    );
+    assert_ne!(denied[0]["id"], grants[0]["id"]);
+    assert!(denied[0].get("removal_note").is_none());
+    assert_eq!(revoke(&denied[0]["id"]), json!({"outcome":"revoked"}));
+    computer.pass(vec![guard(adds())]).await;
+    assert_eq!(computer.approvals.open().len(), 1);
+}
+
+#[tokio::test]
+async fn the_person_hears_once_that_chats_go_on_without_a_module() {
+    let computer = Computer::new("module-permissions-stopped");
+    let in_state = |state: &str| {
+        let mut entry = guard(masks());
+        entry["state"] = json!(state);
+        entry
+    };
+    computer.pass(vec![guard(masks())]).await;
+    computer.pass(vec![]).await;
+    assert_eq!(computer.notice(), None, "it was in no chat");
+    computer.pass(vec![guard(masks())]).await;
+    computer.approvals.answer(card::ALLOW, true);
+    computer.pass(vec![guard(masks())]).await;
+    for state in ["restarting", "failed"] {
+        computer.pass(vec![in_state(state)]).await;
+        assert_eq!(computer.notice(), None, "chats wait: {state}");
+    }
+
+    computer.pass(vec![in_state("disabled")]).await;
+    let notice = computer.notice().unwrap();
+    assert_eq!(notice.delivered_severity, "attention");
+    assert_eq!(notice.title, "key-guard has been stopped on ufuk-mac.");
+    assert_eq!(
+        notice.body.as_deref(),
+        Some("Your chats go on without it: what it would have checked or changed now goes to the model as it is.")
+    );
+    computer.pass(vec![in_state("disabled")]).await;
+    assert_eq!(computer.notice().unwrap().update_count, notice.update_count);
+    computer.pass(vec![guard(masks())]).await;
+    assert_eq!(computer.notice(), None);
+    computer.pass(vec![]).await;
+    assert_eq!(
+        computer.notice().unwrap().title,
+        "key-guard has been removed from ufuk-mac."
+    );
+}
+
+#[test]
+fn only_approvals_reads_and_removes_permissions() {
+    let runtime = crate::manager_runtime::tests::runtime();
+    let approvals = Principal::Reserved {
+        module_id: "cingulate".into(),
+    };
+    let other = Principal::Reserved {
+        module_id: "basal".into(),
+    };
+    for method in [LIST, REVOKE] {
+        assert!(handles(method));
+        for caller in [None, Some(&Principal::Direct), Some(&other)] {
+            let refusal = runtime
+                .dispatch_permissions(caller, method, &json!({"id":"x"}))
+                .unwrap_err();
+            assert_eq!(refusal.code, "permissions_operator_required");
+        }
+        runtime
+            .dispatch_permissions(Some(&approvals), method, &json!({"id":"x"}))
+            .unwrap();
+    }
+}

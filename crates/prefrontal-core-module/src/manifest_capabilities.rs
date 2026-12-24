@@ -65,6 +65,8 @@ pub(crate) fn capability_declarations(projects_registry_enabled: bool) -> Capabi
             prefrontal_core_module::artifacts_v2::MODULE_MAKER_CAPABILITY.to_string(),
             prefrontal_core_module::artifacts_v2::MODULE_READER_CAPABILITY.to_string(),
             "doctor/v1".to_string(),
+            // Lists and removes what the person allowed modules to do with chats.
+            prefrontal_core_module::module_permissions::CAPABILITY.to_string(),
         ]
         .into_iter()
         .chain(prefrontal_core_module::catalog_generation::CONSUMER_CAPABILITIES.map(str::to_owned))

@@ -238,6 +238,7 @@ pub fn apply_substrate_send_policy(
                     "tool_items"
                         | "system_text_items"
                         | "step_transform_items"
+                        | crate::fetch_plan::module_hooks::USER_GRANTS
                         | "composition"
                         | "composition_digest"
                         | "compaction_item"

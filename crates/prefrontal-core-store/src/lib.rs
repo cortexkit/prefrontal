@@ -127,6 +127,7 @@ pub mod knowhow_vectors;
 pub mod legacy_seed;
 pub mod local_persona;
 mod manager;
+pub mod module_hook_permission;
 mod observe;
 pub mod open_obstacle;
 mod ownership;

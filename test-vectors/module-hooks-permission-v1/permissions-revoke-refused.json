@@ -1,0 +1,14 @@
+{
+  "reply": {
+    "error": {
+      "code": "permissions_operator_required",
+      "message": "Only Approvals may read or remove these permissions."
+    }
+  },
+  "request": {
+    "method": "permissions.revoke",
+    "params": {
+      "id": "module-hooks:allow:key-guard"
+    }
+  }
+}

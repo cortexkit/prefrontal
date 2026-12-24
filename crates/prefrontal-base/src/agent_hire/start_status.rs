@@ -1,13 +1,26 @@
-//! What a person reads about a hired agent whose chat didn't start.
+//! What a person reads about an agent whose chat didn't start, or that takes no
+//! turn in it.
 
 use prefrontal_core_store::hire_request::{CatalogHireStartStatus, HireFailure};
 use serde_json::{json, Value};
+
+use crate::fetch_plan::required::Unserved;
 
 /// The `status` object of `agent.details` and of a fleet row.
 pub fn value(status: &CatalogHireStartStatus) -> Value {
     match status {
         CatalogHireStartStatus::WaitingForPersona => {
             json!({"state":"waiting", "text":"Waiting for its persona to arrive from the catalog"})
+        }
+        CatalogHireStartStatus::WaitsForModule(hold) => {
+            let mut value = json!({"state":"waiting", "code":hold["reason"]});
+            if let Ok(unserved) = serde_json::from_value::<Unserved>(hold.clone()) {
+                value["text"] = json!(unserved.message());
+            }
+            if let Some(card) = hold["card_id"].as_str() {
+                value["card_id"] = json!(card);
+            }
+            value
         }
         CatalogHireStartStatus::StartFailed { failure, retrying } => {
             let mut value = json!({"state":"failed", "code":failure.code, "retrying":retrying,

@@ -43,6 +43,7 @@ system_notice_prefixes! {
     BoardHistory => ("board-history", "old board history that couldn't be converted"),
     StalledMove => ("stalled-move", "agents waiting for the old computer to release their data"),
     Import => ("import", "chat imports"),
+    ModuleStopped => ("module-stopped", "modules your chats go on without"),
 }
 
 pub(crate) fn import_end_notice_key(import_id: &str, terminal_count: u32) -> String {
@@ -195,7 +196,7 @@ fn fill_text(template: &str, facts: &[(&str, &str)]) -> String {
     out
 }
 
-fn fill(content: &UserNoticeContent, facts: &[(&str, &str)]) -> UserNoticeContent {
+pub(crate) fn fill(content: &UserNoticeContent, facts: &[(&str, &str)]) -> UserNoticeContent {
     UserNoticeContent {
         title: fill_text(&content.title, facts),
         body: content.body.as_deref().map(|body| fill_text(body, facts)),
@@ -218,7 +219,7 @@ fn clip(text: &str, max: usize) -> String {
 
 /// The display name of an agent, falling back to its id when the registry has
 /// no name, so a notice still says who it is about.
-fn agent_name(conn: &Connection, agent_id: &str) -> rusqlite::Result<String> {
+pub(crate) fn agent_name(conn: &Connection, agent_id: &str) -> rusqlite::Result<String> {
     let name: Option<String> = conn
         .query_row(
             "SELECT NULLIF(trim(name),'') FROM agent WHERE agent_id=?1",

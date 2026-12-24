@@ -158,6 +158,7 @@ pub fn expected_schema_versions() -> BTreeMap<&'static str, i64> {
         ("mason_anchor_repair", 1),
         ("module_config_cleanup", 4),
         ("module_config_push_retirement", 1),
+        ("module_hook_permission", 1),
         ("module_sidekick_work", 2),
         ("observe", 3),
         ("opencode2_residence", 1),

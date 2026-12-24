@@ -31,6 +31,7 @@ pub mod head;
 pub mod head_selection;
 pub mod head_text_tools;
 pub mod head_tool_groups;
+pub mod module_hooks;
 pub mod new_session;
 pub mod persona_check;
 mod persona_tools;

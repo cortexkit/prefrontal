@@ -42,6 +42,8 @@ struct Services {
     /// A tool the repository provider added.
     new_repository_tool: Option<&'static str>,
     accepted: Option<prefrontal_base::runner_head_refresh::AcceptedHead>,
+    /// Whose hooks the plan may hold. Everyone's, unless a test says otherwise.
+    hook_policy: Option<Arc<crate::fetch_plan::module_hooks::HookPolicy>>,
     ability: Option<ConfigurationDelivery>,
     /// The provider of the ability tool stops answering just before it is asked for it.
     ability_unread: bool,
@@ -360,6 +362,11 @@ impl Head {
                 services.rules,
             ),
             "test",
+        )
+        .with_hook_policy(
+            services
+                .hook_policy
+                .unwrap_or_else(crate::fetch_plan::module_hooks::HookPolicy::everyone),
         )
         .with_required_fetches(services.starting)
         .with_required_capabilities(required)

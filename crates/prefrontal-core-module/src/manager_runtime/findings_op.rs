@@ -119,6 +119,10 @@ impl ManagerRuntime {
                         "age_ms": now.saturating_sub(hold.created_at_ms)}],
                 }));
         }
+        reply["findings"]
+            .as_array_mut()
+            .expect("findings array")
+            .extend(self.module_permission_findings(now));
         diagnostics_findings::attach_tool_call_latency(&mut reply, &self.request_liveness);
         diagnostics_findings::fit_reply(&mut reply, diagnostics_findings::REPLY_BUDGET_BYTES);
         Ok(reply)

@@ -141,7 +141,17 @@ impl ManagerRuntime {
                         return Err(error);
                     }
                 };
-                crate::runner_head_refresh::refresh_composed_enrolling(
+                // Hold the Fonso before its runner gets the plan, so that no turn
+                // starts without a module that its persona needs.
+                let missing = plan.module_hooks.missing.as_ref();
+                let settle_hold = |missing| {
+                    crate::module_permissions::settle_hold(&self.store, agent_id, missing)
+                        .map_err(|error| refuse("runner_head_store", error.to_string()))
+                };
+                if missing.is_some() {
+                    settle_hold(missing)?;
+                }
+                let outcome = crate::runner_head_refresh::refresh_composed_enrolling(
                     &self.store,
                     &binding,
                     target.port.as_ref(),
@@ -166,7 +176,11 @@ impl ManagerRuntime {
                     if let (RefreshMode::Watched(compositions), Some(sequence)) = (mode, sequence) {
                         compositions.record(&binding, sequence);
                     }
-                })
+                })?;
+                if missing.is_none() && plan.module_hooks.policy.is_some() {
+                    settle_hold(None)?;
+                }
+                Ok(outcome)
             }),
         )
         .await;

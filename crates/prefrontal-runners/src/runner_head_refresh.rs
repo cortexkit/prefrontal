@@ -1646,6 +1646,7 @@ async fn refresh_attempt(
                     });
                 }
             }
+            composition.module_hooks.enforce(&mut plan).map_err(error)?;
             // The initial system-text facts could not include tools restored from unavailable providers.
             refresh_system_text_tool_facts(&mut plan);
             Ok(plan)

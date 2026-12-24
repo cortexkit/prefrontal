@@ -420,6 +420,50 @@ async fn a_refresh_that_would_lose_the_hooks_is_refused_and_sends_nothing() {
     unchanged(services(Declares::Answer(full))).await;
 }
 
+/// The person took their yes for the module away. A running chat's plan is
+/// composed without it, so that the module is out; a new chat is refused.
+#[tokio::test]
+async fn a_persona_s_module_without_a_yes_is_left_out_and_named() {
+    use crate::fetch_plan::{module_hooks::HookPolicy, required::UnservedReason};
+
+    let removed = prefrontal_core_store::module_hook_permission::ModuleHookPermission {
+        module_id: "team-rules".into(),
+        declined: Some(prefrontal_core_store::module_hook_permission::HookAnswer {
+            hooks: "[]".into(),
+            at_ms: 1,
+            card_id: None,
+        }),
+        ..Default::default()
+    };
+    let mut entry = Rules::module();
+    entry["nonce_verified"] = json!(true);
+    entry["hooks"] = json!([{"hook":"pre_tool","phase":"validate","ops":[]}]);
+    let catalog = crate::catalog_follower::RawCatalog {
+        modules: vec![entry],
+        complete: Some(true),
+    };
+    let policy = Arc::new(HookPolicy::new(vec![removed], &catalog));
+    for head in [untouched(&[TAG]).await, configured(&[TAG]).await] {
+        let plan = head.plan_with(services(checks())).await;
+        head.adopt(&plan, true);
+        let without = || Services {
+            hook_policy: Some(policy.clone()),
+            ..services(checks())
+        };
+        let error = head.refused(without()).await;
+        assert_eq!(error.detail, Some(detail("not_allowed")));
+        let running = Services {
+            accepted: Some(head.accepted(NOW)),
+            ..without()
+        };
+        let plan = head.try_plan(running).await.unwrap();
+        assert_eq!(step_items(&plan.value), &json!([]));
+        let missing = plan.module_hooks.missing.unwrap();
+        assert_eq!(missing.capability, TAG);
+        assert_eq!(missing.reason, Some(UnservedReason::NotAllowed));
+    }
+}
+
 /// No persona requires the module, but the plan has its hooks.
 #[tokio::test]
 async fn a_refresh_keeps_the_hooks_of_a_module_without_tools_while_it_is_away() {
@@ -504,7 +548,8 @@ async fn a_worker_that_acts_on_files_needs_the_hooks_of_its_fonso() {
         let head = &head;
         async move {
             let (modules, port) = worker_services(rules, tools);
-            let preflighter = Preflighter::new(Arc::new(ManifestCache::new()), port, "test");
+            let preflighter = Preflighter::new(Arc::new(ManifestCache::new()), port, "test")
+                .with_hook_policy(crate::fetch_plan::module_hooks::HookPolicy::everyone());
             head.runtime
                 .work
                 .compose_inheriting_worker_for_test(
@@ -596,7 +641,8 @@ async fn a_worker_inherits_no_capability_that_tools_meet() {
     head.adopt(&plan, true);
     let shell: &[(&str, &[&str])] = &[("read", &["code.read/v1"]), ("bash", &["shell.exec/v1"])];
     let (modules, port) = worker_services(None, shell);
-    let preflighter = Preflighter::new(Arc::new(ManifestCache::new()), port, "test");
+    let preflighter = Preflighter::new(Arc::new(ManifestCache::new()), port, "test")
+        .with_hook_policy(crate::fetch_plan::module_hooks::HookPolicy::everyone());
     let spec = head
         .runtime
         .work
@@ -625,7 +671,8 @@ async fn a_worker_inherits_no_capability_that_tools_meet() {
         .compose_inheriting_worker_for_test(
             HEAD_SESSION,
             None,
-            Preflighter::new(Arc::new(ManifestCache::new()), port, "test"),
+            Preflighter::new(Arc::new(ManifestCache::new()), port, "test")
+                .with_hook_policy(crate::fetch_plan::module_hooks::HookPolicy::everyone()),
             &modules,
             head.root(),
             SessionKind::Worker,

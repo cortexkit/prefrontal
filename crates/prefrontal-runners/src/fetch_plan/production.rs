@@ -1367,13 +1367,19 @@ fn name_unanswered_capability<T, P: PreflightPort>(
     let required = &preflighter.required_capabilities;
     let unserved = preflighter
         .unavailable_provider()
-        .filter(|(_, stage)| required.wait && *stage == super::step_transform::TRANSFORM_DECLARE)
+        .filter(|(_, stage)| *stage == super::step_transform::TRANSFORM_DECLARE)
         .and_then(|(module, _)| {
-            let tag = required.tags.iter().find(|tag| {
-                super::step_transform::offering(modules, tag) == Some(module.as_str())
+            let mut tags = required.tags.iter().filter(|_| required.wait);
+            let needed = tags
+                .find(|tag| super::step_transform::offering(modules, tag) == Some(module.as_str()));
+            let tag = needed.cloned().or_else(|| {
+                let mut waited_for = preflighter.hook_policy.waited_for();
+                waited_for
+                    .any(|waited_for| waited_for == module)
+                    .then(|| super::module_hooks::policy::required_tag(&module))
             })?;
             Some(
-                super::required::Unserved::new(tag)
+                super::required::Unserved::new(&tag)
                     .by(&module)
                     .because(super::required::UnservedReason::NotAnswering),
             )
@@ -1394,11 +1400,18 @@ async fn add_step_transforms<P: PreflightPort>(
     kind: SessionKind,
     spec: &mut PlanSpec,
     awaited: std::collections::BTreeSet<String>,
+    allowed: AllowedModules,
     deadline: tokio::time::Instant,
     left_out: &super::step_transform::LeftOut,
 ) -> Result<(), ComposeError> {
     use super::required::{acts_on_files, check_inherited, tools_meet};
 
+    let policy = &preflighter.hook_policy;
+    let waited_for: std::collections::BTreeSet<&str> = match allowed {
+        AllowedModules::Ignored => Default::default(),
+        AllowedModules::NewChat | AllowedModules::Refresh => policy.waited_for().collect(),
+    };
+    let new_runner = spec.runner_capabilities.declares_pre_user_replace;
     let required = &preflighter.required_capabilities;
     let inherits = kind != SessionKind::Head;
     let tags: Vec<String> = if inherits && !acts_on_files(spec) {
@@ -1414,9 +1427,12 @@ async fn add_step_transforms<P: PreflightPort>(
         cwd,
         kind,
         spec.runner_capabilities.step_hooks,
+        new_runner,
         &super::step_transform::Needs {
             tags: tags.iter().map(String::as_str).collect(),
             wait: required.wait,
+            waited_for: waited_for.clone(),
+            new_chat: allowed == AllowedModules::NewChat,
             accepted: &required.accepted_hooks,
             awaited,
             // Such a call must end before the whole composition's time does.
@@ -1444,10 +1460,52 @@ async fn add_step_transforms<P: PreflightPort>(
     }
     spec.step_transform_items = composed.items;
     spec.step_transform_omissions = composed.omissions;
+    spec.module_hooks = super::module_hooks::PlanHooks {
+        policy: Some(policy.clone()),
+        new_runner,
+        program_tools: super::module_hooks::program_tools(modules),
+        missing: None,
+    };
+    for module in waited_for {
+        check_allowed(spec, modules, module)?;
+    }
     if inherits && !tags.is_empty() {
         check_inherited(preflighter, spec, modules, cwd, &tags).await?;
     }
     Ok(())
+}
+
+/// What a composition does about the modules that the person allowed and that
+/// chats wait for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AllowedModules {
+    /// Wait for their answer, then refuse the plan.
+    NewChat,
+    /// Refuse the plan at once: the running chat keeps the one it has.
+    Refresh,
+    /// The plan holds no hooks but the ones it inherits.
+    Ignored,
+}
+
+/// Every plan needs an allowed module that chats wait for, as if each persona
+/// named it. A module that declares nothing for this kind of session has
+/// nothing to wait for.
+fn check_allowed(spec: &PlanSpec, modules: &[Value], module: &str) -> Result<(), ComposeError> {
+    use super::required::{hooks_meet, Unserved, UnservedReason};
+
+    let tag = super::module_hooks::policy::required_tag(module);
+    let unserved = match hooks_meet(spec, modules, &tag) {
+        Some(Ok(())) => return Ok(()),
+        Some(Err(unserved)) if unserved.reason == Some(UnservedReason::NothingDeclared) => {
+            return Ok(());
+        }
+        Some(Err(unserved)) => unserved,
+        // Only running modules are listed here.
+        None => Unserved::new(&tag)
+            .by(module)
+            .because(UnservedReason::NotAnswering),
+    };
+    Err(ComposeError::RequiredCapabilityUnserved(unserved))
 }
 
 /// Add the hooks that a catalog role's worker inherits from its Fonso. Its plan
@@ -1485,6 +1543,7 @@ pub(crate) async fn add_inherited_hooks<P: PreflightPort>(
             SessionKind::Worker,
             &mut spec,
             Default::default(),
+            AllowedModules::Ignored,
             deadline,
             &left_out,
         )
@@ -1495,6 +1554,70 @@ pub(crate) async fn add_inherited_hooks<P: PreflightPort>(
         }
     })
     .await;
+    *spec = name_unanswered_capability(preflighter, modules, composed)?;
+    Ok(())
+}
+
+/// Add the hooks of the modules that the person allowed to a plan that is
+/// otherwise composed without step transforms. CortexKit's own modules don't
+/// come into the plan by this. A `new_chat` waits for a module that it can't go
+/// without; every other composition is refused at once.
+pub async fn add_allowed_modules<P: PreflightPort>(
+    preflighter: &Preflighter<P>,
+    modules: &[Value],
+    cwd: &Path,
+    kind: SessionKind,
+    spec: &mut PlanSpec,
+    new_chat: bool,
+    deadline: tokio::time::Instant,
+) -> Result<(), ComposeError> {
+    let policy = &preflighter.hook_policy;
+    let foreign: std::collections::BTreeSet<_> =
+        policy.foreign().map(|(module, _)| module).collect();
+    if foreign.is_empty() {
+        return Ok(());
+    }
+    let providers: Vec<_> = modules
+        .iter()
+        .filter(|entry| {
+            let module = entry["module_id"].as_str();
+            module.is_some_and(|module| foreign.contains(module))
+        })
+        .cloned()
+        .collect();
+    let allowed = if new_chat {
+        AllowedModules::NewChat
+    } else {
+        AllowedModules::Refresh
+    };
+    let left_out = Default::default();
+    let bare = &*spec;
+    let attempt = || async {
+        preflighter.reset_required_fetches();
+        let mut spec = bare.clone();
+        let result = add_step_transforms(
+            preflighter,
+            &providers,
+            modules,
+            cwd,
+            kind,
+            &mut spec,
+            Default::default(),
+            allowed,
+            deadline,
+            &left_out,
+        )
+        .await;
+        match preflighter.required_fetch_error() {
+            Some(error) => Err(ComposeError::Preflight(error)),
+            None => result.map(|()| spec),
+        }
+    };
+    let composed = if new_chat {
+        retry_preflight_until(deadline, attempt).await
+    } else {
+        attempt().await
+    };
     *spec = name_unanswered_capability(preflighter, modules, composed)?;
     Ok(())
 }
@@ -2246,6 +2369,12 @@ async fn compose_session_once<P: PreflightPort>(
         kind,
         &mut spec,
         awaited,
+        // A Fonso's refresh says with the accepted plan that it is one.
+        if refresh || preflighter.accepted_head.is_some() {
+            AllowedModules::Refresh
+        } else {
+            AllowedModules::NewChat
+        },
         deadline,
         left_out,
     )

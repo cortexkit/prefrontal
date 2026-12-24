@@ -554,6 +554,14 @@ impl ConsentClient {
         Ok(())
     }
 
+    /// What the provider that takes cards now declares, before a card is filed
+    /// that an older one would refuse.
+    pub async fn provider_capabilities(&self, now: i64) -> Result<Vec<String>, ErrorBody> {
+        let catalog = self.refresh_catalog_entries(now).await?;
+        let provider = self.readiness()?;
+        Ok(catalog.capabilities(&provider).to_vec())
+    }
+
     /// Return capabilities from the same catalog snapshot that selected the
     /// called provider, so feed semantics cannot come from another generation.
     pub async fn call_with_capabilities(
@@ -590,11 +598,14 @@ impl ConsentClient {
             }
         }
         if method == "consent.request"
-            && !matches!(params["kind"].as_str(), Some("flow_install" | "package"))
+            && !matches!(
+                params["kind"].as_str(),
+                Some("flow_install" | "package" | "consent")
+            )
         {
             return Err(ErrorBody::new(
                 "consent_kind_not_owner",
-                "core raises only flow_install and package cards",
+                "core raises only flow_install, package and consent cards",
             ));
         }
         if let Some(scope) = scope {
@@ -642,8 +653,7 @@ impl ConsentClient {
                 Self::check_flow_install_secrets(&catalog, &provider)?;
                 params.as_object_mut().unwrap().remove("expires_in_ms");
             }
-            // This is safe because the `consent.request` kind guard above only allows
-            // core's `flow_install` and `package` cards through.
+            // No card that the kind guard above lets through needs a deadline.
             if provider == "cingulate"
                 && capabilities
                     .iter()
@@ -656,9 +666,7 @@ impl ConsentClient {
             let card_text = capabilities
                 .iter()
                 .any(|cap| cap == CAP_CONSENT_CARD_TEXT_V1);
-            // The kind check above already refuses every other card kind;
-            // the condition repeats it so a provider never receives these keys
-            // on a card that cannot carry them, even if that check widens.
+            // A plain `consent` card can't carry these keys.
             let carries_card_text =
                 matches!(params["kind"].as_str(), Some("flow_install" | "package"));
             if !card_text || !carries_card_text {
@@ -1740,9 +1748,7 @@ pub mod tests {
                     assert!(current["params"].get("changes").is_none());
                 }
             }
-            let calls_before = f.wire.calls.lock().unwrap().len();
-            let error = f
-                .client
+            f.client
                 .call(
                     "consent.request",
                     json!({"kind":"consent",
@@ -1752,9 +1758,9 @@ pub mod tests {
                     100,
                 )
                 .await
-                .unwrap_err();
-            assert_eq!(error.code, "consent_kind_not_owner");
-            assert_eq!(f.wire.calls.lock().unwrap().len(), calls_before);
+                .unwrap();
+            let calls = f.wire.calls.lock().unwrap();
+            assert_eq!(calls.last().unwrap().2["params"], json!({"kind":"consent"}));
         }
     }
 
@@ -1852,8 +1858,8 @@ pub mod tests {
         );
     }
 
-    /// Cingulate refuses `dry_run_text` on a `consent` card; this is its own
-    /// request from the consent-card-text-v1 corpus.
+    /// Cingulate refuses `dry_run_text` on a `consent` card, so the card is filed
+    /// without it. This is its own request from the consent-card-text-v1 corpus.
     #[cfg(test)]
     #[tokio::test]
     async fn dry_run_text_is_never_sent_on_a_consent_card() {
@@ -1870,12 +1876,28 @@ pub mod tests {
         .unwrap();
         assert_eq!(vector["params"]["kind"], "consent");
         assert!(vector["params"].get("dry_run_text").is_some());
-        let error = f
-            .client
+        f.client
             .call("consent.request", vector["params"].clone(), None, 100)
             .await
-            .unwrap_err();
-        assert_eq!(error.code, "consent_kind_not_owner");
+            .unwrap();
+        let mut filed = vector["params"].clone();
+        filed.as_object_mut().unwrap().remove("dry_run_text");
+        assert_eq!(f.wire.calls.lock().unwrap()[0].2["params"], filed);
+    }
+
+    #[cfg(test)]
+    #[tokio::test]
+    async fn only_the_kinds_that_prefrontal_raises_are_sent() {
+        let f = Fixture::new();
+        *f.wire.catalog.lock().unwrap() = Ok(vec![provider("cingulate")]);
+        for kind in ["flow_decision", "secret_use", "tool_permission"] {
+            let error = f
+                .client
+                .call("consent.request", json!({"kind":kind}), None, 100)
+                .await
+                .unwrap_err();
+            assert_eq!(error.code, "consent_kind_not_owner");
+        }
         assert!(f.wire.calls.lock().unwrap().is_empty());
     }
 

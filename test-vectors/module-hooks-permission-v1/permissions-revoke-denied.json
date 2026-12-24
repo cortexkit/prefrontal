@@ -1,0 +1,13 @@
+{
+  "reply": {
+    "result": {
+      "outcome": "revoked"
+    }
+  },
+  "request": {
+    "method": "permissions.revoke",
+    "params": {
+      "id": "module-hooks:deny:word-counter"
+    }
+  }
+}

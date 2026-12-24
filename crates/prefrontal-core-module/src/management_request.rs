@@ -127,6 +127,17 @@ impl CoreHandler {
                 Err(error) => error_body_outcome(error),
             };
         }
+        if prefrontal_core_module::module_permissions::handles(&envelope.method) {
+            let caller = route_context
+                .as_ref()
+                .filter(|route| route.surface == RouteSurface::Management && route.scope.is_none())
+                .and_then(|route| route.carrier.as_ref());
+            let reply =
+                state
+                    .manager
+                    .dispatch_permissions(caller, &envelope.method, &envelope.params);
+            return reply.map_or_else(error_body_outcome, result_outcome);
+        }
         if prefrontal_core_module::sidekick_module_stop::handles(&envelope.method) {
             return sidekick_module_stop_route::dispatch(
                 &state.manager,

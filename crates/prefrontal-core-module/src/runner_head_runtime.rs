@@ -680,6 +680,10 @@ pub(crate) fn runner_capabilities(describe: &Value) -> RunnerCapabilities {
         declares_app_readers: crate::fetch_plan::admission::describe_advertises_app_readers(
             describe,
         ),
+        declares_pre_user_replace: declares_group(
+            describe,
+            crate::fetch_plan::module_hooks::PRE_USER_REPLACE,
+        ),
         declares_sender_succession:
             crate::fetch_plan::admission::describe_advertises_sender_succession(describe),
         step_hooks: crate::fetch_plan::plan::StepHooks::from_describe(describe),
@@ -3156,11 +3160,19 @@ impl ManagerRuntime {
             .as_ref()
             .map(crate::runner_head_refresh::AcceptedHead::step_transform_items)
             .unwrap_or_default();
+        let hook_policy = crate::fetch_plan::module_hooks::policy::read(
+            &self.store,
+            self.connection_file(),
+            &modules,
+        )
+        .await
+        .map_err(|error| refuse(error.code, error.message))?;
         let preflighter = crate::fetch_plan::production::head_preflighter(
             self.connection_file(),
             &machine_id,
             head_scope.clone(),
         )
+        .with_hook_policy(hook_policy)
         .with_app_server_state(app_server_state)
         .with_accepted_head(accepted_head)
         .with_catalog_model(model.plan_model())

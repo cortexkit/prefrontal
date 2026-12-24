@@ -119,6 +119,9 @@ pub async fn compose_session_until(
             .mode3_feature_advertised(crate::fetch_plan::plan::RICH_UI_STAMP)
             .await,
         step_hooks: consumer.step_hooks_advertised().await,
+        declares_pre_user_replace: consumer
+            .mode3_feature_advertised(crate::fetch_plan::module_hooks::PRE_USER_REPLACE)
+            .await,
         declares_call_yield: consumer.mode3_feature_advertised("call_yield").await,
         ..Default::default()
     };
@@ -162,8 +165,15 @@ pub async fn compose_session_until(
             }
         })
     })?;
+    let hook_policy =
+        crate::fetch_plan::module_hooks::policy::read(store, connection_file, &modules)
+            .await
+            .map_err(|error| MasonPlanUnavailable::Transient {
+                cause: format!("module_hook_permissions_unavailable: {}", error.message),
+            })?;
     let preflighter =
         crate::fetch_plan::production::head_preflighter(connection_file, &machine_id, scope)
+            .with_hook_policy(hook_policy)
             .with_app_server_state(app_server_state)
             .with_required_capabilities(inherited.without_tools(&modules));
     if let Some((task, catalog_role)) = catalog_role {

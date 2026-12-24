@@ -4970,7 +4970,9 @@ use op_outcome::{op_error_outcome, room_op_error_outcome, room_signal_seq};
 
 /// The manager domain's advertised ops (the async seam, served outside `dispatch`).
 fn manager_manifest_operations() -> Vec<subc_protocol::manifest::ManagementOperation> {
-    use prefrontal_core_module::{agent_details, agent_persona, work_status, worker_roles};
+    use prefrontal_core_module::{
+        agent_details, agent_persona, scenario, work_status, worker_roles,
+    };
     use subc_protocol::manifest::{ManagementOperation, ManagementOperationKind};
     let op = |name: &str, kind| ManagementOperation {
         name: name.to_string(),
@@ -5156,14 +5158,8 @@ fn manager_manifest_operations() -> Vec<subc_protocol::manifest::ManagementOpera
             prefrontal_core_module::session_notice::auth::OP,
             ManagementOperationKind::Mutate,
         ),
-        op(
-            prefrontal_core_module::scenario::OP_DELIVER,
-            ManagementOperationKind::Mutate,
-        ),
-        op(
-            prefrontal_core_module::scenario::OP_RESET,
-            ManagementOperationKind::Mutate,
-        ),
+        op(scenario::OP_DELIVER, ManagementOperationKind::Mutate),
+        op(scenario::OP_RESET, ManagementOperationKind::Mutate),
         op(
             prefrontal_core_module::scenario::OP_CALLS,
             ManagementOperationKind::Query,
@@ -5225,6 +5221,7 @@ fn manager_manifest_operations() -> Vec<subc_protocol::manifest::ManagementOpera
     .chain(operator_disk_ops::operations())
     .chain(prefrontal_core_module::push_auth::operations())
     .chain(prefrontal_core_module::confirmation_push::operations())
+    .chain(prefrontal_core_module::module_permissions::operations())
     .chain(prefrontal_core_module::inbox::phone::operations())
     .chain(prefrontal_core_module::inbox::module_post::operations())
     .chain(prefrontal_base::awaited_work::operations())

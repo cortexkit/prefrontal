@@ -3460,6 +3460,7 @@ fn composed_with_catalog(plan: &Value, catalog_digest: &str) -> crate::fetch_pla
         catalog_guard: None,
         head_route_projection: None,
         app_server_state: crate::fetch_plan::app_server::State::from_plan(&value),
+        module_hooks: Default::default(),
         tool_definitions: Default::default(),
         tool_routes: Default::default(),
         identity: crate::fetch_plan::plan::plan_identity(&value).unwrap(),
@@ -4610,6 +4611,98 @@ async fn model_facing_tool_changes_wait_instead_of_using_internal_only_refresh()
         assert_eq!(outcome.status["policy"], "notes_until_rebuild", "{change}");
         assert_eq!(pending_plan_changes(&outcome.status).0, 1, "{change}");
     }
+}
+
+/// `plan` with the hooks of a module that isn't CortexKit's own, and what it may
+/// replace.
+fn with_module_hooks(plan: &Value) -> Value {
+    let items = json!([{"provider":"key-guard","preset":"head","params":{},"subscriptions":[
+        {"hook":"pre_user","ops":["replace"],"on_unavailable":"refuse","budget_ms":500}]}]);
+    let mut plan = plan.clone();
+    plan["step_transform_items"] = items.clone();
+    plan["composition"]["step_transform_items"] = items;
+    plan["composition"]["providers"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"provider":"key-guard","tools":[]}));
+    plan["user_grants"] = json!([{"module":"key-guard","hook":"pre_user"}]);
+    plan
+}
+
+#[tokio::test]
+async fn a_change_of_only_hooks_and_grants_applies_at_once() {
+    let runner = notes_runner(vec![
+        accepted(1, Policy::Immediately),
+        baseline_reply(1, 1, None),
+        accepted(2, Policy::Immediately),
+        baseline_reply(2, 2, None),
+        accepted(3, Policy::Immediately),
+    ]);
+    let (store, _, applied, definitions) = applied_internal_only_fixture(&runner).await;
+    // The person allows the module, and then takes the yes away.
+    for (plan, now) in [(with_module_hooks(&applied), 3), (applied.clone(), 4)] {
+        let binding = store.runner_head_binding("head").unwrap().unwrap();
+        let outcome = refresh_composed(
+            &store,
+            &binding,
+            &runner,
+            &internal_only_composition(&plan, "catalog-one", &definitions),
+            None,
+            false,
+            now,
+        )
+        .await
+        .unwrap();
+        assert_eq!(outcome.status["policy"], "immediately");
+        assert_eq!(pending_plan_changes(&outcome.status), (0, None));
+        let calls = runner.runner.calls.lock().unwrap();
+        let (_, sent) = calls.last().unwrap();
+        assert_eq!(sent["policy"], "immediately");
+        assert_eq!(sent["plan"].get("user_grants"), plan.get("user_grants"));
+    }
+}
+
+#[tokio::test]
+async fn a_removal_joins_a_visible_change_that_already_waits() {
+    let mut pending_notes = baseline_reply(2, 1, Some(2)).unwrap();
+    pending_notes["baseline"]["pending"]["policy"] = json!("notes_until_rebuild");
+    let runner = notes_runner(vec![
+        accepted(1, Policy::Immediately),
+        baseline_reply(1, 1, None),
+        accepted(2, Policy::NotesUntilRebuild),
+        Ok(pending_notes),
+        accepted(3, Policy::NotesUntilRebuild),
+    ]);
+    let (store, binding, applied, definitions) = applied_internal_only_fixture(&runner).await;
+    *runner.text.lock().unwrap() = "Keep this paragraph.\n\nNew instructions.".into();
+    let mut visible = applied.clone();
+    visible["system_text_items"][0]["params"]["revision"] = json!("new");
+    for (plan, now) in [(with_module_hooks(&visible), 3), (visible.clone(), 4)] {
+        let binding = store
+            .runner_head_binding(&binding.agent_id)
+            .unwrap()
+            .unwrap();
+        let outcome = refresh_composed(
+            &store,
+            &binding,
+            &runner,
+            &internal_only_composition(&plan, "catalog-one", &definitions),
+            None,
+            false,
+            now,
+        )
+        .await
+        .unwrap();
+        // Applying now would write the whole prompt cache again.
+        assert_eq!(outcome.status["policy"], "notes_until_rebuild");
+    }
+    let calls = runner.runner.calls.lock().unwrap();
+    let (_, sent) = calls.last().unwrap();
+    assert!(sent["plan"].get("user_grants").is_none());
+    assert_eq!(
+        sent["plan"]["system_text_items"][0]["params"]["revision"],
+        "new"
+    );
 }
 
 #[tokio::test]

@@ -1,5 +1,6 @@
 //! Whether a hired agent's chat didn't start, and whether core goes on with
-//! the hire by itself. `agent.details` and the fleet view both read it here.
+//! the hire by itself, or whether a running one is held for a module.
+//! `agent.details` and the fleet view both read it here.
 
 use rusqlite::CachedStatement;
 
@@ -8,7 +9,7 @@ use crate::ask::hire_decision::{
     active_approved_hire_in, active_edited_hire_in, approval_runner_goes_on,
 };
 
-/// Why a hired agent has no chat yet.
+/// Why an agent has no chat yet, or takes no turn in it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CatalogHireStartStatus {
     WaitingForPersona,
@@ -17,6 +18,9 @@ pub enum CatalogHireStartStatus {
         /// Core tries the start again without anyone asking for it.
         retrying: bool,
     },
+    /// Its persona needs a module that the person hasn't allowed in chats. Holds
+    /// what [`AlfonsoCoreStore::hold_head_for_module`] saved.
+    WaitsForModule(serde_json::Value),
 }
 
 /// The deferred starts that `resume_deferred_catalog_hires` goes on with.
@@ -29,6 +33,7 @@ pub(crate) const START_STATUS_INPUTS: &[&str] = &[
     "catalog_cutover_pending_local_hire",
     "hire_decisions",
     "ask_requests",
+    "runner_head_delivery_refusals",
 ];
 
 /// The agent's newest hire, when it failed to start the chat (step D) or to
@@ -97,13 +102,15 @@ pub(crate) struct StartStatusReader<'c> {
     conn: &'c Connection,
     deferred: CachedStatement<'c>,
     direct: CachedStatement<'c>,
+    held: Option<CachedStatement<'c>>,
 }
 
 impl<'c> StartStatusReader<'c> {
     /// `None` for an older store, opened read-only, that has no hires yet.
     pub(crate) fn new(conn: &'c Connection, read_only: bool) -> rusqlite::Result<Option<Self>> {
-        // Read-only startup skips migrations, so a table or the detail column can be missing.
+        // Read-only startup skips migrations, so a table or a column can be missing.
         let mut detail = "last_error_detail";
+        let mut holds = true;
         if read_only {
             let tables: i64 = conn.query_row(
                 &format!(
@@ -123,11 +130,24 @@ impl<'c> StartStatusReader<'c> {
             )? {
                 detail = "NULL";
             }
+            holds = conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('runner_head_delivery_refusals') WHERE name='module_hold')",
+                [],
+                |row| row.get(0),
+            )?;
         }
         Ok(Some(Self {
             conn,
             deferred: conn.prepare_cached(&deferred_start_sql(detail))?,
             direct: conn.prepare_cached(FAILED_DIRECT_START)?,
+            held: if holds {
+                Some(conn.prepare_cached(
+                    "SELECT module_hold FROM runner_head_delivery_refusals
+                     WHERE agent_id=?1 AND module_hold IS NOT NULL",
+                )?)
+            } else {
+                None
+            },
         }))
     }
 
@@ -157,7 +177,7 @@ impl<'c> StartStatusReader<'c> {
             })
             .optional()?;
         let Some((key, reply)) = failed else {
-            return Ok(None);
+            return self.held(agent);
         };
         // One unreadable reply must not hide the whole fleet.
         let Ok(reply) = serde_json::from_str::<HireReply>(&reply) else {
@@ -171,6 +191,15 @@ impl<'c> StartStatusReader<'c> {
             }),
             _ => None,
         })
+    }
+
+    fn held(&mut self, agent: &str) -> rusqlite::Result<Option<CatalogHireStartStatus>> {
+        let Some(held) = &mut self.held else {
+            return Ok(None);
+        };
+        let hold: Option<String> = held.query_row([agent], |row| row.get(0)).optional()?;
+        let hold = hold.and_then(|hold| serde_json::from_str(&hold).ok());
+        Ok(hold.map(CatalogHireStartStatus::WaitsForModule))
     }
 }
 

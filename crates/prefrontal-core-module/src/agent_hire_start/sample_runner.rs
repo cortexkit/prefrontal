@@ -292,6 +292,7 @@ impl RunnerHeadStartBackend for FixtureRunner<'_> {
         }
         Ok(FetchPlan {
             catalog_guard,
+            module_hooks: Default::default(),
             head_route_projection: None,
             app_server_state: crate::fetch_plan::app_server::State::from_plan(&value),
             value,

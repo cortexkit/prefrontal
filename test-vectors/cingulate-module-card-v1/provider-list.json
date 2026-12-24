@@ -1,0 +1,54 @@
+{
+  "calls": [
+    {
+      "method": "permissions.list",
+      "reply": {
+        "grants": [
+          {
+            "card_ref": "el_1",
+            "granted_at_ms": 1000000,
+            "holder": {
+              "kind": "installed_module",
+              "module_id": "key-guard"
+            },
+            "id": "chat-key-guard-allow",
+            "module": "prefrontal",
+            "scope": "chat_module",
+            "scope_label": "Can change your messages and stop tool calls",
+            "subject_label": "Your chats"
+          },
+          {
+            "card_ref": "el_2",
+            "effect": "deny",
+            "granted_at_ms": 1000000,
+            "holder": {
+              "kind": "installed_module",
+              "label": "Key Guard",
+              "module_id": "key-guard"
+            },
+            "id": "chat-key-guard-deny",
+            "module": "prefrontal",
+            "scope": "chat_module",
+            "scope_label": "Key Guard may not work in your chats",
+            "subject_label": "Your chats"
+          }
+        ]
+      },
+      "request": {}
+    },
+    {
+      "method": "permissions.list",
+      "reply": {
+        "grants": []
+      },
+      "request": {
+        "agent_id": "agent-alf"
+      }
+    }
+  ],
+  "provider": {
+    "display_name": "Agent Coordination",
+    "module": "prefrontal"
+  },
+  "tag": "permissions-installed-module-v1"
+}

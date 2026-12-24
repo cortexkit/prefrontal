@@ -1,0 +1,63 @@
+{
+  "method": "consent.request",
+  "params": {
+    "dedup_key": "module-hooks:key-guard",
+    "default": "deny",
+    "facts": [
+      {
+        "label": "Module",
+        "value": "key-guard"
+      },
+      {
+        "label": "Program",
+        "value": "/Applications/key-guard"
+      }
+    ],
+    "kind": "consent",
+    "late_execution": "execute",
+    "material_damage": true,
+    "no_answer": "Until you answer, key-guard isn't used in any chat.",
+    "on_expiry": "deny",
+    "options": [
+      {
+        "effect": "grant",
+        "id": "allow",
+        "label": "Allow"
+      },
+      {
+        "effect": "decline",
+        "id": "deny",
+        "label": "Don't allow"
+      }
+    ],
+    "prompt": "Can read your messages and change them before the model sees them\nCan see what tools return and change it before the model or a program sees it\nIt counts for all your Fonsos on ufuk-mac and for the work they hand out, until you remove it on the Permissions page.\nIf it isn't running, your messages wait.\nIf it isn't running, the model doesn't get what these tools return.",
+    "require_presence": true,
+    "scope": {
+      "hooks": [
+        {
+          "hook": "pre_user",
+          "on_unavailable": "refuse",
+          "ops": [
+            "replace"
+          ]
+        },
+        {
+          "hook": "post_tool",
+          "on_unavailable": "refuse",
+          "ops": [
+            "replace",
+            "replace_structured"
+          ]
+        }
+      ],
+      "module_id": "key-guard",
+      "operation": "module_hooks.allow"
+    },
+    "target": {
+      "kind": "module",
+      "label": "key-guard"
+    },
+    "title": "Allow \"key-guard\" in your chats on ufuk-mac?",
+    "urgency": "normal"
+  }
+}

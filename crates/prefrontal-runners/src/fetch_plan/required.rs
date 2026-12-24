@@ -48,6 +48,10 @@ pub enum UnservedReason {
     HookNotRun,
     /// The provider declares less than the running session's plan holds.
     DeclaresLess,
+    /// The person hasn't answered yet whether the module may work in chats.
+    WaitingForPermission,
+    /// The person said no, or took the yes away.
+    NotAllowed,
 }
 
 impl UnservedReason {
@@ -60,7 +64,14 @@ impl UnservedReason {
             Self::NothingDeclared => "nothing_declared",
             Self::HookNotRun => "hook_not_run",
             Self::DeclaresLess => "declares_less",
+            Self::WaitingForPermission => "waiting_for_permission",
+            Self::NotAllowed => "not_allowed",
         }
+    }
+
+    /// Whether only the person's answer is missing.
+    pub fn is_permission(self) -> bool {
+        matches!(self, Self::WaitingForPermission | Self::NotAllowed)
     }
 
     fn sentence(self, module: &str) -> String {
@@ -72,6 +83,17 @@ impl UnservedReason {
             Self::NothingDeclared => format!("The {module} module offers it but declares no checks for this kind of session."),
             Self::DeclaresLess => format!("The {module} module checks less now than when this session started, so the session keeps the plan it has."),
             Self::HookNotRun => format!("The {module} module offers it, but the Fonso's runner doesn't run one of its checks."),
+            Self::WaitingForPermission => format!("This Fonso needs the module {module} in its chat. Allow it on the card in Approvals."),
+            Self::NotAllowed => format!("This Fonso needs the module {module}, and you haven't allowed it in your chats. You can change that on the Permissions page."),
+        }
+    }
+
+    /// Why a chat waits for a module that the person allowed, whatever its
+    /// persona needs.
+    fn allowed_module_sentence(self, module: &str) -> String {
+        match self {
+            Self::HookNotRun | Self::RunnerHasNoHooks => format!("You allowed the module {module} in your chats, but the program that runs this chat is too old for it. The chat waits until that program is updated, or until you turn the module off or remove it on the Permissions page."),
+            _ => format!("You allowed the module {module} in your chats, and it doesn't answer right now. The chat waits until it runs, or until you turn it off or remove it on the Permissions page."),
         }
     }
 }
@@ -84,6 +106,9 @@ pub struct Unserved {
     /// `None` when it isn't known whether a module offers the capability, for
     /// example while a tool provider doesn't answer.
     pub reason: Option<UnservedReason>,
+    /// The card on which the person can allow the module.
+    #[serde(default)]
+    pub card_id: Option<String>,
 }
 
 impl Unserved {
@@ -92,7 +117,13 @@ impl Unserved {
             capability: capability.to_owned(),
             module: None,
             reason: None,
+            card_id: None,
         }
+    }
+
+    pub fn with_card(mut self, card_id: Option<&str>) -> Self {
+        self.card_id = card_id.map(str::to_owned);
+        self
     }
 
     pub fn because(mut self, reason: UnservedReason) -> Self {
@@ -122,11 +153,16 @@ impl Unserved {
     /// The message without its advice, for a person who is told separately
     /// whether Prefrontal tries the start again.
     pub fn reason_text(&self) -> String {
+        let module = self.module.as_deref().unwrap_or_default();
         match self.reason {
-            Some(reason) => format!(
-                "{UNSERVED} {}",
-                reason.sentence(self.module.as_deref().unwrap_or_default())
-            ),
+            Some(reason) if reason.is_permission() => reason.sentence(module),
+            Some(reason)
+                if super::module_hooks::policy::module_of_required_tag(&self.capability)
+                    .is_some() =>
+            {
+                reason.allowed_module_sentence(module)
+            }
+            Some(reason) => format!("{UNSERVED} {}", reason.sentence(module)),
             None => UNSERVED.to_owned(),
         }
     }
@@ -141,6 +177,9 @@ impl Unserved {
         }
         if self.retryable() {
             detail["retryable"] = json!(true);
+        }
+        if let Some(card) = &self.card_id {
+            detail["card_id"] = json!(card);
         }
         detail
     }
@@ -204,7 +243,12 @@ pub fn hooks_meet(spec: &PlanSpec, modules: &[Value], tag: &str) -> Option<Resul
         .get(module)
         .copied()
         .unwrap_or(UnservedReason::NothingDeclared);
-    Some(Err(Unserved::new(tag).by(module).because(reason)))
+    let policy = spec.module_hooks.policy.as_ref();
+    let card = policy
+        .and_then(|policy| policy.card(module))
+        .filter(|_| reason == UnservedReason::WaitingForPermission);
+    let unserved = Unserved::new(tag).by(module).because(reason);
+    Some(Err(unserved.with_card(card)))
 }
 
 /// Why a capability is unmet that no module offers with a tool or with hooks.

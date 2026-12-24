@@ -14,6 +14,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
+use super::module_hooks::{policy::Verdict, wire, HookPolicy};
 use super::plan::{PlanItem, SessionKind, StepHooks, StepItem};
 use super::preflight::{PreflightError, PreflightPort, Preflighter};
 use super::required::UnservedReason;
@@ -96,19 +97,11 @@ fn holds(declared: &[Value], accepted: &Value) -> bool {
 /// The composer copies `on_unavailable` and `budget_ms` into every planned
 /// subscription so they are frozen with the plan.
 pub(super) fn planned_subscriptions(declaration: &Value) -> Vec<Value> {
-    let Ok(typed) = serde_json::from_value::<
-        cortexkit_role_step_transform_provider::subscription::Declaration,
-    >(declaration.clone()) else {
-        return Vec::new();
-    };
-    if !typed.check().is_empty() {
-        return Vec::new();
-    }
-    declaration["subscriptions"]
+    let planned: Option<Vec<Value>> = declaration["subscriptions"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|subscription| {
+        .map(|subscription| {
             let mut planned = subscription.as_object()?.clone();
             if !planned.contains_key("on_unavailable") {
                 let default =
@@ -119,9 +112,10 @@ pub(super) fn planned_subscriptions(declaration: &Value) -> Vec<Value> {
                     };
                 planned.insert("on_unavailable".into(), json!(default));
             }
-            Some(Value::Object(planned))
+            Some(Value::Object(planned)).filter(wire::is_well_formed)
         })
-        .collect()
+        .collect();
+    planned.unwrap_or_default()
 }
 
 /// Log a step-transform outcome once per provider, preset and outcome in this
@@ -162,6 +156,10 @@ pub(super) struct Needs<'a> {
     pub tags: Vec<&'a str>,
     /// Wait for a module whose hooks one of `tags` depends on.
     pub wait: bool,
+    /// The modules that a chat waits for because the person allowed them so,
+    /// and whether this chat is new and waits for their answer.
+    pub waited_for: BTreeSet<&'a str>,
+    pub new_chat: bool,
     /// The step-transform items of the plan a refreshed session runs on.
     pub accepted: &'a [Value],
     /// Modules whose declaration a new session waits for because it needs them
@@ -195,12 +193,23 @@ pub(super) async fn compose<P: PreflightPort>(
     cwd: &Path,
     kind: SessionKind,
     step_hooks: StepHooks,
+    new_runner: bool,
     needs: &Needs<'_>,
     left_out: &LeftOut,
 ) -> Composed {
     let preset = kind.role_preset();
+    let policy = &*preflighter.hook_policy;
     let mut composed = Composed::default();
-    let listed = providers(modules);
+    let mut listed = providers(modules);
+    // A module without the person's yes isn't even asked what it would do.
+    listed.retain(|module| match policy.verdict(module) {
+        Verdict::Own | Verdict::Allowed { .. } => true,
+        Verdict::Out(reason) => {
+            log_once(module, preset, &format!("skipped rule={}", reason.as_str()));
+            composed.omissions.insert((*module).to_owned(), reason);
+            false
+        }
+    });
     if step_hooks == StepHooks::default() {
         for module in listed {
             log_once(module, preset, "skipped rule=runner_lists_no_step_hooks");
@@ -216,9 +225,19 @@ pub(super) async fn compose<P: PreflightPort>(
             .iter()
             .any(|tag| offering(modules, tag) == Some(module))
     };
-    let dependent = |module: &str| needs.wait && offers(module);
+    let may_ask = |module: &str| match policy.verdict(module) {
+        Verdict::Allowed { may_ask, .. } => may_ask,
+        Verdict::Own | Verdict::Out(_) => true,
+    };
+    let dependent = |module: &str| {
+        may_ask(module)
+            && (needs.wait && offers(module) || needs.new_chat && needs.waited_for.contains(module))
+    };
     // Together, so that several modules that don't answer cost one deadline.
     let answers = futures_util::future::join_all(listed.into_iter().map(|module| async move {
+        if !may_ask(module) {
+            return (module, None);
+        }
         let awaited = needs.awaited.contains(module) || dependent(module);
         if awaited {
             preflighter.begin_fetch(module, TRANSFORM_DECLARE);
@@ -251,9 +270,15 @@ pub(super) async fn compose<P: PreflightPort>(
             left_out.lock().unwrap().insert(module.to_owned());
         }
         let planned = subscriptions.and_then(|subscriptions| {
+            let subscriptions = permitted(policy, module, preset, subscriptions);
             if subscriptions.is_empty() {
                 return Err(UnservedReason::NothingDeclared);
             }
+            let subscriptions = if new_runner {
+                subscriptions
+            } else {
+                for_older_runner(module, preset, subscriptions)?
+            };
             if !step_hooks.covers(&subscriptions) {
                 log_once(
                     module,
@@ -269,7 +294,9 @@ pub(super) async fn compose<P: PreflightPort>(
                     .filter(|item| item["provider"] == module && item["preset"] == preset)
                     .filter_map(|item| item["subscriptions"].as_array())
                     .flatten()
-                    .any(|accepted| !holds(&subscriptions, accepted));
+                    // What the yes no longer covers has to go from the plan.
+                    .flat_map(|accepted| covered(policy, module, accepted))
+                    .any(|accepted| !holds(&subscriptions, &accepted));
             if weaker {
                 log_once(
                     module,
@@ -293,7 +320,64 @@ pub(super) async fn compose<P: PreflightPort>(
             }
         }
     }
+    // The runner itself puts the modules with a grant first on a message and
+    // last on a result. Otherwise the oldest yes comes first, after our own.
     composed
+        .items
+        .sort_by_key(|item| policy.allowed_at(&item.item.provider));
+    composed
+}
+
+/// What the person's yes and the module's manifest cover of one subscription.
+fn covered(policy: &HookPolicy, module: &str, subscription: &Value) -> Vec<Value> {
+    match policy.verdict(module) {
+        Verdict::Own => vec![subscription.clone()],
+        Verdict::Allowed { yes, manifest, .. } => yes.keep(manifest, subscription),
+        Verdict::Out(_) => Vec::new(),
+    }
+}
+
+fn permitted(policy: &HookPolicy, module: &str, preset: &str, declared: Vec<Value>) -> Vec<Value> {
+    if let Verdict::Allowed { manifest, .. } = policy.verdict(module) {
+        let exceeds = manifest.is_exceeded_by(&declared);
+        super::module_hooks::note_exceeded(module, exceeds);
+        if exceeds {
+            log_once(
+                module,
+                preset,
+                "narrowed rule=declares_more_than_its_manifest",
+            );
+        }
+    }
+    declared
+        .iter()
+        .flat_map(|subscription| covered(policy, module, subscription))
+        .collect()
+}
+
+/// Leave out the hooks that a runner without the newer rules refuses a whole
+/// plan for. A module that the chat waits for can't lose one of them.
+fn for_older_runner(
+    module: &str,
+    preset: &str,
+    mut subscriptions: Vec<Value>,
+) -> Result<Vec<Value>, UnservedReason> {
+    let refused = |subscription: &Value| wire::needs_new_runner(subscription);
+    if !subscriptions.iter().any(refused) {
+        return Ok(subscriptions);
+    }
+    log_once(module, preset, "skipped rule=runner_lacks_pre_user_replace");
+    if subscriptions
+        .iter()
+        .any(|subscription| refused(subscription) && subscription["on_unavailable"] == "refuse")
+    {
+        return Err(UnservedReason::HookNotRun);
+    }
+    subscriptions.retain(|subscription| !refused(subscription));
+    if subscriptions.is_empty() {
+        return Err(UnservedReason::HookNotRun);
+    }
+    Ok(subscriptions)
 }
 
 /// The subscriptions to plan for a provider's answer, or why it has none. `None`

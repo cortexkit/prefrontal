@@ -88,7 +88,7 @@ pub(super) fn agent_held(c: &Connection, item: &str) -> rusqlite::Result<bool> {
 pub(super) fn release_scope_holds(c: &Connection) -> rusqlite::Result<usize> {
     c.execute(
         "UPDATE runner_head_delivery_refusals AS h SET host_refused=0
-         WHERE h.host_refused=1 AND EXISTS (
+         WHERE h.host_refused=1 AND h.module_hold IS NULL AND EXISTS (
              SELECT 1 FROM inbox_item i JOIN inbox_target_refusal r USING(item_id)
              WHERE i.target_kind='head' AND i.target_id=h.agent_id AND i.state='pending'
                AND r.code='scope_owner_mismatch')",

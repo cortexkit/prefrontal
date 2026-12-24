@@ -1136,6 +1136,7 @@ mod fresh_start {
             };
             Ok(crate::fetch_plan::plan::FetchPlan {
                 catalog_guard: None,
+                module_hooks: Default::default(),
                 head_route_projection: None,
                 app_server_state: crate::fetch_plan::app_server::State::from_plan(&value),
                 tool_routes: Default::default(),

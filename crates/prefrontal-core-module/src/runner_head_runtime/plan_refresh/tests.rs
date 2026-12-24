@@ -21,6 +21,9 @@ use prefrontal_test_support::ScratchDir;
 use serde_json::json;
 use std::{pin::pin, sync::Mutex};
 
+#[path = "module_hook_tests.rs"]
+mod module_hooks;
+
 const PROVIDER: &str = "test-provider";
 const MOVED_PROVIDER: &str = "returning-move-provider";
 
@@ -240,6 +243,7 @@ impl RunnerHeadStartBackend for Backend {
             tool_definitions: Default::default(),
             tool_routes: Default::default(),
             catalog_guard: None,
+            module_hooks: Default::default(),
             head_route_projection: None,
         })
     }

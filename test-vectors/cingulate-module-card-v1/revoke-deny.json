@@ -1,0 +1,72 @@
+{
+  "daemon_answer": {
+    "result": "confirmed"
+  },
+  "list_after": {
+    "modules": [
+      {
+        "grants": [
+          {
+            "card_ref": "el_1",
+            "granted_at_ms": 1000000,
+            "holder": {
+              "kind": "installed_module",
+              "module_id": "key-guard"
+            },
+            "id": "chat-key-guard-allow",
+            "module": "prefrontal",
+            "scope": "chat_module",
+            "scope_label": "Can change your messages and stop tool calls",
+            "subject_label": "Your chats"
+          }
+        ],
+        "module": "prefrontal",
+        "status": "ok"
+      }
+    ],
+    "version": "4b21e62e441847118f63329b647f8878e3c96e17f6154916f1bd328029727e53"
+  },
+  "method": "permissions.revoke",
+  "operator_confirm": {
+    "kind": "operation",
+    "op": "operator.confirm",
+    "operation": "permissions.unblock",
+    "route_channel": 7,
+    "route_epoch": 11,
+    "summary": "Remove the \"Don't allow\" rule \"Key Guard may not work in your chats\" for Key Guard (key-guard) in Agent Coordination"
+  },
+  "provider_calls": [
+    {
+      "method": "permissions.list",
+      "module": "prefrontal",
+      "params": {}
+    },
+    {
+      "method": "permissions.revoke",
+      "module": "prefrontal",
+      "params": {
+        "id": "chat-key-guard-deny"
+      }
+    },
+    {
+      "method": "permissions.list",
+      "module": "prefrontal",
+      "params": {}
+    }
+  ],
+  "removes": "deny",
+  "reply": {
+    "outcome": "revoked"
+  },
+  "request": {
+    "id": "chat-key-guard-deny",
+    "module": "prefrontal"
+  },
+  "route": {
+    "harness": "fed-phone:0123456789abcdef0123456789abcdef",
+    "operator_surface": true,
+    "principal": "reserved:callosum",
+    "production_peer_build": true
+  },
+  "tag": "permissions-installed-module-v1"
+}

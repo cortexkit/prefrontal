@@ -96,6 +96,7 @@ async fn watch(manager: &ManagerRuntime, initial_pass: oneshot::Receiver<()>) {
         let dirty = reactive::Dirty::default();
         tokio::join!(
             watch_refresh(manager, manager, &dirty, updates.clone()),
+            crate::module_permissions::watch(manager, updates.clone()),
             reactive::collect(&dirty, updates),
             reconcile::watch(manager)
         );
@@ -225,8 +226,9 @@ enum WatchedPass {
     /// or the change does not touch the head.
     Skipped,
     Ran,
-    /// The pass ran but could not reach the head's runner.
-    RunnerUnreachable,
+    /// The pass ran but could not reach the head's runner, or a module that the
+    /// person allowed and chats wait for.
+    Unreachable,
 }
 
 /// The heads one batch refreshed.
@@ -234,7 +236,8 @@ enum WatchedPass {
 pub(super) struct Passes {
     /// Every head whose pass ran, whatever its outcome.
     pub(super) refreshed: BTreeSet<String>,
-    /// The refreshed heads whose runner could not be reached; they are retried.
+    /// The refreshed heads whose runner, or a module that they wait for, could
+    /// not be reached; they are retried.
     pub(super) unreachable: BTreeSet<String>,
 }
 
@@ -369,7 +372,7 @@ impl ManagerRuntime {
             {
                 WatchedPass::Skipped => continue,
                 WatchedPass::Ran => {}
-                WatchedPass::RunnerUnreachable => {
+                WatchedPass::Unreachable => {
                     passes.unreachable.insert(agent.clone());
                 }
             }
@@ -447,7 +450,12 @@ impl ManagerRuntime {
         };
         eprintln!("{}", watcher_pass_line(agent, &result));
         match result {
-            Err(error) if runner_unreachable(&error) => WatchedPass::RunnerUnreachable,
+            Err(error)
+                if runner_unreachable(&error)
+                    || crate::module_permissions::waits_for_module(&error) =>
+            {
+                WatchedPass::Unreachable
+            }
             _ => WatchedPass::Ran,
         }
     }

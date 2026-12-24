@@ -194,6 +194,8 @@ pub struct PlanSpec {
     pub step_transform_items: Vec<StepItem>,
     /// Step-transform providers whose hooks aren't in the plan, with the reason.
     pub step_transform_omissions: BTreeMap<String, super::required::UnservedReason>,
+    /// Whose hooks the plan may hold, and what they may replace.
+    pub module_hooks: super::module_hooks::PlanHooks,
     /// The capabilities the runner declares in `role.describe`.
     pub runner_capabilities: RunnerCapabilities,
     /// The repository provider's shell tool takes a `runon` argument: its input schema
@@ -377,6 +379,9 @@ pub struct RunnerCapabilities {
     /// serves it on `session.plan_view` (llm-runner §9.27). A runner without
     /// the group refuses any plan carrying the member.
     pub declares_turn_end_word: bool,
+    /// The runner takes a grant to replace a person's message, and hooks that
+    /// only read ([`super::module_hooks::PRE_USER_REPLACE`]).
+    pub declares_pre_user_replace: bool,
 }
 
 /// The step-transform hooks a runner runs for every session, from its
@@ -589,6 +594,7 @@ pub struct FetchPlan {
     pub tool_definitions: prefrontal_core_store::runner_head_typed::ToolDefinitions,
     /// Persisted by the owner alongside the plan, never sent to the runner.
     pub app_server_state: super::app_server::State,
+    pub module_hooks: super::module_hooks::PlanHooks,
     /// The current routes for providers that might be retained during a head refresh.
     pub tool_routes: BTreeMap<String, ToolRoutes>,
 }
@@ -947,22 +953,16 @@ pub fn build_plan(spec: &PlanSpec) -> Result<FetchPlan, PlanError> {
     }
     for item in &spec.step_transform_items {
         for subscription in &item.subscriptions {
-            let subscription: cortexkit_role_step_transform_provider::subscription::Subscription =
-                serde_json::from_value(subscription.clone())
-                    .map_err(|_| PlanError::Mode3Field("plan.step_transform_items"))?;
-            subscription
-                .check()
-                .map_err(|_| PlanError::Mode3Field("plan.step_transform_items"))?;
-            cortexkit_role_step_transform_provider::subscription::check_reduction(
-                &subscription,
-                &item.item.provider,
-                owner,
-            )
-            .map_err(|_| PlanError::Mode3Field("plan.step_transform_items"))?;
+            let module = &item.item.provider;
+            let granted = spec.module_hooks.grants_pre_user(module);
+            if !super::module_hooks::wire::may_be_planned(subscription, module, owner, granted) {
+                return Err(PlanError::Mode3Field("plan.step_transform_items"));
+            }
         }
     }
     value["composition"] = composition;
     value["composition_digest"] = json!(composition_digest);
+    spec.module_hooks.write_grants(&mut value);
     let identity = jcs_digest(&value)?;
     Ok(FetchPlan {
         catalog_guard: None,
@@ -979,6 +979,7 @@ pub fn build_plan(spec: &PlanSpec) -> Result<FetchPlan, PlanError> {
         provider_fingerprints: spec.provider_fingerprints.clone(),
         tool_definitions: spec.tool_definitions.clone(),
         app_server_state: spec.app_server_state.clone(),
+        module_hooks: spec.module_hooks.clone(),
         tool_routes,
     })
 }

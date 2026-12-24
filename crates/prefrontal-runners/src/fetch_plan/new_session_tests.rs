@@ -122,6 +122,7 @@ impl Start {
             },
             "machine",
         )
+        .with_hook_policy(crate::fetch_plan::module_hooks::HookPolicy::everyone())
         .with_required_fetches(true);
         preflighter.persona_capabilities = Some(CatalogRevisionCapabilities::new(
             vec![],

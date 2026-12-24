@@ -1,0 +1,195 @@
+//! The samples in `test-vectors/module-hooks-permission-v1`, from the code that
+//! files the cards, serves the Permissions page and builds plans.
+
+use std::path::{Path, PathBuf};
+use std::pin::Pin;
+
+use sha2::{Digest, Sha256};
+
+use super::*;
+use crate::fetch_plan::plan::{
+    build_plan, ComposedTool, PlanItem, PlanSpec, RunnerCapabilities, SessionKind, StepHooks,
+    ToolItem,
+};
+use crate::fetch_plan::preflight::{ManifestCache, PreflightError, PreflightPort, Preflighter};
+
+const COUNTER: &str = "word-counter";
+const UPDATE: &str = "UPDATE_MODULE_HOOKS_PERMISSION_VECTORS";
+const OUTPUT: &str = "MODULE_HOOKS_PERMISSION_VECTORS_OUTPUT_DIR";
+
+/// It masks keys in messages and in what tools return.
+fn masks_keys() -> Value {
+    json!([
+        {"hook":"pre_user","ops":["replace"],"on_unavailable":"refuse"},
+        {"hook":"post_tool","ops":["replace","replace_structured"],"on_unavailable":"refuse"},
+    ])
+}
+
+fn masks_messages() -> Value {
+    json!([{"hook":"pre_user","ops":["replace"],"on_unavailable":"refuse"}])
+}
+
+fn counts_words() -> Value {
+    json!([{"hook":"post_assistant","ops":[],"on_unavailable":"pass"}])
+}
+
+fn listed(module: &str, hooks: Value) -> Value {
+    let mut entry = guard(hooks);
+    entry["module_id"] = json!(module);
+    entry
+}
+
+struct Declares;
+
+impl PreflightPort for Declares {
+    fn catalog<'a>(&'a self, _: &'a str, _: &'a Path, _: Value) -> Reply<'a> {
+        unreachable!("the tools are final already")
+    }
+    fn describe<'a>(&'a self, _: &'a str, _: &'a Path) -> Reply<'a> {
+        unreachable!("the tools are final already")
+    }
+    fn transform_declare<'a>(&'a self, _: &'a str, _: &'a Path, _: &'a str) -> Reply<'a> {
+        Box::pin(async {
+            Ok(json!({"subscriptions":[
+                {"hook":"pre_user","ops":["replace"],"on_unavailable":"refuse","budget_ms":500},
+                {"hook":"post_tool","ops":["replace","replace_structured"],"reads_structured":true,
+                 "on_unavailable":"refuse","budget_ms":500},
+            ]}))
+        })
+    }
+}
+
+type Reply<'a> =
+    Pin<Box<dyn std::future::Future<Output = Result<Value, PreflightError>> + Send + 'a>>;
+
+async fn plan(computer: &Computer, modules: &[Value]) -> Value {
+    let catalog = RawCatalog {
+        modules: modules.to_vec(),
+        complete: Some(true),
+    };
+    let saved = computer.store.module_hook_permissions().unwrap();
+    let preflighter = Preflighter::new(Arc::new(ManifestCache::new()), Declares, "machine")
+        .with_hook_policy(Arc::new(HookPolicy::new(saved, &catalog)));
+    let mut spec = PlanSpec {
+        tool_items: vec![ToolItem {
+            item: PlanItem::new("aft", "worker", json!({})),
+            tools: ["read", "bash"]
+                .map(|name| ComposedTool::new(name, &[]))
+                .into(),
+        }],
+        runner_capabilities: RunnerCapabilities {
+            step_hooks: StepHooks::ALL,
+            declares_pre_user_replace: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    crate::fetch_plan::production::add_allowed_modules(
+        &preflighter,
+        modules,
+        Path::new("/project"),
+        SessionKind::Worker,
+        &mut spec,
+        true,
+        tokio::time::Instant::now() + Duration::from_secs(5),
+    )
+    .await
+    .unwrap();
+    build_plan(&spec).unwrap().value
+}
+
+/// Compare a file with the recorded one, or record it. Answers its checksum line.
+fn check(name: &str, value: &Value) -> String {
+    let bytes = format!("{}\n", serde_json::to_string_pretty(value).unwrap());
+    check_bytes(name, &bytes);
+    format!("{:x}  {name}\n", Sha256::digest(&bytes))
+}
+
+fn check_bytes(name: &str, bytes: &str) {
+    let recorded =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-vectors/module-hooks-permission-v1");
+    if std::env::var_os(UPDATE).is_some() {
+        let output = std::env::var_os(OUTPUT).map_or(recorded, PathBuf::from);
+        std::fs::create_dir_all(&output).unwrap();
+        std::fs::write(output.join(name), bytes).unwrap();
+        return;
+    }
+    let expected = std::fs::read_to_string(recorded.join(name)).unwrap();
+    assert_eq!(expected, bytes, "{name}");
+}
+
+#[tokio::test]
+async fn module_hooks_permission_samples_match_the_code() {
+    let computer = Computer::new("module-permissions-samples");
+    let runtime = ManagerRuntime::new_for_tests(
+        computer.store.clone(),
+        computer._scratch.join("subc.json"),
+        computer._scratch.join("store.db"),
+        computer._scratch.path().to_path_buf(),
+    );
+    let approvals = Principal::Reserved {
+        module_id: "cingulate".into(),
+    };
+    let mut sums = String::new();
+    let mut record = |name: &str, value: &Value| sums.push_str(&check(name, value));
+    let ask = |caller: Option<&Principal>, method: &str, params: Value| {
+        let reply = match runtime.dispatch_permissions(caller, method, &params) {
+            Ok(result) => json!({"result": result}),
+            Err(error) => json!({"error": error}),
+        };
+        json!({"request": {"method": method, "params": params}, "reply": reply})
+    };
+
+    let guard_first = [listed(GUARD, masks_messages())];
+    computer.pass(guard_first.to_vec()).await;
+    computer.approvals.answer(card::ALLOW, true);
+    let guard_more = [listed(GUARD, masks_keys())];
+    computer.pass(guard_more.to_vec()).await;
+    let filings = computer.approvals.filings();
+    assert_eq!(filings.len(), 2);
+    let filing = |params: &Value| json!({"method":"consent.request","params":params});
+    record("filing-more.json", &filing(&filings[1]));
+
+    let fresh = Computer::new("module-permissions-samples-first");
+    fresh.pass(guard_more.to_vec()).await;
+    record(
+        "filing-masking.json",
+        &filing(&fresh.approvals.filings()[0]),
+    );
+
+    computer.approvals.answer(card::ALLOW, true);
+    let both = [listed(GUARD, masks_keys()), listed(COUNTER, counts_words())];
+    computer.pass(both.to_vec()).await;
+    computer.approvals.answer(card::DENY, false);
+    computer.pass(both.to_vec()).await;
+    let rows = ask(Some(&approvals), LIST, json!({}));
+    assert_eq!(
+        rows["reply"]["result"]["grants"].as_array().unwrap().len(),
+        2
+    );
+    record("permissions-list.json", &rows);
+    record("plan-with-user-grants.json", &plan(&computer, &both).await);
+
+    let allowed = json!({"id":"module-hooks:allow:key-guard"});
+    record(
+        "permissions-revoke-refused.json",
+        &ask(Some(&Principal::Direct), REVOKE, allowed.clone()),
+    );
+    record(
+        "permissions-revoke-allowed.json",
+        &ask(Some(&approvals), REVOKE, allowed.clone()),
+    );
+    record(
+        "permissions-revoke-not-found.json",
+        &ask(Some(&approvals), REVOKE, allowed),
+    );
+    record(
+        "permissions-revoke-denied.json",
+        &ask(
+            Some(&approvals),
+            REVOKE,
+            json!({"id":"module-hooks:deny:word-counter"}),
+        ),
+    );
+    check_bytes("SHA256SUMS", &sums);
+}

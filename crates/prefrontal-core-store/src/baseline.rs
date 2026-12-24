@@ -193,6 +193,13 @@ pub const AFTER: &[(&str, &[Migration])] = &[
         }],
     ),
     (
+        crate::module_hook_permission::NAMESPACE,
+        &[Migration {
+            version: 1,
+            statements: include_str!("../migrations/913_module_hook_permission.sql"),
+        }],
+    ),
+    (
         crate::run_scope::NAMESPACE,
         &[Migration {
             version: 7,

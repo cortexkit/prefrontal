@@ -94,6 +94,7 @@ fn pre_user() -> StepHooks {
 
 fn preflighter(port: DeclarePort) -> Preflighter<DeclarePort> {
     Preflighter::new(Arc::new(ManifestCache::new()), port, "machine")
+        .with_hook_policy(HookPolicy::everyone())
 }
 
 /// The items of a session that requires nothing.
@@ -111,6 +112,7 @@ async fn compose(
         cwd,
         kind,
         step_hooks,
+        true,
         &needs,
         &left_out,
     )

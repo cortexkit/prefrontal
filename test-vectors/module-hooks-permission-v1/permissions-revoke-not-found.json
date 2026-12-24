@@ -1,0 +1,13 @@
+{
+  "reply": {
+    "result": {
+      "outcome": "not_found"
+    }
+  },
+  "request": {
+    "method": "permissions.revoke",
+    "params": {
+      "id": "module-hooks:allow:key-guard"
+    }
+  }
+}
