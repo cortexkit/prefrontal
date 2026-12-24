@@ -70,11 +70,20 @@ pub(crate) fn finish_closed_attempt_tx(
     task: &str,
     now: i64,
 ) -> rusqlite::Result<Option<Option<TargetTerminalCounts>>> {
-    if tx.prepare_cached(&CLOSED_ATTEMPT)?.exists([task])? {
-        mark_finalized_tx(tx, task, now, Some(now), now)
-    } else {
-        Ok(None)
+    if !tx.prepare_cached(&CLOSED_ATTEMPT)?.exists([task])? {
+        return Ok(None);
     }
+    // The cancel that stops this worker finds the task finished already, so it
+    // no longer ends the dispatch itself.
+    tx.prepare_cached(
+        "UPDATE work_dispatch_intent
+         SET state='failed',failure_reason='cancelled',settled_at=COALESCE(settled_at,?2),
+             superseded_at=COALESCE(superseded_at,?2)
+         WHERE bg_task_id=?1 AND state='launched'
+           AND (SELECT status FROM work_items WHERE id=item_id)='cancelled'",
+    )?
+    .execute(params![task, now])?;
+    mark_finalized_tx(tx, task, now, Some(now), now)
 }
 
 /// Backdating the latch must not reset the last-activity clock or forget an
