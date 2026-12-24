@@ -93,6 +93,7 @@ pub(crate) async fn step(
             })
             .await?
             else {
+                read(store, |store| store.delete_pause_texts_of_finished_tasks()).await?;
                 lap.items = Some(TextCursor::default());
                 break;
             };

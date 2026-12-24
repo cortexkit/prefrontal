@@ -80,6 +80,16 @@ const MINT_SQL: &str = "UPDATE work_graph_mint SET payload_json='{}'
         WHERE w.campaign_id=?1 AND w.campaign_revision=?2 AND w.campaign_role GLOB 's[0-9]*'
           AND w.campaign_role NOT GLOB '*v' AND w.description IS NOT NULL)";
 
+/// What its owner wrote to a paused worker whose instructions are deleted. A
+/// worker that was started again since keeps it until it ends.
+const PAUSE_TEXTS_SQL: &str = "SELECT p.background_task_id FROM manager_task_pause p
+     CROSS JOIN manager_task t USING(background_task_id)
+     WHERE t.finalized_at IS NOT NULL
+       AND (t.initial_prompt_deleted_at IS NOT NULL OR t.prompt_deleted_at IS NOT NULL)
+       AND (p.resume_prompt IS NOT NULL OR EXISTS(SELECT 1 FROM manager_task_pause_message m
+            WHERE m.background_task_id=p.background_task_id))
+     LIMIT ?1";
+
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 /// Tasks one page checks, and the most it deletes the texts of. The writer
 /// stops sooner when its time budget is spent.
@@ -332,6 +342,47 @@ impl AlfonsoCoreStore {
             next
         };
         Ok(TextPage { deleted, next })
+    }
+
+    /// Delete what owners wrote to paused workers whose instructions are gone.
+    /// Pauses are few, so one call reads them all. Takes the writer only when
+    /// there is something to delete.
+    pub fn delete_pause_texts_of_finished_tasks(&self) -> Result<usize, CoreStoreError> {
+        let due = self.with_read(|live| {
+            live.prepare_cached(PAUSE_TEXTS_SQL)?
+                .query_map([PAGE_KEYS as i64], |row| row.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()
+        })?;
+        if due.is_empty() {
+            return Ok(0);
+        }
+        self.with_conn(|live| {
+            let deadline = Instant::now() + WRITE_BUDGET;
+            let tx = live.unchecked_transaction()?;
+            let (deleted, _) = apply_prefix(&due, deadline, |id| {
+                // The worker may have been started again since the read.
+                let ended: bool = tx
+                    .prepare_cached(
+                        "SELECT finalized_at IS NOT NULL FROM manager_task WHERE background_task_id=?1",
+                    )?
+                    .query_row([id], |row| row.get(0))
+                    .optional()?
+                    .unwrap_or(false);
+                if !ended {
+                    return Ok(0);
+                }
+                tx.prepare_cached(
+                    "DELETE FROM manager_task_pause_message WHERE background_task_id=?1",
+                )?
+                .execute([id])?;
+                tx.prepare_cached(
+                    "UPDATE manager_task_pause SET resume_prompt=NULL WHERE background_task_id=?1",
+                )?
+                .execute([id])
+            })?;
+            tx.commit()?;
+            Ok(deleted)
+        })
     }
 }
 

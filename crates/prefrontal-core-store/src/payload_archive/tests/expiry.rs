@@ -376,6 +376,49 @@ fn a_text_that_was_never_recorded_is_not_marked_deleted_and_a_new_one_is_present
 }
 
 #[test]
+fn messages_to_a_paused_worker_go_once_its_instructions_are_gone() {
+    let scratch = ScratchDir::new("expiry-pause-texts");
+    let store = open(&scratch);
+    for (id, ended) in [
+        ("old", NOW - 40 * DAY_MS),
+        ("recent", NOW - DAY_MS),
+        ("again", NOW - 40 * DAY_MS),
+    ] {
+        finished(&store, id, ended);
+        execute(
+            &store,
+            &format!(
+                "INSERT INTO manager_task_pause(background_task_id,paused_by,paused_at,reason,resumed_at,resume_prompt)
+                   VALUES('{id}','head',1,'wait',2,'go on');
+                 INSERT INTO manager_task_pause_message VALUES('{id}','m','a note',1);"
+            ),
+        );
+    }
+    let texts = |id: &str| {
+        store
+            .with_read(|c| {
+                c.query_row(
+                    "SELECT (SELECT count(*) FROM manager_task_pause WHERE background_task_id=?1 AND resume_prompt IS NOT NULL)
+                          + (SELECT count(*) FROM manager_task_pause_message WHERE background_task_id=?1)",
+                    [id],
+                    |row| row.get::<_, i64>(0),
+                )
+            })
+            .unwrap()
+    };
+    assert_eq!(store.delete_pause_texts_of_finished_tasks().unwrap(), 0);
+    assert_eq!(expire(&store, 30), 2);
+    execute(
+        &store,
+        "UPDATE manager_task SET finalized_at=NULL,task_state='running' WHERE background_task_id='again'",
+    );
+    assert_eq!(store.delete_pause_texts_of_finished_tasks().unwrap(), 1);
+    assert_eq!([texts("old"), texts("recent"), texts("again")], [0, 2, 2]);
+    // The pause itself stays: readers show who paused the worker and why.
+    assert!(store.get_task_pause("old").unwrap().is_some());
+}
+
+#[test]
 fn a_text_two_tasks_share_stays_until_neither_names_it() {
     let scratch = ScratchDir::new("task-text-shared");
     let store = Arc::new(open(&scratch));
