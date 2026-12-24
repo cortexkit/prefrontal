@@ -256,7 +256,8 @@ impl AlfonsoCoreStore {
                 }
             }
             let mut recorded = current.recorded_plan_identity.as_deref();
-            // Held until the commit, so the installed packages can't change in between.
+            // This read lock is held until the commit, so the installed packages
+            // can't change in between.
             let projection = self.read_catalog_projection();
             if let Some(plan) = &plan {
                 match record_plan_tx(self, &tx, current, plan, *projection, now_ms)? {

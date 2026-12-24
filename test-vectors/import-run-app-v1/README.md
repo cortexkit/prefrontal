@@ -25,9 +25,10 @@ memories and notes of the project are here now. A second import counts those tha
 were here already, too. The member is missing while the row runs, after a stop,
 and for an import by an older version.
 
-A chat needs its persona's package on the computer. Creating the first Fonso
-installs it, which can take a minute, and the other chats wait for that. Such a
-row has `installing: {"package": …}` until its Fonso exists; otherwise the member
+Every imported chat becomes a Fonso, an agent with a persona, and needs that
+persona's package on the computer. Creating the first Fonso installs it, which
+can take a minute, and the other chats wait for that. Such a row has
+`installing: {"package": …}` until its Fonso exists; otherwise the member
 is missing. When the install fails, the row stops with `persona_install_failed`,
 nothing was created for that chat, and Try again repeats the install.
 

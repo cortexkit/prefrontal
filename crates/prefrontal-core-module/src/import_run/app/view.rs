@@ -92,7 +92,8 @@ pub(super) fn row_view(
         view["agentId"] = json!(row.agent_id);
         view["supervisorAgentId"] = json!(row.supervisor_agent_id);
         view["waitingOn"] = json!(row.waiting_on);
-        // Creating the first Fonso installs its persona. The others wait for it.
+        // Creating the agent for the first chat installs its persona. The other
+        // chats wait for that.
         if row.state == ImportRowState::Running
             && row.step == ImportStep::Create
             && row.agent_id.is_none()
