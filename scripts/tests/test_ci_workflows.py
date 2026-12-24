@@ -575,12 +575,66 @@ printf '%s\r\n' "$MOCK_HOST"
         self.assertIn("output: ${{ env.RELEASE_DIR }}/THIRD-PARTY-NOTICES.md", release_steps[generate])
         self.assertIn("mode: check", release_steps[check])
         self.assertIn("archive: target/release-assets/ck-prefrontal-${{ matrix.target }}.zip", release_steps[check])
-        for script in ("macos-sign-notarize.sh", "assets.py pack"):
+        for script in ("name: Make the macOS app\n", "assets.py pack"):
             package = next(i for i, step in enumerate(release_steps) if script in step)
             self.assertLess(generate, package)
             self.assertLess(package, check)
         upload = next(i for i, step in enumerate(release_steps) if "uses: actions/upload-artifact@" in step)
         self.assertLess(check, upload)
+
+    def test_the_shared_step_makes_and_then_checks_the_macos_zip(self):
+        release_steps = steps(jobs(CI.with_name("release.yml").read_text())["build"])
+        names = [re.search(r"name: (.+)", step)[1] if "name: " in step else "" for step in release_steps]
+        make, remove, place, check, verify = map(names.index, (
+            "Make the macOS app", "Remove signing credentials", "Put the macOS ZIP and its checksum with the release files",
+            "Check the finished macOS ZIP", "Verify the packaged binary and checksum the final ZIP"))
+        self.assertEqual([make, remove, place, check, verify], sorted([make, remove, place, check, verify]))
+        used = [i for i, step in enumerate(release_steps) if "/macos-module-app@" in step]
+        self.assertEqual(used, [make, check])
+        self.assertEqual(len({re.search(r"/macos-module-app@([0-9a-f]{40})\n", release_steps[i])[1] for i in used}), 1)
+        for i in used:
+            for line in ("if: runner.os == 'macOS'", "module-id: prefrontal", "version: ${{ needs.verify.outputs.version }}",
+                         "notices: ${{ env.RELEASE_DIR }}/THIRD-PARTY-NOTICES.md"):
+                self.assertIn(line + "\n", release_steps[i])
+        # The assembly refuses anything in this folder besides the ZIPs and their checksums.
+        self.assertIn("output: target/macos-app\n", release_steps[make])
+        self.assertIn("mode: check\n", release_steps[check])
+        self.assertIn("archive: target/release-assets/ck-prefrontal-${{ matrix.target }}.zip\n", release_steps[check])
+        # Only a manual run may pass without our certificate or Apple's ticket.
+        self.assertIn("team-id: ${{ github.event_name == 'workflow_dispatch' && steps.certificate.outputs.identity"
+                      " || '5R5846NBPW' }}\n", release_steps[check])
+        self.assertIn("notarized: ${{ github.event_name == 'workflow_dispatch' && steps.app.outputs.notarized"
+                      " || 'true' }}\n", release_steps[check])
+
+    def test_only_a_manual_run_works_without_apple_credentials(self):
+        release_steps = steps(jobs(CI.with_name("release.yml").read_text())["build"])
+        for name, secrets, missing, rehearsal in (
+            ("Import Developer ID certificate",
+             ("DEVELOPER_ID_APPLICATION_CERTIFICATE_BASE64", "DEVELOPER_ID_APPLICATION_CERTIFICATE_PASSWORD"),
+             "missing Developer ID certificate", "identity=ad-hoc\n"),
+            ("Write the App Store Connect key",
+             ("APP_STORE_CONNECT_API_KEY", "APP_STORE_CONNECT_API_KEY_ID", "APP_STORE_CONNECT_API_ISSUER_ID"),
+             "missing App Store Connect API key", ""),
+        ):
+            script = dedent(next(step for step in release_steps if f"name: {name}\n" in step).split("run: |\n", 1)[1])
+            for event, given, expected_exit in (
+                ("workflow_dispatch", (), 0), ("push", (), 1),
+                # A forgotten secret must not turn into a rehearsal without credentials.
+                ("workflow_dispatch", secrets[1:], 1),
+            ):
+                with self.subTest(step=name, event=event, given=given), tempfile.TemporaryDirectory() as temporary:
+                    output = Path(temporary) / "output"
+                    output.touch()
+                    env = {"PATH": os.defpath, "GITHUB_EVENT_NAME": event, "GITHUB_OUTPUT": str(output),
+                           "RUNNER_TEMP": temporary, **dict.fromkeys(secrets, ""),
+                           **dict.fromkeys(given, "given")}
+                    result = subprocess.run(["bash", "-eo", "pipefail", "-c", script], env=env,
+                                            capture_output=True, text=True)
+                    self.assertEqual(result.returncode, expected_exit, result.stdout + result.stderr)
+                    self.assertEqual(output.read_text(), "" if expected_exit else rehearsal)
+                    if expected_exit:
+                        self.assertIn(missing, result.stderr)
+                    self.assertEqual([path.name for path in Path(temporary).iterdir()], ["output"])
 
 
 class PublicTestAccounting(unittest.TestCase):

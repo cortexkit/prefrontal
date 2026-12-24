@@ -4,7 +4,7 @@ import argparse
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import shutil
 import stat
@@ -28,7 +28,22 @@ NOTICES = "THIRD-PARTY-NOTICES.md"
 PAGE = "module-prefrontal.md"
 PAGE_SOURCE = Path("docs/module/prefrontal.md")
 WINDOWS_TARGETS = tuple(windows_pe.MACHINES)
-TARGETS = ("darwin-arm64", "linux-x64", "linux-arm64", *WINDOWS_TARGETS)
+MACOS_TARGET = "darwin-arm64"
+# The shared macos-module-app step makes the macOS ZIP. This script packs the others.
+PACK_TARGETS = ("linux-x64", "linux-arm64", *WINDOWS_TARGETS)
+TARGETS = (MACOS_TARGET, *PACK_TARGETS)
+# That step puts the program into an app, because macOS names an app, and not a
+# plain program, in its permission windows.
+APP = "CortexKit.app"
+APP_PROGRAM = f"{APP}/Contents/MacOS/{BINARY}"
+APP_NOTICES = f"{APP}/Contents/Resources/{NOTICES}"
+APP_FILES = frozenset({
+    APP_PROGRAM, APP_NOTICES, f"{APP}/Contents/Info.plist", f"{APP}/Contents/Resources/CortexKit.icns",
+    f"{APP}/Contents/_CodeSignature/CodeResources",
+})
+# Apple's notarization ticket. A rehearsal without Apple's key has none.
+APP_TICKET = f"{APP}/Contents/CodeResources"
+APP_FOLDERS = frozenset(f"{folder}/" for name in APP_FILES for folder in PurePosixPath(name).parents if folder.name)
 ROOT = Path(__file__).resolve().parents[2]
 MODULE_MANIFEST = Path("crates/prefrontal-core-module/Cargo.toml")
 STORE_CRATE = Path("crates/prefrontal-core-store")
@@ -72,14 +87,19 @@ def checksum(archive):
 
 
 def archive_member(archive, target):
-    name = binary_name(target)
-    entries = archive.infolist()
-    members = {entry.orig_filename: entry for entry in entries}
-    if len(entries) != 2 or members.keys() != {name, NOTICES} or not all(entry.file_size for entry in entries):
-        raise ValueError(f"{archive.filename}: expected only a nonempty {name} and {NOTICES} at the ZIP root")
-    notices = members[NOTICES]
+    """Check the layout of a release ZIP and return its program."""
+    if target == MACOS_TARGET:
+        name, notices_name = APP_PROGRAM, APP_NOTICES
+        members = app_members(archive)
+    else:
+        name, notices_name = binary_name(target), NOTICES
+        entries = archive.infolist()
+        members = {entry.orig_filename: entry for entry in entries}
+        if len(entries) != 2 or members.keys() != {name, NOTICES} or not all(entry.file_size for entry in entries):
+            raise ValueError(f"{archive.filename}: expected only a nonempty {name} and {NOTICES} at the ZIP root")
+    notices = members[notices_name]
     if not regular_member(notices) or (notices.external_attr >> 16) & (stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH):
-        raise ValueError(f"{archive.filename}: {NOTICES} must be a regular non-executable file")
+        raise ValueError(f"{archive.filename}: {notices_name} must be a regular non-executable file")
     member = members[name]
     mode = member.external_attr >> 16
     if target in WINDOWS_TARGETS:
@@ -88,6 +108,20 @@ def archive_member(archive, target):
     elif not stat.S_ISREG(mode) or not mode & stat.S_IXUSR:
         raise ValueError(f"{archive.filename}: {name} must be a regular executable")
     return member
+
+
+def app_members(archive):
+    """The files of the macOS app by name. Entries for its folders are left out."""
+    files = [entry for entry in archive.infolist()
+             if entry.orig_filename not in APP_FOLDERS or stat.S_IFMT(entry.external_attr >> 16) not in (0, stat.S_IFDIR)]
+    members = {entry.orig_filename: entry for entry in files}
+    if len(files) != len(members) or members.keys() - {APP_TICKET} != APP_FILES:
+        raise ValueError(f"{archive.filename}: expected only {APP} with the files {sorted(APP_FILES)}, "
+                         f"found {sorted(entry.orig_filename for entry in files)}")
+    for name, entry in members.items():
+        if not entry.file_size or not regular_member(entry):
+            raise ValueError(f"{archive.filename}: {name} must be a nonempty regular file")
+    return members
 
 
 def regular_member(member):
@@ -163,11 +197,18 @@ def check_binary(executable, version, revision, *, label=None):
 
 def verify_target(args):
     path = archive_path(args.directory, args.target)
-    with tempfile.TemporaryDirectory() as scratch, ZipFile(path) as archive:
+    # macOS can take minutes to let a new program in $TMPDIR start, but not in /tmp.
+    folder = "/tmp" if sys.platform == "darwin" else None
+    with tempfile.TemporaryDirectory(dir=folder) as scratch, ZipFile(path) as archive:
         member = archive_member(archive, args.target)
+        # The signature covers the whole app and is broken on the program alone, which macOS can then kill.
+        members = app_members(archive).values() if args.target == MACOS_TARGET else [member]
+        for entry in members:
+            unpacked = Path(scratch) / entry.filename
+            unpacked.parent.mkdir(parents=True, exist_ok=True)
+            with archive.open(entry) as source, unpacked.open("xb") as destination:
+                shutil.copyfileobj(source, destination)
         executable = Path(scratch) / member.filename
-        with archive.open(member) as source, executable.open("xb") as destination:
-            shutil.copyfileobj(source, destination)
         if args.target in WINDOWS_TARGETS:
             windows_pe.check(executable.read_bytes(), args.target, f"{path}:{member.filename}")
         else:
@@ -263,7 +304,7 @@ def main():
     packaging = commands.add_parser("pack")
     packaging.add_argument("source", type=Path)
     packaging.add_argument("directory", type=Path)
-    packaging.add_argument("target", choices=TARGETS)
+    packaging.add_argument("target", choices=PACK_TARGETS)
     binary_check = commands.add_parser("check-binary")
     binary_check.add_argument("executable", type=Path)
     binary_check.add_argument("version")

@@ -49,7 +49,9 @@ case "$operation" in
     staged="$scratch/ckdev-${identifier#ck-}"
     cp "$binary" "$staged"
     sign "$staged"
-    if [ -e "$dest" ]; then cp -p "$dest" "$scratch/old"; existed=1; fi
+    # -P keeps a link a link. A release places one that leads into CortexKit.app, and
+    # the signature of the program is broken outside its app, so macOS can kill a copy.
+    if [ -e "$dest" ] || [ -L "$dest" ]; then cp -pP "$dest" "$scratch/old"; existed=1; fi
     mv -f "$staged" "$dest"
     installed=1
     # Re-sign at the final path and inspect that path, not the staging artifact.

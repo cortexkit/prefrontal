@@ -26,7 +26,11 @@ WINDOWS_BINARY = "ck-prefrontal.exe"
 NOTICES = "THIRD-PARTY-NOTICES.md"
 NOTICE_BYTES = b"# Third-party notices\n\nExample license text.\n"
 WINDOWS_TARGETS = ("windows-x64", "windows-arm64")
-TARGETS = ("darwin-arm64", "linux-x64", "linux-arm64", *WINDOWS_TARGETS)
+MACOS_TARGET = "darwin-arm64"
+TARGETS = (MACOS_TARGET, "linux-x64", "linux-arm64", *WINDOWS_TARGETS)
+APP_PROGRAM = "CortexKit.app/Contents/MacOS/ck-prefrontal"
+APP_NOTICES = "CortexKit.app/Contents/Resources/THIRD-PARTY-NOTICES.md"
+APP_TICKET = "CortexKit.app/Contents/CodeResources"
 READELF_2_28 = """\
 Version definition section '.gnu.version_d' contains 1 entry:
   0x0000: Rev: 1  Flags: none  Index: 2  Cnt: 1  Name: GLIBC_2.38
@@ -93,6 +97,10 @@ class ReleaseAssets(unittest.TestCase):
         assets.verify_target(self.args("linux-x64"))
 
     def build_fixture(self, *, reported=f"{BINARY} {VERSION} {REVISION}", manifest_fields=None):
+        self.write_program(reported=reported, manifest_fields=manifest_fields)
+        self.pack("linux-x64")
+
+    def write_program(self, *, reported=f"{BINARY} {VERSION} {REVISION}", manifest_fields=None):
         executable = self.source / BINARY
         manifest = {
             "module_id": "prefrontal", "module_version": VERSION,
@@ -111,7 +119,96 @@ else:
     sys.exit(2)
 ''', encoding="utf-8")
         executable.chmod(0o755)
-        self.pack("linux-x64")
+
+    def write_app(self, changes=None, *, folders=None):
+        """Write a macOS ZIP laid out as by the shared step. Changes map a name to its (mode, bytes), or to None."""
+        # The program starts only from inside its app, like one whose signature covers the app.
+        program = (self.source / BINARY).read_text(encoding="utf-8").replace("import pathlib, sys\n", """import pathlib, sys
+assert (pathlib.Path(__file__).parents[1] / "Info.plist").read_bytes() == b"<plist/>"
+""")
+        contents = "CortexKit.app/Contents"
+        files = {
+            f"{contents}/_CodeSignature/CodeResources": (0o644, b"signature"),
+            APP_PROGRAM: (0o755, program.encode()),
+            f"{contents}/Resources/CortexKit.icns": (0o644, b"icon"),
+            APP_NOTICES: (0o644, NOTICE_BYTES),
+            f"{contents}/Info.plist": (0o644, b"<plist/>"),
+            APP_TICKET: (0o644, b"ticket"),
+            **(changes or {}),
+        }
+        if folders is None:
+            folders = {f"{parent}/": stat.S_IFDIR | 0o755 for parent in (
+                "CortexKit.app", contents, f"{contents}/_CodeSignature", f"{contents}/MacOS", f"{contents}/Resources")}
+        self.built.mkdir(exist_ok=True)
+        path = self.built / f"{BINARY}-{MACOS_TARGET}.zip"
+        with ZipFile(path, "w") as archive:
+            entries = [*((name, mode, b"") for name, mode in folders.items()),
+                       *((name, *file) for name, file in files.items() if file is not None)]
+            for name, mode, data in entries:
+                member = ZipInfo(name)
+                member.create_system = 3
+                member.external_attr = (mode if stat.S_IFMT(mode) else stat.S_IFREG | mode) << 16
+                archive.writestr(member, data)
+        return path
+
+    def test_verify_starts_the_macos_program_inside_its_app(self):
+        self.write_program()
+        for name, ticket in (("notarized", {}), ("rehearsal", {APP_TICKET: None})):
+            with self.subTest(name):
+                archive = self.write_app(ticket)
+                assets.verify_target(self.args(MACOS_TARGET))
+                digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+                self.assertEqual(archive.with_suffix(".zip.sha256").read_bytes(),
+                                 f"{digest}  {archive.name}\n".encode())
+        with self.subTest("folders without entries of their own"):
+            self.write_app(folders={})
+            assets.verify_target(self.args(MACOS_TARGET))
+
+    def test_verify_refuses_a_macos_program_with_the_wrong_version(self):
+        self.write_program(reported=f"{BINARY} 9.8.7 {REVISION}")
+        self.write_app()
+        with self.assertRaisesRegex(ValueError, "unexpected --version"):
+            assets.verify_target(self.args(MACOS_TARGET))
+        self.assertEqual(list(self.built.glob("*.sha256")), [])
+
+    def test_verify_refuses_a_macos_zip_that_is_not_exactly_the_app(self):
+        self.write_program()
+        contents = "CortexKit.app/Contents"
+        layout, regular = "expected only CortexKit.app with the files", "must be a nonempty regular file"
+        notices, executable = "must be a regular non-executable file", "must be a regular executable"
+        link = stat.S_IFLNK | 0o777
+        cases = [(f"no {name}", {name: None}, None, layout) for name in sorted(assets.APP_FILES)]
+        cases += [
+            ("program beside the app", {BINARY: (0o755, b"program")}, None, layout),
+            ("helper in the app", {f"{contents}/MacOS/prefrontal-build-slot": (0o755, b"helper")}, None, layout),
+            ("Finder file", {f"__MACOSX/{contents}/._Info.plist": (0o644, b"attributes")}, None, layout),
+            ("notices also at the root", {NOTICES: (0o644, NOTICE_BYTES)}, None, layout),
+            ("other app", {}, {"Other.app/": stat.S_IFDIR | 0o755}, layout),
+            ("link in place of a folder", {}, {f"{contents}/": link}, layout),
+            ("link in place of the program", {APP_PROGRAM: (link, b"/bin/sh")}, None, regular),
+            ("empty signature", {f"{contents}/_CodeSignature/CodeResources": (0o644, b"")}, None, regular),
+            ("empty notices", {APP_NOTICES: (0o644, b"")}, None, regular),
+            ("executable notices", {APP_NOTICES: (0o755, NOTICE_BYTES)}, None, notices),
+            ("program that can't be started", {APP_PROGRAM: (0o644, b"program")}, None, executable),
+        ]
+        for name, changes, folders, error in cases:
+            with self.subTest(name):
+                self.write_app(changes, folders=folders)
+                with self.assertRaisesRegex(ValueError, error):
+                    assets.verify_target(self.args(MACOS_TARGET))
+        with self.subTest("program outside an app"):
+            self.write_member(MACOS_TARGET, BINARY, system=3, attributes=(stat.S_IFREG | 0o755) << 16)
+            with self.assertRaisesRegex(ValueError, layout):
+                assets.verify_target(self.args(MACOS_TARGET))
+        self.assertEqual(list(self.built.glob("*.sha256")), [])
+
+    def test_only_the_shared_step_packs_for_macos(self):
+        self.write_program()
+        result = subprocess.run([sys.executable, str(assets.ROOT / "scripts/release/assets.py"), "pack",
+                                 str(self.source), str(self.built), MACOS_TARGET], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("invalid choice: 'darwin-arm64'", result.stderr)
+        self.assertFalse(self.built.exists())
 
     def test_checksum_follows_verifying_the_archived_binary(self):
         self.build_fixture()
@@ -474,30 +571,6 @@ printf '%s\n' "${CARGO_ENCODED_RUSTFLAGS-unset}" "${RUSTFLAGS-unset}" "$@"
                     "build", "--release", "--locked", "--target", target, "-p", "prefrontal-core-module", "--bin", "ck-prefrontal",
                 ])
 
-    def test_signing_refuses_an_apple_development_identity_before_codesign(self):
-        tool_dir = self.root / "bin"
-        self.write_fixture("bin/security", r'''#!/bin/sh
-printf '%s\n' '  1) 0000000000000000000000000000000000000000 "Apple Development: Test Signer"'
-printf '%s\n' '     1 valid identities found'
-''')
-        self.write_fixture("bin/codesign", '#!/bin/sh\ntouch "$CODESIGN_CALLED"\nexit 2\n')
-        for tool in tool_dir.iterdir():
-            tool.chmod(0o755)
-        self.write_fixture("notary-key", "fixture")
-        marker = self.root / "codesign-called"
-        result = subprocess.run(
-            ["bash", str(assets.ROOT / "scripts/release/macos-sign-notarize.sh"),
-             str(self.source), str(self.built), "darwin-arm64"],
-            env=dict(os.environ, PATH=os.pathsep.join((str(tool_dir), os.defpath)),
-                     APP_STORE_CONNECT_API_KEY_PATH=str(self.root / "notary-key"),
-                     APP_STORE_CONNECT_API_KEY_ID="fixture", APP_STORE_CONNECT_API_ISSUER_ID="fixture",
-                     CODESIGN_CALLED=str(marker)), capture_output=True, text=True,
-        )
-        self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertIn("requires exactly one valid Developer ID Application", result.stderr)
-        self.assertFalse(marker.exists())
-        self.assertFalse(self.built.exists())
-
     def check_glibc(self, versions):
         readelf = self.root / "readelf"
         readelf.write_text('''#!/bin/sh
@@ -540,13 +613,16 @@ Version needs section '.gnu.version_r' contains 1 entry:
     def make_inventory(self):
         self.build_fixture()
         for target in TARGETS:
-            if target != "linux-x64":
+            if target == MACOS_TARGET:
+                self.write_app()
+            elif target != "linux-x64":
                 if target in WINDOWS_TARGETS:
                     self.write_windows_build(target, windows_image(target))
                 self.pack(target)
             archive = self.built / f"{BINARY}-{target}.zip"
-            with ZipFile(archive) as zipped:
-                self.assertEqual(zipped.namelist(), [WINDOWS_BINARY if target in WINDOWS_TARGETS else BINARY, NOTICES])
+            if target != MACOS_TARGET:
+                with ZipFile(archive) as zipped:
+                    self.assertEqual(zipped.namelist(), [WINDOWS_BINARY if target in WINDOWS_TARGETS else BINARY, NOTICES])
             digest = hashlib.sha256(archive.read_bytes()).hexdigest()
             archive.with_suffix(".zip.sha256").write_bytes(f"{digest}  {archive.name}\n".encode())
 
@@ -655,6 +731,14 @@ Version needs section '.gnu.version_r' contains 1 entry:
         digest = hashlib.sha256(archive.read_bytes()).hexdigest()
         archive.with_suffix(".zip.sha256").write_bytes(f"{digest}  {archive.name}\n".encode())
         with self.assertRaisesRegex(ValueError, r"expected only a nonempty ck-prefrontal\.exe and THIRD-PARTY-NOTICES\.md at the ZIP root"):
+            self.assemble(self.root / "release")
+
+    def test_assembly_rejects_a_checksummed_macos_zip_without_the_app(self):
+        self.make_inventory()
+        self.metadata_sources()
+        archive = self.write_member(MACOS_TARGET, BINARY, system=3, attributes=(stat.S_IFREG | 0o755) << 16)
+        archive.with_suffix(".zip.sha256").write_bytes(assets.checksum(archive))
+        with self.assertRaisesRegex(ValueError, "expected only CortexKit.app with the files"):
             self.assemble(self.root / "release")
 
     def test_assembly_rejects_a_checksummed_windows_pe_with_a_delay_dependency(self):

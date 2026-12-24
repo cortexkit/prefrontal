@@ -387,6 +387,37 @@ else:
             self.assertEqual(installed.read_text(), prebuilt.read_text())
             self.assertFalse(capture.exists(), "a prebuilt deploy must not build")
 
+    def test_a_replaced_release_app_is_kept_whole(self):
+        directory, root, git, env, _, installed, install_reported_commit = self.fixture()
+        with directory:
+            install_reported_commit(git("rev-parse", "HEAD"))
+            # A release places a link into its app. macOS can kill the program if the
+            # rest of the app isn't around it; this one ends by itself then.
+            contents = root / "home/apps/CortexKit.app/Contents"
+            (contents / "MacOS").mkdir(parents=True)
+            (contents / "Info.plist").write_text("<plist/>\n")
+            program = contents / "MacOS/ck-prefrontal"
+            program.write_text(installed.read_text().replace(
+                "#!/bin/sh\n", '#!/bin/sh\n[ -f "${0%/MacOS/*}/Info.plist" ] || [ -L "$0" ] || exit 137\n'))
+            program.chmod(0o755)
+            released = program.read_bytes()
+            installed.unlink()
+            installed.symlink_to(program)
+            built = self.configure_successful_build(root, env)
+            signing = root / "script/module-signing.sh"
+            signing.write_text('#!/bin/sh\ncp "$2" "$4.new" && mv -f "$4.new" "$4"\n')
+
+            result = subprocess.run(["sh", str(root / "script/deploy-module.sh"), "core"], env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            [kept] = (root / "home/.local/share/cortexkit/staging").iterdir()
+            rollback = kept / "CortexKit.app/Contents/MacOS/ck-prefrontal"
+            self.assertIn(f"kept the replaced binary for rollback: {rollback}\n", result.stdout)
+            subprocess.run([str(rollback), "--print-manifest"], check=True, capture_output=True)
+            subprocess.run(["shasum", "-a", "256", "-c", "ck-prefrontal.sha256"], cwd=kept, check=True, capture_output=True)
+            self.assertFalse(installed.is_symlink())
+            self.assertEqual(installed.read_bytes(), built.read_bytes())
+            self.assertEqual(program.read_bytes(), released, "a local build must not change the released app")
+
     def test_worker_query_failure_refuses_without_waiting_or_placing(self):
         directory, root, git, env, _, installed, install_reported_commit = self.fixture()
         with directory:

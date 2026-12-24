@@ -3,9 +3,10 @@ name: Release
 on:
   push:
     tags: ['v*']
-  # A manual run is a maintainer's signing rehearsal: it builds, signs, notarizes and
-  # verifies without writing to GitHub Releases. It needs the project's Apple credentials,
-  # which are GitHub secrets, and fails in a fork without them.
+  # A manual run is a maintainer's rehearsal: it builds, signs, notarizes and verifies
+  # without writing to GitHub Releases. Without the project's Apple credentials, which are
+  # GitHub secrets, it signs the macOS app ad hoc and skips the notarization. A tag run
+  # fails without them.
   workflow_dispatch:
 
 permissions:
@@ -213,11 +214,18 @@ jobs:
           output: ${{ env.RELEASE_DIR }}/THIRD-PARTY-NOTICES.md
 
       - name: Import Developer ID certificate
+        id: certificate
         if: runner.os == 'macOS'
         env:
           DEVELOPER_ID_APPLICATION_CERTIFICATE_BASE64: ${{ secrets.DEVELOPER_ID_APPLICATION_CERTIFICATE_BASE64 }}
           DEVELOPER_ID_APPLICATION_CERTIFICATE_PASSWORD: ${{ secrets.DEVELOPER_ID_APPLICATION_CERTIFICATE_PASSWORD }}
         run: |
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && \
+                -z "$DEVELOPER_ID_APPLICATION_CERTIFICATE_BASE64$DEVELOPER_ID_APPLICATION_CERTIFICATE_PASSWORD" ]]; then
+            echo '::notice::no Developer ID certificate, so this rehearsal signs the app ad hoc'
+            echo 'identity=ad-hoc' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           : "${DEVELOPER_ID_APPLICATION_CERTIFICATE_BASE64:?missing Developer ID certificate}"
           : "${DEVELOPER_ID_APPLICATION_CERTIFICATE_PASSWORD:?missing Developer ID certificate password}"
           umask 077
@@ -233,19 +241,43 @@ jobs:
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" >/dev/null
           rm -f "$CERTIFICATE_PATH"
 
-      - name: Sign, package and notarize the macOS archive
+      - name: Write the App Store Connect key
+        id: notary
         if: runner.os == 'macOS'
         env:
           APP_STORE_CONNECT_API_KEY: ${{ secrets.APP_STORE_CONNECT_API_KEY }}
           APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
           APP_STORE_CONNECT_API_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
         run: |
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && \
+                -z "$APP_STORE_CONNECT_API_KEY$APP_STORE_CONNECT_API_KEY_ID$APP_STORE_CONNECT_API_ISSUER_ID" ]]; then
+            echo '::notice::no App Store Connect API key, so this rehearsal skips the notarization'
+            exit 0
+          fi
           : "${APP_STORE_CONNECT_API_KEY:?missing App Store Connect API key}"
-          export APP_STORE_CONNECT_API_KEY_PATH="$RUNNER_TEMP/notary-key.p8"
+          : "${APP_STORE_CONNECT_API_KEY_ID:?missing App Store Connect API key ID}"
+          : "${APP_STORE_CONNECT_API_ISSUER_ID:?missing App Store Connect API issuer ID}"
           umask 077
-          printf '%s' "$APP_STORE_CONNECT_API_KEY" > "$APP_STORE_CONNECT_API_KEY_PATH"
-          unset APP_STORE_CONNECT_API_KEY
-          bash scripts/release/macos-sign-notarize.sh "$RELEASE_DIR" target/release-assets "$RELEASE_TARGET"
+          printf '%s' "$APP_STORE_CONNECT_API_KEY" > "$RUNNER_TEMP/notary-key.p8"
+          printf 'key-path=%s\n' "$RUNNER_TEMP/notary-key.p8" >> "$GITHUB_OUTPUT"
+
+      # macOS names an app, and not a plain program, in its permission windows. The step
+      # signs the program inside such an app, has Apple check it and packs it.
+      - name: Make the macOS app
+        id: app
+        if: runner.os == 'macOS'
+        uses: cortexkit/commons/.github/actions/macos-module-app@5db5f8b186f6927203b2654dcbf17cdd814d1a7e
+        with:
+          module-id: prefrontal
+          program: ${{ env.RELEASE_DIR }}/ck-prefrontal
+          version: ${{ needs.verify.outputs.version }}
+          notices: ${{ env.RELEASE_DIR }}/THIRD-PARTY-NOTICES.md
+          # Only the ZIP and its checksum belong in target/release-assets.
+          output: target/macos-app
+          identity: ${{ steps.certificate.outputs.identity }}
+          api-key-path: ${{ steps.notary.outputs.key-path }}
+          api-key-id: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          api-issuer-id: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
 
       - name: Remove signing credentials
         if: always() && runner.os == 'macOS'
@@ -255,6 +287,29 @@ jobs:
           if [[ -f "$keychain" ]]; then
             security delete-keychain "$keychain"
           fi
+
+      - name: Put the macOS ZIP and its checksum with the release files
+        if: runner.os == 'macOS'
+        env:
+          ARCHIVE: ${{ steps.app.outputs.archive }}
+          CHECKSUM: ${{ steps.app.outputs.checksum }}
+        run: |
+          mkdir -p target/release-assets
+          mv "$ARCHIVE" "$CHECKSUM" target/release-assets/
+
+      # A tag run always asks for Apple's ticket and our team's signature. A rehearsal
+      # asks only for what its credentials allowed.
+      - name: Check the finished macOS ZIP
+        if: runner.os == 'macOS'
+        uses: cortexkit/commons/.github/actions/macos-module-app@5db5f8b186f6927203b2654dcbf17cdd814d1a7e
+        with:
+          mode: check
+          module-id: prefrontal
+          archive: target/release-assets/ck-prefrontal-${{ matrix.target }}.zip
+          version: ${{ needs.verify.outputs.version }}
+          notices: ${{ env.RELEASE_DIR }}/THIRD-PARTY-NOTICES.md
+          team-id: ${{ github.event_name == 'workflow_dispatch' && steps.certificate.outputs.identity || '5R5846NBPW' }}
+          notarized: ${{ github.event_name == 'workflow_dispatch' && steps.app.outputs.notarized || 'true' }}
 
       - name: Package the Linux and Windows archives
         if: runner.os == 'Linux' || runner.os == 'Windows'

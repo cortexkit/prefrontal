@@ -70,6 +70,26 @@ class SigningTests(unittest.TestCase):
                         str(self.binary), "core", str(dest)], check=True)
         gate.verify(str(dest), "core")
 
+    def test_refused_placement_restores_the_link_into_a_release_app(self):
+        # A copy of the linked program would have a broken signature, which covers the app around it.
+        program = self.dir / "CortexKit.app/Contents/MacOS/ckdev-released"
+        program.parent.mkdir(parents=True)
+        program.write_bytes(b"released program")
+        dest = self.dir / "placed"
+        target = "CortexKit.app/Contents/MacOS/ckdev-released"
+        dest.symlink_to(target)
+        python = self.dir / "tools/python3"
+        python.parent.mkdir()
+        python.write_text("#!/bin/sh\necho 'signing check refused' >&2\nexit 1\n")
+        python.chmod(0o755)
+        result = subprocess.run(["sh", str(ROOT / "script/module-signing.sh"), "place",
+                                 str(self.binary), "core", str(dest)], capture_output=True, text=True,
+                                env={**os.environ, "PATH": f"{python.parent}:{os.environ['PATH']}"})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("previous binary restored", result.stderr)
+        self.assertTrue(dest.is_symlink(), "the link became a copy of the program")
+        self.assertEqual(os.readlink(dest), target)
+        self.assertEqual(program.read_bytes(), b"released program")
 
 
 if __name__ == "__main__":

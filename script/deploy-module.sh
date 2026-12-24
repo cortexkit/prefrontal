@@ -281,9 +281,23 @@ fi
 if [ -f "$DEST" ]; then
   ROLLBACK_DIR="$HOME/.local/share/cortexkit/staging/prefrontal-rollback-${DEPLOYED_SHA:-unknown}-$(date -u +%Y%m%dT%H%M%SZ)"
   mkdir -p "$ROLLBACK_DIR"
-  cp -p "$DEST" "$ROLLBACK_DIR/$NAME"
-  (cd "$ROLLBACK_DIR" && shasum -a 256 "$NAME" > "$NAME.sha256")
-  echo "kept the replaced binary for rollback: $ROLLBACK_DIR/$NAME"
+  # A release places a link that leads into CortexKit.app. The signature covers the
+  # whole app and is broken on a copy of the program alone, which macOS can then kill.
+  # So the whole app is kept.
+  REPLACED="$(python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$DEST")"
+  case "$REPLACED" in
+    *.app/Contents/MacOS/"$NAME")
+      REPLACED_APP="${REPLACED%/Contents/MacOS/"$NAME"}"
+      cp -Rp "$REPLACED_APP" "$ROLLBACK_DIR/"
+      KEPT="$(basename "$REPLACED_APP")/Contents/MacOS/$NAME"
+      ;;
+    *)
+      cp -p "$DEST" "$ROLLBACK_DIR/$NAME"
+      KEPT="$NAME"
+      ;;
+  esac
+  (cd "$ROLLBACK_DIR" && shasum -a 256 "$KEPT" > "$NAME.sha256")
+  echo "kept the replaced binary for rollback: $ROLLBACK_DIR/$KEPT"
 fi
 
 # The signing gate restores the previous file on refusal before any restart.

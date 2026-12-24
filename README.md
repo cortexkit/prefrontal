@@ -92,16 +92,19 @@ core version that has no public release.
 
 The [release workflow](.github/workflows/release.yml) packages macOS arm64,
 Linux x64 and arm64, and Windows x64 and arm64. A manual run is a maintainer's
-signing rehearsal: it builds and verifies all five archives and signs and
-notarizes the macOS binary without publishing. It needs the project's Apple
-credentials, so it fails in a fork that doesn't have its own. The Windows
-programs aren't signed. Tag runs download
+rehearsal: it builds and verifies all five archives without publishing. The macOS
+archive holds `CortexKit.app` with the program inside, because macOS names an app,
+and not a plain program, in its permission windows. The shared `macos-module-app`
+step of [commons](https://github.com/cortexkit/commons) makes, signs and notarizes
+it. A manual run without Apple credentials, such as in a fork, signs the app ad hoc
+and skips the notarization. The Windows programs aren't signed. Tag runs download
 and compare the uploaded draft assets and recheck the tag before making the
 release public.
 
-Manual and tag runs need a Developer ID Application certificate and password
-and an App Store Connect key, key ID and issuer ID. Configure these as secrets
-of the repository's `release` environment, using the names in the release workflow.
+Tag runs need a Developer ID Application certificate and password and an App
+Store Connect key, key ID and issuer ID. Configure these as secrets of the
+repository's `release` environment, using the names in the release workflow. The
+final check accepts only a signature of the Apple team whose ID the workflow names.
 
 ## Further reading
 
