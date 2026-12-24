@@ -48,6 +48,22 @@ pub(super) fn is_unexposed_step(value: &Value) -> bool {
         )
 }
 
+/// The run a delivery receipt puts the message in, whatever became of that run
+/// since. A turn's `ref` is the run it started. A step's `ref` is the stored
+/// message on some runners, so only `run_id` names the run that took the step.
+pub(super) fn receipted_run(value: &Value) -> LlmRunnerSendResponse {
+    let run = match value["delivered"]["as"].as_str() {
+        Some("turn") => &value["delivered"]["ref"],
+        _ => &value["run_id"],
+    };
+    match run.as_str().filter(|id| !id.is_empty()) {
+        Some(run) => LlmRunnerSendResponse::Active {
+            run_id: run.to_owned(),
+        },
+        None => LlmRunnerSendResponse::DeliveredStepWithoutRun,
+    }
+}
+
 impl LlmRunnerSendReply {
     pub(super) fn vault_expired_run(&self) -> Option<&str> {
         if matches!(&self.response, LlmRunnerSendResponse::NotDelivered { reason }
@@ -219,12 +235,47 @@ impl LlmRunnerSendCorrelation {
 }
 
 #[cfg(test)]
+#[path = "broca_send_promote_tests.rs"]
+mod broca_send_promote_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::inbox::broca::{reply_verdict, BrocaVerdict};
     use crate::test_support::runner::ScriptedBroca;
     use serde_json::json;
     use std::{path::Path, sync::Arc};
+
+    #[tokio::test]
+    async fn an_unknown_send_that_joined_a_step_is_followed_to_its_run() {
+        for (host, sample) in crate::send_promote_v2_samples::samples() {
+            let mut replies = vec![sample];
+            let receipt = loop {
+                let value = replies.pop().expect(host);
+                if value["delivered"]["as"] == "step" {
+                    break value;
+                }
+                match value {
+                    Value::Object(members) => replies.extend(members.into_iter().map(|(_, v)| v)),
+                    Value::Array(items) => replies.extend(items),
+                    _ => {}
+                }
+            };
+            let run = receipt["run_id"].as_str().unwrap().to_owned();
+            assert_ne!(receipt["delivered"]["ref"], run, "{host}");
+            let runner = super::super::broca_generation_tests::consumer(
+                &serde_json::to_vec(&json!({"result": receipt})).unwrap(),
+            );
+            assert_eq!(
+                runner
+                    .unknown_send_resolution(Path::new("/synthetic"), "sample", "send", None, None)
+                    .await
+                    .unwrap(),
+                Some(LlmRunnerSendResponse::Active { run_id: run }),
+                "{host}"
+            );
+        }
+    }
 
     #[test]
     fn antigravity_pending_without_submission_id_decodes() {

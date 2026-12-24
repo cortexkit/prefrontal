@@ -4099,13 +4099,7 @@ impl LlmRunnerConsumer {
                     .as_str()
                     .is_some_and(|id| !id.is_empty())
             {
-                let response = if send_reply::is_unexposed_step(&value) {
-                    LlmRunnerSendResponse::DeliveredStepWithoutRun
-                } else {
-                    LlmRunnerSendResponse::Active {
-                        run_id: value["delivered"]["ref"].as_str().unwrap().to_owned(),
-                    }
-                };
+                let response = send_reply::receipted_run(&value);
                 self.resolve_send_evidence(root, session, send_id, &response)
                     .await;
                 self.forget_raw_send(root, session, send_id).await;
