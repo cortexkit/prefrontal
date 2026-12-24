@@ -1,0 +1,11 @@
+{
+  "method": "push.sender_key_ack",
+  "params": {
+    "keyIds": [
+      "d19bf3f082782c87"
+    ]
+  },
+  "result": {
+    "sealWith": "d19bf3f082782c87"
+  }
+}

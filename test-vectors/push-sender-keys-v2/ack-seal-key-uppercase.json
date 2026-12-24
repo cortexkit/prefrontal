@@ -1,0 +1,13 @@
+{
+  "error": {
+    "code": "invalid_params",
+    "message": "sealKey must be the phone's public sealing key: 64 lowercase hex characters"
+  },
+  "method": "push.sender_key_ack",
+  "params": {
+    "keyIds": [
+      "d19bf3f082782c87"
+    ],
+    "sealKey": "A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1A1"
+  }
+}

@@ -141,6 +141,14 @@ Every text is sealed to the phone and signed with a key that belongs to the comp
 2. **Say what you hold.** After it saved the keys, the phone calls `push.sender_key_ack` with all `keyIds` it holds for this computer. The computer seals only with a key from that list and answers which one (`sealWith`). Without this call it sends nothing to the phone.
 3. **Accept.** Open a text only with a key that is in the app's list for one of its computers. Refuse every other text, and the old envelope without a sender (first byte `0x01`).
 
+**The phone's own key.** In the same acknowledgement the phone names the public key that texts are sealed to, as `sealKey`: 64 lowercase hex digits. Without it the computer takes that key from the push service, and whoever controlled the service could name another one and read the texts. Once a phone has named its key, the computer seals to that key only.
+
+- Send `sealKey` only when the answer of `push.sender_keys` lists it in `ack_members`. An older computer refuses a member it doesn't know.
+- Send it with every acknowledgement. One without it deletes the noted key, and the push service's key counts again.
+- After the phone made a new key pair, acknowledge again at once. Until then texts are still sealed to the old key.
+
+A computer forgets a phone's key ids and its `sealKey` when the phone has been missing from the account's list of devices for 30 days. The next acknowledgement brings both back. [`push-sender-keys-v2`](../../test-vectors/push-sender-keys-v2/README.md) has the calls, answers and refusals.
+
 **A new key** comes the same way. The computer lists the new key as `current` and the old one as `retiring`, and goes on sealing with the old one for a phone that has only said it holds that one. There is no fixed time for the old key: it stays until it is no longer listed. So an app does both calls each time it connects to the computer, removes a stored key that is no longer listed, and needs nothing else.
 
 `sender_keys_unavailable` means that the computer can't read its keys at the moment: keep the stored ones. `unknown_sender_key` means that a key in the call is no longer served: read the list again.

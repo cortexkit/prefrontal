@@ -20,22 +20,30 @@ impl PushSealAuthority for TestSealAuthority {
     fn seal_for<'a>(
         &'a self,
         _fingerprint: &'a str,
-        recipient_public_key: &'a [u8],
+        service_key: &'a str,
         plaintext: &'a [u8],
     ) -> PushFuture<'a, SealOutcome> {
         use crate::push_sender::test_keys::{bytes, MAC_SENDER_PK, MAC_SENDER_SK};
 
         Box::pin(async move {
+            let recipient_public_key = match decode_hex(service_key) {
+                Ok(key) => key,
+                Err(error) => return SealOutcome::Invalid(error),
+            };
             match cortexkit_push_seal::seal_auth(
                 &bytes(MAC_SENDER_SK),
                 &bytes(MAC_SENDER_PK),
-                recipient_public_key,
+                &recipient_public_key,
                 plaintext,
             ) {
                 Ok(sealed) => SealOutcome::Sealed(sealed),
                 Err(error) => SealOutcome::Invalid(format!("seal failed: {error:?}")),
             }
         })
+    }
+
+    fn phone_named_key(&self, _fingerprint: &str) -> bool {
+        false
     }
 
     fn stamp_event(&self, record_id: &str, proposed: i64) -> Result<i64, String> {

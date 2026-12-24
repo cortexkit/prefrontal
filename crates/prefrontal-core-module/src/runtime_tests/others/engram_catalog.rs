@@ -27,7 +27,10 @@ const EXPECTED_CATALOG: &str = r#"{
         "board_generation_state",
         "board_dependency",
         "board_generation_dirty_owner",
-        "board_generation_pending"
+        "board_generation_pending",
+        "push_sender_key_ack",
+        "push_phone_seal_key",
+        "push_phone_absence"
       ]
     },
     {

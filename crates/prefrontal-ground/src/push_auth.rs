@@ -15,6 +15,12 @@
 //! mode, with the first configured key the phone acknowledged. When that is
 //! impossible nothing is sent. A phone with no acknowledged key must register
 //! again before it can receive pushes.
+//!
+//! In the same acknowledgement a phone names its own public sealing key. The
+//! push service has that key too, but whoever controlled the service could
+//! answer with another one and read the pushes. So a phone that named its key
+//! over its own connection is sealed to that key only, and the service's answer
+//! counts just for phones whose app doesn't name one yet.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
@@ -29,16 +35,35 @@ use serde_json::{json, Value};
 use subc_protocol::manifest::{ManagementOperation, ManagementOperationKind};
 
 use crate::push_sender::{
-    PushFuture, PushSealAuthority, SealOutcome, SEALED_PAYLOAD_V2_MAX_BYTES,
+    decode_hex, PushFuture, PushSealAuthority, SealOutcome, SEALED_PAYLOAD_V2_MAX_BYTES,
     SEALED_PAYLOAD_V2_MIN_BYTES,
 };
 
 // Keep the warning deduplicated even if the push authority is recreated.
 static UNACKNOWLEDGED_PHONES_LOGGED: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
 
-/// Every sender key core may seal with: `{keys: [{keyId, publicKey, state}]}`.
+/// Which sealing keys were already logged, as (log line, phone fingerprint).
+static SEAL_KEYS_LOGGED: OnceLock<Mutex<HashSet<(&'static str, String)>>> = OnceLock::new();
+
+/// Log once per phone and process where its sealing key comes from. The line
+/// carries the start of the fingerprint and never a key.
+fn log_seal_key_once(line: &'static str, fingerprint: &str) {
+    if SEAL_KEYS_LOGGED
+        .get_or_init(Mutex::default)
+        .lock()
+        .expect("seal key log set poisoned")
+        .insert((line, fingerprint.to_owned()))
+    {
+        let phone = fingerprint.get(..8).unwrap_or(fingerprint);
+        eprintln!("[push] {line} phone={phone}");
+    }
+}
+
+/// Every sender key core may seal with, and what an acknowledgement may state
+/// beside `keyIds`: `{keys: [{keyId, publicKey, state}], ack_members}`.
 pub const OP_SENDER_KEYS: &str = "push.sender_keys";
-/// A phone states the sender key ids it holds: `{keyIds: [...]}` -> `{sealWith}`.
+/// A phone states the sender key ids it holds and its own sealing key:
+/// `{keyIds: [...], sealKey?}` -> `{sealWith}`.
 pub const OP_SENDER_KEY_ACK: &str = "push.sender_key_ack";
 
 pub const OPERATIONS: [(&str, ManagementOperationKind); 2] = [
@@ -59,6 +84,10 @@ pub const STORE_ERROR: &str = "store_error";
 /// How long one vault read or seal may take before the push is recorded as
 /// `seal_unavailable` and left to the durable redispatch.
 pub const VAULT_BUDGET: Duration = Duration::from_secs(2);
+
+/// The optional members of an acknowledgement. An app sends only the listed
+/// ones, because an older core refuses a member it doesn't know.
+const ACK_MEMBERS: [&str; 1] = ["sealKey"];
 
 pub fn handles(method: &str) -> bool {
     OPERATIONS.iter().any(|(name, _)| *name == method)
@@ -265,6 +294,10 @@ pub struct PushAuth {
     /// configured list changes or the vault seals under another key id.
     cache: Mutex<HashMap<String, SenderPublicKey>>,
     budget: Duration,
+    /// Held for a whole acknowledgement. One waits for the vault before it is
+    /// stored, and without a turn an older one could overwrite the sealing key
+    /// that a newer one named meanwhile.
+    ack_turn: tokio::sync::Mutex<()>,
 }
 
 impl PushAuth {
@@ -275,6 +308,7 @@ impl PushAuth {
             record_ids: Mutex::new(default_sender_key_ids()),
             cache: Mutex::new(HashMap::new()),
             budget: VAULT_BUDGET,
+            ack_turn: tokio::sync::Mutex::new(()),
         }
     }
 
@@ -385,7 +419,10 @@ impl PushAuth {
             OP_SENDER_KEYS => {
                 expect_fields(params, &[])?;
                 let served = self.served_or_error().await?;
-                Ok(json!({ "keys": served.iter().map(ServedSenderKey::wire).collect::<Vec<_>>() }))
+                Ok(json!({
+                    "keys": served.iter().map(ServedSenderKey::wire).collect::<Vec<_>>(),
+                    "ack_members": ACK_MEMBERS,
+                }))
             }
             OP_SENDER_KEY_ACK => self.acknowledge(phone, params, now).await,
             _ => Err(PushOpError::new(
@@ -395,16 +432,17 @@ impl PushAuth {
         }
     }
 
-    /// Replace the phone's acknowledged set. Nothing changes unless every id
-    /// is served now. The write is committed before the reply names the key
-    /// core will seal with.
+    /// Replace everything noted for the phone. Nothing changes unless every id
+    /// is served now and `sealKey` is absent or valid. The write is committed
+    /// before the reply names the key core will seal with.
     async fn acknowledge(
         &self,
         phone: &str,
         params: &Value,
         now: i64,
     ) -> Result<Value, PushOpError> {
-        expect_fields(params, &["keyIds"])?;
+        let _turn = self.ack_turn.lock().await;
+        expect_fields(params, &["keyIds", "sealKey"])?;
         let ids = params
             .get("keyIds")
             .and_then(Value::as_array)
@@ -430,6 +468,7 @@ impl PushAuth {
                 key_ids.push(id.to_owned());
             }
         }
+        let seal_key = params.get("sealKey").map(phone_seal_key).transpose()?;
         let served = self.served_or_error().await?;
         let unknown: Vec<&String> = key_ids
             .iter()
@@ -455,7 +494,7 @@ impl PushAuth {
             });
         }
         self.store
-            .replace_push_sender_key_acks(phone, &key_ids, now)
+            .replace_push_sender_key_acks(phone, &key_ids, seal_key, now)
             .map_err(|error| PushOpError::new(STORE_ERROR, error.to_string()))?;
         let seal_with = served
             .iter()
@@ -468,7 +507,7 @@ impl PushAuth {
     async fn seal_auth(
         &self,
         acknowledged: &[String],
-        recipient_public_key: &[u8],
+        recipient_public_key: [u8; 32],
         plaintext: &[u8],
     ) -> SealOutcome {
         let served = match self.served_keys().await {
@@ -493,13 +532,10 @@ impl PushAuth {
                 hex(&key_id)
             );
         };
-        let Ok(recipient_public_key) = recipient_public_key.try_into() else {
-            return SealOutcome::Invalid("recipient key is not 32 bytes".into());
-        };
         let aad = auth_aad(&key_id);
         let request = SealRequest {
             credential_id: &choice.record_id,
-            recipient_public_key,
+            recipient_public_key: &recipient_public_key,
             info: cortexkit_push_seal::AUTH_INFO,
             aad: &aad,
             plaintext,
@@ -543,6 +579,33 @@ impl PushAuth {
     }
 }
 
+/// The public sealing key a phone names, exactly as it is stored.
+fn phone_seal_key(value: &Value) -> Result<&str, PushOpError> {
+    let key = value
+        .as_str()
+        .filter(|key| key.len() == 64 && lower_hex_bytes(key).is_some())
+        .ok_or_else(|| {
+            PushOpError::new(
+                INVALID_PARAMS,
+                "sealKey must be the phone's public sealing key: 64 lowercase hex characters",
+            )
+        })?;
+    if key.bytes().all(|digit| digit == b'0') {
+        return Err(PushOpError::new(
+            INVALID_PARAMS,
+            "sealKey must not be all zeros",
+        ));
+    }
+    Ok(key)
+}
+
+/// A public sealing key as bytes. The service may write it in uppercase.
+fn seal_key_bytes(text: &str) -> Result<[u8; 32], String> {
+    decode_hex(text)?
+        .try_into()
+        .map_err(|_| "sealing public key is not 32 bytes".into())
+}
+
 fn expect_fields(params: &Value, allowed: &[&str]) -> Result<(), PushOpError> {
     match params {
         Value::Null => Ok(()),
@@ -561,7 +624,7 @@ impl PushSealAuthority for PushAuth {
     fn seal_for<'a>(
         &'a self,
         fingerprint: &'a str,
-        recipient_public_key: &'a [u8],
+        service_key: &'a str,
         plaintext: &'a [u8],
     ) -> PushFuture<'a, SealOutcome> {
         Box::pin(async move {
@@ -572,17 +635,22 @@ impl PushSealAuthority for PushAuth {
                     cortexkit_push_seal::MAX_PLAINTEXT_BYTES
                 ));
             }
-            if recipient_public_key.len() != 32 {
-                return SealOutcome::Invalid("sealing public key is not 32 bytes".into());
-            }
-            let acknowledged = match self.store.push_sender_key_acks(fingerprint) {
-                Ok(acknowledged) => acknowledged,
+            let noted = match self.store.push_phone_ack(fingerprint) {
+                Ok(noted) => noted,
                 Err(error) => {
                     eprintln!("[push] acknowledgement read failed for {fingerprint}: {error}");
                     return SealOutcome::Unavailable("acknowledgement_unreadable".into());
                 }
             };
-            if acknowledged.is_empty() {
+            let recipient = match &noted.seal_key {
+                Some(seal_key) => seal_key_bytes(seal_key),
+                None => seal_key_bytes(service_key),
+            };
+            let recipient = match recipient {
+                Ok(recipient) => recipient,
+                Err(error) => return SealOutcome::Invalid(error),
+            };
+            if noted.key_ids.is_empty() {
                 if UNACKNOWLEDGED_PHONES_LOGGED
                     .get_or_init(Mutex::default)
                     .lock()
@@ -595,9 +663,27 @@ impl PushSealAuthority for PushAuth {
                 }
                 return SealOutcome::Unavailable("sender_key_unacknowledged".into());
             }
-            self.seal_auth(&acknowledged, recipient_public_key, plaintext)
-                .await
+            if noted.seal_key.is_some()
+                && !service_key.is_empty()
+                && seal_key_bytes(service_key) != Ok(recipient)
+            {
+                log_seal_key_once("seal_key source=phone service_key=differs", fingerprint);
+            }
+            let outcome = self.seal_auth(&noted.key_ids, recipient, plaintext).await;
+            if noted.seal_key.is_none() && matches!(outcome, SealOutcome::Sealed(_)) {
+                log_seal_key_once("seal_key source=service", fingerprint);
+            }
+            outcome
         })
+    }
+
+    fn phone_named_key(&self, fingerprint: &str) -> bool {
+        // A failed read counts as named: `seal_for` reads again and reports the
+        // failure as one to retry, while "no" would end the push as an invalid
+        // reply of the service.
+        self.store
+            .push_phone_ack(fingerprint)
+            .map_or(true, |noted| noted.seal_key.is_some())
     }
 
     fn stamp_event(&self, record_id: &str, proposed: i64) -> Result<i64, String> {

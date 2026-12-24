@@ -78,6 +78,13 @@ pub enum PushDeviceReadResult {
         push_seal_pubkey: String,
         routes: Vec<PushDeviceRoute>,
     },
+    /// The worker named routes, but no sealing key or one that isn't text. That
+    /// is enough for a phone that named its key itself; for any other phone the
+    /// reply is invalid, and `error` says why.
+    ReadyWithoutKey {
+        routes: Vec<PushDeviceRoute>,
+        error: String,
+    },
     Unavailable(String),
     LookupFailed(String),
 }
@@ -180,7 +187,7 @@ impl PushTargetsLookup for LazyCallosumPushDeviceConsumer {
                 Err(error) => return Err(error),
             };
             match client.read().await {
-                Ok(reply) => decode_targets_reply(Ok(reply)),
+                Ok(reply) => take_targets_reply(&self.store, reply, crate::clock::now_ms()),
                 Err(error) => {
                     self.disconnect().await;
                     Err(error)
@@ -323,6 +330,23 @@ struct PushDeviceRouteWire {
     platform_token: String,
 }
 
+/// A ready reply read without looking at its sealing key.
+#[derive(Debug, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+enum PushRoutesReadWire {
+    Ready { routes: Vec<PushDeviceRouteWire> },
+}
+
+fn read_routes(routes: Vec<PushDeviceRouteWire>) -> Vec<PushDeviceRoute> {
+    routes
+        .into_iter()
+        .map(|route| PushDeviceRoute {
+            environment: route.environment,
+            platform_token: route.platform_token,
+        })
+        .collect()
+}
+
 fn phone_hello_machine_id(store: &prefrontal_core_store::AlfonsoCoreStore) -> Option<String> {
     // Callosum forwards the daemon HELLO_ACK machine id unchanged in each phone hello.
     match store.local_machine_id_source() {
@@ -384,12 +408,34 @@ pub fn decode_targets_reply(reply: Result<Value, String>) -> Result<Vec<PushTarg
         .collect())
 }
 
+/// Read a reply and let the store forget phones that have long been missing.
+/// Only a reply that says `complete: true` counts for that: an older Callosum
+/// says nothing, and one that couldn't read whether a phone was removed leaves
+/// that phone out and says false.
+fn take_targets_reply(
+    store: &prefrontal_core_store::AlfonsoCoreStore,
+    reply: Value,
+    now: i64,
+) -> Result<Vec<PushTarget>, String> {
+    let complete = reply["complete"] == true;
+    let targets = decode_targets_reply(Ok(reply))?;
+    let listed: Vec<&str> = targets
+        .iter()
+        .map(|target| target.fingerprint.as_str())
+        .collect();
+    if let Err(error) = store.note_push_phones_listed(&listed, complete, now) {
+        // The pushes don't depend on it, and the next list tries again.
+        eprintln!("[push] phone_absence_unrecorded: {error}");
+    }
+    Ok(targets)
+}
+
 fn decode_lookup_reply(reply: Result<Value, String>) -> PushDeviceReadResult {
     let value = match reply {
         Ok(value) => value,
         Err(error) => return PushDeviceReadResult::Unavailable(error),
     };
-    match serde_json::from_value::<PushDeviceReadWire>(value) {
+    match serde_json::from_value::<PushDeviceReadWire>(value.clone()) {
         Ok(PushDeviceReadWire::NoDevice) => PushDeviceReadResult::NoDevice,
         Ok(PushDeviceReadWire::NeedsReenrollment) => PushDeviceReadResult::NeedsReenrollment,
         Ok(PushDeviceReadWire::NoRoute) => PushDeviceReadResult::NoRoute,
@@ -398,17 +444,18 @@ fn decode_lookup_reply(reply: Result<Value, String>) -> PushDeviceReadResult {
             routes,
         }) => PushDeviceReadResult::Ready {
             push_seal_pubkey,
-            routes: routes
-                .into_iter()
-                .map(|route| PushDeviceRoute {
-                    environment: route.environment,
-                    platform_token: route.platform_token,
-                })
-                .collect(),
+            routes: read_routes(routes),
         },
-        Err(error) => PushDeviceReadResult::Unavailable(format!(
-            "invalid callosum push-device reply: {error}"
-        )),
+        Err(error) => {
+            let error = format!("invalid callosum push-device reply: {error}");
+            match serde_json::from_value(value) {
+                Ok(PushRoutesReadWire::Ready { routes }) => PushDeviceReadResult::ReadyWithoutKey {
+                    routes: read_routes(routes),
+                    error,
+                },
+                Err(_) => PushDeviceReadResult::Unavailable(error),
+            }
+        }
     }
 }
 
@@ -447,6 +494,87 @@ mod tests {
                 matches!(read(name.clone()), PushDeviceReadResult::Unavailable(_)),
                 "{name}"
             );
+        }
+    }
+
+    #[test]
+    fn only_replies_that_say_complete_make_a_missing_phone_forgotten() {
+        const LATER: i64 = 31 * 24 * 60 * 60_000;
+        let dir = prefrontal_core_store::ScratchDir::new("push-targets-complete");
+        for (index, (first, last, kept)) in [
+            (
+                json!({"targets": [], "complete": true}),
+                json!({"targets": [], "complete": true}),
+                false,
+            ),
+            (
+                json!({"targets": [], "complete": true}),
+                json!({"targets": [], "complete": false}),
+                true,
+            ),
+            (json!({"targets": []}), json!({"targets": []}), true),
+            // A reply that can't be read forgets nothing either.
+            (
+                json!({"targets": [], "complete": true}),
+                json!({"complete": true}),
+                true,
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let path = dir.join(format!("{index}.sqlite"));
+            let store = prefrontal_core_store::open_migrated_for_tests(
+                &prefrontal_core_store::dev_descriptor(
+                    "push-targets-complete",
+                    path.to_string_lossy(),
+                ),
+            )
+            .unwrap();
+            store
+                .replace_push_sender_key_acks("fp-a", &["aaaaaaaaaaaaaaaa".into()], None, 0)
+                .unwrap();
+            take_targets_reply(&store, first, 0).unwrap();
+            let readable = last.get("targets").is_some();
+            assert_eq!(take_targets_reply(&store, last, LATER).is_ok(), readable);
+            assert_eq!(
+                !store.push_phone_ack("fp-a").unwrap().key_ids.is_empty(),
+                kept,
+                "case {index}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_ready_reply_without_a_usable_key_keeps_its_routes() {
+        let routes = json!([{"environment": "sandbox", "platform_token": "token"}]);
+        for (reply, reason) in [
+            (
+                json!({"state": "ready", "routes": routes}),
+                "missing field `push_seal_pubkey`",
+            ),
+            (
+                json!({"state": "ready", "push_seal_pubkey": null, "routes": routes}),
+                "invalid type: null",
+            ),
+        ] {
+            let PushDeviceReadResult::ReadyWithoutKey { routes, error } =
+                decode_lookup_reply(Ok(reply))
+            else {
+                panic!("the routes weren't read");
+            };
+            assert_eq!(routes.len(), 1);
+            assert_eq!(routes[0].platform_token, "token");
+            assert!(error.contains(reason), "{error}");
+        }
+        for reply in [
+            json!({"state": "ready"}),
+            json!({"state": "ready", "routes": [{"environment": "sandbox"}]}),
+        ] {
+            assert!(matches!(
+                decode_lookup_reply(Ok(reply)),
+                PushDeviceReadResult::Unavailable(_)
+            ));
         }
     }
 

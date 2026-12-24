@@ -1,0 +1,13 @@
+{
+  "error": {
+    "code": "invalid_params",
+    "message": "sealKey must not be all zeros"
+  },
+  "method": "push.sender_key_ack",
+  "params": {
+    "keyIds": [
+      "d19bf3f082782c87"
+    ],
+    "sealKey": "0000000000000000000000000000000000000000000000000000000000000000"
+  }
+}

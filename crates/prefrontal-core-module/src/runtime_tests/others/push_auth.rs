@@ -245,7 +245,7 @@ pub(crate) fn configure_lab_sender(auth: &PushAuth, phones: &[&str]) {
     auth.replace_vault_for_test(LabVault::new());
     for phone in phones {
         auth.store
-            .replace_push_sender_key_acks(phone, &[MAC_SENDER_KEY_ID.into()], 1)
+            .replace_push_sender_key_acks(phone, &[MAC_SENDER_KEY_ID.into()], None, 1)
             .unwrap();
     }
 }
@@ -476,6 +476,8 @@ fn published_client_preserves_relay_error_classification() {
 
 #[path = "push_auth/route_retry_tests.rs"]
 mod route_retry_tests;
+#[path = "push_auth/seal_key_tests.rs"]
+mod seal_key_tests;
 
 #[test]
 fn published_client_retries_unknown_channel_on_an_established_route() {
@@ -531,7 +533,7 @@ async fn sender_keys_lists_current_then_retiring_in_config_order() {
         json!({"keys": [
             {"keyId": SECOND_SENDER_KEY_ID, "publicKey": SECOND_SENDER_PK, "state": "current"},
             {"keyId": MAC_SENDER_KEY_ID, "publicKey": MAC_SENDER_PK, "state": "retiring"},
-        ]})
+        ], "ack_members": ["sealKey"]})
     );
     // The public keys are cached: a second read does not ask the vault.
     auth.serve_phone_op(OP_SENDER_KEYS, &Value::Null, Some("fp-a"), 10)
@@ -585,8 +587,8 @@ async fn only_an_attested_phone_may_call_and_identity_is_never_a_request_field()
         .await
         .unwrap_err();
     assert_eq!(error.code, INVALID_PARAMS);
-    assert!(store.push_sender_key_acks("fp-a").unwrap().is_empty());
-    assert!(store.push_sender_key_acks("fp-b").unwrap().is_empty());
+    assert!(store.push_phone_ack("fp-a").unwrap().key_ids.is_empty());
+    assert!(store.push_phone_ack("fp-b").unwrap().key_ids.is_empty());
 }
 
 #[tokio::test]
@@ -607,7 +609,7 @@ async fn ack_replaces_the_phone_set_and_names_the_key_it_seals_with() {
         "the current key wins once the phone holds it"
     );
     assert_eq!(
-        store.push_sender_key_acks("fp-a").unwrap(),
+        store.push_phone_ack("fp-a").unwrap().key_ids,
         vec![
             SECOND_SENDER_KEY_ID.to_string(),
             MAC_SENDER_KEY_ID.to_string()
@@ -617,7 +619,7 @@ async fn ack_replaces_the_phone_set_and_names_the_key_it_seals_with() {
         .await
         .unwrap();
     assert_eq!(
-        store.push_sender_key_acks("fp-a").unwrap(),
+        store.push_phone_ack("fp-a").unwrap().key_ids,
         vec![SECOND_SENDER_KEY_ID.to_string()],
         "an acknowledgement replaces the set"
     );
@@ -639,7 +641,7 @@ async fn ack_naming_an_unserved_key_changes_nothing() {
     );
     assert!(error.message.contains(SECOND_SENDER_KEY_ID));
     assert_eq!(
-        store.push_sender_key_acks("fp-a").unwrap(),
+        store.push_phone_ack("fp-a").unwrap().key_ids,
         vec![MAC_SENDER_KEY_ID.to_string()]
     );
 }
@@ -658,7 +660,7 @@ async fn ack_from_one_phone_never_changes_another() {
         .await
         .unwrap();
     assert_eq!(
-        store.push_sender_key_acks("fp-b").unwrap(),
+        store.push_phone_ack("fp-b").unwrap().key_ids,
         vec![SECOND_SENDER_KEY_ID.to_string()]
     );
 }
@@ -1032,7 +1034,9 @@ fn error_wire(error: PushOpError) -> Value {
     wire
 }
 
-/// The op replies the phone app builds against, produced by the real ops.
+/// The op replies of push-auth-v1, produced by the real ops. That set was
+/// published before `ack_members` existed and stays as it is, so the newer
+/// member is taken out here; push-sender-keys-v2 has the whole reply.
 #[tokio::test]
 async fn sender_key_op_samples_are_the_ops_output() {
     let (_dir, _store, vault, auth) = auth("push-auth-samples");
@@ -1044,7 +1048,16 @@ async fn sender_key_op_samples_are_the_ops_output() {
                 .await;
             let mut sample = json!({"method": method, "params": params});
             match reply {
-                Ok(result) => sample["result"] = result,
+                Ok(mut result) => {
+                    if method == OP_SENDER_KEYS {
+                        assert!(result
+                            .as_object_mut()
+                            .unwrap()
+                            .remove("ack_members")
+                            .is_some());
+                    }
+                    sample["result"] = result;
+                }
                 Err(error) => sample["error"] = error_wire(error),
             }
             sample
@@ -1126,9 +1139,8 @@ async fn v2_envelope_samples_open_to_the_plaintext_samples() {
         let mut cases = Vec::new();
         for name in names {
             let plaintext = plaintext_sample(name);
-            let SealOutcome::Sealed(envelope) = auth
-                .seal_for("fp-phone", &bytes(PHONE_PK), &plaintext)
-                .await
+            let SealOutcome::Sealed(envelope) =
+                auth.seal_for("fp-phone", PHONE_PK, &plaintext).await
             else {
                 panic!("{name} did not seal");
             };

@@ -1,7 +1,9 @@
 //! Hosted Callosum delivery for encrypted user-ask pointers.
 //!
-//! Callosum discovers paired phones and supplies their current sealing keys and
-//! routes on every send. Core never uses configured devices as a fallback.
+//! Callosum discovers paired phones and supplies their routes on every send.
+//! It also passes on the sealing key that the push service has for each phone,
+//! which counts only for a phone that never named its key to this computer
+//! itself. Core never uses configured devices as a fallback.
 
 use std::collections::HashSet;
 use std::future::Future;
@@ -903,14 +905,20 @@ where
 /// How one phone's push is sealed. Production uses the vault-backed Auth-mode
 /// sealer `push_auth::PushAuth`.
 pub trait PushSealAuthority: Send + Sync {
-    /// Seal `plaintext` for the phone with this attested fingerprint, whose
-    /// push sealing key is `recipient_public_key`.
+    /// Seal `plaintext` for the phone with this attested fingerprint, to the
+    /// key that the phone named itself. `service_key` is the push service's
+    /// answer as it came, empty when it named none; only a phone that named no
+    /// key is sealed to it.
     fn seal_for<'a>(
         &'a self,
         fingerprint: &'a str,
-        recipient_public_key: &'a [u8],
+        service_key: &'a str,
         plaintext: &'a [u8],
     ) -> PushFuture<'a, SealOutcome>;
+
+    /// Whether the phone named its sealing key itself, so that the push
+    /// service's answer is needed for its routes only.
+    fn phone_named_key(&self, fingerprint: &str) -> bool;
 
     /// The `eventAtMs` to seal for the next push of one ask or elicitation:
     /// strictly larger than the last stamp sealed for that record.
@@ -1548,7 +1556,7 @@ where
             {
                 continue;
             }
-            match device.push {
+            match self.with_phone_key(&device.fingerprint, device.push) {
                 PushDeviceReadResult::Ready {
                     push_seal_pubkey,
                     routes,
@@ -1592,6 +1600,7 @@ where
                         PushDeviceReadResult::NeedsReenrollment => "needs_reenrollment".to_owned(),
                         PushDeviceReadResult::NoRoute => "no_route".to_owned(),
                         PushDeviceReadResult::Unavailable(error)
+                        | PushDeviceReadResult::ReadyWithoutKey { error, .. }
                         | PushDeviceReadResult::LookupFailed(error) => error,
                         PushDeviceReadResult::Ready { .. } => "no_route".to_owned(),
                     };
@@ -1804,14 +1813,10 @@ where
             }
             // One seal per phone, shared by its routes: an Auth seal is a vault
             // call, and both routes reach the same phone key.
-            let sealed = match decode_hex(&push_seal_pubkey) {
-                Ok(key) => {
-                    self.authority
-                        .seal_for(&fingerprint, &key, phone_plaintext.as_bytes())
-                        .await
-                }
-                Err(error) => SealOutcome::Invalid(error),
-            };
+            let sealed = self
+                .authority
+                .seal_for(&fingerprint, &push_seal_pubkey, phone_plaintext.as_bytes())
+                .await;
             for (mut result, route, route_id, event_id) in pending {
                 let submission = match &sealed {
                     SealOutcome::Sealed(sealed) => {
@@ -1854,6 +1859,26 @@ where
         prepared
     }
 
+    /// A lookup whose only fault is the service's sealing key counts as ready
+    /// for a phone that named its key itself.
+    fn with_phone_key(
+        &self,
+        fingerprint: &str,
+        push: PushDeviceReadResult,
+    ) -> PushDeviceReadResult {
+        match push {
+            PushDeviceReadResult::ReadyWithoutKey { routes, .. }
+                if self.authority.phone_named_key(fingerprint) =>
+            {
+                PushDeviceReadResult::Ready {
+                    push_seal_pubkey: String::new(),
+                    routes,
+                }
+            }
+            push => push,
+        }
+    }
+
     /// Prepare one alert for one attested phone. Prefer its production route
     /// over sandbox rather than delivering the same alert on both routes.
     pub async fn prepare_confirmation(
@@ -1873,7 +1898,7 @@ where
             .into_iter()
             .find(|target| target.fingerprint == device)
             .ok_or(DeviceUnknown)?;
-        let (push_seal_pubkey, routes) = match target.push {
+        let (push_seal_pubkey, routes) = match self.with_phone_key(device, target.push) {
             PushDeviceReadResult::Ready {
                 push_seal_pubkey,
                 routes,
@@ -1882,15 +1907,20 @@ where
             | PushDeviceReadResult::NeedsReenrollment
             | PushDeviceReadResult::NoRoute => return Err(DeviceUnknown),
             PushDeviceReadResult::LookupFailed(_) => return Err(Retry),
-            PushDeviceReadResult::Unavailable(_) => return Err(NotSent),
+            PushDeviceReadResult::Unavailable(_) | PushDeviceReadResult::ReadyWithoutKey { .. } => {
+                return Err(NotSent)
+            }
         };
         let route = routes
             .iter()
             .find(|route| route.environment == PushRouteEnvironment::Production)
             .or_else(|| routes.first())
             .ok_or(DeviceUnknown)?;
-        let recipient = decode_hex(&push_seal_pubkey).map_err(|_| NotSent)?;
-        let sealed_payload = match self.authority.seal_for(device, &recipient, plaintext).await {
+        let sealed_payload = match self
+            .authority
+            .seal_for(device, &push_seal_pubkey, plaintext)
+            .await
+        {
             SealOutcome::Sealed(envelope) => envelope,
             SealOutcome::Unavailable(reason)
                 if matches!(
@@ -2037,7 +2067,7 @@ where
     }
 }
 
-fn decode_hex(value: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn decode_hex(value: &str) -> Result<Vec<u8>, String> {
     if !value.is_ascii() {
         return Err("sealing public key is not ASCII hex".to_owned());
     }

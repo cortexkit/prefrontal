@@ -55,6 +55,93 @@ pub struct DuePushRedispatch {
     pub lookup_retry: bool,
 }
 
+/// How long a phone must be missing from complete lists of the paired phones
+/// before what is noted for it is deleted. Such a list also leaves out a phone
+/// that is only held back for a while, for instance until the account confirms
+/// it after a restore, and forgetting that one would leave it without pushes
+/// until its app connects again.
+pub const PUSH_PHONE_FORGET_MS: i64 = 30 * 24 * 60 * 60_000;
+
+/// What a list of the paired phones changes for one noted phone.
+enum PhonePresence {
+    Back,
+    Missing,
+    Gone,
+}
+
+/// The noted phones for which this list changes something.
+fn push_phone_changes(
+    conn: &Connection,
+    listed: &[&str],
+    complete: bool,
+    now: i64,
+) -> rusqlite::Result<Vec<(String, PhonePresence)>> {
+    let mut statement = conn.prepare(
+        "SELECT DISTINCT a.phone_fingerprint, m.missing_since_ms
+         FROM push_sender_key_ack AS a
+         LEFT JOIN push_phone_absence AS m USING (phone_fingerprint)",
+    )?;
+    let mut rows = statement.query([])?;
+    let mut changes = Vec::new();
+    while let Some(row) = rows.next()? {
+        let phone: String = row.get(0)?;
+        let missing_since: Option<i64> = row.get(1)?;
+        let presence = match missing_since {
+            Some(_) if listed.contains(&phone.as_str()) => PhonePresence::Back,
+            _ if listed.contains(&phone.as_str()) || !complete => continue,
+            None => PhonePresence::Missing,
+            Some(since) if now.saturating_sub(since) >= PUSH_PHONE_FORGET_MS => PhonePresence::Gone,
+            Some(_) => continue,
+        };
+        changes.push((phone, presence));
+    }
+    Ok(changes)
+}
+
+/// What one phone acknowledged, and whether it counts as missing.
+fn read_push_phone(
+    conn: &Connection,
+    phone_fingerprint: &str,
+) -> rusqlite::Result<(PushPhoneAck, bool)> {
+    let mut statement = conn.prepare(
+        "SELECT a.key_id, k.seal_key, m.missing_since_ms IS NOT NULL
+         FROM push_sender_key_ack AS a
+         LEFT JOIN push_phone_seal_key AS k USING (phone_fingerprint)
+         LEFT JOIN push_phone_absence AS m USING (phone_fingerprint)
+         WHERE a.phone_fingerprint=?1 ORDER BY a.key_id",
+    )?;
+    let mut rows = statement.query([phone_fingerprint])?;
+    let mut noted = PushPhoneAck::default();
+    let mut missing = false;
+    while let Some(row) = rows.next()? {
+        noted.key_ids.push(row.get(0)?);
+        noted.seal_key = row.get(1)?;
+        missing = row.get(2)?;
+    }
+    Ok((noted, missing))
+}
+
+fn delete_push_phone(conn: &Connection, phone_fingerprint: &str) -> rusqlite::Result<()> {
+    for sql in [
+        "DELETE FROM push_sender_key_ack WHERE phone_fingerprint=?1",
+        "DELETE FROM push_phone_seal_key WHERE phone_fingerprint=?1",
+        "DELETE FROM push_phone_absence WHERE phone_fingerprint=?1",
+    ] {
+        conn.execute(sql, [phone_fingerprint])?;
+    }
+    Ok(())
+}
+
+/// What one phone stated in its last acknowledgement.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PushPhoneAck {
+    /// The sender key ids the phone holds, sorted. Empty means the phone never
+    /// acknowledged a key.
+    pub key_ids: Vec<String>,
+    /// The public sealing key the phone named, 64 lowercase hex characters.
+    pub seal_key: Option<String>,
+}
+
 /// A pending ask within the recovery window whose current round still needs
 /// its first push attempt.
 pub struct MissingAskPush {
@@ -395,29 +482,28 @@ impl AlfonsoCoreStore {
         .map_err(err)
     }
 
-    /// Replace the set of sender key ids one phone acknowledged. The write is
-    /// committed before this returns. An app repeats its acknowledgement each time it
-    /// comes to the front, so an unchanged set doesn't take the writer.
+    /// Replace everything noted for one phone with what it states now: without
+    /// a `seal_key`, an earlier one is deleted. The write is committed before
+    /// this returns. An app repeats its acknowledgement each time it comes to the
+    /// front, so an unchanged one doesn't write to the database. A phone that
+    /// acknowledges is paired, so it no longer counts as missing.
     pub fn replace_push_sender_key_acks(
         &self,
         phone_fingerprint: &str,
         key_ids: &[String],
+        seal_key: Option<&str>,
         now: i64,
     ) -> Result<(), AskStoreError> {
         let wanted: std::collections::BTreeSet<_> = key_ids.iter().collect();
-        if self
-            .push_sender_key_acks(phone_fingerprint)?
-            .iter()
-            .eq(wanted)
-        {
+        let (noted, missing) = self
+            .with_read(|conn| read_push_phone(conn, phone_fingerprint))
+            .map_err(err)?;
+        if !missing && noted.key_ids.iter().eq(wanted) && noted.seal_key.as_deref() == seal_key {
             return Ok(());
         }
         self.with_conn(|conn| {
             let tx = conn.unchecked_transaction()?;
-            tx.execute(
-                "DELETE FROM push_sender_key_ack WHERE phone_fingerprint=?1",
-                params![phone_fingerprint],
-            )?;
+            delete_push_phone(&tx, phone_fingerprint)?;
             for key_id in key_ids {
                 tx.execute(
                     "INSERT OR IGNORE INTO push_sender_key_ack (phone_fingerprint, key_id, acknowledged_at)
@@ -425,25 +511,65 @@ impl AlfonsoCoreStore {
                     params![phone_fingerprint, key_id, now],
                 )?;
             }
+            if let Some(seal_key) = seal_key {
+                tx.execute(
+                    "INSERT INTO push_phone_seal_key (phone_fingerprint, seal_key, noted_at)
+                     VALUES (?1, ?2, ?3)",
+                    params![phone_fingerprint, seal_key, now],
+                )?;
+            }
             tx.commit()
         })
         .map_err(err)
     }
 
-    /// The sender key ids one phone acknowledged, sorted. Empty means the phone
-    /// never acknowledged a key.
-    pub fn push_sender_key_acks(
+    /// What one phone last acknowledged. One statement reads all of it, so a
+    /// concurrent acknowledgement is seen whole or not at all.
+    pub fn push_phone_ack(&self, phone_fingerprint: &str) -> Result<PushPhoneAck, AskStoreError> {
+        self.with_read(|conn| read_push_phone(conn, phone_fingerprint))
+            .map(|(noted, _)| noted)
+            .map_err(err)
+    }
+
+    /// Take in a list of the paired phones. A noted phone that has been missing
+    /// for [`PUSH_PHONE_FORGET_MS`] is forgotten; `complete` says whether the
+    /// list may be read that way at all. Core reads the list before every push,
+    /// so a list that changes nothing doesn't write to the database.
+    pub fn note_push_phones_listed(
         &self,
-        phone_fingerprint: &str,
-    ) -> Result<Vec<String>, AskStoreError> {
-        self.with_read(|conn| {
-            let mut statement = conn.prepare(
-                "SELECT key_id FROM push_sender_key_ack WHERE phone_fingerprint=?1 ORDER BY key_id",
-            )?;
-            let keys = statement
-                .query_map(params![phone_fingerprint], |row| row.get::<_, String>(0))?
-                .collect::<Result<_, _>>()?;
-            Ok(keys)
+        listed: &[&str],
+        complete: bool,
+        now: i64,
+    ) -> Result<(), AskStoreError> {
+        let changes = self
+            .with_read(|conn| push_phone_changes(conn, listed, complete, now))
+            .map_err(err)?;
+        if changes.is_empty() {
+            return Ok(());
+        }
+        self.with_conn(|conn| {
+            let tx = conn.unchecked_transaction()?;
+            // Decided again inside the transaction: the phone may have
+            // acknowledged since the read above.
+            for (phone, presence) in push_phone_changes(&tx, listed, complete, now)? {
+                match presence {
+                    PhonePresence::Back => {
+                        tx.execute(
+                            "DELETE FROM push_phone_absence WHERE phone_fingerprint=?1",
+                            [phone],
+                        )?;
+                    }
+                    PhonePresence::Missing => {
+                        tx.execute(
+                            "INSERT INTO push_phone_absence (phone_fingerprint, missing_since_ms)
+                             VALUES (?1, ?2)",
+                            params![phone, now],
+                        )?;
+                    }
+                    PhonePresence::Gone => delete_push_phone(&tx, &phone)?,
+                }
+            }
+            tx.commit()
         })
         .map_err(err)
     }
@@ -1036,24 +1162,143 @@ mod tests {
             .replace_push_sender_key_acks(
                 "fp-a",
                 &ids(&["aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb"]),
+                None,
                 1,
             )
             .unwrap();
         store
-            .replace_push_sender_key_acks("fp-b", &ids(&["aaaaaaaaaaaaaaaa"]), 1)
+            .replace_push_sender_key_acks("fp-b", &ids(&["aaaaaaaaaaaaaaaa"]), None, 1)
             .unwrap();
         store
-            .replace_push_sender_key_acks("fp-a", &ids(&["bbbbbbbbbbbbbbbb"]), 2)
+            .replace_push_sender_key_acks("fp-a", &ids(&["bbbbbbbbbbbbbbbb"]), None, 2)
             .unwrap();
         assert_eq!(
-            store.push_sender_key_acks("fp-a").unwrap(),
+            store.push_phone_ack("fp-a").unwrap().key_ids,
             ids(&["bbbbbbbbbbbbbbbb"])
         );
         assert_eq!(
-            store.push_sender_key_acks("fp-b").unwrap(),
+            store.push_phone_ack("fp-b").unwrap().key_ids,
             ids(&["aaaaaaaaaaaaaaaa"])
         );
-        assert!(store.push_sender_key_acks("fp-c").unwrap().is_empty());
+        assert_eq!(
+            store.push_phone_ack("fp-c").unwrap(),
+            PushPhoneAck::default()
+        );
+    }
+
+    #[test]
+    fn each_acknowledgement_replaces_the_noted_sealing_key_too() {
+        let store = store();
+        let ids = ["aaaaaaaaaaaaaaaa".to_owned()];
+        let (first, second) = ("a1".repeat(32), "b2".repeat(32));
+        for seal_key in [Some(&first), Some(&second), None, Some(&first)] {
+            let seal_key = seal_key.map(String::as_str);
+            store
+                .replace_push_sender_key_acks("fp-a", &ids, seal_key, 1)
+                .unwrap();
+            assert_eq!(
+                store.push_phone_ack("fp-a").unwrap(),
+                PushPhoneAck {
+                    key_ids: ids.to_vec(),
+                    seal_key: seal_key.map(str::to_owned),
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn a_phone_is_forgotten_after_thirty_days_missing_from_complete_lists() {
+        const DAY: i64 = 24 * 60 * 60_000;
+        let ids = ["aaaaaaaaaaaaaaaa".to_owned()];
+        let key = "a1".repeat(32);
+        let noted = PushPhoneAck {
+            key_ids: ids.to_vec(),
+            seal_key: Some(key.clone()),
+        };
+        // Each step is a list: its day, whether it names the phone and whether
+        // it is complete. The last column says whether the phone is still noted.
+        for (steps, kept) in [
+            (vec![(0, false, true), (30, false, true)], false),
+            (vec![(0, false, true), (29, false, true)], true),
+            (vec![(40, false, true)], true),
+            (vec![(0, false, false), (40, false, false)], true),
+            (vec![(0, false, true), (40, false, false)], true),
+            // A gap in the absence starts it anew, also when an incomplete list
+            // names the phone.
+            (
+                vec![(0, false, true), (20, true, true), (40, false, true)],
+                true,
+            ),
+            (
+                vec![(0, false, true), (20, true, false), (40, false, true)],
+                true,
+            ),
+        ] {
+            let store = store();
+            for phone in ["fp-a", "fp-b"] {
+                store
+                    .replace_push_sender_key_acks(phone, &ids, Some(&key), 0)
+                    .unwrap();
+            }
+            for (day, named, complete) in &steps {
+                let listed: &[&str] = if *named { &["fp-a", "fp-b"] } else { &["fp-b"] };
+                store
+                    .note_push_phones_listed(listed, *complete, day * DAY)
+                    .unwrap();
+            }
+            let left = if kept {
+                noted.clone()
+            } else {
+                PushPhoneAck::default()
+            };
+            assert_eq!(store.push_phone_ack("fp-a").unwrap(), left, "{steps:?}");
+            assert_eq!(store.push_phone_ack("fp-b").unwrap(), noted, "{steps:?}");
+            if !kept {
+                let rows: i64 = store
+                    .with_read(|conn| {
+                        conn.query_row(
+                            "SELECT (SELECT count(*) FROM push_phone_seal_key)
+                                  + (SELECT count(*) FROM push_phone_absence)",
+                            [],
+                            |row| row.get(0),
+                        )
+                    })
+                    .unwrap();
+                assert_eq!(rows, 1, "only the other phone's key is left");
+            }
+        }
+    }
+
+    #[test]
+    fn an_unchanged_acknowledgement_ends_an_absence_and_steady_lists_write_nothing() {
+        let store = store();
+        let ids = ["aaaaaaaaaaaaaaaa".to_owned()];
+        let acknowledge = |now| {
+            store
+                .replace_push_sender_key_acks("fp-a", &ids, None, now)
+                .unwrap()
+        };
+        acknowledge(0);
+        store.note_push_phones_listed(&[], true, 1).unwrap();
+        acknowledge(2);
+        store
+            .note_push_phones_listed(&[], true, PUSH_PHONE_FORGET_MS + 1)
+            .unwrap();
+        assert_eq!(store.push_phone_ack("fp-a").unwrap().key_ids, ids);
+
+        let writers = store.writer_access_call_count();
+        store
+            .note_push_phones_listed(&[], true, PUSH_PHONE_FORGET_MS + 2)
+            .unwrap();
+        assert_eq!(store.writer_access_call_count(), writers);
+        store
+            .note_push_phones_listed(&["fp-a"], true, PUSH_PHONE_FORGET_MS + 3)
+            .unwrap();
+        let writers = store.writer_access_call_count();
+        store
+            .note_push_phones_listed(&["fp-a"], true, PUSH_PHONE_FORGET_MS + 4)
+            .unwrap();
+        assert_eq!(store.writer_access_call_count(), writers);
     }
 
     #[test]
@@ -1072,14 +1317,18 @@ mod tests {
                 .unwrap()
         };
         let (one, two) = ("aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb");
-        for (keys, now, written) in [
-            (vec![two, one], 1, 1),
-            (vec![one, two], 2, 1),
-            (vec![one], 3, 3),
-            (vec![one], 4, 3),
+        let (first, second) = ("a1".repeat(32), "b2".repeat(32));
+        for (keys, seal_key, now, written) in [
+            (vec![two, one], None, 1, 1),
+            (vec![one, two], None, 2, 1),
+            (vec![one], None, 3, 3),
+            (vec![one], None, 4, 3),
+            (vec![one], Some(&first), 5, 5),
+            (vec![one], Some(&first), 6, 5),
+            (vec![one], Some(&second), 7, 7),
         ] {
             store
-                .replace_push_sender_key_acks("fp", &ids(&keys), now)
+                .replace_push_sender_key_acks("fp", &ids(&keys), seal_key.map(String::as_str), now)
                 .unwrap();
             assert_eq!(acknowledged_at(), written, "{keys:?}");
         }

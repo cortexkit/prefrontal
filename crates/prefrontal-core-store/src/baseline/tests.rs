@@ -566,6 +566,49 @@ fn private_personas_from_before_the_mark_are_not_renewed() {
     assert_eq!(found, ("before".to_owned(), 1, false));
 }
 
+/// A phone that acknowledged before it could name its own sealing key keeps its
+/// acknowledgement and has no key noted.
+#[test]
+fn earlier_phone_acknowledgements_stay_and_name_no_sealing_key() {
+    let scratch = ScratchDir::new("push-phone-note");
+    let path = scratch.path().join("store.db");
+    reconcile_only(&path);
+    execute(
+        &path,
+        "INSERT INTO push_sender_key_ack(phone_fingerprint,key_id,acknowledged_at)
+         VALUES('fp-before','aaaaaaaaaaaaaaaa',5)",
+        [],
+    );
+
+    production_open(&path);
+    production_open(&path);
+    let c = Connection::open(&path).unwrap();
+    assert_eq!(
+        recorded_versions(&c).unwrap().get("push_phone_note"),
+        Some(&1)
+    );
+    let acknowledged: (String, String, i64) = c
+        .query_row("SELECT * FROM push_sender_key_ack", [], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })
+        .unwrap();
+    assert_eq!(
+        acknowledged,
+        ("fp-before".to_owned(), "aaaaaaaaaaaaaaaa".to_owned(), 5)
+    );
+    for table in ["push_phone_seal_key", "push_phone_absence"] {
+        let noted: i64 = c
+            .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(noted, 0, "{table}");
+    }
+    let insert = "INSERT INTO push_phone_seal_key VALUES('fp-before',?1,6)";
+    for malformed in ["ab".repeat(31), "AB".repeat(32), "zz".repeat(32)] {
+        assert!(c.execute(insert, [&malformed]).is_err(), "{malformed}");
+    }
+    c.execute(insert, ["ab".repeat(32)]).unwrap();
+}
+
 /// Most stores hold no finished switch; their consults must not be touched.
 /// The migration's recorded time is the moment core began to prompt heads after a
 /// restart, so a later open must not move it.
@@ -902,6 +945,7 @@ fn a_store_at_890_runs_only_the_later_migrations_and_matches_a_fresh_open() {
             ("payload_archive", 9),
             ("plugin_access_notice", 1),
             ("private_persona", 1),
+            ("push_phone_note", 1),
             ("room_hub", 20),
             ("runner_head", 28),
             ("runner_head_restart_prompt", 1),

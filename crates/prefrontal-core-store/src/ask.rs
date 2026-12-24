@@ -64,7 +64,7 @@ pub use forms::AskProceedSnapshot;
 pub(crate) use push::delete_push_records_conn;
 pub use push::{
     is_retryable_push_status, push_retry_backoff_ms, DuePushRedispatch, MissingAskPush,
-    PushRetryPolicy,
+    PushPhoneAck, PushRetryPolicy,
 };
 
 const ASK_OWNER_LEASE_TTL_MS: i64 = 60_000;
