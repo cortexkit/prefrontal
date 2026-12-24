@@ -5092,7 +5092,7 @@
     "schema_digest": "6af043a6ad6a6df5745ac0f07f9b4ead6c5aa1a4e16079bb23d5a4e7742232cd",
     "semantics": 1,
     "view": {
-      "template_revision": 3,
+      "template_revision": 4,
       "record_schema": {
         "name": "core.work",
         "revision": 1,
