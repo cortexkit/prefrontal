@@ -2927,7 +2927,7 @@ macro_rules! task_lifecycle_manager_tests_helpers {
         assert_eq!(refusal.code, "instructions_deleted", "{refusal:?}");
         assert!(refusal.message.contains("bg_failed_retry"), "{refusal:?}");
         assert!(rt.store.get_task("bg_after_deletion").unwrap().is_none());
-        assert_eq!(refusal.message, "The instructions of bg_failed_retry were deleted together with its chat, so this retry can't repeat its attachments and allowed paths. Nothing was started. Send the whole brief in prompt, and attach and allow_paths as well ([] for none).");
+        assert_eq!(refusal.message, "The instructions of bg_failed_retry were deleted together with its chat, so this retry can't repeat its brief, attachments and allowed paths. Nothing was started. Send the whole brief in prompt, and attach and allow_paths as well ([] for none).");
         params["attach"] = json!([]);
         params["allowPaths"] = json!([]);
         let reply = rt.launch(params).await.unwrap();

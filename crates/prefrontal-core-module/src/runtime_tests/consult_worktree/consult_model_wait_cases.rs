@@ -212,7 +212,11 @@ async fn review_model_wait_fills_an_account_limited_seat_only_if_the_round_needs
         let id = "ct-mid-round-model-wait";
         let width = if enough { 2 } else { 1 };
         let snapshot = seed_panel_snapshot(&rt, id, "AUDIT", width);
-        *recorder.panel_select_result.lock().unwrap() = Some(Ok(selected_panel(width, None)));
+        let mut panel = selected_panel(width, None);
+        for member in &mut panel.members {
+            member.prompt_params["panel_record"] = json!({"history":[]});
+        }
+        *recorder.panel_select_result.lock().unwrap() = Some(Ok(panel));
         assert!(rt.campaign.select_and_enter_fanout(rt.owned_campaign_ports(), &snapshot).await.unwrap());
         let snapshot = rt.store.get_consult_snapshot(id).unwrap().unwrap();
         rt.campaign.drive_consult_fanout(rt.owned_campaign_ports(), &snapshot).await.unwrap();
@@ -228,9 +232,10 @@ async fn review_model_wait_fills_an_account_limited_seat_only_if_the_round_needs
         }
         conn.execute("UPDATE consult SET fire_state='ready' WHERE consult_id=?1", [id]).unwrap();
         let reset = now + 120_000;
-        *recorder.panel_select_result.lock().unwrap() = Some(Ok(selected_panel(0, Some(json!({
-            "code":"size_reduced", "causes":[{"model":"mock/new-seat","reason":"quota_exhausted","reset_at_ms":reset}],
-        })))));
+        *recorder.panel_replace_result.lock().unwrap() = Some(Ok((None, json!({"history":[{
+            "cause":"no_candidate",
+            "detail":{"code":"size_reduced", "causes":[{"model":"mock/new-seat","reason":"quota_exhausted","reset_at_ms":reset}]},
+        }]}))));
         rt.campaign.drive_consult(rt.owned_campaign_ports(), id).await;
         if enough {
             assert_ne!(rt.store.get_consult(id).unwrap().unwrap().phase, LifecyclePhase::Fanout);
@@ -241,9 +246,9 @@ async fn review_model_wait_fills_an_account_limited_seat_only_if_the_round_needs
         let wait = crate::routing_wait::RoutingWait::from_error_json(Some(&raw)).unwrap();
         assert_eq!(wait.retry_at, reset);
         assert_eq!(rt.store.get_consult(id).unwrap().unwrap().phase, LifecyclePhase::Fanout);
-        let mut next = selected_panel(1, None);
-        next.members[0].route_key = "mock/new-seat".into();
-        *recorder.panel_select_result.lock().unwrap() = Some(Ok(next));
+        let mut next = selected_panel(1, None).members.remove(0);
+        next.route_key = "mock/new-seat".into();
+        *recorder.panel_replace_result.lock().unwrap() = Some(Ok((Some(next), json!({}))));
         clock.store(reset, Ordering::SeqCst);
         rt.campaign.drive_consult(rt.owned_campaign_ports(), id).await;
         let snapshot = rt.store.get_consult_snapshot(id).unwrap().unwrap();

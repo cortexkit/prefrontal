@@ -2359,7 +2359,7 @@ impl CampaignService {
                 }
                 Err(error)
                     if terminal_select_request_refusal(&error).is_some()
-                        || is_routing_outage(&error)
+                        || selection_wait_error(&error)
                         || concurrency_full_error_reset(&error).is_some() =>
                 {
                     return Err(ManagerOpError::executor(error));
