@@ -9,6 +9,10 @@
 //! A check with nothing to report contributes no finding, so a clean core answers
 //! with an empty list rather than a page of zeroes. Every row comes from a store
 //! method, so the SQL lives beside the schema it reads rather than here.
+use crate::core_config::{
+    applied::{AppliedSettings, SettingsRefusal},
+    paths,
+};
 use crate::inbox::family_c::peer_ready;
 use crate::session_activity::{SessionActivity, SessionActivityTracker};
 use crate::task_lifecycle::parse_llm_runner_run_state;
@@ -1264,6 +1268,116 @@ fn store_foreign_key_failure(store: &AlfonsoCoreStore) -> Option<Value> {
     }))
 }
 
+fn refused_settings(
+    check: &str,
+    key: String,
+    summary: String,
+    path: &str,
+    refusal: &SettingsRefusal,
+    now: i64,
+) -> Value {
+    json!({
+        "check": check,
+        "key": key,
+        "severity": "warn",
+        "count": 1,
+        "first_seen_ms": refusal.at_ms,
+        "last_seen_ms": now,
+        "summary": summary,
+        "hint": "Correct the file. The change applies by itself.",
+        "samples": [{"path": path, "code": refusal.code, "detail": refusal.reason}],
+    })
+}
+
+/// The service refused the person's settings file, so what it says isn't in force.
+pub fn refused_user_settings(settings: &AppliedSettings, now: i64) -> Option<Value> {
+    let refusal = settings.refused_user()?;
+    let path = paths::global_config_path().display().to_string();
+    let runs_on = if settings.user_view().is_some() {
+        "the last settings that worked"
+    } else {
+        "its default settings"
+    };
+    let summary = format!(
+        "The settings file {path} was refused: {}. Prefrontal runs on {runs_on}.",
+        refusal.reason.trim_end_matches('.')
+    );
+    Some(refused_settings(
+        "user_settings_refused",
+        "user_settings_refused".into(),
+        summary,
+        &path,
+        &refusal,
+        now,
+    ))
+}
+
+/// Projects whose settings file the service refused.
+pub fn refused_project_settings(settings: &AppliedSettings, now: i64) -> Vec<Value> {
+    let user = settings.refused_user();
+    settings
+        .refused_projects()
+        .into_iter()
+        // A project's view contains the user's file, so a mistake there is refused
+        // for every project too. The user's own finding reports it once.
+        .filter(|refused| {
+            !user.as_ref().is_some_and(|user| {
+                user.code == refused.refusal.code && user.reason == refused.refusal.reason
+            })
+        })
+        .map(|refused| {
+            let path = refused.root.as_deref().map_or_else(
+                || refused.project.clone(),
+                |root| paths::project_config_path(root).display().to_string(),
+            );
+            let reason = refused.refusal.reason.trim_end_matches('.');
+            let summary = if refused.keeps_last_view {
+                format!("The project's settings file {path} was refused: {reason}. The project stays on its last settings that worked.")
+            } else {
+                format!("The project's settings file {path} was refused: {reason}. The project runs on your user settings, so its own rules don't apply, for example how long a question waits for an answer.")
+            };
+            refused_settings(
+                "project_settings_refused",
+                format!("project_settings_refused/{}", refused.project),
+                summary,
+                &path,
+                &refused.refusal,
+                now,
+            )
+        })
+        .collect()
+}
+
+/// The first import of the identities was refused for a reason that doesn't
+/// pass, so this computer shows no agents until somebody repairs that reason.
+fn agents_not_imported(store: &AlfonsoCoreStore, now: i64) -> Result<Option<Value>, String> {
+    use prefrontal_core_store::agent_identity_replica::CutoverState;
+    let failed = |error: prefrontal_core_store::CoreStoreError| error.to_string();
+    if store.agent_identity_cutover_state().map_err(failed)? != Some(CutoverState::AwaitingImport) {
+        return Ok(None);
+    }
+    let Some(enrollment) = store.agent_identity_import_enrollment().map_err(failed)? else {
+        return Ok(None);
+    };
+    let code = enrollment["outcome"]["code"].as_str().unwrap_or_default();
+    if enrollment["outcome_kind"] != "refusal"
+        || crate::agent_identity_relay::import_refusal_passes(code)
+    {
+        return Ok(None);
+    }
+    Ok(Some(json!({
+        "check": "agents_not_imported",
+        "key": "agents_not_imported",
+        "severity": "error",
+        "count": 1,
+        "first_seen_ms": now,
+        "last_seen_ms": now,
+        "summary": format!("Agents and Projects refused to hand over its list of Fonsos ({code}), so no Fonso can be shown or started. This answer isn't one that passes by itself."),
+        "hint": "Read `detail` for its reason and repair it there, then restart prefrontal.",
+        "samples": [{"code": code, "detail": enrollment["outcome"]["message"]}],
+    })))
+}
+
 fn slow_store_access(store: &AlfonsoCoreStore) -> impl Iterator<Item = Value> {
     store.slow_store_access().into_iter().map(|access| {
         let first = access.samples.iter().map(|s| s.at_ms).min().unwrap_or(0);
@@ -1402,6 +1516,7 @@ pub fn reply(
                 .map_err(|error| store_error(error.to_string()))?,
         )
         .chain(store_foreign_key_failure(store))
+        .chain(agents_not_imported(store, now).map_err(store_error)?)
         .chain(slow_store_access(store))
         .chain(tool_result_json_dumps(store, since).map_err(store_error)?)
         .chain(unshipped_settled_work.iter().cloned())

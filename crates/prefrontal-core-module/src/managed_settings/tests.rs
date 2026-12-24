@@ -305,3 +305,133 @@ async fn a_project_whose_config_never_applied_is_served_on_the_user_view() {
     let effective = settings.latest(Some(&root_b)).unwrap();
     assert_eq!(effective["remote_exec"]["enabled"], false);
 }
+
+fn store_handler(
+    scratch: &prefrontal_test_support::ScratchDir,
+) -> (CoreHandler, ModuleHelloAckBody, StorageDescriptor, PathBuf) {
+    let store = scratch.path().join("store.db");
+    let descriptor = prefrontal_core_store::production_descriptor(store.to_string_lossy());
+    drop(prefrontal_core_store::open_migrated_for_tests(&descriptor).unwrap());
+    let handler = CoreHandler::new(
+        PREFRONTAL_MODULE_ID.to_owned(),
+        scratch.path().join("connection.json"),
+        RequestLedger::new(),
+        ProjectsRegistryConfig::default(),
+    );
+    let ack = serde_json::from_value(json!({
+        "negotiated_ver": 1, "subc_ops": [], "subc_capabilities": [], "storage": descriptor,
+    }))
+    .unwrap();
+    (handler, ack, descriptor, store)
+}
+
+fn strikes(store: &Path) -> Vec<String> {
+    let ledger: boot_breaker::StrikeLedger =
+        serde_json::from_slice(&std::fs::read(boot_breaker::ledger_path_for_store(store)).unwrap())
+            .unwrap();
+    ledger
+        .attempts
+        .into_iter()
+        .map(|strike| strike.error)
+        .filter(|error| !error.is_empty())
+        .collect()
+}
+
+/// Another process still holds the store's lease when this start wants it.
+#[tokio::test]
+async fn a_start_waits_for_the_program_that_holds_the_store() {
+    let scratch = prefrontal_test_support::ScratchDir::new("start-waits-lease");
+    let (handler, ack, descriptor, store) = store_handler(&scratch);
+    let lease = cortexkit_store::acquire_store_lease(&descriptor).unwrap();
+    let start = {
+        let (handler, ack) = (handler.clone(), ack.clone());
+        tokio::task::spawn_blocking(move || handler.prepare_hello(&ack).map(|_| ()))
+    };
+    assert_eq!(
+        handler.health().await.status,
+        subc_client_rs::HealthStatus::Ok
+    );
+    let waiting = tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            let health = handler.health().await;
+            if health.status == subc_client_rs::HealthStatus::Degraded {
+                return health;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("health says that the start waits");
+    assert_eq!(
+        waiting.detail.as_deref(),
+        Some("waiting for the store: another program holds it; prefrontal tries for up to 60 seconds before this start fails")
+    );
+    assert!(!start.is_finished());
+    drop(lease);
+    start
+        .await
+        .unwrap()
+        .expect("the start goes on once the store is free");
+    assert_eq!(
+        handler.health().await.status,
+        subc_client_rs::HealthStatus::Ok
+    );
+    assert!(strikes(&store).is_empty());
+}
+
+/// `sqlite3` in a terminal or a backup holds the write lock for longer than
+/// SQLite itself waits.
+#[tokio::test]
+async fn a_start_outlasts_a_held_write_lock() {
+    let scratch = prefrontal_test_support::ScratchDir::new("start-waits-lock");
+    let (handler, ack, _, store) = store_handler(&scratch);
+    let other = rusqlite::Connection::open(&store).unwrap();
+    other.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let start = tokio::task::spawn_blocking(move || handler.prepare_hello(&ack).map(|_| ()));
+    tokio::time::sleep(Duration::from_secs(12)).await;
+    assert!(!start.is_finished(), "the start gave up on a busy store");
+    other.execute_batch("ROLLBACK").unwrap();
+    start
+        .await
+        .unwrap()
+        .expect("the start goes on once the store is free");
+    assert!(strikes(&store).is_empty());
+}
+
+#[test]
+fn only_failures_that_say_something_about_the_store_are_strikes() {
+    let scratch = prefrontal_test_support::ScratchDir::new("start-strikes");
+    let path = scratch.path().join("boot-strikes.json");
+    let message = |text: &str| ModuleError::Message(text.into());
+    for (error, struck) in [
+        (
+            store_open_error(Some(OpenObstacle::Held), "storage lease: held"),
+            false,
+        ),
+        (
+            store_open_error(Some(OpenObstacle::NoAccess), "storage io: denied"),
+            false,
+        ),
+        (
+            message("reconcile persona releases: database or disk is full"),
+            false,
+        ),
+        (
+            message("adopt the daemon machine id m1: database is locked"),
+            false,
+        ),
+        (store_open_error(None, "store_ahead: namespace flows"), true),
+        (message("database disk image is malformed"), true),
+    ] {
+        let text = error.to_string();
+        let attempt = BootAttempt::begin(path.clone(), 1);
+        InitializationPhase::StoreOpen
+            .failure(error)
+            .record(&attempt);
+        let ledger: boot_breaker::StrikeLedger =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let last = ledger.attempts.last().unwrap();
+        assert_eq!(last.phase, "store_open");
+        assert_eq!(!last.error.is_empty(), struck, "{text}");
+    }
+}

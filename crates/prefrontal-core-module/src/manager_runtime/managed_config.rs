@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// The row of `module_config` that holds the last user view that was applied.
+const LAST_USER_SETTINGS: &str = "last_user_settings";
+
 impl ManagerRuntime {
     /// Apply effects before publishing the view. Readers never see a refused value.
     pub fn apply_managed_settings(
@@ -40,11 +43,70 @@ impl ManagerRuntime {
             }
         }
         let user = view.project_id.is_none();
+        if user {
+            self.save_last_user_settings(&view);
+        }
         settings.publish(view);
         if user {
             settings.refresh_bound();
         }
         Ok(())
+    }
+
+    /// Keep the settings that worked for a start whose settings file is refused.
+    fn save_last_user_settings(&self, view: &subc_protocol::config::ConfigView) {
+        let saved = serde_json::to_string(view)
+            .map_err(|error| error.to_string())
+            .and_then(|text| {
+                let known = self
+                    .store
+                    .load_module_config(LAST_USER_SETTINGS)
+                    .map_err(|error| error.to_string())?;
+                if known.as_deref() == Some(text.as_str()) {
+                    return Ok(());
+                }
+                self.store
+                    .save_module_config(LAST_USER_SETTINGS, &text, now_ms())
+                    .map_err(|error| error.to_string())
+            });
+        if let Err(error) = saved {
+            tracing::warn!(%error, "Could not save the user settings that were applied; a start whose settings file is refused uses older ones or the defaults");
+        }
+    }
+
+    /// Start although the service refuses the person's settings file: on the last
+    /// ones that worked, or on the defaults with remote execution off.
+    pub fn start_on_last_user_settings(
+        &self,
+        refusal: crate::core_config::applied::SettingsRefusal,
+    ) {
+        let last = match self.store.load_module_config(LAST_USER_SETTINGS) {
+            Ok(Some(text)) => serde_json::from_str(&text)
+                .ok()
+                .and_then(crate::core_config::review::read_again),
+            Ok(None) => None,
+            Err(error) => {
+                tracing::warn!(%error, "Could not read the last user settings that worked");
+                None
+            }
+        };
+        let applied = last.is_some_and(|view| match self.apply_managed_settings(view) {
+            Ok(()) => true,
+            Err(reasons) => {
+                tracing::warn!(reasons = %reasons.join("; "), "Could not apply the last user settings that worked");
+                false
+            }
+        });
+        if !applied {
+            // The policy that was loaded from the store came from a settings file.
+            self.shared_ctx
+                .configuration
+                .lock()
+                .expect("module config poisoned")
+                .remote_exec = None;
+            self.core_ctx.core_config.use_builtin_defaults();
+        }
+        self.core_ctx.core_config.note_user_refused(refusal);
     }
 
     pub async fn serve_core_config_project(

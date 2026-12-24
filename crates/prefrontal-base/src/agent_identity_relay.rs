@@ -713,6 +713,20 @@ pub async fn send_import(
     Ok(reply)
 }
 
+/// Entorhinal's refusals of `agent.import` that end by themselves: its store is
+/// still opening, or a change of its identity log is under way. Sending the
+/// import again with the same request key is safe.
+pub fn import_refusal_passes(code: &str) -> bool {
+    matches!(
+        code,
+        "storage_unavailable"
+            | "store_unavailable"
+            | "identity_log_enabling"
+            | "identity_log_contended"
+            | "hub_not_ready"
+    )
+}
+
 pub async fn send_zero_import(
     store: &AlfonsoCoreStore,
     relay: &dyn IdentityRelay,

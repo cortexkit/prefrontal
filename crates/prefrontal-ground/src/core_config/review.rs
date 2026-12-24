@@ -31,6 +31,18 @@ fn documents(snapshots: &[ConfigLayerSnapshot]) -> Result<Vec<LayerValue>, Confi
         .collect()
 }
 
+/// Read a saved view again under this program's schema. A newer program can know
+/// more settings or narrower limits than the one that saved it. `None` when the
+/// saved files no longer pass.
+pub fn read_again(mut view: ConfigView) -> Option<ConfigView> {
+    let layers = documents(&view.layers).ok()?;
+    let reviewed = review_layers(&layers, view.project_id.as_deref()).ok()?;
+    view.effective = reviewed.effective;
+    view.sources = reviewed.sources;
+    view.attempt = None;
+    Some(view)
+}
+
 pub fn user_remote_consent(view: &ConfigView) -> bool {
     view.layers
         .iter()

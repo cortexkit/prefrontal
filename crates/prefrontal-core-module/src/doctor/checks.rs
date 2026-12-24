@@ -205,19 +205,23 @@ fn readable_store(path: &Path) -> ReadableStore {
             connection: None,
         };
     }
-    // Even a mode=ro SQLite reader can write a read mark into -shm. Never open
-    // SQLite while either WAL sidecar exists or cannot be inspected.
-    let in_use = [sidecar(path, "-wal"), sidecar(path, "-shm")]
+    let sidecars = [sidecar(path, "-wal"), sidecar(path, "-shm")]
         .iter()
         .any(|path| match fs::symlink_metadata(path) {
             Ok(_) => true,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
             Err(_) => true,
         });
-    let connection = if !in_use && sqlite_header(path).is_some() {
-        prefrontal_core_store::doctor_schema::open_immutable(path).ok()
-    } else {
+    // Even a mode=ro SQLite reader can write a read mark into -shm, so leave the
+    // files alone while a program holds the store. A stopped or killed one can
+    // leave them behind too; then nobody holds the lease and the store is read.
+    let in_use = sidecars && super::fixes::probe_store_lease(path).is_err();
+    let connection = if in_use || sqlite_header(path).is_none() {
         None
+    } else if sidecars {
+        prefrontal_core_store::doctor_schema::open_with_sidecars(path).ok()
+    } else {
+        prefrontal_core_store::doctor_schema::open_immutable(path).ok()
     };
     ReadableStore {
         exists,

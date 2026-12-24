@@ -82,5 +82,6 @@ impl CoreHandler {
                 .live_upgrade
                 .user_settings_refused(state.as_str());
         }
+        self.note_user_config_state(state);
     }
 }

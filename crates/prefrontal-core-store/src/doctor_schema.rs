@@ -17,6 +17,17 @@ pub struct DoctorStore {
 /// Open a SQLite file through a read-only, immutable URI. The caller checks for
 /// WAL sidecars first; immutable mode then keeps the check from creating them.
 pub fn open_immutable(path: &Path) -> rusqlite::Result<DoctorStore> {
+    open_read_only(path, "&immutable=1")
+}
+
+/// Open a SQLite file whose last program left WAL sidecars behind. An ordinary
+/// read-only connection also reads what is only in the `-wal` file. The caller
+/// makes sure first that no program holds the store.
+pub fn open_with_sidecars(path: &Path) -> rusqlite::Result<DoctorStore> {
+    open_read_only(path, "")
+}
+
+fn open_read_only(path: &Path, options: &str) -> rusqlite::Result<DoctorStore> {
     use std::fmt::Write as _;
 
     let mut uri = String::from("file:");
@@ -27,7 +38,8 @@ pub fn open_immutable(path: &Path) -> rusqlite::Result<DoctorStore> {
             write!(uri, "%{byte:02X}").expect("writing to a String cannot fail");
         }
     }
-    uri.push_str("?mode=ro&immutable=1");
+    uri.push_str("?mode=ro");
+    uri.push_str(options);
     let connection = Connection::open_with_flags(
         uri,
         OpenFlags::SQLITE_OPEN_READ_ONLY
@@ -215,6 +227,8 @@ pub fn expected_schema_versions() -> BTreeMap<&'static str, i64> {
 
 /// Read each namespace's highest marker from an already opened immutable store.
 /// Missing migration metadata describes an old or empty store, not a newer one.
+/// A name this build doesn't know isn't newer either: an older store keeps the
+/// names of parts that were removed since, and the open accepts them.
 pub fn newer_schema_versions(store: &DoctorStore) -> rusqlite::Result<Vec<NewerSchema>> {
     let connection = &store.connection;
     let has_markers: bool = connection.query_row(
@@ -237,7 +251,7 @@ pub fn newer_schema_versions(store: &DoctorStore) -> rusqlite::Result<Vec<NewerS
     Ok(recorded
         .into_iter()
         .filter_map(|(namespace, recorded)| {
-            let known = expected.get(namespace.as_str()).copied().unwrap_or(0);
+            let known = *expected.get(namespace.as_str())?;
             (recorded > known).then_some(NewerSchema {
                 namespace,
                 recorded,

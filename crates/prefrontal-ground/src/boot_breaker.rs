@@ -37,6 +37,46 @@ pub struct BootStrike {
     /// Retain the first failure's timestamp after its strike is pruned from the ledger.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_failure_at_ms: Option<u64>,
+    /// The program that wrote this strike (see [`program_build`]). A strike
+    /// says nothing about another program, which may carry the fix. Strikes
+    /// written before this field existed count as another program's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub build: Option<String>,
+    /// The store itself was found damaged while it was serving. No other
+    /// program repairs that, so the marker holds for every one of them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub store_damaged: bool,
+}
+
+/// Which program this is: the same after a restart, another after an update.
+pub fn program_build() -> &'static str {
+    static BUILD: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    BUILD.get_or_init(|| {
+        let committed = format!(
+            "{}:{}",
+            env!("PREFRONTAL_BUILD_GIT_SHA"),
+            env!("PREFRONTAL_BUILD_LOCK_DIGEST")
+        );
+        if env!("PREFRONTAL_BUILD_GIT_SHA") != "unknown"
+            && env!("PREFRONTAL_BUILD_GIT_DIRTY") == "false"
+        {
+            return committed;
+        }
+        // Builds with uncommitted changes share a revision. Hashing the whole
+        // program to tell them apart would delay every start, so its size and
+        // the time it was written stand in for its contents.
+        let file = std::env::current_exe().and_then(std::fs::metadata);
+        let written = file
+            .as_ref()
+            .ok()
+            .and_then(|file| file.modified().ok())
+            .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |at| at.as_millis());
+        format!(
+            "{committed}:{}:{written}",
+            file.map_or(0, |file| file.len())
+        )
+    })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -45,18 +85,41 @@ pub struct BreakerEvidence {
     pub attempts: usize,
     pub first_failure_at_ms: u64,
     pub tripped_at_ms: u64,
+    pub store_damaged: bool,
 }
 
 impl BreakerEvidence {
     pub fn message(&self, now_ms: u64) -> String {
         let age_ms = now_ms.saturating_sub(self.first_failure_at_ms);
+        if self.store_damaged {
+            // Neither the number of starts nor the hint at a newer version is
+            // true for damage found while prefrontal was serving.
+            return format!(
+                "prefrontal only reads now, because the check of its store found damage, so it refuses every change. Neither a restart nor a newer version ends this. Run `ck doctor`: it says what is damaged, and it clears the stop once the store is whole again. The error: {}. Found {} ago.",
+                self.boot_error.trim_end_matches('.'),
+                human_duration(i64::try_from(age_ms).unwrap_or(i64::MAX)),
+            );
+        }
         format!(
-            "prefrontal is serving reads only after {} failed boots; writes refuse until the boot failure is fixed and the module restarts cleanly; boot error: {}; first_failure_at_ms: {}; first_failure_age_ms: {}",
+            "prefrontal only reads now: {} starts in a row failed with the same error, so it refuses every change. Restarting alone doesn't end this. Run `ck doctor`: it checks the store and clears the stop. A newer version also gets one normal start by itself. The error: {}. First failure {} ago.",
             self.attempts,
-            self.boot_error,
-            self.first_failure_at_ms,
-            age_ms,
+            self.boot_error.trim_end_matches('.'),
+            human_duration(i64::try_from(age_ms).unwrap_or(i64::MAX)),
         )
+    }
+}
+
+/// Compact human age: "45s", "4m", "2h". The reader needs magnitude, not
+/// precision: rendering an age instead of a timestamp does the arithmetic the
+/// reader will not do.
+pub fn human_duration(ms: i64) -> String {
+    let secs = ms.max(0) / 1_000;
+    if secs < 60 {
+        format!("{secs}s")
+    } else if secs < 3_600 {
+        format!("{}m", secs / 60)
+    } else {
+        format!("{}h", secs / 3_600)
     }
 }
 
@@ -70,6 +133,7 @@ pub enum BootDecision {
 pub struct BootAttempt {
     path: PathBuf,
     decision: BootDecision,
+    build: String,
 }
 
 impl BootAttempt {
@@ -77,18 +141,28 @@ impl BootAttempt {
     /// an economics guard and therefore fails open: an unreadable or unwritable
     /// sidecar never prevents a normal store boot.
     pub fn begin(path: PathBuf, at_ms: u64) -> Self {
+        Self::begin_as(path, at_ms, program_build())
+    }
+
+    fn begin_as(path: PathBuf, at_ms: u64, build: &str) -> Self {
         let mut ledger = read_ledger(&path);
-        let decision = trip_evidence(&ledger.attempts, at_ms)
+        let decision = trip_evidence(&ledger.attempts, at_ms, build)
             .map(BootDecision::Breaker)
             .unwrap_or(BootDecision::Normal);
-        let (phase, error, first_failure_at_ms) = match &decision {
-            BootDecision::Normal => ("boot_entry", String::new(), None),
+        let (phase, error, first_failure_at_ms, store_damaged) = match &decision {
+            BootDecision::Normal => {
+                // This start isn't read-only, even if another program's marker is
+                // still in the ledger.
+                ledger.breaker_tripped_at_ms = None;
+                ("boot_entry", String::new(), None, false)
+            }
             BootDecision::Breaker(evidence) => {
                 ledger.breaker_tripped_at_ms = Some(at_ms);
                 (
                     "breaker",
                     evidence.boot_error.clone(),
                     Some(evidence.first_failure_at_ms),
+                    evidence.store_damaged,
                 )
             }
         };
@@ -99,6 +173,8 @@ impl BootAttempt {
                 phase: phase.to_string(),
                 error,
                 first_failure_at_ms,
+                build: Some(build.to_owned()),
+                store_damaged,
             },
         );
         if let Err(error) = write_ledger(&path, &ledger) {
@@ -107,11 +183,22 @@ impl BootAttempt {
                 path.display()
             );
         }
-        Self { path, decision }
+        Self {
+            path,
+            decision,
+            build: build.to_owned(),
+        }
     }
 
     pub fn decision(&self) -> &BootDecision {
         &self.decision
+    }
+
+    /// Note where a start failed for a reason that says nothing about the store,
+    /// such as another program holding it or a full disk. The entry keeps no
+    /// error, so it isn't a strike and ends a row of them.
+    pub fn record_passing_failure(&self, phase: &str) {
+        self.record_failure(phase, "");
     }
 
     pub fn record_failure(&self, phase: &str, error: &str) {
@@ -129,6 +216,8 @@ impl BootAttempt {
                     phase: phase.to_string(),
                     error: error.to_string(),
                     first_failure_at_ms: None,
+                    build: Some(self.build.clone()),
+                    store_damaged: false,
                 },
             );
         }
@@ -150,8 +239,9 @@ impl BootAttempt {
     }
 }
 
-/// Persist an integrity trip discovered after serving starts. A breaker strike
-/// is sticky across restarts just like the rung reached by repeated boot failures.
+/// Persist an integrity trip discovered after serving starts. It is sticky
+/// across restarts, and unlike the rung reached by repeated boot failures it
+/// also holds for a newer program: the damage is in the store.
 pub fn trip_after_start(path: &Path, error: &str, at_ms: u64) -> BreakerEvidence {
     let mut ledger = read_ledger(path);
     ledger.breaker_tripped_at_ms = Some(at_ms);
@@ -162,6 +252,8 @@ pub fn trip_after_start(path: &Path, error: &str, at_ms: u64) -> BreakerEvidence
             phase: "breaker".into(),
             error: error.to_owned(),
             first_failure_at_ms: Some(at_ms),
+            build: Some(program_build().to_owned()),
+            store_damaged: true,
         },
     );
     if let Err(error) = write_ledger(path, &ledger) {
@@ -172,13 +264,14 @@ pub fn trip_after_start(path: &Path, error: &str, at_ms: u64) -> BreakerEvidence
         attempts: 1,
         first_failure_at_ms: at_ms,
         tripped_at_ms: at_ms,
+        store_damaged: true,
     }
 }
 
 /// Inspect the decision the next boot would take without appending a strike.
 /// Like boot itself, an absent or unreadable ledger fails open.
 pub fn inspect(path: &Path, at_ms: u64) -> Option<BreakerEvidence> {
-    trip_evidence(&read_ledger(path).attempts, at_ms)
+    trip_evidence(&read_ledger(path).attempts, at_ms, program_build())
 }
 
 /// Clear a tripped ledger after repairing the failure recorded in its last
@@ -215,8 +308,17 @@ fn write_ledger(path: &Path, ledger: &StrikeLedger) -> std::io::Result<()> {
     crate::private_state::write_private_atomic(path, &bytes)
 }
 
-fn trip_evidence(attempts: &[BootStrike], tripped_at_ms: u64) -> Option<BreakerEvidence> {
-    if let Some(breaker) = attempts
+/// Only this program's own strikes count, and the store's damage.
+fn trip_evidence(
+    attempts: &[BootStrike],
+    tripped_at_ms: u64,
+    build: &str,
+) -> Option<BreakerEvidence> {
+    let own: Vec<&BootStrike> = attempts
+        .iter()
+        .filter(|strike| strike.store_damaged || strike.build.as_deref() == Some(build))
+        .collect();
+    if let Some(breaker) = own
         .last()
         .filter(|strike| strike.phase == "breaker" && !strike.error.is_empty())
     {
@@ -225,9 +327,10 @@ fn trip_evidence(attempts: &[BootStrike], tripped_at_ms: u64) -> Option<BreakerE
             attempts: 2,
             first_failure_at_ms: breaker.first_failure_at_ms.unwrap_or(breaker.at_ms),
             tripped_at_ms,
+            store_damaged: breaker.store_damaged,
         });
     }
-    let [.., first, second] = attempts else {
+    let [.., first, second] = own.as_slice() else {
         return None;
     };
     if first.error.is_empty()
@@ -242,6 +345,7 @@ fn trip_evidence(attempts: &[BootStrike], tripped_at_ms: u64) -> Option<BreakerE
         attempts: 2,
         first_failure_at_ms: first.at_ms,
         tripped_at_ms,
+        store_damaged: false,
     })
 }
 
@@ -354,11 +458,12 @@ mod tests {
             attempts: 2,
             first_failure_at_ms: 10,
             tripped_at_ms: 30,
+            store_damaged: false,
         };
 
         assert_eq!(
-            evidence.message(150),
-            "prefrontal is serving reads only after 2 failed boots; writes refuse until the boot failure is fixed and the module restarts cleanly; boot error: migration refused; first_failure_at_ms: 10; first_failure_age_ms: 140"
+            evidence.message(240_010),
+            "prefrontal only reads now: 2 starts in a row failed with the same error, so it refuses every change. Restarting alone doesn't end this. Run `ck doctor`: it checks the store and clears the stop. A newer version also gets one normal start by itself. The error: migration refused. First failure 4m ago."
         );
     }
 
@@ -371,6 +476,84 @@ mod tests {
             BootAttempt::begin(path, 30).decision(),
             &BootDecision::Normal
         );
+    }
+
+    fn fail_as(path: &Path, at_ms: u64, build: &str, error: &str) {
+        let attempt = BootAttempt::begin_as(path.to_path_buf(), at_ms, build);
+        assert_eq!(attempt.decision(), &BootDecision::Normal);
+        attempt.record_failure("store_open", error);
+    }
+
+    #[test]
+    fn another_version_gets_a_normal_start_of_its_own() {
+        let path = path("other-version");
+        let error = "migration 115 refused stored spec prose verbatim";
+        fail_as(&path, 10, "old", error);
+        fail_as(&path, 20, "old", error);
+        let tripped = BootAttempt::begin_as(path.clone(), 30, "old");
+        assert!(matches!(tripped.decision(), BootDecision::Breaker(_)));
+
+        // The new version starts normally. It fails too, and its second failure
+        // in a row makes the start after it read-only again.
+        fail_as(&path, 40, "new", error);
+        assert_eq!(load_for_test(&path).breaker_tripped_at_ms, None);
+        fail_as(&path, 50, "new", error);
+        assert!(matches!(
+            BootAttempt::begin_as(path.clone(), 60, "new").decision(),
+            BootDecision::Breaker(evidence) if evidence.first_failure_at_ms == 40
+        ));
+        // The old version's own marker still holds for the old version.
+        assert!(matches!(
+            BootAttempt::begin_as(path, 70, "old").decision(),
+            BootDecision::Breaker(evidence) if evidence.first_failure_at_ms == 10
+        ));
+    }
+
+    #[test]
+    fn a_marker_from_a_version_that_didnt_name_itself_allows_one_normal_start() {
+        let path = path("unnamed-version");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &path,
+            r#"{"attempts":[{"at_ms":20,"phase":"breaker","error":"migration refused","first_failure_at_ms":10}],"breaker_tripped_at_ms":20}"#,
+        )
+        .unwrap();
+        assert!(inspect(&path, 30).is_none());
+        assert_eq!(
+            BootAttempt::begin(path, 30).decision(),
+            &BootDecision::Normal
+        );
+    }
+
+    #[test]
+    fn a_damaged_store_stays_read_only_under_every_version() {
+        let path = path("damaged-store");
+        trip_after_start(&path, "row 1 points nowhere", 10);
+        for (at_ms, build) in [(20, "new"), (30, "newer"), (40, "new")] {
+            let attempt = BootAttempt::begin_as(path.clone(), at_ms, build);
+            let BootDecision::Breaker(evidence) = attempt.decision() else {
+                panic!("{build} started normally on a damaged store");
+            };
+            assert_eq!(evidence.first_failure_at_ms, 10);
+        }
+    }
+
+    #[test]
+    fn a_failure_that_says_nothing_about_the_store_is_no_strike() {
+        let path = path("passing");
+        let error = "migration refused";
+        fail(&path, 10, "store_open", error);
+        for at_ms in [20, 30, 40] {
+            let attempt = BootAttempt::begin(path.clone(), at_ms);
+            assert_eq!(attempt.decision(), &BootDecision::Normal);
+            attempt.record_passing_failure("store_open");
+        }
+        fail(&path, 50, "store_open", error);
+        fail(&path, 60, "store_open", error);
+        assert!(matches!(
+            BootAttempt::begin(path, 70).decision(),
+            BootDecision::Breaker(_)
+        ));
     }
 
     #[test]

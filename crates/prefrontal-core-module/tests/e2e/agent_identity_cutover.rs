@@ -8,7 +8,9 @@ use prefrontal_core::rooms::types::RoomIdentity;
 use prefrontal_core_module::agent_identity_consumer::{IdentityBinding, IdentityPull, PullError};
 use prefrontal_core_module::agent_identity_relay::{self, IdentityRelay, RelayFailure};
 use prefrontal_core_module::agent_registry_ops as ops;
-use prefrontal_core_module::manager_runtime::{run_agent_identity_zero_import, ManagerRuntime};
+use prefrontal_core_module::manager_runtime::{
+    finish_agent_identity_zero_import, run_agent_identity_zero_import, ManagerRuntime,
+};
 use prefrontal_core_store::agent_identity_replica::{CutoverState, IdentitySnapshot};
 use prefrontal_core_store::agent_registry::AgentRole;
 use prefrontal_core_store::{dev_descriptor, AlfonsoCoreStore};
@@ -344,6 +346,107 @@ async fn auto_adopt_snapshot_failure_survives_restart_without_consuming_adoption
         .path()
         .join("agent-registry-zero-import.sqlite")
         .exists());
+}
+
+/// Entorhinal answers before its own store is open. The import has to go on in
+/// the same process, under the same key.
+#[tokio::test(start_paused = true)]
+async fn a_new_computer_imports_once_entorhinal_has_opened_its_store() {
+    let r = Rig::new();
+    let s = r.cut();
+    let refused = |code: &str| {
+        Err(RelayFailure::VerifiedEntorhinalRefusal(ErrorBody::new(
+            code, "not yet",
+        )))
+    };
+    let link = Script::new(vec![
+        refused("storage_unavailable"),
+        refused("store_unavailable"),
+        refused("identity_log_enabling"),
+        refused("identity_log_contended"),
+        refused("hub_not_ready"),
+        Err(RelayFailure::NotSent("no route".into())),
+        Ok(imported(0, INC)),
+    ]);
+    finish_agent_identity_zero_import(&s, &link).await;
+    assert_eq!(
+        s.agent_identity_cutover_state().unwrap(),
+        Some(CutoverState::ImportCommitted)
+    );
+    let calls = link.calls.lock().unwrap();
+    assert_eq!(calls.len(), 7);
+    assert!(calls.iter().all(|call| call.1 == calls[0].1));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_permanent_import_refusal_ends_the_attempts_and_is_a_finding() {
+    let findings = |store: &Arc<AlfonsoCoreStore>| {
+        let reply = prefrontal_core_module::diagnostics_findings::reply(
+            prefrontal_core_module::diagnostics_findings::Inputs {
+                store,
+                activity:
+                    &prefrontal_core_module::session_activity::SessionActivityTracker::default(),
+                report: &subc_client_rs::HealthReport::ok(),
+                now: 1_000,
+                candidacy: &Default::default(),
+                unshipped_settled_work: &[],
+            },
+            json!({}),
+            &prefrontal_core_module::diagnostics_findings::IdleChecks {
+                awaiting: &|_| false,
+                paused: &|_| false,
+            },
+        )
+        .unwrap();
+        reply["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|finding| finding["check"] == "agents_not_imported")
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let r = Rig::new();
+    let s = Arc::new(r.cut());
+    assert!(findings(&s).is_empty());
+    let refusal = |code: &str, message: &str| {
+        Err(RelayFailure::VerifiedEntorhinalRefusal(ErrorBody::new(
+            code, message,
+        )))
+    };
+    let link = Script::new(vec![refusal("store_unavailable", "opening")]);
+    run_agent_identity_zero_import(&s, &link).await.unwrap_err();
+    assert!(findings(&s).is_empty(), "this refusal passes by itself");
+
+    let link = Script::new(vec![refusal(
+        "import_invariant_failed",
+        "two claims on one name",
+    )]);
+    finish_agent_identity_zero_import(&s, &link).await;
+    assert_eq!(link.count(), 1);
+    let found = findings(&s);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0]["severity"], "error");
+    assert!(found[0]["summary"]
+        .as_str()
+        .unwrap()
+        .contains("(import_invariant_failed)"));
+    assert_eq!(found[0]["samples"][0]["detail"], "two claims on one name");
+}
+
+/// An earlier version could stop between creating the import file and filling it.
+#[test]
+fn an_empty_import_file_is_filled_instead_of_refused() {
+    let r = Rig::new();
+    let cut = r.cut();
+    let path = r.dir.path().join("agent-registry-zero-import.sqlite");
+    std::fs::File::create(&path).unwrap();
+    std::fs::write(path.with_extension("sqlite.new"), b"half written").unwrap();
+    assert!(cut.prepare_agent_identity_zero_import(2).unwrap().is_some());
+    assert!(std::fs::read(&path)
+        .unwrap()
+        .starts_with(b"SQLite format 3"));
+    assert!(!path.with_extension("sqlite.new").exists());
 }
 
 #[test]

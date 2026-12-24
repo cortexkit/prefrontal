@@ -128,6 +128,7 @@ pub mod legacy_seed;
 pub mod local_persona;
 mod manager;
 mod observe;
+pub mod open_obstacle;
 mod ownership;
 mod root_approval;
 mod sql_int;
@@ -455,6 +456,7 @@ pub struct CoreStoreError {
     kind: CoreStoreErrorKind,
     retryable_busy: bool,
     read_pool_exhausted: bool,
+    open_obstacle: Option<open_obstacle::OpenObstacle>,
 }
 
 /// What a [`CoreStoreError`] reports.
@@ -645,7 +647,26 @@ impl CoreStoreError {
             kind,
             retryable_busy: false,
             read_pool_exhausted: false,
+            open_obstacle: None,
         }
+    }
+
+    /// A failure to take the store's lease or to open its file.
+    fn opening(error: cortexkit_store::StoreError) -> Self {
+        let open_obstacle = open_obstacle::OpenObstacle::of_store_error(&error);
+        Self {
+            open_obstacle,
+            ..Self::new(error.to_string())
+        }
+    }
+
+    /// Why the store couldn't be opened, if the reason lies outside the store
+    /// and can pass by itself.
+    pub fn open_obstacle(&self) -> Option<open_obstacle::OpenObstacle> {
+        use open_obstacle::OpenObstacle;
+        self.open_obstacle
+            .or_else(|| (self.kind == CoreStoreErrorKind::Busy).then_some(OpenObstacle::Held))
+            .or_else(|| OpenObstacle::of_text(&self.message))
     }
 
     /// Recover only the marker written by the connection wrappers, not a guess
@@ -1391,7 +1412,7 @@ impl AlfonsoCoreStore {
     fn open_domains_labelled(descriptor: &StorageDescriptor) -> Result<Self, CoreStoreError> {
         let now = now_ms();
         let store = foreign_keys::MigratingStore::for_open(
-            open_sqlite(descriptor).map_err(|e| CoreStoreError::new(e.to_string()))?,
+            open_sqlite(descriptor).map_err(CoreStoreError::opening)?,
         );
         // Keep synchronous=FULL so commits remain durable across an app crash
         // or kernel panic. On Apple, flush the drive cache in WAL maintenance

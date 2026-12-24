@@ -61,6 +61,40 @@ pub(crate) fn detect_cut_at_open(conn: &Connection) -> rusqlite::Result<bool> {
     conn.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='agent_identity_cutover')", [], |r| r.get(0))
 }
 
+/// A disk that refused is not a refusal to import: the caller tries again.
+fn zero_import_io(error: std::io::Error) -> CoreStoreError {
+    CoreStoreError::with_kind(
+        format!("zero_import_file: {error}"),
+        crate::CoreStoreErrorKind::Backend,
+    )
+}
+
+/// Fill the empty import database under another name and rename it into place,
+/// so a stop in between never leaves a half-written file under the real name.
+fn write_zero_import_file(path: &std::path::Path) -> std::io::Result<()> {
+    let unfinished = path.with_extension("sqlite.new");
+    let mut journal = unfinished.clone().into_os_string();
+    journal.push("-journal");
+    for leftover in [&unfinished, &std::path::PathBuf::from(journal)] {
+        match std::fs::remove_file(leftover) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+    }
+    let connection = Connection::open(&unfinished).map_err(std::io::Error::other)?;
+    connection
+        .execute_batch("PRAGMA journal_mode=DELETE; PRAGMA user_version=1;")
+        .map_err(std::io::Error::other)?;
+    drop(connection);
+    std::fs::File::options()
+        .write(true)
+        .open(&unfinished)?
+        .sync_all()?;
+    std::fs::rename(&unfinished, path)?;
+    path.parent().map_or(Ok(()), sync_zero_import_directory)
+}
+
 fn sync_zero_import_directory(path: &std::path::Path) -> std::io::Result<()> {
     #[cfg(windows)]
     let directory = {
@@ -119,25 +153,15 @@ impl AlfonsoCoreStore {
             )
         })?;
         let path = std::path::Path::new(&db).with_file_name("agent-registry-zero-import.sqlite");
-        match std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-        {
-            Ok(file) => {
-                let c = Connection::open(&path).map_err(|e| CoreStoreError::new(e.to_string()))?;
-                c.execute_batch("PRAGMA journal_mode=DELETE; PRAGMA user_version=1;")
-                    .map_err(|e| CoreStoreError::new(e.to_string()))?;
-                drop(c);
-                file.sync_all()
-                    .map_err(|e| CoreStoreError::new(e.to_string()))?;
-                if let Some(parent) = path.parent() {
-                    sync_zero_import_directory(parent)
-                        .map_err(|e| CoreStoreError::new(e.to_string()))?;
-                }
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-            Err(e) => return Err(CoreStoreError::new(format!("zero_import_file: {e}"))),
+        let empty = match std::fs::metadata(&path) {
+            // An earlier version created the file first and filled it afterwards.
+            // Only a stop between the two leaves it without a byte.
+            Ok(file) => file.len() == 0,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
+            Err(e) => return Err(zero_import_io(e)),
+        };
+        if empty {
+            write_zero_import_file(&path).map_err(zero_import_io)?;
         }
         let path = path.to_string_lossy().into_owned();
         if std::path::Path::new(&format!("{path}-wal")).exists()

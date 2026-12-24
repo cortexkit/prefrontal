@@ -45,7 +45,7 @@ impl Fixture {
     fn trip_breaker(&self) {
         fs::write(
             &self.paths.boot_strikes,
-            r#"{"attempts":[{"at_ms":10,"phase":"breaker","error":"fixture boot failure","first_failure_at_ms":10}],"breaker_tripped_at_ms":20}"#,
+            r#"{"attempts":[{"at_ms":10,"phase":"breaker","error":"fixture boot failure","first_failure_at_ms":10,"store_damaged":true}],"breaker_tripped_at_ms":20}"#,
         )
         .unwrap();
     }
@@ -130,6 +130,34 @@ fn a_recorded_namespace_above_the_known_chain_is_a_rollback() {
     }));
 }
 
+/// Parts that were removed leave their migration names in older stores, and the
+/// program opens those stores.
+#[test]
+fn names_of_removed_parts_dont_make_a_store_newer() {
+    let fixture = Fixture::new("removed-parts");
+    drop(open_store(&fixture.paths));
+    let connection = Connection::open(&fixture.paths.store).unwrap();
+    for name in [
+        "gh_route_speech_receipt",
+        "org_ask",
+        "org_bundle",
+        "org_effect_ledger",
+        "org_snapshot",
+    ] {
+        connection
+            .execute(
+                "INSERT INTO cortexkit_schema_version VALUES(?1, 1, 0)",
+                [name],
+            )
+            .unwrap();
+    }
+    drop(connection);
+    for mode in [Mode::Quick, Mode::Full] {
+        assert!(fixture.check(mode).is_empty(), "{:?}", fixture.check(mode));
+    }
+    drop(open_store(&fixture.paths));
+}
+
 #[test]
 fn tripped_breaker_has_a_confirmed_stop_fix_that_clears_only_its_ledger() {
     let fixture = Fixture::with_store("breaker-fix");
@@ -189,8 +217,12 @@ fn unreadable_lease_is_not_evidence_of_a_running_module() {
 }
 
 #[test]
-fn sidecars_suppress_every_sqlite_read_in_quick_and_full_modes() {
+fn a_held_store_with_sidecars_is_never_read() {
     let fixture = Fixture::with_store("in-use");
+    let _lease = cortexkit_store::acquire_store_lease(
+        &prefrontal_core_store::production_descriptor(fixture.paths.store.to_string_lossy()),
+    )
+    .unwrap();
     fs::write(
         super::checks::sidecar(&fixture.paths.store, "-wal"),
         b"active",
@@ -335,4 +367,69 @@ fn sqlite_uri_escaping_preserves_real_path_delimiters() {
     let fixture = Fixture::with_store("uri space#%");
     assert!(fixture.check(Mode::Quick).is_empty());
     assert!(fixture.check(Mode::Full).is_empty());
+}
+
+fn open_store(paths: &DoctorPaths) -> prefrontal_core_store::AlfonsoCoreStore {
+    prefrontal_core_store::AlfonsoCoreStore::open_cut_release(
+        &prefrontal_core_store::production_descriptor(paths.store.to_string_lossy()),
+    )
+    .unwrap()
+}
+
+fn sidecar_files(paths: &DoctorPaths) -> usize {
+    [&paths.store, &paths.archive]
+        .into_iter()
+        .flat_map(|path| ["-wal", "-shm"].map(|suffix| checks::sidecar(path, suffix)))
+        .filter(|path| path.exists())
+        .count()
+}
+
+/// A process that is killed or ends without closing its store leaves the WAL
+/// sidecars of both databases, and its lease is free.
+#[test]
+fn a_store_whose_program_ended_is_read_with_its_sidecars() {
+    let running = Fixture::new("left-running");
+    let store = open_store(&running.paths);
+    let left = Fixture::new("left-files");
+    for entry in fs::read_dir(running.paths.store.parent().unwrap()).unwrap() {
+        let entry = entry.unwrap();
+        if entry.file_type().unwrap().is_file() {
+            fs::copy(
+                entry.path(),
+                left.paths.store.with_file_name(entry.file_name()),
+            )
+            .unwrap();
+        }
+    }
+    assert_eq!(sidecar_files(&left.paths), 4);
+    for mode in [Mode::Quick, Mode::Full] {
+        assert_eq!(ids(&running.check(mode)), vec![STORE_IN_USE]);
+        assert!(left.check(mode).is_empty(), "{:?}", left.check(mode));
+    }
+
+    // Damage that only the store itself shows is found although the files are there.
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .open(&left.paths.store)
+        .unwrap();
+    let length = file.metadata().unwrap().len();
+    std::io::Seek::seek(
+        &mut file,
+        std::io::SeekFrom::Start(length / 2 / 4096 * 4096),
+    )
+    .unwrap();
+    file.write_all(&vec![0xa5; 64 * 4096]).unwrap();
+    drop(file);
+    assert_eq!(ids(&left.check(Mode::Full)), vec![STORE_CORRUPT]);
+    drop(store);
+}
+
+#[test]
+fn a_damaged_archive_is_found_after_a_clean_stop() {
+    let fixture = Fixture::new("stopped-archive");
+    drop(open_store(&fixture.paths));
+    assert!(fixture.check(Mode::Full).is_empty());
+    corrupt_payload_page(&fixture.paths.archive);
+    drop(open_store(&fixture.paths));
+    assert_eq!(ids(&fixture.check(Mode::Full)), vec![STORE_CORRUPT]);
 }

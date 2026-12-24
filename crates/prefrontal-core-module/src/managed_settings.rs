@@ -1,7 +1,7 @@
 //! Startup and delivery for daemon-owned settings.
 
 use super::*;
-use crate::startup::PreparedStartup;
+use crate::startup::{InitialSettings, PreparedStartup};
 use prefrontal_core_module::core_config::{self, applied, schema};
 use subc_client_rs::{
     config::{ConfigDeclareRequest, ConfigError, ConfigState, ConfigView, CONFIG_GATE_CAPABILITY},
@@ -129,7 +129,7 @@ pub(super) fn spawn_settings_conversion(
     })
 }
 
-pub(super) fn log_delivery_error(error: ConfigError) {
+pub(super) fn log_delivery_error(error: &ConfigError) {
     match error {
         ConfigError::Refused(body) => tracing::warn!(code = %body.code, "Managed settings refused"),
         ConfigError::Protocol(_) => tracing::warn!("Invalid managed settings reply"),
@@ -137,7 +137,27 @@ pub(super) fn log_delivery_error(error: ConfigError) {
     }
 }
 
-pub(super) fn log_project_config_state(project_id: &str, state: ConfigState) {
+fn refusal(code: String, reason: String) -> SettingsRefusal {
+    SettingsRefusal {
+        code,
+        reason,
+        at_ms: now_ms() as i64,
+    }
+}
+
+/// The refusal in a delivery state, if it's one that only a changed file or an
+/// approval ends. The other states announce a view that follows by itself.
+fn refusal_in_state(state: ConfigState) -> Option<SettingsRefusal> {
+    match state {
+        ConfigState::ConfigGated { refusal: body, .. } => Some(refusal(body.code, body.message)),
+        ConfigState::Failed { reasons, .. } => {
+            Some(refusal("apply_failed".into(), reasons.join(" ")))
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn log_project_config_state(project_id: &str, state: &ConfigState) {
     tracing::info!(
         project_id,
         status = state.as_str(),
@@ -145,15 +165,72 @@ pub(super) fn log_project_config_state(project_id: &str, state: ConfigState) {
     );
 }
 
+fn stopped() -> Vec<String> {
+    vec![
+        "prefrontal is restarting and can't apply settings now; it reads them again when it starts."
+            .into(),
+    ]
+}
+
 impl CoreHandler {
-    pub(super) async fn apply_daemon_config(&self, view: ConfigView) -> Result<(), Vec<String>> {
-        let stopped = || {
-            vec![
-                "prefrontal is restarting and can't apply settings now; it reads them again when it starts."
-                    .into(),
-            ]
+    /// The daemon refused the person's settings file. A start that waits for the
+    /// settings goes on without them; a running prefrontal keeps what it has.
+    pub(super) fn note_user_config_error(&self, error: ConfigError) {
+        if let ConfigError::Refused(body) = error {
+            self.note_user_refusal(refusal(body.code, body.message));
+        }
+    }
+
+    fn note_user_refusal(&self, refusal: SettingsRefusal) {
+        match self.state() {
+            // Read-only prefrontal refuses every view itself; the file is fine.
+            Some(state) if state.breaker.is_some() => {}
+            Some(state) => state.manager.core_config_files().note_user_refused(refusal),
+            None => {
+                self.inner.initial_refusal.send_replace(Some(refusal));
+            }
+        }
+    }
+
+    pub(super) fn note_user_config_state(&self, state: ConfigState) {
+        if let Some(refusal) = refusal_in_state(state) {
+            self.note_user_refusal(refusal);
+        }
+    }
+
+    pub(super) fn note_project_config_error(&self, project: &str, error: ConfigError) {
+        let refusal = match error {
+            ConfigError::Refused(body) => Some(refusal(body.code, body.message)),
+            _ => None,
         };
-        let view = match self.inner.live_upgrade.apply_settings(view, |view, resumed_user| {
+        self.note_project_unavailable(project, refusal);
+    }
+
+    pub(super) fn note_project_config_state(&self, project: &str, state: ConfigState) {
+        // These states come with a view that was applied.
+        if !matches!(
+            state,
+            ConfigState::Unstamped(_) | ConfigState::Pending(_) | ConfigState::Active(_)
+        ) {
+            self.note_project_unavailable(project, refusal_in_state(state));
+        }
+    }
+
+    fn note_project_unavailable(&self, project: &str, refusal: Option<SettingsRefusal>) {
+        if let Some(state) = self.state().filter(|state| state.breaker.is_none()) {
+            state
+                .manager
+                .core_config_files()
+                .note_project_unavailable(project, refusal);
+        }
+    }
+
+    /// Apply a view to the running prefrontal, or hand it back while it starts.
+    fn apply_to_running(
+        &self,
+        view: ConfigView,
+    ) -> Result<Result<Result<(), Vec<String>>, ConfigView>, Vec<String>> {
+        self.inner.live_upgrade.apply_settings(view, |view, resumed_user| {
             match self.state() {
                 Some(state) if state.breaker.is_some() => Ok(Err(vec![
                     "Prefrontal is serving reads only after a failed start, so it can't apply new settings now.".into(),
@@ -166,7 +243,11 @@ impl CoreHandler {
                 }
                 None => Err(view),
             }
-        }).map_err(|_| stopped())? {
+        }).map_err(|_| stopped())
+    }
+
+    pub(super) async fn apply_daemon_config(&self, view: ConfigView) -> Result<(), Vec<String>> {
+        let view = match self.apply_to_running(view)? {
             Ok(applied) => return applied,
             Err(view) => view,
         };
@@ -179,14 +260,19 @@ impl CoreHandler {
         let (ready, initialized) = tokio::sync::oneshot::channel();
         let failure =
             || vec!["Prefrontal didn't finish applying the settings it started with.".into()];
-        let permit = self
+        let Ok(permit) = self
             .inner
             .initial_config
             .get()
             .ok_or_else(failure)?
             .reserve()
             .await
-            .map_err(|_| failure())?;
+        else {
+            // The start finished without waiting for this view.
+            return self
+                .apply_to_running(view)?
+                .unwrap_or_else(|_| Err(failure()));
+        };
         self.inner
             .live_upgrade
             .while_running(|| permit.send((view, ready)))
@@ -209,11 +295,12 @@ impl CoreHandler {
             self.start_scope_owner(&prepared, handle).await;
             Ok::<_, ModuleError>((attempt, prepared))
         };
-        let ((attempt, prepared), (view, complete)) =
+        let ((attempt, prepared), (settings, complete)) =
             tokio::try_join!(prepare, self.receive_initial_config(handle, initial))?;
-        let projects = view.is_some() && self.daemon_has_project_settings(handle).await;
+        let projects = !matches!(settings, InitialSettings::NotOffered)
+            && self.daemon_has_project_settings(handle).await;
         let result = self
-            .finish_hello(attempt, prepared, handle, view, projects)
+            .finish_hello(attempt, prepared, handle, settings, projects)
             .await;
         if let Some(complete) = complete {
             let _ = complete.send(
@@ -224,6 +311,12 @@ impl CoreHandler {
             );
         }
         result?;
+        // A corrected file can arrive while a start goes on without it. After the
+        // close, no view can be left waiting for a start that is over.
+        initial.close();
+        while let Some((view, complete)) = initial.recv().await {
+            let _ = complete.send(self.apply_daemon_config(view).await);
+        }
         // The daemon routes to prefrontal from here on. Not earlier: `on_bind`
         // refuses every route until `finish_hello` has published the shared state,
         // which it does after the store steps, and a scoped route needs the scopes
@@ -244,26 +337,33 @@ impl CoreHandler {
         initial: &mut tokio::sync::mpsc::Receiver<InitialConfig>,
     ) -> Result<
         (
-            Option<ConfigView>,
+            InitialSettings,
             Option<tokio::sync::oneshot::Sender<Result<(), Vec<String>>>>,
         ),
         ModuleError,
     > {
-        if handle.daemon_supports(CONFIG_GATE_CAPABILITY) {
-            let (view, complete) = tokio::time::timeout(STARTUP_WAIT, initial.recv())
-                .await
-                .ok()
-                .flatten()
-                .ok_or_else(|| {
-                    ModuleError::Message(
-                        "The daemon didn't deliver prefrontal's user settings within 15 seconds of start, so prefrontal stopped. The settings screen shows whether prefrontal.jsonc was refused."
-                            .into(),
-                    )
-                })?;
-            Ok((Some(view), Some(complete)))
-        } else {
-            Ok((None, None))
+        if !handle.daemon_supports(CONFIG_GATE_CAPABILITY) {
+            return Ok((InitialSettings::NotOffered, None));
         }
+        let mut refused = self.inner.initial_refusal.subscribe();
+        let answered = tokio::time::timeout(STARTUP_WAIT, async {
+            tokio::select! {
+                biased;
+                delivered = initial.recv() => delivered
+                    .map(|(view, complete)| (InitialSettings::Delivered(view), Some(complete))),
+                refusal = refused.wait_for(Option::is_some) => refusal
+                    .ok()
+                    .and_then(|refusal| refusal.clone())
+                    .map(|refusal| (InitialSettings::Refused(refusal), None)),
+            }
+        })
+        .await;
+        answered.ok().flatten().ok_or_else(|| {
+            ModuleError::Message(
+                "The daemon didn't deliver prefrontal's user settings within 15 seconds of start, so prefrontal stopped. The settings screen shows whether prefrontal.jsonc was refused."
+                    .into(),
+            )
+        })
     }
 
     async fn daemon_has_project_settings(&self, handle: &ModuleHandle) -> bool {
@@ -327,15 +427,16 @@ impl CoreHandler {
         attempt: BootAttempt,
         prepared: PreparedStartup,
         handle: &ModuleHandle,
-        view: Option<ConfigView>,
+        settings: impl Into<InitialSettings>,
         projects: bool,
     ) -> Result<(), ModuleError> {
+        let settings = settings.into();
         let handler = self.clone();
         let project_delivery = projects.then(|| handle.clone());
         let ledger_path = prepared.boot_ledger_path();
         let (attempt, state) = startup_blocking(move || {
             let state = handler
-                .initialize(prepared, view, project_delivery)
+                .initialize(prepared, settings, project_delivery)
                 .map_err(|error| {
                     let _ = handler
                         .inner
@@ -408,6 +509,8 @@ mod vectors;
 #[path = "runtime_tests/others/harness_switch_wiring.rs"]
 mod harness_switch_wiring;
 
+#[cfg(test)]
+mod refused_tests;
 #[cfg(test)]
 mod tests;
 

@@ -549,7 +549,7 @@ Prefrontal adds no `ck` commands of its own. Its program, `ck-prefrontal`, has o
 
 ## Troubleshooting
 
-**What `ck doctor` checks.** Agent Coordination checks whether its settings fail validation, its store has schema versions from a newer program, or its boot safety stop has tripped. A full check also runs SQLite integrity and foreign-key checks on the store and archive. These checks are read-only; a store with active WAL sidecars is reported as in use rather than opened.
+**What `ck doctor` checks.** Agent Coordination checks whether its settings fail validation, its store has schema versions from a newer program, or its boot safety stop has tripped. A full check also runs SQLite integrity and foreign-key checks on the store and archive. These checks are read-only; a store that a running Prefrontal holds is reported as in use rather than opened.
 
 `ck health prefrontal` shows its health and, when it isn't healthy, one of these summaries (`ck health prefrontal --verbose` adds the detail):
 
@@ -565,7 +565,9 @@ Prefrontal adds no `ck` commands of its own. Its program, `ck-prefrontal`, has o
 - "Some recurring background work is failing.": one of Prefrontal's regular background jobs stopped with an internal error on its last run. It is tried again at its next turn; the detail names the job.
 - "Finished work is waiting to be recorded.": more than five finished tasks are still being recorded.
 - "Its saved health snapshot is out of date." or "Its health report has stopped updating.": the background health check has stopped refreshing.
-- "Repeated failed starts tripped a safety stop; it serves only reads until restarted.": Prefrontal failed to start several times in a row and now only answers reads. Fix the cause in its log, then restart the module.
+- "Repeated failed starts tripped a safety stop, so it only reads. Run ck doctor or install a newer version; restarting alone doesn't help.": Prefrontal failed to start twice in a row with the same error and now only answers reads. Fix the cause in its log, then clear the stop with `ck doctor`. A newer version gets one normal start by itself.
+- "Its store is damaged, so it only reads. Run ck doctor to see what is wrong.": the check of its store found damage while it was running. `ck doctor` names the damage and clears the stop once the store is whole again.
+- "waiting for the store: another program holds it; prefrontal tries for up to 60 seconds before this start fails": another program, such as a backup or `sqlite3`, has Prefrontal's store open for writing. Close it.
 - "Its data check didn't finish.": the background check of the store's internal links didn't complete.
 - "Reconnecting after an update of the CortexKit service.": the service was updated and Prefrontal is reconnecting; this clears by itself.
 - "Prefrontal needs a restart to recover.": an internal lock couldn't be recovered. Restart the module.
@@ -592,4 +594,4 @@ Prefrontal adds no `ck` commands of its own. Its program, `ck-prefrontal`, has o
 
 **Setting Sleep fails with `person_route_required`.** A Sleep with no end time can only be set from the CortexKit desktop or phone app. Give it an end time, or set it from the app.
 
-**Settings don't seem to apply.** A key the schema doesn't know, a wrong type or an out-of-range value refuses the whole file, and the project keeps its last good settings. Run `ck-prefrontal --check-config` for the user file, and check a project's `.cortexkit/prefrontal.jsonc` for keys that layer may not set.
+**Settings don't seem to apply.** A key the schema doesn't know, a wrong type or an out-of-range value refuses the whole file, and the last good settings stay in force. After a restart, a project whose file is still refused runs on your own settings. Run `ck-prefrontal --check-config` for the user file, and check a project's `.cortexkit/prefrontal.jsonc` for keys that layer may not set.

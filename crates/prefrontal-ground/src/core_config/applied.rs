@@ -10,7 +10,7 @@ use std::{
 use serde_json::Value;
 use subc_client_rs::ModuleHandle;
 use subc_protocol::config::ConfigView;
-use tokio::sync::Notify;
+use tokio::{sync::Notify, time::Instant};
 
 use super::ConfigRefusal;
 use crate::projects_consumer::{ProjectStampOutcome, SharedProjectsConsumer};
@@ -53,7 +53,28 @@ pub async fn refresh_process(root: &Path) -> Result<(), ConfigRefusal> {
 }
 
 pub const VIEW_WAIT: Duration = Duration::from_secs(5);
+/// How long calls go on without a project's settings, and don't wait for them,
+/// after the service refused them or didn't answer.
+const QUIET_AFTER_NO_VIEW: Duration = Duration::from_secs(30);
 pub const PROJECT_SETTINGS: &str = "config.settings.projects/v1";
+
+/// Why the service delivers no new view of a settings file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SettingsRefusal {
+    pub code: String,
+    pub reason: String,
+    pub at_ms: i64,
+}
+
+/// A project whose settings file was refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RefusedProject {
+    pub project: String,
+    pub root: Option<PathBuf>,
+    pub refusal: SettingsRefusal,
+    /// An earlier version of the file was delivered and stays in force.
+    pub keeps_last_view: bool,
+}
 
 #[derive(Default)]
 pub struct AppliedSettings {
@@ -74,6 +95,24 @@ struct Applied {
     ignored_consent: BTreeSet<String>,
     /// Projects and folders already logged as running on the user view.
     fallbacks: BTreeSet<String>,
+    refused_user: Option<SettingsRefusal>,
+    refused_projects: BTreeMap<String, SettingsRefusal>,
+    /// Until when nobody asks or waits for a project's view.
+    quiet_until: BTreeMap<String, Instant>,
+}
+
+impl Applied {
+    fn is_quiet(&self, project: &str) -> bool {
+        self.quiet_until
+            .get(project)
+            .is_some_and(|until| Instant::now() < *until)
+    }
+
+    fn go_quiet(&mut self, project: &str) {
+        self.requested.remove(project);
+        self.quiet_until
+            .insert(project.into(), Instant::now() + QUIET_AFTER_NO_VIEW);
+    }
 }
 
 impl AppliedSettings {
@@ -270,12 +309,64 @@ impl AppliedSettings {
         let view = Arc::new(view);
         match &view.project_id {
             Some(project) => {
+                applied.refused_projects.remove(project);
+                applied.quiet_until.remove(project);
                 applied.projects.insert(project.clone(), view);
             }
-            None => applied.user = Some(view),
+            None => {
+                applied.refused_user = None;
+                applied.user = Some(view);
+            }
         }
         drop(applied);
         self.changed.notify_waiters();
+    }
+
+    /// The service refused the person's own settings file. Whatever is in force
+    /// stays in force until a view arrives.
+    pub fn note_user_refused(&self, refusal: SettingsRefusal) {
+        self.applied
+            .lock()
+            .expect("settings lock poisoned")
+            .refused_user = Some(refusal);
+    }
+
+    /// The service refused a project's settings, or gave no usable answer
+    /// (`None`). Calls that wait for them go on at once.
+    pub fn note_project_unavailable(&self, project: &str, refusal: Option<SettingsRefusal>) {
+        let mut applied = self.applied.lock().expect("settings lock poisoned");
+        if let Some(refusal) = refusal {
+            applied.refused_projects.insert(project.into(), refusal);
+        }
+        applied.go_quiet(project);
+        drop(applied);
+        self.changed.notify_waiters();
+    }
+
+    pub fn refused_user(&self) -> Option<SettingsRefusal> {
+        self.applied
+            .lock()
+            .expect("settings lock poisoned")
+            .refused_user
+            .clone()
+    }
+
+    pub fn refused_projects(&self) -> Vec<RefusedProject> {
+        let applied = self.applied.lock().expect("settings lock poisoned");
+        applied
+            .refused_projects
+            .iter()
+            .map(|(project, refusal)| RefusedProject {
+                project: project.clone(),
+                root: applied
+                    .bindings
+                    .iter()
+                    .find(|(_, id)| *id == project)
+                    .map(|(root, _)| root.clone()),
+                refusal: refusal.clone(),
+                keeps_last_view: applied.projects.contains_key(project),
+            })
+            .collect()
     }
 
     pub fn bind_project(&self, root: &Path, project: &str) {
@@ -307,9 +398,15 @@ impl AppliedSettings {
             return self.latest(Some(root)).map(|_| ());
         };
         self.bind_project(root, project);
-        let request = {
+        let (request, refused) = {
             let mut applied = self.applied.lock().expect("settings lock poisoned");
-            !applied.projects.contains_key(project) && applied.requested.insert(project.into())
+            if applied.projects.contains_key(project) || applied.is_quiet(project) {
+                return Ok(());
+            }
+            (
+                applied.requested.insert(project.into()),
+                applied.refused_projects.contains_key(project),
+            )
         };
         if request && !handle.refresh_project_config(project) {
             self.applied
@@ -319,23 +416,34 @@ impl AppliedSettings {
                 .remove(project);
             return Ok(());
         }
+        if refused {
+            // `config.changed` announces a corrected file. Asking again from time
+            // to time only covers a lost announcement, so nobody waits for it.
+            self.applied
+                .lock()
+                .expect("settings lock poisoned")
+                .go_quiet(project);
+            return Ok(());
+        }
         let result = tokio::time::timeout(VIEW_WAIT, async {
             loop {
                 let changed = self.changed.notified();
-                if self.project_view(project).is_some() {
-                    return;
+                {
+                    let applied = self.applied.lock().expect("settings lock poisoned");
+                    if applied.projects.contains_key(project) || applied.is_quiet(project) {
+                        return;
+                    }
                 }
                 changed.await;
             }
         })
         .await;
         if result.is_err() {
-            // A refused file sends no view; reads fall back to the user view.
+            // Reads fall back to the user view.
             self.applied
                 .lock()
                 .expect("settings lock poisoned")
-                .requested
-                .remove(project);
+                .go_quiet(project);
         }
         Ok(())
     }

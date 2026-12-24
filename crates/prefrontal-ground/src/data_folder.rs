@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use cortexkit_store_types::{StorageBackend, StorageDescriptor};
-use prefrontal_core_store::AlfonsoCoreStore;
+use prefrontal_core_store::{open_obstacle::OpenObstacle, AlfonsoCoreStore};
 
 static SERVED_CORTEXKIT_FOLDER: OnceLock<PathBuf> = OnceLock::new();
 
@@ -27,19 +27,33 @@ fn cortexkit_folder_of(store: &Path) -> Option<&Path> {
         .filter(|folder| folder.file_name().is_some_and(|name| name == "cortexkit"))
 }
 
+/// Why the store at the module's own path couldn't be opened.
+#[derive(Debug)]
+pub struct OpenFailure {
+    pub message: String,
+    /// Set when the reason lies outside the store and can pass by itself.
+    pub obstacle: Option<OpenObstacle>,
+}
+
 /// Open the production store, unless the store from before the rename is
 /// still in its old folder and the new folder holds none.
-pub fn open_cut_release(descriptor: &StorageDescriptor) -> Result<AlfonsoCoreStore, String> {
+pub fn open_cut_release(descriptor: &StorageDescriptor) -> Result<AlfonsoCoreStore, OpenFailure> {
     if let StorageBackend::Sqlite { path } = &descriptor.backend {
         let store = Path::new(path);
         if let Some(legacy) = unmoved_legacy_store(store) {
-            return Err(unmoved_message(store, &legacy));
+            return Err(OpenFailure {
+                message: unmoved_message(store, &legacy),
+                obstacle: None,
+            });
         }
         if let Some(folder) = cortexkit_folder_of(store) {
             let _ = SERVED_CORTEXKIT_FOLDER.set(folder.to_path_buf());
         }
     }
-    AlfonsoCoreStore::open_cut_release(descriptor).map_err(|error| error.to_string())
+    AlfonsoCoreStore::open_cut_release(descriptor).map_err(|error| OpenFailure {
+        obstacle: error.open_obstacle(),
+        message: error.to_string(),
+    })
 }
 
 /// The old store this binary would leave behind, if `store` is missing from

@@ -34,7 +34,7 @@ impl Adapter for PrefrontalDoctor {
         // The fixable finding is present before the conformance stand-in starts.
         std::fs::write(
             module.join("boot-strikes.json"),
-            r#"{"attempts":[{"at_ms":10,"phase":"breaker","error":"conformance fixture","first_failure_at_ms":10}],"breaker_tripped_at_ms":20}"#,
+            r#"{"attempts":[{"at_ms":10,"phase":"breaker","error":"conformance fixture","first_failure_at_ms":10,"store_damaged":true}],"breaker_tripped_at_ms":20}"#,
         )?;
 
         let descriptor = prefrontal_core_store::production_descriptor(store.to_string_lossy());

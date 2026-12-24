@@ -263,7 +263,62 @@ impl PreparedStartup {
     }
 }
 
+/// What the daemon said about the person's settings while prefrontal started.
+pub(super) enum InitialSettings {
+    /// It has no managed settings at all.
+    NotOffered,
+    Delivered(subc_protocol::config::ConfigView),
+    /// It refused the settings file.
+    Refused(SettingsRefusal),
+}
+
+impl From<Option<subc_protocol::config::ConfigView>> for InitialSettings {
+    fn from(view: Option<subc_protocol::config::ConfigView>) -> Self {
+        view.map_or(Self::NotOffered, Self::Delivered)
+    }
+}
+
+/// How long one start waits for another program to let go of the store. The
+/// service starts a failed prefrontal again within about a second, so without
+/// this wait a backup or an open `sqlite3` would use up several starts.
+const STORE_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+const STORE_WAIT_SAID_AFTER: std::time::Duration = std::time::Duration::from_secs(5);
+const STORE_WAIT_RETRY: std::time::Duration = std::time::Duration::from_millis(250);
+pub(super) const WAITING_FOR_STORE: &str =
+    "waiting for the store: another program holds it; prefrontal tries for up to 60 seconds before this start fails";
+
 impl CoreHandler {
+    fn open_store_once_free(
+        &self,
+        descriptor: &StorageDescriptor,
+    ) -> Result<SharedStore, ModuleError> {
+        let waiting = &self.inner.waiting_for_store;
+        let started = std::time::Instant::now();
+        let opened = loop {
+            let opened = open_store(descriptor);
+            let held = matches!(
+                opened,
+                Err(ModuleError::StoreOutOfReach {
+                    obstacle: OpenObstacle::Held,
+                    ..
+                })
+            );
+            if !held
+                || started.elapsed() >= STORE_WAIT
+                || self.inner.live_upgrade.decision().is_some()
+            {
+                break opened;
+            }
+            if started.elapsed() >= STORE_WAIT_SAID_AFTER && !waiting.swap(true, Ordering::AcqRel) {
+                // Spelled out, because the doctor finds log lines by their literal.
+                tracing::warn!("waiting for the store: another program holds it; prefrontal tries for up to 60 seconds before this start fails");
+            }
+            std::thread::sleep(STORE_WAIT_RETRY);
+        };
+        waiting.store(false, Ordering::Release);
+        opened
+    }
+
     pub(super) fn prepare_startup(
         &self,
         descriptor: &StorageDescriptor,
@@ -279,8 +334,9 @@ impl CoreHandler {
             open_store_read_only(descriptor)
                 .map_err(|e| InitializationPhase::StoreOpen.failure(e))?
         } else {
-            let store =
-                open_store(descriptor).map_err(|e| InitializationPhase::StoreOpen.failure(e))?;
+            let store = self
+                .open_store_once_free(descriptor)
+                .map_err(|e| InitializationPhase::StoreOpen.failure(e))?;
             // Before anything is served, so no reader ever sees the pre-adoption id.
             adopt_daemon_machine_id(&store, acked_machine_id)
                 .map_err(|e| InitializationPhase::MachineIdentity.failure(e))?;
@@ -322,7 +378,7 @@ impl CoreHandler {
     pub(super) fn initialize(
         &self,
         prepared: PreparedStartup,
-        initial_config: Option<subc_protocol::config::ConfigView>,
+        initial_config: impl Into<InitialSettings>,
         project_delivery: Option<ModuleHandle>,
     ) -> Result<Arc<CoreState>, InitializationFailure> {
         let PreparedStartup {
@@ -376,16 +432,20 @@ impl CoreHandler {
 
         if breaker.is_none() {
             manager.rehydrate_non_registry_config();
-            if let Some(view) = initial_config {
-                manager.apply_managed_settings(view).map_err(|reasons| {
-                    InitializationPhase::CoreConfig
-                        .failure(ModuleError::Message(reasons.join("; ")))
-                })?;
-            } else {
-                eprintln!(
-                    "[{PREFRONTAL_MODULE_ID}] WARN: the daemon doesn't offer managed settings (no config.gate), so prefrontal runs on its built-in defaults and ignores prefrontal.jsonc"
-                );
-                manager.core_config_files().use_builtin_defaults();
+            match initial_config.into() {
+                InitialSettings::Delivered(view) => {
+                    manager.apply_managed_settings(view).map_err(|reasons| {
+                        InitializationPhase::CoreConfig
+                            .failure(ModuleError::Message(reasons.join("; ")))
+                    })?;
+                }
+                InitialSettings::Refused(refusal) => manager.start_on_last_user_settings(refusal),
+                InitialSettings::NotOffered => {
+                    eprintln!(
+                        "[{PREFRONTAL_MODULE_ID}] WARN: the daemon doesn't offer managed settings (no config.gate), so prefrontal runs on its built-in defaults and ignores prefrontal.jsonc"
+                    );
+                    manager.core_config_files().use_builtin_defaults();
+                }
             }
         }
 
@@ -691,34 +751,16 @@ impl CoreHandler {
             .to_path_buf();
         let identity = tokio::spawn(async move {
             let startup = async {
-                // Only ambiguous or unsent imports retry automatically, using
-                // the same saved source path and digest. The pull loop can
-                // observe an operator's later import or adoption of the registry.
-                let mut backoff = std::time::Duration::from_millis(100);
-                while !import_done.load(Ordering::Acquire) {
-                    match prefrontal_core_module::manager_runtime::run_agent_identity_zero_import(
+                // A failure that can't pass by itself ends the import for this
+                // process. The pull loop can still observe an operator's later
+                // import or adoption of the registry.
+                if !import_done.load(Ordering::Acquire) {
+                    prefrontal_core_module::manager_runtime::finish_agent_identity_zero_import(
                         &store,
                         relay.as_ref(),
                     )
-                    .await
-                    {
-                        Ok(()) => {
-                            import_done.store(true, Ordering::Release);
-                        }
-                        Err(error) => {
-                            eprintln!(
-                                "[{PREFRONTAL_MODULE_ID}] identity startup refused: {} ({})",
-                                error.message,
-                                error.upstream_code.as_deref().unwrap_or(error.code)
-                            );
-                            if !matches!(error.code, "relay_not_sent" | "relay_outcome_unknown") {
-                                import_done.store(true, Ordering::Release);
-                                continue;
-                            }
-                            tokio::time::sleep(backoff).await;
-                            backoff = (backoff * 2).min(std::time::Duration::from_secs(5));
-                        }
-                    }
+                    .await;
+                    import_done.store(true, Ordering::Release);
                 }
                 let connector =
                     prefrontal_core_module::agent_identity_consumer::SubcIdentityConnector {

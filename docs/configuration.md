@@ -9,9 +9,9 @@ Settings are in `prefrontal.jsonc`:
 - **User:** `$XDG_CONFIG_HOME/cortexkit/prefrontal.jsonc`, or `~/.config/cortexkit/prefrontal.jsonc`.
 - **Workspace and project:** `<root>/.cortexkit/prefrontal.jsonc` in the root of a registered workspace or project.
 
-The [Subconscious](https://github.com/cortexkit/subconscious) daemon reads these files and delivers the result to Prefrontal, so a change applies without a restart. If the daemon can't deliver settings, Prefrontal uses its defaults and doesn't read the files itself.
+The [Subconscious](https://github.com/cortexkit/subconscious) daemon reads these files and delivers the result to Prefrontal, so a change applies without a restart. Prefrontal never reads the files itself. If the daemon has no managed settings, Prefrontal uses its defaults. If the daemon gives no answer within 15 seconds of a start, that start fails and the daemon tries it again.
 
-A project's setting wins over its workspace's, and that over yours. Objects merge key by key. A list replaces the whole list below it, even if it's empty. An unknown key or a value out of bounds refuses the change, and the last good settings stay in force.
+A project's setting wins over its workspace's, and that over yours. Objects merge key by key. A list replaces the whole list below it, even if it's empty. An unknown key or a value out of bounds refuses the whole file, and the last good settings stay in force. If your own file is still refused when Prefrontal starts again, it goes on with your last good settings, or with the defaults and remote execution off if there are none. A project whose file is refused at that point runs on your settings until you correct it. `diagnostics.findings` names the refused file and the reason, and a corrected file applies by itself.
 
 At startup Prefrontal converts older settings files: it renames moved settings, removes the ones it no longer reads, keeps your comments, and saves a copy of the original file in its data folder. One notice lists every change. `ck-prefrontal --check-config` checks the user file and names what to correct; it doesn't change the file.
 

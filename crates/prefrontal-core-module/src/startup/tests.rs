@@ -571,7 +571,7 @@ async fn startup_with_a_tripped_breaker_becomes_ready() {
     let mut peer = StartupPeer::start_on(|store| {
         std::fs::write(
             boot_breaker::ledger_path_for_store(store),
-            r#"{"attempts":[{"at_ms":10,"phase":"breaker","error":"fixture boot failure","first_failure_at_ms":10}],"breaker_tripped_at_ms":20}"#,
+            r#"{"attempts":[{"at_ms":10,"phase":"breaker","error":"fixture boot failure","first_failure_at_ms":10,"store_damaged":true}],"breaker_tripped_at_ms":20}"#,
         )
         .unwrap();
     })

@@ -18,7 +18,6 @@
 
 use prefrontal_core::MODULE_ID as PREFRONTAL_MODULE_ID;
 use std::{
-    error::Error,
     fmt,
     path::{Path, PathBuf},
     sync::{
@@ -42,8 +41,10 @@ mod artifact_range_tests;
 mod artifact_reader_tests;
 mod artifact_routes;
 mod manifest_capabilities;
+mod module_error;
 use artifact_routes::emit_artifact_lifecycle_from_result;
 use manifest_capabilities::capability_declarations;
+use module_error::{store_open_error, ModuleError};
 mod ask_operator;
 mod ask_route_identity;
 use ask_route_identity::{stamp_plain_ask_head, stamp_supervisor_ask_actor};
@@ -192,12 +193,13 @@ use prefrontal_core_module::worktree::sha256_hex16;
 use prefrontal_core_store::agent_registry::LocalMachineAdoption;
 #[cfg(test)]
 use prefrontal_core_store::dev_descriptor;
+use prefrontal_core_store::open_obstacle::OpenObstacle;
 use prefrontal_core_store::{AlfonsoCoreStore, AskAttachment};
 use serde::Serialize;
 use serde_json::{json, Value};
 use subc_client_rs::{
     async_trait, config::ConfigView, BindDecision, HandlerOutcome, ModuleHandle, ModuleHandler,
-    RequestCtx, ResumeRefused, ResumeScopeSync, RouteBindRequest, RouteHandle, SubcModuleError,
+    RequestCtx, ResumeRefused, ResumeScopeSync, RouteBindRequest, RouteHandle,
 };
 use subc_protocol::{
     manifest::{
@@ -1564,10 +1566,10 @@ fn open_store(descriptor: &StorageDescriptor) -> Result<SharedStore, ModuleError
     // Production must open the cut store directly so real worktrees stay usable.
     #[cfg(not(any(test, feature = "fault-seams")))]
     let store = prefrontal_core_module::data_folder::open_cut_release(descriptor)
-        .map_err(|e| ModuleError::Message(format!("open prefrontal-core store: {e}")))?;
+        .map_err(|e| store_open_error(e.obstacle, &e.message))?;
     #[cfg(any(test, feature = "fault-seams"))]
     let store = prefrontal_core_store::open_migrated_for_tests(descriptor)
-        .map_err(|e| ModuleError::Message(format!("open prefrontal-core store: {e}")))?;
+        .map_err(|e| store_open_error(e.open_obstacle(), &e.to_string()))?;
     store
         .restart_run_scopes()
         .map_err(|e| ModuleError::Message(format!("retire abandoned codemode scopes: {e}")))?;
@@ -1645,7 +1647,7 @@ fn open_store_read_only(descriptor: &StorageDescriptor) -> Result<SharedStore, M
 
 mod live_upgrade;
 mod module_health;
-use module_health::{augment_foreign_key_scan_health, breaker_health_report};
+use module_health::{augment_foreign_key_scan_health, augment_spawn_route, breaker_health_report};
 
 #[derive(Clone)]
 struct CoreHandler {
@@ -1669,6 +1671,9 @@ struct CoreHandlerInner {
     #[cfg(test)]
     startup_hold: OnceLock<startup::StartupHold>,
     initial_config: OnceLock<tokio::sync::mpsc::Sender<InitialConfig>>,
+    /// The daemon's refusal of the person's settings file while this start waits
+    /// for them.
+    initial_refusal: tokio::sync::watch::Sender<Option<SettingsRefusal>>,
     live_upgrade: live_upgrade::Lifecycle,
     scope_apply_supported: AtomicBool,
     activity_supported: AtomicBool,
@@ -1679,6 +1684,8 @@ struct CoreHandlerInner {
     /// Every data request in flight, so the exit line can name what it left.
     requests: Arc<RequestLedger>,
     dispatch_markers: stall_watchdog::DispatchMarkers,
+    /// This start has been waiting for another program to let go of the store.
+    waiting_for_store: AtomicBool,
     /// The latest health report, computed off the request path; see `health`.
     health_cache: HealthCache,
     runtime_lag: prefrontal_core_module::runtime_lag::RuntimeLagProbe,
@@ -2204,7 +2211,15 @@ struct InitializationFailure {
 
 impl InitializationFailure {
     fn record(&self, attempt: &BootAttempt) {
-        attempt.record_failure(self.phase.ledger_key(), &self.to_string());
+        let error = self.to_string();
+        // The steps after the open report a busy or full store as plain text.
+        let passes = matches!(self.error, ModuleError::StoreOutOfReach { .. })
+            || OpenObstacle::of_text(&error).is_some();
+        if passes {
+            attempt.record_passing_failure(self.phase.ledger_key());
+        } else {
+            attempt.record_failure(self.phase.ledger_key(), &error);
+        }
     }
 }
 
@@ -2233,6 +2248,7 @@ impl CoreHandler {
                 #[cfg(test)]
                 startup_hold: OnceLock::new(),
                 initial_config: OnceLock::new(),
+                initial_refusal: tokio::sync::watch::Sender::new(None),
                 live_upgrade: live_upgrade::Lifecycle::default(),
                 scope_apply_supported: AtomicBool::new(false),
                 activity_supported: AtomicBool::new(false),
@@ -2240,6 +2256,7 @@ impl CoreHandler {
                 served_by: OnceLock::new(),
                 requests,
                 dispatch_markers: stall_watchdog::DispatchMarkers::default(),
+                waiting_for_store: AtomicBool::new(false),
                 health_cache: HealthCache::default(),
                 runtime_lag: prefrontal_core_module::runtime_lag::RuntimeLagProbe::default(),
                 phone_watches: Arc::default(),
@@ -2319,6 +2336,7 @@ use managed_settings::{
     check_core_config_files, check_current_tool_config, check_head_tool_config,
     project_config_refusal,
 };
+use prefrontal_core_module::core_config::applied::SettingsRefusal;
 
 #[async_trait]
 impl ModuleHandler for CoreHandler {
@@ -2346,11 +2364,22 @@ impl ModuleHandler for CoreHandler {
         project_id: String,
         state: subc_client_rs::config::ConfigState,
     ) {
-        managed_settings::log_project_config_state(&project_id, state);
+        managed_settings::log_project_config_state(&project_id, &state);
+        self.note_project_config_state(&project_id, state);
+    }
+
+    async fn on_project_config_error(
+        &self,
+        project_id: String,
+        error: subc_client_rs::config::ConfigError,
+    ) {
+        managed_settings::log_delivery_error(&error);
+        self.note_project_config_error(&project_id, error);
     }
 
     async fn on_config_error(&self, error: subc_client_rs::config::ConfigError) {
-        managed_settings::log_delivery_error(error);
+        managed_settings::log_delivery_error(&error);
+        self.note_user_config_error(error);
     }
 
     fn request_pools(&self) -> subc_client_rs::RequestPools {
@@ -2601,6 +2630,11 @@ impl ModuleHandler for CoreHandler {
             report.metrics = Some(
                 serde_json::json!({"bus": prefrontal_core_module::bus::health::BusHealth::default().detail(now_ms() as i64)}),
             );
+            if self.inner.waiting_for_store.load(Ordering::Acquire) {
+                // Say that another program holds the store, so this start waits.
+                live_upgrade::health::raise_to_degraded(&mut report, startup::WAITING_FOR_STORE);
+                report.detail = Some(startup::WAITING_FOR_STORE.into());
+            }
             return report;
         };
         if let Some(evidence) = state.breaker.as_ref() {
@@ -5391,61 +5425,6 @@ fn declared_provenance() -> Option<ManifestProvenance> {
 /// The capability entorhinal provides: project and workspace identity
 /// (`resolve`, `resolve_project_id`, `enumerate`, register).
 
-#[derive(Debug)]
-enum ModuleError {
-    Message(String),
-    Json(serde_json::Error),
-    Serve(SubcModuleError),
-}
-
-impl fmt::Display for ModuleError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Message(m) => write!(f, "{m}"),
-            Self::Json(e) => write!(f, "json: {e}"),
-            Self::Serve(e) => write!(f, "serve: {e}"),
-        }
-    }
-}
-
-impl Error for ModuleError {
-    fn source(&self) -> Option<&(dyn Error + 'static)> {
-        match self {
-            Self::Json(e) => Some(e),
-            Self::Serve(e) => Some(e),
-            Self::Message(_) => None,
-        }
-    }
-}
-
-/// Informational: whether this process creates children with posix_spawn
-/// (no fork of core) while disclaiming core's macOS TCC permission
-/// responsibility for them (true), or every spawn takes prefrontal-process's
-/// forking fallback because its once-per-process binding check or a later
-/// child check failed (false). Both routes make each child responsible for
-/// its own permission requests, so this never changes the health status. It
-/// reads the answer cached at boot and never runs the check itself, so the
-/// health path spawns nothing; before the check has run it reports "unknown".
-fn augment_spawn_route(report: &mut subc_client_rs::HealthReport) {
-    #[cfg(target_os = "macos")]
-    {
-        let metrics = report.metrics.get_or_insert_with(|| json!({}));
-        metrics["disclaimed_spawn"] = json!({
-            "native_route_verified": spawn_route_value(prefrontal_process::native_route_status())
-        });
-    }
-    #[cfg(not(target_os = "macos"))]
-    let _ = report;
-}
-
-#[cfg(target_os = "macos")]
-fn spawn_route_value(status: Option<bool>) -> Value {
-    status.map_or_else(|| json!("unknown"), |verified| json!(verified))
-}
-
-#[cfg(test)]
-mod spawn_route_health_tests;
-
 #[cfg(test)]
 mod gather_execute_registration_tests;
 
@@ -6718,9 +6697,9 @@ mod boot_breaker_serving_tests {
             HandlerOutcome::Error { code, message } => {
                 assert_eq!(code, "breaker_active");
                 assert!(message.contains(boot_error));
-                assert!(message.contains("after 2 failed boots"));
-                assert!(!message.contains("attempts:"));
-                assert!(message.contains("first_failure_at_ms: 10"));
+                assert!(message.contains("2 starts in a row failed with the same error"));
+                assert!(message.contains("Run `ck doctor`"));
+                assert!(message.contains("First failure "));
             }
             _ => panic!("write gate returned an unexpected outcome"),
         }

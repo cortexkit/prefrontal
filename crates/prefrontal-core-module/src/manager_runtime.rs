@@ -44,6 +44,7 @@ mod host_probes;
 #[cfg(test)]
 mod hub_invite_notice_tests;
 mod identity_dispatch;
+mod identity_import;
 mod inbox_adoption;
 mod inbox_clocks;
 mod inbox_wakes;
@@ -831,64 +832,8 @@ struct ReconcileTickHold {
     release: Notify,
 }
 
-/// Internal startup only: eligibility and the frozen import key are committed
-/// before using the same checked-source transport as an operator import.
-pub async fn run_agent_identity_zero_import(
-    store: &AlfonsoCoreStore,
-    relay: &dyn crate::agent_identity_relay::IdentityRelay,
-) -> Result<(), crate::agent_registry_ops::RegistryOpError> {
-    #[cfg(any(test, feature = "fault-seams"))]
-    if !store.is_agent_identity_cut() {
-        return Ok(());
-    }
-    store
-        .cleanup_adopted_agent_identity_zero_import()
-        .map_err(|e| crate::agent_registry_ops::RegistryOpError::storage(e.to_string()))?;
-    let Some(intent) = store
-        .prepare_agent_identity_zero_import(now_ms())
-        .map_err(|e| {
-            crate::agent_registry_ops::RegistryOpError::new("zero_import_refused", e.to_string())
-        })?
-    else {
-        return Ok(());
-    };
-    let enrollment = store
-        .agent_identity_import_enrollment()
-        .map_err(|e| crate::agent_registry_ops::RegistryOpError::storage(e.to_string()))?
-        .ok_or_else(|| {
-            crate::agent_registry_ops::RegistryOpError::storage("missing zero-import enrollment")
-        })?;
-    crate::agent_identity_relay::send_zero_import(
-        store,
-        relay,
-        intent,
-        enrollment["path"].as_str().unwrap(),
-        enrollment["digest"].as_str().unwrap(),
-    )
-    .await
-    .map(|_| ())
-    .map_err(|mut e| {
-        if e.upstream_code.as_deref() == Some("import_already_done") {
-            e.message
-                .push_str("; operator must use agent.adopt_cutover with the observed incarnation");
-        }
-        e
-    })
-}
-
-/// Compact human age for the health surface: "45s", "4m", "2h". The health reader needs
-/// magnitude, not precision: rendering an age instead of a timestamp does the arithmetic
-/// the reader will not do.
-fn human_duration(ms: i64) -> String {
-    let secs = ms.max(0) / 1_000;
-    if secs < 60 {
-        format!("{secs}s")
-    } else if secs < 3_600 {
-        format!("{}m", secs / 60)
-    } else {
-        format!("{}h", secs / 3_600)
-    }
-}
+use crate::boot_breaker::human_duration;
+pub use identity_import::{finish_agent_identity_zero_import, run_agent_identity_zero_import};
 
 pub use crate::room_service::room_event_is_actionable_in_mode;
 

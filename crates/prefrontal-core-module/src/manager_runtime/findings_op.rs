@@ -45,7 +45,12 @@ impl ManagerRuntime {
             .lock()
             .expect("candidacy poisoned")
             .clone();
-        let unshipped_settled_work = self.work.unshipped_settled_work.findings();
+        let mut standing = self.work.unshipped_settled_work.findings();
+        let settings = &self.core_ctx.core_config;
+        standing.extend(diagnostics_findings::refused_user_settings(settings, now));
+        standing.extend(diagnostics_findings::refused_project_settings(
+            settings, now,
+        ));
         let mut reply = diagnostics_findings::reply(
             Inputs {
                 store: &self.store,
@@ -53,7 +58,7 @@ impl ManagerRuntime {
                 report: &report,
                 now,
                 candidacy: &candidacy,
-                unshipped_settled_work: &unshipped_settled_work,
+                unshipped_settled_work: &standing,
             },
             params,
             &IdleChecks {
