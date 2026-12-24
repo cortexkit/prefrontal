@@ -31,7 +31,7 @@ impl RunnerAuthPin {
     }
 }
 
-/// Launch identity retained by core, including the old core-owned pool lease.
+/// Launch identity retained by core, including the runner's API-key pool.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunnerModel {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -46,8 +46,6 @@ pub struct RunnerModel {
     pub auth: Option<RunnerAuthPin>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pool: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pool_session: Option<String>,
 }
 
 impl RunnerModel {
@@ -67,7 +65,6 @@ impl RunnerModel {
             variant: variant.map(str::to_string),
             auth: None,
             pool: None,
-            pool_session: None,
         }
     }
 

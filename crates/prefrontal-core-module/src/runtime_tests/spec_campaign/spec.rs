@@ -28608,113 +28608,6 @@ Read the following references.
             .collect()
     }
 
-    #[tokio::test]
-    async fn a_seat_that_failed_last_round_is_reseated_unless_routing_refuses_its_route() {
-        let recorder = Arc::new(FakeRouteCooldownRecorder::default());
-        let rt = runtime_with_cooldown_recorder(recorder.clone());
-        let id = "ct_spec_reseat_walled";
-        let now = now_ms();
-        seed_round_one_reseat(&rt, id, now);
-        // A permanent refusal still skips the failed seat for the current round.
-        *recorder.panel_select_result.lock().unwrap() = Some(Ok(crate::routing_cooldown::RouteSelectPanelResult {
-            members: Vec::new(),
-            runner_up: Vec::new(),
-            shortfall: Some(json!({"code": "size_reduced", "causes": [{"model": "test-provider/one", "reason": "caller_excluded"}]})),
-            policy: None,
-            decision_id: "decision-walled".to_string(),
-        }));
-        drive_reseat_fanout(&rt, id).await;
-        assert_eq!(
-            round_one_subjects(&rt, id),
-            BTreeSet::from(["slot0:test-provider/zero".to_string()]),
-            "the excluded seat is skipped; the seat that answered last round is sent without a check"
-        );
-        {
-            let calls = recorder.panel_select_calls.lock().unwrap();
-            assert_eq!(calls.len(), 1, "only the re-seat asks routing");
-            assert_eq!(calls[0].seed, None);
-            assert_eq!(calls[0].panel_spec["class"], "EVALUATE");
-        }
-
-        // Routing's answer changes, but this round's seating decision is frozen. The seat
-        // comes back next round, not midway through a round already sent thin.
-        *recorder.panel_select_result.lock().unwrap() = Some(Ok(crate::routing_cooldown::RouteSelectPanelResult {
-            members: vec![PanelMember { seat_variant: None, context_window: None, route_key: "test-provider/one".to_string(), prompt_params: json!({"variant": "high"}), family: None, temperature: None, max_output_tokens: None }],
-            runner_up: Vec::new(),
-            shortfall: None,
-            policy: None,
-            decision_id: "decision-clear".to_string(),
-        }));
-        drive_reseat_fanout(&rt, id).await;
-        assert_eq!(
-            round_one_subjects(&rt, id),
-            BTreeSet::from(["slot0:test-provider/zero".to_string()]),
-        );
-        let panel = rt.store.list_panel_rounds(id).unwrap().pop().unwrap();
-        let shortfall: Value = serde_json::from_str(panel.shortfall_json.as_deref().unwrap()).unwrap();
-        assert_eq!(shortfall["seated"], 1);
-        assert!(shortfall["causes"].as_array().unwrap().iter().any(|cause| cause["model"] == "test-provider/one" && cause["reason"] == "caller_excluded"));
-        let conn = rusqlite::Connection::open(&rt.core_ctx.sqlite_path).unwrap();
-        conn.execute("UPDATE consult SET round=2 WHERE consult_id=?1", [id]).unwrap();
-        conn.execute("UPDATE campaign SET round_cursor=2,spec_rounds_used=2 WHERE campaign_id=?1", [id]).unwrap();
-        conn.execute("INSERT INTO panel_round SELECT consult_id,2,panel_json,runner_up_json,admission_snapshot_ref,evidence_watermark,created_at,shortfall_json,selection_meta_json FROM panel_round WHERE consult_id=?1 AND round=1", [id]).unwrap();
-        drive_reseat_fanout(&rt, id).await;
-        let reseated = rt
-            .store
-            .get_llm_attempt(&consult_attempt_id(id, ConsultPhase::Fanout, 2, "slot1:test-provider/one", 1))
-            .unwrap()
-            .expect("re-seated attempt");
-        let payload = frozen_payload(&rt, &reseated);
-        assert!(payload.to_string().contains("high"), "the re-seat keeps its variant: {payload}");
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn concurrency_full_legacy_spec_reseat_waits_before_asking_again() {
-        use crate::routing_cooldown::concurrency_full_tests as sample;
-        use crate::runtime_tests::consult_worktree::consult::pause_consult_routing_clock;
-        use std::sync::atomic::Ordering;
-
-        for shape in ["future-shortfall", "stale-shortfall", "refusal"] {
-            let recorder = Arc::new(FakeRouteCooldownRecorder::default());
-            let mut rt = runtime_with_cooldown_recorder(recorder.clone());
-            let (now, clock) = pause_consult_routing_clock(&mut rt);
-            rt.campaign.consult.use_manual_drives_for_test();
-            let reset = now + if shape == "stale-shortfall" { -10_000 } else { 60_000 };
-            let retry_at = if reset < now { now + 15_000 } else { reset };
-            let id = "ct-spec-concurrency-reseat";
-            seed_round_one_reseat(&rt, id, now);
-            rusqlite::Connection::open(&rt.core_ctx.sqlite_path).unwrap().execute(
-                "UPDATE consult SET fire_state='ready', classified_plan_json=?2 WHERE consult_id=?1",
-                rusqlite::params![id, prefrontal_core::consult::CONSERVATIVE_REQUESTED_PLAN_JSON]).unwrap();
-            *recorder.panel_select_result.lock().unwrap() = Some(if shape == "refusal" {
-                Err(sample::selection_error_resetting_at(reset))
-            } else {
-                Ok(crate::routing_cooldown::RouteSelectPanelResult {
-                    members: vec![], runner_up: vec![], policy: None, decision_id: "concurrency-panel".into(),
-                    shortfall: Some(sample::panel_reply_shortfall_resetting_at("panel-all-full", reset)),
-                })
-            });
-            rt.campaign.drive_consult(rt.owned_campaign_ports(), id).await;
-            let wait = crate::routing_wait::RoutingWait::from_error_json(rt.store.consult_routing_wait(id).unwrap().as_deref()).expect(shape);
-            assert_eq!(wait.reason, "concurrency_full");
-            assert_eq!(wait.retry_at, retry_at, "{shape}");
-            assert!(round_one_subjects(&rt, id).is_empty(), "nothing is sent or skipped while the seat is busy");
-            assert_eq!(recorder.panel_select_calls.lock().unwrap().len(), 1);
-            clock.store(retry_at - 1, Ordering::SeqCst);
-            rt.campaign.drive_consult(rt.owned_campaign_ports(), id).await;
-            assert_eq!(recorder.panel_select_calls.lock().unwrap().len(), 1);
-            let panel = rt.store.list_panel_rounds(id).unwrap().pop().unwrap();
-            let members: Vec<PanelMember> = serde_json::from_str(&panel.panel_json).unwrap();
-            *recorder.panel_select_result.lock().unwrap() = Some(Ok(crate::routing_cooldown::RouteSelectPanelResult {
-                members: vec![members[1].clone()], runner_up: vec![], policy: None, decision_id: "readmitted-seat".into(), shortfall: None,
-            }));
-            clock.store(retry_at, Ordering::SeqCst);
-            rt.campaign.drive_consult(rt.owned_campaign_ports(), id).await;
-            assert_eq!(recorder.panel_select_calls.lock().unwrap().len(), 2);
-            assert_eq!(round_one_subjects(&rt, id).len(), 2);
-        }
-    }
-
     #[tokio::test(start_paused = true)]
     async fn account_capacity_pause_does_not_cancel_or_reseat_spec_run() {
         use crate::runtime_tests::consult_worktree::consult::install_paused_panel_run;
@@ -28747,16 +28640,17 @@ Read the following references.
     }
 
     #[tokio::test]
-    async fn unrelated_legacy_spec_reseat_errors_still_fail_open() {
+    async fn a_seat_without_a_routing_answer_is_sent_as_stored() {
         let recorder = Arc::new(FakeRouteCooldownRecorder::default());
         let rt = runtime_with_cooldown_recorder(recorder.clone());
-        let id = "ct-spec-reseat-transport-error";
+        let id = "ct-spec-reseat-stored";
         seed_round_one_reseat(&rt, id, now_ms());
-        *recorder.panel_select_result.lock().unwrap() = Some(Err("routing transport unavailable".into()));
         drive_reseat_fanout(&rt, id).await;
-        assert_eq!(round_one_subjects(&rt, id).len(), 2);
+        assert_eq!(round_one_subjects(&rt, id), BTreeSet::from([
+            "slot0:test-provider/zero".into(), "slot1:test-provider/one".into(),
+        ]));
         assert!(rt.store.consult_routing_wait(id).unwrap().is_none());
-        assert_eq!(recorder.panel_select_calls.lock().unwrap().len(), 1);
+        assert!(recorder.panel_select_calls.lock().unwrap().is_empty());
     }
 
     /// A round-0 seat fails as provider_refused, and routing keeps the same route for

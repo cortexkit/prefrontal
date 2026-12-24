@@ -36,7 +36,6 @@ fn core_manifest_declares_routing_consumers_for_every_census_site() {
         "crates/prefrontal-campaign/src/consult/runtime/seating.rs:select_round_zero_panel",
         "crates/prefrontal-campaign/src/consult/runtime/seating.rs:probe_package_ceiling",
         "crates/prefrontal-campaign/src/consult/runtime/seating.rs:enter_fanout_with_panel",
-        "crates/prefrontal-campaign/src/consult/runtime/seating.rs:routed_member_reseat",
         "crates/prefrontal-campaign/src/spec/runtime/mint.rs:select_spec_mint_only_route",
         "crates/prefrontal-campaign/src/spec/runtime/wall_roster.rs:preflight_wall_roster",
     ];
@@ -116,11 +115,6 @@ fn core_manifest_declares_routing_consumers_for_every_census_site() {
             "athena.gather",
             "crates/prefrontal-campaign/src/spec/runtime/rounds.rs:spec_evidence_regather_route_input",
             prefrontal_core::module_name!(".athena.gather"),
-        ),
-        (
-            "athena",
-            "crates/prefrontal-campaign/src/spec/runtime/rounds.rs:spec_refused_reseat_slots",
-            prefrontal_core::module_name!(".athena"),
         ),
         (
             "mason",
@@ -213,7 +207,6 @@ fn core_manifest_declares_routing_consumers_for_every_census_site() {
         "crates/prefrontal-base/src/routing_cooldown.rs:select_route_reporting_pin",
         "crates/prefrontal-base/src/routing_cooldown.rs:select_route_preferred",
         "crates/prefrontal-base/src/routing_cooldown.rs:select_route_waiting",
-        "crates/prefrontal-base/src/routing_cooldown.rs:select_legacy_panel",
         "crates/prefrontal-base/src/sidekick/lanes/retry.rs:failover_route",
         "crates/prefrontal-base/src/sidekick/lanes/retry.rs:next",
         "crates/prefrontal-base/src/sidekick/lanes/retry.rs:reroute_tool_loop",
@@ -263,17 +256,14 @@ fn core_manifest_declares_routing_consumers_for_every_census_site() {
                 "unmapped routing consumer {consumer:?} at {site}"
             );
         }
-        if site.ends_with(":send:select_panel") || site.ends_with(":send:select_legacy_panel") {
+        if site.ends_with(":send:select_panel") {
             let site = site.split_once(":send:").unwrap().0;
-            // The trait adapter forwards a caller's panel unchanged.
-            if site != "crates/prefrontal-base/src/routing_cooldown.rs:select_legacy_panel" {
-                assert!(
-                    migrations
-                        .iter()
-                        .any(|(_, mapped_site, _)| *mapped_site == site),
-                    "unmapped panel at {site}"
-                );
-            }
+            assert!(
+                migrations
+                    .iter()
+                    .any(|(_, mapped_site, _)| *mapped_site == site),
+                "unmapped panel at {site}"
+            );
         }
     }
     for site in forwarding_sites {

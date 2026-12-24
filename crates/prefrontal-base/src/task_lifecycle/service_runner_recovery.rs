@@ -522,13 +522,6 @@ impl WorkService {
         {
             return true;
         }
-        if let Some(error) = snapshot
-            .error
-            .as_ref()
-            .filter(|error| !error.is_null() && admission_refusal.is_none() && !resume_refused)
-        {
-            self.wall_pool_key_for_run_error(task, error, now).await;
-        }
         if let Some(quota) = snapshot
             .error
             .as_ref()

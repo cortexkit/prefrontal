@@ -270,7 +270,6 @@ impl WorkService {
         let mut current = task.clone();
         current.row_version = row_version;
         current.progress_json = Some(progress);
-        self.release_pool_session(&current).await;
         let Some(tail) = self
             .finalize_terminal_durable_at_row_version(
                 ports,

@@ -18,8 +18,8 @@ crates/
 test-vectors/                published wire samples, pinned by tests
 docs/                        specifications and configuration reference
 assets/, licenses/           example settings; licences of copied code
-script/                      deploy, release and operator scripts
-scripts/                     repository gates
+script/                      deploy, signing and operator scripts
+scripts/                     repository gates, CI and release scripts
 rigs/broca/                  test of the Broca runner
 test-fixtures/               samples for scripts/census-drift.py
 tests/{bus,docker,grants}/   bus tests, CI tool versions, bus grants

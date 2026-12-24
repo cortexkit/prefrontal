@@ -315,7 +315,6 @@ impl WorkService {
                 "{SUPERSEDED_BY_RETRY}: stopped because {} is a newer run of {}; its saved work can still be continued from",
                 execution.replaced_by, execution.work_item_id
             );
-            self.release_pool_session(&task).await;
             match self
                 .finalize_terminal_durable_at_row_version(ports.as_ref(), &task, event, "cancelled", Some(reason), false, true, false, None, true)
                 .await

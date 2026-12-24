@@ -12,7 +12,7 @@ use crate::llm_runner_consumer::{
     map_control_unit_to_canonical_events, map_finish_reason, map_run_status, map_status_snapshot,
     mapped_module_error, mapped_read_call_error, mason_send_title, msg,
     normalize_llm_runner_model_id, now_ms, parse_cancel_reply, parse_envelope, parse_run_state,
-    parse_subscription_event, pinned_credential_for_run, plan_fetch_refusal_outcome, pool_key_wall,
+    parse_subscription_event, pinned_credential_for_run, plan_fetch_refusal_outcome,
     prepare_recorded_worker_send, prepare_steer_next_turn_request, prepare_task_worker_send,
     prepare_task_worker_send_or_replay, prepare_task_worker_send_with_title,
     provider_refusal_reason, read_complete_transcript, read_complete_transcript_observed,
@@ -9399,14 +9399,19 @@ fn the_key_a_run_was_pinned_to_is_read_from_its_admitting_send() {
 }
 
 #[test]
-fn a_pool_launch_target_without_a_leased_key_is_never_sent() {
-    let unleased = json!({"prompt": "go", "model": {"providerID": "anthropic-platform", "modelID": "m",
-        "runner": {"provider": "anthropic", "model": "m", "pool": "anthropic-platform"}}});
-    let error = inherited_send_request("ses", "send", unleased).unwrap_err();
-    assert!(
-        error.to_string().contains("carries no leased key"),
-        "{error}"
-    );
+fn a_pool_launch_target_without_apikey_auth_is_never_sent() {
+    let target = json!({"provider": "anthropic", "model": "m", "pool": "anthropic-platform"});
+    for model in [
+        target.clone(),
+        json!({"providerID": "anthropic-platform", "modelID": "m", "runner": target}),
+    ] {
+        let payload = json!({"prompt": "go", "model": model});
+        let error = inherited_send_request("ses", "send", payload).unwrap_err();
+        assert!(
+            error.to_string().contains("but its send names none"),
+            "{error}"
+        );
+    }
 }
 
 #[test]
@@ -9510,52 +9515,6 @@ fn a_labelled_platform_key_always_sends_its_account() {
         pinned_credential_for_run(&state, None).as_deref(),
         Some("apikey:anthropic:example"),
         "the wall falls back to the full labelled id"
-    );
-}
-
-/// `robin-example` labels both a paid API key and a subscription login. A pool run's
-/// wall must name the API key core pinned (`apikey:anthropic:robin-example`), never the
-/// login, whether the error names the key, names only the label, or (Broca
-/// before 0.3.197) names nothing.
-#[test]
-fn a_pool_wall_never_confuses_the_api_key_with_a_login_of_the_same_label() {
-    let mut state = LlmRunnerRunState::default();
-    state.run_sends.insert(
-        "run-1".into(),
-        RecordedSend {
-            send_id: "s".into(),
-            request: json!({"model": {"provider": "anthropic", "model": "m"},
-                            "auth": {"method": "apikey", "account": "robin-example"}})
-            .into(),
-            project_root: None,
-            scope: None,
-        },
-    );
-    let pinned = pinned_credential_for_run(&state, Some("run-1"));
-    assert_eq!(pinned.as_deref(), Some("apikey:anthropic:robin-example"));
-    let billing = |extra: Value| {
-        let mut error = json!({"class": "permanent", "status": 400, "provider_code": "billing_exhausted",
-            "message": "Your credit balance is too low to access the Anthropic API."});
-        for (key, value) in extra.as_object().unwrap() {
-            error[key] = value.clone();
-        }
-        pool_key_wall(&error, pinned.as_deref(), 1_000, 3_600_000)
-            .unwrap()
-            .credential_id
-    };
-    assert_eq!(
-        billing(json!({})),
-        "apikey:anthropic:robin-example",
-        "no name: the pinned key"
-    );
-    assert_eq!(
-        billing(json!({"account_ref": "robin-example"})),
-        "apikey:anthropic:robin-example",
-        "a bare label completes from the pinned key"
-    );
-    assert_eq!(
-        billing(json!({"credential_id": "apikey:anthropic:robin-example"})),
-        "apikey:anthropic:robin-example"
     );
 }
 

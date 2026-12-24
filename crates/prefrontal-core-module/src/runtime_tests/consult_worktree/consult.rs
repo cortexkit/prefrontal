@@ -7632,37 +7632,10 @@ pub(crate) fn create_runtime_consult(
             assert_eq!(payload["model"]["variant"], "medium");
         }
 
-        #[tokio::test]
-        async fn an_exhausted_seat_with_no_lower_variant_or_spare_is_reseated_through_routing() {
-            let id = "ct-exhausted-routed-reseat";
-            let (rt, original, recorder) = fixture_with_recorder(id, "high", json!([]), true);
-            // The catalog publishes no lower effort for this model, and no spare is
-            // stored: routing is asked for a fresh model instead of dropping the seat.
-            *recorder.live_panel_facts.lock().unwrap() = None;
-            *recorder.panel_select_result.lock().unwrap() = Some(Ok(crate::routing_cooldown::RouteSelectPanelResult {
-                members: vec![PanelMember { seat_variant: None, route_key: "mock/reseat".into(),
-                    prompt_params: json!({}), family: Some("reseat".into()), temperature: None,
-                    max_output_tokens: Some(64_000), context_window: Some(400_000) }],
-                runner_up: Vec::new(), shortfall: None, policy: None, decision_id: "reseat-decision".into(),
-            }));
-            hit_ceiling(&rt, &original);
-            let snapshot = drive(&rt, id).await;
-            assert!(!snapshot.attempts.iter().any(|attempt| attempt.subject_key == original.subject_key && attempt.attempt_n > 1),
-                "no lower variant: no same-model retry");
-            let reseat = snapshot.attempts.iter().find(|attempt| attempt.subject_key == "slot0:mock/reseat")
-                .expect("the seat is re-seated on a routed model and dispatched");
-            assert!(matches!(reseat.state, LlmAttemptState::Prepared | LlmAttemptState::Sent));
-            let context: Value = serde_json::from_str(reseat.registry_context_json.as_deref().unwrap()).unwrap();
-            assert_eq!(context["replaces_subject"], original.subject_key);
-            let selection = recorder.panel_select_calls.lock().unwrap().last().cloned().expect("routing was asked");
-            assert!(selection.exclude_route_keys.contains(&"anthropic/claude-opus-5-5".to_string()),
-                "the exhausted route is not offered again");
-        }
-
         #[tokio::test(start_paused = true)]
         async fn concurrency_full_output_reseat_tries_alternatives_then_waits_for_the_earliest_reset() {
             use crate::routing_cooldown::concurrency_full_tests as sample;
-            for shape in ["spares", "legacy-refusal", "legacy-shortfall", "v1-refusal", "v1-shortfall"] {
+            for shape in ["spares", "v1-refusal", "v1-shortfall"] {
                 let id = format!("ct-output-capacity-{shape}");
                 let spares = if shape == "spares" { json!([
                     {"routeKey":"mock/pin-first", "family":"first", "promptParams":{}},
@@ -7675,29 +7648,22 @@ pub(crate) fn create_runtime_consult(
                 hit_ceiling(&rt, &original);
                 let conn = rusqlite::Connection::open(&rt.core_ctx.sqlite_path).unwrap();
                 conn.execute("UPDATE consult SET fire_state='ready' WHERE consult_id=?1", [&id]).unwrap();
-                if shape.starts_with("v1") {
-                    let panel = rt.store.list_panel_rounds(&id).unwrap().pop().unwrap();
-                    let mut members: Value = serde_json::from_str(&panel.panel_json).unwrap();
-                    members[0]["promptParams"]["panel_record"] = json!({"history":[]});
-                    conn.execute("UPDATE panel_round SET panel_json=?2 WHERE consult_id=?1", rusqlite::params![id, members.to_string()]).unwrap();
-                }
+                let panel = rt.store.list_panel_rounds(&id).unwrap().pop().unwrap();
+                let mut members: Value = serde_json::from_str(&panel.panel_json).unwrap();
+                members[0]["promptParams"]["panel_record"] = json!({"history":[]});
+                conn.execute("UPDATE panel_round SET panel_json=?2 WHERE consult_id=?1", rusqlite::params![id, members.to_string()]).unwrap();
                 drop(conn);
-                let replacement_panel = |members, shortfall| crate::routing_cooldown::RouteSelectPanelResult {
-                    members, shortfall, runner_up: vec![], policy: None, decision_id: "reseat-capacity-panel".into(),
-                };
-                let available = replacement_panel(vec![PanelMember {
+                let available = PanelMember {
                     seat_variant: None, route_key: "mock/clear".into(), prompt_params: json!({"runner":super::test_pin_runner("mock/clear")}),
                     family: Some("clear".into()), temperature: None, max_output_tokens: None, context_window: None,
-                }], None);
+                };
                 match shape {
                     "spares" => {
                         let mut refused = recorder.timed_pin_rejections.lock().unwrap();
                         refused.insert("mock/pin-first".into(), ("concurrency_full".into(), reset + 60_000));
                         refused.insert("mock/pin-second".into(), ("concurrency_full".into(), reset));
-                        *recorder.panel_select_result.lock().unwrap() = Some(Err(sample::selection_error_resetting_at(reset + 120_000)));
+                        *recorder.panel_replace_result.lock().unwrap() = Some(Err(sample::selection_error_resetting_at(reset + 120_000)));
                     }
-                    "legacy-refusal" => *recorder.panel_select_result.lock().unwrap() = Some(Err(sample::selection_error_resetting_at(reset))),
-                    "legacy-shortfall" => *recorder.panel_select_result.lock().unwrap() = Some(Ok(replacement_panel(vec![], Some(sample::panel_reply_shortfall_resetting_at("panel-all-full", reset))))),
                     "v1-refusal" => *recorder.panel_replace_result.lock().unwrap() = Some(Err(sample::selection_error_resetting_at(reset))),
                     "v1-shortfall" => {
                         let mut reply = sample::panel_reply("replace-all-full");
@@ -7715,7 +7681,7 @@ pub(crate) fn create_runtime_consult(
                 assert_eq!(wait.reason, "concurrency_full", "{shape}");
                 assert_eq!(wait.retry_at, reset, "{shape}");
                 assert_eq!(rt.store.get_consult(&id).unwrap().unwrap().phase, LifecyclePhase::Fanout);
-                let call_count = || if shape.starts_with("v1") { recorder.panel_replace_calls.lock().unwrap().len() } else { recorder.panel_select_calls.lock().unwrap().len() };
+                let call_count = || recorder.panel_replace_calls.lock().unwrap().len();
                 assert_eq!(call_count(), 1);
                 if shape == "spares" {
                     assert_eq!(recorder.pin_select_calls.lock().unwrap().len(), 2, "a busy spare must not hide another spare");
@@ -7723,11 +7689,7 @@ pub(crate) fn create_runtime_consult(
                 clock.store(reset - 1, std::sync::atomic::Ordering::SeqCst);
                 rt.campaign.drive_consult(rt.owned_campaign_ports(), &id).await;
                 assert_eq!(call_count(), 1);
-                if shape.starts_with("v1") {
-                    *recorder.panel_replace_result.lock().unwrap() = Some(Ok((available.members.first().cloned(), json!({}))));
-                } else {
-                    *recorder.panel_select_result.lock().unwrap() = Some(Ok(available));
-                }
+                *recorder.panel_replace_result.lock().unwrap() = Some(Ok((Some(available), json!({}))));
                 clock.store(reset, std::sync::atomic::Ordering::SeqCst);
                 rt.campaign.drive_consult(rt.owned_campaign_ports(), &id).await;
                 assert_eq!(call_count(), 2);

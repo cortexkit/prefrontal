@@ -1750,9 +1750,6 @@ impl WorkService {
         succeeded: bool,
         suppress_parent_notify: bool,
     ) -> Result<bool, ManagerOpError> {
-        // A task that ended frees its key-pool lease and its workspace affinity
-        // at once. Soft: an unanswered release expires with the lease.
-        self.release_pool_session(task).await;
         let Some(tail) = self
             .finalize_terminal_durable(
                 ports,

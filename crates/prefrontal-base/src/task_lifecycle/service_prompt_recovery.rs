@@ -45,7 +45,6 @@ use crate::task_lifecycle::work_recovery_items::MODEL_RESOLUTION_RESELECT_MAX;
 use crate::task_lifecycle::work_recovery_items::QUOTA_EXHAUSTED_CONTINUATION_PROMPT;
 use crate::task_lifecycle::work_service::WorkService;
 use crate::task_lifecycle::work_session_items::broca_policy_refusal;
-use crate::task_lifecycle::work_session_items::pool_scoped_quota;
 use crate::task_lifecycle::work_session_items::task_model_provider;
 use crate::work_run_state::parse_llm_runner_run_state;
 use crate::work_run_state::route_decision_id_for_task;
@@ -510,23 +509,11 @@ impl WorkService {
         quota: &crate::llm_runner_consumer::BrocaQuotaExhaustion,
         now: i64,
     ) -> bool {
-        // On an explicit-only key pool an error that names no credential is still
-        // about the one key core pinned for the run, never the provider: treat it
-        // as that named account, so the run continues with a fresh admission and
-        // the pool hands out another key. Both stream errors and status polls carry
-        // this handler in their future, even for non-quota errors, so all of its
-        // state (the scoped copy included) lives on the heap: nested recovery polls
-        // must not overflow the executor thread's stack.
+        // Box the recovery future: nested stream and status recovery polls must not
+        // overflow the executor thread's stack.
         Box::pin(async move {
-            let pooled = pool_scoped_quota(task, quota);
-            self.handle_broca_quota_exhaustion_inner(
-                ports,
-                task,
-                session_id,
-                pooled.as_ref().unwrap_or(quota),
-                now,
-            )
-            .await
+            self.handle_broca_quota_exhaustion_inner(ports, task, session_id, quota, now)
+                .await
         })
         .await
     }
@@ -1493,7 +1480,6 @@ impl WorkService {
             return BrocaSessionErrorOutcome::Handled { terminal: false };
         }
         if let Some(error) = run_error.as_ref() {
-            self.wall_pool_key_for_run_error(&task, error, now).await;
             if let Some(snapshot) = snapshot.as_ref() {
                 self.report_credential_refusal(&task, snapshot, error).await;
             }

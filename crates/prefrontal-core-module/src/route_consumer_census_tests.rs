@@ -268,10 +268,6 @@ impl<'ast> Visit<'ast> for Census {
                     | "set_decision_outcome_with_provider"
                     | "set_seat_decision_outcome_with_provider"
                     | "report"
-                    | "pool_acquire"
-                    | "pool_renew"
-                    | "pool_release"
-                    | "pool_wall"
             ) {
                 self.record("operation", method);
             }
@@ -282,7 +278,6 @@ impl<'ast> Visit<'ast> for Census {
             || expr.method == "select_route_reporting_pin"
             || expr.method == "select_panel"
             || expr.method == "estimate_panel"
-            || expr.method == "select_legacy_panel"
         {
             self.record("send", expr.method.to_string());
         }
@@ -298,10 +293,6 @@ impl<'ast> Visit<'ast> for Census {
                     | "route.set_decision_outcome"
                     | "route.account_observe"
                     | "route.report"
-                    | "route.pool_acquire"
-                    | "route.pool_renew"
-                    | "route.pool_release"
-                    | "route.pool_wall"
             )
         {
             self.record("wire", literal.value());
@@ -475,7 +466,6 @@ fn route_select_consumer_census_matches_constraints() {
         // Athena consumer; it changes the exclusions, not the consumer.
         "crates/prefrontal-campaign/src/spec/runtime/wall_roster.rs:preflight_wall_roster:send:estimate_panel",
         "crates/prefrontal-campaign/src/consult/runtime/seating.rs:enter_fanout_with_panel:send:select_panel",
-        "crates/prefrontal-campaign/src/consult/runtime/seating.rs:routed_member_reseat:send:select_legacy_panel",
         "crates/prefrontal-campaign/src/gather_evidence/runtime.rs:prepare_gather_attempt:input:Some(\"prefrontal-core.athena.gather\".to_string())",
         "crates/prefrontal-campaign/src/gather_evidence/runtime.rs:prepare_gather_attempt:send:select_route",
         "crates/prefrontal-campaign/src/gather_evidence/runtime.rs:prepare_merge_gather_attempt:input:Some(\"prefrontal-core.athena.gather\".to_string())",
@@ -485,7 +475,6 @@ fn route_select_consumer_census_matches_constraints() {
         "crates/prefrontal-core-module/src/manager_runtime.rs:author_wake_plan:send:select_route_waiting",
         "crates/prefrontal-core-module/src/manager_runtime.rs:core_oneshot_route_input:input:Some(consumer.to_string())",
         "crates/prefrontal-base/src/routing_cooldown.rs::wire:route.select",
-        "crates/prefrontal-base/src/routing_cooldown.rs:pool_call:wire:route.select",
         // A group-less runner's continuation reads its existing account limit
         // with the stored consumer; it does not select a model again.
         "crates/prefrontal-base/src/llm_runner_consumer/continuation_account.rs:revalidate_worker_account:input:routing[\"consumer\"].as_str().map(str::to_owned)",
@@ -500,7 +489,6 @@ fn route_select_consumer_census_matches_constraints() {
         // on the caller's input; the wire client sends the preference itself.
         "crates/prefrontal-base/src/routing_cooldown.rs:select_route_preferred:send:select_route",
         "crates/prefrontal-base/src/routing_cooldown.rs:select_route_waiting:send:select_route",
-        "crates/prefrontal-base/src/routing_cooldown.rs:select_legacy_panel:send:select_panel",
         // Lane sessions select under their own consumer and retain it on retry
         // and on the one failover after a runner interruption.
         "crates/prefrontal-base/src/sidekick/lanes/retry.rs:failover_route:send:select_route",
@@ -513,7 +501,6 @@ fn route_select_consumer_census_matches_constraints() {
         "crates/prefrontal-core-module/src/sidekick_lanes_runtime/silent_run.rs:reserve_and_move_silent_run:send:select_route",
         "crates/prefrontal-campaign/src/spec/runtime/rounds.rs:spec_evidence_regather_route_input:input:Some(\"prefrontal-core.athena.gather\".to_string())",
         "crates/prefrontal-campaign/src/spec/runtime/rounds.rs:prepare_spec_evidence_regather_attempt:send:select_route",
-        "crates/prefrontal-campaign/src/spec/runtime/rounds.rs:spec_refused_reseat_slots:send:select_legacy_panel",
         "crates/prefrontal-campaign/src/spec/runtime/mint.rs:select_spec_mint_only_route:send:select_panel",
         // Spec slice dispatch stores demand only. The worker's launch scope
         // makes the mason selection at the task-lifecycle sites below.
@@ -540,7 +527,6 @@ fn route_select_consumer_census_matches_constraints() {
         // Panels carry their caller's consumer independently of their class.
         "crates/prefrontal-campaign/src/consult/runtime/seating.rs:round_zero_select_input:input:\"prefrontal-core.athena\".to_string()",
         "crates/prefrontal-campaign/src/consult/runtime/evidence.rs:enforce_include_intake_ceiling:input:\"prefrontal-core.athena\".to_string()",
-        "crates/prefrontal-campaign/src/spec/runtime/rounds.rs:spec_refused_reseat_slots:input:\"prefrontal-core.athena\".to_string()",
         // Literal origins include lane matches, consumer assignments and stored
         // launch demand, not only direct single-route request fields.
         "crates/prefrontal-campaign/src/campaign/scaffolding.rs:create_rerouted_sidekick_successor:consumer:prefrontal-core.athena.gather",
@@ -558,7 +544,6 @@ fn route_select_consumer_census_matches_constraints() {
         "crates/prefrontal-core-module/src/sidekick_lanes_runtime.rs:route_input:consumer:prefrontal-core.sidekick.map",
         "crates/prefrontal-core-module/src/sidekick_lanes_runtime.rs:route_input:consumer:prefrontal-core.sidekick.review",
         "crates/prefrontal-campaign/src/spec/runtime/rounds.rs:spec_evidence_regather_route_input:consumer:prefrontal-core.athena.gather",
-        "crates/prefrontal-campaign/src/spec/runtime/rounds.rs:spec_refused_reseat_slots:consumer:prefrontal-core.athena",
         "crates/prefrontal-campaign/src/spec/runtime/dispatch.rs:route_spec_slice_worker:consumer:prefrontal-core.mason",
         "crates/prefrontal-base/src/task_lifecycle/service_launch.rs:WorkService::route_unpinned_broca_mason:consumer:prefrontal-core.mason",
         "crates/prefrontal-base/src/task_lifecycle/service.rs:WorkService::complete_frozen_launch_decision:consumer:prefrontal-core.mason",
@@ -624,14 +609,6 @@ fn report_operation_census_pins_the_remaining_legacy_allowlist() {
     // counted: a new routing sender cannot hide behind a differently named receiver.
     let mut expected: Vec<String> = [
         // Only stored core-owned admissions use these pool lifecycle senders.
-        "crates/prefrontal-base/src/llm_runner_consumer/mod.rs:lease_pool_key:operation:pool_acquire",
-        "crates/prefrontal-base/src/task_lifecycle/service.rs:WorkService::renew_pool_lease:operation:pool_renew",
-        "crates/prefrontal-base/src/task_lifecycle/service.rs:WorkService::release_pool_session:operation:pool_release",
-        "crates/prefrontal-base/src/task_lifecycle/service.rs:WorkService::wall_pool_key_for_run_error:operation:pool_wall",
-        "crates/prefrontal-base/src/routing_cooldown.rs:pool_acquire:wire:route.pool_acquire",
-        "crates/prefrontal-base/src/routing_cooldown.rs:pool_renew:wire:route.pool_renew",
-        "crates/prefrontal-base/src/routing_cooldown.rs:pool_release:wire:route.pool_release",
-        "crates/prefrontal-base/src/routing_cooldown.rs:pool_wall:wire:route.pool_wall",
         // The only routing usage sender is generation timing, guarded by speed_sample.
         "crates/prefrontal-base/src/llm_runner_consumer/routing_usage.rs:report_broca_generation_sample:operation:record_usage",
         // Provider-wide, capacity-wide, long-lived, unbound and runner-owned local cooldowns.

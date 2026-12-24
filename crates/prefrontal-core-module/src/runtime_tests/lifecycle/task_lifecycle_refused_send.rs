@@ -2624,33 +2624,6 @@ async fn recovery_drains_and_quota_wait_share_one_census_between_passes() {
     );
 }
 
-/// The status sweep renews a key-pool lease right after the worker's poll, which read the
-/// worker through `worker_reads`. A worker without a lease, which is nearly every worker,
-/// must cost no further read of its task or its run.
-#[tokio::test]
-async fn pool_lease_renewal_reads_no_task_for_a_worker_without_a_lease() {
-    let full_reads = prefrontal_core_store::task_run_heartbeat::run_parses_on_this_thread;
-    let rt = runtime();
-    let (id, session) = ("bg_pool_renew", "ses_pool_renew");
-    seed_running_broca_task(&rt, id, session);
-    set_latest_run(&rt, id, "run-pool-renew");
-    // The poll's own read of the worker.
-    let polled = rt
-        .work
-        .worker_reads
-        .by_session(&rt.store, session)
-        .unwrap()
-        .unwrap();
-    assert!(polled.state.pool_lease.is_none());
-    let before = full_reads();
-    rt.work.renew_pool_lease(id).await;
-    assert_eq!(
-        full_reads() - before,
-        0,
-        "renewing a worker without a key-pool lease read its whole task again"
-    );
-}
-
 mod catalog_withdrawn {
     //! Worker prompts and stopped turns while the runner's model catalog is withdrawn, over
     //! the real executor, store, run handler and driver. The runner here keeps a record of

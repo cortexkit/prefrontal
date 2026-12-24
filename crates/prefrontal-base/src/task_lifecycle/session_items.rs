@@ -220,33 +220,6 @@ pub fn encode_substrate_wait_state(state: &SubstrateWaitState) -> serde_json::Ma
     encoded
 }
 
-/// The explicit-only key-pool provider a task's launch target draws keys from.
-pub fn task_pool_provider(task: &ManagerTaskRecord) -> Option<String> {
-    let model = serde_json::from_str::<Value>(task.model_json.as_deref()?).ok()?;
-    crate::llm_runner_consumer::pool_provider_of(&model)
-}
-
-/// A quota or billing error of a key-pool run, scoped to the key core pinned for
-/// that run when Broca named no credential. None for other tasks, for errors
-/// already scoped, and when the pinned key is unknown.
-pub fn pool_scoped_quota(
-    task: &ManagerTaskRecord,
-    quota: &crate::llm_runner_consumer::BrocaQuotaExhaustion,
-) -> Option<crate::llm_runner_consumer::BrocaQuotaExhaustion> {
-    if quota.account_scoped || task_pool_provider(task).is_none() {
-        return None;
-    }
-    let state = parse_llm_runner_run_state(task);
-    let pinned =
-        crate::llm_runner_consumer::pinned_credential_for_run(&state, state.status_run_id())?;
-    Some(crate::llm_runner_consumer::BrocaQuotaExhaustion {
-        account_scoped: true,
-        account_ref: Some(pinned.clone()),
-        credential_id: Some(pinned),
-        ..quota.clone()
-    })
-}
-
 /// The model provider id recorded at launch (`model_json.providerID`).
 pub fn task_model_provider(task: &ManagerTaskRecord) -> Option<String> {
     let model = serde_json::from_str::<Value>(task.model_json.as_deref()?).ok()?;
@@ -1207,43 +1180,4 @@ pub fn write_progress_key(progress_json: Option<&str>, key: &str, value: Option<
         }
     }
     Value::Object(root).to_string()
-}
-
-#[cfg(test)]
-mod pool_quota_tests {
-    use super::*;
-
-    /// A billing refusal on a key-pool run that names no credential walls only
-    /// the key core pinned for that run: it becomes a named-account refusal, so
-    /// the run continues with a fresh admission (and a new key) instead of a
-    /// provider-wide wall. Other tasks keep the provider-wide reading.
-    #[test]
-    fn an_unnamed_billing_refusal_on_a_pool_run_is_scoped_to_its_pinned_key() {
-        let error = json!({"class": "permanent", "status": 402, "provider_code": "billing_exhausted",
-            "message": "Your credit balance is too low to access the Anthropic API."});
-        let quota = crate::llm_runner_consumer::broca_quota_exhaustion(&error, 1_000).unwrap();
-        assert!(quota.is_provider_billing_wall());
-        let run_state = json!({
-            "active_run_id": "run-1",
-            "run_sends": {"run-1": {"send_id": "s1", "request": {
-                "model": {"provider": "anthropic", "model": "m"},
-                "auth": {"method": "apikey", "account": "work"}}}}
-        });
-        let pool_task = ManagerTaskRecord {
-            model_json: Some(json!({"providerID": "anthropic-platform", "modelID": "m",
-                "runner": {"provider": "anthropic", "model": "m", "auth": {"method": "apikey", "account": "work"},
-                           "pool": "anthropic-platform"}}).to_string()),
-            substrate_run_json: Some(run_state.to_string()),
-            ..Default::default()
-        };
-        let scoped = pool_scoped_quota(&pool_task, &quota).expect("a pool run is scoped");
-        assert!(scoped.account_scoped && !scoped.is_provider_billing_wall());
-        assert_eq!(scoped.account_ref.as_deref(), Some("apikey:anthropic:work"));
-        let subscription_task = ManagerTaskRecord {
-            model_json: Some(json!({"providerID": "anthropic", "modelID": "m"}).to_string()),
-            substrate_run_json: Some(run_state.to_string()),
-            ..Default::default()
-        };
-        assert_eq!(pool_scoped_quota(&subscription_task, &quota), None);
-    }
 }

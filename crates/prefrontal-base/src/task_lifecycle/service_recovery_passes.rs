@@ -920,7 +920,6 @@ impl WorkService {
                                 rt.poll_one_session(rt_ports.clone(), &session_id, &provider_id),
                             )
                             .await;
-                            rt.renew_pool_lease(&target.task_id).await;
                         }
                     },
                 )),

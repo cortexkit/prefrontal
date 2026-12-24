@@ -109,7 +109,7 @@ impl AccountOwnership {
                 .expect("runner declaration logs poisoned")
                 .insert(declaration);
             if first {
-                emit(format!("[{PREFRONTAL_MODULE_ID}] WARN: runner {} lists apikey in routed_accounts without follows_account_choice; core retains its key pool", ownership.runner_module));
+                emit(format!("[{PREFRONTAL_MODULE_ID}] WARN: runner {} lists apikey in routed_accounts without follows_account_choice", ownership.runner_module));
             }
         }
         ownership
@@ -459,13 +459,10 @@ mod continuation_tests {
                 routing_json: Some(json!({"decisionID":"decision","consumer":"mason"}).to_string()),
                 ..Default::default()
             };
-            let result = executor
+            executor
                 .revalidate_worker_account(&task, &model, "resume")
-                .await;
-            match result {
-                Ok(refreshed) => assert_eq!(refreshed.model_json, task.model_json),
-                Err(_) => panic!("declaration fallback must not refuse a resume"),
-            };
+                .await
+                .expect("declaration fallback must not refuse a resume");
             assert_eq!(reads.0.load(Ordering::SeqCst), expected_reads);
             let mut send =
                 json!({"auth":{"method":"apikey","account":"work"},"route_decision_id":"decision"});
@@ -667,7 +664,7 @@ mod ownership_record_tests {
             );
         }
         assert_eq!(lines.len(), 4, "{lines:?}");
-        assert_eq!(lines[0], prefrontal_core::module_name!("[", "] WARN: runner declaration-log-test lists apikey in routed_accounts without follows_account_choice; core retains its key pool"));
+        assert_eq!(lines[0], prefrontal_core::module_name!("[", "] WARN: runner declaration-log-test lists apikey in routed_accounts without follows_account_choice"));
     }
 
     #[test]

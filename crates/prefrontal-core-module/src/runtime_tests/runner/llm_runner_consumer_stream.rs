@@ -2765,188 +2765,103 @@ fn steer_frame_claude_code_queued_answer_recovery_matches_person_words() {
         });
 }
 
-/// A routing stand-in whose key pool hands out the queued replies in order and
-/// remembers each acquire's session.
-struct PoolRouting {
-    replies: Mutex<
-        VecDeque<
-            Result<crate::routing_cooldown::PoolKeyGrant, crate::routing_cooldown::PoolCallError>,
-        >,
-    >,
-    sessions: Mutex<Vec<String>>,
-}
-
-impl crate::routing_cooldown::RouteCooldownRecorder for PoolRouting {
-    fn record_cooldown<'a>(
-        &'a self,
-        _: crate::routing_cooldown::RouteCooldownUpdate,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send + 'a>> {
-        Box::pin(async { Ok(()) })
-    }
-    fn select_route<'a>(
-        &'a self,
-        _: crate::routing_cooldown::RouteSelectInput,
-    ) -> std::pin::Pin<
-        Box<
-            dyn std::future::Future<
-                    Output = Result<crate::routing_cooldown::RouteSelectResult, String>,
-                > + Send
-                + 'a,
-        >,
-    > {
-        Box::pin(async { Err("no route".into()) })
-    }
-    fn pool_acquire<'a>(
-        &'a self,
-        _provider: &'a str,
-        _model: &'a str,
-        _variant: Option<&'a str>,
-        session: &'a str,
-    ) -> std::pin::Pin<
-        Box<
-            dyn std::future::Future<
-                    Output = Result<
-                        crate::routing_cooldown::PoolKeyGrant,
-                        crate::routing_cooldown::PoolCallError,
-                    >,
-                > + Send
-                + 'a,
-        >,
-    > {
-        self.sessions.lock().unwrap().push(session.to_string());
-        let reply = self
-            .replies
-            .lock()
-            .unwrap()
-            .pop_front()
-            .expect("an acquire reply is queued");
-        Box::pin(async move { reply })
-    }
-}
-
-fn pool_grant(credential_id: &str, auth: Value) -> crate::routing_cooldown::PoolKeyGrant {
-    crate::routing_cooldown::PoolKeyGrant {
-        lease_id: format!("lease-{credential_id}"),
-        credential_id: credential_id.into(),
-        workspace: "ws-1".into(),
-        runner: json!({"provider": "anthropic", "model": "claude-opus-4-1", "auth": auth,
-            "pool": "anthropic-platform", "pool_session": "launch-session"}),
-    }
-}
-
-/// Every run-starting send of a key-pool worker leases a key first and pins it:
-/// a revival that routing moved to another key sends that key's pin, and an
-/// exhausted pool ends the send by name without sending anything.
 #[test]
-fn a_pool_worker_leases_a_key_per_run_and_a_revival_pins_the_new_key() {
+fn a_pool_worker_waits_for_runner_description_and_requires_runner_owned_keys() {
     use crate::effect_dispatch::EffectExecutor;
+    use crate::llm_runner_consumer::{parse_run_state, runner_owned_run};
     use prefrontal_core::effects::DispatchOutcome;
     use prefrontal_core::manager::{store::ManagerTaskStore, task_record::RecordTaskInput};
-    let daemon = FakeSubcDaemon::start("pool-revival", Vec::new());
-    let scratch = prefrontal_test_support::ScratchDir::new("pool-revival");
-    let descriptor = prefrontal_core_store::dev_descriptor(
-        "pool-revival",
-        scratch.path().join("store.db").to_string_lossy(),
-    );
-    let routing = Arc::new(PoolRouting {
-        replies: Mutex::new(VecDeque::from([
-            Ok(pool_grant("apikey:anthropic", json!({"method": "apikey"}))),
-            Ok(pool_grant(
-                "apikey:anthropic:work",
-                json!({"method": "apikey", "account": "work"}),
-            )),
-            Err(crate::routing_cooldown::PoolCallError::Refused {
-                code: "explicit_provider_pool_exhausted".into(),
-                message: "no admissible key for anthropic-platform".into(),
-                detail: Some(json!({"keys": []})),
-            }),
-        ])),
-        sessions: Mutex::new(Vec::new()),
-    });
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap();
-    runtime.block_on(async {
-        let store = Arc::new(prefrontal_core_store::open_migrated_for_tests(&descriptor).unwrap());
-        // The launch target routing returned: a pool key's pin and the pool it came from.
-        let model = json!({"providerID": "anthropic-platform", "modelID": "claude-opus-4-1",
-            "runner": {"provider": "anthropic", "model": "claude-opus-4-1",
-                       "auth": {"method": "apikey"}, "pool": "anthropic-platform",
-                       "pool_session": "launch-session"}});
-        let task = store
-            .record_task(
-                &RecordTaskInput {
-                    background_task_id: "bg_pool_rev".into(),
-                    task_state: Some("running".into()),
-                    status_snapshot: "running".into(),
-                    substrate: Some("broca".into()),
-                    model_json: Some(model.to_string()),
-                    ..Default::default()
-                },
-                1_000,
-            )
-            .unwrap();
-        store.set_task_session("bg_pool_rev", "ses_pool_rev", task.row_version, 1_001).unwrap();
-        let consumer = Arc::new(
-            LlmRunnerConsumer::connect(&daemon.connection_file)
-                .await
-                .unwrap()
-                .with_worker_store(store.clone()),
-        );
-        let executor = crate::llm_runner_consumer::LlmRunnerEffectExecutor::new(
-            consumer,
-            store.clone(),
-            project_root().into(),
-            Default::default(),
-        )
-        .with_routing_recorder(routing.clone());
-        for effect in ["first-send", "revival-send"] {
-            let (outcome, _) = executor
-                .execute_effect(effect, "prompt_session", worker_prompt("ses_pool_rev", "work", false), None)
-                .await
-                .unwrap();
-            assert!(matches!(outcome, DispatchOutcome::Result { .. }), "{effect}: {outcome:?}");
-        }
-        let sends = daemon.state.lock().unwrap().sends.clone();
-        assert_eq!(sends.len(), 2);
-        assert_eq!(sends[0]["auth"], json!({"method": "apikey"}), "{}", sends[0]);
-        assert_eq!(
-            sends[1]["auth"],
-            json!({"method": "apikey", "account": "work"}),
-            "the revival pins the key routing moved it to: {}",
-            sends[1]
-        );
-        assert_eq!(sends[1]["model"]["provider"], "anthropic");
-        // A metered platform key uses the short cache for the Anthropic model it serves.
-        for send in &sends {
-            assert_eq!(send["cache"]["ttl"], "5m", "{send}");
-            assert_eq!(send["cache"]["role"], "primary", "{send}");
-        }
-        for field in ["pool", "auth", "pool_session"] {
-            assert!(sends[1]["model"].get(field).is_none(), "{field} never reaches Broca: {}", sends[1]);
-        }
-        assert_eq!(
-            *routing.sessions.lock().unwrap(),
-            vec!["launch-session".to_string(), "launch-session".to_string()],
-            "every run uses the session routing leased under at selection, so the launch is one lease"
-        );
-        let state = crate::llm_runner_consumer::parse_run_state(&store.get_task("bg_pool_rev").unwrap().unwrap());
-        assert_eq!(
-            state.pool_lease.as_ref().map(|lease| lease.credential_id.as_str()),
-            Some("apikey:anthropic:work")
-        );
 
-        let (outcome, _) = executor
-            .execute_effect("exhausted-send", "prompt_session", worker_prompt("ses_pool_rev", "more", false), None)
-            .await
-            .unwrap();
-        assert!(
-            matches!(&outcome, DispatchOutcome::Terminal { error_code: Some(code), .. } if code == "explicit_provider_pool_exhausted"),
-            "{outcome:?}"
+    for supports_apikey in [true, false] {
+        let daemon = FakeSubcDaemon::start("pool-admission", Vec::new());
+        let mut description = role_describe_fixture();
+        let groups = description["capabilities"].as_array_mut().unwrap();
+        groups.retain(|group| !matches!(group.as_str(), Some("routed_accounts" | "account_route")));
+        groups.extend([json!("routed_accounts"), json!("account_route")]);
+        description["routed_accounts"] = if supports_apikey {
+            json!(["apikey"])
+        } else {
+            json!(["oauth"])
+        };
+        daemon.set_describe_result(description.clone());
+        daemon.set_pool_declaration(Some(json!({"follows_account_choice":true})));
+        daemon.set_send_reply(json!({"state":"active","run_id":"run-pool"}));
+        let scratch = prefrontal_test_support::ScratchDir::new("pool-admission");
+        let descriptor = prefrontal_core_store::dev_descriptor(
+            "pool-admission",
+            scratch.path().join("store.db").to_string_lossy(),
         );
-        assert_eq!(daemon.state.lock().unwrap().sends.len(), 2, "an exhausted pool sends nothing");
+        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
+            let store = Arc::new(prefrontal_core_store::open_migrated_for_tests(&descriptor).unwrap());
+            let model = json!({"providerID":"anthropic-platform","modelID":"claude-opus-4-1",
+                "runner":{"provider":"anthropic","model":"claude-opus-4-1","pool":"anthropic-platform",
+                          "auth":{"method":"apikey"}}});
+            let task = store.record_task(&RecordTaskInput {
+                background_task_id: "bg_pool".into(),
+                task_state: Some("running".into()), status_snapshot: "running".into(),
+                substrate: Some("broca".into()), model_json: Some(model.to_string()),
+                routing_json: Some(json!({"decisionID":"pool-decision","decisionSurface":"v1"}).to_string()),
+                ..Default::default()
+            }, 1_000).unwrap();
+            store.set_task_session("bg_pool", "ses_pool", task.row_version, 1_001).unwrap();
+            let consumer = Arc::new(LlmRunnerConsumer::connect(&daemon.connection_file).await.unwrap()
+                .with_worker_store(store.clone()));
+            let executor = crate::llm_runner_consumer::LlmRunnerEffectExecutor::new(
+                consumer.clone(), store.clone(), project_root().into(), Default::default(),
+            );
+            let run_state = || parse_run_state(&store.get_task("bg_pool").unwrap().unwrap());
+            let send = || executor.execute_effect("pool-send", "prompt_session", worker_prompt("ses_pool", "work", false), None);
+
+            if supports_apikey {
+                // Cache discovery so the outage happens on the fresh ownership read,
+                // not on the general send preflight shared with non-pool workers.
+                consumer.role_description_result(consumer.connection_epoch()).await.unwrap();
+                daemon.state.lock().unwrap().describe_reply = Some((FrameType::Error,
+                    json!({"code":"target_unavailable","message":"runner restarting"})));
+                let (outcome, _) = send().await.unwrap();
+                assert!(matches!(outcome, DispatchOutcome::Deferred { .. }), "{outcome:?}");
+                assert!(daemon.state.lock().unwrap().sends.is_empty());
+                let state = run_state();
+                assert!(!state.account_ownership.contains_key("pool-send"));
+                assert!(state.last_send_refusal.is_none());
+                daemon.set_describe_result(description);
+
+                let (outcome, _) = send().await.unwrap();
+                assert!(matches!(outcome, DispatchOutcome::Result { .. }), "{outcome:?}");
+                let sends = daemon.state.lock().unwrap().sends.clone();
+                assert_eq!(sends.len(), 1);
+                assert_eq!(sends[0]["send_id"], "pool-send");
+                assert_eq!(sends[0]["auth"], json!({"method":"apikey"}));
+                assert_eq!(sends[0]["account_route"], json!({"provider":"anthropic-platform","model":"claude-opus-4-1"}));
+                assert_eq!(sends[0]["model"]["provider"], "anthropic");
+                assert_eq!(sends[0]["cache"]["ttl"], "5m");
+                assert_eq!(sends[0]["cache"]["role"], "primary");
+                assert!(runner_owned_run(&run_state(), Some("run-pool")));
+            } else {
+                let (outcome, _) = send().await.unwrap();
+                assert!(matches!(outcome, DispatchOutcome::Terminal { error_code: Some(ref code), .. }
+                    if code == "runner_does_not_route_apikey"), "{outcome:?}");
+                assert!(daemon.state.lock().unwrap().sends.is_empty());
+                assert!(run_state().last_send_refusal.is_some());
+            }
+        });
+    }
+}
+
+#[test]
+fn a_stored_run_with_an_old_pool_lease_still_decodes() {
+    let stored = json!({
+        "active_run_id":"run-paid",
+        "pool_lease":{"provider":"anthropic-platform","session":"bg_paid","lease_id":"old-lease",
+                      "credential_id":"apikey:anthropic:fixture"},
     });
+    let state: crate::llm_runner_consumer::LlmRunnerRunState =
+        serde_json::from_value(stored).unwrap();
+    assert_eq!(state.active_run_id.as_deref(), Some("run-paid"));
+    assert!(serde_json::to_value(state)
+        .unwrap()
+        .get("pool_lease")
+        .is_none());
 }
 
 /// Stands in for the scope sync loop: it only publishes what the daemon holds.

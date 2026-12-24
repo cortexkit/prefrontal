@@ -1690,14 +1690,7 @@ impl CampaignService {
                                 prefrontal_base::routing_wait::is_routing_outage(error)
                             }) {
                             let routed = self
-                                .routed_member_reseat(
-                                    ports.as_ref(),
-                                    snapshot,
-                                    slot,
-                                    member,
-                                    &consumed_routes,
-                                    &seated_families,
-                                )
+                                .routed_member_reseat(slot, member, &consumed_routes)
                                 .await;
                             seating::finish_reseat(routed, spare.err())
                         } else {

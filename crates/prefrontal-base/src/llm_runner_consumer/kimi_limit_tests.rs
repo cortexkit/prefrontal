@@ -140,11 +140,6 @@ fn kimi_limit_samples_decode_and_scope_quota_without_inventing_a_reset() {
         expected["credential_id"] = json!(CREDENTIAL);
         assert_eq!(expected, new);
         assert!(broca_quota_exhaustion(&old, 1_000).is_none());
-        assert!(pool_key_wall(&old, Some("apikey:anthropic:other"), 1_000, 60_000).is_none());
-        let key_wall = pool_key_wall(&new, Some("apikey:anthropic:other"), 1_000, 60_000).unwrap();
-        assert_eq!(key_wall.credential_id, CREDENTIAL);
-        assert_eq!(key_wall.until_ms, 61_000);
-        assert_eq!(key_wall.kind, quota::POOL_KEY_BILLING_EXHAUSTED);
         let quota = broca_quota_exhaustion(&new, 1_000).unwrap();
         assert_eq!(quota.class.as_deref(), Some("transient"));
         assert_eq!(

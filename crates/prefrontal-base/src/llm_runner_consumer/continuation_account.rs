@@ -53,23 +53,23 @@ impl LlmRunnerEffectExecutor {
         task: &ManagerTaskRecord,
         model: &Value,
         send_id: &str,
-    ) -> Result<ManagerTaskRecord, PoolLeaseFailure> {
+    ) -> Result<(), PoolCallError> {
         let Some(target) = model.get("runner") else {
-            return Ok(task.clone());
+            return Ok(());
         };
         let runner: RunnerModel = serde_json::from_value(target.clone())
-            .map_err(|error| PoolLeaseFailure::Unavailable(error.to_string()))?;
+            .map_err(|error| PoolCallError::Unavailable(error.to_string()))?;
         let Some(auth) = &runner.auth else {
-            return Ok(task.clone());
+            return Ok(());
         };
         if self.consumer.routes_account_method(&auth.method).await {
-            return Ok(task.clone());
+            return Ok(());
         }
         let Some(credential) = runner.pinned_credential_id() else {
-            return Ok(task.clone());
+            return Ok(());
         };
         let Some(recorder) = &self.routing_recorder else {
-            return Ok(task.clone());
+            return Ok(());
         };
         let recorder = crate::routing_cooldown::task_recorder(recorder, task);
         let routing = task
@@ -106,18 +106,6 @@ impl LlmRunnerEffectExecutor {
         recorder
             .revalidate_worker_account(input, &pin, &credential)
             .await
-            .map_err(|error| match error {
-                PoolCallError::Refused {
-                    code,
-                    message,
-                    detail,
-                } => PoolLeaseFailure::Refused {
-                    code,
-                    message,
-                    detail,
-                },
-                PoolCallError::Unavailable(message) => PoolLeaseFailure::Unavailable(message),
-            })?;
-        Ok(task.clone())
+            .map(|_| ())
     }
 }

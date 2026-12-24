@@ -2131,7 +2131,6 @@ impl WorkService {
         drop(guard);
         match terminal {
             Ok(Some(tail)) => {
-                self.release_pool_session(&fresh).await;
                 self.run_terminal_tail(ports, tail).await;
             }
             Ok(None) => {}

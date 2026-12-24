@@ -2112,18 +2112,14 @@ impl CampaignService {
         finish_reseat(Ok(None), refusals)
     }
 
-    /// A replacement for an exhausted seat when no stored spare can take it: a fresh
-    /// routed selection that excludes every route this consult has used and the
-    /// failed seat's own route, admitted like a spare. `None` when routing offers
-    /// nothing admissible; the seat is then dropped with its cause recorded.
+    /// Ask routing to replace an exhausted seat against its stored panel decision.
+    /// Without a decision or an admissible replacement, the caller drops the seat
+    /// and records the cause.
     pub async fn routed_member_reseat(
         &self,
-        ports: &dyn CampaignPorts,
-        snapshot: &ConsultSnapshot,
         slot: usize,
         failed: &PanelMember,
         used: &BTreeSet<String>,
-        seated_families: &BTreeSet<String>,
     ) -> Result<Option<PanelMember>, String> {
         if let Some(record) = failed.prompt_params.get("panel_record") {
             return match self
@@ -2146,65 +2142,7 @@ impl CampaignService {
                 }
             };
         }
-        let Ok(executed) = executed_plan(snapshot) else {
-            return Ok(None);
-        };
-        let Ok((mut input, _)) = self.round_zero_select_input(snapshot, &executed) else {
-            return Ok(None);
-        };
-        input.task_id = format!("{}#reseat{slot}", snapshot.consult.consult_id);
-        input.exclude_route_keys.extend(used.iter().cloned());
-        input.exclude_route_keys.push(failed.route_key.clone());
-        input.exclude_route_keys.sort();
-        input.exclude_route_keys.dedup();
-        input.package_tokens = self
-            .consult_seating_package_tokens(ports, snapshot)
-            .await
-            .ok();
-        let mut selection = match self
-            .ctx
-            .route_cooldown_recorder
-            .select_legacy_panel(input)
-            .await
-        {
-            Ok(selection) => selection,
-            Err(error)
-                if terminal_select_request_refusal(&error).is_some()
-                    || selection_wait_error(&error) =>
-            {
-                return Err(error)
-            }
-            Err(error) => {
-                eprintln!(
-                    "[{PREFRONTAL_MODULE_ID}] WARN: consult {} slot{slot}: routed reseat after output exhaustion failed: {error}",
-                    snapshot.consult.consult_id
-                );
-                return Ok(None);
-            }
-        };
-        selection.adopt_routed_seat_variants();
-        let capacity = panel_model_wait_error(selection.shortfall.as_ref());
-        let mut used = used.clone();
-        used.insert(failed.route_key.clone());
-        used.extend(capacity_from_route_key(&failed.route_key));
-        let candidates = selection
-            .members
-            .into_iter()
-            .chain(selection.runner_up.into_iter().map(|spare| spare.member))
-            .collect::<Vec<_>>();
-        let reseat = self
-            .first_uncooled_runner_up(&snapshot.consult, slot, &candidates, |candidate| {
-                spare_may_fill_seat(candidate, &used, seated_families)
-            })
-            .await;
-        let reseat = finish_reseat(reseat, capacity);
-        if matches!(reseat, Ok(None)) {
-            eprintln!(
-                "[{PREFRONTAL_MODULE_ID}] consult {} slot{slot}: no routed model can re-seat {} after output exhaustion; the seat is dropped",
-                snapshot.consult.consult_id, failed.route_key
-            );
-        }
-        reseat
+        Ok(None)
     }
 
     /// Permanent provider failures cannot be healed by resending a frozen pin.

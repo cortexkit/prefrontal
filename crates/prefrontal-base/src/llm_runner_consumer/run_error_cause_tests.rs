@@ -124,10 +124,6 @@ fn signed_reasoning_cause_account_limit_reader() {
         assert!(account_scoped_limit(&error).is_none(), "{name}");
         assert!(broca_quota_exhaustion(&error, 1_000).is_none(), "{name}");
         assert!(
-            pool_key_wall(&error, Some("apikey:anthropic:synthetic"), 1_000, 60_000).is_none(),
-            "{name}"
-        );
-        assert!(
             !crate::routing_wait::terminal_account_limit(&error),
             "{name}"
         );

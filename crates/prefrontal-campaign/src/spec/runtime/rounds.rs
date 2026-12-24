@@ -3,8 +3,7 @@
 use super::*;
 use crate::consult::runtime::review_reseat::PreStartSeatRefusal;
 use crate::consult::runtime::{
-    account_seat_budget_spent, finish_reseat, panel_model_wait_error, selection_wait_error,
-    SeatPreparation,
+    account_seat_budget_spent, finish_reseat, selection_wait_error, SeatPreparation,
 };
 use prefrontal_core_store::inbox::CoreNoticeOutcome;
 use prefrontal_core_store::PartialMemberVerdictOutcome;
@@ -547,47 +546,10 @@ impl CampaignService {
         )
     }
 
-    /// Slots of the current round's panel whose re-seat routing refuses right now.
-    ///
-    /// A seat that returned no verdict last round is asked about before it is sent
-    /// again, the same way round 0 seated the panel: route.select_panel with the
-    /// seats as explicit roster pins, judged against the substrate that sends. A
-    /// seat routing does not admit (provider wall, cooldown or quota, backoff,
-    /// unavailable, capability) is skipped this round and asked about again next
-    /// round. Routing exempts roster pins from the operator's and the caller's
-    /// exclusion lists by design, so an exclusion added after the campaign started
-    /// does not refuse a pinned seat here, exactly as it would not at round 0.
-    /// Routing being unreachable fails open: the seat is sent as before. A refusal
-    /// is frozen for this round; a later drive cannot silently change its seating.
-    pub async fn spec_refused_reseat_slots(
-        &self,
-        snapshot: &ConsultSnapshot,
-        members: &[Option<PanelMember>],
-    ) -> Result<BTreeMap<usize, Value>, ManagerOpError> {
-        let candidates = crate::spec::panel_carry::reseat_candidates(
-            members,
-            snapshot.consult.round,
-            &snapshot.attempts,
-            &snapshot.member_verdicts,
-        );
-        let candidates = candidates
-            .into_iter()
-            .filter(|(slot, member)| {
-                snapshot
-                    .attempts
-                    .iter()
-                    .filter(|attempt| {
-                        attempt.phase == ConsultPhase::Fanout
-                            && attempt.round == snapshot.consult.round - 1
-                            && member_slot(&attempt.subject_key) == Some(*slot)
-                    })
-                    .max_by_key(|attempt| (attempt.created_at, attempt.attempt_n))
-                    .is_none_or(|attempt| {
-                        attempt.subject_key == format!("slot{slot}:{}", member.route_key)
-                    })
-            })
-            .collect::<Vec<_>>();
-        let frozen = snapshot
+    /// Keep a refusal already frozen for this round. Other seats are sent
+    /// as stored; reselecting would create a new decision for an existing seat.
+    fn spec_refused_reseat_slots(snapshot: &ConsultSnapshot) -> BTreeMap<usize, Value> {
+        snapshot
             .panel_round
             .as_ref()
             .map(|panel| crate::consult::panel_seating::input(&snapshot.consult.consult_id, panel))
@@ -605,92 +567,7 @@ impl CampaignService {
                     cause,
                 ))
             })
-            .collect::<BTreeMap<_, _>>();
-        // Public panel seats already own admission decisions; another panel read
-        // would create unrelated decisions instead of revalidating those seats.
-        let candidates = candidates
-            .into_iter()
-            .filter(|(slot, member)| {
-                !frozen.contains_key(slot) && member.prompt_params.get("routing_answer").is_none()
-            })
-            .collect::<Vec<_>>();
-        if candidates.is_empty() {
-            return Ok(frozen);
-        }
-        let capacity_of = |route_key: &str| {
-            capacity_from_route_key(route_key).unwrap_or_else(|| route_key.to_string())
-        };
-        let parse = |raw: &str| serde_json::from_str::<Vec<String>>(raw).unwrap_or_default();
-        let class = executed_plan(snapshot)
-            .map(|plan| normalized_panel_class(&plan.class).to_string())
-            .unwrap_or_else(|_| "SPEC".to_string());
-        let selection = self
-            .ctx
-            .route_cooldown_recorder
-            .select_legacy_panel(RouteSelectPanelInput {
-                consumer: prefrontal_core::module_name!(".athena").to_string(),
-                project_root: Some(snapshot.consult.caller_directory.clone()),
-                // This only checks availability of frozen seats that produced no
-                // verdict in the prior round. Round zero applies the whole-package
-                // constraint in select_round_zero_panel; later checks must not
-                // substitute models behind the campaign's frozen panel record.
-                package_tokens: None,
-                task_id: snapshot.consult.consult_id.clone(),
-                seed: None,
-                substrate: WorkerSubstrate::Broca,
-                panel_spec: json!({
-                    "size": candidates.len().clamp(1, 8),
-                    "iqFloor": 0.0,
-                    "diversity": "none",
-                    "class": class,
-                }),
-                exclude_route_keys: parse(&snapshot.consult.exclude_route_keys_json),
-                required_capabilities: None,
-                available_models: parse(&snapshot.consult.available_models_json),
-                subscription_keys: parse(&snapshot.consult.subscription_keys_json),
-                send_id: None,
-            })
-            .await;
-        match selection {
-            Ok(selection) => {
-                let admitted = selection
-                    .members
-                    .iter()
-                    .map(|member| member.route_key.clone())
-                    .collect::<Vec<_>>();
-                let refused = crate::spec::panel_carry::refused_reseat_slots(
-                    &candidates,
-                    &admitted,
-                    capacity_of,
-                );
-                // A timed shortfall is selected again without freezing the refusal.
-                if !refused.is_empty() {
-                    if let Some(error) = panel_model_wait_error(selection.shortfall.as_ref()) {
-                        return Err(ManagerOpError::executor(error));
-                    }
-                }
-                let mut causes = frozen;
-                for (slot, member) in candidates.iter().filter(|(slot, _)| refused.contains(slot)) {
-                    let mut cause = selection.shortfall.as_ref().and_then(|value| value["causes"].as_array())
-                        .and_then(|causes| causes.iter().find(|cause| cause["model"].as_str().is_some_and(|model| capacity_of(model) == capacity_of(&member.route_key))))
-                        .cloned().unwrap_or_else(|| json!({"reason":"routing_refused","detail":"routing did not admit the requested seat"}));
-                    cause["model"] = json!(member.route_key);
-                    cause["slot"] = json!(format!("slot{slot}"));
-                    cause["round"] = json!(snapshot.consult.round);
-                    cause["notSeated"] = json!(true);
-                    causes.insert(*slot, cause);
-                }
-                Ok(causes)
-            }
-            Err(error) if selection_wait_error(&error) => Err(ManagerOpError::executor(error)),
-            Err(error) => {
-                eprintln!(
-                    "[{PREFRONTAL_MODULE_ID}] WARN: spec {} round {}: re-seat routing check failed, seating anyway: {error}",
-                    snapshot.consult.consult_id, snapshot.consult.round
-                );
-                Ok(frozen)
-            }
-        }
+            .collect()
     }
 
     pub async fn spec_runtime_spec_drive_fanout_seam(
@@ -749,7 +626,7 @@ impl CampaignService {
             snapshot.consult.round,
             |id| AskStore::get(ports.store().as_ref(), id).ok().flatten(),
         );
-        let refused_reseats = self.spec_refused_reseat_slots(snapshot, &members).await?;
+        let refused_reseats = Self::spec_refused_reseat_slots(snapshot);
         let mut frozen_panel =
             crate::consult::panel_seating::input(&snapshot.consult.consult_id, panel);
         for cause in refused_reseats.values() {
@@ -911,14 +788,7 @@ impl CampaignService {
                             prefrontal_base::routing_wait::is_routing_outage(error)
                         }) {
                         let routed = self
-                            .routed_member_reseat(
-                                ports.as_ref(),
-                                snapshot,
-                                slot,
-                                member,
-                                &consumed_routes,
-                                &seated_families,
-                            )
+                            .routed_member_reseat(slot, member, &consumed_routes)
                             .await;
                         finish_reseat(routed, spare.err())
                     } else {

@@ -454,8 +454,8 @@ pub struct SelectedRoute {
 }
 
 impl SelectedRoute {
-    /// A live Broca selection must include routing's launch target. Reconstructing
-    /// it from the audit route would lose credential mappings and key-pool leases.
+    /// A live Broca selection must include routing's launch target. The displayed
+    /// route key alone cannot tell us the runner's credential mapping or pool.
     pub fn broca_runner(&self) -> Result<crate::routing_wire::RunnerModel, String> {
         let runner = self.prompt_params.get("runner").ok_or_else(|| {
             format!(
@@ -720,15 +720,10 @@ impl RouteSelectPanelResult {
     }
 }
 
-#[derive(Debug, Deserialize)]
 #[cfg(test)]
+#[derive(Debug, Deserialize)]
 struct RouteSelectEnvelope {
     result: RouteSelectResult,
-}
-
-#[derive(Debug, Deserialize)]
-struct RouteSelectPanelEnvelope {
-    result: RouteSelectPanelResult,
 }
 
 fn add_tier_context(params: &mut Value, directory: Option<&str>, consumer: Option<&str>) {
@@ -744,25 +739,6 @@ fn add_tier_context(params: &mut Value, directory: Option<&str>, consumer: Optio
     if let Some(consumer) = consumer {
         params["tier_consumer"] = json!(consumer);
     }
-}
-
-fn route_select_panel_params(input: RouteSelectPanelInput) -> Value {
-    let mut params = json!({
-        "taskId": input.task_id,
-        "packageTokens": input.package_tokens,
-        "panelSpec": input.panel_spec,
-        "substrate": input.substrate.routing_substrate().as_db_str(),
-        "excludeRouteKeys": input.exclude_route_keys,
-        "requiredCapabilities": input.required_capabilities,
-        "availableModels": input.available_models,
-        "subscriptionKeys": input.subscription_keys,
-        "sendID": input.send_id,
-    });
-    add_tier_context(&mut params, input.project_root.as_deref(), None);
-    if let Some(seed) = input.seed {
-        params["seed"] = json!(seed);
-    }
-    params
 }
 
 /// A demand stated as a number, rounded half up and clamped to routing/v1's
@@ -1257,34 +1233,6 @@ mod selection_wire_tests {
     }
 
     #[test]
-    fn panel_selection_forwards_optional_seed_without_roster_or_selection() {
-        let mut input = RouteSelectPanelInput {
-            consumer: prefrontal_core::module_name!(".athena").to_string(),
-            project_root: None,
-            package_tokens: Some(100),
-            task_id: "consult".into(),
-            seed: Some("consult#2".into()),
-            panel_spec: json!({"class": "lab"}),
-            substrate: WorkerSubstrate::Broca,
-            exclude_route_keys: Vec::new(),
-            required_capabilities: None,
-            available_models: Vec::new(),
-            subscription_keys: Vec::new(),
-            send_id: None,
-        };
-        let params = route_select_panel_params(input.clone());
-        assert_eq!(params["seed"], "consult#2");
-        assert_eq!(params["taskId"], "consult");
-        assert_eq!(params["substrate"], "broca");
-        for field in ["roster", "selection", "consumer", "executor", "workload"] {
-            assert!(params.get(field).is_none(), "unexpected {field}: {params}");
-        }
-        input.seed = None;
-        let params = route_select_panel_params(input);
-        assert!(params.get("seed").is_none());
-    }
-
-    #[test]
     fn stored_spares_keep_their_phase_and_pre_cut_entries_are_top_k() {
         let spares: Vec<PanelSpare> = serde_json::from_value(json!([
             {"routeKey": "p/a", "promptParams": {}, "family": "fa", "phase": "extra"},
@@ -1301,22 +1249,10 @@ mod selection_wire_tests {
     }
 }
 
-/// One key leased from an explicit-only provider's pool (`route.pool_acquire`).
-#[derive(Debug, Clone, PartialEq)]
-pub struct PoolKeyGrant {
-    pub lease_id: String,
-    /// The full vault credential id the run is pinned to.
-    pub credential_id: String,
-    pub workspace: String,
-    /// Routing's launch target: the served provider and model plus the typed pin.
-    pub runner: Value,
-}
-
-/// Why routing did not lease a key.
+/// A routing account check or selection could not complete.
 #[derive(Debug, Clone, PartialEq)]
 pub enum PoolCallError {
-    /// A typed refusal, such as `explicit_provider_pool_exhausted` with every
-    /// key's reason in `detail`.
+    /// A typed routing refusal, including any details about its cause or reset.
     Refused {
         code: String,
         message: String,
@@ -1419,54 +1355,6 @@ pub trait RouteCooldownRecorder: Send + Sync {
     /// Restore the connection identity persisted with a decision before any
     /// follow-up request, including after a core restart.
     fn restore_decision_project(&self, _decision: &str, _project_id: Option<&str>) {}
-    /// Lease a key of `provider`'s pool for the next run of `session`.
-    fn pool_acquire<'a>(
-        &'a self,
-        _provider: &'a str,
-        _model: &'a str,
-        _variant: Option<&'a str>,
-        _session: &'a str,
-    ) -> Pin<Box<dyn Future<Output = Result<PoolKeyGrant, PoolCallError>> + Send + 'a>> {
-        Box::pin(async {
-            Err(PoolCallError::Unavailable(
-                "route.pool_acquire is unavailable".into(),
-            ))
-        })
-    }
-
-    /// Keep a live run's lease counting; false when routing released it.
-    fn pool_renew<'a>(
-        &'a self,
-        _provider: &'a str,
-        _session: &'a str,
-        _lease_id: &'a str,
-        _credential_id: &'a str,
-    ) -> Pin<Box<dyn Future<Output = Result<bool, String>> + Send + 'a>> {
-        Box::pin(async { Err("route.pool_renew is unavailable".to_string()) })
-    }
-
-    /// Release a session's leases; `end_session` also ends its workspace affinity.
-    fn pool_release<'a>(
-        &'a self,
-        _provider: &'a str,
-        _session: &'a str,
-        _end_session: bool,
-    ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>> {
-        Box::pin(async { Err("route.pool_release is unavailable".to_string()) })
-    }
-
-    /// Wall one pool key: `billing_exhausted` or `rate_limited`, until `until_ms`.
-    fn pool_wall<'a>(
-        &'a self,
-        _provider: &'a str,
-        _credential_id: &'a str,
-        _kind: &'a str,
-        _until_ms: i64,
-        _reason: String,
-    ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>> {
-        Box::pin(async { Err("route.pool_wall is unavailable".to_string()) })
-    }
-
     fn record_cooldown<'a>(
         &'a self,
         update: RouteCooldownUpdate,
@@ -1629,13 +1517,6 @@ pub trait RouteCooldownRecorder: Send + Sync {
         _input: RouteSelectPanelInput,
     ) -> BoxFuture<'a, Result<RouteSelectPanelResult, String>> {
         Box::pin(async { Err("route.select_panel estimate is unavailable".to_string()) })
-    }
-
-    fn select_legacy_panel<'a>(
-        &'a self,
-        input: RouteSelectPanelInput,
-    ) -> BoxFuture<'a, Result<RouteSelectPanelResult, String>> {
-        self.select_panel(input)
     }
 
     fn replace_panel<'a>(
@@ -2113,41 +1994,6 @@ impl LazyRoutingCooldownRecorder {
             })
     }
 
-    /// Call one key-pool operation: its `result`, or the typed refusal.
-    async fn pool_call(
-        &self,
-        lease: &RoutingLease,
-        method: &str,
-        params: Value,
-    ) -> Result<Value, PoolCallError> {
-        let started = std::time::Instant::now();
-        let result = self.send(lease, method, params).await;
-        let error = result.as_ref().err().map(ToString::to_string);
-        crate::runtime_lag::report_outbound_call(
-            "route.select",
-            started.elapsed(),
-            None,
-            error.as_deref(),
-        );
-        match result {
-            Ok(bytes) => {
-                let reply: Value = serde_json::from_slice(&bytes)
-                    .map_err(|e| PoolCallError::Unavailable(e.to_string()))?;
-                Ok(reply["result"].clone())
-            }
-            Err(RoutingCallError::Module {
-                code,
-                message,
-                detail,
-            }) => Err(PoolCallError::Refused {
-                code,
-                message,
-                detail,
-            }),
-            Err(error) => Err(PoolCallError::Unavailable(format!("{method}: {error}"))),
-        }
-    }
-
     async fn send_cooldown(&self, update: RouteCooldownUpdate) -> Result<(), String> {
         self.request(
             ROUTE_RECORD_COOLDOWN_OP,
@@ -2576,99 +2422,6 @@ impl RouteCooldownRecorder for LazyRoutingCooldownRecorder {
     fn set_projects_consumer(&self, projects: crate::projects_consumer::SharedProjectsConsumer) {
         *self.projects.lock().unwrap() = Some(projects);
     }
-    fn pool_acquire<'a>(
-        &'a self,
-        provider: &'a str,
-        model: &'a str,
-        variant: Option<&'a str>,
-        session: &'a str,
-    ) -> Pin<Box<dyn Future<Output = Result<PoolKeyGrant, PoolCallError>> + Send + 'a>> {
-        Box::pin(async move {
-            let lease = self.lease().await.map_err(PoolCallError::Unavailable)?;
-            let result = self
-                .pool_call(
-                    &lease,
-                    "route.pool_acquire",
-                    json!({"provider": provider, "model": model, "variant": variant, "session": session}),
-                )
-                .await?;
-            let text = |key: &str| result.get(key).and_then(Value::as_str).map(str::to_string);
-            match (text("leaseId"), text("credentialId"), result.get("runner")) {
-                (Some(lease_id), Some(credential_id), Some(runner)) => Ok(PoolKeyGrant {
-                    lease_id,
-                    credential_id,
-                    workspace: text("workspace").unwrap_or_default(),
-                    runner: runner.clone(),
-                }),
-                _ => Err(PoolCallError::Unavailable(format!(
-                    "route.pool_acquire reply has no lease: {result}"
-                ))),
-            }
-        })
-    }
-
-    fn pool_renew<'a>(
-        &'a self,
-        provider: &'a str,
-        session: &'a str,
-        lease_id: &'a str,
-        credential_id: &'a str,
-    ) -> Pin<Box<dyn Future<Output = Result<bool, String>> + Send + 'a>> {
-        Box::pin(async move {
-            let lease = self.lease().await?;
-            let result = self
-                .pool_call(
-                    &lease,
-                    "route.pool_renew",
-                    json!({"provider": provider, "session": session, "leaseId": lease_id, "credentialId": credential_id}),
-                )
-                .await
-                .map_err(|error| error.to_string())?;
-            Ok(result["live"] == true)
-        })
-    }
-
-    fn pool_release<'a>(
-        &'a self,
-        provider: &'a str,
-        session: &'a str,
-        end_session: bool,
-    ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>> {
-        Box::pin(async move {
-            let lease = self.lease().await?;
-            self.pool_call(
-                &lease,
-                "route.pool_release",
-                json!({"provider": provider, "session": session, "endSession": end_session}),
-            )
-            .await
-            .map(|_| ())
-            .map_err(|error| error.to_string())
-        })
-    }
-
-    fn pool_wall<'a>(
-        &'a self,
-        provider: &'a str,
-        credential_id: &'a str,
-        kind: &'a str,
-        until_ms: i64,
-        reason: String,
-    ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>> {
-        Box::pin(async move {
-            let lease = self.lease().await?;
-            self.pool_call(
-                &lease,
-                "route.pool_wall",
-                json!({"provider": provider, "credentialId": credential_id, "kind": kind,
-                       "untilMs": until_ms, "reason": reason}),
-            )
-            .await
-            .map(|_| ())
-            .map_err(|error| error.to_string())
-        })
-    }
-
     fn account_reset<'a>(
         &'a self,
         provider: &'a str,
@@ -2990,48 +2743,6 @@ impl RouteCooldownRecorder for LazyRoutingCooldownRecorder {
         Box::pin(async move { self.public_panel(input, true).await })
     }
 
-    fn select_legacy_panel<'a>(
-        &'a self,
-        input: RouteSelectPanelInput,
-    ) -> BoxFuture<'a, Result<RouteSelectPanelResult, String>> {
-        Box::pin(async move {
-            let mut input = input;
-            if let Some(project) = &self.bound_project {
-                input.project_root =
-                    crate::persona::workspace_prompt::routing_project_root(project)
-                        .map(|root| root.to_string_lossy().into_owned());
-            }
-            let params = route_select_panel_params(input);
-            let lease = self.lease_params(&params).await?;
-            let bytes = self
-                .send(&lease, ROUTE_SELECT_PANEL_OP, params)
-                .await
-                .map_err(routing_panels::call_error)?;
-            let mut result = serde_json::from_slice::<RouteSelectPanelEnvelope>(&bytes)
-                .map_err(|e| e.to_string())?
-                .result;
-            if result.members.is_empty() && result.runner_up.is_empty() {
-                return Ok(result);
-            }
-            // One copy for every seat: waiting between seats could leave some
-            // sized from a catalog that was withdrawn before the last one.
-            let snapshot = self.catalog_snapshot().await;
-            for member in result
-                .members
-                .iter_mut()
-                .chain(result.runner_up.iter_mut().map(|spare| &mut spare.member))
-            {
-                member.context_window = snapshot
-                    .as_ref()
-                    .and_then(|catalog| catalog.fact(&member.route_key).context_window);
-                member.max_output_tokens = snapshot
-                    .as_ref()
-                    .and_then(|catalog| catalog.raw_output(&member.route_key));
-            }
-            Ok(result)
-        })
-    }
-
     fn replace_panel<'a>(
         &'a self,
         record: Value,
@@ -3321,38 +3032,10 @@ impl RoutingLink for SubcRoutingLink {
 }
 
 #[cfg(test)]
-#[cfg(test)]
 mod panel_reset_wire_tests {
     use super::*;
 
-    #[test]
-    fn panel_reply_decoder_preserves_additive_reset_fields_and_accepts_legacy_causes() {
-        let reply = json!({"result": {"decisionID": "recorded-panel", "members": [], "shortfall": {
-            "code": "size_reduced", "causes": [{"model": "xai/grok-4.7", "reason": "quota_exhausted",
-                "detail": "quota exhausted until next window", "reset_at_ms": 1700350000000i64,
-                "future_optional_field": true}]
-        }}});
-        let envelope: RouteSelectPanelEnvelope =
-            serde_json::from_slice(&serde_json::to_vec(&reply).unwrap()).unwrap();
-        let cause = &envelope.result.shortfall.as_ref().unwrap()["causes"][0];
-        assert_eq!(cause["reset_at_ms"], 1700350000000i64);
-        assert_eq!(cause["future_optional_field"], true);
-        let mut legacy = reply;
-        legacy["result"]["shortfall"]["causes"][0]
-            .as_object_mut()
-            .unwrap()
-            .remove("reset_at_ms");
-        let envelope: RouteSelectPanelEnvelope =
-            serde_json::from_slice(&serde_json::to_vec(&legacy).unwrap()).unwrap();
-        assert!(envelope.result.shortfall.unwrap()["causes"][0]
-            .get("reset_at_ms")
-            .is_none());
-    }
-
-    /// Routing replies now carry `variantSelection` on `route.select` and the
-    /// per-seat `reasoningVariant*` fields on `route.select_panel`. Every core
-    /// decoder of those replies (both route.select paths, the panel envelope,
-    /// and the stored-policy width reader) must keep accepting them.
+    // Stored routing and panel policy records may carry additive variant fields.
     #[test]
     fn route_replies_with_variant_selection_fields_still_decode() {
         let selected = json!({"selected": {"routeKey": "anthropic/claude-opus-5-5", "capacityKey": "anthropic",
@@ -3370,12 +3053,6 @@ mod panel_reset_wire_tests {
             "slot": 0, "routeKey": "anthropic/claude-opus-5-5", "variant": "base",
             "reasoningVariant": "xhigh", "reasoningVariantSource": "consumer",
             "reasoningVariantFallbacks": ["skipped"]}]});
-        let panel: RouteSelectPanelEnvelope = serde_json::from_value(json!({"result": {
-            "members": [{"routeKey": "anthropic/claude-opus-5-5", "promptParams": {"variant": "xhigh"}}],
-            "runnerUp": [], "decisionID": "p1", "policy": policy.clone(),
-        }}))
-        .unwrap();
-        assert_eq!(panel.result.members.len(), 1);
         assert_eq!(
             prefrontal_core::consult::plan_view::seated_policy_width(&policy),
             Ok(Some(1))
@@ -3648,15 +3325,11 @@ mod connection_lifecycle_tests {
         );
         assert!(recorder.select_route(select_input()).await.is_err());
         assert!(recorder
-            .pool_renew("kimi", "session", "lease", "credential")
-            .await
-            .is_err());
-        assert!(recorder
             .model_reasoning_variants("kimi", "k2")
             .await
             .is_err());
         assert!(recorder.module_catalog().await.is_err());
-        assert_eq!(routing.dials.load(Ordering::Relaxed), 6);
+        assert_eq!(routing.dials.load(Ordering::Relaxed), 5);
 
         *routing.reply.lock().unwrap() = Err(RoutingCallError::Module {
             code: "pin_unavailable".into(),
@@ -3673,7 +3346,7 @@ mod connection_lifecycle_tests {
             recorder.route_is_cooled("lab/route", "lab/route", 0).await,
             Ok(true)
         );
-        assert_eq!(routing.dials.load(Ordering::Relaxed), 7);
+        assert_eq!(routing.dials.load(Ordering::Relaxed), 6);
     }
 }
 

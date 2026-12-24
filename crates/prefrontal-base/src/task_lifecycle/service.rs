@@ -90,7 +90,6 @@ use crate::task_lifecycle::work_prompt_items::RETRY_BASE_WITH_COMMITS;
 use crate::task_lifecycle::work_recovery_items::model_refusal_route;
 use crate::task_lifecycle::work_recovery_items::SessionErrorAutoResumeState;
 use crate::task_lifecycle::work_session_items::task_model_provider;
-use crate::task_lifecycle::work_session_items::task_pool_provider;
 use crate::task_lifecycle::work_session_items::write_progress_key;
 #[cfg(any(test, feature = "test-support"))]
 use crate::task_lifecycle::work_test_support::BrocaWorkerTest;
@@ -4204,119 +4203,6 @@ impl WorkService {
         Ok(
             json!({"ok": matches!(result,Some(prefrontal_core_store::inbox::CoreNoticeOutcome::Inserted{..}))}),
         )
-    }
-
-    /// For a worker on an explicit-only key pool (the paid Anthropic API keys),
-    /// tell routing to stop handing out the one key a run error names, or the key
-    /// core pinned for the run when the error names none. Never the provider.
-    pub async fn wall_pool_key_for_run_error(
-        &self,
-        task: &ManagerTaskRecord,
-        error: &Value,
-        now: i64,
-    ) {
-        let Some(pool) = task_pool_provider(task) else {
-            return;
-        };
-        let state = parse_llm_runner_run_state(task);
-        if crate::llm_runner_consumer::runner_owned_run(&state, state.status_run_id()) {
-            return;
-        }
-        let pinned =
-            crate::llm_runner_consumer::pinned_credential_for_run(&state, state.status_run_id());
-        let Some(wall) = crate::llm_runner_consumer::pool_key_wall(
-            error,
-            pinned.as_deref(),
-            now,
-            prefrontal_core::manager::rate_limit::BILLING_WALL_REPROBE_MS,
-        ) else {
-            return;
-        };
-        let reason = format!(
-            "{} on run {}",
-            wall.kind,
-            state.status_run_id().unwrap_or("(run id not recorded)")
-        );
-        let recorder =
-            crate::routing_cooldown::task_recorder(&self.ctx.route_cooldown_recorder, task);
-        if let Err(error) = recorder
-            .pool_wall(&pool, &wall.credential_id, wall.kind, wall.until_ms, reason)
-            .await
-        {
-            eprintln!(
-                "[{PREFRONTAL_MODULE_ID}] WARN: key-pool wall on {} for task {} was not recorded: {error}",
-                wall.credential_id, task.background_task_id
-            );
-        }
-    }
-
-    /// Release a key-pool task's lease and end its workspace affinity.
-    pub async fn release_pool_session(&self, task: &ManagerTaskRecord) {
-        let Some(pool) = task_pool_provider(task) else {
-            return;
-        };
-        let state = self.worker_reads.run_state(task);
-        if crate::llm_runner_consumer::runner_owned_run(&state, state.status_run_id()) {
-            return;
-        }
-        // The lease's own session (shared with selection), else the task id.
-        let session = state
-            .pool_lease
-            .as_ref()
-            .map(|lease| lease.session.clone())
-            .unwrap_or_else(|| task.background_task_id.clone());
-        let recorder =
-            crate::routing_cooldown::task_recorder(&self.ctx.route_cooldown_recorder, task);
-        if let Err(error) = recorder.pool_release(&pool, &session, true).await {
-            eprintln!(
-                "[{PREFRONTAL_MODULE_ID}] WARN: key-pool release for task {} failed (the lease expires on its own): {error}",
-                task.background_task_id
-            );
-        }
-    }
-
-    /// Keep a live key-pool run's lease counting. A lease that expired while
-    /// core was down is reinstated on the key recorded in the lease, which is the
-    /// key Broca froze for the run at admission.
-    ///
-    /// The status sweep calls this right after the worker's poll, which read it through
-    /// `worker_reads`; reading it the same way usually costs one revision check rather
-    /// than another read and decode of the whole run. Only a run that holds a key-pool
-    /// lease (`pool_lease`) goes further.
-    pub async fn renew_pool_lease(&self, task_id: &str) {
-        let Ok(Some(reading)) = self.worker_reads.by_id(&self.ctx.store, task_id) else {
-            return;
-        };
-        let state = &reading.state;
-        let Some(lease) = state.pool_lease.as_ref() else {
-            return;
-        };
-        if reading.task.task_state.as_deref() != Some("running") {
-            return;
-        }
-        if crate::llm_runner_consumer::runner_owned_run(state, state.active_run_id.as_deref()) {
-            return;
-        }
-        if state.active_run_id.is_none() {
-            return;
-        }
-        let recorder = crate::routing_cooldown::task_recorder(
-            &self.ctx.route_cooldown_recorder,
-            &reading.task,
-        );
-        if let Err(error) = recorder
-            .pool_renew(
-                &lease.provider,
-                &lease.session,
-                &lease.lease_id,
-                &lease.credential_id,
-            )
-            .await
-        {
-            eprintln!(
-                "[{PREFRONTAL_MODULE_ID}] WARN: key-pool lease renewal for task {task_id} failed: {error}"
-            );
-        }
     }
 
     pub async fn stream_cut_worktree_head(&self, task: &ManagerTaskRecord) -> Option<String> {

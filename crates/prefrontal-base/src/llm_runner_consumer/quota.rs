@@ -208,98 +208,6 @@ impl BrocaQuotaExhaustion {
     }
 }
 
-/// Reason sent with a key-pool wall for a credential that ran out of credit.
-pub const POOL_KEY_BILLING_EXHAUSTED: &str = "billing_exhausted";
-/// Reason sent with a key-pool cooldown after a 429.
-pub const POOL_KEY_RATE_LIMITED: &str = "rate_limited";
-/// Cooldown for a 429 that carried no retry-after.
-pub const POOL_RATE_LIMIT_DEFAULT_MS: i64 = 60_000;
-
-/// One key of an explicit-only key pool to wall after a run ended on it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PoolKeyWall {
-    pub credential_id: String,
-    /// [`POOL_KEY_BILLING_EXHAUSTED`] or [`POOL_KEY_RATE_LIMITED`].
-    pub kind: &'static str,
-    pub until_ms: i64,
-}
-
-/// The pool key a Broca run error walls, for a run pinned to a key of an
-/// explicit-only key pool. The key is named, in order of preference, by the
-/// error's `credential_id` (the full frozen id), its `account_ref` (a full id,
-/// or a label completed with the pinned key's `method:provider`), or the key core
-/// itself pinned for the run. A pool never walls the whole provider.
-///
-/// - `billing_exhausted` (and an account limit): walled until the bounded
-///   re-probe time, or the account limit's own reset.
-/// - a run that ended `transient` with a `retry_after`, or HTTP 429: cooled
-///   until the retry-after, or [`POOL_RATE_LIMIT_DEFAULT_MS`] without one.
-pub fn pool_key_wall(
-    error: &Value,
-    pinned_credential: Option<&str>,
-    now_ms: i64,
-    billing_reprobe_ms: i64,
-) -> Option<PoolKeyWall> {
-    let text = |key: &str| {
-        error
-            .get(key)
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(str::to_string)
-    };
-    let named = text("credential_id").or_else(|| {
-        let account = text("account_ref")?;
-        if account.contains(':') {
-            return Some(account);
-        }
-        // A bare label: the pinned key's `method:provider` completes it.
-        let pinned = pinned_credential?;
-        let mut parts = pinned.splitn(3, ':');
-        Some(format!("{}:{}:{account}", parts.next()?, parts.next()?))
-    });
-    let credential_id = named.or_else(|| pinned_credential.map(str::to_string))?;
-    if let Some(quota) = broca_quota_exhaustion(error, now_ms) {
-        let until_ms = if quota.is_billing_wall() {
-            now_ms.saturating_add(billing_reprobe_ms)
-        } else {
-            quota
-                .resets_at_ms
-                .unwrap_or_else(|| now_ms.saturating_add(billing_reprobe_ms))
-        };
-        return Some(PoolKeyWall {
-            credential_id,
-            kind: POOL_KEY_BILLING_EXHAUSTED,
-            until_ms,
-        });
-    }
-    let class = text("class");
-    let status = error.get("status").and_then(Value::as_u64);
-    // A retry-after of zero (Broca sends 0.0 when the provider gave none) is no
-    // hint at all: the key still cools for the short default.
-    let retry_ms = ["retry_after_secs", "retry_after"]
-        .iter()
-        .find_map(|key| error.get(*key).and_then(Value::as_f64))
-        .filter(|secs| secs.is_finite() && *secs > 0.0)
-        .map(|secs| (secs * 1_000.0).round() as i64)
-        .or_else(|| {
-            error
-                .get("retry_after_ms")
-                .and_then(Value::as_i64)
-                .filter(|ms| *ms > 0)
-        });
-    // The typed code is `rate_limited`; Broca 0.3.195 and older send only the raw
-    // HTTP 429 (or a transient with a retry hint), which still counts.
-    let rate_limited = text("provider_code").as_deref() == Some(POOL_KEY_RATE_LIMITED)
-        || status == Some(429)
-        || (class.as_deref() == Some("transient") && retry_ms.is_some());
-    rate_limited.then(|| PoolKeyWall {
-        credential_id,
-        kind: POOL_KEY_RATE_LIMITED,
-        until_ms: now_ms.saturating_add(retry_ms.unwrap_or(POOL_RATE_LIMIT_DEFAULT_MS)),
-    })
-}
-
 /// The quota exhaustion described by a Broca error value, or None for any other error.
 /// `error` is Broca's `run.status.error` object; a bare string is read as its message.
 pub fn broca_quota_exhaustion(error: &Value, now_ms: i64) -> Option<BrocaQuotaExhaustion> {
@@ -723,14 +631,8 @@ mod tests {
         );
     }
 
-    /// Broca's credential-scoped goldens wall one credential in the order
-    /// `credential_id`, then `account_ref`, then the run's pinned key; never the
-    /// whole provider. The xAI and Code Assist goldens carry both names and wall
-    /// by `credential_id`.
     #[test]
-    fn credential_scoped_goldens_wall_one_credential_in_preference_order() {
-        const REPROBE: i64 = 3_600_000;
-        let pinned = Some("apikey:anthropic:other");
+    fn credential_scoped_goldens_distinguish_quota_from_rate_limits() {
         // Out of credit on a paid Anthropic key, named only by credential_id.
         let anthropic = billing_exhausted_anthropic_apikey_error();
         assert!(anthropic.get("account_ref").is_none());
@@ -742,38 +644,13 @@ mod tests {
             quota.credential_id.as_deref(),
             Some("apikey:anthropic:work")
         );
-        assert_eq!(
-            pool_key_wall(&anthropic, pinned, NOW, REPROBE),
-            Some(PoolKeyWall {
-                credential_id: "apikey:anthropic:work".into(),
-                kind: POOL_KEY_BILLING_EXHAUSTED,
-                until_ms: NOW + REPROBE
-            })
-        );
-        // The typed 429: retry_after_secs 0.0 is no hint, so the default cooldown.
         let limited = transient_rate_limited_credential_error();
-        assert_eq!(limited["provider_code"], POOL_KEY_RATE_LIMITED);
+        assert_eq!(limited["provider_code"], "rate_limited");
         assert!(
             broca_quota_exhaustion(&limited, NOW).is_none(),
             "a rate limit is not a quota wall"
         );
-        assert_eq!(
-            pool_key_wall(&limited, pinned, NOW, REPROBE),
-            Some(PoolKeyWall {
-                credential_id: "apikey:anthropic:work".into(),
-                kind: POOL_KEY_RATE_LIMITED,
-                until_ms: NOW + POOL_RATE_LIMIT_DEFAULT_MS
-            })
-        );
-        let mut hinted = limited.clone();
-        hinted["retry_after_secs"] = json!(17.0);
-        assert_eq!(
-            pool_key_wall(&hinted, pinned, NOW, REPROBE)
-                .unwrap()
-                .until_ms,
-            NOW + 17_000
-        );
-        // credential_id wins over account_ref on the re-pinned xAI and Code Assist goldens.
+        // The xAI and Code Assist fixtures identify the affected key by credential_id.
         for (error, credential) in [
             (billing_exhausted_xai_account_error(), "apikey:xai"),
             (code_assist_account_limit_error(), "antigravity:google"),
@@ -783,44 +660,11 @@ mod tests {
                 quota.account_scoped && !quota.is_provider_billing_wall(),
                 "{error}"
             );
-            assert_eq!(
-                pool_key_wall(&error, None, NOW, REPROBE)
-                    .unwrap()
-                    .credential_id,
-                credential
-            );
+            assert_eq!(quota.credential_id.as_deref(), Some(credential));
         }
-        // Legacy shapes without credential_id (Broca 0.3.195): account_ref next,
-        // a bare label completed from the pinned key, then the pinned key itself.
-        let mut legacy = anthropic.clone();
+        // An older reply without a credential identifies only a provider wall.
+        let mut legacy = anthropic;
         legacy.as_object_mut().unwrap().remove("credential_id");
-        assert_eq!(
-            pool_key_wall(&legacy, pinned, NOW, REPROBE)
-                .unwrap()
-                .credential_id,
-            "apikey:anthropic:other"
-        );
-        legacy["account_ref"] = json!("work");
-        assert_eq!(
-            pool_key_wall(&legacy, pinned, NOW, REPROBE)
-                .unwrap()
-                .credential_id,
-            "apikey:anthropic:work"
-        );
-        let mut raw_429 = limited.clone();
-        let raw = raw_429.as_object_mut().unwrap();
-        raw.remove("credential_id");
-        raw.remove("provider_code");
-        assert_eq!(
-            pool_key_wall(&raw_429, pinned, NOW, REPROBE)
-                .unwrap()
-                .credential_id,
-            "apikey:anthropic:other"
-        );
-        // With no key named and none pinned, the pool path walls nothing; a
-        // subscription run keeps the provider-wide reading elsewhere.
-        legacy.as_object_mut().unwrap().remove("account_ref");
-        assert_eq!(pool_key_wall(&legacy, None, NOW, REPROBE), None);
         assert!(broca_quota_exhaustion(&legacy, NOW)
             .unwrap()
             .is_provider_billing_wall());

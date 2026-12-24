@@ -699,27 +699,6 @@ async fn project_connections_and_followups_survive_record_restart_without_root_i
         .unwrap();
     assert_eq!(bodies(&b.transport, ROUTE_RECORD_COOLDOWN_OP).len(), 1);
     assert!(bodies(&a.transport, ROUTE_RECORD_COOLDOWN_OP).is_empty());
-    scoped
-        .select_legacy_panel(RouteSelectPanelInput {
-            consumer: prefrontal_core::module_name!(".athena").to_string(),
-            project_root: Some(root_a.to_string_lossy().into_owned()),
-            package_tokens: None,
-            task_id: "stored-panel-replacement".into(),
-            seed: None,
-            panel_spec: json!({"class":"AUDIT"}),
-            substrate: WorkerSubstrate::Broca,
-            exclude_route_keys: vec!["provider/old-seat".into()],
-            required_capabilities: None,
-            available_models: Vec::new(),
-            subscription_keys: Vec::new(),
-            send_id: None,
-        })
-        .await
-        .unwrap();
-    let replacements = bodies(&b.transport, ROUTE_SELECT_PANEL_OP);
-    assert_eq!(replacements.len(), 1);
-    assert_eq!(replacements[0]["params"]["project_root"], json!(root_b));
-    assert!(bodies(&a.transport, ROUTE_SELECT_PANEL_OP).is_empty());
     assert_eq!(
         *dialer.roots.lock().unwrap(),
         vec![root_b.clone(), root_a.clone(), root_b, root_a]

@@ -333,56 +333,6 @@ pub fn carry_spec_panel(
     CarriedPanel { panel, retirements }
 }
 
-/// Seats of round `round` that must ask routing before they are sent: seated in
-/// the stored panel, not sent yet this round, and without a verdict in the round
-/// before (a seat that answered last round continues without a new check). Round
-/// 0 is excluded because its panel was just chosen by routing.
-pub fn reseat_candidates(
-    panel: &[Option<PanelMember>],
-    round: i64,
-    attempts: &[LlmAttemptRecord],
-    verdicts: &[MemberVerdictRecord],
-) -> Vec<(usize, PanelMember)> {
-    if round <= 0 {
-        return Vec::new();
-    }
-    panel
-        .iter()
-        .enumerate()
-        .filter_map(|(slot, member)| Some((slot, member.as_ref()?)))
-        .filter(|(slot, _)| slot_attempts(attempts, round, *slot).next().is_none())
-        .filter(|(slot, _)| !slot_has_verdict(verdicts, round - 1, *slot))
-        .map(|(slot, member)| (slot, member.clone()))
-        .collect()
-}
-
-/// Match routing's admitted members back to candidate slots by capacity key.
-/// Several slots may pin the same model, so each admitted member admits one slot.
-/// Returns the refused slots.
-pub fn refused_reseat_slots(
-    candidates: &[(usize, PanelMember)],
-    admitted_route_keys: &[String],
-    capacity_of: impl Fn(&str) -> String,
-) -> BTreeSet<usize> {
-    let mut remaining = admitted_route_keys
-        .iter()
-        .map(|route_key| capacity_of(route_key))
-        .collect::<Vec<_>>();
-    candidates
-        .iter()
-        .filter_map(|(slot, member)| {
-            let capacity = capacity_of(&member.route_key);
-            match remaining.iter().position(|admitted| *admitted == capacity) {
-                Some(index) => {
-                    remaining.swap_remove(index);
-                    None
-                }
-                None => Some(*slot),
-            }
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -707,32 +657,5 @@ mod tests {
         reversed.reverse();
         let second = carry_spec_panel(&roster(), 0, None, &reversed, &verdicts, &BTreeSet::new());
         assert_eq!(first, second);
-    }
-
-    #[test]
-    fn reseat_candidates_are_unsent_seats_without_a_verdict_last_round() {
-        let (mut attempts, mut verdicts) = round_rows(0, &[0, 2], &[(1, "provider_error")]);
-        // Round 1 has started: slot 0 is already sent.
-        attempts.push(attempt(1, 0, LlmAttemptState::Sent, None));
-        let candidates = reseat_candidates(&roster(), 1, &attempts, &verdicts);
-        assert_eq!(
-            candidates.iter().map(|(slot, _)| *slot).collect::<Vec<_>>(),
-            vec![1]
-        );
-        assert!(reseat_candidates(&roster(), 0, &attempts, &verdicts).is_empty());
-        verdicts.push(verdict(0, 1));
-        assert!(reseat_candidates(&roster(), 1, &attempts, &verdicts).is_empty());
-    }
-
-    #[test]
-    fn refused_slots_match_admitted_members_by_capacity_one_for_one() {
-        let candidates = vec![
-            (1, seat("m1").unwrap()),
-            (3, seat("m1").unwrap()),
-            (4, seat("m4").unwrap()),
-        ];
-        let capacity = |route: &str| route.split('/').take(2).collect::<Vec<_>>().join("/");
-        let refused = refused_reseat_slots(&candidates, &["p/m1/high".to_string()], capacity);
-        assert_eq!(refused, BTreeSet::from([3, 4]));
     }
 }

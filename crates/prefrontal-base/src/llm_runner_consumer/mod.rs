@@ -2344,12 +2344,9 @@ impl LlmRunnerConsumer {
         account_routing::routes_method(description.as_deref(), method)
     }
 
-    pub async fn apikey_ownership(&self) -> account_routing::AccountOwnership {
+    pub async fn apikey_ownership(&self) -> Result<account_routing::AccountOwnership, String> {
         let runner_module = self.runner_name();
-        let description = self
-            .role_description_fresh(self.connection_epoch())
-            .await
-            .ok();
+        let description = self.role_description_fresh(self.connection_epoch()).await?;
         let follows_account_choice = match &self.connections {
             ConsumerConnections::Connected { consumer, .. } => {
                 match tokio::time::timeout(
@@ -2368,11 +2365,11 @@ impl LlmRunnerConsumer {
             #[cfg(any(test, feature = "test-support"))]
             ConsumerConnections::RawCallTest(_) => None,
         };
-        account_routing::AccountOwnership::from_sources(
+        Ok(account_routing::AccountOwnership::from_sources(
             runner_module,
-            description.as_deref(),
+            Some(&description),
             follows_account_choice,
-        )
+        ))
     }
 
     /// Like [`Self::role_description`], but keeps why the read failed so launch admission can
@@ -5970,9 +5967,13 @@ fn send_model(
                     Ok(runner) => runner,
                     Err(error) => return Some(Err(msg(format!("session.send for {provider}/{model} carries an invalid routing runner: {error}")))),
                 },
-                None => crate::routing_wire::RunnerModel::broca(
-                    provider, model, m.get("variant").and_then(Value::as_str),
-                ),
+                None => {
+                    let mut runner = crate::routing_wire::RunnerModel::broca(
+                        provider, model, m.get("variant").and_then(Value::as_str),
+                    );
+                    runner.pool = pool_provider_of(m);
+                    runner
+                }
             };
             if let Some(variant) = m.get("variant").and_then(Value::as_str) {
                 runner.variant = Some(variant.to_string());
@@ -5990,13 +5991,12 @@ fn send_model(
         .ok_or_else(|| msg("session.send payload carries no resolvable model (provider+model required by the engine)"))??;
     // The pin is a send field, not part of Broca's model object.
     let runner_pin = runner.auth.take();
-    // A key-pool target with no leased key would send on the provider's default
-    // credentials (the subscription logins). Refuse it rather than send.
-    runner.pool_session = None;
+    // A key-pool target without API-key auth could use the provider's default
+    // credentials instead of the selected pool.
     if let Some(pool) = runner.pool.take() {
         if runner_pin.is_none() {
             return Err(msg(format!(
-                "session.send for key-pool provider {pool} carries no leased key; acquire one with route.pool_acquire first"
+                "This run belongs on the API keys of {pool}, but its send names none, and without one it could use your subscription instead. Nothing was sent."
             )));
         }
         if runner_pin.as_ref().is_some_and(|pin| {
@@ -7041,11 +7041,6 @@ pub struct LlmRunnerRunState {
     /// was lost. Persisted before I/O so restart or a lost reply cannot interrupt twice.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub auth_pause_recoveries: BTreeMap<String, RecordedSend>,
-    /// The key-pool lease of the session's latest run on an explicit-only pool
-    /// provider (`anthropic-platform`), renewed while the run lives and released
-    /// when the task ends.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pool_lease: Option<PoolLeaseRecord>,
     /// The most recent worker send Broca did not accept (never sent, backpressure, a capability
     /// refusal, or a handler error such as a reused send id or an exhausted account), with the
     /// reason as Broca or the transport gave it. Cleared by the next accepted send. The effect
@@ -7357,21 +7352,9 @@ fn record_send_refusal(state: &mut LlmRunnerRunState, send_id: &str, reason: Str
     state.prune_refused_admissions();
 }
 
-/// A key leased from an explicit-only provider's pool for one run.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub struct PoolLeaseRecord {
-    /// The routing pool provider, for example `anthropic-platform`.
-    pub provider: String,
-    /// The pool session (the task id), stable across revivals.
-    pub session: String,
-    pub lease_id: String,
-    pub credential_id: String,
-}
-
 /// The routing pool provider a launch target draws its key from: `runner.pool`
 /// on a routing model object, or `pool` on a bare launch target.
-pub fn pool_provider_of(model: &Value) -> Option<String> {
+fn pool_provider_of(model: &Value) -> Option<String> {
     model
         .get("runner")
         .and_then(|runner| runner.get("pool"))
@@ -7379,17 +7362,6 @@ pub fn pool_provider_of(model: &Value) -> Option<String> {
         .and_then(Value::as_str)
         .filter(|pool| !pool.is_empty())
         .map(str::to_string)
-}
-
-/// `model` with its launch target replaced by a freshly leased key's target.
-pub fn model_with_pool_runner(model: &Value, runner: &Value) -> Value {
-    if model.get("providerID").is_some() || model.get("runner").is_some() {
-        let mut model = model.clone();
-        model["runner"] = runner.clone();
-        model
-    } else {
-        runner.clone()
-    }
 }
 
 /// The full credential id a run was pinned to, read from the recorded send that
@@ -8617,84 +8589,7 @@ pub async fn task_run_state_lock(
     }
 }
 
-/// Why a key-pool lease was not obtained before a send.
-pub enum PoolLeaseFailure {
-    /// Routing refused (for example `explicit_provider_pool_exhausted`): nothing
-    /// is sent, and nothing falls back to the subscription logins.
-    Refused {
-        code: String,
-        message: String,
-        detail: Option<Value>,
-    },
-    /// Routing could not be asked; the send is retried later.
-    Unavailable(String),
-}
-
 impl LlmRunnerEffectExecutor {
-    /// Lease a key from `pool` for the task's next run and return the task model
-    /// pinned to it. The lease is recorded in the run state so the run can be
-    /// renewed, walled on the key it used, and released.
-    pub async fn lease_pool_key(
-        &self,
-        task: &ManagerTaskRecord,
-        model: &Value,
-        pool: &str,
-        state: &mut LlmRunnerRunState,
-    ) -> Result<Value, PoolLeaseFailure> {
-        let Some(recorder) = self.routing_recorder.as_ref() else {
-            return Err(PoolLeaseFailure::Unavailable(
-                "no routing connection to lease a key".into(),
-            ));
-        };
-        let recorder = crate::routing_cooldown::task_recorder(recorder, task);
-        let target = model.get("runner").unwrap_or(model);
-        let model_id = target
-            .get("model")
-            .or_else(|| model.get("modelID"))
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string();
-        let variant = model
-            .get("variant")
-            .or_else(|| target.get("variant"))
-            .and_then(Value::as_str)
-            .map(str::to_string);
-        // The session routing leased under at selection, carried by the launch
-        // target, so selection and every send share one lease; else the task.
-        let session = target
-            .get("pool_session")
-            .and_then(Value::as_str)
-            .filter(|session| !session.is_empty())
-            .map(str::to_string)
-            .unwrap_or_else(|| task.background_task_id.clone());
-        match recorder
-            .pool_acquire(pool, &model_id, variant.as_deref(), &session)
-            .await
-        {
-            Ok(grant) => {
-                state.pool_lease = Some(PoolLeaseRecord {
-                    provider: pool.to_string(),
-                    session,
-                    lease_id: grant.lease_id.clone(),
-                    credential_id: grant.credential_id.clone(),
-                });
-                Ok(model_with_pool_runner(model, &grant.runner))
-            }
-            Err(crate::routing_cooldown::PoolCallError::Refused {
-                code,
-                message,
-                detail,
-            }) => Err(PoolLeaseFailure::Refused {
-                code,
-                message,
-                detail,
-            }),
-            Err(crate::routing_cooldown::PoolCallError::Unavailable(message)) => {
-                Err(PoolLeaseFailure::Unavailable(message))
-            }
-        }
-    }
-
     /// Keep an account-admission refusal on the intent's durable clock. The
     /// first refusal fixes the wait budget for a bounded consult or research send;
     /// a mason instead keeps its execution until admission returns or it is canceled.
@@ -10467,12 +10362,8 @@ impl crate::effect_dispatch::EffectExecutor for LlmRunnerEffectExecutor {
                 // running turn use normal delivery tracking and leave the card open.
                 let permission_follow_up = delivery == SendDelivery::Queue
                     && held_payload.get("tool_permission_steer_id").is_some();
-                // A worker on an explicit-only key pool takes a key from routing on
-                // every send that can start a run (first send, revival, takeover,
-                // continuation): a revival may move to another key and must pin it.
-                // A joining steer, a verbatim replay and a frozen request keep the
-                // key they were built with.
-                let mut pool_task = None;
+                // Only a runner that owns API-key admission can start a new worker
+                // run on a pool. Steers and replays keep their recorded admission.
                 if steer_replay.is_none()
                     && delivery != SendDelivery::Steer
                     && payload.get("broca_frozen_request").is_none()
@@ -10490,7 +10381,15 @@ impl crate::effect_dispatch::EffectExecutor for LlmRunnerEffectExecutor {
                             .and_then(Value::as_str)
                             .or_else(|| pool.as_ref().map(|_| "apikey"));
                         if method.is_some() && !state.account_ownership.contains_key(effect_id) {
-                            let ownership = self.consumer.apikey_ownership().await;
+                            let ownership = match self.consumer.apikey_ownership().await {
+                                Ok(ownership) => ownership,
+                                Err(_) if pool.is_some() => return Ok(defer_discovery()),
+                                Err(_) => account_routing::AccountOwnership::from_sources(
+                                    self.consumer.runner_name(),
+                                    None,
+                                    None,
+                                ),
+                            };
                             state
                                 .account_ownership
                                 .insert(effect_id.to_owned(), ownership);
@@ -10500,26 +10399,26 @@ impl crate::effect_dispatch::EffectExecutor for LlmRunnerEffectExecutor {
                             let ownership = &state.account_ownership[effect_id];
                             ownership.routes_method(method)
                         });
-                        let refreshed = if runner_owned {
-                            state.pool_lease = None;
-                            Ok(task.clone())
-                        } else if let Some(pool) = &pool {
-                            self.lease_pool_key(&task, &model, pool, &mut state)
-                                .await
-                                .map(|model| {
-                                    let mut leased = task.clone();
-                                    leased.model_json = Some(model.to_string());
-                                    leased
+                        use crate::routing_cooldown::PoolCallError;
+                        let admission = if let Some(pool) = &pool {
+                            if state.account_ownership[effect_id].routes_method("apikey") {
+                                Ok(())
+                            } else {
+                                Err(PoolCallError::Refused {
+                                    code: "runner_does_not_route_apikey".into(),
+                                    message: format!("This model runs on the API keys of {pool}, and the runner of this worker can't choose one of them. Nothing was sent. Start the work again with another model, or let model routing choose."),
+                                    detail: None,
                                 })
+                            }
+                        } else if runner_owned {
+                            Ok(())
                         } else {
                             self.revalidate_worker_account(&task, &model, effect_id)
                                 .await
                         };
-                        match refreshed {
-                            Ok(refreshed) => {
-                                pool_task = Some(refreshed);
-                            }
-                            Err(PoolLeaseFailure::Refused {
+                        match admission {
+                            Ok(()) => {}
+                            Err(PoolCallError::Refused {
                                 code,
                                 message,
                                 detail,
@@ -10542,18 +10441,16 @@ impl crate::effect_dispatch::EffectExecutor for LlmRunnerEffectExecutor {
                                     None,
                                 ));
                             }
-                            Err(PoolLeaseFailure::Unavailable(message)) => {
+                            Err(PoolCallError::Unavailable(message)) => {
                                 return Err(crate::effect_dispatch::DispatchError::Executor(
-                                    pool.as_deref().map_or_else(
-                                        || format!("routing couldn't check the worker's account: {message}"),
-                                        |pool| format!("key pool lease for {pool}: {message}"),
+                                    format!(
+                                        "routing couldn't check the worker's account: {message}"
                                     ),
                                 ));
                             }
                         }
                     }
                 }
-                let send_task = pool_task.as_ref().unwrap_or(&task);
                 let starts_run = delivery != SendDelivery::Steer
                     && (opens_session
                         || session_state == Some(LlmRunnerLineageRunState::Idle)
@@ -10564,7 +10461,7 @@ impl crate::effect_dispatch::EffectExecutor for LlmRunnerEffectExecutor {
                 .then(|| self.work_item_title_for_task(&task))
                 .flatten();
                 let prepared = prepare_task_worker_send_or_replay(
-                    send_task,
+                    &task,
                     work_item_title.as_deref(),
                     session,
                     effect_id,
@@ -11727,7 +11624,7 @@ pub use quota::{
     code_assist_account_limit_error, legacy_insufficient_quota_error,
 };
 pub use quota::{
-    broca_quota_exhaustion, describe_broca_run_error, is_billing_wall_code, pool_key_wall,
+    broca_quota_exhaustion, describe_broca_run_error, is_billing_wall_code,
     provider_billing_wall_update, record_short_call_terminal_wall, BrocaQuotaExhaustion,
     BILLING_EXHAUSTED,
 };
