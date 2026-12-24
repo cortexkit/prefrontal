@@ -175,14 +175,24 @@ async fn call(
     method: &str,
     params: &Value,
 ) -> Value {
+    call_within(module, route, method, params, 5).await
+}
+
+async fn call_within(
+    module: &mut ModuleHarness,
+    route: RouteHandle,
+    method: &str,
+    params: &Value,
+    seconds: u64,
+) -> Value {
     let request = serde_json::to_vec(&json!({"method": method, "params": params})).unwrap();
     let corr = module.send_request(route, request).await;
     let read = module.read_reply(route, corr);
-    match tokio::time::timeout(std::time::Duration::from_secs(5), read).await {
+    match tokio::time::timeout(std::time::Duration::from_secs(seconds), read).await {
         Ok(frame) => serde_json::from_slice(&frame.body).unwrap(),
         Err(_) => {
             module.cancel_request(route, corr).await;
-            json!({"error": "no reply in 5 seconds"})
+            json!({"error": format!("no reply in {seconds} seconds")})
         }
     }
 }
@@ -289,6 +299,59 @@ async fn a_plain_program_gets_only_the_operations_that_are_open_to_it() {
             );
         }
     }
+    module.shutdown().await;
+}
+
+/// Declaring an operation and routing it to its handler are two lists. An
+/// operation missing from the second one answers `unknown_method`, although the
+/// handler's own tests pass.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn every_declared_operation_reaches_its_handler() {
+    let (handler, _) = bind_identity_tests::session_state_fixture("opencode", true).await;
+    let mut module = ModuleHarness::start(
+        |handle| {
+            assert!(handler.inner.confirm_handle.set(handle).is_ok());
+            handler.clone()
+        },
+        std::iter::repeat_with(|| OperatorAnswer::Confirmed).take(1000),
+    )
+    .await;
+    let desktop = module
+        .bind_route(crate::operator_app_authority::desktop_bind_request(
+            903,
+            "alfonso-desktop",
+            "every-operation",
+        ))
+        .await;
+    let phone = module
+        .bind_route(
+            RouteBindRequest::new(
+                RouteHandle::detached(904, 1),
+                RouteTarget::ManagementSurface {
+                    module_id: prefrontal_core::MODULE_ID.into(),
+                },
+                subc_protocol::BindIdentity::new("fed-phone:every", "every-operation"),
+            )
+            .with_principal(Principal::Reserved {
+                module_id: "callosum".into(),
+            }),
+        )
+        .await;
+    let mut lost = Vec::new();
+    for operation in served_operations() {
+        for (caller, route) in [("the desktop app", desktop), ("a phone", phone)] {
+            // A watch may send nothing before its first change.
+            let reply = call_within(&mut module, route, &operation.name, &json!({}), 1).await;
+            if refusal_code(&reply) == Some("unknown_method") {
+                lost.push(format!("{} from {caller}: {reply}", operation.name));
+            }
+        }
+    }
+    assert!(
+        lost.is_empty(),
+        "declared, but the request never reaches a handler:\n{}",
+        lost.join("\n")
+    );
     module.shutdown().await;
 }
 
