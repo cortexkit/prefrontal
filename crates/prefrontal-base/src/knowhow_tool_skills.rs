@@ -231,7 +231,7 @@ impl ToolSkillPlan {
                 return preflighter.relay_guide_manifest(provider, root).await;
             }
         };
-        let catalog = match self.selection.runner_provider_request(provider) {
+        let mut catalog = match self.selection.runner_provider_request(provider) {
             Some(catalog) => catalog.clone(),
             None => {
                 let item = self.plan["tool_items"]
@@ -254,6 +254,11 @@ impl ToolSkillPlan {
             }
         };
         let preset = catalog.preset.as_deref().unwrap_or_default();
+        if !preflighter.cache.omits_unserved_tools(provider) {
+            preflighter
+                .name_only_served_tools(provider, root, preset, &mut catalog.params)
+                .await;
+        }
         preflighter
             .guide_manifest(provider, root, preset, &catalog.params)
             .await

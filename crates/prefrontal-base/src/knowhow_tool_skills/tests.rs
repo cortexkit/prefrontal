@@ -85,11 +85,32 @@ impl PreflightPort for GuidePort {
         Box::pin(async move {
             assert_eq!(module, PROVIDER);
             assert_eq!(request["preset"], "head");
+            let mut answer = json!({"tools": [
+                {"name":"browser_use","description":"Not the applied description","input_schema":{"type":"null"}},
+                {"name":"look_up","description":"Not the applied description","input_schema":{"type":"null"}}
+            ]});
+            let named = request["params"].get("tools").and_then(Value::as_array);
+            if named.is_some_and(|names| {
+                names
+                    .iter()
+                    .any(|name| name != "browser_use" && name != "look_up")
+            }) {
+                return Err(PreflightError::Refused {
+                    module: module.into(),
+                    code: "invalid_request".into(),
+                    message: "this request does not serve the named tool".into(),
+                    temporary: None,
+                });
+            }
+            let mut unnamed = self.params.clone();
+            let names = unnamed.as_object_mut().unwrap().remove("tools");
+            if names.is_some() && request["params"] == unnamed {
+                // Guides come only with an answer to named tools.
+                return Ok(answer);
+            }
             assert_eq!(request["params"], self.params);
-            Ok(json!({
-                "tools": [{"name":"browser_use","description":"Not the applied description","input_schema":{"type":"null"}}],
-                "capability_guides": {TAG: self.guide.lock().unwrap().clone()}
-            }))
+            answer["capability_guides"] = json!({TAG: self.guide.lock().unwrap().clone()});
+            Ok(answer)
         })
     }
 }
@@ -100,7 +121,14 @@ async fn plexus_call_key_catalog_renders_the_selected_tool_skill() {
 
     let reply = sample("tool-catalog-selection/head-tools.reply.json");
     let request = sample("tool-catalog-selection/head-tools.request.json");
-    let replies = [(request.clone(), reply.clone())];
+    let replies = [
+        (request.clone(), reply.clone()),
+        // Asked first, to learn which tools are served here.
+        (
+            json!({"preset":"head", "params":{}}),
+            sample("tool-catalog-selection/head.reply.json"),
+        ),
+    ];
     let preflighter = Preflighter::new(
         Default::default(),
         CatalogPort {
@@ -632,7 +660,8 @@ async fn a_fonso_without_choices_can_open_the_guide_of_a_direct_tool() {
                 "composition":{"providers":[
                     {"provider":PROVIDER,"tools":[
                         {"name":"browser_use","capabilities":[TAG]},
-                        {"name":"look_up","capabilities":["code.search/v1", "code.read/v1"]}
+                        {"name":"look_up","capabilities":["code.search/v1", "code.read/v1"]},
+                        {"name":"watch_build","capabilities":[]}
                     ]}
                 ]}
             }),
@@ -673,7 +702,8 @@ async fn a_fonso_without_choices_can_open_the_guide_of_a_direct_tool() {
     assert_eq!(ids, ["tool-browser-use-v1", "tool-code-search-v1"]);
 
     // Automations adds its guides only to a request that names the tools, and a plan
-    // without choices names none.
+    // without choices names none. The request leaves out `watch_build`: the provider
+    // doesn't serve it here and would refuse the whole request.
     let by_name = guide(
         json!({"profile":"fixture","tools":["browser_use","look_up"]}),
         "Guide for named tools.",

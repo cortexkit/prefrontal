@@ -1643,6 +1643,35 @@ impl<P: PreflightPort> Preflighter<P> {
             .await
     }
 
+    /// Take the names out of a guide request's `tools` that the provider doesn't
+    /// serve here. A provider refuses the whole request for one such name, and
+    /// this read isn't bound to the agent's project, so it can serve fewer tools
+    /// than the agent has. Without an answer the names stay as they are.
+    pub(crate) async fn name_only_served_tools(
+        &self,
+        module: &str,
+        cwd: &Path,
+        preset: &str,
+        params: &mut Map<String, Value>,
+    ) {
+        if !params.contains_key("tools") {
+            return;
+        }
+        let mut unnamed = params.clone();
+        remove_tools_param(&mut unnamed);
+        let Some(served) = self.guide_manifest(module, cwd, preset, &unnamed).await else {
+            return;
+        };
+        let mut none_left = false;
+        if let Some(names) = params.get_mut("tools").and_then(Value::as_array_mut) {
+            names.retain(|name| served.tools.iter().any(|tool| name == tool.name.as_str()));
+            none_left = names.is_empty();
+        }
+        if none_left {
+            remove_tools_param(params);
+        }
+    }
+
     async fn guide_manifest_request(
         &self,
         module: &str,
