@@ -1,3 +1,4 @@
+work restamp succeeded.
 id: wi_restamped
 ok: true
 expected_integration_head: main

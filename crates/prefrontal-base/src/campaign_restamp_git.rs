@@ -1,4 +1,6 @@
-use super::partial_integration::{partial_entry_matches, PartialListingPreview};
+use super::partial_integration::{
+    changed_comparison, partial_entry_matches, PartialListingPreview,
+};
 use super::*;
 use prefrontal_core::work_graph::store::WorkGraphStoreError;
 use prefrontal_core_store::{
@@ -11,8 +13,10 @@ fn refused(condition: impl std::fmt::Display) -> WorkGraphStoreError {
 
 pub fn verify_campaign_restamp(
     context: &CampaignRestampVerification,
+    campaign_id: &str,
     merged_ref: &str,
     paths_to_record: &CampaignRestampPaths,
+    comparison: Option<&str>,
 ) -> Result<CampaignRestampVerified, WorkGraphStoreError> {
     let repo = &context.repo_path;
     let branch = campaign_branch(repo, context.integration_ref.as_deref())
@@ -110,6 +114,29 @@ pub fn verify_campaign_restamp(
             differing.insert(path);
         }
     }
+    let compared = ComparedDelivery::campaign(
+        &integration.sha,
+        &resolved,
+        missing.iter().cloned().collect(),
+        differing.difference(&missing).cloned().collect(),
+    );
+    let accepted;
+    let paths_to_record = match comparison {
+        None => paths_to_record,
+        Some(id) if compared.id(campaign_id) == id => {
+            let (left_out, merged_with_changes) = compared.clone().into_lists();
+            accepted = CampaignRestampPaths {
+                merged_with_changes: Some(merged_with_changes),
+                left_out: Some(left_out),
+            };
+            &accepted
+        }
+        Some(id) => {
+            let report = save_comparison(campaign_id, &compared)?;
+            let refusal = changed_comparison(id, compared, None, &report);
+            return Err(refused(refusal.message_for_item(campaign_id)));
+        }
+    };
     let listing = PartialIntegrationPaths {
         left_out: paths_to_record.left_out.as_deref().unwrap_or_default(),
         merged_with_changes: paths_to_record
@@ -122,11 +149,22 @@ pub fn verify_campaign_restamp(
         && listing.merged_with_changes.is_empty()
         && !differing.is_empty()
     {
-        return Err(refused(format!(
-            "content differs between integration tip {} and merged_ref {resolved} {} If the campaign landed with changes, restamp again with these paths and notes.",
-            integration.sha,
-            differing_summary(&differing, &missing),
-        )));
+        let condition = format!(
+            "content differs between integration tip {} and merged_ref {resolved}",
+            integration.sha
+        );
+        if compared.lists_fit_inline() {
+            return Err(refused(format!(
+                "{condition} {} If the campaign landed with changes, restamp again with these paths and notes.{}",
+                differing_summary(&differing, &missing),
+                compared.closing_line(campaign_id),
+            )));
+        }
+        return Err(refused(long_refusal(
+            &format!("{condition}."),
+            campaign_id,
+            &compared,
+        )?));
     }
 
     let mut slice_paths = BTreeMap::new();
@@ -179,6 +217,12 @@ pub fn verify_campaign_restamp(
                     false,
                 )
                 .map_err(|error| {
+                    if !compared.lists_fit_inline() {
+                        return match long_refusal(&error.message, campaign_id, &compared) {
+                            Ok(message) => refused(message),
+                            Err(error) => error,
+                        };
+                    }
                     let unlisted: BTreeSet<_> = differing
                         .iter()
                         .filter(|path| {
@@ -194,9 +238,10 @@ pub fn verify_campaign_restamp(
                         refused(error.message)
                     } else {
                         refused(format!(
-                            "{} Remaining content differs {}",
+                            "{} Remaining content differs {}{}",
                             error.message,
-                            differing_summary(&unlisted, &missing)
+                            differing_summary(&unlisted, &missing),
+                            compared.closing_line(campaign_id),
                         ))
                     }
                 })?;
@@ -208,21 +253,38 @@ pub fn verify_campaign_restamp(
     })
 }
 
+/// Write both complete lists where a refusal can point to them.
+fn save_comparison(
+    campaign_id: &str,
+    compared: &ComparedDelivery,
+) -> Result<PathBuf, WorkGraphStoreError> {
+    integration_comparison::save_comparison_file(
+        &format!("{campaign_id}-{}", compared.id(campaign_id)),
+        &serde_json::json!({ "campaign": campaign_id, "detail": compared.detail() }),
+    )
+    .map_err(|error| refused(error.message))
+}
+
+fn long_refusal(
+    message: &str,
+    campaign_id: &str,
+    compared: &ComparedDelivery,
+) -> Result<String, WorkGraphStoreError> {
+    let report = save_comparison(campaign_id, compared)?;
+    let summary = compared.bounded_summary(message, "at merged_ref", None, &report);
+    Ok(format!(
+        "{message} {summary}{}",
+        compared.closing_line(campaign_id)
+    ))
+}
+
 fn differing_summary(differing: &BTreeSet<String>, missing: &BTreeSet<String>) -> String {
-    let (left_out, changed): (Vec<_>, Vec<_>) = differing
-        .iter()
-        .take(200)
-        .partition(|path| missing.contains(*path));
+    let (left_out, changed): (Vec<_>, Vec<_>) =
+        differing.iter().partition(|path| missing.contains(*path));
     let changed = serde_json::to_string(&changed).expect("paths serialize as JSON");
     let left_out = serde_json::to_string(&left_out).expect("paths serialize as JSON");
-    let omitted = differing.len().saturating_sub(200);
-    let suffix = if omitted > 0 {
-        format!(" {omitted} more differing paths not shown.")
-    } else {
-        String::new()
-    };
     format!(
-        "in {} paths. Changed at the merged ref (merged_with_changes): {changed}. Missing at the merged ref (left_out): {left_out}.{suffix}",
+        "in {} paths. Changed at the merged ref (merged_with_changes): {changed}. Missing at the merged ref (left_out): {left_out}.",
         differing.len()
     )
 }

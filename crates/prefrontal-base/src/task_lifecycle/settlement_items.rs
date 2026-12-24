@@ -114,6 +114,8 @@ pub struct SettlementGitPlan {
     pub landing_gap: Option<String>,
     pub landing_note: Option<String>,
     pub declared_delivery_paths: Option<Vec<String>>,
+    /// `left_out` and `merged_with_changes` of the comparison the caller accepted by id.
+    pub accepted_lists: Option<(Vec<String>, Vec<String>)>,
 }
 
 /// The owned inputs of a settlement's Git verification, so the prepare pass

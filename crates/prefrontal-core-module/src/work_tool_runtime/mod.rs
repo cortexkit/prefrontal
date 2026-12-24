@@ -88,6 +88,7 @@ fn action_parameters(action: &str) -> &'static [&'static str] {
             "replaced_by",
             "left_out",
             "merged_with_changes",
+            "comparison",
             "unintegrated",
             "unscored",
         ],
@@ -102,6 +103,7 @@ fn action_parameters(action: &str) -> &'static [&'static str] {
             "unintegrated",
             "left_out",
             "merged_with_changes",
+            "comparison",
         ],
         "rescore" => &["id", "score", "notes"],
         "stamp" => &["id", "merged_ref"],
@@ -187,7 +189,8 @@ mod restamp_tests {
                 "notes",
                 "unintegrated",
                 "left_out",
-                "merged_with_changes"
+                "merged_with_changes",
+                "comparison"
             ]
         );
     }
@@ -581,10 +584,88 @@ async fn execute_inner(
         call_stub,
     )
     .await;
-    if args["action"] == "spec" {
-        review::bound_spec_refusal(route, reply)
-    } else {
-        reply
+    match args["action"].as_str() {
+        Some("spec") => review::bound_spec_refusal(route, reply),
+        // `show` and `list` page their replies and `wait` changes nothing.
+        Some("show" | "list" | "wait") | None => reply,
+        Some(action) => bound_write_reply(route, action, reply),
+    }
+}
+
+/// Refusals of a settle or restamp that come before anything is written.
+fn records_nothing(action: &str, code: &str) -> bool {
+    matches!(action, "settle" | "restamp")
+        && (code.starts_with("partial_")
+            || matches!(
+                code,
+                "comparison_changed"
+                    | "not_integrated"
+                    | "integration_conflict"
+                    | "line_equivalence_search_cut_off"
+                    | "merged_ref_local_remote_differ"
+                    | "owner_attestation_not_integrated"
+                    | "permission_denied"
+                    | "restamp_refused"
+            ))
+}
+
+/// A write whose reply is too long must still say whether it happened, in a program too,
+/// where the size limit would otherwise replace the whole reply.
+fn bound_write_reply(
+    route: &RouteContext,
+    action: &str,
+    reply: Result<ProgramReply, ErrorBody>,
+) -> Result<ProgramReply, ErrorBody> {
+    use prefrontal_base::tool_result_pages::result;
+
+    let (payload, text) = match &reply {
+        Ok(reply) => (
+            result(
+                reply.text.clone(),
+                reply.error_code(),
+                reply.structured.clone(),
+            ),
+            reply.text.as_str(),
+        ),
+        Err(error) => (
+            crate::codemode_head_runtime::refusal_payload(error),
+            error.message.as_str(),
+        ),
+    };
+    if fits_tool_reply(&payload) {
+        return reply;
+    }
+    let root = route.caller_project_from_stamp_or_unstamped_route().folder;
+    let saved = saved_work_reply(root, text.as_bytes(), ".md");
+    let rest = format!(
+        "Its reply is over the tool limit, so only the start is shown.\n{}{saved}",
+        work_reply_preview(text)
+    );
+    match reply {
+        // One cancel can stop some executions and fail on others.
+        Ok(_) if action == "cancel" => {
+            Ok(ProgramReply::text(format!("work cancel finished. {rest}")))
+        }
+        Ok(reply) if reply.error_code().is_some() => Ok(ProgramReply::text(format!(
+            "Error: work {action} was refused. {rest}"
+        ))),
+        Ok(_) => Ok(ProgramReply::text(format!(
+            "work {action} succeeded. {rest}"
+        ))),
+        Err(error) => {
+            let nothing = if records_nothing(action, &error.code) {
+                " and nothing was recorded"
+            } else {
+                ""
+            };
+            Err(refused(
+                &error.code,
+                format!(
+                    "work {action} was refused ({}){nothing}. {rest}",
+                    error.code
+                ),
+            ))
+        }
     }
 }
 
@@ -986,6 +1067,11 @@ pub(super) fn validate(
         {
             return Some(format!("Error: {name} must be a list of strings."));
         }
+    }
+    if let Err(refusal) =
+        prefrontal_base::task_lifecycle::comparison_argument::parse(args, action == "restamp")
+    {
+        return Some(format!("Error: {refusal}"));
     }
     if !matches!(action, "run" | "spec" | "wait" | "list") && id.is_none() {
         return Some(format!("Error: work {action} requires id."));

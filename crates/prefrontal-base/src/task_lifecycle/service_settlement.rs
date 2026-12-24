@@ -1,6 +1,7 @@
 use crate::clock::now_ms;
 use crate::delivery::path_history::{declared_paths, DeliveryPathHistory};
 use crate::op_error::ManagerOpError;
+use crate::task_lifecycle::comparison_argument;
 use crate::task_lifecycle::work_delivery_items::is_commit_id_like;
 use crate::task_lifecycle::work_delivery_items::parse_work_quality_param;
 use crate::task_lifecycle::work_launch_items::RESTAMP_WRITE_LOCK;
@@ -147,7 +148,14 @@ impl WorkService {
         let (internal_doc_left_out, left_out): (Vec<String>, Vec<String>) = left_out
             .into_iter()
             .partition(|path| crate::internal_docs::is_internal_doc_left_out(path));
-        if partial
+        let comparison = comparison_argument::parse(&params, false)
+            .map_err(ManagerOpError::invalid)?
+            .map(str::to_owned);
+        if comparison.is_some() {
+            // Its two lists are filled in once the repository is read.
+            policy = crate::worktree::GitEffectPolicy::Partial;
+            partial = true;
+        } else if partial
             && left_out.is_empty()
             && merged_with_changes.is_empty()
             && !internal_doc_left_out.is_empty()
@@ -185,7 +193,7 @@ impl WorkService {
                 "unscored settlement requires merged_ref",
             ));
         }
-        if partial {
+        if partial && comparison.is_none() {
             let mut failed_rules = Vec::new();
             if merged_ref_param
                 .as_ref()
@@ -512,6 +520,15 @@ impl WorkService {
             true,
         )
         .await?;
+        // Without a delivery declaration, the owner must still name any exceptions
+        // to what they attest was integrated.
+        let derive_partial_with_notes = ((partial
+            || policy == crate::worktree::GitEffectPolicy::VerifyOnly)
+            && merged_ref_param.is_some()
+            && owner_attestation.is_none()
+            && (context.campaign_id.is_some()
+                || (context.stamp_item_id.is_none() && context.integration_ref.is_none())))
+        .then_some(has_notes);
         // The Git reads that resolve the integration head, the delivery tip and
         // a campaign slice's landing run on the blocking pool, not an async worker.
         let plan = {
@@ -525,8 +542,9 @@ impl WorkService {
             let merged_ref_param = merged_ref_param.clone();
             let expected_integration_head_param = expected_integration_head_param.clone();
             let mut declared_delivery_paths = declared_delivery_paths;
-            let left_out = left_out.clone();
-            let merged_with_changes = merged_with_changes.clone();
+            let mut left_out = left_out.clone();
+            let mut merged_with_changes = merged_with_changes.clone();
+            let records_later_edits = derive_partial_with_notes.is_some();
             let work_id = work_id.clone();
             let task_id = task_id.to_owned();
             let owner_attested = owner_attestation.is_some();
@@ -663,6 +681,27 @@ impl WorkService {
                 // commits that edit the same lines do not undo that, so when the merged
                 // ref is the branch tip the delivery is checked where it landed.
                 let mut merged_ref = requested_merged_ref.clone();
+                let mut accepted_lists = None;
+                if let Some(id) = comparison {
+                    let accepted = crate::worktree::accept_comparison(&crate::worktree::ComparisonClaim {
+                        id: &id,
+                        item_id: &work_id,
+                        repo_path: &context.repo_path,
+                        merged_ref: &requested_merged_ref,
+                        campaign_branch: campaign_branch.as_deref(),
+                        delivery_tip: &provenance_ref,
+                        delivery_base: &worktree.base_sha,
+                        declared_delivery_paths: declared_delivery_paths.as_deref(),
+                        records_later_edits,
+                        restamp: false,
+                    }).map_err(|refusal| ManagerOpError { code: refusal.code, message: refusal.message_for_item(&work_id) })?;
+                    // From here on settle uses the compared commit, not the branch name:
+                    // a branch that moves now can't bring in files nobody accepted.
+                    merged_ref = accepted.merged_commit;
+                    left_out = accepted.left_out;
+                    merged_with_changes = accepted.merged_with_changes;
+                    accepted_lists = Some((left_out.clone(), merged_with_changes.clone()));
+                }
                 let mut merged_ref_read = None;
                 let mut campaign_tip = None;
                 let mut landing_found = false;
@@ -674,7 +713,7 @@ impl WorkService {
                         slice: &work_id,
                         delivery_tip: &provenance_ref,
                         delivery_base: &worktree.base_sha,
-                        merged_ref: &requested_merged_ref,
+                        merged_ref: &merged_ref,
                         branch,
                         check_requested_ancestry: !owner_attested,
                         partial_paths: partial.then_some(crate::worktree::PartialIntegrationPaths {
@@ -729,6 +768,7 @@ impl WorkService {
                     landing_gap,
                     landing_note,
                     declared_delivery_paths,
+                    accepted_lists,
                 })
             })
             .await??
@@ -745,21 +785,15 @@ impl WorkService {
             landing_gap,
             landing_note,
             declared_delivery_paths,
+            accepted_lists,
         } = plan;
+        let (left_out, merged_with_changes) =
+            accepted_lists.unwrap_or((left_out, merged_with_changes));
         timing.phase_at("integration_head", integration_head_at);
         let effective_integration_ref = campaign_branch_ref
             .as_deref()
             .or(context.integration_ref.as_deref());
         timing.phase("delivery_provenance");
-        // Without a delivery declaration, the owner must still name any exceptions
-        // to what they attest was integrated.
-        let derive_partial_with_notes = ((partial
-            || policy == crate::worktree::GitEffectPolicy::VerifyOnly)
-            && merged_ref_param.is_some()
-            && owner_attestation.is_none()
-            && (context.campaign_id.is_some()
-                || (context.stamp_item_id.is_none() && context.integration_ref.is_none())))
-        .then_some(has_notes);
         let mut git = SettlementGitInput {
             repo_path: context.repo_path.clone(),
             merged_ref: merged_ref.clone(),
@@ -775,7 +809,9 @@ impl WorkService {
         };
         // Preparing internal docs, verifying the Git effect and reading both
         // commit trees run on the blocking pool, not an async worker.
+        let comparison_note = Arc::new(std::sync::OnceLock::new());
         let preparation = {
+            let comparison_note = Arc::clone(&comparison_note);
             let runtime = self.clone();
             let git = git.clone();
             let task_id = task_id.to_owned();
@@ -807,17 +843,24 @@ impl WorkService {
                     derive_partial_with_notes,
                 )
                 .map_err(|refusal| {
+                    let item_message = refusal.message_for_item(&work_id);
+                    let note = refusal.comparison_for_item(&work_id);
                     let message = if refusal.code == "not_integrated" {
                         // The landing diagnostic already includes the ref read, the closest
                         // campaign commit and a bounded comparison. Don't repeat them here.
                         match (landing_gap.as_deref(), merged_ref_read.as_deref()) {
-                            (Some(gap), _) => gap.to_string(),
-                            (None, Some(read)) => format!("{read}. {}", refusal.message),
-                            (None, None) => refusal.message,
+                            (Some(gap), _) => {
+                                format!("{gap}{}", note.as_deref().unwrap_or_default())
+                            }
+                            (None, Some(read)) => format!("{read}. {item_message}"),
+                            (None, None) => item_message,
                         }
                     } else {
-                        refusal.message
+                        item_message
                     };
+                    if let Some(note) = note {
+                        let _ = comparison_note.set(note);
+                    }
                     if owner_attested && refusal.code == "not_integrated" {
                         // An attestation is only as good as the containment check. Containment
                         // is judged by content, so a rebased or squashed merge can still fail
@@ -908,7 +951,8 @@ impl WorkService {
                 return Err(ManagerOpError {
                     code: "integration_conflict",
                     message: format!(
-                        "delivery {provenance_ref} conflicts with integration ref {integration_ref}. {detail}",
+                        "delivery {provenance_ref} conflicts with integration ref {integration_ref}. {detail}{}",
+                        comparison_note.get().map_or("", String::as_str),
                     ),
                 });
             }
@@ -1712,6 +1756,12 @@ impl WorkService {
             .map(|value| serde_json::from_value(value.clone()))
             .transpose()
             .map_err(|_| ManagerOpError::invalid("left_out must be a list of repository paths."))?;
+        let comparison =
+            comparison_argument::parse(&params, true).map_err(ManagerOpError::invalid)?;
+        let (mut changed_paths, mut omitted_paths) = match comparison {
+            Some(_) => (None, None),
+            None => (changed_paths, omitted_paths),
+        };
         if unintegrated
             && (params.get("merged_ref").is_some()
                 || changed_paths.is_some()
@@ -1734,8 +1784,10 @@ impl WorkService {
                     "work restamp requires notes saying why the settlement record changes.",
                 )
             })?;
-        let acceptance_correction =
-            unintegrated || changed_paths.is_some() || omitted_paths.is_some();
+        let acceptance_correction = unintegrated
+            || changed_paths.is_some()
+            || omitted_paths.is_some()
+            || comparison.is_some();
         let caller =
             opt_str(&params, "callerSessionID").or_else(|| opt_str(&params, "callerSession"));
         if self
@@ -1748,6 +1800,7 @@ impl WorkService {
             if unintegrated {
                 return Err(ManagerOpError::invalid("A campaign-wide restamp requires merged_ref; restamp each slice by its own id to record it as unintegrated."));
             }
+            let comparison = comparison.map(str::to_owned);
             let input = prefrontal_core_store::CampaignRestampInput {
                 campaign_id: work_id,
                 caller_session_id: caller.unwrap_or_default(),
@@ -1767,8 +1820,10 @@ impl WorkService {
                     let result = store.restamp_campaign(&input, |context| {
                         crate::worktree::verify_campaign_restamp(
                             context,
+                            &input.campaign_id,
                             &input.merged_ref,
                             &input.paths,
+                            comparison.as_deref(),
                         )
                     });
                     if let Ok((_, corrections)) = &result {
@@ -1865,6 +1920,65 @@ impl WorkService {
                 },
             };
         crate::execution_binding::recheck_local(&worktree)?;
+        if acceptance_correction && recorded.is_none() {
+            return Err(ManagerOpError::invalid(
+                "This item has no completed settlement to correct.",
+            ));
+        }
+        let declared_delivery_paths = context
+            .execution_task_id
+            .as_deref()
+            .map(|task| self.ctx.store.get_current_run_result(task))
+            .transpose()
+            .map_err(ManagerOpError::store)?
+            .flatten()
+            .and_then(|result| result.result_text)
+            .map(|text| crate::delivery::work_surface_delivery_value(Some(&text)))
+            .and_then(|value| {
+                value
+                    .get("changed_files")
+                    .or_else(|| value.get("changedFiles"))
+                    .and_then(Value::as_array)
+                    .cloned()
+            })
+            .map(|paths| {
+                paths
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .filter(|path| !crate::internal_docs::is_carried_path(path))
+                    .map(str::to_string)
+                    .collect::<Vec<_>>()
+            });
+        let delivery_tip = recorded
+            .as_ref()
+            .map(|record| record.provenance_ref.as_str())
+            .or(context.existing_provenance_ref.as_deref());
+        let mut checked_ref = merged_ref.clone();
+        if let Some(id) = comparison {
+            let delivery_tip = delivery_tip.ok_or_else(|| {
+                ManagerOpError::invalid("This item has no delivery to restamp against.")
+            })?;
+            let accepted = crate::worktree::accept_comparison(&crate::worktree::ComparisonClaim {
+                id,
+                item_id: &work_id,
+                repo_path: &context.repo_path,
+                merged_ref: &merged_ref,
+                campaign_branch: None,
+                delivery_tip,
+                delivery_base: &worktree.base_sha,
+                declared_delivery_paths: declared_delivery_paths.as_deref(),
+                records_later_edits: false,
+                restamp: true,
+            })
+            .map_err(|refusal| ManagerOpError {
+                code: refusal.code,
+                message: refusal.message_for_item(&work_id),
+            })?;
+            // Verify the compared commit itself, even if the branch moves meanwhile.
+            checked_ref = accepted.merged_commit;
+            changed_paths = Some(accepted.merged_with_changes);
+            omitted_paths = Some(accepted.left_out);
+        }
         let left_out = omitted_paths.as_deref().unwrap_or_else(|| {
             recorded
                 .as_ref()
@@ -1877,11 +1991,6 @@ impl WorkService {
                 .map(|record| record.merged_with_changes.as_slice())
                 .unwrap_or_default()
         });
-        if acceptance_correction && recorded.is_none() {
-            return Err(ManagerOpError::invalid(
-                "This item has no completed settlement to correct.",
-            ));
-        }
         // Advancing an integration anchor preserves the reviewer's accepted partial
         // delivery. It must not demand identical content for hand-merged paths.
         // Use the verified acceptance receipt, not a possibly incorrect stamp.
@@ -1913,30 +2022,6 @@ impl WorkService {
                 crate::worktree::ref_contains_commit(&context.repo_path, old, &merged_ref)
             });
         let partial = !left_out.is_empty() || !merged_with_changes.is_empty();
-        let declared_delivery_paths = context
-            .execution_task_id
-            .as_deref()
-            .map(|task| self.ctx.store.get_current_run_result(task))
-            .transpose()
-            .map_err(ManagerOpError::store)?
-            .flatten()
-            .and_then(|result| result.result_text)
-            .map(|text| crate::delivery::work_surface_delivery_value(Some(&text)))
-            .and_then(|value| {
-                value
-                    .get("changed_files")
-                    .or_else(|| value.get("changedFiles"))
-                    .and_then(Value::as_array)
-                    .cloned()
-            })
-            .map(|paths| {
-                paths
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .filter(|path| !crate::internal_docs::is_carried_path(path))
-                    .map(str::to_string)
-                    .collect::<Vec<_>>()
-            });
         let verified = if unintegrated {
             None
         } else {
@@ -1944,7 +2029,7 @@ impl WorkService {
                 crate::worktree::prepare_restamp_git_effect(
                     crate::worktree::VerifyAndApplyGitEffectInput {
                         repo_path: &context.repo_path,
-                        merged_ref: &merged_ref,
+                        merged_ref: &checked_ref,
                         expected_integration_head: &expected_integration_head,
                         git_effect_policy: if partial && !preserves_anchor {
                             crate::worktree::GitEffectPolicy::Partial
@@ -1961,10 +2046,7 @@ impl WorkService {
                         delivery_tip: if preserves_anchor {
                             accepted_anchor
                         } else {
-                            recorded
-                                .as_ref()
-                                .map(|record| record.provenance_ref.as_str())
-                                .or(context.existing_provenance_ref.as_deref())
+                            delivery_tip
                         },
                         delivery_base: Some(worktree.base_sha.as_str()),
                     },
@@ -1973,7 +2055,7 @@ impl WorkService {
                 )
                 .map_err(|refusal| ManagerOpError {
                     code: refusal.code,
-                    message: refusal.message,
+                    message: refusal.message_for_item(&work_id),
                 })?,
             )
         };

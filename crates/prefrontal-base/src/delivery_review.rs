@@ -2779,12 +2779,29 @@ fn delivery_review_base_with_ancestry(
         git_text(integration_repo, &["rev-parse", &integration_ref]).map_err(|error| {
             format!("review integration ref {integration_ref} is unavailable: {error}")
         })?;
-    let base = git_text(repo, &["merge-base", candidate, &integration]).map_err(|error| {
-        format!("review merge base with {integration_ref} is unavailable: {error}")
-    })?;
     let target = integration_ref
         .strip_prefix("refs/heads/")
         .unwrap_or(&integration_ref);
+    let base = match (
+        git_text(repo, &["merge-base", candidate, &integration]),
+        &recorded_commit,
+    ) {
+        (Ok(base), _) => base,
+        // Git fails without a message only when the two commits have no common
+        // ancestor, for example after the integration branch's history was rewritten.
+        (Err(error), Some(recorded)) if error.is_empty() => {
+            return Ok((
+                recorded.clone(),
+                format!("recorded base; this branch and {target} share no history"),
+                dispatch_base_is_not_ancestor,
+            ))
+        }
+        (Err(error), _) => {
+            return Err(format!(
+                "review merge base with {integration_ref} is unavailable: {error}"
+            ))
+        }
+    };
     // A worker may have been dispatched from a branch ahead of the integration branch.
     // Its inherited commits are not part of the delivery, even when the merge base is older.
     if let Some(recorded) = recorded_commit

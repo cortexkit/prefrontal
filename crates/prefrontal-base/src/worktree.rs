@@ -69,13 +69,13 @@ pub use campaign_restamp_git::verify_campaign_restamp;
 #[path = "worktree_integration_comparison.rs"]
 mod integration_comparison;
 pub use integration_comparison::comparison_path_summary;
-use integration_comparison::{
-    integration_comparison_message, partial_mismatch_with_comparison, COMPARISON_PATH_PREVIEW_LIMIT,
-};
+use integration_comparison::{integration_comparison_message, COMPARISON_PATH_PREVIEW_LIMIT};
 #[path = "worktree_partial_integration.rs"]
 mod partial_integration;
-pub(crate) use partial_integration::DerivedMergedChanges;
 pub use partial_integration::PartialIntegrationPaths;
+pub(crate) use partial_integration::{
+    accept_comparison, ComparedDelivery, ComparisonClaim, DerivedMergedChanges,
+};
 use partial_integration::{
     refuse_ignored_cortexkit_delivery_paths, uncontained_delivery_paths,
     verify_delivery_containment, verify_partial_containment, verify_partial_containment_with_paths,
@@ -897,6 +897,8 @@ pub struct Refusal {
     pub code: &'static str,
     pub message: String,
     pub detail: Option<serde_json::Value>,
+    /// The differences the caller can accept by their id instead of by listing them.
+    pub(crate) comparison: Option<Box<ComparedDelivery>>,
 }
 
 impl Refusal {
@@ -905,6 +907,7 @@ impl Refusal {
             code,
             message: message.into(),
             detail: None,
+            comparison: None,
         }
     }
 }
@@ -3322,19 +3325,8 @@ fn verify_git_effect(
                     )?);
                 }
                 Err(refusal) => {
-                    let refusal = resolved.describe_partial_refusal(
-                        input.repo_path,
-                        input.merged_ref,
-                        refusal,
-                    );
-                    return Err(partial_mismatch_with_comparison(
-                        refusal,
-                        input.repo_path,
-                        &tip_sha,
-                        &merged,
-                        input.delivery_base,
-                        declared_delivery_paths,
-                    )?);
+                    let declared = declared_delivery_paths;
+                    return Err(resolved.explain_path_refusal(&input, &tip_sha, declared, refusal)?);
                 }
             }
         };
@@ -3355,16 +3347,8 @@ fn verify_git_effect(
             ) {
                 Ok(changes) => derived_merged_with_changes = changes,
                 Err(refusal) => {
-                    let refusal =
-                        resolved.describe_partial_listing_refusal(&input, &tip_sha, refusal);
-                    return Err(partial_mismatch_with_comparison(
-                        refusal,
-                        input.repo_path,
-                        &tip_sha,
-                        &merged,
-                        input.delivery_base,
-                        declared_delivery_paths,
-                    )?);
+                    let declared = declared_delivery_paths;
+                    return Err(resolved.explain_path_refusal(&input, &tip_sha, declared, refusal)?);
                 }
             }
         }

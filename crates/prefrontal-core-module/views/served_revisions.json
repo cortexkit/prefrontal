@@ -91,6 +91,10 @@
     "template_revision": 0,
     "sha256": "cc5c7a9810dd7727252178007e9db554f2d961d339d874905a82aaa30a2f36cd"
   },
+  "tp1:work:6af043a6ad6a6df5745ac0f07f9b4ead6c5aa1a4e16079bb23d5a4e7742232cd:1": {
+    "template_revision": 3,
+    "sha256": "6e35b1333af0f227b3daacea32b42a4508f7de252b137ff637b50611ee1a9b81"
+  },
   "tp1:work:725ab6c2930a7cb6b864fddf069c84040f16dcad471563b5719f70f9105ebada:1": {
     "template_revision": 0,
     "sha256": "004a2d53219728d6a6b57f8a17c96d3d5c8530a5d51248ad9890af317e3a71aa"
@@ -178,6 +182,10 @@
   "tp2:work:5d622e8ac28e0af9df2622d47a47d639b6e57a4d5df12e5e0dde88ca0c23dcb0:1": {
     "template_revision": 3,
     "sha256": "0d903676dece05c9a616b62b9b3193da58f803ac6af7def0e4261b6580b34422"
+  },
+  "tp2:work:6af043a6ad6a6df5745ac0f07f9b4ead6c5aa1a4e16079bb23d5a4e7742232cd:1": {
+    "template_revision": 3,
+    "sha256": "4ecfc8c48a1fefd633c1962a788a1241ac0a2ec25480c2b8f1359be073c60f69"
   },
   "tp2:work:725ab6c2930a7cb6b864fddf069c84040f16dcad471563b5719f70f9105ebada:1": {
     "template_revision": 0,

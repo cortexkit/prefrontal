@@ -3874,7 +3874,7 @@
         "prefrontal:runner_head_tools/v1",
         "call.yield/v1"
       ],
-      "description": "Delegated work: masons (editing workers in their own git checkout), their items, spec campaigns and sidekick handles.\n- run {prompt, iq, eq?, title?}: launch a mason with the whole brief inline. Leave model unset. base, root, file_fence, allow_paths and attach shape its checkout.\n- run {id, prompt?}: retry an open item; a prompt is appended to its brief. The reply's first line says whether it continues the saved work or starts fresh.\n- prompt {id, prompt?}: answer the worker's open question or steer it; no text nudges it. answers fills a worker form.\n- wait {id or list, timeout_ms?}. show {id, delivery?: files|full}: review a delivery. list: open work; waiting: true lists deliveries to review.\n- settle {id, score, merged_ref}: score the first delivery once it is merged; it checks containment and doesn't merge. A partial merge names left_out and merged_with_changes; unintegrated: true accepts unmerged work. reject {id, score 0-49, notes}: bad work. discard {id}: unwanted for reasons other than quality.\n- cancel: stop an execution, an item, a campaign or a sidekick. pause and resume: hold one Model Runner worker or a whole campaign.\n- spec {draft}: fire a spec campaign from an absolute draft path; spec {id, prompt or prompt_file}: refire it with rulings. integrate sets a campaign's branch; unblock drops a slice's file-overlap waits.\n- stamp, restamp and rescore correct a settled record.\nIds: wi_ items, bg_ executions (they resolve to their item), campaign ids and sk_ sidekick handles. A refusal names its remedy. For retry and continuation rules, campaign re-arms and addenda, partial or cancelled-slice settles and restamps after a history rewrite, read knowhow(id=\"work-tool\"). On this host a wait call waits at most 100 seconds; call again to keep waiting.",
+      "description": "Delegated work: masons (editing workers in their own git checkout), their items, spec campaigns and sidekick handles.\n- run {prompt, iq, eq?, title?}: launch a mason with the whole brief inline. Leave model unset. base, root, file_fence, allow_paths and attach shape its checkout.\n- run {id, prompt?}: retry an open item; a prompt is appended to its brief. The reply's first line says whether it continues the saved work or starts fresh.\n- prompt {id, prompt?}: answer the worker's open question or steer it; no text nudges it. answers fills a worker form.\n- wait {id or list, timeout_ms?}. show {id, delivery?: files|full}: review a delivery. list: open work; waiting: true lists deliveries to review.\n- settle {id, score, merged_ref}: score the first delivery once it is merged; it checks containment and doesn't merge. A partial merge names left_out and merged_with_changes, or passes the comparison id from the refusal; unintegrated: true accepts unmerged work. reject {id, score 0-49, notes}: bad work. discard {id}: unwanted for reasons other than quality.\n- cancel: stop an execution, an item, a campaign or a sidekick. pause and resume: hold one Model Runner worker or a whole campaign.\n- spec {draft}: fire a spec campaign from an absolute draft path; spec {id, prompt or prompt_file}: refire it with rulings. integrate sets a campaign's branch; unblock drops a slice's file-overlap waits.\n- stamp, restamp and rescore correct a settled record.\nIds: wi_ items, bg_ executions (they resolve to their item), campaign ids and sk_ sidekick handles. A refusal names its remedy. For retry and continuation rules, campaign re-arms and addenda, partial or cancelled-slice settles and restamps after a history rewrite, read knowhow(id=\"work-tool\"). On this host a wait call waits at most 100 seconds; call again to keep waiting.",
       "input_schema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -3958,6 +3958,10 @@
           },
           "commit_map": {
             "description": "restamp: absolute path of git filter-repo's commit map",
+            "type": "string"
+          },
+          "comparison": {
+            "description": "settle/restamp: the cmp_ id from a refusal, instead of left_out and merged_with_changes. Accepts exactly the differences that refusal counted; needs notes",
             "type": "string"
           },
           "continue_from": {
@@ -4149,9 +4153,9 @@
         "max_ms": 120000
       },
       "result_format": "tool-result/v1",
-      "schema_digest": "5d622e8ac28e0af9df2622d47a47d639b6e57a4d5df12e5e0dde88ca0c23dcb0",
+      "schema_digest": "6af043a6ad6a6df5745ac0f07f9b4ead6c5aa1a4e16079bb23d5a4e7742232cd",
       "semantics": 1,
-      "version": "1.3.2"
+      "version": "1.4.0"
     }
   }
 }

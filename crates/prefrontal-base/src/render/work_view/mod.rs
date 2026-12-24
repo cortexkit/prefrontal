@@ -2374,7 +2374,16 @@ fn render_action_value(value: &Value, label: &str) -> String {
     let display = (label == "settled")
         .then(|| settle_reply::display_value(value))
         .flatten();
-    let value = display.as_ref().unwrap_or(value);
+    let shortened = settle_reply::shorten_lists(display.as_ref().unwrap_or(value));
+    // The roll-up below counts and groups the documents of the complete list.
+    let value = &match value.get("internalDocsRollup") {
+        Some(rollup) => {
+            let mut shortened = shortened;
+            shortened["internalDocsRollup"] = rollup.clone();
+            shortened
+        }
+        None => shortened,
+    };
     if matches!(label, "settled" | "discarded" | "rejected") {
         if let Some(rollup) = value.get("internalDocsRollup") {
             let mut display_value = value.clone();
@@ -2395,7 +2404,12 @@ fn render_action_value(value: &Value, label: &str) -> String {
             return render_value_as(&display_value, label, Nested::Readable);
         }
     }
-    render_value_as(value, label, Nested::Readable)
+    let text = render_value_as(value, label, Nested::Readable);
+    if label == "restamped" {
+        // The fields don't say on their own that the correction is now recorded.
+        return format!("work restamp succeeded.\n{text}");
+    }
+    text
 }
 
 /// One `key: value` line, or for a nested value under `Nested::Readable`, the

@@ -5086,5 +5086,304 @@
       },
       "type": "object"
     }
+  },
+  {
+    "tool": "work",
+    "schema_digest": "6af043a6ad6a6df5745ac0f07f9b4ead6c5aa1a4e16079bb23d5a4e7742232cd",
+    "semantics": 1,
+    "view": {
+      "template_revision": 3,
+      "record_schema": {
+        "name": "core.work",
+        "revision": 1,
+        "fields": {
+          "workId": "id",
+          "executionId": "id",
+          "campaignId": "id",
+          "action": "code",
+          "state": "code",
+          "model": "id",
+          "serviceTier": "code",
+          "iq": "integer",
+          "eq": "integer",
+          "score": "integer",
+          "listed": "integer"
+        }
+      },
+      "reads": [],
+      "template": {}
+    },
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "run",
+            "prompt",
+            "wait",
+            "cancel",
+            "pause",
+            "resume",
+            "show",
+            "list",
+            "settle",
+            "reject",
+            "discard",
+            "restamp",
+            "rescore",
+            "spec",
+            "stamp",
+            "integrate",
+            "unblock"
+          ],
+          "type": "string"
+        },
+        "after": {
+          "description": "list: continue a cut list from its reply",
+          "type": "string"
+        },
+        "all": {
+          "description": "list: add work that ended in the last 24 hours, and recent sidekick requests",
+          "type": "boolean"
+        },
+        "allow_paths": {
+          "description": "run: absolute paths outside the repository to pre-approve; sibling: true for a separate checkout",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "mode": {
+                "enum": [
+                  "read",
+                  "write"
+                ],
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "sibling": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "path"
+            ],
+            "type": "object"
+          },
+          "maxItems": 64,
+          "type": "array"
+        },
+        "answers": {
+          "additionalProperties": true,
+          "description": "prompt: answer a worker form by question id; omit prompt",
+          "propertyNames": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "attach": {
+          "description": "run: git-ignored regular files (not folders) in the repository to copy into the checkout, at most 20",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 20,
+          "type": "array"
+        },
+        "base": {
+          "description": "run: the ref the worker starts from",
+          "type": "string"
+        },
+        "commit_map": {
+          "description": "restamp: absolute path of git filter-repo's commit map",
+          "type": "string"
+        },
+        "comparison": {
+          "description": "settle/restamp: the cmp_ id from a refusal, instead of left_out and merged_with_changes. Accepts exactly the differences that refusal counted; needs notes",
+          "type": "string"
+        },
+        "continue_from": {
+          "description": "run: continue this bg_ execution's saved work",
+          "type": "string"
+        },
+        "delivery": {
+          "description": "show: files (stats only) or full (review package)",
+          "enum": [
+            "files",
+            "full"
+          ],
+          "type": "string"
+        },
+        "draft": {
+          "description": "spec: absolute path of the draft",
+          "type": "string"
+        },
+        "eq": {
+          "description": "judgment demand 0-100, default 0",
+          "maximum": 100,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "file_fence": {
+          "description": "run: paths the worker may change; a trailing / includes new files",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          ],
+          "description": "item, execution, campaign or sidekick handle; a list only for wait"
+        },
+        "integration_ref": {
+          "description": "integrate: an existing local branch, never a SHA",
+          "type": "string"
+        },
+        "iq": {
+          "description": "reasoning demand 0-100",
+          "maximum": 100,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "left_out": {
+          "description": "settle/restamp: delivered paths that aren't at merged_ref",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "merged_ref": {
+          "description": "settle/stamp/restamp: the ref that contains the work",
+          "type": "string"
+        },
+        "merged_with_changes": {
+          "description": "settle/restamp: delivered paths integrated with edits. Omit later edits to changes already verified as merged.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "model": {
+          "description": "leave unset; pin provider/model or provider/model:variant only when the user names one or a refusal asks for it",
+          "type": "string"
+        },
+        "notes": {
+          "description": "review notes, or the reason for a correction",
+          "type": "string"
+        },
+        "offset": {
+          "description": "show: paging offset for a long message or answer",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "paths": {
+          "description": "show: only these paths",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "prompt": {
+          "description": "the brief, a steer or answer, or spec rulings",
+          "type": "string"
+        },
+        "prompt_file": {
+          "description": "spec: absolute path of a rulings file",
+          "type": "string"
+        },
+        "range": {
+          "description": "show: diff range",
+          "type": "string"
+        },
+        "reason": {
+          "description": "pause and cancel: why",
+          "type": "string"
+        },
+        "replaced_by": {
+          "description": "settle a cancelled slice: the item that did its work",
+          "type": "string"
+        },
+        "retry_refused_provider": {
+          "description": "run retry: allow again a provider that refused on policy; the prompt replaces the brief",
+          "type": "boolean"
+        },
+        "root": {
+          "description": "run: absolute project root; restamp: the repository the rewrite changed",
+          "type": "string"
+        },
+        "score": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "0-100; reject 0-49"
+        },
+        "service_tier": {
+          "description": "run: standard, fast or ultrafast, only when the user asks; faster tiers use quota several times faster",
+          "enum": [
+            "standard",
+            "fast",
+            "ultrafast"
+          ],
+          "type": "string"
+        },
+        "timeout_ms": {
+          "description": "wait: maximum milliseconds",
+          "minimum": 0,
+          "type": "number"
+        },
+        "title": {
+          "description": "run: short title for a new item",
+          "type": "string"
+        },
+        "transcript": {
+          "description": "show: newest messages to include; 0 omits them",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "transcript_filter": {
+          "description": "show: only messages containing this text",
+          "type": "string"
+        },
+        "transcript_message": {
+          "description": "show: one listed message in full",
+          "maximum": 9007199254740991,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "unintegrated": {
+          "description": "settle/restamp: accepted without merging; needs notes",
+          "type": "boolean"
+        },
+        "unscored": {
+          "description": "settle: merged work that can't be judged; needs notes",
+          "type": "boolean"
+        },
+        "waiting": {
+          "description": "list: only deliveries waiting for review",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "type": "object"
+    }
   }
 ]

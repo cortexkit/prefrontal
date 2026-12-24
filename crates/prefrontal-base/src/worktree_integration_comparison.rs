@@ -4,7 +4,7 @@ use super::*;
 
 pub(super) const COMPARISON_PATH_PREVIEW_LIMIT: usize = 10;
 
-fn bounded_comparison_path(path: &str) -> String {
+pub(super) fn bounded_comparison_path(path: &str) -> String {
     let mut rendered = String::new();
     for character in path.escape_debug() {
         if rendered.len() + character.len_utf8() > 140 {
@@ -95,10 +95,22 @@ pub(super) fn integration_comparison_report(
             report.differing_paths.push(record);
         }
     }
+    let report_path = save_comparison_file(
+        &format!("{delivery_tip}-{merged_ref}-{compared_at}"),
+        &report,
+    )?;
+    Ok((report, report_path))
+}
+
+/// Save a comparison under the data folder, where a sweep removes old ones.
+pub(super) fn save_comparison_file(
+    name: &str,
+    report: &impl serde::Serialize,
+) -> Result<PathBuf, Refusal> {
     let report_path = crate::artifacts_v2::artifact_store_location()
         .join("integration-comparisons")
-        .join(format!("{delivery_tip}-{merged_ref}-{compared_at}.json"));
-    let bytes = serde_json::to_vec_pretty(&report)
+        .join(format!("{name}.json"));
+    let bytes = serde_json::to_vec_pretty(report)
         .map_err(|error| Refusal::new("containment_report_failed", error.to_string()))?;
     crate::private_state::write_private_atomic_attributed(
         prefrontal_core::write_ledger::Domain::Artifacts,
@@ -115,7 +127,7 @@ pub(super) fn integration_comparison_report(
             ),
         )
     })?;
-    Ok((report, report_path))
+    Ok(report_path)
 }
 
 pub(super) fn integration_comparison_message(
@@ -127,27 +139,6 @@ pub(super) fn integration_comparison_message(
     declared_delivery_paths: Option<&[String]>,
     reason: &str,
 ) -> Result<String, Refusal> {
-    let comparison = integration_comparison_for_paths(
-        repo_path,
-        delivery_tip,
-        merged_ref,
-        compared_at,
-        delivery_base,
-        declared_delivery_paths,
-    )?;
-    Ok(format!(
-        "{reason} Merge the delivery, then settle with that merge's commit or the branch that holds it. {comparison} For a conflict-resolved merge, settle listing them in merged_with_changes or left_out, with merged_ref and notes explaining why: merged_with_changes for hand-merged paths, left_out for omitted paths. {NOT_MERGED_HINT}"
-    ))
-}
-
-pub(super) fn integration_comparison_for_paths(
-    repo_path: &str,
-    delivery_tip: &str,
-    merged_ref: &str,
-    compared_at: &str,
-    delivery_base: Option<&str>,
-    declared_delivery_paths: Option<&[String]>,
-) -> Result<String, Refusal> {
     let (report, report_path) = integration_comparison_report(
         repo_path,
         delivery_tip,
@@ -157,11 +148,15 @@ pub(super) fn integration_comparison_for_paths(
         declared_delivery_paths,
         None,
     )?;
-    Ok(integration_comparison_summary(
-        &report,
-        &report_path,
-        ComparisonPreview::Paths,
-    ))
+    let comparison =
+        integration_comparison_summary(&report, &report_path, ComparisonPreview::Paths);
+    Ok(not_merged_message(reason, &comparison))
+}
+
+pub(super) fn not_merged_message(reason: &str, comparison: &str) -> String {
+    format!(
+        "{reason} Merge the delivery, then settle with that merge's commit or the branch that holds it. {comparison} For a conflict-resolved merge, settle listing them in merged_with_changes or left_out, with merged_ref and notes explaining why: merged_with_changes for hand-merged paths, left_out for omitted paths. {NOT_MERGED_HINT}"
+    )
 }
 
 pub(super) enum ComparisonPreview {
@@ -199,29 +194,4 @@ pub(super) fn integration_comparison_summary(
         report.missing_paths.len(),
         report_path.display(),
     )
-}
-
-pub(super) fn partial_mismatch_with_comparison(
-    mut refusal: Refusal,
-    repo_path: &str,
-    tip: &str,
-    merged: &str,
-    delivery_base: Option<&str>,
-    declared_delivery_paths: Option<&[String]>,
-) -> Result<Refusal, Refusal> {
-    if refusal.code == "partial_left_out_mismatch" {
-        let (_, path) = integration_comparison_report(
-            repo_path,
-            tip,
-            merged,
-            merged,
-            delivery_base,
-            declared_delivery_paths,
-            None,
-        )?;
-        refusal
-            .message
-            .push_str(&format!("\nFull per-path comparison: {}.", path.display()));
-    }
-    Ok(refusal)
 }

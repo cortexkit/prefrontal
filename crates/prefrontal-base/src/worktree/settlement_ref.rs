@@ -1,14 +1,15 @@
 use std::collections::BTreeSet;
 
 use super::integration_comparison::{
-    integration_comparison_for_paths, integration_comparison_message,
-    integration_comparison_report, integration_comparison_summary, ComparisonPreview,
+    integration_comparison_report, integration_comparison_summary, not_merged_message,
+    ComparisonPreview,
 };
-use super::partial_integration::{restamp_retry_hint, AncestorPathChanges};
+use super::partial_integration::{AncestorPathChanges, LINE_SEARCH_CUT_OFF, NO_RESTAMP_LISTS};
 use super::{
     comparison_path_summary, delivery_integrated_in, delivery_tree_remaining, git_raw, is_ancestor,
     is_full_sha, optional_commit, quote_shell_argument, resolve_commit_ref, DeliveryPathFacts,
-    GitEffectGuidance, Refusal, VerifyAndApplyGitEffectInput, COMPARISON_PATH_PREVIEW_LIMIT,
+    GitEffectGuidance, GitEffectPolicy, Refusal, VerifyAndApplyGitEffectInput,
+    COMPARISON_PATH_PREVIEW_LIMIT,
 };
 
 pub(super) struct MergedRefRead {
@@ -29,48 +30,53 @@ impl MergedRefRead {
     ) -> Result<Refusal, Refusal> {
         let repo_path = input.repo_path;
         let requested = input.merged_ref;
+        let restamp = guidance != GitEffectGuidance::Settle;
+        let compared = facts.compared(repo_path, tip_sha, &self.commit, remaining, guidance);
         if !is_ancestor(repo_path, tip_sha, &self.commit)? {
+            // A settle that finds nothing merged keeps asking for the merge.
+            let compared = compared.filter(|compared| compared.offers_id());
+            let long = compared
+                .as_ref()
+                .is_some_and(|compared| !compared.lists_fit_inline());
+            let detail = compared.as_ref().map(|compared| compared.detail());
             let reason = self.describe_missing_delivery_tip(repo_path, requested, tip_sha);
-            let message = match guidance {
-                GitEffectGuidance::Settle => integration_comparison_message(
-                    repo_path,
-                    tip_sha,
-                    &self.commit,
-                    &self.commit,
-                    input.delivery_base,
-                    declared_delivery_paths,
-                    &reason,
-                )?,
-                GitEffectGuidance::Restamp { preserves_anchor } => {
-                    let comparison = integration_comparison_for_paths(
-                        repo_path,
-                        tip_sha,
-                        &self.commit,
-                        &self.commit,
-                        input.delivery_base,
-                        declared_delivery_paths,
-                    )?;
-                    let retry = facts.restamp_content_retry(
-                        repo_path,
-                        &self.commit,
-                        remaining,
-                        preserves_anchor,
-                    );
-                    format!("{reason} {comparison}{retry}")
-                }
+            let (report, report_path) = integration_comparison_report(
+                repo_path,
+                tip_sha,
+                &self.commit,
+                &self.commit,
+                input.delivery_base,
+                declared_delivery_paths,
+                detail.as_ref(),
+            )?;
+            let preview = if long {
+                ComparisonPreview::Counts
+            } else {
+                ComparisonPreview::Paths
             };
-            return Ok(Refusal::new("not_integrated", message));
+            let comparison = integration_comparison_summary(&report, &report_path, preview);
+            let mut message = if restamp {
+                format!("{reason} {comparison}")
+            } else {
+                not_merged_message(&reason, &comparison)
+            };
+            match &compared {
+                Some(compared) => message.push_str(&compared.after_comparison(None)),
+                None if restamp => message.push_str(NO_RESTAMP_LISTS),
+                None => {}
+            }
+            let mut refusal = Refusal::new("not_integrated", message);
+            refusal.comparison = compared;
+            return Ok(refusal);
         }
 
-        let changes =
-            AncestorPathChanges::read(repo_path, tip_sha, &self.commit, facts, remaining)?;
-        let retry = changes.retry_fields(guidance);
+        let changes = AncestorPathChanges::read(repo_path, tip_sha, &self.commit, facts)?;
         let detail = serde_json::json!({
             "missing_at_merged_ref": changes.missing_at_merged_ref,
             "changed_at_landing": changes.changed_at_landing,
             "changed_later": changes.changed_later,
             "reverted_to_base": changes.reverted_to_base,
-            "retry": retry.as_ref().map(|(_, fields)| fields),
+            "retry": compared.as_ref().map(|compared| compared.fields()),
         });
         let (report, report_path) = integration_comparison_report(
             repo_path,
@@ -87,6 +93,9 @@ impl MergedRefRead {
         let mut message = format!(
             "{read}. It holds the delivery tip, but the files below need review.\n{comparison}"
         );
+        let long = compared
+            .as_ref()
+            .is_some_and(|compared| !compared.lists_fit_inline());
         for (paths, label) in [
             (
                 &changes.missing_at_merged_ref,
@@ -99,27 +108,31 @@ impl MergedRefRead {
                 "Reverted to the starting version",
             ),
         ] {
-            if !paths.is_empty() {
+            if long && !paths.is_empty() {
+                message.push_str(&format!("\n{label}: {}", paths.len()));
+            } else if !paths.is_empty() {
                 let preview = comparison_path_summary(paths.iter().map(String::as_str));
                 message.push_str(&format!("\n{label}: {preview}"));
             }
         }
-        if guidance != GitEffectGuidance::Settle {
-            if let Some((_, fields)) = retry {
-                message.push_str(&restamp_retry_hint(&fields));
-            } else {
-                message.push_str("\nRestamp with the full commit hash that contains the accepted result. To change the accepted paths, compare the original delivery instead.");
+        match &compared {
+            None if restamp => message.push_str("\nRestamp with the full commit hash that contains the accepted result. To change the accepted paths, compare the original delivery instead."),
+            None => {}
+            Some(compared) if restamp || long => {
+                message.push_str(&compared.after_comparison(None));
             }
-        } else if let Some((count, fields)) = retry {
-            let json = fields.to_string();
-            if count <= COMPARISON_PATH_PREVIEW_LIMIT && json.len() <= 1600 {
-                message.push_str(&format!("\nTo accept this result, retry with the same merged_ref, notes explaining the differences and these fields: {json}"));
-            } else {
-                message.push_str(&format!("\nTo accept this result, copy the fields from detail.retry ({count}) in the comparison file above. Keep merged_ref and add notes explaining the differences."));
+            Some(compared) => {
+                let count = compared.len();
+                if count <= COMPARISON_PATH_PREVIEW_LIMIT {
+                    message.push_str(&format!("\nTo accept this result, retry with the same merged_ref, notes explaining the differences and these fields: {}", compared.fields()));
+                } else {
+                    message.push_str(&format!("\nTo accept this result, copy the fields from detail.retry ({count}) in the comparison file above. Keep merged_ref and add notes explaining the differences."));
+                }
             }
         }
         let mut refusal = Refusal::new("not_integrated", message);
         refusal.detail = Some(detail);
+        refusal.comparison = compared;
         Ok(refusal)
     }
 
@@ -140,48 +153,90 @@ impl MergedRefRead {
         }
     }
 
-    /// Name the commit settle compared against on partial-containment refusals,
-    /// so the caller can tell a branch read at an older tip from work that
-    /// really is not on the branch.
-    pub(super) fn describe_partial_refusal(
-        &self,
-        repo_path: &str,
-        requested: &str,
-        mut refusal: Refusal,
-    ) -> Refusal {
-        if refusal.code.starts_with("partial_") {
-            refusal
-                .message
-                .push_str(&format!("\n{}.", self.describe(repo_path, requested)));
-        }
-        refusal
-    }
-
-    pub(super) fn describe_partial_listing_refusal(
+    /// Complete a refusal about the delivery's paths: name the commit that was compared,
+    /// so the caller can tell a branch read at an older tip from work that really is not
+    /// on the branch, and the file that holds the whole comparison.
+    pub(super) fn explain_path_refusal(
         &self,
         input: &VerifyAndApplyGitEffectInput<'_>,
         tip_sha: &str,
+        declared_delivery_paths: Option<&[String]>,
         mut refusal: Refusal,
-    ) -> Refusal {
+    ) -> Result<Refusal, Refusal> {
+        let save_report = |detail: Option<&serde_json::Value>| {
+            integration_comparison_report(
+                input.repo_path,
+                tip_sha,
+                &self.commit,
+                &self.commit,
+                input.delivery_base,
+                declared_delivery_paths,
+                detail,
+            )
+            .map(|(_, path)| path)
+        };
+        if refusal.code == LINE_SEARCH_CUT_OFF {
+            refusal.comparison = refusal.comparison.filter(|compared| compared.offers_id());
+            if let Some(compared) = &refusal.comparison {
+                let path = save_report(Some(&compared.detail()))?;
+                refusal
+                    .message
+                    .push_str(&compared.after_comparison(Some(&path)));
+            }
+            return Ok(refusal);
+        }
+        if !refusal.code.starts_with("partial_") {
+            return Ok(refusal);
+        }
+        let read = self.describe_partial_read(input, tip_sha, refusal.code);
+        let Some(compared) = &refusal.comparison else {
+            refusal.message.push_str(&format!("\n{read}"));
+            if refusal.code == "partial_left_out_mismatch" {
+                let path = save_report(None)?;
+                refusal
+                    .message
+                    .push_str(&format!("\nFull per-path comparison: {}.", path.display()));
+            }
+            return Ok(refusal);
+        };
+        let path = save_report(Some(&compared.detail()))?;
+        let rest = if compared.lists_fit_inline() {
+            format!(
+                "{}\n{read}\nFull per-path comparison: {}.",
+                compared.inline_lists(),
+                path.display()
+            )
+        } else {
+            let summary = compared.bounded_summary(&refusal.message, "there", Some(&read), &path);
+            format!(" {summary}")
+        };
+        refusal.message.push_str(&rest);
+        Ok(refusal)
+    }
+
+    fn describe_partial_read(
+        &self,
+        input: &VerifyAndApplyGitEffectInput<'_>,
+        tip_sha: &str,
+        code: &str,
+    ) -> String {
         let repo_path = input.repo_path;
         let requested = input.merged_ref;
         // Ancestry explains the ref read; it is not required for partial settlement.
         // Keep the path corrections even if Git cannot answer the ancestry query.
-        if matches!(
-            refusal.code,
-            "partial_left_out_mismatch"
-                | "partial_nothing_integrated"
-                | "partial_path_not_in_delivery"
-                | "partial_path_untouched"
-        ) && matches!(is_ancestor(repo_path, tip_sha, &self.commit), Ok(false))
+        if input.git_effect_policy == GitEffectPolicy::Partial
+            && matches!(
+                code,
+                "partial_left_out_mismatch"
+                    | "partial_nothing_integrated"
+                    | "partial_path_not_in_delivery"
+                    | "partial_path_untouched"
+            )
+            && matches!(is_ancestor(repo_path, tip_sha, &self.commit), Ok(false))
         {
-            refusal.message.push('\n');
-            refusal
-                .message
-                .push_str(&self.describe_missing_delivery_tip(repo_path, requested, tip_sha));
-            refusal
+            self.describe_missing_delivery_tip(repo_path, requested, tip_sha)
         } else {
-            self.describe_partial_refusal(repo_path, requested, refusal)
+            format!("{}.", self.describe(repo_path, requested))
         }
     }
 

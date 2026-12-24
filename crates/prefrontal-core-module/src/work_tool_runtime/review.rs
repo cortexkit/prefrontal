@@ -58,7 +58,7 @@ pub(super) async fn settle(work: &Work<'_>) -> Result<String, ErrorBody> {
         .arg("merged_with_changes")
         .and_then(Value::as_array)
         .is_some_and(|paths| !paths.is_empty());
-    let partial = committed_left_out || merged_with_changes;
+    let partial = committed_left_out || merged_with_changes || work.arg("comparison").is_some();
     let unintegrated = match work.arg("unintegrated") {
         None => false,
         Some(Value::Bool(value)) => *value,
@@ -118,6 +118,7 @@ pub(super) async fn settle(work: &Work<'_>) -> Result<String, ErrorBody> {
                 ("git_effect_policy", json!(policy)),
                 ("left_out", opt(work.arg("left_out"))),
                 ("merged_with_changes", opt(work.arg("merged_with_changes"))),
+                ("comparison", opt(work.arg("comparison"))),
                 ("notes", opt(work.arg("notes"))),
                 ("evaluatorSessionId", json!(work.session())),
                 ("callerDirectory", json!(work.directory())),
@@ -227,6 +228,7 @@ pub(super) async fn restamp(work: &Work<'_>) -> Result<String, ErrorBody> {
                     ("reason", notes),
                     ("merged_with_changes", opt(work.arg("merged_with_changes"))),
                     ("left_out", opt(work.arg("left_out"))),
+                    ("comparison", opt(work.arg("comparison"))),
                     ("callerSessionID", json!(work.session())),
                 ]),
             )
@@ -251,6 +253,7 @@ pub(super) async fn restamp(work: &Work<'_>) -> Result<String, ErrorBody> {
                 ),
                 ("merged_with_changes", opt(work.arg("merged_with_changes"))),
                 ("left_out", opt(work.arg("left_out"))),
+                ("comparison", opt(work.arg("comparison"))),
                 ("callerSessionID", json!(work.session())),
             ]
         },

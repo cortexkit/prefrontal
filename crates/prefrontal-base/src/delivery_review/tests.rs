@@ -4720,6 +4720,52 @@ fn integrated_delivery_keeps_worker_changes_and_labels_recorded_base() {
 }
 
 #[test]
+fn delivery_without_shared_history_is_reviewed_from_its_recorded_base() {
+    let worktree = delivery_history_fixture("rewritten-main-history", "main");
+    commit_worker_change(&worktree);
+    // Main starts over with a new first commit, as after a history rewrite.
+    let tree = git_text(&worktree.repo_root, &["rev-parse", "main^{tree}"]).unwrap();
+    let new_root = git_text(
+        &worktree.repo_root,
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t.t",
+            "commit-tree",
+            &tree,
+            "-m",
+            "new first commit",
+        ],
+    )
+    .unwrap();
+    git_text(&worktree.repo_root, &["reset", "--hard", "-q", &new_root]).unwrap();
+    let header = format!(
+        "base {} (recorded base; this branch and main share no history)",
+        short_sha(&worktree.base_sha)
+    );
+    // The branch stays reviewable after its checkout is reclaimed too.
+    for reclaimed in [false, true] {
+        if reclaimed {
+            git_text(&worktree.repo_root, &["worktree", "remove", &worktree.path]).unwrap();
+        }
+        for mode in ["files", "full"] {
+            let rendered = render_selected_review_package(
+                "wi_rewritten",
+                None,
+                Some(&worktree),
+                &json!({"delivery": mode}),
+            );
+            assert_eq!(rendered.matches(&header).count(), 1, "{mode}: {rendered}");
+            assert!(rendered.contains("src/worker.rs"), "{mode}: {rendered}");
+            assert!(rendered.contains("1 files · +1/-1"), "{mode}: {rendered}");
+            assert!(!rendered.contains("unavailable"), "{mode}: {rendered}");
+        }
+    }
+    std::fs::remove_dir_all(&worktree.repo_root).unwrap();
+}
+
+#[test]
 fn integrated_delivery_without_usable_recorded_base_uses_first_parent() {
     for recorded_state in ["missing", "nonancestor", "empty"] {
         let mut worktree = delivery_history_fixture("integrated-parent-history", "main");

@@ -6889,7 +6889,7 @@ fn settle_not_integrated_comparison_report_is_bounded_and_complete() {
         refusal.message
     );
     assert!(
-        refusal.message.contains("differing-009.txt"),
+        refusal.message.contains("differing-003.txt"),
         "{}",
         refusal.message
     );
@@ -7238,7 +7238,7 @@ fn settle_not_integrated_comparison_bounds_missing_paths() {
         refusal.message
     );
     assert!(
-        refusal.message.contains("missing-009.txt"),
+        refusal.message.contains("missing-004.txt"),
         "{}",
         refusal.message
     );
@@ -7276,9 +7276,13 @@ fn settle_campaign_and_ordinary_refusals_share_bounded_comparison_shape() {
     else {
         panic!("unmerged delivery must not have a campaign landing");
     };
-    assert_eq!(
-        ordinary.message.split_once("Merge the delivery").unwrap().1,
-        campaign.split_once("Merge the delivery").unwrap().1,
+    // An ordinary refusal goes on to say what its comparison id would accept.
+    let remedy = campaign.split_once("Merge the delivery").unwrap().1;
+    let ordinary = ordinary.message.split_once("Merge the delivery").unwrap().1;
+    let accepted = ordinary.strip_prefix(remedy).expect(ordinary);
+    assert!(
+        accepted.starts_with("\n16 delivered files differ at merged_ref: 15 are changed"),
+        "{accepted}"
     );
     assert!(campaign.contains("15 paths differing"), "{campaign}");
     assert!(campaign.contains("1 paths missing"), "{campaign}");

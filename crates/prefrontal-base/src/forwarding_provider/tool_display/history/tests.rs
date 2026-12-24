@@ -27,6 +27,7 @@ const OTHER_PUBLISHED_PINS: &[&str] = &[
     "tp1:work:a510284fd2cde74fc162d12be5149bb5e43038dab5bc2057da7c3771251ca1da:1",
     "tp1:work:0ef01bc524cc84bb441a761ca198ccb8e1ce339048ded70ff2c02f3f58f529ad:1",
     "tp1:work:5d622e8ac28e0af9df2622d47a47d639b6e57a4d5df12e5e0dde88ca0c23dcb0:1",
+    "tp1:work:6af043a6ad6a6df5745ac0f07f9b4ead6c5aa1a4e16079bb23d5a4e7742232cd:1",
     "tp1:ask:030bdd05068eadd2413204dcfc5498dd5ce6350a4bd6098cb2cda7a20bbbdd39:1",
     "tp1:ask:59f71404a7805c902437657336bf911f29c4be7efff0deff9e182bb45788a29d:1",
     "tp1:ask:b7730c6ca14ebce88fb13624c3c4f71e327a47aa29838c1ddb4aef7152fd1e1b:1",

@@ -101,6 +101,53 @@ pub(super) fn display_value(value: &Value) -> Option<Value> {
     Some(Value::Object(record))
 }
 
+/// Lists in a receipt repeat what the caller sent or what `work show` prints, and a long
+/// one would push the outcome out of the reply. Show how many entries there are and the
+/// first few. The stored record keeps them all.
+pub(super) fn shorten_lists(value: &Value) -> Value {
+    const RECORDS: usize = 20;
+    match value {
+        Value::Object(record) => record
+            .iter()
+            .map(|(key, value)| (key.clone(), shorten_field(key, value)))
+            .collect::<serde_json::Map<_, _>>()
+            .into(),
+        Value::Array(values) => {
+            let mut shown: Vec<_> = values.iter().take(RECORDS).map(shorten_lists).collect();
+            if values.len() > RECORDS {
+                shown.push(json!(format!("… and {} more", values.len() - RECORDS)));
+            }
+            shown.into()
+        }
+        scalar => scalar.clone(),
+    }
+}
+
+fn shorten_field(key: &str, value: &Value) -> Value {
+    let Some(values) = value
+        .as_array()
+        .filter(|values| values.len() > PATH_PREVIEW && values.iter().all(Value::is_string))
+    else {
+        return shorten_lists(value);
+    };
+    let noun = if matches!(key, "leftOut" | "mergedWithChanges") {
+        " paths"
+    } else {
+        ""
+    };
+    let first = values
+        .iter()
+        .take(PATH_PREVIEW)
+        .filter_map(Value::as_str)
+        .collect::<Vec<_>>()
+        .join(", ");
+    json!(format!(
+        "{}{noun}: {first} … and {} more",
+        values.len(),
+        values.len() - PATH_PREVIEW
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,7 +1,15 @@
+use super::integration_comparison::bounded_comparison_path;
 use super::*;
 
+#[path = "worktree/settlement_comparison.rs"]
+mod settlement_comparison;
 #[path = "worktree/settlement_renames.rs"]
 mod settlement_renames;
+pub(crate) use settlement_comparison::{accept_comparison, ComparedDelivery, ComparisonClaim};
+pub(super) use settlement_comparison::{changed_comparison, LISTS_MISMATCH};
+
+pub(super) const LINE_SEARCH_CUT_OFF: &str = "line_equivalence_search_cut_off";
+pub(super) const NO_RESTAMP_LISTS: &str = "\nCould not determine both path lists. Check the original delivery against the replacement commit before restamping.";
 
 pub(super) struct DeliveryPathFacts {
     pub(super) base: String,
@@ -91,25 +99,33 @@ impl DeliveryPathFacts {
             .collect()
     }
 
-    pub(super) fn restamp_content_retry(
+    /// The comparison a refusal about these uncontained paths can offer to accept.
+    pub(super) fn compared(
         &self,
         repo_path: &str,
+        tip: &str,
         merged: &str,
         remaining: &BTreeSet<String>,
-        preserves_anchor: bool,
-    ) -> String {
-        // Explicit path lists would verify against the delivery, not this anchor.
-        if !preserves_anchor {
-            if let Ok(paths) = PartialPathClassification::read(
-                repo_path,
-                &self.base,
-                merged,
-                &self.partial_paths(remaining),
-            ) {
-                return paths.restamp_retry_hint();
-            }
+        guidance: GitEffectGuidance,
+    ) -> Option<Box<ComparedDelivery>> {
+        // Path lists are verified against the original delivery, not against the
+        // accepted commit that a ref-only restamp compares.
+        let anchored = GitEffectGuidance::Restamp {
+            preserves_anchor: true,
+        };
+        if guidance == anchored {
+            return None;
         }
-        "\nCould not determine both path lists. Check the original delivery against the replacement commit before restamping.".into()
+        ComparedDelivery::read(
+            repo_path,
+            self,
+            tip,
+            merged,
+            &self.partial_paths(remaining),
+            guidance != GitEffectGuidance::Settle,
+        )
+        .ok()
+        .map(Box::new)
     }
 
     pub(super) fn integration_note(
@@ -132,7 +148,7 @@ impl DeliveryPathFacts {
         if !moved.is_empty() {
             notes.push(format!(
                 "renamed on the merged branch, contents unchanged: {}",
-                moved.join(", ")
+                partial_path_preview(moved.iter(), 10)
             ));
         }
         Ok((!notes.is_empty()).then(|| notes.join("; ")))
@@ -285,7 +301,7 @@ pub(super) fn verify_delivery_containment(
     // stop early, but the per-path partial check needs only the two trees.
     let can_derive = match &evidence {
         Ok(found) => found.is_none(),
-        Err(error) => error.code == "line_equivalence_search_cut_off",
+        Err(error) => error.code == LINE_SEARCH_CUT_OFF,
     } && conflicts
         .iter()
         .all(|(_, kind)| **kind == DeliveryConflict::Contents);
@@ -296,7 +312,8 @@ pub(super) fn verify_delivery_containment(
     if let Some(has_notes) = derive_partial_with_notes.filter(|_| can_derive) {
         let changed = derive_merged_with_changes(
             repo_path,
-            &facts.base,
+            facts,
+            tip,
             merged,
             delivery_paths.delivery.is_subset(&remaining),
             &remaining_at_merge,
@@ -307,19 +324,18 @@ pub(super) fn verify_delivery_containment(
             ));
         }
     }
-    let evidence = evidence.map_err(|mut error| match guidance {
-        GitEffectGuidance::Settle => with_cutoff_path_listing(error, &remaining_at_merge),
-        GitEffectGuidance::Restamp { preserves_anchor } => {
-            if error.code == "line_equivalence_search_cut_off" {
-                error.message.push_str(&facts.restamp_content_retry(
-                    repo_path,
-                    merged,
-                    &remaining,
-                    preserves_anchor,
-                ));
-            }
-            error
+    let evidence = evidence.map_err(|mut error| {
+        if error.code != LINE_SEARCH_CUT_OFF {
+            return error;
         }
+        error.comparison = facts.compared(repo_path, tip, merged, &remaining, guidance);
+        if guidance == GitEffectGuidance::Settle {
+            return with_cutoff_path_listing(error, &remaining_at_merge);
+        }
+        if error.comparison.is_none() {
+            error.message.push_str(NO_RESTAMP_LISTS);
+        }
+        error
     })?;
     match evidence {
         Some(evidence) => Ok(DeliveryContainment::Contained(evidence)),
@@ -455,7 +471,6 @@ pub(super) struct AncestorPathChanges {
     pub(super) changed_at_landing: Vec<String>,
     pub(super) changed_later: Vec<String>,
     pub(super) reverted_to_base: Vec<String>,
-    retry: PartialPathClassification,
 }
 
 impl AncestorPathChanges {
@@ -464,21 +479,8 @@ impl AncestorPathChanges {
         tip: &str,
         merged: &str,
         facts: &DeliveryPathFacts,
-        remaining: &BTreeSet<String>,
     ) -> Result<Self, Refusal> {
-        // A partial-settlement retry accounts only for paths not already contained.
-        // A later edit may preserve the delivery's change, and an edited rename
-        // is listed under its new name.
-        let retry = PartialPathClassification::read(
-            repo_path,
-            &facts.base,
-            merged,
-            &facts.partial_paths(remaining),
-        )?;
-        let mut changes = Self {
-            retry,
-            ..Self::default()
-        };
+        let mut changes = Self::default();
         let paths = facts.differing_delivery_paths(repo_path, tip, merged)?;
         if !paths.is_empty() {
             let entries = tree_entries_for_paths(repo_path, merged, &paths)?;
@@ -498,22 +500,6 @@ impl AncestorPathChanges {
             }
         }
         Ok(changes)
-    }
-
-    pub(super) fn retry_fields(
-        &self,
-        guidance: GitEffectGuidance,
-    ) -> Option<(usize, serde_json::Value)> {
-        let count = self.retry.left_out.len() + self.retry.merged_with_changes.len();
-        match guidance {
-            GitEffectGuidance::Settle if count != 0 => {
-                Some((count, self.retry.path_fields(false).into()))
-            }
-            GitEffectGuidance::Restamp {
-                preserves_anchor: false,
-            } => Some((count, self.retry.path_fields(true).into())),
-            _ => None,
-        }
     }
 }
 
@@ -548,7 +534,7 @@ fn manifest_version_only_conflicts(
 }
 
 /// The lists accounting for every delivered path merged_ref does not contain.
-#[derive(Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct PartialPathClassification {
     /// Missing at merged_ref, or still at the delivery's base version there.
     left_out: Vec<String>,
@@ -605,23 +591,20 @@ impl PartialPathClassification {
     }
 
     fn restamp_retry_hint(&self) -> String {
-        restamp_retry_hint(&self.path_fields(true).into())
+        let fields = serde_json::Value::Object(self.path_fields(true));
+        format!("\nIf these differences are intentional, restamp with the same merged_ref, explanatory notes and both lists below. An empty list clears the previous one; omitting it keeps the previous one.\n{fields}")
     }
-}
-
-pub(super) fn restamp_retry_hint(fields: &serde_json::Value) -> String {
-    format!("\nIf these differences are intentional, restamp with the same merged_ref, explanatory notes and both lists below. An empty list clears the previous one; omitting it keeps the previous one.\n{fields}")
 }
 
 fn derive_merged_with_changes(
     repo_path: &str,
-    base: &str,
+    facts: &DeliveryPathFacts,
+    tip: &str,
     merged: &str,
     all_differ: bool,
     remaining: &BTreeSet<String>,
 ) -> Result<Vec<String>, Refusal> {
-    let classification = PartialPathClassification::read(repo_path, base, merged, remaining)?;
-    let omitted = &classification.left_out;
+    let compared = ComparedDelivery::read(repo_path, facts, tip, merged, remaining, false)?;
     if all_differ {
         // Nothing delivered is at merged_ref unchanged, so there is no evidence the
         // delivery was merged at all: files that differ there may only have moved on
@@ -629,29 +612,32 @@ fn derive_merged_with_changes(
         // hand-merged every file names them explicitly.
         return Ok(Vec::new());
     }
+    let omitted = compared.left_out();
     if !omitted.is_empty() {
-        return Err(Refusal::new(
-            "partial_left_out_mismatch",
+        let message = if compared.lists_fit_inline() {
             format!(
                 "left_out must name these delivered files, because merged_ref lacks them or keeps them at the delivery's base version: {}.",
                 partial_path_preview(omitted.iter(), 6),
-            ) + &classification.settle_retry_hint(),
-        ));
+            )
+        } else {
+            LISTS_MISMATCH.to_owned()
+        };
+        let mut refusal = Refusal::new("partial_left_out_mismatch", message);
+        refusal.comparison = Some(Box::new(compared));
+        return Err(refusal);
     }
-    Ok(classification.merged_with_changes)
+    Ok(compared.into_lists().1)
 }
 
 fn with_cutoff_path_listing(mut error: Refusal, remaining: &BTreeSet<String>) -> Refusal {
-    if error.code == "line_equivalence_search_cut_off" {
-        let mut listing = comparison_path_summary(remaining.iter().map(String::as_str));
-        if remaining.len() > COMPARISON_PATH_PREVIEW_LIMIT {
-            listing.push_str(&format!(
-                " ({COMPARISON_PATH_PREVIEW_LIMIT} of {} delivered paths listed)",
-                remaining.len()
-            ));
-        }
-        error.message.push_str(&format!("; files that still differ: {listing}\nIf those were hand-merged or dropped, settle listing them in merged_with_changes or left_out, with merged_ref and notes. {NOT_MERGED_HINT}"));
+    let mut listing = comparison_path_summary(remaining.iter().map(String::as_str));
+    if remaining.len() > COMPARISON_PATH_PREVIEW_LIMIT {
+        listing.push_str(&format!(
+            " ({COMPARISON_PATH_PREVIEW_LIMIT} of {} delivered paths listed)",
+            remaining.len()
+        ));
     }
+    error.message.push_str(&format!("; files that still differ: {listing}\nIf those were hand-merged or dropped, settle listing them in merged_with_changes or left_out, with merged_ref and notes. {NOT_MERGED_HINT}"));
     error
 }
 
@@ -695,6 +681,9 @@ pub(super) fn verify_partial_containment_with_paths(
     let comparison =
         compare_delivery_tree_with_paths(repo_path, tip, merged, delivery_base, Some(facts))?;
     let mut remaining = facts.partial_paths(&facts.remaining(&comparison));
+    // Paths a retry must account for. Later edits that settle records on its own are
+    // added to `remaining` below, but never need the caller's acceptance.
+    let mut to_accept = remaining.clone();
     let delivered = facts.partial_paths(&facts.paths.delivery);
     let accepted = facts.partial_paths(&facts.paths.accepted);
     let mut automatic = Vec::new();
@@ -715,7 +704,9 @@ pub(super) fn verify_partial_containment_with_paths(
                 .filter(|path| !omitted(path))
                 .cloned(),
         );
-        remaining.extend(facts.partial_paths(&rejected));
+        let rejected = facts.partial_paths(&rejected);
+        to_accept.extend(rejected.iter().cloned());
+        remaining.extend(rejected);
         automatic.extend(
             automatic_eligible
                 .iter()
@@ -774,20 +765,14 @@ pub(super) fn verify_partial_containment_with_paths(
         {
             // Omission means inheritance in restamp, so even a fully contained
             // delivery needs both fields in the retry to clear the old lists.
-            let classification = if remaining.is_empty() {
-                PartialPathClassification::default()
-            } else {
-                PartialPathClassification::read(repo_path, &facts.base, merged, &remaining)?
-            };
-            refusal
-                .message
-                .push_str(&classification.restamp_retry_hint());
+            let compared = ComparedDelivery::read(repo_path, facts, tip, merged, &to_accept, true)?;
+            refusal.comparison = Some(Box::new(compared));
             Err(refusal)
         }
         // These refusals are corrected by listing exactly the uncontained paths,
         // so give the caller both complete lists instead of one group at a time.
         Err(mut refusal)
-            if !remaining.is_empty()
+            if !to_accept.is_empty()
                 && matches!(
                     refusal.code,
                     "partial_left_out_mismatch"
@@ -795,11 +780,9 @@ pub(super) fn verify_partial_containment_with_paths(
                         | "partial_path_untouched"
                 ) =>
         {
-            let classification =
-                PartialPathClassification::read(repo_path, &facts.base, merged, &remaining)?;
-            refusal
-                .message
-                .push_str(&classification.settle_retry_hint());
+            let compared =
+                ComparedDelivery::read(repo_path, facts, tip, merged, &to_accept, false)?;
+            refusal.comparison = Some(Box::new(compared));
             Err(refusal)
         }
         Err(refusal) => Err(refusal),
@@ -941,7 +924,7 @@ fn partial_path_preview<'a>(
     let omitted = paths.len().saturating_sub(limit);
     let mut preview = paths
         .take(limit)
-        .map(String::as_str)
+        .map(|path| bounded_comparison_path(path))
         .collect::<Vec<_>>()
         .join(", ");
     if omitted != 0 {
@@ -959,7 +942,10 @@ fn partial_listing_refusal_message(
     preview: PartialListingPreview,
 ) -> String {
     const PATH_LIMIT: usize = 6;
-    let limit = match preview {
+    // With many files unaccounted for, the reply's space goes to the counts and to the
+    // name of the file that holds every path.
+    let max_bytes = if unlisted.len() > 20 { 500 } else { 1_500 };
+    let mut limit = match preview {
         PartialListingPreview::PerList => 20,
         PartialListingPreview::Shared => {
             let groups = [
@@ -971,7 +957,31 @@ fn partial_listing_refusal_message(
             PATH_LIMIT / groups.into_iter().filter(|count| *count != 0).count()
         }
     };
-    let mut message = String::from("left_out and merged_with_changes don't match merged_ref.");
+    loop {
+        let message = partial_listing_groups(
+            unlisted,
+            not_in_delivery,
+            contained,
+            untouched,
+            untouched_summary,
+            limit,
+        );
+        if message.len() <= max_bytes || limit <= 1 {
+            return message;
+        }
+        limit /= 2;
+    }
+}
+
+fn partial_listing_groups(
+    unlisted: &[String],
+    not_in_delivery: &[&String],
+    contained: &[String],
+    untouched: &[String],
+    untouched_summary: &str,
+    limit: usize,
+) -> String {
+    let mut message = String::from(LISTS_MISMATCH);
     if !unlisted.is_empty() {
         message.push_str(&format!(
             " Unlisted files: {} (they differ at merged_ref; add each to merged_with_changes or left_out).",

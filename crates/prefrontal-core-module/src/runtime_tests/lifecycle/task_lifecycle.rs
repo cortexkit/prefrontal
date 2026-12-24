@@ -19209,6 +19209,172 @@ async fn review_parent_answer_never_aborts_the_replacement_session() {
         assert_eq!(record.merged_with_changes, hand_merged);
     }
 
+    const LARGE_FOLDER: &str = "crates/example-component-with-a-long-name/tests/fixtures/recorded-conversations/";
+
+    /// Commit a delivery of 600 files with long names, then a merge that changes 540 of
+    /// them and drops 60. One more file arrives unchanged. Returns the merge and both lists.
+    fn large_partial_delivery(
+        rt: &ManagerRuntime,
+        task: &str,
+        worktree: &crate::worktree::TaskWorktree,
+    ) -> (String, Vec<String>, Vec<String>) {
+        let changed: Vec<String> = (0..540)
+            .map(|index| format!("{LARGE_FOLDER}case-{index:03}-with-a-descriptive-name.json"))
+            .collect();
+        let omitted: Vec<String> = (0..60)
+            .map(|index| format!("docs/generated/reference-pages-for-each-command/page-{index:03}.md"))
+            .collect();
+        let write = |root: &str, path: &str, contents: String| {
+            let path = Path::new(root).join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, contents).unwrap();
+        };
+        for path in changed.iter().chain(&omitted) {
+            write(&worktree.path, path, format!("delivered {path}\n"));
+        }
+        write(&worktree.path, "contained.txt", "delivered\n".into());
+        settle_git(&worktree.path, &["add", "--all"]);
+        settle_git(&worktree.path, &["commit", "-qm", "large delivery"]);
+        let tip = settle_git(&worktree.path, &["rev-parse", "HEAD"]);
+        let declared: Vec<&str> = changed.iter().chain(&omitted).map(String::as_str)
+            .chain(["contained.txt"]).collect();
+        record_settle_delivery_declaration(rt, task, &tip, &declared);
+        for path in &changed {
+            write(&worktree.repo_root, path, format!("re-recorded {path}\n"));
+        }
+        write(&worktree.repo_root, "contained.txt", "delivered\n".into());
+        settle_git(&worktree.repo_root, &["add", "--all"]);
+        settle_git(&worktree.repo_root, &["commit", "-qm", "squashed with changes"]);
+        (settle_git(&worktree.repo_root, &["rev-parse", "HEAD"]), changed, omitted)
+    }
+
+    fn comparison_id(message: &str) -> String {
+        let (_, rest) = message.split_once("comparison=\"").unwrap_or_else(|| panic!("no id in {message}"));
+        rest.split('"').next().unwrap().to_owned()
+    }
+
+    /// The whole reply a refusal becomes, with the copy of its text that programs read.
+    fn assert_short_refusal(refusal: &ManagerOpError, changed: &[String], omitted: &[String]) {
+        let message = &refusal.message;
+        let reply = prefrontal_base::tool_result_pages::result(
+            message.clone(), Some(refusal.code), Some(json!({"code": refusal.code, "message": message})),
+        ).to_string();
+        assert!(reply.len() < 4_096, "{} bytes: {message}", reply.len());
+        for expected in ["600 delivered files differ", "540 are changed (merged_with_changes)", "60 are missing",
+            &format!("{LARGE_FOLDER} (540)"), "docs/generated/reference-pages-for-each-command/ (60)", omitted[0].as_str()] {
+            assert!(message.contains(expected), "{expected:?} missing from {message}");
+        }
+        let path = message.split_whitespace().map(|word| word.trim_end_matches('.'))
+            .find(|word| word.contains("integration-comparisons")).unwrap_or_else(|| panic!("{message}"));
+        let report: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        assert_eq!(report["detail"]["retry"], json!({"left_out": omitted, "merged_with_changes": changed}));
+    }
+
+    #[tokio::test]
+    async fn settle_accepts_a_large_comparison_by_the_id_its_short_refusal_gives() {
+        let rt = runtime();
+        let task = "bg_large_comparison";
+        let (worktree, item) = record_settlement_reclaim_fixture(&rt, task);
+        let (merged, changed, omitted) = large_partial_delivery(&rt, task, &worktree);
+        let request = json!({"id":item,"idempotency_key":"large-comparison","merged_ref":merged,
+            "work_quality":80,"notes":"fixtures were re-recorded, pages are generated"});
+        let refusal = rt.work_settle_op(request.clone()).await.unwrap_err();
+        assert_eq!(refusal.code, "partial_left_out_mismatch", "{refusal:?}");
+        assert_short_refusal(&refusal, &changed, &omitted);
+        let id = comparison_id(&refusal.message);
+
+        // A wrong list and a settle without notes name the same comparison.
+        let mut wrong_list = request.clone();
+        wrong_list["git_effect_policy"] = json!("partial");
+        wrong_list["left_out"] = json!([omitted[0]]);
+        let mut no_notes = request.clone();
+        no_notes.as_object_mut().unwrap().remove("notes");
+        for again in [wrong_list, no_notes] {
+            let again = rt.work_settle_op(again).await.unwrap_err();
+            assert_short_refusal(&again, &changed, &omitted);
+            assert_eq!(comparison_id(&again.message), id, "{again:?}");
+        }
+
+        // The id stops counting once merged_ref names another commit.
+        std::fs::write(Path::new(&worktree.repo_root).join(&changed[0]), "changed once more\n").unwrap();
+        settle_git(&worktree.repo_root, &["commit", "-qam", "later edit"]);
+        let mut moved = request.clone();
+        moved["merged_ref"] = json!(settle_git(&worktree.repo_root, &["rev-parse", "HEAD"]));
+        moved["comparison"] = json!(id);
+        let refused = rt.work_settle_op(moved).await.unwrap_err();
+        assert_eq!(refused.code, "comparison_changed", "{refused:?}");
+        assert!(refused.message.contains("nothing was recorded"), "{refused:?}");
+        assert_short_refusal(&refused, &changed, &omitted);
+        assert_ne!(comparison_id(&refused.message), id);
+        assert!(rt.store.latest_settlement(&item).unwrap().is_none());
+        assert_eq!(rt.store.get_item(&item).unwrap().unwrap().status, WorkItemStatus::Open);
+
+        let mut accept = request;
+        accept["comparison"] = json!(id);
+        let settled = rt.work_settle_op(accept).await.unwrap();
+        assert_eq!(settled["outcome"], "settled", "{settled}");
+        let record = rt.store.latest_settlement(&item).unwrap().unwrap();
+        assert_eq!(record.resolved_merged_ref, merged);
+        assert_eq!(record.left_out, omitted);
+        assert_eq!(record.merged_with_changes, changed);
+    }
+
+    #[tokio::test]
+    async fn settle_gives_no_comparison_id_when_no_delivered_file_is_merged() {
+        let rt = runtime();
+        let (item, mut request) = settle_automatic_partial_fixture(&rt, "bg_unmerged_comparison", None, false);
+        let refusal = rt.work_settle_op(request.clone()).await.unwrap_err();
+        assert!(!refusal.message.contains("cmp_"), "{refusal:?}");
+        // A made-up id doesn't produce a usable one either.
+        request["comparison"] = json!("cmp_0123456789abcdef");
+        let refusal = rt.work_settle_op(request).await.unwrap_err();
+        assert_eq!(refusal.code, "comparison_changed", "{refusal:?}");
+        assert!(!refusal.message.contains("comparison=\"cmp_"), "{refusal:?}");
+        assert!(rt.store.latest_settlement(&item).unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn restamp_accepts_a_large_comparison_by_id_and_its_receipt_says_so_first() {
+        let rt = runtime();
+        let task = "bg_large_restamp";
+        let (worktree, item) = record_settlement_reclaim_fixture(&rt, task);
+        let (merged, changed, omitted) = large_partial_delivery(&rt, task, &worktree);
+        let tip = settle_git(&worktree.path, &["rev-parse", "HEAD"]);
+        let _blocker = claim_worktree_op_slot(&rt.worktree_ops_in_flight, task).unwrap();
+        rt.work_settle_op(json!({"id":item,"idempotency_key":"settle-before-large-restamp","merged_ref":tip,
+            "git_effect_policy":"accept_unintegrated","work_quality":82,"notes":"not merged yet",
+            "callerSessionID":"ses_owner"})).await.unwrap();
+        let mut request = json!({"id":item,"idempotency_key":"large-restamp","merged_ref":merged,
+            "notes":"landed as one squashed commit","callerSessionID":"ses_owner"});
+        let refusal = rt.work_restamp_op(request.clone()).await.unwrap_err();
+        assert_eq!(refusal.code, "not_integrated", "{refusal:?}");
+        assert_short_refusal(&refusal, &changed, &omitted);
+        let mut wrong_list = request.clone();
+        wrong_list["left_out"] = json!([omitted[0]]);
+        let mismatch = rt.work_restamp_op(wrong_list).await.unwrap_err();
+        assert_eq!(mismatch.code, "partial_left_out_mismatch", "{mismatch:?}");
+        assert_short_refusal(&mismatch, &changed, &omitted);
+        assert_eq!(comparison_id(&mismatch.message), comparison_id(&refusal.message));
+
+        request["comparison"] = json!("cmp_0123456789abcdef");
+        let stale = rt.work_restamp_op(request.clone()).await.unwrap_err();
+        assert_eq!(stale.code, "comparison_changed", "{stale:?}");
+        assert!(rt.store.list_work_stamp_corrections(&item).unwrap().is_empty());
+        request["comparison"] = json!(comparison_id(&stale.message));
+        let corrected = rt.work_restamp_op(request).await.unwrap();
+        assert_eq!(corrected["correction"]["leftOut"], json!(omitted));
+        assert_eq!(corrected["correction"]["mergedWithChanges"], json!(changed));
+        let record = rt.store.latest_settlement(&item).unwrap().unwrap();
+        assert!(record.integrated);
+        assert_eq!(record.left_out, omitted);
+
+        let rendered = rt.dispatch("work.render_value", json!({"value": corrected, "label": "restamped"})).await.unwrap();
+        let text = rendered["rendered_text"].as_str().unwrap();
+        assert!(text.starts_with("work restamp succeeded.\n"), "{text}");
+        assert!(text.contains("mergedWithChanges: 540 paths: ") && text.contains("and 530 more"), "{text}");
+        assert!(text.len() < 8_192, "{} bytes", text.len());
+    }
+
     #[tokio::test]
     async fn settle_automatic_partial_keeps_explicit_lists_exact() {
         let rt = runtime();

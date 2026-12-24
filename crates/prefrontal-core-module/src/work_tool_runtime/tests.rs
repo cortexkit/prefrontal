@@ -208,6 +208,124 @@ async fn work_restamp_campaign_forwards_both_lists_and_requires_notes() {
     assert_eq!(reply.text, "restamped campaign");
 }
 
+/// A program's reply after the size limit that replaces an unpaged reply.
+fn program_payload(reply: Result<ProgramReply, ErrorBody>) -> Value {
+    let outcome = match reply {
+        Ok(reply) => {
+            let code = reply.error_code();
+            crate::codemode_head_runtime::bound_unpaged_result(tool_result(
+                reply.text,
+                code,
+                reply.structured,
+            ))
+        }
+        Err(error) => crate::codemode_head_runtime::refusal(error),
+    };
+    match outcome {
+        HandlerOutcome::Response(body) => serde_json::from_slice(&body).unwrap(),
+        other => panic!("expected a tool result, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn recorded_restamp_with_545_long_paths_says_so_first_also_in_a_program() {
+    let (handler, route) =
+        crate::bind_identity_tests::session_state_fixture_with_manager("pi", true, |_| {}).await;
+    let state = handler.state().unwrap();
+    let paths = |count: usize, kind: &str| {
+        (0..count)
+            .map(|index| format!("crates/example-component-with-a-long-name/tests/fixtures/recorded-conversations/{kind}-{index:03}-with-a-descriptive-name.json"))
+            .collect::<Vec<_>>()
+    };
+    let (changed, omitted) = (paths(485, "changed"), paths(60, "omitted"));
+    let args = json!({
+        "action": "restamp", "id": "ct_campaign", "merged_ref": "main", "notes": "squashed",
+        "merged_with_changes": changed, "left_out": omitted,
+    });
+    for program in [false, true] {
+        let reply = execute_inner(
+            &state,
+            &route,
+            &args,
+            "restamp",
+            1,
+            None,
+            None,
+            program,
+            Some(Box::new(|method, params| match method {
+                "work.restamp" => Some(Ok(json!({
+                    "outcome": "restamped",
+                    "corrections": [{
+                        "itemId": "wi_slice",
+                        "mergedWithChanges": params["merged_with_changes"],
+                        "leftOut": params["left_out"],
+                    }],
+                }))),
+                // The real renderer writes the receipt.
+                "work.render_value" => None,
+                _ => panic!("unexpected operation {method}"),
+            })),
+        )
+        .await;
+        let payload = program_payload(reply);
+        assert_eq!(payload["isError"], false, "{payload}");
+        let text = payload["content"][0]["text"].as_str().unwrap();
+        assert!(text.starts_with("work restamp succeeded.\n"), "{text}");
+        assert!(text.contains("mergedWithChanges: 485 paths: "), "{text}");
+        assert!(text.contains("leftOut: 60 paths: "), "{text}");
+        assert!(text.len() < 8_192, "{} bytes", text.len());
+    }
+}
+
+#[tokio::test]
+async fn oversized_write_reply_still_says_whether_it_wrote() {
+    let (handler, route) =
+        crate::bind_identity_tests::session_state_fixture_with_manager("pi", true, |_| {}).await;
+    let state = handler.state().unwrap();
+    let args = json!({"action": "restamp", "id": "ct_campaign", "merged_ref": "main", "notes": "squashed"});
+    let long = format!("first line\n{}", "one more line\n".repeat(5_000));
+    let cases = [
+        (None, "work restamp succeeded. "),
+        (
+            Some("partial_left_out_mismatch"),
+            "partial_left_out_mismatch: work restamp was refused (partial_left_out_mismatch) and nothing was recorded. ",
+        ),
+        // A store failure can follow the write, so the reply must not promise anything.
+        (
+            Some("store_error"),
+            "store_error: work restamp was refused (store_error). ",
+        ),
+    ];
+    for (code, start) in cases {
+        let sent = long.clone();
+        let reply = execute_inner(
+            &state,
+            &route,
+            &args,
+            "restamp",
+            1,
+            None,
+            None,
+            true,
+            Some(Box::new(move |method, _| {
+                Some(match (method, code) {
+                    ("work.restamp", Some(code)) => Err(refused(code, sent.clone())),
+                    ("work.restamp", None) => Ok(json!({})),
+                    _ => Ok(json!({"rendered_text": sent})),
+                })
+            })),
+        )
+        .await;
+        let payload = program_payload(reply);
+        assert_eq!(payload["isError"], code.is_some(), "{payload}");
+        let text = payload["content"][0]["text"].as_str().unwrap();
+        assert!(text.starts_with(start), "{text}");
+        assert!(text.contains("first line"), "{text}");
+        let saved = text.rsplit_once("Full reply saved to ").unwrap().1;
+        assert!(std::fs::read_to_string(saved).unwrap().contains(&long));
+    }
+}
+
 #[tokio::test]
 async fn work_restamp_commit_map_forwards_root_map_and_caller_without_id() {
     let (handler, route) =

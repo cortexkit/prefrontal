@@ -1135,11 +1135,13 @@ async fn campaign_restamp_uses_the_recorded_branch_upstream_as_target() {
 }
 
 #[tokio::test]
-async fn campaign_restamp_content_refusal_lists_up_to_two_hundred_paths() {
+async fn campaign_restamp_accepts_a_large_comparison_by_the_id_its_short_refusal_gives() {
     let mut fixture = Fixture::new();
-    let paths = (0..201)
-        .map(|index| format!("different-{index:03}.txt"))
+    let folder = "crates/example-component-with-a-long-name/tests/fixtures/recorded-conversations";
+    let paths = (0..600)
+        .map(|index| format!("{folder}/different-{index:03}-with-a-descriptive-name.json"))
         .collect::<Vec<_>>();
+    std::fs::create_dir_all(fixture.repo.join(folder)).unwrap();
     for path in &paths {
         std::fs::write(fixture.repo.join(path), "shipping difference\n").unwrap();
     }
@@ -1156,14 +1158,52 @@ async fn campaign_restamp_content_refusal_lists_up_to_two_hundred_paths() {
             )],
         )
         .unwrap();
-    let error = fixture.restamp("owner").await.unwrap_err();
-    assert!(error.message.contains("different-000.txt"), "{error:?}");
-    assert!(error.message.contains("different-010.txt"), "{error:?}");
-    assert!(error.message.contains("different-199.txt"), "{error:?}");
-    assert!(!error.message.contains("different-200.txt"), "{error:?}");
-    assert!(
-        error.message.contains("1 more differing paths not shown"),
-        "{error:?}"
-    );
+    let id = |message: &str| {
+        let (_, rest) = message.split_once("comparison=\"").unwrap();
+        rest.split('"').next().unwrap().to_owned()
+    };
+    let wrong_list = json!({"left_out": [paths[0]]});
+    let mut ids = Vec::new();
+    for options in [
+        json!({}),
+        wrong_list,
+        json!({"comparison": "cmp_0123456789abcdef"}),
+    ] {
+        let error = fixture
+            .restamp_with("owner", options.clone())
+            .await
+            .unwrap_err();
+        assert!(
+            error.message.len() < 2_048,
+            "{} bytes for {options}: {error:?}",
+            error.message.len()
+        );
+        assert!(
+            error.message.contains("600 delivered files differ")
+                && error.message.contains("600 are changed"),
+            "{error:?}"
+        );
+        let report = error
+            .message
+            .split_whitespace()
+            .map(|word| word.trim_end_matches('.'))
+            .find(|word| word.contains("integration-comparisons"))
+            .unwrap();
+        let report: Value = serde_json::from_slice(&std::fs::read(report).unwrap()).unwrap();
+        assert_eq!(
+            report["detail"]["retry"],
+            json!({"left_out": [], "merged_with_changes": paths})
+        );
+        ids.push(id(&error.message));
+    }
+    assert!(ids.iter().all(|id| *id == ids[0]), "{ids:?}");
     fixture.assert_unchanged();
+
+    fixture
+        .restamp_with("owner", json!({"comparison": ids[0]}))
+        .await
+        .unwrap();
+    assert_eq!(fixture.stamp("s2"), Some(fixture.release.clone()));
+    let corrections = fixture.store.list_work_stamp_corrections("s2").unwrap();
+    assert_eq!(corrections[0].merged_with_changes.as_ref(), Some(&paths));
 }

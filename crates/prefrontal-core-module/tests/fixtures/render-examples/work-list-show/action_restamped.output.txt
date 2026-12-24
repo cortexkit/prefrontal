@@ -1,2 +1,3 @@
+work restamp succeeded.
 id: wi_restamped
 ok: true
