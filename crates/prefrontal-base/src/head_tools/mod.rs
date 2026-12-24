@@ -2,6 +2,7 @@
 
 mod call_control;
 pub use call_control::RelayCallControl;
+use prefrontal_core::held_memory::HeldBytes;
 pub mod late_results;
 mod plugin_programs;
 mod route_log;
@@ -259,6 +260,62 @@ pub struct HeadTools {
     omitted_tool_warnings: crate::fetch_plan::preflight::OmittedToolWarnings,
     /// Provider answers kept between programs (see `run_catalog_cache`).
     run_catalogs: Arc<run_catalog_cache::RunCatalogCache>,
+}
+
+impl HeadTools {
+    pub fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        report.measured("head_tools.catalogs", &self.catalogs, |catalogs, meter| {
+            let providers: usize = catalogs
+                .providers
+                .values()
+                .map(|p| p.held_bytes(meter))
+                .sum();
+            let abilities: usize = catalogs
+                .provider_capabilities
+                .values()
+                .map(|abilities| abilities.held_bytes(meter))
+                .sum();
+            let keys: usize = catalogs
+                .providers
+                .keys()
+                .map(|key| key.held_bytes(meter))
+                .sum();
+            // Four maps use the same keys.
+            (catalogs.providers.len(), providers + abilities + keys * 4)
+        });
+        report.measured(
+            "head_tools.session_tools",
+            &self.catalogs,
+            |catalogs, meter| {
+                let snapshots = catalogs.snapshots.iter().map(|(session, snapshot)| {
+                    let carrier = snapshot.carrier_tools.get();
+                    std::mem::size_of::<Snapshot>()
+                        + session.held_bytes(meter)
+                        + snapshot.root.held_bytes(meter)
+                        + snapshot.tools.held_bytes(meter)
+                        + carrier.map_or(0, |tools| tools.held_bytes(meter))
+                });
+                let bytes: usize = snapshots.sum();
+                (
+                    catalogs.snapshots.len(),
+                    bytes + catalogs.head_snapshots.held_bytes(meter),
+                )
+            },
+        );
+        report.measured(
+            "head_tools.catalog_log",
+            &self.catalogs,
+            |catalogs, meter| {
+                (
+                    catalogs.empty_catalog_logged.len() + catalogs.empty_run_catalog_logged.len(),
+                    catalogs.empty_catalog_logged.held_bytes(meter)
+                        + catalogs.empty_run_catalog_logged.held_bytes(meter)
+                        + catalogs.late_discovery_errors_logged.held_bytes(meter),
+                )
+            },
+        );
+        self.run_catalogs.held_memory(report);
+    }
 }
 
 pub fn error(code: &str, message: impl Into<String>) -> ErrorBody {

@@ -54,10 +54,10 @@ pub fn log_degraded_once(
     served_revision: &str,
     error: &str,
 ) -> bool {
-    let mut logged = LOGGED_FAILING_SOURCES
-        .get_or_init(|| Mutex::new(HashSet::new()))
-        .lock()
-        .expect("lock LOGGED_FAILING_SOURCES");
+    let mut logged =
+        prefrontal_core::held_memory::once("persona.failing_sources", &LOGGED_FAILING_SOURCES)
+            .lock()
+            .expect("lock LOGGED_FAILING_SOURCES");
 
     let is_first = logged.insert(failing_source.to_string());
     if is_first {
@@ -70,8 +70,7 @@ pub fn log_degraded_once(
 
 /// Check if a failing source hash has been logged.
 pub fn has_logged_failing_source(failing_source: &str) -> bool {
-    LOGGED_FAILING_SOURCES
-        .get_or_init(|| Mutex::new(HashSet::new()))
+    prefrontal_core::held_memory::once("persona.failing_sources", &LOGGED_FAILING_SOURCES)
         .lock()
         .map(|logged| logged.contains(failing_source))
         .unwrap_or(false)
@@ -79,9 +78,9 @@ pub fn has_logged_failing_source(failing_source: &str) -> bool {
 
 /// Clear logged failing sources (for test isolation).
 pub fn clear_logged_failing_sources() {
-    if let Ok(mut logged) = LOGGED_FAILING_SOURCES
-        .get_or_init(|| Mutex::new(HashSet::new()))
-        .lock()
+    if let Ok(mut logged) =
+        prefrontal_core::held_memory::once("persona.failing_sources", &LOGGED_FAILING_SOURCES)
+            .lock()
     {
         logged.clear();
     }

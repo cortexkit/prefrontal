@@ -456,6 +456,20 @@ pub(crate) struct AccessTiming {
 thread_local! {
     static WRITERS_ON_THREAD: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
+impl AccessTiming {
+    /// The table reserves room for every label it can hold when the store opens,
+    /// and each entry carries its recent samples inline.
+    pub(crate) fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        report.measured("store.access_timing", &self.table, |table, _| {
+            let room = table.entries.capacity() * std::mem::size_of::<Entry>();
+            (
+                table.entries.len(),
+                prefrontal_core::held_memory::allocation(room),
+            )
+        });
+    }
+}
+
 impl Default for AccessTiming {
     fn default() -> Self {
         Self {

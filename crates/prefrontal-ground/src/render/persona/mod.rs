@@ -20,6 +20,13 @@ pub struct EnvironmentFacts {
     pub timezone: String,
     pub locale: String,
 }
+prefrontal_core::held_bytes!(EnvironmentFacts {
+    cwd,
+    platform,
+    date,
+    timezone,
+    locale
+});
 
 #[derive(Debug, Clone)]
 pub struct MaterialTicket {
@@ -41,12 +48,17 @@ struct SessionState {
     frozen_context_env: Value,
     retained: bool,
 }
+prefrontal_core::held_bytes!(SessionState {
+    environment,
+    frozen_context_env
+});
 
 #[derive(Debug, Default)]
 pub struct PersonaDeliveryState {
     next_epoch: u64,
     sessions: BTreeMap<String, SessionState>,
 }
+prefrontal_core::held_bytes!(entries(sessions) PersonaDeliveryState { sessions });
 
 impl PersonaDeliveryState {
     pub fn prepare_request(
@@ -190,7 +202,7 @@ impl PersonaDeliveryState {
 
 fn shared_state() -> &'static Mutex<PersonaDeliveryState> {
     static STATE: OnceLock<Mutex<PersonaDeliveryState>> = OnceLock::new();
-    STATE.get_or_init(|| Mutex::new(PersonaDeliveryState::default()))
+    prefrontal_core::held_memory::once("persona.delivery_sessions", &STATE)
 }
 
 pub fn prepare_material_request(params: &Value) -> Result<(Value, Option<MaterialTicket>), String> {

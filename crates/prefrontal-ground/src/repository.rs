@@ -96,7 +96,16 @@ fn config_value(config: &Path, key: &str) -> ConfigValue {
 
 pub fn for_root(root: &Path) -> Option<Repository> {
     static CACHE: OnceLock<RepositoryCache> = OnceLock::new();
-    CACHE.get_or_init(RepositoryCache::default).get(root)
+    CACHE
+        .get_or_init(|| {
+            prefrontal_core::held_memory::register(|report| {
+                if let Some(cache) = CACHE.get() {
+                    report.collection("git.repositories", &cache.entries);
+                }
+            });
+            RepositoryCache::default()
+        })
+        .get(root)
 }
 
 fn config_paths(root: &Path) -> Vec<PathBuf> {
@@ -133,6 +142,7 @@ pub struct Repository {
     pub owner: String,
     pub name: String,
 }
+prefrontal_core::held_bytes!(Repository { host, owner, name });
 
 /// Extract public repository coordinates, never URL credentials or a transport port.
 pub fn parse_remote(remote: &str) -> Option<Repository> {

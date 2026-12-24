@@ -465,8 +465,7 @@ pub fn log_core_defect(session: &str, code: &str, detail: Option<&Value>) -> boo
         return false;
     }
     static LOGGED: OnceLock<Mutex<BTreeSet<(String, String)>>> = OnceLock::new();
-    let first = LOGGED
-        .get_or_init(Default::default)
+    let first = prefrontal_core::held_memory::once("runner.retention_log", &LOGGED)
         .lock()
         .map(|mut logged| logged.insert((session.to_owned(), code.to_owned())))
         .unwrap_or(true);

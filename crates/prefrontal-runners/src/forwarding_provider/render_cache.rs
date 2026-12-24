@@ -14,6 +14,15 @@ pub(super) struct RenderKey {
     pub runner_capabilities: Value,
 }
 
+impl prefrontal_core::held_memory::HeldBytes for RenderKey {
+    fn held_bytes(&self, meter: &mut prefrontal_core::held_memory::Meter) -> usize {
+        // The resolved text is a few names; the tool lists are the large part.
+        self.arguments.held_bytes(meter)
+            + self.served.held_bytes(meter)
+            + self.runner_capabilities.held_bytes(meter)
+    }
+}
+
 #[derive(Default)]
 struct State {
     served: Option<(bool, ServedTools)>,
@@ -23,11 +32,18 @@ struct State {
     #[cfg(any(test, feature = "test-support"))]
     served_builds: usize,
 }
+prefrontal_core::held_bytes!(entries(answers) State { served, answers });
 
 /// Bounded, process-local memoization of pure catalog rendering. Authorization and
 /// persona resolution still run on every fetch; only equal resolved inputs reuse bytes.
 #[derive(Default)]
 pub struct CatalogRenderCache(Mutex<State>);
+
+impl CatalogRenderCache {
+    pub fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        report.collection("catalog.renders", &self.0);
+    }
+}
 
 impl CatalogRenderCache {
     pub fn served(&self, modules: &[Value]) -> ServedTools {

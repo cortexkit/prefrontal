@@ -7,6 +7,7 @@
 //! client's route cache warm, and the runner's last `role.describe` answer is
 //! kept beside it.
 
+use prefrontal_core::held_memory::{HeldBytes, TryHold, LOCK_WAIT};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -32,6 +33,11 @@ pub struct RunnerHeadPortKey {
     pub scope_epoch: u64,
     pub module: String,
 }
+prefrontal_core::held_bytes!(RunnerHeadPortKey {
+    agent_id,
+    scope_ref,
+    module
+});
 
 /// A cached daemon connection with the runner's last describe answer.
 pub struct RunnerHeadConnection<C> {
@@ -93,6 +99,28 @@ type Slot<C> = Arc<tokio::sync::Mutex<Option<Arc<RunnerHeadConnection<C>>>>>;
 /// open two connections, and calls for other heads never wait.
 pub struct RunnerHeadPortCache<C> {
     slots: Mutex<HashMap<RunnerHeadPortKey, Slot<C>>>,
+}
+
+impl<C> RunnerHeadPortCache<C> {
+    pub fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        report.nested(
+            "runner_head.connections",
+            &self.slots,
+            |slots, meter| {
+                let keys = slots.keys().map(|key| key.held_bytes(meter)).sum();
+                (keys, slots.values().cloned().collect::<Vec<_>>())
+            },
+            |slot, meter| {
+                let connection = slot.try_hold(LOCK_WAIT, Clone::clone).flatten();
+                connection.map_or(0, |connection| {
+                    connection
+                        .describe
+                        .try_hold(LOCK_WAIT, |describe| describe.held_bytes(meter))
+                        .unwrap_or(0)
+                })
+            },
+        );
+    }
 }
 
 impl<C> Default for RunnerHeadPortCache<C> {

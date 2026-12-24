@@ -138,6 +138,15 @@ fn invalid_paired_desktop_claim(route: Option<&RouteContext>) -> bool {
     route.is_some_and(|route| route.harness.starts_with("fed-app:")) && !paired_app_caller(route)
 }
 
+/// A program of the person on this computer: a plain connection or the desktop
+/// app, without the scope of a Fonso, a worker or a flow, and not relayed from a
+/// phone or a paired computer.
+pub(super) fn local_program(route: &RouteContext) -> bool {
+    route.scope.is_none()
+        && !route.fed_operator
+        && (crate::runner_head_maintenance::terminal_route(route) || operator_desktop(route))
+}
+
 fn paired_computer_route(route: &RouteContext) -> bool {
     route.harness.starts_with("fed-computer:")
 }
@@ -439,6 +448,35 @@ mod tests {
                 kind,
             )),
             ..route(Some(Principal::Direct), "opencode", "ses_scoped")
+        }
+    }
+
+    #[test]
+    fn only_unscoped_programs_on_this_computer_are_local() {
+        let terminal = route(Some(Principal::Direct), "script", "any");
+        let desktop = RouteContext {
+            daemon_stamped_desktop: true,
+            ..terminal.clone()
+        };
+        for local in [&terminal, &desktop] {
+            assert!(local_program(local));
+        }
+        let scoped_desktop = RouteContext {
+            scope: scoped(ScopeKind::Head).scope,
+            ..desktop
+        };
+        for other in [
+            scoped(ScopeKind::Head),
+            scoped(ScopeKind::Worker),
+            scoped(ScopeKind::Ephemeral),
+            scoped_desktop,
+            route(reserved("callosum"), "fed-phone:fp", "ckios"),
+            route(reserved("callosum"), "fed-app:fp", "desktop"),
+            route(reserved("callosum"), "fed-computer:fp", "computer"),
+            route(reserved("basal"), "basal", "flow"),
+            route(None, "script", "any"),
+        ] {
+            assert!(!local_program(&other), "{}", other.harness);
         }
     }
 

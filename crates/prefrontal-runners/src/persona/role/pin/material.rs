@@ -27,6 +27,7 @@ pub struct PinnedRoleMaterial {
     #[serde(default)]
     pub source_capture_json: Option<String>,
 }
+prefrontal_core::held_bytes!(serialized: PinnedRoleMaterial);
 
 impl PinnedRoleMaterial {
     #[allow(clippy::too_many_arguments)]

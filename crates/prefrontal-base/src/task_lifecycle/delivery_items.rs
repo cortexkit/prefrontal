@@ -84,6 +84,11 @@ pub struct QueuedTask {
     /// place: the worker still holds its own, or is paused.
     pub refused_send: bool,
 }
+prefrontal_core::held_bytes!(QueuedTask {
+    model_key,
+    project,
+    project_root
+});
 
 pub use crate::llm_runner_consumer::refused_send::SlotPrompt;
 

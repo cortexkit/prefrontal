@@ -4955,7 +4955,7 @@ fn first_skipped_display_event(session_id: &str, event_type: &str) -> bool {
     static SEEN: std::sync::OnceLock<
         std::sync::Mutex<std::collections::HashSet<(String, String)>>,
     > = std::sync::OnceLock::new();
-    SEEN.get_or_init(Default::default)
+    prefrontal_core::held_memory::once("runner.skipped_display_log", &SEEN)
         .lock()
         .expect("display log poisoned")
         .insert((session_id.to_string(), event_type.to_string()))
@@ -6441,8 +6441,7 @@ pub fn map_status_snapshot(
 fn log_unknown_pause_once(reason: &str) {
     static SEEN: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> =
         std::sync::OnceLock::new();
-    if SEEN
-        .get_or_init(Default::default)
+    if prefrontal_core::held_memory::once("runner.pause_log", &SEEN)
         .lock()
         .expect("pause log poisoned")
         .insert(reason.to_string())
@@ -11435,6 +11434,7 @@ mod control_unit;
 pub mod credential_refusal;
 mod ephemeral_routes;
 pub mod full_message;
+mod held_memory;
 pub mod oneshot;
 pub mod provider_message;
 pub use provider_message::{is_account_changed, is_previous_process_ended_unsealed};
@@ -11701,8 +11701,7 @@ fn log_short_variant_fallback_once(lane: &str, params: &Value, fallback: Option<
         "{lane}:{}/{}",
         params["model"]["provider"], params["model"]["model"]
     );
-    if SEEN
-        .get_or_init(Default::default)
+    if prefrontal_core::held_memory::once("runner.short_variant_log", &SEEN)
         .lock()
         .unwrap_or_else(|p| p.into_inner())
         .insert(key)

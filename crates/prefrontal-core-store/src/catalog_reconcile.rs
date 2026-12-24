@@ -32,6 +32,11 @@ pub struct Selections {
     /// Names whose pins at the locked incarnation are not eligible as head personas.
     pub detach_personas: BTreeSet<String>,
 }
+prefrontal_core::held_bytes!(entries(locked, persona_versions, detach_personas) Selections {
+    locked,
+    persona_versions,
+    detach_personas,
+});
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct DetachClear {

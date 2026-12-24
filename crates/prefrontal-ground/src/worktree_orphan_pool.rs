@@ -98,7 +98,9 @@ pub fn sweep(store: &AlfonsoCoreStore, root: &Path, containers: &[(PathBuf, Path
         return;
     }
     static CURSORS: OnceLock<Mutex<HashMap<PathBuf, PathBuf>>> = OnceLock::new();
-    let mut cursors = CURSORS.get_or_init(Default::default).lock().unwrap();
+    let mut cursors = prefrontal_core::held_memory::once("worktree.orphan_cursors", &CURSORS)
+        .lock()
+        .unwrap();
     let start = cursors.get(&root).map_or(0, |cursor| {
         candidates.partition_point(|path| path <= cursor)
     });
@@ -224,7 +226,7 @@ fn remove_unowned_checkout(
 
 fn failures() -> &'static Mutex<HashSet<PathBuf>> {
     static FAILURES: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
-    FAILURES.get_or_init(Default::default)
+    prefrontal_core::held_memory::once("worktree.failed_removals", &FAILURES)
 }
 
 pub fn failed_removal(path: &Path) -> bool {

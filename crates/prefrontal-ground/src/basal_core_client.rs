@@ -5,6 +5,7 @@
 //! generations; this client transports them unchanged on a resend. A lost reply
 //! permits replay only when the operation's contract makes it safe.
 
+use prefrontal_core::held_memory::HeldBytes;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -2028,6 +2029,23 @@ pub struct BasalCoreClient {
     registration_refusals:
         std::sync::Mutex<std::collections::HashMap<RegistrationKey, (ErrorBody, Instant)>>,
     refused_registration_recheck: Duration,
+}
+
+impl BasalCoreClient {
+    pub fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        report.measured(
+            "flow.persona_registrations",
+            &self.persona_registrations,
+            |keys, meter| {
+                let hashes: usize = keys.iter().map(|key| key.hash.held_bytes(meter)).sum();
+                (
+                    keys.len(),
+                    hashes + keys.capacity() * std::mem::size_of::<RegistrationKey>(),
+                )
+            },
+        );
+        self.persona_approvals.held_memory(report);
+    }
 }
 
 /// How long refused bytes wait before basal is asked to register them again. Basal refuses a

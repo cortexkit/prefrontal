@@ -28,6 +28,15 @@ pub enum MessageOrder {
     OpenCodeId(String),
 }
 
+impl crate::held_memory::HeldBytes for MessageOrder {
+    fn held_bytes(&self, meter: &mut crate::held_memory::Meter) -> usize {
+        match self {
+            Self::Ordinal(_) => 0,
+            Self::OpenCodeId(id) => id.held_bytes(meter),
+        }
+    }
+}
+
 impl Serialize for MessageOrder {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         // Canonical seq is a legacy string field on the wire. A core upgrade
@@ -340,6 +349,7 @@ pub struct CanonicalMessage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<CanonicalMessageError>,
 }
+crate::held_bytes!(serialized: CanonicalMessage);
 
 impl CanonicalMessage {
     pub fn identity(&self) -> Option<String> {

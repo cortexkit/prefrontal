@@ -40,9 +40,8 @@ static IN_MEMORY_GOOD_HISTORY: OnceLock<
 /// Clear in-memory good history (for test isolation).
 pub fn clear_good_history_memory() {
     super::super::retention::clear_published_memory();
-    if let Ok(mut hist) = IN_MEMORY_GOOD_HISTORY
-        .get_or_init(|| Mutex::new(HashMap::new()))
-        .lock()
+    if let Ok(mut hist) =
+        prefrontal_core::held_memory::once("persona.good_history", &IN_MEMORY_GOOD_HISTORY).lock()
     {
         hist.clear();
     }
@@ -50,9 +49,8 @@ pub fn clear_good_history_memory() {
 
 /// Record a good revision in memory.
 pub fn record_good_revision_in_memory(record: RoleGoodRevisionRecord) {
-    if let Ok(mut hist) = IN_MEMORY_GOOD_HISTORY
-        .get_or_init(|| Mutex::new(HashMap::new()))
-        .lock()
+    if let Ok(mut hist) =
+        prefrontal_core::held_memory::once("persona.good_history", &IN_MEMORY_GOOD_HISTORY).lock()
     {
         let queue = hist
             .entry((record.role_id.clone(), record.resolution_scope.clone()))
@@ -76,10 +74,10 @@ pub fn retain_good_revision_memory(
     resolution_scope: &str,
     cap: usize,
 ) -> Result<Vec<String>, String> {
-    let mut history = IN_MEMORY_GOOD_HISTORY
-        .get_or_init(|| Mutex::new(HashMap::new()))
-        .lock()
-        .map_err(|_| "good history memory lock poisoned".to_string())?;
+    let mut history =
+        prefrontal_core::held_memory::once("persona.good_history", &IN_MEMORY_GOOD_HISTORY)
+            .lock()
+            .map_err(|_| "good history memory lock poisoned".to_string())?;
     let evicted = store.evict_oldest_good_revisions(role_id, resolution_scope, cap)?;
     let retained = store.list_role_good_revisions(role_id, resolution_scope)?;
     if let Some(queue) = history.get_mut(&(role_id.to_string(), resolution_scope.to_string())) {
@@ -115,15 +113,16 @@ pub fn fetch_good_revisions(
     }
 
     // Fall back to in-memory history if store has no rows:
-    Ok(IN_MEMORY_GOOD_HISTORY
-        .get_or_init(|| Mutex::new(HashMap::new()))
-        .lock()
-        .ok()
-        .and_then(|h| {
-            h.get(&(role_id.to_string(), resolution_scope.to_string()))
-                .map(|q| q.iter().rev().cloned().collect())
-        })
-        .unwrap_or_default())
+    Ok(
+        prefrontal_core::held_memory::once("persona.good_history", &IN_MEMORY_GOOD_HISTORY)
+            .lock()
+            .ok()
+            .and_then(|h| {
+                h.get(&(role_id.to_string(), resolution_scope.to_string()))
+                    .map(|q| q.iter().rev().cloned().collect())
+            })
+            .unwrap_or_default(),
+    )
 }
 
 /// The hop in the history walk that successfully rendered and served.

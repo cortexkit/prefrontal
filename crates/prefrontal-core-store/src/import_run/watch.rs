@@ -3,6 +3,8 @@ use std::future::poll_fn;
 use std::sync::{Arc, Mutex, Weak};
 use std::task::{Poll, Waker};
 
+use prefrontal_core::held_memory::{TryHold, LOCK_WAIT};
+
 use super::*;
 
 /// App-visible row fields. Call checkpoints need not wake the desktop or queue
@@ -116,6 +118,29 @@ type Subscription = (String, Weak<Mutex<Queue>>);
 pub(crate) struct ImportFeed(Mutex<Vec<Subscription>>);
 
 impl ImportFeed {
+    /// The changes queued for open import watches. A change is counted in full
+    /// for its own size only: its text is a handful of names.
+    pub(crate) fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        report.nested(
+            "store.import_watches",
+            &self.0,
+            |subscriptions, _| {
+                let queues: Vec<_> = subscriptions
+                    .iter()
+                    .filter_map(|(_, queue)| queue.upgrade())
+                    .collect();
+                (0, queues)
+            },
+            |queue, _| {
+                queue
+                    .try_hold(LOCK_WAIT, |queue| {
+                        queue.events.len() * std::mem::size_of::<ImportChange>()
+                    })
+                    .unwrap_or(0)
+            },
+        );
+    }
+
     fn subscribe(&self, id: &str) -> ImportWatch {
         let queue = Arc::new(Mutex::new(Queue::default()));
         let mut subscriptions = self.0.lock().unwrap();

@@ -15,6 +15,11 @@ pub struct ItemKey {
     pub box_id: Option<String>,
     pub epoch: i64,
 }
+prefrontal_core::held_bytes!(ItemKey {
+    owner_agent_id,
+    item_id,
+    box_id
+});
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -29,6 +34,7 @@ pub enum BoardItem {
     },
     Unknown,
 }
+prefrontal_core::held_bytes!(serialized: BoardItem);
 
 impl BoardItem {
     pub(super) fn from_target(target: records::ItemWaitTarget) -> Self {
@@ -74,10 +80,17 @@ impl BoardItem {
 #[derive(Default)]
 pub(crate) struct Cache(Mutex<HashMap<ItemKey, CachedItem>>);
 
+impl Cache {
+    pub(crate) fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        report.collection("store.fleet_board_waits", &self.0);
+    }
+}
+
 struct CachedItem {
     started: Instant,
     item: Option<BoardItem>,
 }
+prefrontal_core::held_bytes!(CachedItem { item });
 
 impl Cache {
     fn get(&self, key: &ItemKey) -> Option<Option<BoardItem>> {

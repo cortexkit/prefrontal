@@ -6,6 +6,7 @@
 //! lifecycle event, a host status read, or a persisted busy/idle reading from
 //! a runner-hosted head supplies their activity and observation time.
 
+use prefrontal_core::held_memory::HeldBytes;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -80,12 +81,19 @@ pub struct SessionActivityTracker {
     changed: watch::Sender<u64>,
 }
 
+impl SessionActivityTracker {
+    pub fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        report.collection("session.activity", &self.sessions);
+    }
+}
+
 #[derive(Debug, Default)]
 struct SessionObservation {
     activity: Option<(SessionActivity, i64)>,
     observed_at_ms: Option<i64>,
     probe: Option<Arc<()>>,
 }
+prefrontal_core::held_bytes!(none: SessionObservation);
 
 impl Default for SessionActivityTracker {
     fn default() -> Self {
@@ -280,6 +288,20 @@ impl Drop for ActivityProbe<'_> {
 #[derive(Debug, Default)]
 pub struct SessionSignals {
     senders: Mutex<HashMap<String, watch::Sender<u64>>>,
+}
+
+impl SessionSignals {
+    pub fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        report.measured(
+            "session.display_signals",
+            &self.senders,
+            |senders, meter| {
+                let names: usize = senders.keys().map(|name| name.held_bytes(meter)).sum();
+                // Each sender owns a small allocation of its own.
+                (senders.len(), names + senders.len() * 512)
+            },
+        );
+    }
 }
 
 impl SessionSignals {

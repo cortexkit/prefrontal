@@ -36,6 +36,17 @@ pub struct InboxService {
 }
 
 impl InboxService {
+    pub fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        self.inbox_activity_recovery.held_memory(report);
+        self.runner_queue_state.held_memory(report);
+        if let Some(broca) = self.inbox_broca.get() {
+            broca.held_memory(report);
+        }
+        report.collection("inbox.peer_quiet", &self.peer_quiet_since);
+    }
+}
+
+impl InboxService {
     pub fn new(ctx: Arc<CoreContext>) -> Self {
         Self {
             ctx,
@@ -250,6 +261,7 @@ pub const QUIET_ENTRY_TTL_MS: i64 = 60 * 60_000;
 pub struct PeerQuietEntry {
     pub observed_at_ms: i64,
 }
+prefrontal_core::held_bytes!(none: PeerQuietEntry);
 
 #[derive(Clone, Default)]
 struct DeliveryLocks(Arc<Mutex<HashMap<String, Weak<AsyncMutex<()>>>>>);

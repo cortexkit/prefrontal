@@ -1,5 +1,6 @@
 use super::*;
 use cortexkit_role_llm_runner::read::HeadMeta;
+use prefrontal_core::held_memory::HeldBytes;
 use prefrontal_core_store::runner_head::RunnerHeadTurnPosition;
 
 pub(super) struct HeadReading {
@@ -69,7 +70,22 @@ pub(super) struct ScopedRunnerHeadObservationPort {
 #[derive(Default)]
 pub(super) struct RunnerHeadDescribeCache(tokio::sync::Mutex<Option<Value>>);
 
+impl prefrontal_core::held_memory::HoldsMemory for RunnerHeadDescribeCache {
+    fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        report.measured("runner_head.describes", &self.0, |describe, meter| {
+            (usize::from(describe.is_some()), describe.held_bytes(meter))
+        });
+    }
+}
+
 impl RunnerHeadDescribeCache {
+    /// A cache that its subscription keeps for as long as the stream lives.
+    pub(super) fn tracked() -> std::sync::Arc<Self> {
+        let cache = std::sync::Arc::new(Self::default());
+        prefrontal_core::held_memory::track(&cache);
+        cache
+    }
+
     #[cfg(test)]
     pub(super) async fn get_or_try_init(
         &self,

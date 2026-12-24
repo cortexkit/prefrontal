@@ -38,6 +38,7 @@ struct Published {
     record: prefrontal_core::store::role_good_revision::RoleGoodRevisionRecord,
     persisted_at: i64,
 }
+prefrontal_core::held_bytes!(Published { record });
 
 type PublishedKey = (u64, String, String);
 
@@ -45,7 +46,7 @@ fn published() -> &'static std::sync::Mutex<std::collections::HashMap<PublishedK
     static PUBLISHED: std::sync::OnceLock<
         std::sync::Mutex<std::collections::HashMap<PublishedKey, Published>>,
     > = std::sync::OnceLock::new();
-    PUBLISHED.get_or_init(Default::default)
+    prefrontal_core::held_memory::once("persona.published_revisions", &PUBLISHED)
 }
 
 /// Forget what this process published (for test isolation, with the in-memory history).

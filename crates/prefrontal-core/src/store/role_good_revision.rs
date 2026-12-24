@@ -26,6 +26,7 @@ pub struct RoleGoodRevisionRecord {
     pub composed_source_snapshot: String,
     pub served_at: i64,
 }
+crate::held_bytes!(serialized: RoleGoodRevisionRecord);
 
 /// Store operations for role good revisions and newest-good pointers.
 pub trait RoleGoodRevisionStore {

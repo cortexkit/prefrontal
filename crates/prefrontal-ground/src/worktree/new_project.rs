@@ -86,8 +86,7 @@ static WAITS: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
 
 /// Record which slice (`s1`) the campaign's other slices wait for, or that none does.
 pub fn set_first_slice_wait(campaign_id: &str, first: Option<&str>) {
-    let mut waits = WAITS
-        .get_or_init(Default::default)
+    let mut waits = prefrontal_core::held_memory::once("worktree.first_slice_waits", &WAITS)
         .lock()
         .unwrap_or_else(|poison| poison.into_inner());
     match first {

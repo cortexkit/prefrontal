@@ -22,7 +22,7 @@ pub(crate) const STATEMENT_CACHE_CAPACITY: usize = 256;
 pub(crate) fn configure_statement_cache(conn: &Connection) -> rusqlite::Result<()> {
     conn.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_QPSG, true)?;
     conn.set_prepared_statement_cache_capacity(STATEMENT_CACHE_CAPACITY);
-    Ok(())
+    crate::connection_memory::register(conn)
 }
 
 /// Configure the writer and every pooled reader before the first read opens
@@ -41,12 +41,21 @@ pub(crate) fn size_statement_caches(
 /// Statements `conn` currently holds, cached ones included.
 #[cfg(test)]
 pub(crate) fn live_statements(conn: &Connection) -> usize {
+    // SAFETY: the borrowed connection is open and used by this thread.
+    unsafe { count_statements(conn.handle()) }
+}
+
+/// Statements an open connection currently holds, cached ones included.
+///
+/// # Safety
+/// `handle` is an open connection that no other thread uses meanwhile.
+pub(crate) unsafe fn count_statements(handle: *mut rusqlite::ffi::sqlite3) -> usize {
     let mut count = 0;
     let mut statement = std::ptr::null_mut();
     loop {
-        // SAFETY: the borrowed connection is open, and `statement` is either null
+        // SAFETY: the caller vouches for the handle, and `statement` is either null
         // or a statement SQLite returned for this connection on the previous turn.
-        statement = unsafe { rusqlite::ffi::sqlite3_next_stmt(conn.handle(), statement) };
+        statement = unsafe { rusqlite::ffi::sqlite3_next_stmt(handle, statement) };
         if statement.is_null() {
             return count;
         }

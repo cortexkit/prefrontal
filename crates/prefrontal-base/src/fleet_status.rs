@@ -16,6 +16,7 @@
 //! group reads but does not declare); it is logged, recorded for
 //! self-diagnosis and replaced with the fresh value.
 
+use prefrontal_core::held_memory::HeldBytes;
 use prefrontal_core::MODULE_ID as PREFRONTAL_MODULE_ID;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -129,6 +130,7 @@ struct Row {
     values: [Value; FIELDS.len()],
     versions: [u64; FIELDS.len()],
 }
+prefrontal_core::held_bytes!(Row { values });
 
 /// An immutable state of the view. Readers hold an `Arc` to one; the writer
 /// publishes a new one when anything a client can see changes.
@@ -145,6 +147,7 @@ pub struct FleetSnapshot {
     /// remembered, so it gets a resync.
     removal_floor: u64,
 }
+prefrontal_core::held_bytes!(entries(rows) FleetSnapshot { rows, removed });
 
 impl FleetSnapshot {
     fn building(epoch: Arc<str>) -> Self {
@@ -430,6 +433,34 @@ pub struct FleetView {
     /// The task-state token read with the held work counts. A later commit
     /// that leaves it unchanged changed nothing those counts read.
     work_token: Mutex<Option<Vec<u8>>>,
+}
+
+impl FleetView {
+    pub fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        report.inner_value("fleet.snapshot", &self.current, |snapshot| {
+            Some(Arc::clone(snapshot))
+        });
+        report.measured("fleet.inputs", &self.inputs, |inputs, meter| {
+            let rows = inputs.rows.iter().map(|(agent, row)| {
+                std::mem::size_of::<(String, Inputs)>()
+                    + agent.held_bytes(meter)
+                    + row.project.held_bytes(meter)
+                    + row.work.held_bytes(meter)
+                    + row.switch.held_bytes(meter)
+                    + row.plan.held_bytes(meter)
+            });
+            let rows: usize = rows.sum();
+            (inputs.rows.len(), rows)
+        });
+        report.measured(
+            "fleet.logged_failures",
+            &self.logged_failures,
+            |failures, _| {
+                const EACH: usize = 256;
+                (failures.len(), failures.len() * EACH)
+            },
+        );
+    }
 }
 
 impl FleetView {

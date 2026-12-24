@@ -1,3 +1,4 @@
+use prefrontal_core::held_memory::HeldBytes;
 #[cfg(any(test, feature = "test-support"))]
 use std::collections::BTreeMap;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -296,10 +297,37 @@ pub struct WorkService {
         Arc<Mutex<Option<Arc<crate::worktree::RetryPreservationControl>>>>,
 }
 
+impl WorkService {
+    pub fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        report.collection("work.candidacy", &self.candidacy);
+        report.collection("work.substrate_waits", &self.transient_substrate_waits);
+        report.collection("work.output_samples", &self.degenerate_output_sampled_at);
+        report.collection("work.queued_launches", &self.queued);
+        report.collection("work.first_sends", &self.initial_launch_sends);
+        report.collection("work.launch_starts", &self.launch_started_at);
+        report.collection("work.task_locks", &self.llm_runner_task_locks);
+        report.collection("work.retry_launches", &self.retry_launches);
+        report.measured("work.launch_slots", &self.slot_guards, |slots, meter| {
+            let each = std::mem::size_of::<(String, ProjectSlot)>();
+            let names: usize = slots.keys().map(|task| task.held_bytes(meter)).sum();
+            (slots.len(), names + slots.len() * each)
+        });
+        self.worker_reads.held_memory(report);
+        self.fleet_refetch_catalogs.held_memory(report);
+        self.runner_control_overlays.held_memory(report);
+        self.unshipped_settled_work.held_memory(report);
+        self.stall_watchdog.held_memory(report);
+        self.completion_retries.held_memory(report);
+        self.working_set.held_memory(report);
+        self.first_send_plans.held_memory(report);
+    }
+}
+
 pub(crate) struct TransientSubstrateWait {
     pub(crate) run_id: Option<String>,
     pub(crate) since: i64,
 }
+prefrontal_core::held_bytes!(TransientSubstrateWait { run_id });
 
 impl WorkService {
     pub fn new(

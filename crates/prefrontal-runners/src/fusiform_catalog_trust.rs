@@ -289,6 +289,12 @@ pub(super) struct TrustedCatalog {
     reading: tokio::sync::Mutex<()>,
 }
 
+impl prefrontal_core::held_memory::HoldsMemory for TrustedCatalog {
+    fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        report.inner_value("catalog.models", &self.held, |held| held.snapshot.clone());
+    }
+}
+
 impl Default for TrustedCatalog {
     fn default() -> Self {
         Self::new(Arc::new(NoTrustFile))
@@ -296,6 +302,12 @@ impl Default for TrustedCatalog {
 }
 
 impl TrustedCatalog {
+    pub fn tracked(file: Arc<dyn TrustFile>) -> Arc<Self> {
+        let catalog = Arc::new(Self::new(file));
+        prefrontal_core::held_memory::track(&catalog);
+        catalog
+    }
+
     pub fn new(file: Arc<dyn TrustFile>) -> Self {
         Self {
             held: std::sync::Mutex::default(),

@@ -78,6 +78,7 @@ struct Entry {
     folded_physical: AtomicU64,
     folded_read: AtomicU64,
 }
+crate::held_bytes!(Entry { domain, scope_id });
 #[derive(Clone, Debug)]
 pub struct Counter(Arc<Entry>);
 impl Counter {
@@ -191,7 +192,14 @@ impl Registry {
 }
 pub fn registry() -> &'static Registry {
     static REGISTRY: OnceLock<Registry> = OnceLock::new();
-    REGISTRY.get_or_init(Registry::default)
+    REGISTRY.get_or_init(|| {
+        crate::held_memory::register(|report| {
+            if let Some(registry) = REGISTRY.get() {
+                report.collection("store.write_counters", &registry.0);
+            }
+        });
+        Registry::default()
+    })
 }
 pub fn register(domain: Domain, scope_id: impl Into<String>) -> Counter {
     registry().register(domain, scope_id)

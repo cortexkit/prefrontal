@@ -195,6 +195,17 @@ pub struct ProjectRevalidationLoop {
     clock: SystemRevalidationClock,
 }
 
+impl ProjectRevalidationLoop {
+    pub fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        report.measured("projects.revalidation", &self.state, |state, _| {
+            // Both hold ids and one folder per project, about this many bytes.
+            const EACH: usize = 512;
+            let entries = state.scheduler.target_count() + state.markers.seen.len();
+            (entries, entries * EACH)
+        });
+    }
+}
+
 impl Default for ProjectRevalidationLoop {
     fn default() -> Self {
         Self {

@@ -24,6 +24,20 @@ pub(crate) struct AgentBoardCache {
     renders: flight::Renders,
 }
 
+prefrontal_core::held_bytes!(CachedBoardState {
+    marker,
+    version,
+    reply
+});
+prefrontal_core::held_bytes!(super::CachedRoomSnapshot { snapshot });
+
+impl AgentBoardCache {
+    /// `renders` holds a slot only while a caller waits for that render.
+    pub(crate) fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        report.collection("store.agent_boards", &self.entries);
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentBoardState {

@@ -287,7 +287,16 @@ struct Worker {
     /// every 30 s whether or not anything changed. Kept only in memory and
     /// cleared before a full reconcile, so a restart or a reconnect writes
     /// every key again.
-    written: std::sync::Mutex<BTreeMap<String, Vec<u8>>>,
+    written: Arc<WrittenValues>,
+}
+
+#[derive(Default)]
+struct WrittenValues(std::sync::Mutex<BTreeMap<String, Vec<u8>>>);
+
+impl prefrontal_core::held_memory::HoldsMemory for WrittenValues {
+    fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        report.collection("session.liveness_values", &self.0);
+    }
 }
 
 impl Worker {
@@ -303,6 +312,8 @@ impl Worker {
     }
 
     fn new(store: Arc<AlfonsoCoreStore>) -> Self {
+        let written = Arc::new(WrittenValues::default());
+        prefrontal_core::held_memory::track(&written);
         Self {
             store,
             kv: None,
@@ -311,7 +322,7 @@ impl Worker {
             publications: BTreeMap::new(),
             retry_at: None,
             skipped: std::sync::Mutex::default(),
-            written: std::sync::Mutex::default(),
+            written,
         }
     }
 
@@ -342,7 +353,7 @@ impl Worker {
             .kv
             .as_ref()
             .ok_or("the session liveness KV is not connected yet")?;
-        self.written.lock().unwrap().remove(key);
+        self.written.0.lock().unwrap().remove(key);
         tokio::time::timeout(IO_TIMEOUT, kv.delete(key))
             .await
             .map_err(|e| e.to_string())?
@@ -389,7 +400,7 @@ impl Worker {
             return self.skip(&entry.session_id).await;
         }
         let unchanged = {
-            let mut written = self.written.lock().unwrap();
+            let mut written = self.written.0.lock().unwrap();
             let unchanged = written.get(&key) == Some(&bytes);
             if !unchanged {
                 // Until this put succeeds, the key's value is unknown.
@@ -401,7 +412,7 @@ impl Worker {
             tokio::time::timeout(IO_TIMEOUT, kv.put(&key, bytes.clone()))
                 .await
                 .map_err(|e| e.to_string())??;
-            self.written.lock().unwrap().insert(key, bytes);
+            self.written.0.lock().unwrap().insert(key, bytes);
         }
         self.skipped.lock().unwrap().remove(&entry.session_id);
         Ok(())
@@ -545,7 +556,7 @@ impl Worker {
     /// sees it while a key may still hold a state from before this pass.
     async fn reconcile(&mut self) -> Result<(), String> {
         // A full pass rewrites every key, whatever this writer last put.
-        self.written.lock().unwrap().clear();
+        self.written.0.lock().unwrap().clear();
         self.delete(RECONCILED_KEY).await?;
         let kv = self
             .kv

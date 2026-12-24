@@ -18,11 +18,16 @@ pub struct Fingerprint {
     checkout_modified: Option<SystemTime>,
     target_modified: Option<SystemTime>,
 }
+prefrontal_core::held_bytes!(Fingerprint {
+    path,
+    task_state,
+    terminal_reason
+});
 
 // Reuse a clean scan to avoid spawning Git on each sweep. The cache can only skip a deletion,
 // never authorize one. Forgetting an entry (or restarting the daemon) just costs a rescan.
 static CLEAN_SCANS: LazyLock<Mutex<HashMap<String, Fingerprint>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
+    LazyLock::new(|| prefrontal_core::held_memory::lazy("worktree.clean_scans", &CLEAN_SCANS));
 const CLEAN_SCAN_LIMIT: usize = 4096;
 
 impl Fingerprint {

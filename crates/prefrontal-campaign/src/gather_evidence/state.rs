@@ -1,3 +1,4 @@
+use prefrontal_core::held_memory::HeldBytes;
 use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -109,6 +110,25 @@ pub struct ConsultGatherRegistryContext {
 #[derive(Clone, Default)]
 pub struct GatherEvidence {
     active_evidence_gathers: Arc<Mutex<HashMap<String, ActiveEvidenceGather>>>,
+}
+
+impl GatherEvidence {
+    pub fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        report.measured(
+            "evidence.active_gathers",
+            &self.active_evidence_gathers,
+            |gathers, meter| {
+                let packages = gathers.iter().map(|(session, gather)| {
+                    std::mem::size_of::<(String, ActiveEvidenceGather)>()
+                        + session.held_bytes(meter)
+                        + gather.gather_id.held_bytes(meter)
+                        + gather.store.held_bytes(meter)
+                });
+                let packages: usize = packages.sum();
+                (gathers.len(), packages)
+            },
+        );
+    }
 }
 
 impl GatherEvidence {

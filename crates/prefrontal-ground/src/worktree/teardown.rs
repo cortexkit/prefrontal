@@ -256,6 +256,7 @@ struct TeardownRefusalLogEntry {
     last_logged_ms: i64,
     suppressed: u64,
 }
+prefrontal_core::held_bytes!(TeardownRefusalLogEntry { reason });
 
 /// Per-worktree memory of the last logged teardown claim refusal. A refusal is logged the first
 /// time, again when its reason changes, and otherwise at most once per
@@ -264,6 +265,7 @@ struct TeardownRefusalLogEntry {
 pub struct TeardownRefusalLogThrottle {
     entries: std::collections::HashMap<String, TeardownRefusalLogEntry>,
 }
+prefrontal_core::held_bytes!(entries(entries) TeardownRefusalLogThrottle { entries });
 
 impl TeardownRefusalLogThrottle {
     /// Record one refusal. Returns `None` when it should stay silent, or `Some(suppressed)` when
@@ -310,7 +312,7 @@ impl TeardownRefusalLogThrottle {
 /// The process-wide throttle used by the removal retry loop.
 pub fn teardown_refusal_log_throttle() -> &'static Mutex<TeardownRefusalLogThrottle> {
     static THROTTLE: OnceLock<Mutex<TeardownRefusalLogThrottle>> = OnceLock::new();
-    THROTTLE.get_or_init(|| Mutex::new(TeardownRefusalLogThrottle::default()))
+    prefrontal_core::held_memory::once("worktree.teardown_refusal_log", &THROTTLE)
 }
 
 #[cfg(any(test, feature = "test-support"))]

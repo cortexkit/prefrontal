@@ -125,8 +125,7 @@ pub(super) fn planned_subscriptions(declaration: &Value) -> Vec<Value> {
 fn log_once(module: &str, preset: &str, outcome: &str) {
     static SEEN: OnceLock<Mutex<std::collections::HashSet<String>>> = OnceLock::new();
     let key = format!("{module}\u{1f}{preset}\u{1f}{outcome}");
-    if SEEN
-        .get_or_init(Mutex::default)
+    if prefrontal_core::held_memory::once("plan.step_transform_log", &SEEN)
         .lock()
         .expect("step-transform log poisoned")
         .insert(key)
@@ -140,7 +139,7 @@ fn log_once(module: &str, preset: &str, outcome: &str) {
 /// is briefly unreachable does not drop its hooks from a refreshed plan.
 fn last_declarations() -> &'static Mutex<HashMap<(String, String), Vec<Value>>> {
     static LAST: OnceLock<Mutex<HashMap<(String, String), Vec<Value>>>> = OnceLock::new();
-    LAST.get_or_init(Mutex::default)
+    prefrontal_core::held_memory::once("plan.step_transforms", &LAST)
 }
 
 /// Forget the declarations, as a restart does.

@@ -1,0 +1,66 @@
+//! What one runner's client keeps between calls.
+
+use prefrontal_core::held_bytes;
+use prefrontal_core::held_memory::{HeldBytes, HeldReport, Meter};
+
+use super::{
+    CachedBrocaProjectId, LlmRunnerConsumer, LlmRunnerRunState, LlmRunnerStatusSnapshot,
+    LlmRunnerStepStatus, QueuedSendPoll, RawSendRequest, RecordedSend,
+};
+
+held_bytes!(none: QueuedSendPoll);
+held_bytes!(serialized: LlmRunnerStatusSnapshot, LlmRunnerStepStatus);
+held_bytes!(RawSendRequest { input, wire });
+
+impl HeldBytes for CachedBrocaProjectId {
+    fn held_bytes(&self, meter: &mut Meter) -> usize {
+        match self {
+            Self::Registered(id) => id.held_bytes(meter),
+            Self::Unregistered(_) => 0,
+        }
+    }
+}
+
+impl LlmRunnerConsumer {
+    pub fn held_memory(&self, report: &mut HeldReport) {
+        report.measured(
+            "runner.unresolved_sends",
+            &self.raw_send_requests,
+            |requests, meter| {
+                let sends = requests.values().map(|sends| sends.len()).sum();
+                (sends, requests.held_bytes(meter))
+            },
+        );
+        report.collection("runner.send_evidence", &self.send_evidence);
+        report.collection("runner.queued_send_polls", &self.queued_send_polls);
+        report.collection("runner.inbox_receipts", &self.inbox_step_receipts);
+        report.collection("runner.send_policy_log", &self.send_policy_logged);
+        report.measured(
+            "runner.opened_sessions",
+            &self.opened_sessions,
+            |opened, meter| {
+                let by_session = opened.sessions.held_bytes(meter);
+                (
+                    opened.sessions.len(),
+                    by_session + opened.recency.held_bytes(meter),
+                )
+            },
+        );
+        if let Some(projects) = &self.project_ids {
+            report.collection("runner.project_ids", &projects.cache);
+        }
+        self.session_registrations.held_memory(report);
+    }
+}
+
+impl LlmRunnerRunState {
+    /// Every request the state records, including the ones it holds several times.
+    pub(crate) fn recorded_sends(&self) -> impl Iterator<Item = &RecordedSend> {
+        self.send_requests
+            .values()
+            .chain(self.run_sends.values())
+            .chain(&self.last_send)
+            .chain(self.auth_pause_recoveries.values())
+            .chain(self.inbox_queued_sends.values())
+    }
+}

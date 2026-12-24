@@ -1,5 +1,6 @@
 //! Durable per-agent flow reconciliation. Planning and reply settlement are
 //! serialized, but the wire call is not: removal must overtake a paused ensure.
+use prefrontal_core::held_memory::HeldBytes;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -359,6 +360,25 @@ pub struct FlowReconciler {
     /// unchanged, so a failure is never forgotten because nothing else moved.
     retries: Mutex<HashMap<String, (i64, PackageCardTrigger)>>,
     template_retirement_retries: Mutex<HashMap<String, AgentWork>>,
+}
+
+impl FlowReconciler {
+    pub fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        report.measured("flow.agents", &self.agents, |agents, meter| {
+            let each =
+                std::mem::size_of::<(String, AgentSlot)>() + std::mem::size_of::<AgentWork>();
+            let names: usize = agents.keys().map(|agent| agent.held_bytes(meter)).sum();
+            (agents.len(), names + agents.len() * each)
+        });
+        report.collection("flow.in_flight", &self.in_flight);
+        report.measured("flow.diagnostics", &self.diagnostics, |diagnostics, _| {
+            // Only a fingerprint of each message is kept.
+            const EACH: usize = 256;
+            let entries = diagnostics.entries.len();
+            (entries, entries * EACH)
+        });
+        self.basal.held_memory(report);
+    }
 }
 
 impl FlowReconciler {

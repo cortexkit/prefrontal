@@ -514,6 +514,30 @@ struct CacheEntries {
     clock: u64,
 }
 
+impl prefrontal_core::held_memory::HeldBytes for CacheEntries {
+    fn held_bytes(&self, meter: &mut prefrontal_core::held_memory::Meter) -> usize {
+        let pair = std::mem::size_of::<(CacheKey, CacheEntry)>();
+        let content = |(key, entry): (&CacheKey, &CacheEntry)| {
+            let material = match entry.cell.get() {
+                Some(Ok(material)) => {
+                    material.bytes_utf8.held_bytes(meter) + material.material_hash.held_bytes(meter)
+                }
+                Some(Err(RenderCacheError(error))) => error.held_bytes(meter),
+                None => 0,
+            };
+            key.held_bytes(meter) + material
+        };
+        prefrontal_core::held_memory::btree_nodes(self.map.len(), pair)
+            + self.map.iter().map(content).sum::<usize>()
+    }
+}
+
+impl prefrontal_core::held_memory::Collection for CacheEntries {
+    fn entries(&self) -> usize {
+        self.map.len()
+    }
+}
+
 /// Process-local single-flight for the exact durable cache key. The API accepts no
 /// skill bytes or other input: all source material identity is already represented
 /// by `source_revision_hash`.
@@ -529,6 +553,12 @@ struct CacheEntries {
 pub struct RenderCache {
     entries: Mutex<CacheEntries>,
     capacity: usize,
+}
+
+impl RenderCache {
+    pub fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        report.collection("persona.renders", &self.entries);
+    }
 }
 
 impl Default for RenderCache {

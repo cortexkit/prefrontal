@@ -1,7 +1,8 @@
+use prefrontal_core::held_memory::HeldBytes;
 use std::{
     collections::BTreeMap,
     future::Future,
-    sync::{Arc, Mutex},
+    sync::{Arc, LazyLock, Mutex},
     time::{Duration, Instant},
 };
 
@@ -26,12 +27,25 @@ mod tests;
 
 const TTL: Duration = Duration::from_secs(30);
 const TIMEOUT: Duration = Duration::from_secs(3);
-static GUIDES: GuideCache = GuideCache(Mutex::new(BTreeMap::new()));
+static GUIDES: LazyLock<GuideCache> = LazyLock::new(|| {
+    prefrontal_core::held_memory::register(|report| GUIDES.held_memory(report));
+    GuideCache::default()
+});
 
 type Skills = Arc<[Skill]>;
 
 #[derive(Default)]
 struct GuideCache(Mutex<BTreeMap<String, (Instant, Arc<OnceCell<Skills>>)>>);
+
+impl GuideCache {
+    fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        report.measured("knowhow.ability_guides", &self.0, |guides, meter| {
+            let skills = guides.values().filter_map(|(_, cell)| cell.get());
+            let text: usize = skills.map(|skills| skills.held_bytes(meter)).sum();
+            (guides.len(), text)
+        });
+    }
+}
 
 impl GuideCache {
     async fn get(&self, agent: &str, load: impl Future<Output = Skills>) -> Skills {

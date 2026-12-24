@@ -183,6 +183,7 @@ struct InFlight {
     /// Milliseconds since the registry's monotonic `epoch`, not since the Unix epoch.
     started_ms: i64,
 }
+prefrontal_core::held_bytes!(InFlight { method });
 
 pub struct RequestLiveness {
     /// The monotonic origin every in-flight age is measured from.
@@ -195,6 +196,13 @@ pub struct RequestLiveness {
     /// shared [`OTHER_METHODS_KEY`] bucket.
     received_by_method: Mutex<HashMap<String, u64>>,
     tool_latency: Mutex<ToolLatencyHistograms>,
+}
+
+impl RequestLiveness {
+    pub fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        report.collection("requests.in_flight", &self.in_flight);
+        report.collection("requests.by_method", &self.received_by_method);
+    }
 }
 
 impl Default for RequestLiveness {

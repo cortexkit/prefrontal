@@ -597,6 +597,8 @@ mod catalog_hold;
 use catalog_hold::{CatalogRead, CatalogStop, TurnStart};
 #[path = "sidekick_lanes_runtime/held_lanes.rs"]
 mod held_lanes;
+#[path = "sidekick_lanes_runtime/held_memory.rs"]
+mod held_memory;
 
 #[path = "sidekick_lanes_runtime/recovery_read.rs"]
 mod recovery_read;

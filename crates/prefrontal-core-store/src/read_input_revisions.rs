@@ -45,6 +45,7 @@ pub(crate) const FLOW_LIVE_AGENTS: &[&str] = &["agent", "agent_identity_replica_
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Revisions(BTreeMap<String, Vec<u8>>);
+prefrontal_core::held_bytes!(Revisions { 0 });
 
 impl Revisions {
     pub(crate) fn same(&self, other: &Self, tables: &[&str]) -> bool {

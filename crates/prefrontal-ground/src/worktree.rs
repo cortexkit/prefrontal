@@ -34,6 +34,7 @@ mod campaign_settlement;
 pub mod checkout_processes;
 mod delivery_tree;
 mod evidence_overlay;
+mod held_memory;
 #[cfg(target_os = "macos")]
 pub mod native_process;
 pub mod new_project;
@@ -2600,7 +2601,7 @@ fn receipt_for_key(
     let common = std::fs::canonicalize(common)
         .map_err(|error| Refusal::new("receipt_lookup_failed", error.to_string()))?;
     let cache_key = (common, integration_ref.to_string());
-    let cache = SETTLEMENT_RECEIPTS.get_or_init(Default::default);
+    let cache = prefrontal_core::held_memory::once("git.settlement_receipts", &SETTLEMENT_RECEIPTS);
     let mut index = {
         let mut cache = cache.lock().unwrap_or_else(|poison| poison.into_inner());
         cache
@@ -9269,8 +9270,7 @@ fn worker_commit_coauthors_with_git(
     .unwrap_or_default();
     if trailers.is_empty() {
         static LOGGED: OnceLock<Mutex<std::collections::HashSet<String>>> = OnceLock::new();
-        if LOGGED
-            .get_or_init(Default::default)
+        if prefrontal_core::held_memory::once("worktree.coauthor_log", &LOGGED)
             .lock()
             .expect("coauthor log poisoned")
             .insert(repo.to_owned())
@@ -11153,7 +11153,7 @@ fn immutable_commit(repo: &str, reference: &str) -> Result<String, Refusal> {
 /// Freeze moving refs before comparing or caching them. Negative verdicts and
 /// bounded-search cutoffs are immutable too; transient git failures are not.
 fn cached_containment(
-    cache: &OnceLock<Mutex<CommitKeyedCache<ContainmentVerdict>>>,
+    cache: &'static OnceLock<Mutex<CommitKeyedCache<ContainmentVerdict>>>,
     repo: &str,
     tip: &str,
     target: &str,
@@ -11216,7 +11216,7 @@ fn cached_containment(
     verdict
 }
 
-impl<T: Clone> CommitKeyedCache<T> {
+impl<T: Clone + prefrontal_core::held_memory::HeldBytes + Send + 'static> CommitKeyedCache<T> {
     fn get(cell: &OnceLock<Mutex<Self>>, key: &[String]) -> Option<T> {
         let cache = cell
             .get()?
@@ -11225,18 +11225,12 @@ impl<T: Clone> CommitKeyedCache<T> {
         cache.entries.get(key).map(|(value, _)| value.clone())
     }
 
-    fn put(cell: &OnceLock<Mutex<Self>>, key: Vec<String>, value: T, value_bytes: usize) {
+    fn put(cell: &'static OnceLock<Mutex<Self>>, key: Vec<String>, value: T, value_bytes: usize) {
         let size = value_bytes + key.iter().map(String::len).sum::<usize>();
         if size > COMMIT_KEYED_CACHE_BYTES / 8 {
             return;
         }
-        let mut cache = cell
-            .get_or_init(|| {
-                Mutex::new(Self {
-                    entries: std::collections::HashMap::new(),
-                    bytes: 0,
-                })
-            })
+        let mut cache = prefrontal_core::held_memory::once("git.commit_facts", cell)
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
         if cache.bytes + size > COMMIT_KEYED_CACHE_BYTES {

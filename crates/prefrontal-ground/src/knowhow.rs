@@ -74,6 +74,14 @@ pub struct Skill {
     /// inert without its root path.
     pub root: PathBuf,
 }
+prefrontal_core::held_bytes!(Skill {
+    id,
+    name,
+    title,
+    oneliner,
+    keywords,
+    body
+});
 
 /// A one-line description of a skill bundle's subdirectories, e.g. "scripts/ (5), references/ (6)".
 /// Empty when the skill is a lone SKILL.md with no sibling asset directories.

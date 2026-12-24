@@ -50,6 +50,7 @@ pub(crate) struct ScopeGenerationLease {
     last: i64,
     ceiling: i64,
 }
+prefrontal_core::held_bytes!(none: ScopeGenerationLease);
 
 fn read_scope_generation_floor(conn: &Connection, owner: &str) -> rusqlite::Result<Option<i64>> {
     conn.query_row(

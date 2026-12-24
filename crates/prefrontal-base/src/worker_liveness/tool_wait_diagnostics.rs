@@ -10,9 +10,16 @@ struct Observation {
     read_gap: Option<String>,
     logged: Option<(String, Option<String>, String)>,
 }
+prefrontal_core::held_bytes!(Observation { read_gap, logged });
 
 #[derive(Default)]
 pub struct ToolWaitDiagnostics(Mutex<HashMap<String, Observation>>);
+
+impl ToolWaitDiagnostics {
+    pub fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        report.collection("work.tool_waits", &self.0);
+    }
+}
 
 impl ToolWaitDiagnostics {
     pub fn read(&self, task: &str, gap: Option<String>) {

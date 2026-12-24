@@ -1,5 +1,6 @@
 use super::{
-    subscription_key_for, ManagerRuntime, RunnerHeadSubscription, ScopedRunnerHeadObservationPort,
+    subscription_key_for, ManagerRuntime, RunnerHeadDescribeCache, RunnerHeadSubscription,
+    ScopedRunnerHeadObservationPort,
 };
 use crate::subscription_hub::SubscriptionFuture;
 use prefrontal_core_store::{
@@ -57,7 +58,7 @@ impl ManagerRuntime {
         let port = Arc::new(ScopedRunnerHeadObservationPort {
             runtime: Arc::downgrade(self),
             binding: full.clone(),
-            describe_cache: Default::default(),
+            describe_cache: RunnerHeadDescribeCache::tracked(),
         });
         self.ensure_runner_head_subscription(full, port)
     }

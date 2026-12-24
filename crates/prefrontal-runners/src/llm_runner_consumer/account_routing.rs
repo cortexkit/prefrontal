@@ -103,8 +103,7 @@ impl AccountOwnership {
                 follows_account_choice,
             ))
             .expect("runner declaration is JSON");
-            let first = LOGGED
-                .get_or_init(Default::default)
+            let first = prefrontal_core::held_memory::once("runner.account_log", &LOGGED)
                 .lock()
                 .expect("runner declaration logs poisoned")
                 .insert(declaration);

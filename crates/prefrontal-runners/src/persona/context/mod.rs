@@ -178,6 +178,7 @@ pub struct PersonaContext {
     pub config: PersonaConfig,
     pub env: EnvironmentContext,
 }
+prefrontal_core::held_bytes!(serialized: PersonaContext);
 
 impl PersonaContext {
     pub fn parse(value: &Value, target: ContextTargetKind) -> Result<Self, ContextFailure> {

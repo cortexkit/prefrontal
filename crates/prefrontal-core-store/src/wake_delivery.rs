@@ -140,6 +140,7 @@ pub(crate) struct RoomWakeReadCache {
     revision: Option<i64>,
     events: HashMap<(String, i64), Arc<prefrontal_core::rooms::RoomEventRecord>>,
 }
+prefrontal_core::held_bytes!(entries(events) RoomWakeReadCache { events });
 
 impl RoomWakeReadCache {
     fn refresh(

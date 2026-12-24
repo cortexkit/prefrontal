@@ -345,6 +345,11 @@ pub struct RunnerHeadPlanKey {
     pub native_session: String,
     pub identity: String,
 }
+prefrontal_core::held_bytes!(RunnerHeadPlanKey {
+    harness,
+    native_session,
+    identity
+});
 
 /// The head's plan key, `None` without a binding or once the head has ended.
 /// It reads only the narrow binding index, never the row and its plan.

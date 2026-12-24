@@ -184,8 +184,7 @@ fn operator_lock(path: &Path, reason: &[u8]) -> String {
         "{OPERATOR_LOCK_REFUSAL} {} is locked (reason: {reason:?})",
         path.display()
     );
-    if LOGGED
-        .get_or_init(Mutex::default)
+    if prefrontal_core::held_memory::once("worktree.checkout_lock_log", &LOGGED)
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .insert(message.clone())

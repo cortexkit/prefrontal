@@ -1,5 +1,8 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use prefrontal_core::held_memory::HeldBytes;
 
 use subc_client_rs::{BindDecision, RouteHandle};
 
@@ -16,6 +19,27 @@ pub(crate) struct RouteBindings {
     pub(crate) next_identity_generation: u64,
     pub(crate) published_success_generation: Option<u64>,
     pub(crate) active_handle: Option<RouteHandle>,
+}
+
+/// List the open routes in every memory report while `bindings` is in use.
+pub(crate) fn report_memory(bindings: &Arc<Mutex<RouteBindings>>) {
+    let bindings = Arc::downgrade(bindings);
+    prefrontal_core::held_memory::register(move |report| {
+        let Some(bindings) = bindings.upgrade() else {
+            return;
+        };
+        report.measured("routes.open", &bindings, |bindings, meter| {
+            // Beside its own fields a route names its session, harness, folder and
+            // scope, about this many bytes.
+            const NAMES: usize = 512;
+            let routes = bindings.records.len();
+            let each = std::mem::size_of::<(RouteHandle, RouteContext)>() + NAMES;
+            (
+                routes,
+                routes * each + bindings.last_successful_classify.held_bytes(meter),
+            )
+        });
+    });
 }
 
 impl RouteBindings {

@@ -405,6 +405,7 @@ impl CoreHandler {
         }
         let route_contexts: RouteContexts =
             Arc::new(std::sync::Mutex::new(RouteBindings::default()));
+        crate::live_upgrade::routes::report_memory(&route_contexts);
 
         if breaker.is_none() {
             let _ = std::fs::create_dir_all(rootless_calls_folder(&sqlite_path));
@@ -591,6 +592,7 @@ impl CoreHandler {
         // If publication is unavailable, normal sync-loop retries take over;
         // a refused or unsupported first pass must not stop core from booting.
         let owner = Arc::new(owner);
+        prefrontal_core::held_memory::track(&owner);
         self.register_upgrade_scope_owner(&owner, handle);
         let mut view = owner.synced_view();
         self.start_initial_sync(owner, handle);

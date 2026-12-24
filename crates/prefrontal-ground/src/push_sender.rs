@@ -339,8 +339,7 @@ fn management_refusal_message(reply: &serde_json::Value) -> Option<&str> {
 fn notice_issue_due(kind: &str, now: i64) -> bool {
     static LAST: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, i64>>> =
         std::sync::OnceLock::new();
-    let mut last = LAST
-        .get_or_init(Default::default)
+    let mut last = prefrontal_core::held_memory::once("push.notice_log", &LAST)
         .lock()
         .expect("notice log poisoned");
     if last
@@ -556,6 +555,22 @@ pub struct BoundedSet<T> {
     cap: usize,
 }
 
+impl<T: prefrontal_core::held_memory::HeldBytes> prefrontal_core::held_memory::HeldBytes
+    for BoundedSet<T>
+{
+    fn held_bytes(&self, meter: &mut prefrontal_core::held_memory::Meter) -> usize {
+        self.items.held_bytes(meter) + self.order.held_bytes(meter)
+    }
+}
+
+impl<T: prefrontal_core::held_memory::HeldBytes> prefrontal_core::held_memory::Collection
+    for BoundedSet<T>
+{
+    fn entries(&self) -> usize {
+        self.items.len()
+    }
+}
+
 impl<T> Default for BoundedSet<T> {
     fn default() -> Self {
         Self {
@@ -612,8 +627,7 @@ impl<T: std::hash::Hash + Eq + Clone> BoundedSet<T> {
 /// per revision and round, rather than filling the daemon log during an outage.
 pub fn log_delivery_issue_once(key: &str, reason: &str, mut log: impl FnMut(String)) {
     static LOGGED: std::sync::OnceLock<Mutex<BoundedSet<String>>> = std::sync::OnceLock::new();
-    if LOGGED
-        .get_or_init(Default::default)
+    if prefrontal_core::held_memory::once("push.issue_log", &LOGGED)
         .lock()
         .expect("push log poisoned")
         .insert(key.into())
@@ -634,8 +648,7 @@ pub fn log_room_mention_issue_once(
 ) {
     static LOGGED: std::sync::OnceLock<Mutex<std::collections::VecDeque<(String, String)>>> =
         std::sync::OnceLock::new();
-    let mut logged = LOGGED
-        .get_or_init(Default::default)
+    let mut logged = prefrontal_core::held_memory::once("push.room_log", &LOGGED)
         .lock()
         .expect("push log poisoned");
     let key = (room_id.to_owned(), seq.to_owned());
@@ -1117,6 +1130,16 @@ pub struct PushSender<T> {
     /// `review_reply_generation`. See [`Self::begin_review_reply_push`].
     review_reply_pushes: Mutex<std::collections::HashMap<String, u64>>,
     review_reply_generation: std::sync::atomic::AtomicU64,
+}
+
+impl<T> PushSender<T> {
+    pub fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        report.collection("push.skipped_targets", &self.skipped_targets);
+        report.collection("push.retired_routes", &self.retired_routes);
+        report.collection("push.retry_after", &self.retry_after);
+        report.collection("push.ambiguous_events", &self.ambiguous_events);
+        report.collection("push.review_replies", &self.review_reply_pushes);
+    }
 }
 
 impl<T> PushSender<T>

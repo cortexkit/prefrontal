@@ -659,6 +659,10 @@ pub struct RouteModelFact {
     #[serde(default)]
     pub context_window: Option<u64>,
 }
+prefrontal_core::held_bytes!(RouteModelFact {
+    family,
+    family_source
+});
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1751,10 +1755,20 @@ pub struct LazyRoutingCooldownRecorder {
     connection: Arc<RoutingConnection>,
     project_connections:
         Arc<std::sync::Mutex<std::collections::HashMap<String, Arc<RoutingConnection>>>>,
-    decision_projects: Arc<std::sync::Mutex<std::collections::HashMap<String, String>>>,
+    decision_projects: Arc<DecisionProjects>,
     bound_project: Option<String>,
     bound_scope: Option<subc_client_rs::ScopeSelector>,
     spending_project: Option<Option<String>>,
+}
+
+/// The project each routing decision was made for, by decision id or task.
+#[derive(Default)]
+pub struct DecisionProjects(std::sync::Mutex<std::collections::HashMap<String, String>>);
+
+impl prefrontal_core::held_memory::HoldsMemory for DecisionProjects {
+    fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        report.collection("routing.decision_projects", &self.0);
+    }
 }
 
 impl LazyRoutingCooldownRecorder {
@@ -1774,6 +1788,8 @@ impl LazyRoutingCooldownRecorder {
     /// Build the recorder over any transport. Production uses
     /// [`LazyRoutingCooldownRecorder::new`]; tests script routing here.
     pub fn with_dialer(dialer: Arc<dyn RoutingDialer>) -> Self {
+        let decisions = Arc::new(DecisionProjects::default());
+        prefrontal_core::held_memory::track(&decisions);
         Self {
             outage: Arc::default(),
             facts: Arc::new(fusiform_catalog::CatalogCache::default()),
@@ -1783,7 +1799,7 @@ impl LazyRoutingCooldownRecorder {
             dialer,
             connection: Arc::new(RoutingConnection::new(None)),
             project_connections: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
-            decision_projects: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+            decision_projects: decisions,
             bound_project: None,
             bound_scope: None,
             spending_project: None,
@@ -1845,6 +1861,7 @@ impl LazyRoutingCooldownRecorder {
 
     fn decision_project(&self, decision: &str) -> Option<String> {
         self.decision_projects
+            .0
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .get(decision)
@@ -2403,6 +2420,7 @@ impl RouteCooldownRecorder for LazyRoutingCooldownRecorder {
     fn restore_decision_project(&self, decision: &str, project_id: Option<&str>) {
         let mut projects = self
             .decision_projects
+            .0
             .lock()
             .unwrap_or_else(|p| p.into_inner());
         match project_id {

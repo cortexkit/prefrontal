@@ -13,6 +13,10 @@ struct Listing {
     manifests: Vec<PathBuf>,
     witnesses: Vec<(PathBuf, Option<launch_memo::Stamp>)>,
 }
+prefrontal_core::held_bytes!(Listing {
+    manifests,
+    witnesses
+});
 
 impl Listing {
     fn watch(&mut self, path: &Path, allow_missing: bool) -> bool {
@@ -26,7 +30,8 @@ impl Listing {
     }
 }
 
-static LISTINGS: LazyLock<Mutex<HashMap<PathBuf, Arc<Listing>>>> = LazyLock::new(Mutex::default);
+static LISTINGS: LazyLock<Mutex<HashMap<PathBuf, Arc<Listing>>>> =
+    LazyLock::new(|| prefrontal_core::held_memory::lazy("worktree.cargo_listings", &LISTINGS));
 
 fn path_stamp(path: &Path) -> Option<launch_memo::Stamp> {
     launch_memo::note_work("cargo_scan_stat");

@@ -471,8 +471,7 @@ fn log_unresolved_channel_once(review: &str, agent: &str) -> bool {
     use std::collections::HashSet;
     use std::sync::{Mutex, OnceLock};
     static LOGGED: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
-    let first = LOGGED
-        .get_or_init(|| Mutex::new(HashSet::new()))
+    let first = prefrontal_core::held_memory::once("reviews.log", &LOGGED)
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .insert(review.to_string());

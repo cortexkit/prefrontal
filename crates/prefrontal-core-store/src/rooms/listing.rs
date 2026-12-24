@@ -72,6 +72,8 @@ pub(crate) struct ListedRoom {
     /// fingerprint moves only if this does.
     pub(crate) members: blake3::Hash,
 }
+prefrontal_core::held_bytes!(RoomListAttribution { room_id, agent_id });
+prefrontal_core::held_bytes!(ListedRoom { attribution, mode });
 
 /// The member list a fingerprint folds in for the room `room_id` names: every
 /// member's identity, role, RSVP and name. The listing shows the count and the

@@ -22,6 +22,16 @@ pub(crate) struct Snapshots {
     lists: [Option<Arc<[AgentRow]>>; 2],
     session_discovery_after: Option<String>,
 }
+impl prefrontal_core::held_memory::Collection for Snapshots {
+    fn entries(&self) -> usize {
+        self.lists.iter().flatten().map(|list| list.len()).sum()
+    }
+}
+prefrontal_core::held_bytes!(Snapshots {
+    revision,
+    lists,
+    session_discovery_after
+});
 
 impl AlfonsoCoreStore {
     /// Reuse a registry listing between reconciliation passes if the rows

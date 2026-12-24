@@ -1,3 +1,4 @@
+use prefrontal_core::held_memory::HeldBytes;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -31,6 +32,7 @@ struct Target {
     run: String,
     window: i64,
 }
+prefrontal_core::held_bytes!(Target { task, session, run });
 
 impl Target {
     fn for_task(task: &ManagerTaskRecord) -> Option<Self> {
@@ -69,6 +71,19 @@ pub(crate) struct CompletionRetries {
     queue: Mutex<VecDeque<Retry>>,
     seeded: AtomicBool,
     in_flight: Arc<AtomicBool>,
+}
+
+impl CompletionRetries {
+    pub fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        report.measured("work.completion_retries", &self.queue, |queue, meter| {
+            let targets = queue.iter().map(|retry| retry.target.held_bytes(meter));
+            let targets: usize = targets.sum();
+            (
+                queue.len(),
+                targets + queue.capacity() * std::mem::size_of::<Retry>(),
+            )
+        });
+    }
 }
 
 impl WorkService {

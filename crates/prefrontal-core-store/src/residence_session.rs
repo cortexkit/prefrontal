@@ -25,7 +25,7 @@ use std::{
     sync::{Mutex, OnceLock},
 };
 
-use prefrontal_core::rooms::RoomIdentity;
+use prefrontal_core::{held_memory, rooms::RoomIdentity};
 use rusqlite::{params, Connection};
 use serde_json::Value;
 
@@ -64,8 +64,7 @@ fn warn_bad_residence(
     let mut hash = DefaultHasher::new();
     (harness, address, epoch).hash(&mut hash);
     let stamp = hash.finish();
-    let previous = WARNED_BAD_RESIDENCES
-        .get_or_init(Mutex::default)
+    let previous = held_memory::once("store.bad_residence_warnings", &WARNED_BAD_RESIDENCES)
         .lock()
         .expect("bad residence warnings poisoned")
         .insert(residence_key(conn, agent), stamp);

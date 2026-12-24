@@ -1,3 +1,4 @@
+use prefrontal_core::held_memory::HeldBytes;
 use std::time::{Duration, Instant};
 use std::{
     collections::HashSet,
@@ -189,6 +190,14 @@ const REFILL_MAX_BACKOFF: Duration = Duration::from_millis(500);
 pub struct RevokedInstalls {
     state: RwLock<Revocations>,
     refill_lock: tokio::sync::Mutex<()>,
+}
+
+impl RevokedInstalls {
+    pub fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        report.measured("flow.revoked_installs", &self.state, |state, meter| {
+            (state.ids.len(), state.ids.held_bytes(meter))
+        });
+    }
 }
 
 #[derive(Default)]

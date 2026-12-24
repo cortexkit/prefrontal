@@ -22,6 +22,16 @@ pub struct FlowService {
 }
 
 impl FlowService {
+    pub fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        report.collection("flow.approval_states", &self.flow_approval_states);
+        self.revocations.held_memory(report);
+        if let Some(reconciler) = &self.flow_reconciler {
+            reconciler.held_memory(report);
+        }
+    }
+}
+
+impl FlowService {
     pub fn new(
         ctx: Arc<CoreContext>,
         flow_reconciler: Option<Arc<crate::flow_reconcile::FlowReconciler>>,

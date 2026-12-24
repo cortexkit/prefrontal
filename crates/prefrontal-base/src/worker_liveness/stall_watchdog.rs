@@ -30,6 +30,7 @@ pub use crate::worktree::checkout_processes::{
 use crate::worktree::checkout_processes::{
     complete_ps_output, worktree_processes, OWN_PROCESSES, PS, PS_OUTPUT_CAP,
 };
+use prefrontal_core::held_memory::HeldBytes;
 use prefrontal_core::MODULE_ID as PREFRONTAL_MODULE_ID;
 use std::collections::HashMap;
 use std::path::Path;
@@ -777,6 +778,7 @@ pub struct ToolSighting {
     pub key: String,
     pub at: i64,
 }
+prefrontal_core::held_bytes!(serialized: ToolSighting);
 
 /// The watchdog's durable per-task state, kept under [`STALL_WATCH_KEY`].
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -923,6 +925,32 @@ pub struct StallWatchdogRuntime {
     /// Whether the parent is in quiet hours, replacing the config read (tests).
     #[cfg(any(test, feature = "test-support"))]
     pub quiet_hours_override: Mutex<Option<bool>>,
+}
+
+impl StallWatchdogRuntime {
+    pub fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        report.measured(
+            "work.stall_probes",
+            &self.progress_cache,
+            |probes, meter| {
+                let each = std::mem::size_of::<(String, (i64, ProgressProbe))>();
+                let tasks: usize = probes.keys().map(|task| task.held_bytes(meter)).sum();
+                (probes.len(), tasks * 2 + probes.capacity() * each)
+            },
+        );
+        report.measured(
+            "work.process_probes",
+            &self.process_cache,
+            |probes, meter| {
+                let each = std::mem::size_of::<(String, (i64, String, ProcessProbe))>();
+                let tasks: usize = probes.keys().map(|task| task.held_bytes(meter)).sum();
+                (probes.len(), tasks * 4 + probes.capacity() * each)
+            },
+        );
+        report.collection("work.status_reads", &self.status_reads);
+        report.collection("work.tool_sightings", &self.sightings);
+        self.tool_wait_diagnostics.held_memory(report);
+    }
 }
 
 impl Default for StallWatchdogRuntime {

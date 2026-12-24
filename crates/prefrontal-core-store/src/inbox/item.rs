@@ -198,6 +198,7 @@ pub struct InboxItem {
     pub created_at_ms: i64,
     pub terminal_at_ms: Option<i64>,
 }
+prefrontal_core::held_bytes!(serialized: InboxItem);
 
 /// Families that pass do-not-disturb, beside items recorded exempt.
 /// A worker's question to its head (`ask_wake`) blocks that worker until the

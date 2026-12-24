@@ -284,6 +284,11 @@ pub struct ServedTool {
     pub input_schema: Value,
     pub schema_digest: String,
 }
+prefrontal_core::held_bytes!(ServedTool {
+    description,
+    input_schema,
+    schema_digest
+});
 
 impl ServedTool {
     fn new(tool: ForwardingTool, description: Option<String>, input_schema: Value) -> Option<Self> {
@@ -379,6 +384,10 @@ pub struct ServedTools {
     #[cfg(test)]
     pub test_runner_head_tool: Option<CatalogTool>,
 }
+prefrontal_core::held_bytes!(ServedTools {
+    tools,
+    runner_head_config
+});
 
 impl ServedTools {
     /// Keep the web search schema for sidekick calls and the local reader tools.

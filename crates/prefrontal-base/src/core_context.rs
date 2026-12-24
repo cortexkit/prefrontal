@@ -81,4 +81,16 @@ impl CoreContext {
             &self.catalog_consumer,
         );
     }
+
+    pub fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        self.core_config.held_memory(report);
+        self.projects_consumer.held_memory(report);
+        self.subscription_hub.held_memory(report);
+        self.display_batcher.held_memory(report);
+        self.session_activity.held_memory(report);
+        self.head_tools.held_memory(report);
+        self.broca_run_events.held_memory(report);
+        self.broca_run_events.views.held_memory(report);
+        report.collection("session.activity_states", &self.session_activity_states);
+    }
 }

@@ -121,6 +121,15 @@ pub(crate) struct HistoryRouteCache {
 }
 
 impl HistoryRouteCache {
+    pub(crate) fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        report.measured("runner_head.history_routes", &self.entries, |entries, _| {
+            const EACH: usize = 1024;
+            (entries.len(), entries.len() * EACH)
+        });
+    }
+}
+
+impl HistoryRouteCache {
     fn slot(&self, key: HistoryRouteKey) -> HistorySlot {
         let mut entries = self.entries.lock().unwrap();
         entries.retain(|(_, slot)| {
@@ -3774,7 +3783,6 @@ mod residence_flip;
 mod restart_prompt;
 mod turn_failures;
 use crate::subscription_hub::read_access::RunnerHeadReadAccess;
-#[cfg(test)]
 use observation_port::RunnerHeadDescribeCache;
 use observation_port::{
     spawn_baseline_reconcile, BaselineTrigger, RunnerHeadObservationPort,
@@ -3799,6 +3807,26 @@ struct RunnerHeadSubscription {
     finish_failures: std::sync::Mutex<Option<(String, Option<Value>, u32)>>,
     #[cfg(test)]
     turn_complete_stamps: std::sync::atomic::AtomicUsize,
+}
+
+impl prefrontal_core::held_memory::HoldsMemory for RunnerHeadSubscription {
+    fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        let binding = std::mem::size_of::<Self>()
+            + prefrontal_core::held_memory::serialized_bytes(&self.binding);
+        report.measured(
+            "runner_head.subscriptions",
+            &self.observation,
+            |state, _| {
+                let seen = prefrontal_core::held_memory::serialized_bytes(&state.latest);
+                (
+                    1,
+                    binding
+                        + seen
+                        + prefrontal_core::held_memory::serialized_bytes(&state.persisted),
+                )
+            },
+        );
+    }
 }
 
 struct RunnerHeadObservationState {
@@ -3885,10 +3913,12 @@ impl ManagerRuntime {
             if let (Some(busy), Some(at)) = (reading.busy, reading.observed_at_ms) {
                 self.observe_runner_head_activity(&binding.native_session, busy, at);
             }
-            self.subscription_hub().ensure_task_lifecycle_subscription(
-                &subscription_key(&binding),
-                std::sync::Arc::new(RunnerHeadSubscription::new(self, binding, port, reading)),
-            );
+            let key = subscription_key(&binding);
+            let subscription =
+                std::sync::Arc::new(RunnerHeadSubscription::new(self, binding, port, reading));
+            prefrontal_core::held_memory::track(&subscription);
+            self.subscription_hub()
+                .ensure_task_lifecycle_subscription(&key, subscription);
         }
         Ok(())
     }

@@ -825,7 +825,8 @@ fn checkpoint_connection(
     let previous = CHECKPOINT_ACCOUNTING.with(|slot| slot.replace(Some((counter, blocks.clone()))));
     let result = Connection::open_with_flags_and_vfs(
         path,
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        // With SQLite's own mutex, so that `connection_memory` can read it.
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE,
         "prefrontal-checkpoint",
     );
     CHECKPOINT_ACCOUNTING.with(|slot| slot.replace(previous));

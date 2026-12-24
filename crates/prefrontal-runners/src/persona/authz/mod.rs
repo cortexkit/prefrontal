@@ -202,6 +202,7 @@ struct AllowWindow {
     count: usize,
     sessions: HashSet<String>,
 }
+prefrontal_core::held_bytes!(AllowWindow { sessions });
 
 struct PersonaAuthzAggregation {
     window_started: Instant,
@@ -211,6 +212,7 @@ struct PersonaAuthzAggregation {
     /// `flush_due` drops sessions idle for `AUTHZ_ALLOW_SESSION_IDLE`.
     seen_allow_sessions: HashMap<String, Instant>,
 }
+prefrontal_core::held_bytes!(entries(seen_allow_sessions) PersonaAuthzAggregation { allow_by_verdict, seen_allow_sessions });
 
 impl PersonaAuthzAggregation {
     fn new(window_started: Instant) -> Self {
@@ -294,6 +296,10 @@ fn persona_authz_detail_line(session_id: &str, principal: &str, verdict: &str) -
 fn persona_authz_log() -> &'static Arc<Mutex<PersonaAuthzAggregation>> {
     PERSONA_AUTHZ_LOG.get_or_init(|| {
         let aggregation = Arc::new(Mutex::new(PersonaAuthzAggregation::new(Instant::now())));
+        let reported = Arc::clone(&aggregation);
+        prefrontal_core::held_memory::register(move |report| {
+            report.collection("persona.authz_sessions", &reported);
+        });
         let timer_aggregation = Arc::clone(&aggregation);
         if let Err(error) = std::thread::Builder::new()
             .name("persona-authz-log".to_string())

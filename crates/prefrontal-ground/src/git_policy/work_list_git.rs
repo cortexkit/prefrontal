@@ -168,6 +168,14 @@ struct Key {
     integration_ref: String,
     integration_tip: String,
 }
+prefrontal_core::held_bytes!(Key {
+    repo,
+    branch,
+    base,
+    tip,
+    integration_ref,
+    integration_tip
+});
 
 #[derive(Default)]
 pub struct DeliveryProbe {
@@ -226,7 +234,7 @@ impl DeliveryProbe {
             integration_ref,
             integration_tip,
         };
-        let cache = CACHE.get_or_init(Default::default);
+        let cache = prefrontal_core::held_memory::once("git.worktree_deliveries", &CACHE);
         if let Some(facts) = cache.lock().unwrap().get(&key).cloned() {
             return Ok(Some(facts));
         }

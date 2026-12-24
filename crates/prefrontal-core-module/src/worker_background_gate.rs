@@ -3,6 +3,7 @@
 //! report goes through, so a worker is never stuck because of it.
 
 use super::*;
+use prefrontal_core::held_memory::HeldBytes;
 use prefrontal_core::MODULE_ID as PREFRONTAL_MODULE_ID;
 use serde::{Deserialize, Serialize};
 use std::future::Future;
@@ -171,6 +172,28 @@ pub(super) struct BackgroundCompletion {
     port: Arc<dyn BackgroundTasksPort>,
     logged: Arc<Mutex<HashSet<(String, i64, &'static str)>>>,
     memo: Arc<Mutex<InventoryMemo>>,
+}
+
+impl BackgroundCompletion {
+    pub(super) fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        report.collection("work.background_log", &self.logged);
+        report.measured("work.background_inventories", &self.memo, |memo, meter| {
+            let slots = memo.slots.iter().map(|(key, slot)| {
+                let tasks = slot.get().and_then(|entry| entry.outcome.as_ref().ok());
+                let tasks = tasks.map_or(0, |tasks| {
+                    let text = tasks.iter().map(|task| {
+                        std::mem::size_of::<RunningTask>()
+                            + task.task_id.held_bytes(meter)
+                            + task.title.held_bytes(meter)
+                    });
+                    text.sum::<usize>()
+                });
+                std::mem::size_of::<(MemoKey, MemoEntry)>() + key.held_bytes(meter) + tasks
+            });
+            let slots: usize = slots.sum();
+            (memo.slots.len(), slots)
+        });
+    }
 }
 
 impl BackgroundCompletion {

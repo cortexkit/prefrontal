@@ -318,8 +318,7 @@ fn log_unknown_shape(session: &str) {
         .split(['-', '_', ':'])
         .next()
         .unwrap_or("unknown");
-    if SEEN
-        .get_or_init(Default::default)
+    if prefrontal_core::held_memory::once("session.unknown_shape_log", &SEEN)
         .lock()
         .expect("session shapes poisoned")
         .insert(shape.to_owned())

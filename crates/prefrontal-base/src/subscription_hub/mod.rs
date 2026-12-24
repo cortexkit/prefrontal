@@ -5,6 +5,7 @@
 //! never a stream handle. Task eligibility, task-row reads, and lifecycle ingestion
 //! remain in the residual-core task-lifecycle consumer.
 
+use prefrontal_core::held_memory::{HeldBytes, TryHold};
 use prefrontal_core::MODULE_ID as PREFRONTAL_MODULE_ID;
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
@@ -673,6 +674,49 @@ pub struct SubscriptionHub {
     /// Registered project ids for Broca binds, shared across reconnects.
     broca_project_ids: Option<crate::llm_runner_consumer::BrocaProjectIds>,
     worker_store: Option<Arc<prefrontal_core_store::AlfonsoCoreStore>>,
+}
+
+impl SubscriptionHub {
+    fn live_runners(&self) -> Vec<Arc<LlmRunnerConsumer>> {
+        let runners = self
+            .runners
+            .try_hold(prefrontal_core::held_memory::LOCK_WAIT, |runners| {
+                runners.values().cloned().collect::<Vec<_>>()
+            });
+        runners.unwrap_or_default()
+    }
+
+    pub fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        // The runners are shared, so their own locks are taken one after another
+        // once the map is free again.
+        report.nested(
+            "runner.consumers",
+            &self.runners,
+            |runners, _| (0, runners.values().cloned().collect::<Vec<_>>()),
+            |_, _| 0,
+        );
+        for runner in self.live_runners() {
+            runner.held_memory(report);
+        }
+        report.measured(
+            "subscriptions.tasks",
+            &self.subscriptions,
+            |tasks, meter| {
+                let each = std::mem::size_of::<(String, LlmRunnerSubscriptionTask)>();
+                let names: usize = tasks.keys().map(|name| name.held_bytes(meter)).sum();
+                (tasks.len(), names + tasks.len() * each)
+            },
+        );
+        report.measured(
+            "subscriptions.read_access",
+            &self.head_read_access,
+            |access, meter| {
+                let names: usize = access.keys().map(|key| key.held_bytes(meter)).sum();
+                // Each entry shares one allocation with a watch channel inside.
+                (access.len(), names * 2 + access.len() * 512)
+            },
+        );
+    }
 }
 
 impl SubscriptionHub {

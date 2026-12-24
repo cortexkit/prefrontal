@@ -52,6 +52,15 @@ pub struct CampaignService {
 }
 
 impl CampaignService {
+    pub fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        self.consult.held_memory(report);
+        self.spec.held_memory(report);
+        self.gather_evidence.held_memory(report);
+        report.collection("evidence.gather_consults", &self.consult_gathers);
+    }
+}
+
+impl CampaignService {
     pub fn new(ctx: Arc<CoreContext>, work: Arc<WorkService>) -> Self {
         Self {
             ctx,

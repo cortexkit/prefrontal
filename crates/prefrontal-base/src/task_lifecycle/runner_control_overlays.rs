@@ -26,6 +26,15 @@ pub(super) struct ControlOverlay {
     calls: BTreeSet<String>,
     results: BTreeSet<String>,
 }
+prefrontal_core::held_bytes!(ControlOverlay {
+    session,
+    active_run,
+    latest_run,
+    terminal_run,
+    tool_run,
+    calls,
+    results
+});
 
 impl ControlOverlay {
     fn new(reading: &WorkerReading, state: &LlmRunnerRunState, at: i64) -> Self {
@@ -70,11 +79,18 @@ pub(super) struct RunnerControlOverlays {
     before_flush: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
+impl RunnerControlOverlays {
+    pub fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        report.collection("work.control_overlays", &self.windows);
+    }
+}
+
 #[derive(Default)]
 struct Windows {
     closed: bool,
     by_task: HashMap<String, Option<ControlOverlay>>,
 }
+prefrontal_core::held_bytes!(entries(by_task) Windows { by_task });
 
 pub(super) enum Flush {
     Written(Option<Arc<WorkerReading>>),

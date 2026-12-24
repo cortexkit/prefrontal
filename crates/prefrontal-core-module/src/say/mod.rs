@@ -7,6 +7,7 @@ pub(crate) use prefrontal_base::say::input;
 pub(crate) use prefrontal_base::say::media;
 pub(crate) use prefrontal_base::say::push;
 pub use prefrontal_base::say::tool;
+use prefrontal_core::held_memory::HeldBytes;
 
 mod retraction;
 mod voice_reply;
@@ -47,6 +48,19 @@ pub struct Caller<'a> {
 
 #[derive(Debug, Default, Clone)]
 pub(crate) struct Calls(Arc<Mutex<HashMap<String, Arc<OnceCell<Value>>>>>);
+
+impl Calls {
+    pub(crate) fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        report.measured("say.calls", &self.0, |calls, meter| {
+            let replies = calls.iter().map(|(id, cell)| {
+                id.held_bytes(meter) + cell.get().map_or(0, |reply| reply.held_bytes(meter))
+            });
+            let replies: usize = replies.sum();
+            let each = std::mem::size_of::<(String, OnceCell<Value>)>();
+            (calls.len(), replies + calls.len() * each)
+        });
+    }
+}
 
 impl Calls {
     fn entry(&self, id: &str) -> Arc<OnceCell<Value>> {
@@ -187,6 +201,17 @@ struct ReplyTag {
 
 #[derive(Default)]
 pub(crate) struct ReplyTags(Mutex<VecDeque<ReplyTag>>);
+
+impl ReplyTags {
+    pub(crate) fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        report.measured("say.reply_tags", &self.0, |tags, _| {
+            (
+                tags.len(),
+                tags.capacity() * std::mem::size_of::<ReplyTag>(),
+            )
+        });
+    }
+}
 
 impl ReplyTags {
     fn retain(&self, keep: impl FnMut(&ReplyTag) -> bool) {

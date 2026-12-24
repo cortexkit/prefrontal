@@ -159,6 +159,19 @@ struct Cache {
     input_bytes: usize,
 }
 
+impl prefrontal_core::held_memory::HeldBytes for Cache {
+    /// The decoded documents hold the same text as the input they came from.
+    fn held_bytes(&self, _: &mut prefrontal_core::held_memory::Meter) -> usize {
+        self.input_bytes
+    }
+}
+
+impl prefrontal_core::held_memory::Collection for Cache {
+    fn entries(&self) -> usize {
+        self.entries.len()
+    }
+}
+
 impl Cache {
     fn get(&mut self, key: DocumentKey, raw: &str) -> Decoded {
         if let Some(position) = self
@@ -181,7 +194,8 @@ impl Cache {
     }
 }
 
-static CACHE: LazyLock<Mutex<Cache>> = LazyLock::new(Mutex::default);
+static CACHE: LazyLock<Mutex<Cache>> =
+    LazyLock::new(|| prefrontal_core::held_memory::lazy("spec.reviewed_documents", &CACHE));
 
 pub(super) fn load(raw: &str, revision: i64) -> Decoded {
     if raw.len() > MAX_INPUT_BYTES {

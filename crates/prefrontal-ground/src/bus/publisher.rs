@@ -269,9 +269,9 @@ fn assert_publish_identity(store: &Arc<AlfonsoCoreStore>, row: &OutboxRow, diges
         store: Weak<AlfonsoCoreStore>,
         ids: HashMap<String, ((i64, Option<String>, String), Instant)>,
     }
+    prefrontal_core::held_bytes!(Owner { ids });
     static OWNERS: OnceLock<Mutex<Vec<Owner>>> = OnceLock::new();
-    let mut owners = OWNERS
-        .get_or_init(|| Mutex::new(Vec::new()))
+    let mut owners = prefrontal_core::held_memory::once("bus.publisher_ids", &OWNERS)
         .lock()
         .unwrap();
     owners.retain(|owner| owner.store.strong_count() > 0);

@@ -21,6 +21,7 @@ use cortexkit_project_identity::{
 };
 use futures_util::future::Shared;
 use futures_util::FutureExt;
+use prefrontal_core::held_memory::HeldBytes;
 use prefrontal_core::MODULE_ID as PREFRONTAL_MODULE_ID;
 use std::future::Future;
 use std::hash::Hash;
@@ -1169,6 +1170,18 @@ struct StampCache {
     state: std::sync::Mutex<StampCacheState>,
 }
 
+impl StampCache {
+    pub fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        report.measured("projects.stamps", &self.state, |state, meter| {
+            let entries = state.entries.len();
+            // An answer is a short project id, and the key is a folder.
+            let answers = entries * std::mem::size_of::<CachedStamp>();
+            let keys: usize = state.entries.keys().map(|key| key.held_bytes(meter)).sum();
+            (entries, answers + keys + state.order.held_bytes(meter))
+        });
+    }
+}
+
 impl StampCacheState {
     fn lookup(&mut self, key: &str) -> Option<ProjectStampOutcome> {
         let fresh = self.entries.get(key)?.stored_at.elapsed() < STAMP_CACHE_TTL;
@@ -1278,6 +1291,10 @@ pub struct SharedProjectsConsumer {
 }
 
 impl SharedProjectsConsumer {
+    pub fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        self.stamps.held_memory(report);
+    }
+
     pub fn new(consumer: Arc<dyn ProjectsConsumer>) -> Self {
         Self::with_stamp_capacity(consumer, STAMP_CACHE_CAPACITY)
     }
@@ -2455,6 +2472,12 @@ pub struct SessionLivenessEmitter {
     kv: OnceLock<crate::bus::session_liveness::Handle>,
 }
 
+impl SessionLivenessEmitter {
+    pub fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        report.collection("session.liveness", &self.tracked);
+    }
+}
+
 #[derive(Debug, Clone)]
 struct TrackedSession {
     state: SessionLivenessState,
@@ -2463,6 +2486,11 @@ struct TrackedSession {
     project_id_hint: Option<String>,
     canonical_root: String,
 }
+prefrontal_core::held_bytes!(TrackedSession {
+    harness,
+    project_id_hint,
+    canonical_root
+});
 
 enum LivenessObservation {
     Transition {

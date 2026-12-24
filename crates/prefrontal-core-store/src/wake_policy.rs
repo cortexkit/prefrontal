@@ -319,6 +319,15 @@ pub struct WakePolicyRow {
     pub created_at: i64,
     pub updated_at: i64,
 }
+prefrontal_core::held_bytes!(WakePolicyRow {
+    policy_id,
+    scope_key,
+    source_key,
+    quiet_start_local,
+    quiet_end_local,
+    quiet_zone,
+    created_by
+});
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WakeScheduleRow {

@@ -23,6 +23,14 @@ pub struct WakeExternalEvents {
 }
 
 impl WakeExternalEvents {
+    pub fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        report.collection("wake.schedule_retries", &self.schedule_retries);
+        report.collection("wake.replans", &self.replans);
+        self.status_line_holder.held_memory(report);
+    }
+}
+
+impl WakeExternalEvents {
     /// Lock the replan map, keeping the guarded entries when a previous
     /// holder panicked instead of panicking again on the poisoned lock.
     fn lock_replans(&self) -> std::sync::MutexGuard<'_, HashMap<String, Arc<tokio::sync::Notify>>> {

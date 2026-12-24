@@ -24,8 +24,13 @@ struct Reading {
     by_item: BTreeMap<i64, BTreeSet<String>>,
     ids: Arc<BTreeSet<String>>,
 }
+prefrontal_core::held_bytes!(entries(by_item) Reading { by_item, ids });
 
 impl RetainedInboxAttachmentIds {
+    pub(crate) fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        report.collection("store.retained_attachment_ids", &self.last);
+    }
+
     pub(super) fn current(
         &self,
         conn: &Connection,

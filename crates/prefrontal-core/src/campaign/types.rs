@@ -291,6 +291,26 @@ pub struct CampaignRecord {
     pub created_at: i64,
     pub updated_at: i64,
 }
+crate::held_bytes!(CampaignRecord {
+    campaign_id,
+    spec_draft_path,
+    spec_draft_digest,
+    spec_complexity_estimate,
+    spec_rigor_assessed,
+    spec_rigor_user_ceiling,
+    integration_ref,
+    refired_from,
+    spec_refire_block_reason,
+    evidence_reused_from,
+    spec_document_json,
+    slice_plan_json,
+    clarifications_json,
+    panel_policy_json,
+    panel_context,
+    frozen_base_sha,
+    lease_owner_id,
+    terminal_outcome
+});
 
 impl CampaignRecord {
     /// True when the campaign is parked at an owner escalation. The store keeps

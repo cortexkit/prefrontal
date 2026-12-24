@@ -40,6 +40,11 @@ pub struct ConsultPlanView {
     class_policy_applied: bool,
     classifier_default_applied: bool,
 }
+crate::held_bytes!(ConsultPlanView {
+    requested_plan,
+    executed_plan,
+    clamps
+});
 
 impl ConsultPlanView {
     pub fn from_standalone_sources(

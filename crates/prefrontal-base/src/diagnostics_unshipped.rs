@@ -5,6 +5,7 @@ use crate::core_config::AppliedSettings;
 use crate::diagnostics_findings::MAX_SAMPLES;
 use crate::worktree;
 use crate::worktree::shipping_proofs::{LandingProof, ShippingProofs};
+use prefrontal_core::held_memory::HeldBytes;
 use prefrontal_core::MODULE_ID as PREFRONTAL_MODULE_ID;
 use prefrontal_core_store::{
     diagnostics::SettledWorkRow,
@@ -224,6 +225,45 @@ pub struct State {
     snapshot: Mutex<Vec<Value>>,
     last_started: Mutex<Option<Instant>>,
     requested: AtomicBool,
+}
+
+impl State {
+    pub fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        report.measured(
+            "diagnostics.containments",
+            &self.containment,
+            |containment, meter| {
+                let each = std::mem::size_of::<(CacheKey, Containment)>();
+                let content: usize = containment
+                    .iter()
+                    .map(|(key, value)| {
+                        key.held_bytes(meter)
+                            + value.refs.held_bytes(meter)
+                            + value.witness.held_bytes(meter)
+                    })
+                    .sum();
+                (containment.len(), content + containment.capacity() * each)
+            },
+        );
+        report.collection("diagnostics.unshipped", &self.snapshot);
+        report.collection(
+            "diagnostics.missing_release_log",
+            &self.missing_release_logged,
+        );
+        report.measured(
+            "diagnostics.unshipped_sweep",
+            &self.sweep,
+            |sweep, meter| {
+                let rows = sweep.rows.len() * std::mem::size_of::<(String, SettledWorkRow)>();
+                // A row is a handful of ids beside its key.
+                let ids: usize = sweep.rows.keys().map(|id| id.held_bytes(meter)).sum();
+                (
+                    sweep.rows.len() + sweep.seen.len(),
+                    rows + ids * 6 + sweep.seen.held_bytes(meter),
+                )
+            },
+        );
+    }
 }
 
 impl State {

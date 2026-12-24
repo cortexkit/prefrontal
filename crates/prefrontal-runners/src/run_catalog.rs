@@ -110,6 +110,7 @@ pub struct CatalogAnswer {
     /// sized without encoding them once more.
     pub encoded_len: usize,
 }
+prefrontal_core::held_bytes!(CatalogAnswer { value });
 
 impl From<Value> for CatalogAnswer {
     fn from(value: Value) -> Self {

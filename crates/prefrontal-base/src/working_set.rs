@@ -29,6 +29,13 @@ pub struct WorkingSetEntry {
     pub session_id: Option<String>,
     pub owner_provider_id: Option<String>,
 }
+prefrontal_core::held_bytes!(WorkingSetEntry {
+    task_id,
+    task_state,
+    recovery_state,
+    session_id,
+    owner_provider_id
+});
 
 impl WorkingSetEntry {
     pub fn from_record(task: &ManagerTaskRecord) -> Self {
@@ -148,6 +155,7 @@ struct Entries {
     /// Sequence number of the latest memory write to any task. Only grows.
     last_write: u64,
 }
+prefrontal_core::held_bytes!(entries(tasks) Entries { tasks, written_at });
 
 impl Entries {
     fn record_write(&mut self, task_id: &str) {
@@ -177,6 +185,12 @@ pub struct NonTerminalTaskWorkingSet {
     /// comparing memory with the store.
     #[cfg(any(test, feature = "test-support"))]
     writes_racing_divergence_notes: Mutex<Vec<ManagerTaskRecord>>,
+}
+
+impl NonTerminalTaskWorkingSet {
+    pub fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        report.collection("work.open_tasks", &self.entries);
+    }
 }
 
 impl Default for NonTerminalTaskWorkingSet {

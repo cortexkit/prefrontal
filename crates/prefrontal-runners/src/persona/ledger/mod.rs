@@ -652,7 +652,14 @@ fn prepare_loaded_activation(
             );
         }
         let context_hash = context.context_hash();
-        let cache = RENDER_CACHE.get_or_init(RenderCache::default);
+        let cache = RENDER_CACHE.get_or_init(|| {
+            prefrontal_core::held_memory::register(|report| {
+                if let Some(cache) = RENDER_CACHE.get() {
+                    cache.held_memory(report);
+                }
+            });
+            RenderCache::default()
+        });
         let material = cache
             .get_or_render(&prepared.source_revision_hash, &context_hash, || {
                 prepared

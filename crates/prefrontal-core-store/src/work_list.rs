@@ -183,6 +183,7 @@ pub(crate) struct WaitingReviewCounts {
     refreshed_at: Instant,
     clocks: ReviewClocks,
 }
+prefrontal_core::held_bytes!(entries(clocks) WaitingReviewCounts { clocks });
 
 fn read_review_clocks(
     connection: &Connection,

@@ -8,6 +8,7 @@
 //! delivery, or the default queue when the runner advertises the required modes.
 //! Activity and per-send receipts bound how much core sends ahead.
 
+use prefrontal_core::held_memory::HeldBytes;
 use std::sync::Arc;
 
 use base64::Engine;
@@ -146,6 +147,20 @@ pub struct RunnerHeadQueueState {
         std::sync::Mutex<std::collections::HashMap<String, Arc<tokio::sync::RwLock<()>>>>,
 }
 
+impl RunnerHeadQueueState {
+    pub fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        report.collection("inbox.head_deadlines", &self.deadlines);
+        report.measured("inbox.send_waits", &self.send_waits, |waits, meter| {
+            let each = std::mem::size_of::<(String, crate::llm_runner_consumer::RunnerSendWait)>();
+            let names: usize = waits.keys().map(|send| send.held_bytes(meter)).sum();
+            (waits.len(), names + waits.capacity() * each)
+        });
+        report.collection("inbox.unstamped_returns", &self.unstamped_returns);
+        report.collection("inbox.probe_observations", &self.probe_observations);
+        report.collection("inbox.catalog_repeats", &self.catalog_repeats);
+    }
+}
+
 /// The last repeat of a send the runner has no record of.
 struct CatalogRepeat {
     /// The revision of the hold it belonged to. Each release allows a new one.
@@ -153,12 +168,14 @@ struct CatalogRepeat {
     /// When to repeat again, if the runner refused this one only for now.
     retry_at_ms: Option<i64>,
 }
+prefrontal_core::held_bytes!(none: CatalogRepeat);
 
 #[derive(Default)]
 struct QueueProbeObservation {
     last_status: Value,
     warned_overdue: bool,
 }
+prefrontal_core::held_bytes!(QueueProbeObservation { last_status });
 
 impl RunnerHeadQueueState {
     fn session_users(&self, head: &str) -> Arc<tokio::sync::RwLock<()>> {

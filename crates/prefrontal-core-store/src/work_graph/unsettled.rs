@@ -122,6 +122,19 @@ struct BoardReviewRow {
     launching_session: Option<String>,
 }
 
+prefrontal_core::held_bytes!(entries(held) BoardReviewCache { held });
+prefrontal_core::held_bytes!(entries(rows) CachedBoardReview { task_token, rows });
+prefrontal_core::held_bytes!(BoardReviewRow {
+    execution,
+    launching_session
+});
+prefrontal_core::held_bytes!(BoardReviewExecution {
+    work_item_id,
+    background_task_id,
+    task_state,
+    worktree_json
+});
+
 impl AlfonsoCoreStore {
     /// One `work.unsettled` page: the board-review executions `owner` may see
     /// (every agent's when `None`), plus the context and owner of each execution

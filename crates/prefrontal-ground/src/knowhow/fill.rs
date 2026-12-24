@@ -28,7 +28,8 @@ const SYNAPSE_ABSENCE_TTL: Duration = Duration::from_secs(3);
 pub(super) const MAX_CORRECTIVE_RETRIES: u8 = 2;
 
 pub(super) fn warn_fill_unavailable(stage: &'static str, cause: &str) {
-    static LOGGED: LazyLock<Mutex<HashSet<(&'static str, String)>>> = LazyLock::new(Mutex::default);
+    static LOGGED: LazyLock<Mutex<HashSet<(&'static str, String)>>> =
+        LazyLock::new(|| prefrontal_core::held_memory::lazy("knowhow.warnings", &LOGGED));
     if tracing::enabled!(tracing::Level::WARN)
         && LOGGED.lock().unwrap().insert((stage, cause.to_owned()))
     {

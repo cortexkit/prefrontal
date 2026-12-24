@@ -581,3 +581,18 @@ fn served_view_revision_gate_flags_a_tool_change_at_the_kept_revision() {
     assert!(unraised_changes(&recorded, &raised).is_empty());
     assert!(unraised_changes(&recorded, &recorded.clone()).is_empty());
 }
+
+#[test]
+fn the_parsed_history_and_its_views_are_in_the_memory_report() {
+    assert!(view("no such pin").is_none());
+    let rows = prefrontal_core::held_memory::HeldReport::of_process().into_rows();
+    for (name, entries) in [
+        ("tool_views.history", HISTORY.len()),
+        ("tool_views.by_pin", VIEWS.len()),
+    ] {
+        let row = rows.iter().find(|row| row.name == name).unwrap();
+        println!("{row:?}");
+        assert_eq!(row.entries, entries);
+        assert!(row.bytes > entries * 500, "{row:?}");
+    }
+}

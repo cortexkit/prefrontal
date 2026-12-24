@@ -29,8 +29,7 @@ pub fn select_capability<'a>(modules: &'a [Value], capability: &str) -> Option<&
                 "{capability}: {}",
                 claimants.iter().copied().collect::<Vec<_>>().join(", ")
             );
-            if LOGGED
-                .get_or_init(Mutex::default)
+            if prefrontal_core::held_memory::once("catalog.claimant_log", &LOGGED)
                 .lock()
                 .expect("app server log poisoned")
                 .insert(set.clone())

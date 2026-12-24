@@ -120,6 +120,11 @@ pub(crate) struct ConsultReadCache {
     snapshots: HashMap<(String, bool), (Vec<u8>, ConsultSnapshot)>,
     campaigns: HashMap<String, (Vec<u8>, Option<CampaignRecord>)>,
 }
+prefrontal_core::held_bytes!(entries(records, snapshots, campaigns) ConsultReadCache {
+    records,
+    snapshots,
+    campaigns,
+});
 
 fn revision(conn: &Connection, id: &str) -> rusqlite::Result<Option<Vec<u8>>> {
     conn.query_row(

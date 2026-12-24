@@ -22,6 +22,15 @@ pub struct PersonaService {
 }
 
 impl PersonaService {
+    pub fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        report.collection(
+            "persona.family_fallbacks",
+            &self.persona_family_fallback_sessions,
+        );
+    }
+}
+
+impl PersonaService {
     pub fn new(
         store: Arc<AlfonsoCoreStore>,
         campaign_pin_resumer: Arc<dyn CampaignPinResumer>,

@@ -90,9 +90,10 @@ struct LegacyRefs {
     current: HashMap<String, String>,
     order: VecDeque<String>,
 }
+prefrontal_core::held_bytes!(entries(current) LegacyRefs { current, order });
 
 static LEGACY_REFS: LazyLock<Mutex<LegacyRefs>> =
-    LazyLock::new(|| Mutex::new(LegacyRefs::default()));
+    LazyLock::new(|| prefrontal_core::held_memory::lazy("session.legacy_refs", &LEGACY_REFS));
 
 fn remember_legacy(legacy_ref: String, current: &str) {
     let mut refs = LEGACY_REFS.lock().unwrap_or_else(PoisonError::into_inner);

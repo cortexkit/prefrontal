@@ -1,3 +1,4 @@
+use prefrontal_core::held_memory::HeldBytes;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -18,6 +19,23 @@ use crate::work_run_state::task_workload;
 
 #[derive(Clone, Default)]
 pub(super) struct FirstSendPlans(Arc<Mutex<HashMap<String, PreparedPlan>>>);
+
+impl FirstSendPlans {
+    pub fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        report.measured("work.first_send_plans", &self.0, |plans, meter| {
+            let each = std::mem::size_of::<(String, PreparedPlan)>();
+            let content = plans.iter().map(|(task, prepared)| {
+                task.held_bytes(meter)
+                    + prepared.plan.held_bytes(meter)
+                    + prepared.inputs.allow_paths.held_bytes(meter)
+                    + prepared.inputs.catalog_params.held_bytes(meter)
+                    + prepared.inputs.prompt_model.held_bytes(meter)
+            });
+            let content: usize = content.sum();
+            (plans.len(), content + plans.capacity() * each)
+        });
+    }
+}
 
 impl FirstSendPlans {
     pub(super) fn remove(&self, task_id: &str) {

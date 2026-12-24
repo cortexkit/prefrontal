@@ -259,6 +259,7 @@ pub struct InboxResidence {
     /// Carries the bound `session` for both target kinds.
     pub address: serde_json::Value,
 }
+prefrontal_core::held_bytes!(serialized: InboxResidence);
 
 /// Up to `limit` unconfirmed items the target has not yet been told about,
 /// oldest first, plus how many such items exist in total.
@@ -489,8 +490,8 @@ impl AlfonsoCoreStore {
                     .ok_or(rusqlite::Error::InvalidQuery)?;
                 let reader = rusqlite::Connection::open_with_flags(
                     path,
-                    rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
-                        | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+                    // With SQLite's own mutex, so that `connection_memory` can read it.
+                    rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
                 )?;
                 crate::statement_cache::configure_statement_cache(&reader)?;
                 Ok(reader)

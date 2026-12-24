@@ -144,6 +144,7 @@ struct Probe {
     /// even inside the normal poll interval.
     active_seq: i64,
 }
+prefrontal_core::held_bytes!(Probe { address, reason });
 
 /// Shared across scheduler passes so failed reads back off and each held target
 /// produces only one diagnostic during a core boot.
@@ -154,6 +155,12 @@ pub struct ActivityRecovery {
     probes: Mutex<HashMap<String, Probe>>,
     pub(super) hold_logs: HoldLogs,
     pub(super) account_gate: std::sync::OnceLock<Arc<super::account_gate::AccountGate>>,
+}
+
+impl ActivityRecovery {
+    pub fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        report.collection("inbox.probes", &self.probes);
+    }
 }
 
 impl ActivityRecovery {

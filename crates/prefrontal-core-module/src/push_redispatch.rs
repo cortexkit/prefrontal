@@ -211,8 +211,7 @@ impl ManagerRuntime {
             static LOGGED: std::sync::OnceLock<
                 std::sync::Mutex<crate::push_sender::BoundedSet<String>>,
             > = std::sync::OnceLock::new();
-            if LOGGED
-                .get_or_init(Default::default)
+            if prefrontal_core::held_memory::once("push.recovery_log", &LOGGED)
                 .lock()
                 .expect("push recovery log poisoned")
                 .insert(key.clone())

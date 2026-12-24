@@ -54,6 +54,11 @@ pub struct RepeatedCalls {
     /// The sentence from the moment the worker got stuck.
     stuck: Option<String>,
 }
+crate::held_bytes!(RepeatedCalls {
+    parts,
+    decisions,
+    stuck
+});
 
 /// Decisions in a row for the same call.
 #[derive(Debug, Clone, PartialEq, Eq)]

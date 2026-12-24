@@ -212,6 +212,7 @@ pub struct SenderPublicKey {
     pub key_id: String,
     pub public_key: [u8; 32],
 }
+prefrontal_core::held_bytes!(SenderPublicKey { key_id });
 
 pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
@@ -298,6 +299,12 @@ pub struct PushAuth {
     /// stored, and without a turn an older one could overwrite the sealing key
     /// that a newer one named meanwhile.
     ack_turn: tokio::sync::Mutex<()>,
+}
+
+impl PushAuth {
+    pub fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        report.collection("push.sender_keys", &self.cache);
+    }
 }
 
 impl PushAuth {
@@ -651,11 +658,13 @@ impl PushSealAuthority for PushAuth {
                 Err(error) => return SealOutcome::Invalid(error),
             };
             if noted.key_ids.is_empty() {
-                if UNACKNOWLEDGED_PHONES_LOGGED
-                    .get_or_init(Mutex::default)
-                    .lock()
-                    .expect("unacknowledged phone log set poisoned")
-                    .insert(fingerprint.to_owned())
+                if prefrontal_core::held_memory::once(
+                    "push.unacknowledged_log",
+                    &UNACKNOWLEDGED_PHONES_LOGGED,
+                )
+                .lock()
+                .expect("unacknowledged phone log set poisoned")
+                .insert(fingerprint.to_owned())
                 {
                     eprintln!(
                         "[push] sender_key_unacknowledged for {fingerprint}; waiting for phone registration"

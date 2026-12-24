@@ -225,8 +225,7 @@ fn existing_notice(c: &Connection, notice: &CoreNotice) -> rusqlite::Result<Opti
 
 fn log_already_posted(key: &str) {
     static LOGGED: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
-    let first = LOGGED
-        .get_or_init(Mutex::default)
+    let first = prefrontal_core::held_memory::once("store.adopted_notice_log", &LOGGED)
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .insert(key.to_owned());

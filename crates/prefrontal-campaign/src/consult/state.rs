@@ -1,3 +1,4 @@
+use prefrontal_core::held_memory::HeldBytes;
 use prefrontal_core::MODULE_ID as PREFRONTAL_MODULE_ID;
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
@@ -29,6 +30,7 @@ struct ConsultDriveCapState {
     consecutive_caps: u32,
     cooldown_until: i64,
 }
+prefrontal_core::held_bytes!(none: ConsultDriveCapState);
 
 #[derive(Debug, Clone, Default)]
 struct ConsultDriveFailureState {
@@ -36,6 +38,7 @@ struct ConsultDriveFailureState {
     last_message: String,
     identical_message_streak: u32,
 }
+prefrontal_core::held_bytes!(ConsultDriveFailureState { last_message });
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct ConsultRetentionConfig {
@@ -70,6 +73,33 @@ pub struct Consult {
     recovery: Arc<Mutex<RecoveryInputs>>,
 }
 
+impl Consult {
+    pub fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        report.collection("consult.drive_caps", &self.consult_drive_caps);
+        report.collection("consult.drive_failures", &self.consult_drive_failures);
+        report.collection("consult.partition_skips", &self.partition_child_skip_cycles);
+        report.measured("consult.kicks", &self.consult_kicks, |kicks, meter| {
+            (
+                kicks.pending.len() + kicks.workers.len(),
+                kicks.pending.held_bytes(meter) + kicks.workers.held_bytes(meter),
+            )
+        });
+        report.measured("consult.recovery", &self.recovery, |recovery, meter| {
+            (
+                recovery.deadlines.len()
+                    + recovery.drive_retries.len()
+                    + recovery.route_reports.len()
+                    + recovery.last_claim_skip.len(),
+                recovery.deadlines.held_bytes(meter)
+                    + recovery.drive_retries.held_bytes(meter)
+                    + recovery.route_reports.held_bytes(meter)
+                    + recovery.last_claim_skip.held_bytes(meter)
+                    + recovery.blocked_claims.held_bytes(meter),
+            )
+        });
+    }
+}
+
 #[derive(Default)]
 struct RecoveryInputs {
     blocked_claims: HashSet<String>,
@@ -88,11 +118,13 @@ struct DriveRetry {
     phase_epoch: i64,
     until: i64,
 }
+prefrontal_core::held_bytes!(none: DriveRetry);
 
 struct RouteReportRetry {
     failures: i64,
     next_at: i64,
 }
+prefrontal_core::held_bytes!(none: RouteReportRetry);
 
 pub struct ConsultInflightGuard {
     guard: Option<CoreDriveGuard>,

@@ -93,6 +93,7 @@ type Membership = (String, String, i64);
 /// Cursor and delivery progress do not change a membership's identity.
 #[derive(Default)]
 pub struct HubWakeMemberships(HashMap<String, Vec<Membership>>);
+prefrontal_core::held_bytes!(entries(0) HubWakeMemberships { 0 });
 
 impl HubWakeMemberships {
     fn read<'a>(c: &Connection, agents: impl Iterator<Item = &'a str>) -> rusqlite::Result<Self> {

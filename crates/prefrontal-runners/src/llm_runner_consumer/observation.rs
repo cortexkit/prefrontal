@@ -101,6 +101,16 @@ pub struct RunViews {
     clock: Arc<AtomicU64>,
 }
 
+impl RunViews {
+    pub fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        report.measured("runner.run_views", &self.registry, |registry, _| {
+            // Each cached observation is charged when it is stored.
+            let charged = self.bytes.load(Ordering::Relaxed);
+            (registry.entries.len(), charged)
+        });
+    }
+}
+
 pub struct Lease {
     owner: RunViews,
     cell: Arc<Cell>,

@@ -131,7 +131,10 @@ impl ManagerRuntime {
             } else {
                 static UNKNOWN_HARNESS_LOGGED: std::sync::OnceLock<Mutex<HashSet<String>>> =
                     std::sync::OnceLock::new();
-                let logged = UNKNOWN_HARNESS_LOGGED.get_or_init(|| Mutex::new(HashSet::new()));
+                let logged = prefrontal_core::held_memory::once(
+                    "rooms.unknown_harness_log",
+                    &UNKNOWN_HARNESS_LOGGED,
+                );
                 if logged
                     .lock()
                     .expect("unknown harness log set poisoned")

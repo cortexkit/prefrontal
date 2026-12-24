@@ -23,6 +23,7 @@
 //!   project-local tool policy applies to both. The CK data home is storage,
 //!   not a project root, and must never be opened as a project by a provider.
 
+use prefrontal_core::held_memory::HeldBytes;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 pub const CONFINE_PARAM: &str = "confine";
@@ -67,6 +68,14 @@ pub struct CacheKey {
     pub notice_templates: bool,
     inventory_guides: bool,
 }
+prefrontal_core::held_bytes!(CacheKey {
+    module,
+    cwd,
+    preset,
+    params,
+    machine_id,
+    consumer_profile
+});
 
 /// One provider's preflight answer, as core uses it.
 #[derive(Debug, Clone, PartialEq)]
@@ -87,6 +96,27 @@ pub struct Manifest {
     /// because it no longer serves them, in request order. Only a request that
     /// sent `params.tools_missing: "omit"` can get a non-empty list.
     pub omitted: Vec<String>,
+}
+
+impl prefrontal_core::held_memory::HeldBytes for Manifest {
+    fn held_bytes(&self, meter: &mut prefrontal_core::held_memory::Meter) -> usize {
+        // The guides are a few names per capability, so they are left out.
+        let templates: usize = self
+            .notice_templates
+            .iter()
+            .map(prefrontal_core::held_memory::serialized_bytes)
+            .sum();
+        self.tools.held_bytes(meter)
+            + self.catalog_tools.held_bytes(meter)
+            + self.catalog_digest.held_bytes(meter)
+            + self.generation.held_bytes(meter)
+            + self.presets.held_bytes(meter)
+            + self
+                .system_text
+                .as_ref()
+                .map_or(0, prefrontal_core::held_memory::serialized_bytes)
+            + templates
+    }
 }
 
 /// The `tool.catalog` param that tells a provider what to do with a name in
@@ -368,6 +398,36 @@ pub struct ManifestCache {
     omitted_tool_warnings: OmittedToolWarnings,
 }
 
+impl prefrontal_core::held_memory::HoldsMemory for ManifestCache {
+    fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        report.measured("plan.manifests", &self.state, |state, meter| {
+            let manifests: usize = state
+                .entries
+                .iter()
+                .map(|(key, entry)| {
+                    std::mem::size_of::<(CacheKey, Entry)>()
+                        + key.held_bytes(meter)
+                        + entry.manifest.held_bytes(meter)
+                })
+                .sum();
+            (state.entries.len(), manifests)
+        });
+        report.measured("plan.provider_describes", &self.state, |state, meter| {
+            let verified: usize = state
+                .verified
+                .values()
+                .map(prefrontal_core::held_memory::serialized_bytes)
+                .sum();
+            let refreshes = state.refresh_describes.held_bytes(meter);
+            (
+                state.verified.len() + state.refresh_describes.len(),
+                verified + refreshes + state.role_presets.held_bytes(meter),
+            )
+        });
+        report.collection("plan.omitted_tool_log", &self.omitted_tool_warnings.0);
+    }
+}
+
 impl ManifestCache {
     /// Keep a refresh description only while the daemon identifies the same
     /// module incarnation. Never cache misses or refusals.
@@ -444,6 +504,34 @@ impl ManifestCache {
         self.state()
             .read(key)
             .map(|entry| Manifest::clone(&entry.manifest))
+    }
+
+    /// Keep `catalog_tools` as the answer `module` gave for the project `cwd`.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn store_for_test(&self, module: &str, cwd: &str, catalog_tools: Vec<Value>) {
+        let key = CacheKey {
+            module: module.to_owned(),
+            cwd: cwd.into(),
+            preset: "default".into(),
+            params: "{}".into(),
+            machine_id: "machine".into(),
+            consumer_profile: CONSUMER_PROFILE.to_owned(),
+            system_text: false,
+            notice_templates: false,
+            inventory_guides: false,
+        };
+        let manifest = Manifest {
+            tools: Vec::new(),
+            catalog_tools,
+            catalog_digest: None,
+            generation: None,
+            presets: Vec::new(),
+            system_text: None,
+            notice_templates: Vec::new(),
+            capability_guides: BTreeMap::new(),
+            omitted: Vec::new(),
+        };
+        self.store(key, manifest);
     }
 
     pub fn store(&self, key: CacheKey, manifest: Manifest) {

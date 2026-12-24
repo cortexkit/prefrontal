@@ -88,6 +88,7 @@ pub(super) struct Stamp {
     #[cfg(windows)]
     native: crate::worktree::platform::WindowsFileStamp,
 }
+prefrontal_core::held_bytes!(none: Stamp);
 
 /// Follows symlinks: a configuration file linked from elsewhere changes when
 /// its target does.

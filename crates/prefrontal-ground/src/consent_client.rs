@@ -246,6 +246,18 @@ pub enum PermissionWithdrawal {
 }
 
 impl ConsentClient {
+    /// The ledger has progress marks for every scope that ever got an answer.
+    pub fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        report.measured("consent.ledger", &self.ledger, |state, _| {
+            let ledger = &state.durable;
+            let feeds: usize = ledger.feeds.values().map(BTreeMap::len).sum();
+            (
+                ledger.outstanding.len() + ledger.blocked_intake.len() + feeds,
+                prefrontal_core::held_memory::serialized_bytes(ledger),
+            )
+        });
+    }
+
     pub fn new(
         store: Arc<AlfonsoCoreStore>,
         transport: Arc<dyn ConsentTransport>,

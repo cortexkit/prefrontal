@@ -437,6 +437,12 @@ struct WorkerEntry {
     status_due: bool,
     last_status_read: Option<Instant>,
 }
+prefrontal_core::held_bytes!(WorkerEntry {
+    session_id,
+    provider_id,
+    run_id,
+    known_run
+});
 
 #[derive(Default)]
 struct SessionLog {
@@ -451,6 +457,7 @@ struct SessionLog {
     /// Lifecycle changes invalidate transcript copies; progress beats have no body.
     changes: u64,
 }
+prefrontal_core::held_bytes!(SessionLog { epoch, seen });
 
 tokio::task_local! {
     static READ_CALLER: &'static str;
@@ -522,6 +529,7 @@ pub struct HubState {
     watches: HashSet<String>,
     last_session_prune: Option<Instant>,
 }
+prefrontal_core::held_bytes!(entries(sessions, workers) HubState { sessions, workers, worker_queue, progress_queue, watches });
 
 /// The stored run readings that stop being current when the hub learns of a change.
 pub trait RunViewsPort: Send + Sync {
@@ -550,6 +558,12 @@ pub struct RunEventHub<V: ?Sized = dyn RunViewsPort> {
     pub state: Mutex<HubState>,
     workers_woken: Notify,
     pub views: V,
+}
+
+impl<V: ?Sized> RunEventHub<V> {
+    pub fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        report.collection("bus.run_events", &self.state);
+    }
 }
 
 impl<V: RunViewsPort + ?Sized> std::fmt::Debug for RunEventHub<V> {

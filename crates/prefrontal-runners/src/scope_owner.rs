@@ -22,6 +22,7 @@
 //!
 //! Scoped `route.open`s are made by their senders, not here.
 
+use prefrontal_core::held_memory::HeldBytes;
 use prefrontal_core::MODULE_ID as PREFRONTAL_MODULE_ID;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::future::Future;
@@ -687,6 +688,52 @@ pub struct ScopeOwner<P> {
     clock: Arc<dyn Fn(i64) -> i64 + Send + Sync>,
     scope_apply_supported: bool,
     scope_metadata_cache: tokio::sync::Mutex<workdir::ScopeMetadataCache>,
+}
+
+impl<P: Send + Sync + 'static> prefrontal_core::held_memory::HoldsMemory for ScopeOwner<P> {
+    fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        report.measured("scopes.last_accepted", &self.state, |state, _| {
+            let records = state.last_accepted.as_deref().unwrap_or_default();
+            (
+                records.len(),
+                prefrontal_core::held_memory::serialized_bytes(records),
+            )
+        });
+        report.measured("scopes.owner_logs", &self.state, |state, meter| {
+            (
+                state.logged_unbuildable_runs.len() + state.rich_ui_logged.len(),
+                state.logged_unbuildable_runs.held_bytes(meter)
+                    + state.rich_ui_logged.held_bytes(meter)
+                    + state.awaited_work_listed.held_bytes(meter),
+            )
+        });
+        self.resume_image.held_memory(report);
+        report.measured(
+            "scopes.flow_reads",
+            &self.coordinator.flow_reads,
+            |reads, meter| (reads.len(), records_bytes(reads, meter)),
+        );
+        report.measured(
+            "scopes.routing_operations",
+            &self.coordinator.routing_operations,
+            |operations, meter| (operations.len(), records_bytes(operations, meter)),
+        );
+    }
+}
+
+fn records_bytes(
+    records: &HashMap<String, ScopeRecord>,
+    meter: &mut prefrontal_core::held_memory::Meter,
+) -> usize {
+    prefrontal_core::held_memory::hash_table(
+        records.capacity(),
+        std::mem::size_of::<(String, ScopeRecord)>(),
+    ) + records
+        .iter()
+        .map(|(id, record)| {
+            id.held_bytes(meter) + prefrontal_core::held_memory::serialized_bytes(record)
+        })
+        .sum::<usize>()
 }
 
 impl<P: ScopeSyncPort> ScopeOwner<P> {

@@ -76,6 +76,8 @@ pub mod change_feed;
 mod change_feed_tests;
 pub mod change_journal;
 pub mod change_seq;
+mod connection_memory;
+pub use connection_memory::{ConnectionBytes, ConnectionMemory};
 mod consult;
 pub mod consult_stall;
 pub mod diagnostics;
@@ -116,6 +118,7 @@ mod forced_index_tests;
 pub mod harness_delivery;
 mod harness_lifecycle;
 pub mod head_reader;
+mod held_memory;
 pub mod held_worker_ask;
 pub mod hire_request;
 #[cfg(test)]
@@ -1179,8 +1182,8 @@ impl Drop for ReadFaultGuard<'_> {
 }
 
 pub struct AlfonsoCoreStore {
-    /// The store file's path, read once from a pooled reader, so a later long
-    /// read can open its own connection without borrowing a pooled reader.
+    /// The store file's path, read once from the writer, so a later long read can
+    /// open its own connection and a memory report can name its connections.
     /// Holds None for a store without a file (in memory).
     scan_path: std::sync::OnceLock<Option<String>>,
     // Join the maintenance writer before closing connections or test scratch.
@@ -1583,7 +1586,8 @@ impl AlfonsoCoreStore {
         };
         let connection = Connection::open_with_flags(
             path,
-            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+            // With SQLite's own mutex, so that `connection_memory` can read it.
+            OpenFlags::SQLITE_OPEN_READ_ONLY,
         )
         .map_err(|error| CoreStoreError::new(error.to_string()))?;
         statement_cache::configure_statement_cache(&connection)
@@ -1636,6 +1640,7 @@ impl AlfonsoCoreStore {
     }
 
     fn from_connection(store: CoreConnection, identity_cut: bool) -> Self {
+        let scan_path = connection_memory::file_of(&store).into();
         Self {
             persona_source_backfill: Mutex::new(None),
             runtime_read_only: AtomicBool::new(false),
@@ -1716,7 +1721,7 @@ impl AlfonsoCoreStore {
             #[cfg(feature = "test-support")]
             runner_head_bundle_rows_read: AtomicUsize::new(0),
             agent_identity_cut: AtomicBool::new(identity_cut),
-            scan_path: std::sync::OnceLock::new(),
+            scan_path,
             test_scratch: None,
             room_snapshot_cache: Mutex::new(HashMap::new()),
             room_hub_link: Mutex::new(room_hub::RoomHubLink::Starting),
@@ -2131,9 +2136,11 @@ impl AlfonsoCoreStore {
         };
         let conn = Connection::open_with_flags(
             path,
-            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+            // With SQLite's own mutex, so that `connection_memory` can read it.
+            OpenFlags::SQLITE_OPEN_READ_ONLY,
         )
         .map_err(breaker_read_error)?;
+        connection_memory::register(&conn).map_err(breaker_read_error)?;
         #[cfg(feature = "fault-seams")]
         if let Some(fault) = *self.read_fault.lock().unwrap() {
             let rc = unsafe {

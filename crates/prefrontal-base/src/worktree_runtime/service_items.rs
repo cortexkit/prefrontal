@@ -353,6 +353,7 @@ pub struct WorktreePreparation {
     pub started_at: i64,
     pub ready_at: Option<i64>,
 }
+prefrontal_core::held_bytes!(none: WorktreePreparation);
 
 /// The accept/reject decision from the synchronous worktree validation gate.
 pub enum FinalizeVerdict {

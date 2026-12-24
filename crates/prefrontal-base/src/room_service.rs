@@ -25,6 +25,13 @@ pub struct RoomService {
 }
 
 impl RoomService {
+    pub fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        report.collection("rooms.hints", &self.room_hints);
+        report.collection("rooms.retired_hints", &self.retired_room_hint_watermarks);
+    }
+}
+
+impl RoomService {
     pub fn new(ctx: Arc<CoreContext>) -> Self {
         Self {
             ctx,
@@ -545,11 +552,21 @@ pub enum RoomHintMemberKey {
     External(RoomIdentity),
 }
 
+impl prefrontal_core::held_memory::HeldBytes for RoomHintMemberKey {
+    fn held_bytes(&self, meter: &mut prefrontal_core::held_memory::Meter) -> usize {
+        match self {
+            Self::Agent(agent) => agent.held_bytes(meter),
+            Self::External(identity) => prefrontal_core::held_memory::serialized_bytes(identity),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct RoomHintKey {
     pub member: RoomHintMemberKey,
     pub room_id: String,
 }
+prefrontal_core::held_bytes!(RoomHintKey { member, room_id });
 
 /// Test-only count of the store resolutions made for room hint keys on the
 /// current thread, and of how many of them ran while that thread held the
@@ -584,6 +601,7 @@ pub struct RoomHint {
     pub retired_seq: i64,
     pub last_route: String,
 }
+prefrontal_core::held_bytes!(RoomHint { last_route });
 
 pub fn room_event_is_actionable_in_mode(mode: RoomKind, kind: RoomEventKind) -> bool {
     match mode {
@@ -610,6 +628,7 @@ pub struct RetiredRoomHint {
     pub seq: i64,
     pub retired_at: u64,
 }
+prefrontal_core::held_bytes!(none: RetiredRoomHint);
 
 fn room_event_target(body: &Value) -> Option<RoomIdentity> {
     let target = body.get("target")?;

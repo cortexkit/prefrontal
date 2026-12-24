@@ -3,6 +3,7 @@
 
 use super::{AcceptedApply, RunScopeChange, SyncedView};
 use crate::scope_bind_proof::EPOCH_IN_USE;
+use prefrontal_core::held_memory::HeldBytes;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use subc_client_rs::ScopeCallError;
@@ -16,6 +17,22 @@ type Records = HashMap<String, Arc<ScopeRecord>>;
 
 #[derive(Default)]
 pub(super) struct ResumeImage(Mutex<ImageState>);
+
+impl ResumeImage {
+    pub(super) fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        report.measured("scopes.resume_records", &self.0, |image, meter| {
+            let mut records = 0;
+            for (id, record) in image.full_records.iter().chain(&image.current) {
+                records += std::mem::size_of::<(String, Arc<ScopeRecord>)>() + id.held_bytes(meter);
+                if meter.first_visit(Arc::as_ptr(record)) {
+                    records += std::mem::size_of::<ScopeRecord>()
+                        + prefrontal_core::held_memory::serialized_bytes(&**record);
+                }
+            }
+            (image.full_records.len() + image.current.len(), records)
+        });
+    }
+}
 
 #[derive(Default)]
 struct ImageState {

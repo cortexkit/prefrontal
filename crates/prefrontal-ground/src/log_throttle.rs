@@ -47,7 +47,14 @@ pub use crate::throttled;
 pub fn admit(site: &'static str, cause: &str) -> Option<u64> {
     static PROCESS: OnceLock<Throttle> = OnceLock::new();
     PROCESS
-        .get_or_init(|| Throttle::new(REPEAT_WINDOW))
+        .get_or_init(|| {
+            prefrontal_core::held_memory::register(|report| {
+                if let Some(throttle) = PROCESS.get() {
+                    report.collection("log.throttle", &throttle.entries);
+                }
+            });
+            Throttle::new(REPEAT_WINDOW)
+        })
         .admit_at(site, cause, Instant::now())
 }
 
@@ -55,6 +62,7 @@ struct Entry {
     written_at: Instant,
     held_back: u64,
 }
+prefrontal_core::held_bytes!(none: Entry);
 
 pub struct Throttle {
     window: Duration,

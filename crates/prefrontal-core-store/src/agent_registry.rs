@@ -293,6 +293,23 @@ pub enum GithubIdentity {
         coauthor_line: Option<String>,
     },
 }
+prefrontal_core::held_bytes!(serialized: GithubIdentity);
+prefrontal_core::held_bytes!(AgentResidence {
+    machine_id,
+    address_json
+});
+
+impl prefrontal_core::held_memory::HeldBytes for AgentTerminal {
+    fn held_bytes(&self, meter: &mut prefrontal_core::held_memory::Meter) -> usize {
+        match self {
+            Self::Deleted { .. } => 0,
+            Self::Merged {
+                into_agent_id: agent,
+                ..
+            } => agent.held_bytes(meter),
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -329,6 +346,18 @@ pub struct AgentRow {
     pub updated_at_ms: i64,
     pub terminal: Option<AgentTerminal>,
 }
+prefrontal_core::held_bytes!(AgentRow {
+    agent_id,
+    name,
+    tag,
+    labels,
+    project_id,
+    workspace_id,
+    persona_ref,
+    github_identity,
+    residence,
+    terminal
+});
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CreateAgentRow {

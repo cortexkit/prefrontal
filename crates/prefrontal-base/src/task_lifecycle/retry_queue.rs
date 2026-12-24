@@ -22,10 +22,24 @@ pub struct Intent {
     #[serde(default)]
     pub host_crash_at: Option<i64>,
 }
+prefrontal_core::held_bytes!(Intent { previous, params });
 
 #[derive(Default)]
 pub struct Queue {
     pub loaded: bool,
     pub intents: BTreeMap<String, Intent>,
     pub active: BTreeMap<String, tokio::sync::watch::Receiver<Option<Reply>>>,
+}
+
+impl prefrontal_core::held_memory::HeldBytes for Queue {
+    fn held_bytes(&self, meter: &mut prefrontal_core::held_memory::Meter) -> usize {
+        let waiting: usize = self.active.keys().map(|id| id.held_bytes(meter)).sum();
+        self.intents.held_bytes(meter) + waiting
+    }
+}
+
+impl prefrontal_core::held_memory::Collection for Queue {
+    fn entries(&self) -> usize {
+        self.intents.len()
+    }
 }

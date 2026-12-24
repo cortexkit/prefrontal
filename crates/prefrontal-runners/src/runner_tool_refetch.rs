@@ -46,6 +46,12 @@ pub enum Pass {
 pub struct FleetCatalogs(Mutex<BTreeMap<RefetchKey, String>>);
 
 impl FleetCatalogs {
+    pub fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        report.collection("work.refetch_catalogs", &self.0);
+    }
+}
+
+impl FleetCatalogs {
     pub fn already_refreshed(&self, claim: &RefetchClaim, digest: &str) -> bool {
         self.0
             .lock()

@@ -182,7 +182,9 @@ const HISTORY_LIMIT: usize = 32;
 /// to every other head must keep flowing meanwhile.
 static HEAD_LOCKS: std::sync::LazyLock<
     std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>>,
-> = std::sync::LazyLock::new(Default::default);
+> = std::sync::LazyLock::new(|| {
+    prefrontal_core::held_memory::lazy("runner_head.locks", &HEAD_LOCKS)
+});
 
 /// Take `agent_id`'s refresh lock. The lock is not reentrant: never call this
 /// again for the same head while holding its guard.

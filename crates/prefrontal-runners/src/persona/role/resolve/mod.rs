@@ -35,8 +35,7 @@ pub fn dispatch_unit_key(correlation: &PersonaCorrelation) -> String {
 }
 
 pub fn get_served_dispatch_material(unit_key: &str, role: &str) -> Option<Value> {
-    SERVED_DISPATCH_CACHE
-        .get_or_init(|| Mutex::new(HashMap::new()))
+    prefrontal_core::held_memory::once("persona.served_dispatches", &SERVED_DISPATCH_CACHE)
         .lock()
         .ok()?
         .get(&(unit_key.to_string(), role.to_string()))
@@ -44,9 +43,9 @@ pub fn get_served_dispatch_material(unit_key: &str, role: &str) -> Option<Value>
 }
 
 pub fn record_served_dispatch_material(unit_key: &str, role: &str, response: Value) {
-    if let Ok(mut cache) = SERVED_DISPATCH_CACHE
-        .get_or_init(|| Mutex::new(HashMap::new()))
-        .lock()
+    if let Ok(mut cache) =
+        prefrontal_core::held_memory::once("persona.served_dispatches", &SERVED_DISPATCH_CACHE)
+            .lock()
     {
         cache.insert((unit_key.to_string(), role.to_string()), response);
     }
@@ -54,18 +53,18 @@ pub fn record_served_dispatch_material(unit_key: &str, role: &str, response: Val
 
 /// Drop every served entry for one dispatch unit; the unit's frame has ended.
 pub fn forget_served_dispatch_unit(unit_key: &str) {
-    if let Ok(mut cache) = SERVED_DISPATCH_CACHE
-        .get_or_init(|| Mutex::new(HashMap::new()))
-        .lock()
+    if let Ok(mut cache) =
+        prefrontal_core::held_memory::once("persona.served_dispatches", &SERVED_DISPATCH_CACHE)
+            .lock()
     {
         cache.retain(|(key, _), _| key != unit_key);
     }
 }
 
 pub fn clear_served_dispatch_cache() {
-    if let Ok(mut cache) = SERVED_DISPATCH_CACHE
-        .get_or_init(|| Mutex::new(HashMap::new()))
-        .lock()
+    if let Ok(mut cache) =
+        prefrontal_core::held_memory::once("persona.served_dispatches", &SERVED_DISPATCH_CACHE)
+            .lock()
     {
         cache.clear();
     }

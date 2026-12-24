@@ -50,7 +50,11 @@ pub fn launch_preflight_deadline() -> tokio::time::Instant {
 /// The manifest cache every launch in this process shares.
 pub fn shared_cache() -> Arc<ManifestCache> {
     static CACHE: OnceLock<Arc<ManifestCache>> = OnceLock::new();
-    Arc::clone(CACHE.get_or_init(|| Arc::new(ManifestCache::new())))
+    Arc::clone(CACHE.get_or_init(|| {
+        let cache = Arc::new(ManifestCache::new());
+        prefrontal_core::held_memory::track(&cache);
+        cache
+    }))
 }
 
 /// Preflights over subc: `tool.catalog` and `role.describe` on the

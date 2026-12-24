@@ -86,6 +86,7 @@ pub struct ComposedTool {
     pub name: String,
     pub capabilities: Vec<String>,
 }
+prefrontal_core::held_bytes!(ComposedTool { name, capabilities });
 
 impl ComposedTool {
     pub fn new(name: impl Into<String>, capabilities: &[&str]) -> Self {

@@ -105,6 +105,7 @@ pub struct ToolCatalog {
     pub tools: BTreeSet<String>,
     pub mcp_tools: BTreeSet<String>,
 }
+prefrontal_core::held_bytes!(entries(tools, mcp_tools) ToolCatalog { version, tools, mcp_tools });
 
 impl ToolCatalog {
     pub fn new(version: impl Into<String>, tools: BTreeSet<String>) -> Self {

@@ -93,6 +93,20 @@ pub struct AppliedSettings {
     built_in_only: std::sync::atomic::AtomicBool,
 }
 
+impl AppliedSettings {
+    pub fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        report.measured("settings.applied", &self.applied, |applied, _| {
+            let views = applied.user.iter().chain(applied.projects.values());
+            (
+                applied.projects.len(),
+                views
+                    .map(|view| prefrontal_core::held_memory::serialized_bytes(&**view))
+                    .sum(),
+            )
+        });
+    }
+}
+
 #[derive(Default)]
 struct Applied {
     user: Option<Arc<ConfigView>>,

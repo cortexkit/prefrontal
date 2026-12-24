@@ -13,6 +13,12 @@ pub struct EvidenceStore {
     has_interpretation: bool,
 }
 
+impl crate::held_memory::HeldBytes for EvidenceStore {
+    fn held_bytes(&self, meter: &mut crate::held_memory::Meter) -> usize {
+        crate::held_memory::serialized_bytes(&self.units) + self.superseded.held_bytes(meter)
+    }
+}
+
 impl EvidenceStore {
     pub fn new() -> Self {
         Self::default()

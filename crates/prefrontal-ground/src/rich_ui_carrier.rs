@@ -89,6 +89,11 @@ pub struct SessionTool {
     pub name: String,
     pub capabilities: Vec<String>,
 }
+prefrontal_core::held_bytes!(SessionTool {
+    provider,
+    name,
+    capabilities
+});
 
 impl SessionTool {
     pub fn new(provider: &str, name: &str, capabilities: &[&str]) -> Self {
@@ -322,7 +327,7 @@ pub trait SessionToolsPort: Send + Sync {
 /// a session's tools are unknown until it is sent a plan again.
 fn sent_plans() -> &'static Mutex<HashMap<String, Arc<Vec<SessionTool>>>> {
     static PLANS: OnceLock<Mutex<HashMap<String, Arc<Vec<SessionTool>>>>> = OnceLock::new();
-    PLANS.get_or_init(|| Mutex::new(HashMap::new()))
+    prefrontal_core::held_memory::once("plan.sent_tools", &PLANS)
 }
 
 /// Keep the tools of `plan`, sent under the scope `scope_ref`. Pokes the
@@ -373,10 +378,11 @@ struct HeadPlanProviders {
     key: RunnerHeadPlanKey,
     providers: BTreeSet<String>,
 }
+prefrontal_core::held_bytes!(HeadPlanProviders { key, providers });
 
 fn head_plan_cache() -> &'static Mutex<HashMap<String, HeadPlanProviders>> {
     static PLANS: OnceLock<Mutex<HashMap<String, HeadPlanProviders>>> = OnceLock::new();
-    PLANS.get_or_init(|| Mutex::new(HashMap::new()))
+    prefrontal_core::held_memory::once("plan.head_providers", &PLANS)
 }
 
 /// The change tokens of the live session rows, read for all of them in one store
@@ -557,15 +563,24 @@ struct RecordedPlanTools {
     plan_json: Option<String>,
     projection: Option<Arc<PlanProjection>>,
 }
+prefrontal_core::held_bytes!(RecordedPlanTools {
+    task_id,
+    bound_session,
+    session_id,
+    revision,
+    plan_json,
+    projection
+});
 
 struct PlanProjection {
     tools: Arc<Vec<SessionTool>>,
     providers: Result<BTreeSet<String>, String>,
 }
+prefrontal_core::held_bytes!(PlanProjection { tools, providers });
 
 fn recorded_plans() -> &'static Mutex<HashMap<String, RecordedPlanTools>> {
     static PLANS: OnceLock<Mutex<HashMap<String, RecordedPlanTools>>> = OnceLock::new();
-    PLANS.get_or_init(|| Mutex::new(HashMap::new()))
+    prefrontal_core::held_memory::once("plan.worker_plans", &PLANS)
 }
 
 #[cfg(test)]

@@ -121,6 +121,7 @@ pub struct ManagerTaskRecord {
     pub time_created: i64,
     pub time_updated: i64,
 }
+crate::held_bytes!(serialized: ManagerTaskRecord);
 
 impl Clone for ManagerTaskRecord {
     fn clone(&self) -> Self {

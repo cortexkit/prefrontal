@@ -603,6 +603,22 @@ impl CoreHandler {
             };
         }
 
+        use prefrontal_core_module::manager_runtime::memory_report;
+        if envelope.method == memory_report::OP {
+            let local = route_context
+                .as_ref()
+                .is_some_and(operator_app_authority::local_program);
+            let result = if local {
+                state.manager.memory_report().await
+            } else {
+                Err(memory_report::refused())
+            };
+            return match result {
+                Ok(result) => result_outcome(result),
+                Err(error) => error_outcome(error.code, error.message),
+            };
+        }
+
         if runner_head_maintenance::handles(&envelope.method) {
             let result = runner_head_maintenance::dispatch(
                 &state.manager,

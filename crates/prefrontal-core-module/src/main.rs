@@ -4968,7 +4968,7 @@ use op_outcome::{op_error_outcome, room_op_error_outcome, room_signal_seq};
 /// The manager domain's advertised ops (the async seam, served outside `dispatch`).
 fn manager_manifest_operations() -> Vec<subc_protocol::manifest::ManagementOperation> {
     use prefrontal_core_module::{
-        agent_details, agent_persona, scenario, work_status, worker_roles,
+        agent_details, agent_persona, diagnostics_findings, scenario, work_status, worker_roles,
     };
     use subc_protocol::manifest::{ManagementOperation, ManagementOperationKind};
     let op = |name: &str, kind| ManagementOperation {
@@ -4993,10 +4993,8 @@ fn manager_manifest_operations() -> Vec<subc_protocol::manifest::ManagementOpera
             ManagementOperationKind::Mutate,
         ),
         op("diagnostics.writes_census", ManagementOperationKind::Query),
-        op(
-            prefrontal_core_module::diagnostics_findings::OP,
-            ManagementOperationKind::Query,
-        ),
+        op(diagnostics_findings::OP, ManagementOperationKind::Query),
+        prefrontal_core_module::manager_runtime::memory_report::operation(),
         op(work_status::OP, ManagementOperationKind::Query),
         op(agent_details::OP, ManagementOperationKind::Query),
         op(worker_roles::OP, ManagementOperationKind::Query),

@@ -4671,7 +4671,7 @@ pub fn last_worktree_refusal_log_reason(store: &AlfonsoCoreStore, task_id: &str)
 fn reclaim_stop_log_throttle() -> &'static Mutex<crate::worktree::TeardownRefusalLogThrottle> {
     static THROTTLE: std::sync::OnceLock<Mutex<crate::worktree::TeardownRefusalLogThrottle>> =
         std::sync::OnceLock::new();
-    THROTTLE.get_or_init(|| Mutex::new(crate::worktree::TeardownRefusalLogThrottle::default()))
+    prefrontal_core::held_memory::once("worktree.reclaim_stop_log", &THROTTLE)
 }
 
 fn note_scheduled_cleanup_deferral(path: &str, refusal: Option<&Mutex<String>>, reason: &str) {
@@ -4687,7 +4687,7 @@ pub fn log_reclaim_stop(worktree_path: &str, reason: &str, line: &str) {
 
 fn log_kept_worktree_head_mismatch(worktree_path: &str, message: &str) {
     static LOGGED: std::sync::OnceLock<Mutex<HashSet<String>>> = std::sync::OnceLock::new();
-    if LOGGED.get_or_init(Default::default).lock()
+    if prefrontal_core::held_memory::once("worktree.head_mismatch_log", &LOGGED).lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner()).insert(worktree_path.to_string())
     {
         eprintln!(
@@ -4698,7 +4698,7 @@ fn log_kept_worktree_head_mismatch(worktree_path: &str, message: &str) {
 
 fn log_worktree_operation_in_progress_once(worktree_path: &str) {
     static LOGGED: std::sync::OnceLock<Mutex<HashSet<String>>> = std::sync::OnceLock::new();
-    if LOGGED.get_or_init(Default::default).lock()
+    if prefrontal_core::held_memory::once("worktree.git_operation_log", &LOGGED).lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner()).insert(worktree_path.to_string())
     {
         emit_reclaim_stop_log(format!(
@@ -6115,7 +6115,7 @@ fn prefilter_disk_reclaim_candidate(
 /// Disk-leg removals that are queued or running, keyed by task id and checkout path.
 fn queued_disk_removals() -> &'static Mutex<HashSet<(String, PathBuf)>> {
     static QUEUED: std::sync::OnceLock<Mutex<HashSet<(String, PathBuf)>>> = std::sync::OnceLock::new();
-    QUEUED.get_or_init(|| Mutex::new(HashSet::new()))
+    prefrontal_core::held_memory::once("worktree.queued_removals", &QUEUED)
 }
 
 /// A checkout's place in the disk-leg removal queue. Removals wait for one of the
@@ -6275,6 +6275,7 @@ pub const CHANGEABLE_REFUSAL_RELOG_AFTER_MS: i64 = 60 * 60 * 1000;
 pub struct ChangeableRefusalLog {
     pub logged_at: HashMap<String, i64>,
 }
+prefrontal_core::held_bytes!(entries(logged_at) ChangeableRefusalLog { logged_at });
 
 impl ChangeableRefusalLog {
     /// Whether a refusal seen at `now` should be logged: the first time for its path and
@@ -6296,8 +6297,7 @@ impl ChangeableRefusalLog {
 /// bridge, lease, or teardown from flooding every reclaim pass.
 pub fn should_log_changeable_worktree_reclaim_refusal(path: &Path, reason: &str) -> bool {
     static LOGGED: std::sync::OnceLock<Mutex<ChangeableRefusalLog>> = std::sync::OnceLock::new();
-    LOGGED
-        .get_or_init(|| Mutex::new(ChangeableRefusalLog::default()))
+    prefrontal_core::held_memory::once("worktree.reclaim_refusal_log", &LOGGED)
         .lock()
         .expect("worktree reclaim refusal log state poisoned")
         .admit(path, reason, now_ms())

@@ -52,8 +52,7 @@ pub fn is_unsuccessful_stored_state(token: &str) -> bool {
 /// Log an unknown stored token once per process. Returns whether this call logged it.
 pub fn report_unknown_token(token: &str) -> bool {
     static REPORTED: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
-    let mut reported = REPORTED
-        .get_or_init(|| Mutex::new(HashSet::new()))
+    let mut reported = prefrontal_core::held_memory::once("state_token.unknown_log", &REPORTED)
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     if !reported.insert(token.to_string()) {

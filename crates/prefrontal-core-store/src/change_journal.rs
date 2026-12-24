@@ -29,6 +29,7 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use prefrontal_core::ask::types::AskRequest;
+use prefrontal_core::held_memory::{hash_table, HeldBytes, HeldReport, Meter, TryHold, LOCK_WAIT};
 use prefrontal_core::rooms::types::RoomKind;
 
 use crate::change_feed::ChangeSubscription;
@@ -313,6 +314,11 @@ pub struct AskJournalKey {
     pub asker_session_id: String,
     pub parent_session_id: Option<String>,
 }
+prefrontal_core::held_bytes!(AskJournalKey {
+    recipient_kind,
+    asker_session_id,
+    parent_session_id
+});
 
 impl AskJournalKey {
     pub fn from_ask(ask: &AskRequest) -> Self {
@@ -380,12 +386,31 @@ pub enum JournalChange {
     Entity { id: String, keys: Vec<JournalKey> },
 }
 
+impl HeldBytes for JournalKey {
+    fn held_bytes(&self, meter: &mut Meter) -> usize {
+        match self {
+            Self::Notices | Self::RoomKind(_) => 0,
+            Self::Ask(key) => key.held_bytes(meter),
+        }
+    }
+}
+
+impl HeldBytes for JournalChange {
+    fn held_bytes(&self, meter: &mut Meter) -> usize {
+        match self {
+            Self::Wildcard => 0,
+            Self::Entity { id, keys } => id.held_bytes(meter) + keys.held_bytes(meter),
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct JournalEntry {
     pub seq: u64,
     pub change: JournalChange,
     recorded_at: Instant,
 }
+prefrontal_core::held_bytes!(JournalEntry { change });
 
 /// Retention and pacing. Production uses `Default`; tests may shorten the
 /// durations through `AlfonsoCoreStore::set_journal_config`.
@@ -421,6 +446,7 @@ pub(crate) struct Journal {
     /// evaluation, so every cursor resyncs before then.
     floor: Option<u64>,
 }
+prefrontal_core::held_bytes!(entries(entries) Journal { entries });
 
 impl Journal {
     fn start(&mut self, label: u64) {
@@ -572,6 +598,31 @@ struct WriterState {
     retry_at: Option<Instant>,
 }
 
+impl HeldBytes for WriterState {
+    fn held_bytes(&self, meter: &mut Meter) -> usize {
+        let baseline = self.baseline.as_ref().map_or(0, |rows| {
+            hash_table(rows.capacity(), size_of::<(String, Row)>())
+                + rows
+                    .iter()
+                    .map(|(id, (_, key))| id.held_bytes(meter) + key.held_bytes(meter))
+                    .sum::<usize>()
+        });
+        let fingerprints = hash_table(
+            self.fingerprints.capacity(),
+            size_of::<(String, blake3::Hash)>(),
+        ) + self
+            .fingerprints
+            .keys()
+            .map(|id| id.held_bytes(meter))
+            .sum::<usize>();
+        baseline
+            + fingerprints
+            + self.journal.held_bytes(meter)
+            + self.room_pass.held_bytes(meter)
+            + self.pending_tables.held_bytes(meter)
+    }
+}
+
 /// Runs between opening an evaluation's snapshot and reading its label.
 pub type SnapshotPause = Arc<dyn Fn() + Send + Sync>;
 
@@ -599,6 +650,24 @@ pub(crate) struct JournalWriter {
 pub(crate) struct Journals {
     writers: Mutex<HashMap<JournalOp, Arc<JournalWriter>>>,
     config: Mutex<JournalConfig>,
+}
+
+impl Journals {
+    /// Each watch's journal with the fingerprints it compares the next read
+    /// against. The entries counted are the journal's.
+    pub(crate) fn held_memory(&self, report: &mut HeldReport) {
+        report.nested(
+            "store.change_journals",
+            &self.writers,
+            |writers, _| (0, writers.values().cloned().collect::<Vec<_>>()),
+            |writer, meter| {
+                writer
+                    .state
+                    .try_hold(LOCK_WAIT, |state| state.held_bytes(meter))
+                    .unwrap_or(0)
+            },
+        );
+    }
 }
 
 impl JournalWriter {
@@ -1210,6 +1279,7 @@ pub(crate) struct RoomListPass {
     /// `list_rooms_for_user(Some(Board))`: each agent's chosen board.
     boards: Vec<ListedRoom>,
 }
+prefrontal_core::held_bytes!(RoomListPass { channels, boards });
 
 impl RoomListPass {
     /// The rooms `list_rooms_for_user(kind)` lists, in its order. A channel or

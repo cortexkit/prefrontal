@@ -16,16 +16,22 @@ struct Record {
     detail: String,
     count: u64,
 }
+prefrontal_core::held_bytes!(Record {
+    task_id,
+    path,
+    detail
+});
 
 #[derive(Default)]
 struct Diagnostics {
     counts: BTreeMap<&'static str, u64>,
     recent: VecDeque<Record>,
 }
+prefrontal_core::held_bytes!(entries(recent) Diagnostics { counts, recent });
 
 fn state() -> &'static Mutex<Diagnostics> {
     static STATE: OnceLock<Mutex<Diagnostics>> = OnceLock::new();
-    STATE.get_or_init(Default::default)
+    prefrontal_core::held_memory::once("worktree.cache_diagnostics", &STATE)
 }
 
 pub fn record(task: &str, path: &Path, stage: &'static str, reason: &'static str, detail: &str) {

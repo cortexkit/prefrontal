@@ -126,7 +126,7 @@ pub fn seed_snapshot(
 
 fn logged_skips() -> &'static Mutex<HashSet<PathBuf>> {
     static LOGGED: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
-    LOGGED.get_or_init(Default::default)
+    prefrontal_core::held_memory::once("worktree.activity_log", &LOGGED)
 }
 
 fn activity_key(worktree: &Path) -> PathBuf {

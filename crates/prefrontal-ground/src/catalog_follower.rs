@@ -1,3 +1,4 @@
+use prefrontal_core::held_memory::HeldBytes;
 use std::{
     collections::HashMap,
     ops::Deref,
@@ -264,7 +265,7 @@ mod reopen_tests {
             revision: AtomicU64::new(1),
             installs,
         });
-        let follower = Arc::new(Follower::default());
+        let follower = Follower::tracked();
         let mut changes = follower.changes.subscribe();
         let task = tokio::spawn(
             follower
@@ -487,6 +488,54 @@ pub struct Follower {
     changes: tokio::sync::watch::Sender<u64>,
     #[cfg(any(test, feature = "test-support"))]
     pub snapshot_builds: std::sync::atomic::AtomicUsize,
+}
+
+/// Each daemon connection follows the catalog on its own, so each has a copy.
+impl prefrontal_core::held_memory::HoldsMemory for Follower {
+    fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        report.inner_value("catalog.snapshots", &self.state, |state| {
+            state.snapshot.clone()
+        });
+        report.measured("catalog.running_marks", &self.state, |state, meter| {
+            let marks = state.running_marks.len() * std::mem::size_of::<(String, RunningMarks)>();
+            (
+                state.running_marks.len() + state.misses.len(),
+                marks + state.misses.held_bytes(meter),
+            )
+        });
+    }
+}
+
+impl prefrontal_core::held_memory::HeldBytes for CatalogSnapshot {
+    fn held_bytes(&self, meter: &mut prefrontal_core::held_memory::Meter) -> usize {
+        let modules: usize = self
+            .catalog
+            .modules
+            .iter()
+            .map(|entry| {
+                std::mem::size_of_val(entry) + prefrontal_core::held_memory::serialized_bytes(entry)
+            })
+            .sum();
+        let templates = self.answers.as_ref().map_or(0, |answers| {
+            answers.flow_template_providers.held_bytes(meter)
+        });
+        modules + templates
+    }
+}
+
+impl prefrontal_core::held_memory::Collection for CatalogSnapshot {
+    /// Snapshots, not modules: the number shows how many copies there are.
+    fn entries(&self) -> usize {
+        1
+    }
+}
+
+impl Follower {
+    fn tracked() -> Arc<Self> {
+        let follower = Arc::new(Self::default());
+        prefrontal_core::held_memory::track(&follower);
+        follower
+    }
 }
 
 impl Default for Follower {
@@ -763,7 +812,7 @@ impl CatalogConsumer {
         let path = path.as_ref();
         let primary = Primary::for_path(path);
         let consumer = Arc::new(SubcConsumer::connect(path, options).await?);
-        let follower = Arc::new(Follower::default());
+        let follower = Follower::tracked();
         let weak = Arc::downgrade(&follower);
         consumer.on_connection_state(move |_| {
             if let Some(follower) = weak.upgrade() {

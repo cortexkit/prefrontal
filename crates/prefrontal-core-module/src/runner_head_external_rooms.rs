@@ -86,7 +86,7 @@ type ListedKey = (std::path::PathBuf, String);
 fn listed_agents() -> &'static std::sync::Mutex<std::collections::HashSet<ListedKey>> {
     static LISTED: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<ListedKey>>> =
         std::sync::OnceLock::new();
-    LISTED.get_or_init(Default::default)
+    prefrontal_core::held_memory::once("external_rooms.listed_agents", &LISTED)
 }
 
 /// `Some(true)` when the answer lists rooms or an unlistable bot,

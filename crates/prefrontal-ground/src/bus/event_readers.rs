@@ -108,6 +108,12 @@ pub struct EventCadence {
 }
 
 impl EventCadence {
+    pub fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        report.collection("bus.event_cadence", &self.handled);
+    }
+}
+
+impl EventCadence {
     pub fn handled(&self, key: &str) {
         self.handled
             .lock()

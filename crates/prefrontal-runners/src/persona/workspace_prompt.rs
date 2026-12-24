@@ -135,6 +135,7 @@ pub struct WorkspaceDocument {
     /// The markdown after the front matter, surrounding blank lines trimmed.
     pub body: String,
 }
+prefrontal_core::held_bytes!(WorkspaceDocument { root, digest, body });
 
 impl WorkspaceDocument {
     pub fn addresses(&self, audience: WorkspaceAudience) -> bool {
@@ -221,6 +222,7 @@ pub struct WorkspacePromptRefusalRecord {
     pub code: &'static str,
     pub message: String,
 }
+prefrontal_core::held_bytes!(WorkspacePromptRefusalRecord { path, message });
 
 /// Path of the workspace prompt for a workspace root.
 pub fn workspace_prompt_path(root: &Path) -> PathBuf {
@@ -408,10 +410,11 @@ struct RootIndex {
     resolved_paths: HashMap<PathBuf, String>,
     refresh_claimed_at: Option<Instant>,
 }
+prefrontal_core::held_bytes!(entries(roots, workspace_roots, resolved_paths) RootIndex { roots, workspace_roots, project_paths, resolved_paths });
 
 fn root_index() -> &'static Mutex<RootIndex> {
     static INDEX: OnceLock<Mutex<RootIndex>> = OnceLock::new();
-    INDEX.get_or_init(|| Mutex::new(RootIndex::default()))
+    prefrontal_core::held_memory::once("persona.workspace_roots", &INDEX)
 }
 
 fn usable_root(root: Option<&str>) -> Option<PathBuf> {
@@ -668,11 +671,19 @@ struct CachedDocument {
     result: Result<Arc<WorkspaceDocument>, WorkspacePromptRefusal>,
 }
 
+impl prefrontal_core::held_memory::HeldBytes for CachedDocument {
+    fn held_bytes(&self, meter: &mut prefrontal_core::held_memory::Meter) -> usize {
+        let parsed = self.result.as_ref();
+        self.bytes.held_bytes(meter) + parsed.map_or(0, |document| document.held_bytes(meter))
+    }
+}
+
 #[derive(Debug, Default)]
 struct DocumentCache {
     documents: HashMap<PathBuf, CachedDocument>,
     order: VecDeque<PathBuf>,
 }
+prefrontal_core::held_bytes!(entries(documents) DocumentCache { documents, order });
 
 /// Equal-length edits can share a timestamp. Read the bounded file outside the
 /// cache lock and only share a parsed document for identical bytes.
@@ -689,8 +700,7 @@ pub fn current_document(lookup: WorkspaceRootLookup) -> Option<Arc<WorkspaceDocu
         }
     };
     static CACHE: OnceLock<Mutex<DocumentCache>> = OnceLock::new();
-    let mut cache = CACHE
-        .get_or_init(|| Mutex::new(DocumentCache::default()))
+    let mut cache = prefrontal_core::held_memory::once("persona.workspace_documents", &CACHE)
         .lock()
         .unwrap_or_else(|error| error.into_inner());
     let cached = cache
@@ -737,16 +747,17 @@ struct PinTable {
     pins: HashMap<String, Option<Arc<WorkspaceDocument>>>,
     order: VecDeque<String>,
 }
+prefrontal_core::held_bytes!(entries(pins) PinTable { pins, order });
 
 fn pin_table() -> &'static Mutex<PinTable> {
     static PINS: OnceLock<Mutex<PinTable>> = OnceLock::new();
-    PINS.get_or_init(|| Mutex::new(PinTable::default()))
+    prefrontal_core::held_memory::once("persona.workspace_pins", &PINS)
 }
 
 fn refusal_state() -> &'static Mutex<(HashSet<String>, VecDeque<WorkspacePromptRefusalRecord>)> {
     static REFUSALS: OnceLock<Mutex<(HashSet<String>, VecDeque<WorkspacePromptRefusalRecord>)>> =
         OnceLock::new();
-    REFUSALS.get_or_init(|| Mutex::new((HashSet::new(), VecDeque::new())))
+    prefrontal_core::held_memory::once("persona.workspace_refusals", &REFUSALS)
 }
 
 fn log_refusal(root: &Path, refusal: &WorkspacePromptRefusal) {

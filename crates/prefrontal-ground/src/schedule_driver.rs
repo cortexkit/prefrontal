@@ -61,11 +61,13 @@ impl SchedulePassReport {
 /// so a blocked occurrence keeps its original due time and identity.
 #[derive(Default)]
 pub struct ScheduleRetries(HashMap<String, ScheduleRetry>);
+prefrontal_core::held_bytes!(entries(0) ScheduleRetries { 0 });
 
 struct ScheduleRetry {
     due_at: i64,
     retry_at: i64,
 }
+prefrontal_core::held_bytes!(none: ScheduleRetry);
 
 impl ScheduleRetries {
     fn defer(

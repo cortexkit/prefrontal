@@ -40,6 +40,8 @@ mod git_shells;
 #[cfg(windows)]
 pub use git_shells::{git_shells, git_shells_with_path, GitShells};
 
+mod memory;
+pub use memory::ProcessMemory;
 mod paths;
 pub use paths::{path_starts_with, paths_equal, strip_windows_verbatim_prefix};
 

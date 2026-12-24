@@ -13,6 +13,16 @@ type Registration = Result<PackageRegisterReply, ErrorBody>;
 #[derive(Default)]
 pub(super) struct PersonaApprovals(StdMutex<HashMap<PackageVersion, Arc<PackageApproval>>>);
 
+impl PersonaApprovals {
+    pub fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        report.measured("flow.persona_approvals", &self.0, |approvals, _| {
+            let approval =
+                std::mem::size_of::<PackageVersion>() + std::mem::size_of::<PackageApproval>();
+            (approvals.len(), approvals.len() * approval)
+        });
+    }
+}
+
 #[derive(Default)]
 pub(super) struct PackageApproval {
     pub(super) gate: Mutex<()>,

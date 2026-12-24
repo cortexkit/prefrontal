@@ -38,6 +38,23 @@ The label that is active when the transaction opens owns all of it, including wr
 
 Labels follow a Tokio task across awaits, but newly spawned tasks and `spawn_blocking` closures don't inherit them, so a background entry point sets its own. (`crates/prefrontal-core/src/write_ledger.rs`, `with_store_label`)
 
+## Memory report
+
+`diagnostics.memory` is a query operation without parameters that shows what core's memory consists of. Programs on the same computer can call it. An agent's session, a phone and a paired computer get `not_permitted`. It is computed only when asked, writes nothing and calls no other module. (`crates/prefrontal-core-module/src/manager_runtime/memory_report.rs`)
+
+All sizes in the reply are bytes:
+
+| Field | What it holds |
+|---|---|
+| `process` | `resident`, `footprint` (macOS only), `heap_in_use` and `heap_reserved`, from the operating system and the allocator. A number the platform doesn't have is `null`. |
+| `sqlite.connections` | One row per open connection of `store.db` and `archive.db`: `page_cache`, `schema`, `statements`, and the number of `cached_statements`. A connection in use has `busy: true` and no numbers. |
+| `sqlite.connections_total` | The sum of page cache, schema and statements over the connections that weren't busy. |
+| `sqlite.busy_connections` | How many connections were skipped. Above zero, `connections_total` is too small. |
+| `held` | One row per structure that keeps data between calls, largest first, with its `entries` and estimated `bytes`. If its lock isn't free within 50 ms, the row has `busy: true` and no numbers. |
+| `unexplained` | `heap_in_use` minus `connections_total` and all `held` rows. SQLite memory outside those three categories, and all memory of busy connections and busy rows, falls into it. It is negative when the estimates add up to more than the allocator counted, and `null` without `heap_in_use`. |
+
+The owner of a structure registers its row, so a new cache is added where it is built. (`crates/prefrontal-core/src/held_memory.rs`)
+
 ## On-demand CPU profiling
 
 Run `script/profile-core.sh [--seconds N] [--self] [--json] [--raw]` from a checkout.

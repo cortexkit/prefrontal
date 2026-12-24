@@ -1,3 +1,4 @@
+use prefrontal_core::held_memory::HeldBytes;
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -255,6 +256,24 @@ impl Requests {
 pub struct ModuleRequests {
     requests: Mutex<Requests>,
     ended_capacity: usize,
+}
+
+impl ModuleRequests {
+    pub fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        report.measured(
+            "sidekick.ended_requests",
+            &self.requests,
+            |requests, meter| {
+                let ended = requests.ended.iter().map(|ended| {
+                    std::mem::size_of::<Ended>()
+                        + ended.module_id.held_bytes(meter)
+                        + prefrontal_core::held_memory::serialized_bytes(&ended.snapshot)
+                });
+                let ended: usize = ended.sum();
+                (requests.ended.len() + requests.open.len(), ended)
+            },
+        );
+    }
 }
 
 impl Default for ModuleRequests {

@@ -20,6 +20,7 @@ pub struct WakeProbeFailure {
     /// The latest probe failure, as the probe reported it.
     pub cause: String,
 }
+prefrontal_core::held_bytes!(WakeProbeFailure { session_id });
 
 #[macro_export]
 macro_rules! wake_external_events_runtime_methods {

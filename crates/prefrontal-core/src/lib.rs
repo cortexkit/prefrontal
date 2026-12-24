@@ -25,6 +25,7 @@ pub mod effects;
 pub mod evidence;
 pub mod failure_detail;
 pub mod harness;
+pub mod held_memory;
 pub mod manager;
 pub mod peer_messages;
 pub mod rfc8785;

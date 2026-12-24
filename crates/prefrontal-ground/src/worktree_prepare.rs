@@ -251,12 +251,14 @@ struct CachedInputs {
     role: InputRoot,
     last_used: Instant,
 }
+prefrontal_core::held_bytes!(CachedInputs { directories });
 
 struct CachedDirectory {
     stamp: DirectoryStamp,
     files: Vec<PathBuf>,
     children: Vec<PathBuf>,
 }
+prefrontal_core::held_bytes!(CachedDirectory { files, children });
 
 type DirectoryListings = std::collections::HashMap<PathBuf, std::sync::Arc<CachedDirectory>>;
 
@@ -272,7 +274,7 @@ type InputsCache = std::collections::HashMap<PathBuf, std::sync::Arc<CachedInput
 
 fn inputs_cache() -> &'static std::sync::Mutex<InputsCache> {
     static CACHE: std::sync::OnceLock<std::sync::Mutex<InputsCache>> = std::sync::OnceLock::new();
-    CACHE.get_or_init(Default::default)
+    prefrontal_core::held_memory::once("worktree.input_listings", &CACHE)
 }
 
 fn remember_inputs(

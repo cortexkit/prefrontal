@@ -531,6 +531,7 @@ const REFETCH_SKIP_LOG_INTERVAL: Duration = Duration::from_secs(60);
 
 #[derive(Default)]
 struct RefetchSkipLog(HashMap<(String, String), Instant>);
+prefrontal_core::held_bytes!(entries(0) RefetchSkipLog { 0 });
 
 impl RefetchSkipLog {
     fn admit(&mut self, session: &str, reason: &str, now: Instant) -> bool {
@@ -548,7 +549,9 @@ impl RefetchSkipLog {
 
 pub fn log_worker_tool_refetch_skip(session: &str, provider: &str, reason: &str) {
     static LOGGED: std::sync::LazyLock<std::sync::Mutex<RefetchSkipLog>> =
-        std::sync::LazyLock::new(Default::default);
+        std::sync::LazyLock::new(|| {
+            prefrontal_core::held_memory::lazy("plan.refetch_skip_log", &LOGGED)
+        });
     if LOGGED
         .lock()
         .expect("worker refetch skip log poisoned")

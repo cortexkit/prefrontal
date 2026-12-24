@@ -63,6 +63,7 @@ pub enum HarnessV1StreamEvent {
     Projection(PublicEvent),
     Display(DisplayStreamFrame),
 }
+prefrontal_core::held_bytes!(serialized: HarnessV1StreamEvent);
 
 /// A display frame stamped by the memory-only polling ring.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -70,6 +71,7 @@ pub struct SequencedDisplayFrame {
     pub seq: u64,
     pub frame: DisplayStreamFrame,
 }
+prefrontal_core::held_bytes!(serialized: SequencedDisplayFrame);
 
 /// Why a display read cannot offer a cursor or current display state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -125,6 +127,7 @@ pub struct DisplayRing {
     current: Option<DisplayStreamFrame>,
     next_seq: u64,
 }
+prefrontal_core::held_bytes!(entries(frames) DisplayRing { frames });
 
 impl DisplayRing {
     pub fn new(capacity: usize) -> Self {
@@ -238,6 +241,7 @@ struct PendingDisplay {
     generation: u64,
     ordinal: u64,
 }
+prefrontal_core::held_bytes!(PendingDisplay { chunk });
 
 #[derive(Debug, Default)]
 struct DisplayBatchState {
@@ -245,6 +249,7 @@ struct DisplayBatchState {
     next_generation: u64,
     next_ordinal: u64,
 }
+prefrontal_core::held_bytes!(entries(pending) DisplayBatchState { pending });
 
 /// Coalesces display text without observing clocks or touching durable state. The caller owns
 /// the 300ms tick, derived from reading-rate arithmetic within the 250-400ms perceptual
@@ -253,6 +258,12 @@ struct DisplayBatchState {
 #[derive(Debug, Default)]
 pub struct DisplayBatcher {
     state: Mutex<DisplayBatchState>,
+}
+
+impl DisplayBatcher {
+    pub fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        report.collection("harness.display_batches", &self.state);
+    }
 }
 
 impl DisplayBatcher {

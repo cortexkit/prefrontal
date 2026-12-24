@@ -50,6 +50,7 @@ const OPEN: &[(&str, &[&str])] = &[
         "for the terminal: the module's own health and what a restart would interrupt",
         &[
             "diagnostics.findings",
+            "diagnostics.memory",
             "diagnostics.writes_census",
             "fleet.status",
             "fleet.status_watch",
@@ -357,6 +358,42 @@ async fn every_declared_operation_reaches_its_handler() {
         "declared, but the request never reaches a handler:\n{}",
         lost.join("\n")
     );
+    module.shutdown().await;
+}
+
+/// The report names folders and sessions only by their number, but it is for the
+/// person at this computer: a phone's request ends at the refusal.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_memory_report_answers_this_computer_and_refuses_a_phone() {
+    let (handler, _) = bind_identity_tests::session_state_fixture("opencode", true).await;
+    let mut module = ModuleHarness::start(|_| handler.clone(), std::iter::empty()).await;
+    let surface = || RouteTarget::ManagementSurface {
+        module_id: prefrontal_core::MODULE_ID.into(),
+    };
+    let bind = |channel, harness: &str, principal| {
+        RouteBindRequest::new(
+            RouteHandle::detached(channel, 1),
+            surface(),
+            subc_protocol::BindIdentity::new(harness, "memory"),
+        )
+        .with_principal(principal)
+    };
+    let terminal = module
+        .bind_route(bind(911, "script", Principal::Direct))
+        .await;
+    let callosum = Principal::Reserved {
+        module_id: "callosum".into(),
+    };
+    let phone = module.bind_route(bind(912, "fed-phone:fp", callosum)).await;
+
+    let method = prefrontal_core_module::manager_runtime::memory_report::OP;
+    let reply = call(&mut module, terminal, method, &json!({})).await;
+    for part in ["process", "sqlite", "held", "unexplained"] {
+        assert!(reply["result"].get(part).is_some(), "no {part}: {reply}");
+    }
+    assert!(!reply["result"]["held"].as_array().unwrap().is_empty());
+    let refused = call(&mut module, phone, method, &json!({})).await;
+    assert_eq!(refusal_code(&refused), Some("not_permitted"), "{refused}");
     module.shutdown().await;
 }
 

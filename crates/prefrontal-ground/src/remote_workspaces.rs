@@ -41,6 +41,7 @@ struct GitFileStamp {
     #[cfg(unix)]
     inode: (u64, u64),
 }
+prefrontal_core::held_bytes!(none: GitFileStamp);
 
 impl GitFileStamp {
     fn of(metadata: &std::fs::Metadata) -> Self {
@@ -67,7 +68,7 @@ const LINKED_OWNERS_LIMIT: usize = 512;
 fn linked_checkout_owner(root: &Path, stamp: GitFileStamp) -> PathBuf {
     type Owners = std::collections::HashMap<PathBuf, (GitFileStamp, PathBuf)>;
     static OWNERS: OnceLock<Mutex<Owners>> = OnceLock::new();
-    let owners = OWNERS.get_or_init(Mutex::default);
+    let owners = prefrontal_core::held_memory::once("remote_workspaces.checkout_owners", &OWNERS);
     if let Some(owner) = owners
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -185,9 +186,12 @@ pub fn policy_for_repository(
         return serde_json::from_value(view.effective.get("remote_exec")?.clone()).ok();
     }
     static WARNED: OnceLock<Mutex<HashSet<(String, [u8; 32])>>> = OnceLock::new();
-    policy_for_repository_with_log(store, root, WARNED.get_or_init(Mutex::default), &|line| {
-        eprintln!("{line}")
-    })
+    policy_for_repository_with_log(
+        store,
+        root,
+        prefrontal_core::held_memory::once("remote_workspaces.warnings", &WARNED),
+        &|line| eprintln!("{line}"),
+    )
 }
 
 fn policy_for_repository_with_log(

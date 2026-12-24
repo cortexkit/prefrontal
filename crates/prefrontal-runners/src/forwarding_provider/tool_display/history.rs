@@ -4,6 +4,7 @@ use cortexkit_role_tool_provider::{
     catalog::ToolVersion,
     views::ViewTool,
 };
+use prefrontal_core::held_memory::HeldBytes;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -55,14 +56,32 @@ impl Entry {
 }
 
 static HISTORY: LazyLock<Vec<Entry>> = LazyLock::new(|| {
+    prefrontal_core::held_memory::register(|report| {
+        let bytes: usize = HISTORY
+            .iter()
+            .map(|entry| {
+                std::mem::size_of::<Entry>()
+                    + entry.input_schema.held_bytes(report.meter())
+                    + entry
+                        .view
+                        .as_ref()
+                        .map_or(0, prefrontal_core::held_memory::serialized_bytes)
+            })
+            .sum();
+        report.push("tool_views.history", Some((HISTORY.len(), bytes)));
+    });
     serde_json::from_str(include_str!(
         "../../../../prefrontal-core-module/views/history.json"
     ))
     .expect("the checked-in tool view history parses")
 });
 
-static VIEWS: LazyLock<BTreeMap<String, Value>> =
-    LazyLock::new(|| index(&HISTORY, super::super::shipped_pins::versioned_pins()));
+static VIEWS: LazyLock<BTreeMap<String, Value>> = LazyLock::new(|| {
+    prefrontal_core::held_memory::register(|report| {
+        report.plain("tool_views.by_pin", LazyLock::force(&VIEWS));
+    });
+    index(&HISTORY, super::super::shipped_pins::versioned_pins())
+});
 
 fn index<'a>(
     history: &[Entry],

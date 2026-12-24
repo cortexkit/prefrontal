@@ -50,6 +50,7 @@ mod inbox_clocks;
 mod inbox_wakes;
 mod inbox_worker_prepare;
 mod managed_config;
+pub mod memory_report;
 #[cfg(test)]
 mod one_way_peer_tests;
 mod owned_control;
@@ -4225,6 +4226,7 @@ impl ManagerRuntime {
             || method == crate::runner_head::OP_LOCATE
             || method == crate::runner_head_refresh::OP_REFETCH_ALL
             || method == "attribution.read"
+            || findings_op::handles(method)
         {
             return true;
         }
@@ -4250,8 +4252,6 @@ impl ManagerRuntime {
                 | crate::runner_head::OP_FRESH_SESSION
                 | crate::runner_head::OP_IMPORT_HISTORY
                 | crate::runner_head::OP_INSTALL_VIEW
-                | "diagnostics.writes_census"
-                | crate::diagnostics_findings::OP
                 | crate::agent_sync::OP_FOR_HOST_SESSION
                 | crate::harness_controls::OP_CAPABILITIES
                 | "manager.status"
@@ -4817,10 +4817,7 @@ impl ManagerRuntime {
                         message: error.message,
                     })
             }
-            "diagnostics.writes_census" => {
-                crate::diagnostics_writes::writes_census(Arc::clone(&self.store), params).await
-            }
-            crate::diagnostics_findings::OP => self.diagnostics_findings_op(params).await,
+            _ if findings_op::handles(method) => self.diagnostics_op(method, params).await,
             crate::agent_sync::OP_FOR_HOST_SESSION => {
                 crate::agent_sync::for_host_session(self.store.as_ref(), params).map_err(|error| {
                     ManagerOpError {

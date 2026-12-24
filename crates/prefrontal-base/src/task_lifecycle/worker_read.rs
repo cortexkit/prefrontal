@@ -1,6 +1,7 @@
 //! Shared, revision-checked task and decoded-run reads for attached workers.
 
 use crate::llm_runner_consumer::LlmRunnerRunState;
+use prefrontal_core::held_memory::TryHold;
 use prefrontal_core::manager::ManagerTaskRecord;
 use prefrontal_core_store::{
     task_read::{TaskRead, TaskReadKey, TaskReadRevision},
@@ -196,6 +197,39 @@ impl Deref for RunStateRef {
 #[derive(Default)]
 pub struct WorkerReads {
     readings: Mutex<VecDeque<Arc<WorkerReading>>>,
+}
+
+impl WorkerReads {
+    pub fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        // The readings are shared, so they are measured after the lock is free.
+        let readings = self
+            .readings
+            .try_hold(prefrontal_core::held_memory::LOCK_WAIT, |readings| {
+                readings.iter().cloned().collect::<Vec<_>>()
+            });
+        let Some(readings) = readings else {
+            return report.push("work.worker_reads", None);
+        };
+        let tasks = readings.iter().map(|reading| {
+            std::mem::size_of::<WorkerReading>()
+                + prefrontal_core::held_memory::serialized_bytes(&reading.task)
+                + reading.revision.payload_capacity()
+        });
+        let tasks = tasks.sum();
+        let mut states = 0;
+        for reading in &readings {
+            states += prefrontal_core::held_memory::serialized_bytes(&reading.state);
+            // One request can be recorded under its send, its run and as the last
+            // send. The state then shares it, but serializes it every time.
+            for send in reading.state.recorded_sends() {
+                if !report.meter().first_visit(Arc::as_ptr(&send.request)) {
+                    states -= prefrontal_core::held_memory::serialized_bytes(&*send.request);
+                }
+            }
+        }
+        report.push("work.worker_reads", Some((readings.len(), tasks)));
+        report.push("work.worker_run_states", Some((readings.len(), states)));
+    }
 }
 
 impl WorkerReads {

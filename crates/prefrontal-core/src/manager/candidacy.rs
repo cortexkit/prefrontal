@@ -132,6 +132,18 @@ pub struct SessionCandidacy {
     /// next retry to come due. Completion-affecting events also clear the hold.
     pub held_gate: Option<HeldGate>,
 }
+crate::held_bytes!(SessionCandidacy {
+    owner_provider_id,
+    session_directory,
+    soft_gate_reason,
+    soft_gate_watermark_seq,
+    soft_gate_watermark_mid,
+    contract_nudge_text,
+    contract_refusal,
+    pending_error,
+    repeated_calls,
+    in_flight_tool
+});
 
 /// What a held gate evaluation saw: the hold token of the session's task and, when the
 /// hold names one, the time it falls due.
@@ -167,6 +179,7 @@ pub struct InFlightTool {
     /// evidence must not override a fresh transcript showing an unfinished call.
     pub closed_at_ms: Option<i64>,
 }
+crate::held_bytes!(InFlightTool { part_id, name });
 
 impl SessionCandidacy {
     /// The tool call the session is currently inside, as `(name, first_seen_ms)`, or `None`

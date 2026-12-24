@@ -31,6 +31,12 @@ pub struct Presence {
     connection_epoch: std::sync::atomic::AtomicU64,
 }
 
+impl Presence {
+    pub fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        report.collection("push.presence_suppressed", &self.suppressed);
+    }
+}
+
 impl std::fmt::Debug for Presence {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.debug_struct("Presence").finish_non_exhaustive()

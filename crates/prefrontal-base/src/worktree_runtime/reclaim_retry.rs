@@ -72,10 +72,11 @@ struct Retained {
     #[serde(default)]
     deferrals: u32,
 }
+prefrontal_core::held_bytes!(serialized: Retained);
 
 fn retained() -> &'static Mutex<std::collections::HashMap<PathBuf, Retained>> {
     static CACHE: OnceLock<Mutex<std::collections::HashMap<PathBuf, Retained>>> = OnceLock::new();
-    CACHE.get_or_init(Default::default)
+    prefrontal_core::held_memory::once("worktree.retained_reclaims", &CACHE)
 }
 
 fn core_build() -> &'static str {
@@ -475,7 +476,9 @@ pub fn prune_containers(
     markers.sort_unstable_by(|a, b| a.0.cmp(&b.0));
     // A backlog of valid live markers must not block the rest of the scan forever.
     static CURSORS: OnceLock<Mutex<std::collections::HashMap<PathBuf, PathBuf>>> = OnceLock::new();
-    let mut cursors = CURSORS.get_or_init(Default::default).lock().unwrap();
+    let mut cursors = prefrontal_core::held_memory::once("worktree.reclaim_cursors", &CURSORS)
+        .lock()
+        .unwrap();
     let start = cursors.get(root).map_or(0, |cursor| {
         markers.partition_point(|item| &item.0 <= cursor)
     });

@@ -43,6 +43,7 @@ struct CallPins {
     pins: HashMap<String, PinnedRoleMaterial>,
     worker_role: Option<WorkerRoleChoice>,
 }
+prefrontal_core::held_bytes!(CallPins { pins });
 
 static CALL_PINS: OnceLock<Mutex<HashMap<String, CallPins>>> = OnceLock::new();
 
@@ -88,8 +89,7 @@ pub fn authorize_call_pin(
     call_id: &str,
 ) -> Result<(), crate::persona::wire::WireError> {
     let owner = owner(authority, call_id)?;
-    let map = CALL_PINS
-        .get_or_init(|| Mutex::new(HashMap::new()))
+    let map = prefrontal_core::held_memory::once("persona.call_pins", &CALL_PINS)
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     check_owner(map.get(call_id), &owner)
@@ -110,8 +110,7 @@ pub fn get_authorized_call_pin(
     role_id: &str,
 ) -> Option<PinnedRoleMaterial> {
     let owner = owner(authority, call_id).ok()?;
-    CALL_PINS
-        .get_or_init(|| Mutex::new(HashMap::new()))
+    prefrontal_core::held_memory::once("persona.call_pins", &CALL_PINS)
         .lock()
         .ok()?
         .get(call_id)
@@ -128,8 +127,7 @@ pub fn set_call_pin(
     material: PinnedRoleMaterial,
 ) -> Result<(), crate::persona::wire::WireError> {
     let owner = owner(authority, call_id)?;
-    let mut map = CALL_PINS
-        .get_or_init(|| Mutex::new(HashMap::new()))
+    let mut map = prefrontal_core::held_memory::once("persona.call_pins", &CALL_PINS)
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     check_owner(map.get(call_id), &owner)?;
@@ -151,8 +149,7 @@ fn drop_call_pin(
     let owner = owner(authority, call_id)?;
     let lock = crate::persona::role::pin::store::dispatch_unit_lock(&format!("call:{call_id}"));
     let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
-    let mut map = CALL_PINS
-        .get_or_init(|| Mutex::new(HashMap::new()))
+    let mut map = prefrontal_core::held_memory::once("persona.call_pins", &CALL_PINS)
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     check_owner(map.get(call_id), &owner)?;
@@ -186,8 +183,7 @@ impl CallPinGuard {
         let call_id = call_id.into();
         let lock = crate::persona::role::pin::store::dispatch_unit_lock(&format!("call:{call_id}"));
         let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
-        let mut map = CALL_PINS
-            .get_or_init(|| Mutex::new(HashMap::new()))
+        let mut map = prefrontal_core::held_memory::once("persona.call_pins", &CALL_PINS)
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         let registered =
@@ -212,8 +208,7 @@ impl CallPinGuard {
         if !self.registered {
             return Err(worker_pin_missing());
         }
-        let mut map = CALL_PINS
-            .get_or_init(Default::default)
+        let mut map = prefrontal_core::held_memory::once("persona.call_pins", &CALL_PINS)
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         let pins = map.get_mut(&self.call_id).ok_or_else(worker_pin_missing)?;
@@ -242,8 +237,7 @@ pub fn check_call_worker_role(
     let unit = format!("call:{call_id}");
     let lock = crate::persona::role::pin::store::dispatch_unit_lock(&unit);
     let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
-    let mut map = CALL_PINS
-        .get_or_init(Default::default)
+    let mut map = prefrontal_core::held_memory::once("persona.call_pins", &CALL_PINS)
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     let pins = map
@@ -276,8 +270,7 @@ impl Drop for CallPinGuard {
 /// Reap abandoned remote calls and their served-material entries after one hour.
 pub fn reap_abandoned_call_pins(now_ms: i64) -> usize {
     let expired: Vec<_> = {
-        let map = CALL_PINS
-            .get_or_init(|| Mutex::new(HashMap::new()))
+        let map = prefrontal_core::held_memory::once("persona.call_pins", &CALL_PINS)
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         map.iter()
@@ -296,8 +289,7 @@ pub fn reap_abandoned_call_pins(now_ms: i64) -> usize {
         let unit = format!("call:{call_id}");
         let lock = crate::persona::role::pin::store::dispatch_unit_lock(&unit);
         let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
-        let mut map = CALL_PINS
-            .get_or_init(|| Mutex::new(HashMap::new()))
+        let mut map = prefrontal_core::held_memory::once("persona.call_pins", &CALL_PINS)
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         // A concurrent material request may have saved a newer role prompt after
@@ -319,7 +311,8 @@ pub fn reap_abandoned_call_pins(now_ms: i64) -> usize {
 
 /// Clear call pins (for test isolation).
 pub fn clear_call_pins() {
-    if let Ok(mut map) = CALL_PINS.get_or_init(|| Mutex::new(HashMap::new())).lock() {
+    if let Ok(mut map) = prefrontal_core::held_memory::once("persona.call_pins", &CALL_PINS).lock()
+    {
         map.clear();
     }
 }
@@ -332,15 +325,15 @@ static LANE_PINS: OnceLock<Mutex<HashMap<(String, String), PinnedRoleMaterial>>>
 
 /// Clear lane pins in memory (for test isolation).
 pub fn clear_lane_pins() {
-    if let Ok(mut map) = LANE_PINS.get_or_init(|| Mutex::new(HashMap::new())).lock() {
+    if let Ok(mut map) = prefrontal_core::held_memory::once("persona.lane_pins", &LANE_PINS).lock()
+    {
         map.clear();
     }
 }
 
 /// Retrieve caller-held lane pin keyed strictly on background task id (`bg_*`).
 pub fn get_lane_pin(bg_task_id: &str, role_id: &str) -> Option<PinnedRoleMaterial> {
-    LANE_PINS
-        .get_or_init(|| Mutex::new(HashMap::new()))
+    prefrontal_core::held_memory::once("persona.lane_pins", &LANE_PINS)
         .lock()
         .ok()?
         .get(&(bg_task_id.to_string(), role_id.to_string()))
@@ -349,7 +342,8 @@ pub fn get_lane_pin(bg_task_id: &str, role_id: &str) -> Option<PinnedRoleMateria
 
 /// Record caller-held lane pin keyed strictly on background task id (`bg_*`).
 pub fn set_lane_pin(bg_task_id: &str, role_id: &str, material: PinnedRoleMaterial) {
-    if let Ok(mut map) = LANE_PINS.get_or_init(|| Mutex::new(HashMap::new())).lock() {
+    if let Ok(mut map) = prefrontal_core::held_memory::once("persona.lane_pins", &LANE_PINS).lock()
+    {
         map.insert((bg_task_id.to_string(), role_id.to_string()), material);
     }
 }
@@ -358,7 +352,8 @@ pub fn set_lane_pin(bg_task_id: &str, role_id: &str, material: PinnedRoleMateria
 pub fn drop_lane_pin(bg_task_id: &str) {
     let lock = crate::persona::role::pin::store::dispatch_unit_lock(&format!("lane:{bg_task_id}"));
     let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
-    if let Ok(mut map) = LANE_PINS.get_or_init(|| Mutex::new(HashMap::new())).lock() {
+    if let Ok(mut map) = prefrontal_core::held_memory::once("persona.lane_pins", &LANE_PINS).lock()
+    {
         map.retain(|(task_id, _), _| task_id != bg_task_id);
     }
     crate::persona::role::forget_served_dispatch_unit(&format!("lane:{bg_task_id}"));

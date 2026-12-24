@@ -246,6 +246,29 @@ pub struct ConsultRecord {
     pub updated_at: i64,
     pub terminal_reason: Option<String>,
 }
+crate::held_bytes!(ConsultRecord {
+    consult_id,
+    parent_consult_id,
+    caller_kind,
+    caller_session,
+    caller_directory,
+    prompt_json,
+    panel_context,
+    resolved_scope_json,
+    roster_json,
+    selection_mode,
+    effective_config_json,
+    available_models_json,
+    exclude_route_keys_json,
+    subscription_keys_json,
+    caller_provider_id,
+    caller_harness,
+    evidence_head_sha,
+    evidence_ref,
+    evidence_includes_json,
+    evidence_mixed_snapshot,
+    terminal_reason
+});
 
 /// The repository a consult's evidence is read from and, for a spec campaign, the
 /// repository its slices are cut from, fenced in and settled in.
@@ -339,6 +362,21 @@ pub struct LlmAttemptRecord {
     pub sent_at: Option<i64>,
     pub settled_at: Option<i64>,
 }
+crate::held_bytes!(LlmAttemptRecord {
+    attempt_id,
+    consult_id,
+    subject_key,
+    send_payload_json,
+    payload_digest,
+    registry_context_json,
+    usage_json,
+    session_id,
+    send_id,
+    result_ref,
+    rejected_text,
+    error_json,
+    late_recovery_status
+});
 
 /// A terminal consult attempt whose routing decision has not been settled yet.
 ///
@@ -561,6 +599,13 @@ pub struct PanelRoundRecord {
     pub shortfall_json: Option<String>,
     pub selection_meta_json: Option<String>,
 }
+crate::held_bytes!(PanelRoundRecord {
+    panel_json,
+    runner_up_json,
+    admission_snapshot_ref,
+    shortfall_json,
+    selection_meta_json,
+});
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MemberVerdictRecord {
@@ -571,6 +616,12 @@ pub struct MemberVerdictRecord {
     pub based_on: i64,
     pub ingest_flags_json: String,
 }
+crate::held_bytes!(MemberVerdictRecord {
+    member_key,
+    attempt_id,
+    verdict_json,
+    ingest_flags_json
+});
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SlotVerdictsRecord {
@@ -584,6 +635,10 @@ pub struct SynthesisResultRecord {
     pub result_json: String,
     pub mechanical: bool,
 }
+crate::held_bytes!(SynthesisResultRecord {
+    attempt_id,
+    result_json
+});
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConsultSnapshot {
@@ -594,6 +649,14 @@ pub struct ConsultSnapshot {
     pub member_verdicts: Vec<MemberVerdictRecord>,
     pub synthesis_result: Option<SynthesisResultRecord>,
 }
+crate::held_bytes!(ConsultSnapshot {
+    consult,
+    plan_view,
+    panel_round,
+    attempts,
+    member_verdicts,
+    synthesis_result,
+});
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct PartitionPlanningDecisionRecord {

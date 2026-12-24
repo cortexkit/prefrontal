@@ -498,7 +498,9 @@ fn warn_missing_task_project(task: &str) {
     };
 
     // Repeated writes and new sessions for the same task should not repeat the warning.
-    static WARNED: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Mutex::default);
+    static WARNED: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| {
+        prefrontal_core::held_memory::lazy("store.projectless_task_warnings", &WARNED)
+    });
     if WARNED
         .lock()
         .unwrap_or_else(|err| err.into_inner())

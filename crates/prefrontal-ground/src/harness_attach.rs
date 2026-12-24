@@ -1,5 +1,6 @@
 //! In-memory live session projections and their harness stream encoding.
 
+use prefrontal_core::held_memory::{Collection, HeldBytes};
 use std::collections::VecDeque;
 use std::sync::Mutex;
 
@@ -79,6 +80,17 @@ pub struct SessionProjection {
     /// number of receivers can wait at once, and a change that lands between a receiver's
     /// last look and its next wait is not lost.
     display_changed: watch::Sender<u64>,
+}
+
+impl SessionProjection {
+    pub fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        report.measured("harness.projections", &self.state, |state, meter| {
+            (
+                state.events.len() + state.display_ring.entries(),
+                state.events.held_bytes(meter) + state.display_ring.held_bytes(meter),
+            )
+        });
+    }
 }
 
 impl SessionProjection {

@@ -15,7 +15,7 @@ serde_json = { workspace = true }
 # The wake plan types derive the JSON Schema the wake-author one-shot sends as its reply contract.
 schemars = { workspace = true }
 sha2 = { workspace = true }
-tokio = { workspace = true, features = ["sync"] }
+tokio = { workspace = true, features = ["sync", "time"] }
 prefrontal-process = { path = "../prefrontal-process" }
 
 [target.'cfg(unix)'.dependencies]

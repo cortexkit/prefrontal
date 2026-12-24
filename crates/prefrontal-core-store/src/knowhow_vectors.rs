@@ -19,6 +19,8 @@ pub(crate) type UseStamps = std::sync::Mutex<std::collections::HashMap<UseKey, i
 
 const USE_STAMPS_LIMIT: usize = 4096;
 
+prefrontal_core::held_bytes!(none: PieceKind);
+
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum PieceKind {
     TitleAndSummary,

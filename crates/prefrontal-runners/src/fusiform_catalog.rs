@@ -16,6 +16,7 @@ const REFRESH: Duration = Duration::from_secs(45 * 60);
 /// time, so a row is decoded when it is read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Row(Box<str>);
+prefrontal_core::held_bytes!(Row { 0 });
 
 /// The row members this module, [`consumer_models`] and [`rate`] read, beside
 /// the `rate.` ones. A reader of another member must add it here, or it reads
@@ -75,6 +76,7 @@ pub(super) struct Snapshot {
     #[serde(default)]
     pub trust_id: Option<String>,
 }
+prefrontal_core::held_bytes!(entries(models) Snapshot { models, time_windows, trust_id });
 
 /// Which of a row's token rates apply at one instant.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -304,7 +306,7 @@ impl CatalogCache {
     /// through `file` allows it.
     fn over(file: Arc<dyn trust::TrustFile>) -> Self {
         Self {
-            catalog: Arc::new(TrustedCatalog::new(file)),
+            catalog: TrustedCatalog::tracked(file),
             ..Self::default()
         }
     }

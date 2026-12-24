@@ -227,6 +227,10 @@ struct SpecDispatchReprobe {
     item_id: String,
     due_at: i64,
 }
+prefrontal_core::held_bytes!(SpecDispatchReprobe {
+    campaign_id,
+    item_id
+});
 
 #[derive(PartialEq, Eq)]
 pub(crate) enum SliceFenceRepairSource {
@@ -240,6 +244,7 @@ struct SliceFenceRepair {
     slice_ids: Vec<(usize, String)>,
     source: SliceFenceRepairSource,
 }
+prefrontal_core::held_bytes!(SliceFenceRepair { slice_ids });
 
 /// Specification-pipeline mutable process state.
 ///
@@ -253,6 +258,13 @@ pub struct Spec {
     /// it, so re-probes that stay due cannot keep the rest from their turn.
     reprobe_cursor: Arc<Mutex<Option<String>>>,
     slice_fence_repairs: Arc<Mutex<HashMap<String, SliceFenceRepair>>>,
+}
+
+impl Spec {
+    pub fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        report.collection("spec.dispatch_reprobes", &self.spec_dispatch_reprobes);
+        report.collection("spec.fence_repairs", &self.slice_fence_repairs);
+    }
 }
 
 impl Default for Spec {

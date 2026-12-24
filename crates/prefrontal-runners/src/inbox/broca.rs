@@ -341,6 +341,7 @@ struct Followed {
     unconfirmed: bool,
     last_poll_ms: Option<i64>,
 }
+prefrontal_core::held_bytes!(none: Followed);
 
 #[derive(Default)]
 struct AdapterState {
@@ -353,6 +354,7 @@ struct AdapterState {
     /// refusal records it on the items, so their block clears at a later idle.
     activity: HashMap<String, (String, i64)>,
 }
+prefrontal_core::held_bytes!(entries(outbox, followed, activity) AdapterState { outbox, outbox_retries, followed, activity });
 
 /// First retry delay of an outbox send that failed locally; it doubles per
 /// consecutive failure up to [`OUTBOX_RETRY_MAX_MS`].
@@ -368,6 +370,7 @@ struct OutboxRetry {
     cause: String,
     logged: u32,
 }
+prefrontal_core::held_bytes!(OutboxRetry { cause });
 
 impl OutboxRetry {
     fn failed(&mut self, attempt_id: &str, cause: String, now_ms: i64) {
@@ -403,6 +406,12 @@ pub struct BrocaWorkerAdapter {
     display_connection: Option<(std::path::PathBuf, crate::catalog_follower::CatalogSlot)>,
     catalog: std::sync::OnceLock<Arc<CatalogPolicy>>,
     catalog_state: Mutex<catalog::CatalogState>,
+}
+
+impl BrocaWorkerAdapter {
+    pub fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        report.collection("inbox.worker_queue", &self.state);
+    }
 }
 
 impl BrocaWorkerAdapter {

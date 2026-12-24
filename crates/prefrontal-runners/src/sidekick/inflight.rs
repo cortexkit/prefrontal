@@ -23,6 +23,13 @@ pub struct InflightSidekick {
     pub request_json: Option<String>,
     pub caller_directory: Option<String>,
 }
+prefrontal_core::held_bytes!(InflightSidekick {
+    caller_session,
+    caller_harness,
+    call_key,
+    request_json,
+    caller_directory
+});
 
 /// Research requests currently running in this process, by request id. The
 /// lock makes detaching and finishing mutually exclusive: whichever happens
@@ -36,6 +43,13 @@ pub struct SidekickInflight {
     cancellations: Mutex<HashMap<String, tokio::sync::watch::Sender<bool>>>,
     suspensions: Mutex<HashMap<String, Arc<std::sync::atomic::AtomicBool>>>,
     module_queue: Mutex<HashMap<String, std::sync::Weak<tokio::sync::Mutex<()>>>>,
+}
+
+impl SidekickInflight {
+    pub fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        report.collection("sidekick.in_flight", &self.entries);
+        self.module_requests.held_memory(report);
+    }
 }
 
 /// What a detach request found.

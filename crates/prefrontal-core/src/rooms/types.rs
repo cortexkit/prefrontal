@@ -468,6 +468,7 @@ pub struct RoomEventRecord {
     pub body: serde_json::Value,
     pub created_at: i64,
 }
+crate::held_bytes!(serialized: RoomEventRecord);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -1099,6 +1100,7 @@ pub struct RoomSnapshot {
     #[serde(default)]
     pub unserved_at_adjourn: Vec<RaiseQueueEntry>,
 }
+crate::held_bytes!(serialized: RoomSnapshot);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

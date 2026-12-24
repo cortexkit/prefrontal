@@ -45,6 +45,7 @@ struct DigestKey {
     mtime: (i64, i64),
     ctime: (i64, i64),
 }
+prefrontal_core::held_bytes!(DigestKey { resolved_path });
 
 impl DigestKey {
     fn new(path: &Path, metadata: &fs::Metadata) -> Option<Self> {
@@ -75,6 +76,7 @@ struct DigestCache {
     entries: HashMap<DigestKey, (String, u64)>,
     clock: u64,
 }
+prefrontal_core::held_bytes!(entries(entries) DigestCache { entries });
 
 impl DigestCache {
     fn get(&mut self, key: &DigestKey) -> Option<String> {
@@ -108,7 +110,7 @@ impl DigestCache {
 static DIGEST_CACHE: OnceLock<Mutex<DigestCache>> = OnceLock::new();
 
 fn digest_cache() -> &'static Mutex<DigestCache> {
-    DIGEST_CACHE.get_or_init(|| Mutex::new(DigestCache::default()))
+    prefrontal_core::held_memory::once("operator_file.digests", &DIGEST_CACHE)
 }
 
 #[cfg(test)]

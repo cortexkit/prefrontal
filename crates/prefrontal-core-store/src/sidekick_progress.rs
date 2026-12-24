@@ -26,6 +26,7 @@ pub struct SidekickSessionProgress {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider_retry_reroute: Option<SidekickReroute>,
 }
+prefrontal_core::held_bytes!(serialized: SidekickSessionProgress);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SidekickReroute {
@@ -136,6 +137,7 @@ pub struct SidekickProgressAttempt {
     pub attempt: u64,
     pub started_at_ms: i64,
 }
+prefrontal_core::held_bytes!(SidekickProgressAttempt { run_id });
 
 #[derive(Clone)]
 struct Checkpoint {
@@ -144,6 +146,11 @@ struct Checkpoint {
     persisted: SidekickSessionProgress,
     latest: SidekickSessionProgress,
 }
+prefrontal_core::held_bytes!(Checkpoint {
+    attempt,
+    persisted,
+    latest
+});
 
 impl Checkpoint {
     fn defer(&self, progress: &SidekickSessionProgress, now: Instant) -> bool {
@@ -169,6 +176,12 @@ impl Checkpoint {
 
 #[derive(Default)]
 pub(crate) struct SidekickProgressCheckpoints(Mutex<HashMap<String, HashMap<String, Checkpoint>>>);
+
+impl SidekickProgressCheckpoints {
+    pub(crate) fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        report.collection("store.sidekick_progress", &self.0);
+    }
+}
 
 impl SidekickProgressCheckpoints {
     fn remove(&self, request: &str, session: &str) {

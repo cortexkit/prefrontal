@@ -26,6 +26,11 @@ pub struct ReadinessAgent {
     pub project_id: Option<String>,
     pub placement_workspace_id: Option<String>,
 }
+prefrontal_core::held_bytes!(ReadinessAgent {
+    agent_id,
+    project_id,
+    placement_workspace_id
+});
 
 #[derive(Clone, Default)]
 struct ReadinessValues {
@@ -36,6 +41,11 @@ struct ReadinessValues {
     residences: HashMap<String, Option<InboxResidence>>,
     track_residences: bool,
 }
+prefrontal_core::held_bytes!(entries(agents, policies, residences) ReadinessValues {
+    agents,
+    policies,
+    residences,
+});
 
 impl ReadinessValues {
     fn for_revision(revision: &Revisions) -> Self {
@@ -67,6 +77,25 @@ struct Values {
 struct PendingRead {
     revision: Arc<()>,
     items: Arc<Vec<InboxItem>>,
+}
+prefrontal_core::held_bytes!(PendingRead { items });
+
+pub(crate) fn held_readiness(
+    cache: &Mutex<Option<RevisionReads>>,
+    report: &mut prefrontal_core::held_memory::HeldReport,
+) {
+    report.inner("store.inbox_readiness", cache, |reads| {
+        reads.as_ref().map(|reads| Arc::clone(&reads.values))
+    });
+}
+
+pub(crate) fn held_pending(
+    cache: &Mutex<PendingReads>,
+    report: &mut prefrontal_core::held_memory::HeldReport,
+) {
+    report.inner("store.inbox_pending", cache, |reads| {
+        Some(Arc::clone(&reads.targets))
+    });
 }
 
 type PendingTargets = Arc<Mutex<HashMap<String, PendingRead>>>;

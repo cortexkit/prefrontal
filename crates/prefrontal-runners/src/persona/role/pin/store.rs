@@ -27,6 +27,16 @@ pub struct GoodRevisionRecord {
     pub bytes_utf8: String,
     pub served_at: i64,
 }
+prefrontal_core::held_bytes!(GoodRevisionRecord {
+    role_id,
+    resolution_scope,
+    source_revision_hash,
+    top_tier,
+    context_hash,
+    contract_hash,
+    rendered_digest,
+    bytes_utf8
+});
 
 static SPAWN_PIN_CACHE: OnceLock<Mutex<HashMap<(String, String), PinnedRoleMaterial>>> =
     OnceLock::new();
@@ -50,15 +60,24 @@ fn lock_recovering<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 fn spawn_pins() -> MutexGuard<'static, HashMap<(String, String), PinnedRoleMaterial>> {
-    lock_recovering(SPAWN_PIN_CACHE.get_or_init(Default::default))
+    lock_recovering(prefrontal_core::held_memory::once(
+        "persona.spawn_pins",
+        &SPAWN_PIN_CACHE,
+    ))
 }
 
 fn spawn_contexts() -> MutexGuard<'static, HashMap<String, PersonaContext>> {
-    lock_recovering(SPAWN_CONTEXT_CACHE.get_or_init(Default::default))
+    lock_recovering(prefrontal_core::held_memory::once(
+        "persona.spawn_contexts",
+        &SPAWN_CONTEXT_CACHE,
+    ))
 }
 
 fn good_history() -> MutexGuard<'static, HashMap<(String, String), VecDeque<GoodRevisionRecord>>> {
-    lock_recovering(GOOD_HISTORY.get_or_init(Default::default))
+    lock_recovering(prefrontal_core::held_memory::once(
+        "persona.pin_history",
+        &GOOD_HISTORY,
+    ))
 }
 
 /// Serialize resolution and retirement for one unit. Weak entries avoid retaining

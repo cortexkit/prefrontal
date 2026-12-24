@@ -22,8 +22,12 @@ struct AgentChanges {
     local: u64,
     local_revision: Option<String>,
 }
+prefrontal_core::held_bytes!(AgentChanges { local_revision });
 
-static CHANGES: Mutex<BTreeMap<String, AgentChanges>> = Mutex::new(BTreeMap::new());
+static CHANGES: std::sync::LazyLock<Mutex<BTreeMap<String, AgentChanges>>> =
+    std::sync::LazyLock::new(|| {
+        prefrontal_core::held_memory::lazy("plugin_access.changes", &CHANGES)
+    });
 // The wake is shared, but watches only recheck when their own counters move.
 static WATCH_WAKE: std::sync::LazyLock<tokio::sync::watch::Sender<u64>> =
     std::sync::LazyLock::new(|| tokio::sync::watch::Sender::new(0));

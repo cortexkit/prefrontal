@@ -57,6 +57,7 @@ pub enum Network {
     /// session.
     Unknown,
 }
+prefrontal_core::held_bytes!(none: Network);
 
 /// Capability tags of tools that reach the network: shell or command
 /// execution, web search, browser use and computer use. A tag also matches
@@ -1035,12 +1036,22 @@ pub struct BrocaRegistrations {
     unattributed: std::sync::Mutex<std::collections::BTreeMap<&'static str, u64>>,
 }
 
+impl BrocaRegistrations {
+    pub fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        report.collection("session.initiators", &self.initiators);
+        report.collection("session.registered", &self.registered);
+        report.collection("session.planned_networks", &self.planned);
+        report.collection("session.declared_networks", &self.declared);
+    }
+}
+
 /// Which optional registration fields are settled for one session reference.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Handled {
     /// `network` went out, or the session is never registered.
     network: bool,
 }
+prefrontal_core::held_bytes!(none: Handled);
 
 #[cfg(test)]
 mod registration_retention_tests {

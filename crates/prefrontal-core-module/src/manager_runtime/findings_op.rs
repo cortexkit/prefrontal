@@ -4,12 +4,38 @@ use prefrontal_core::ask::store::AskStore;
 use prefrontal_core::manager::store::ManagerTaskStore;
 use serde_json::{json, Value};
 
-use super::{is_terminal_state_token, ManagerRuntime};
+use super::{is_terminal_state_token, memory_report, ManagerRuntime};
 use crate::clock::now_ms;
 use crate::diagnostics_findings::{self, IdleChecks, Inputs};
 use crate::op_error::ManagerOpError;
 
+const WRITES_CENSUS: &str = "diagnostics.writes_census";
+
+/// The operations that report on this process itself.
+pub(super) fn handles(method: &str) -> bool {
+    matches!(
+        method,
+        WRITES_CENSUS | diagnostics_findings::OP | memory_report::OP
+    )
+}
+
 impl ManagerRuntime {
+    pub(super) async fn diagnostics_op(
+        self: &Arc<Self>,
+        method: &str,
+        params: Value,
+    ) -> Result<Value, ManagerOpError> {
+        match method {
+            WRITES_CENSUS => {
+                crate::diagnostics_writes::writes_census(Arc::clone(&self.store), params).await
+            }
+            // A request reaches the report only after its route was checked, and
+            // this dispatch has none.
+            memory_report::OP => Err(memory_report::refused()),
+            _ => self.diagnostics_findings_op(params).await,
+        }
+    }
+
     /// Serve `diagnostics.findings` for an already-admitted caller.
     ///
     /// Use the runtime's own views so the idle rule matches the liveness passes.

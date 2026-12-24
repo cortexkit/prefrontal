@@ -141,8 +141,7 @@ pub fn bounded_record(items: Vec<WakeItem>) -> Result<WakeRecord, serde_json::Er
 
 fn warning(code: &str, session: &str, send_id: &str) {
     static WARNED: OnceLock<Mutex<BTreeSet<String>>> = OnceLock::new();
-    if WARNED
-        .get_or_init(Mutex::default)
+    if prefrontal_core::held_memory::once("inbox.wake_warnings", &WARNED)
         .lock()
         .expect("wake warning lock")
         .insert(code.into())

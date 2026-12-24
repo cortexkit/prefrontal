@@ -4,6 +4,7 @@
 //! inputs, assigns connection epochs, applies revision/TTL ordering, and joins
 //! current segments without persisting them.
 
+use prefrontal_core::held_memory::HeldBytes;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::Hash;
 use std::sync::RwLock;
@@ -144,6 +145,7 @@ pub struct StatusSegment {
     pub scope: String,
     pub text: String,
 }
+prefrontal_core::held_bytes!(serialized: StatusSegment);
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct StatusLine {
@@ -199,12 +201,14 @@ struct TurnCompleteReply {
     duplicate: bool,
     decision_id: String,
 }
+prefrontal_core::held_bytes!(serialized: TurnCompleteReply);
 
 #[derive(Debug, Clone)]
 struct CompletedTurnDecision {
     input: TurnCompleteParams,
     reply: TurnCompleteReply,
 }
+prefrontal_core::held_bytes!(CompletedTurnDecision { reply });
 
 #[derive(Debug, Clone)]
 struct HeldSegment {
@@ -213,6 +217,7 @@ struct HeldSegment {
     revision: u64,
     expires_at_ms: u64,
 }
+prefrontal_core::held_bytes!(HeldSegment { segment });
 
 /// A publisher connection's epoch and when it last published, so a connection
 /// that has gone quiet can be forgotten (see [`HolderState::sweep_idle`]).
@@ -232,6 +237,14 @@ struct DecisionCache<K, V> {
     /// Keys in insertion order. Entries leave only through eviction, so this
     /// holds exactly the keys of `entries`.
     order: VecDeque<K>,
+}
+
+impl<K: prefrontal_core::held_memory::HeldBytes, V: prefrontal_core::held_memory::HeldBytes>
+    prefrontal_core::held_memory::HeldBytes for DecisionCache<K, V>
+{
+    fn held_bytes(&self, meter: &mut prefrontal_core::held_memory::Meter) -> usize {
+        self.entries.held_bytes(meter) + self.order.held_bytes(meter)
+    }
 }
 
 impl<K, V> Default for DecisionCache<K, V> {
@@ -277,6 +290,11 @@ struct HolderState {
     /// Earliest time the next idle sweep may run; 0 until the first sweep.
     next_sweep_at_ms: u64,
 }
+prefrontal_core::held_bytes!(HolderState {
+    segments,
+    asks_filed_by_session,
+    completed_turn_decisions
+});
 
 impl HolderState {
     /// Forget state that has seen no activity for [`IDLE_STATE_RETENTION_MS`].
@@ -363,6 +381,22 @@ pub struct StatusLineHolder {
     /// Signals a change to live segment text or a presence notification. One
     /// stored permit is enough: a reader can recompose with the latest inputs.
     changed: tokio::sync::Notify,
+}
+
+impl StatusLineHolder {
+    pub fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        report.measured("wake.status_line", &self.state, |state, meter| {
+            let entries = state.segments.len()
+                + state.asks_filed_by_session.len()
+                + state.completed_turn_decisions.entries.len();
+            (entries, state.held_bytes(meter))
+        });
+        report.measured(
+            "wake.status_line_reads",
+            &self.last_read_by_scope,
+            |clock, meter| (clock.by_scope.len(), clock.by_scope.held_bytes(meter)),
+        );
+    }
 }
 
 impl Default for StatusLineHolder {

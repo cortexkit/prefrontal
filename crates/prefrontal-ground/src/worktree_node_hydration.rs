@@ -658,6 +658,10 @@ struct InputDigests {
     lockfile_sha256: String,
     manifests_sha256: String,
 }
+prefrontal_core::held_bytes!(InputDigests {
+    lockfile_sha256,
+    manifests_sha256
+});
 
 #[derive(PartialEq, Eq)]
 struct InputStamp {
@@ -675,6 +679,7 @@ struct InputStamp {
     #[cfg(windows)]
     modified: std::time::SystemTime,
 }
+prefrontal_core::held_bytes!(none: InputStamp);
 
 impl InputStamp {
     #[cfg(unix)]
@@ -721,11 +726,12 @@ struct CachedInputDigests {
     stamps: Vec<(PathBuf, Option<InputStamp>)>,
     digests: InputDigests,
 }
+prefrontal_core::held_bytes!(CachedInputDigests { stamps, digests });
 
 fn input_digests_cache() -> &'static Mutex<BTreeMap<PathBuf, CachedInputDigests>> {
     static CACHE: std::sync::OnceLock<Mutex<BTreeMap<PathBuf, CachedInputDigests>>> =
         std::sync::OnceLock::new();
-    CACHE.get_or_init(Default::default)
+    prefrontal_core::held_memory::once("worktree.node_input_digests", &CACHE)
 }
 
 const INPUT_CONFIGS: &[&str] = &[

@@ -48,12 +48,19 @@ struct Key {
     root: PathBuf,
     request: String,
 }
+prefrontal_core::held_bytes!(Key {
+    module,
+    scope_ref,
+    root,
+    request
+});
 
 struct Kept {
     agent: String,
     read_at: Instant,
     answer: Arc<CatalogAnswer>,
 }
+prefrontal_core::held_bytes!(Kept { agent, answer });
 
 /// A read some program or a background refresh is waiting for. The readers
 /// own it, so a read nobody waits for any more is cancelled.
@@ -75,6 +82,7 @@ struct State {
     /// when it was made.
     own: Option<(ServedTools, Arc<CatalogAnswer>)>,
 }
+prefrontal_core::held_bytes!(entries(kept) State { kept, removal_notices, own });
 
 impl State {
     fn current_read(&self, key: &Key) -> Option<SharedRead> {
@@ -129,6 +137,12 @@ pub(super) struct RunCatalogRead<'a> {
 
 #[derive(Default)]
 pub(super) struct RunCatalogCache(Mutex<State>);
+
+impl RunCatalogCache {
+    pub(super) fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        report.collection("head_tools.run_catalogs", &self.0);
+    }
+}
 
 impl RunCatalogCache {
     /// The provider's answer, and whether it was kept from an earlier read.
