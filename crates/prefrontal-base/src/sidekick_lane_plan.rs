@@ -348,6 +348,11 @@ pub fn compose(
     spec.apply_notice_templates([(aft_provider, aft_notice_templates)]);
     name_app_reader(&mut spec, modules);
     check_lane_forwarding(&spec)?;
+    if crate::fetch_plan::required::acts_on_files(&spec) {
+        // A lane's plan holds none of the checks that its Fonso's persona may
+        // require of such a tool. Coding workers inherit those.
+        return Err("a sidekick lane serves no tool that runs commands or changes files".into());
+    }
     // No facts: the only system-text provider is core, which does not declare system-text-facts/v1.
     let plan = build_plan(&spec).map_err(|error| error.to_string())?;
     Ok(ComposedLane { plan, fetch })
@@ -763,4 +768,35 @@ fn select_reader_tools_excluding(
         }
     }
     Ok(selected)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_lane_has_no_tool_that_runs_commands_or_changes_files() {
+        let lane = |tool: ComposedTool| {
+            compose(
+                Lane::Explore,
+                AFT_PROVIDER,
+                vec![tool],
+                &[],
+                &[],
+                vec![],
+                None,
+                RunnerCapabilities::default(),
+                false,
+                true,
+            )
+        };
+        lane(ComposedTool::new("read", &["code.read/v1"])).unwrap();
+        for tag in ["code.edit/v1", "shell.exec/v1"] {
+            assert_eq!(
+                lane(ComposedTool::new("read", &["code.read/v1", tag])).unwrap_err(),
+                "a sidekick lane serves no tool that runs commands or changes files",
+                "{tag}"
+            );
+        }
+    }
 }
