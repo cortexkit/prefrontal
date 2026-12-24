@@ -20668,9 +20668,11 @@ async fn review_parent_answer_never_aborts_the_replacement_session() {
                 "git_effect_policy": "partial", "notes": "version handled separately"
             });
             request[if omit_version { "left_out" } else { "merged_with_changes" }] = json!(["Cargo.toml"]);
-            let mut no_notes = request.clone();
-            no_notes.as_object_mut().unwrap().remove("notes");
-            assert!(runtime.work_settle_op(no_notes).await.unwrap_err().message.contains("notes must be a non-empty string"));
+            if omit_version {
+                let mut no_notes = request.clone();
+                no_notes.as_object_mut().unwrap().remove("notes");
+                assert!(runtime.work_settle_op(no_notes).await.unwrap_err().message.contains("notes must be a non-empty string"));
+            }
             let settled = runtime.work_settle_op(request).await.unwrap();
             let field = if omit_version { "leftOut" } else { "mergedWithChanges" };
             assert_eq!(settled["resolvedMergedRef"], landing, "{settled}");

@@ -285,7 +285,6 @@ fn settle_ignores_unchanged_merged_with_changes_on_a_squash() {
         DerivedMergedChanges::Explicit {
             paths: vec![],
             automatic: vec![],
-            needs_notes: false,
         }
     );
     let error = prepare_settlement_git_effect(listed(&unknown), None, Some(false)).unwrap_err();

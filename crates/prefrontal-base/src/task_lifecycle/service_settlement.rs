@@ -232,7 +232,7 @@ impl WorkService {
             }
             if !has_notes && !left_out.is_empty() {
                 failed_rules.push(
-                    "notes must be a non-empty string explaining what was hand-merged or left out"
+                    "notes must be a non-empty string explaining why files were left out"
                         .to_string(),
                 );
             }
@@ -975,14 +975,7 @@ impl WorkService {
                 recheck_preparation = true;
                 Some(paths)
             }
-            DerivedMergedChanges::Explicit {
-                paths,
-                automatic,
-                needs_notes,
-            } => {
-                if needs_notes && !has_notes {
-                    return Err(ManagerOpError::invalid("notes must be a non-empty string explaining what was hand-merged or left out"));
-                }
+            DerivedMergedChanges::Explicit { paths, automatic } => {
                 merged_with_changes = paths;
                 partial = !left_out.is_empty() || !merged_with_changes.is_empty();
                 recheck_preparation = true;

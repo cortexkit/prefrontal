@@ -227,7 +227,6 @@ pub enum DerivedMergedChanges {
     Explicit {
         paths: Vec<String>,
         automatic: Vec<String>,
-        needs_notes: bool,
     },
 }
 
@@ -793,13 +792,9 @@ pub(super) fn verify_partial_containment_with_paths(
                 remaining.contains(path)
                     || (!delivered.contains(path) && differs.contains(path.as_bytes()))
             });
-            let needs_notes = combined.iter().any(|path| {
-                paths.merged_with_changes.contains(path) && !automatic_eligible.contains(path)
-            });
             Ok(DerivedMergedChanges::Explicit {
                 paths: combined,
                 automatic,
-                needs_notes,
             })
         }
         Ok(()) => Ok(DerivedMergedChanges::None),
