@@ -2674,6 +2674,36 @@
       }
     }
   },
+  "hire-paired-desktop": {
+    "reply": {
+      "result": {
+        "agent_id": "agent_5f00000000000003",
+        "state": "started"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "paired-desktop-direct",
+        "persona": {
+          "package": "@cortexkit/persona-swe-head"
+        },
+        "placement": {
+          "hire": true,
+          "project_id": "project-reef"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "request_key": "paired-desktop-direct",
+        "start_folder": "/work/hire-app/project",
+        "tag": "paired-desktop-direct"
+      }
+    }
+  },
   "hire-persona-failed": {
     "reply": {
       "result": {
