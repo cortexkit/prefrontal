@@ -1,8 +1,6 @@
 use prefrontal_base::fetch_plan::{
     app_server, context_provider,
-    plan::{
-        build_plan, context_provider_params, PlanItem, PlanSpec, RunnerCapabilities, ToolItem,
-    },
+    plan::{build_plan, context_provider_params, PlanItem, PlanSpec, RunnerCapabilities, ToolItem},
     preflight::{PreflightPort, Preflighter},
 };
 use prefrontal_base::{
