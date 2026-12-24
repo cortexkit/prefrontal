@@ -6,6 +6,8 @@ mod daemon_registration;
 mod deploy_upgrades;
 #[cfg(test)]
 mod head_worker_records;
+#[cfg(test)]
+mod quick_sessions;
 mod rich_ui_vectors;
 #[cfg(test)]
 mod sync_cost;

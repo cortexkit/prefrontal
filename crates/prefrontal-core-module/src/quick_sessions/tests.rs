@@ -683,7 +683,14 @@ async fn quick_sessions_vectors_match_serving_handlers() {
 
     let row = state.store.quick_session("qs_chat").unwrap().unwrap();
     let scope = prefrontal_base::scope_owner::quick_sessions::quick_session_scope(&row);
-    assert!(scope.carriers.is_empty() && scope.child_owners.is_empty());
+    let runner = Principal::Reserved {
+        module_id: row.runner.clone(),
+    };
+    assert!(scope
+        .carriers
+        .iter()
+        .any(|carrier| carrier.principal == runner && carrier.targets.is_none()));
+    assert!(scope.child_owners.is_empty());
     let stamp = json!(ScopeStamp::new(
         Principal::Reserved {
             module_id: "prefrontal".into()

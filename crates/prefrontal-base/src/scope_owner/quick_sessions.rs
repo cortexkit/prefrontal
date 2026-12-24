@@ -1,13 +1,22 @@
 use super::*;
 use prefrontal_core_store::quick_sessions::StoredSession;
 
-/// Publish quick chats as head scopes without linking them to a registered
-/// agent or granting other modules the right to bind to the scope. Deleting a
-/// chat retires its scope reference permanently.
+/// Publish a quick chat as a head scope that names no agent. The runner that
+/// hosts it reads the plan's providers and runs its tool calls under this
+/// scope, so it's a carrier, and the tools reach what they reach for a worker.
+/// The scope names the chat's folder itself, because a runner starts no chat
+/// without one and no other row knows it. Deleting a chat retires its scope
+/// reference permanently.
 pub fn quick_session_scope(row: &StoredSession) -> ScopeRecord {
     ScopeRecord::new(&row.scope, 1, ScopeKind::Head)
         .with_project_id(Some(row.project_id.clone()))
         .with_workdir(Some(row.folder.clone()))
+        .with_carriers(scope_carriers_with_runner(
+            SessionScopeKind::Worker,
+            ScopeHarness::Broca,
+            &own_module_id(),
+            Some(&row.runner),
+        ))
 }
 
 pub(super) fn add_records<P: ScopeSyncPort>(

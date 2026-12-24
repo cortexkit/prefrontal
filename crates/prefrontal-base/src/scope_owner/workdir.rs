@@ -472,10 +472,19 @@ impl<P: ScopeSyncPort> ScopeOwner<P> {
         set: &mut [ScopeRecord],
     ) -> Result<Vec<(String, u64)>, ScopeCallError> {
         let mut repairs = Vec::new();
-        for record in set
-            .iter_mut()
-            .filter(|record| matches!(record.kind, ScopeKind::Head | ScopeKind::Worker))
-        {
+        // A quick chat's record comes with its folder and project. Neither the
+        // session rows nor an agent know them, so looking there would lose both.
+        let quick: HashSet<String> = self
+            .store
+            .live_quick_session_scopes()
+            .map_err(read_error)?
+            .into_iter()
+            .map(|row| row.scope)
+            .collect();
+        for record in set.iter_mut().filter(|record| {
+            matches!(record.kind, ScopeKind::Head | ScopeKind::Worker)
+                && !quick.contains(&record.scope_ref)
+        }) {
             self.widen_runner_carrier(record)?;
             if self.decorate_scope(record, None).await? {
                 repairs.push((record.scope_ref.clone(), record.scope_epoch));

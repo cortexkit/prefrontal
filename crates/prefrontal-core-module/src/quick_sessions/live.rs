@@ -197,10 +197,11 @@ impl SessionPort for QuickRuntime<'_> {
         }
         let folder = std::fs::canonicalize(folder).map_err(|_| refusal("folder_not_approved"))?;
         let folder = prefrontal_process::strip_windows_verbatim_prefix(&folder).into_owned();
-        let folder = folder
-            .into_os_string()
-            .into_string()
-            .map_err(|_| refusal("folder_not_approved"))?;
+        // The daemon's own spelling: the scope's stamp comes back with it.
+        let folder = cortexkit_paths::ProjectRootId::from_path_allowing_missing(folder)
+            .ok()
+            .and_then(|root| root.as_path().to_str().map(str::to_owned))
+            .ok_or_else(|| refusal("folder_not_approved"))?;
         require_folder_approval(&projects, &folder, Some(&project.project_id), true)
             .await
             .map_err(|_| refusal("folder_not_approved"))?;
@@ -272,6 +273,10 @@ impl SessionPort for QuickRuntime<'_> {
         let describe = describe.get("result").unwrap_or(&describe);
         if !admission::describe_advertises_plans(describe) || !session_retention::declared(describe)
         {
+            tracing::warn!(
+                runner = %row.runner,
+                "the runner doesn't declare what a quick session needs"
+            );
             return Err(refusal("host_unavailable"));
         }
         // Catalogs may depend on the chat's scope, so never reuse another
@@ -301,6 +306,12 @@ impl SessionPort for QuickRuntime<'_> {
                 match verdict(&Ok(answer["result"].clone())) {
                     Verdict::Landed => Ok(answer),
                     Verdict::Refused(_) => {
+                        tracing::warn!(
+                            runner = %row.runner,
+                            harness = %row.harness,
+                            answer = %answer["result"],
+                            "the runner refused a quick session's first message"
+                        );
                         Err(FirstSendError::Refused(refusal("host_unavailable")))
                     }
                     Verdict::Unknown(_) => Err(FirstSendError::Uncertain),
@@ -317,7 +328,13 @@ impl SessionPort for QuickRuntime<'_> {
                     "session_persona_archive_missing" => "session_persona_archive_missing",
                     _ => "host_unavailable",
                 };
-                tracing::debug!(code = %error.code, "runner refused opening a quick session");
+                tracing::warn!(
+                    runner = %row.runner,
+                    harness = %row.harness,
+                    code = %error.code,
+                    message = %error.message,
+                    "the runner refused to start a quick session"
+                );
                 Err(FirstSendError::Refused(refusal(code)))
             }
             _ => Err(FirstSendError::Uncertain),
