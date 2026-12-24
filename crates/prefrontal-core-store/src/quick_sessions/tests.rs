@@ -2,7 +2,7 @@ use super::*;
 
 use prefrontal_test_support::ScratchDir;
 
-fn fixture() -> (ScratchDir, AlfonsoCoreStore) {
+pub(super) fn fixture() -> (ScratchDir, AlfonsoCoreStore) {
     let scratch = ScratchDir::new("quick-sessions-store");
     let store = AlfonsoCoreStore::open(&descriptor(&scratch)).unwrap();
     (scratch, store)
@@ -15,7 +15,7 @@ fn descriptor(scratch: &ScratchDir) -> cortexkit_store_types::StorageDescriptor 
     )
 }
 
-fn session(id: &str, name: &str, now: i64) -> StoredSession {
+pub(super) fn session(id: &str, name: &str, now: i64) -> StoredSession {
     StoredSession {
         id: id.into(),
         project_id: Some("prj_fixture".into()),
@@ -38,6 +38,7 @@ fn session(id: &str, name: &str, now: i64) -> StoredSession {
         created_at_ms: now,
         open_request_key: id.into(),
         context_provider: Some("fixture-context".into()),
+        last_activity_at_ms: None,
     }
 }
 
@@ -45,7 +46,7 @@ fn session(id: &str, name: &str, now: i64) -> StoredSession {
 fn refuses_to_mint_a_deleted_runner_name_again() {
     let (_scratch, store) = fixture();
     let row = session("qs_one", "runner-name", 1);
-    assert!(store.reserve_quick_session(&row).unwrap());
+    assert!(store.reserve_quick_session(&row, &row.session).unwrap());
     store
         .finish_quick_session_open("open-1", &row, "{}", 1)
         .unwrap();
@@ -60,10 +61,10 @@ fn refuses_to_mint_a_deleted_runner_name_again() {
     store.finish_quick_session_delete(&row.id).unwrap();
     assert_eq!(store.quick_session(&row.id).unwrap(), None);
     assert!(!store
-        .reserve_quick_session(&session("qs_two", "runner-name", 2))
+        .reserve_quick_session(&session("qs_two", "runner-name", 2), "other-ref")
         .unwrap());
     assert!(!store
-        .reserve_quick_session(&session("qs_one", "different-name", 3))
+        .reserve_quick_session(&session("qs_one", "different-name", 3), "other-ref")
         .unwrap());
 }
 
@@ -77,7 +78,7 @@ fn list_excludes_unopened_rows_and_pages_in_creation_order() {
         ("qs_d", 40, false),
     ] {
         let row = session(id, id, time);
-        store.reserve_quick_session(&row).unwrap();
+        store.reserve_quick_session(&row, &row.session).unwrap();
         if open {
             store
                 .finish_quick_session_open(id, &row, "{}", time)
@@ -106,7 +107,7 @@ fn list_excludes_unopened_rows_and_pages_in_creation_order() {
 fn unfinished_delete_keeps_its_runner_release_checkpoint_after_restart() {
     let (scratch, store) = fixture();
     let row = session("qs_one", "runner-name", 1);
-    store.reserve_quick_session(&row).unwrap();
+    store.reserve_quick_session(&row, &row.session).unwrap();
     store
         .finish_quick_session_open("open-1", &row, "{}", 1)
         .unwrap();

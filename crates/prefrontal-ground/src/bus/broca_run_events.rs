@@ -38,6 +38,11 @@
 //! arriving, it waits for its own with a slow backstop poll instead.
 //! Seeing a run start does not disable the backstop: a lost end event must not
 //! hide a completed answer until the caller's deadline.
+//!
+//! Besides these waiters, one listener ([`RunEventHub::report_runs_to`]) hears of
+//! every run's start and end, also those of Third-Party Harnesses
+//! ([`super::run_activity`]), whose events reach no waiter here.
+use super::run_activity::{self, RunActivity, RunActivityListener};
 use cortexkit_bus_naming::AccountNames;
 use cortexkit_bus_trait::{Message, StreamCursor};
 use prefrontal_core::MODULE_ID as PREFRONTAL_MODULE_ID;
@@ -45,7 +50,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::Path;
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
 use tokio::sync::Notify;
 use tokio::time::Instant;
@@ -557,6 +562,7 @@ pub type BrocaRunEvents = RunEventHub<NoRunViews>;
 pub struct RunEventHub<V: ?Sized = dyn RunViewsPort> {
     pub state: Mutex<HubState>,
     workers_woken: Notify,
+    run_listener: OnceLock<Arc<dyn RunActivityListener>>,
     pub views: V,
 }
 
@@ -597,6 +603,7 @@ impl<V: Default> Default for RunEventHub<V> {
                 last_session_prune: None,
             }),
             workers_woken: Notify::new(),
+            run_listener: OnceLock::new(),
             views: Default::default(),
         }
     }
@@ -676,6 +683,25 @@ impl<V: RunViewsPort + ?Sized> RunEventHub<V> {
 
     pub fn source(&self) -> Source {
         self.lock().source
+    }
+
+    /// Name the one listener for runs starting and ending. Call it before the
+    /// consumer starts: an event acknowledged earlier does not come again.
+    pub fn report_runs_to(&self, listener: Arc<dyn RunActivityListener>) {
+        let _ = self.run_listener.set(listener);
+    }
+
+    async fn report_run(&self, activity: RunActivity, published_at_ms: Option<i64>) {
+        let Some(listener) = self.run_listener.get().map(Arc::clone) else {
+            return;
+        };
+        let at_ms = published_at_ms.unwrap_or_else(super::time::now_ms);
+        // The listener writes to the store, which can wait for another writer.
+        if let Err(error) =
+            tokio::task::spawn_blocking(move || listener.run_changed(&activity, at_ms)).await
+        {
+            tracing::warn!(%error, "bus.run_activity.listener_failed");
+        }
     }
 
     fn live_waiters(state: &mut HubState, session_ref: Option<&str>) -> Vec<Arc<WaiterCell>> {
@@ -1531,13 +1557,31 @@ pub async fn consume_routed<C: super::event_readers::EventCursor, V: RunViewsPor
             return Ok(true);
         }
     }
-    match decode_notice(&delivery.message, account) {
-        Ok(Some(BrocaEvent::Run(notice))) => {
-            hub.apply(&notice);
-            cursor.ack().await.map_err(bus)?;
+    if let Some(decoded) = run_activity::decode_turn(&delivery.message, account) {
+        match decoded {
+            Ok(activity) => {
+                hub.report_run(activity, cursor.published_at_ms()).await;
+                cursor.ack().await.map_err(bus)?;
+            }
+            Err(error) => {
+                tracing::warn!(%error, "bus.turn_event.refused");
+                cursor
+                    .term(Some("malformed_turn_event"))
+                    .await
+                    .map_err(bus)?;
+            }
         }
-        Ok(Some(BrocaEvent::Skipped(notice))) => {
-            hub.apply_skipped(&notice);
+        return Ok(true);
+    }
+    match decode_notice(&delivery.message, account) {
+        Ok(Some(event)) => {
+            match &event {
+                BrocaEvent::Run(notice) => hub.apply(notice),
+                BrocaEvent::Skipped(notice) => hub.apply_skipped(notice),
+            };
+            if let Some(activity) = run_activity::of_broca(&event) {
+                hub.report_run(activity, cursor.published_at_ms()).await;
+            }
             cursor.ack().await.map_err(bus)?;
         }
         Ok(None) => {

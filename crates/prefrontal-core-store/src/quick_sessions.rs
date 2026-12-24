@@ -4,9 +4,11 @@ use crate::local_persona::{private_persona_by_digest, LocalPersonaRow};
 use crate::{attribution, AlfonsoCoreStore, CoreStoreError};
 
 mod requests;
+mod runs;
 #[cfg(test)]
 mod tests;
 pub use requests::{DeleteStep, RequestState};
+pub use runs::{RecordedRun, RunPosition};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredSession {
@@ -31,6 +33,9 @@ pub struct StoredSession {
     pub created_at_ms: i64,
     pub open_request_key: String,
     pub context_provider: Option<String>,
+    /// When a run of the session last started or ended, as its runner's events
+    /// told it. `None` until the first such event.
+    pub last_activity_at_ms: Option<i64>,
 }
 
 #[derive(Debug, Clone)]
@@ -43,7 +48,8 @@ pub struct SessionChange {
 pub(crate) const SELECT: &str = "SELECT id,project_id,folder,persona,title,model_provider,model_id,model_variant,
                              model_service_tier,runner,harness,session,
                              scope,created_at_ms,open_request_key,context_provider,
-                             persona_version,persona_incarnation,persona_revision_json,persona_templates_json,own_folder
+                             persona_version,persona_incarnation,persona_revision_json,persona_templates_json,own_folder,
+                             last_activity_at_ms
                       FROM quick_sessions";
 
 pub(crate) fn decode(row: &Row<'_>) -> rusqlite::Result<StoredSession> {
@@ -69,6 +75,7 @@ pub(crate) fn decode(row: &Row<'_>) -> rusqlite::Result<StoredSession> {
         persona_revision_json: row.get(18)?,
         persona_templates_json: row.get(19)?,
         own_folder: row.get(20)?,
+        last_activity_at_ms: row.get(21)?,
     })
 }
 
@@ -160,7 +167,12 @@ impl AlfonsoCoreStore {
     }
 
     /// Reserve both identities before registering the scope or calling a runner.
-    pub fn reserve_quick_session(&self, row: &StoredSession) -> Result<bool, CoreStoreError> {
+    /// `runner_ref` is the session reference the runner's run events will carry.
+    pub fn reserve_quick_session(
+        &self,
+        row: &StoredSession,
+        runner_ref: &str,
+    ) -> Result<bool, CoreStoreError> {
         self.with_conn(|conn| {
             let tx = transaction(conn)?;
             if tx.execute(
@@ -173,8 +185,9 @@ impl AlfonsoCoreStore {
             tx.execute(
                 "INSERT INTO quick_sessions(id,project_id,folder,persona,title,model_provider,model_id,
                     model_variant,model_service_tier,runner,harness,session,scope,created_at_ms,open_request_key,
-                     persona_version,persona_incarnation,persona_revision_json,persona_templates_json,own_folder)
-                  VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20)",
+                     persona_version,persona_incarnation,persona_revision_json,persona_templates_json,own_folder,
+                     runner_ref)
+                  VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21)",
                 params![
                     row.id,
                     row.project_id,
@@ -196,6 +209,7 @@ impl AlfonsoCoreStore {
                     row.persona_revision_json,
                     row.persona_templates_json,
                     row.own_folder,
+                    runner_ref,
                 ],
             )?;
             tx.commit()?;

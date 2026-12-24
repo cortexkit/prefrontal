@@ -107,8 +107,9 @@ fn add_quick_with_project(
         created_at_ms: NOW - 10,
         open_request_key: name.into(),
         context_provider: Some("magic-context".into()),
+        last_activity_at_ms: None,
     };
-    assert!(state.store.reserve_quick_session(&row).unwrap());
+    assert!(state.store.reserve_quick_session(&row, name).unwrap());
     state
         .store
         .finish_quick_session_open(name, &row, "{}", NOW - 10)

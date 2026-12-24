@@ -17,9 +17,10 @@ daemon and runners; it does not open a chat or change a live store.
   `local:persona-<slug>@<digest>` selector.
 - `refusals.json` shows the named open refusals, including a picked folder that is missing, too broad, or unavailable.
 - `list.json` shows a snapshot of the computer's sessions, including the row
-  from `open-code.json` for a catalog-persona example.
+  from `open-code.json` for a catalog-persona example. The first session is
+  working and the second is idle again after a run.
 - `list-final-page.json` shows the final page of the same list, which carries
-  no `next_cursor` key.
+  no `next_cursor` key. No run event has told of its session.
 - `list-private.json` shows the same private session row returned by
   `open-private.json`.
 - `folder.json` shows the Chat Views folder read for a project session, a projectless session, and an unknown session.
@@ -33,6 +34,14 @@ the owning computer's sessions. If a previously known row is missing from that
 successful list, it was deleted; its id cannot be used again. An unreachable
 computer or a failed list says nothing about deletions. The watch takes no
 cursor and does not replay deletion notifications.
+
+A row has two optional members that its runner's run events set. `activity` is
+`"working"` from the start of a run to its end, also while the run is paused,
+and `"idle"` after it. `last_activity_at_ms` is when a run last started or
+ended. Either one is absent while Prefrontal doesn't know it: `activity` after
+Prefrontal restarts, until the session's next run starts or ends, and both for
+a session whose runner has sent no run events. The watch names the session in
+`changed` when either changes.
 
 `session.list` orders by creation time, newest first. Prefrontal does not count
 later sends; the apps use activity read from Chat Views to sort their display.

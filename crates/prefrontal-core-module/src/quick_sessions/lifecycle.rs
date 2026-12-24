@@ -42,7 +42,11 @@ impl Service {
         let sessions = rows
             .iter()
             .take(limit as usize)
-            .map(|row| session_value(row, &computer))
+            .map(|row| {
+                let mut value = session_value(row, &computer);
+                self.add_activity(&mut value, row);
+                value
+            })
             .collect::<Vec<_>>();
         let mut reply = json!({"sessions":sessions});
         if rows.len() > limit as usize {

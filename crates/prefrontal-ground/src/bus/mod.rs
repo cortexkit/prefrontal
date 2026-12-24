@@ -7,6 +7,7 @@ pub mod health;
 pub mod module_events;
 pub mod publisher;
 pub mod room_hub;
+pub mod run_activity;
 pub mod session_liveness;
 pub mod subject_filter;
 pub mod time;

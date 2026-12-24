@@ -102,6 +102,11 @@ fn store_unavailable(error: impl std::fmt::Display) -> ErrorBody {
     )
 }
 
+/// The session reference the runner of `row` puts on its run events.
+pub fn runner_ref(row: &StoredSession) -> String {
+    crate::session_ref::hosted(&row.runner, &row.harness, &row.session)
+}
+
 pub fn reserve(
     catalog: Option<&CatalogConsumer>,
     store: &AlfonsoCoreStore,
@@ -145,7 +150,7 @@ pub fn reserve(
     row.persona_revision_json = revision.payload.canonical_json();
     row.persona_templates_json = revision.template_bundle_json();
     if !store
-        .reserve_quick_session(row)
+        .reserve_quick_session(row, &runner_ref(row))
         .map_err(store_unavailable)?
     {
         return Err(store_unavailable("quick session identity already reserved"));

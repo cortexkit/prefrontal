@@ -913,6 +913,11 @@ async fn run_event_lag(bus: &BusClient, stream: &str) -> Result<(u64, usize), St
     Ok((info.num_pending, info.num_ack_pending))
 }
 
+/// The hub that core's EVENT consumer feeds with the runners' run events.
+pub fn run_events(manager: &ManagerRuntime) -> &Arc<broca_run_events::BrocaRunEvents> {
+    &manager.core_ctx.broca_run_events
+}
+
 pub fn start(
     store: Arc<AlfonsoCoreStore>,
     manager: Arc<ManagerRuntime>,

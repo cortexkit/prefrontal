@@ -26,8 +26,9 @@ pub(crate) fn reserve(fixture: &Fixture, id: &str, runner: &str, harness: &str) 
         created_at_ms: 1,
         open_request_key: id.into(),
         context_provider: None,
+        last_activity_at_ms: None,
     };
-    assert!(fixture.store().reserve_quick_session(&row).unwrap());
+    assert!(fixture.store().reserve_quick_session(&row, id).unwrap());
 }
 
 /// A runner reads the plan's providers and runs tool calls under the chat's

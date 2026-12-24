@@ -297,7 +297,7 @@ async fn quick_sessions_delete_leaves_a_folder_not_assigned_to_the_session() {
     std::fs::create_dir(&other).unwrap();
     row.folder = other.to_str().unwrap().to_owned();
     row.context_provider = Some(CONTEXT.into());
-    assert!(state.store.reserve_quick_session(&row).unwrap());
+    assert!(state.store.reserve_quick_session(&row, "mismatch").unwrap());
     state
         .store
         .finish_quick_session_open(&row.open_request_key, &row, "{}", NOW)

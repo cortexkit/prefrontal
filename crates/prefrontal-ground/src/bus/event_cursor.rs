@@ -33,6 +33,14 @@ pub fn core_event_filter(account: &AccountNames) -> Result<SubjectFilter, String
         ("basal", super::event_readers::FLOW_COPY_CHANGED),
         ("plexus", super::event_readers::PLUGIN_ACCESS_CHANGED),
         ("plexus", super::event_readers::PLUGIN_SKILLS_CHANGED),
+        (
+            super::run_activity::HARNESS_MODULE,
+            super::run_activity::TURN_STARTED,
+        ),
+        (
+            super::run_activity::HARNESS_MODULE,
+            super::run_activity::TURN_ENDED,
+        ),
     ] {
         let subject = account
             .event_subject(module, event, 1)

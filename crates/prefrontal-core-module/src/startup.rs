@@ -516,6 +516,14 @@ impl CoreHandler {
             let _ = background_tasks.import_runs.set(wake);
             background_tasks._handles.push(worker);
             background_tasks
+                .quick_sessions
+                .get_or_init(|| {
+                    Arc::new(crate::app_operation::quick_sessions::Service::new(
+                        Arc::clone(&store),
+                    ))
+                })
+                .follow_runs(prefrontal_core_module::bus::run_events(&manager));
+            background_tasks
                 ._handles
                 .push(prefrontal_core_module::bus::start(
                     Arc::clone(&store),

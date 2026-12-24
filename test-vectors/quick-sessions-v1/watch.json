@@ -14,13 +14,13 @@
   "reconnect": [
     {
       "changed": [],
-      "version": 3
+      "version": 6
     },
     {
       "deleted": [
         "qs_chat"
       ],
-      "version": 4
+      "version": 7
     }
   ],
   "request": {

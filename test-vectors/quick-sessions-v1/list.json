@@ -5,6 +5,7 @@
       "next_cursor": "WyJwcm9qX2V4YW1wbGUiLDE4MDAwMDAwMDAwMDAsInFzX2NvZGUiXQ",
       "sessions": [
         {
+          "activity": "working",
           "computer": {
             "id": "example-computer",
             "name": "Example Computer"
@@ -13,6 +14,7 @@
           "folder": "/Projects/Example",
           "harness": "opencode2",
           "id": "qs_code_web",
+          "last_activity_at_ms": 1800000090000,
           "model": {
             "model": "example-model",
             "provider": "example"
@@ -27,6 +29,7 @@
           "title": "Hello"
         },
         {
+          "activity": "idle",
           "computer": {
             "id": "example-computer",
             "name": "Example Computer"
@@ -35,6 +38,7 @@
           "folder": "/Projects/Example",
           "harness": "broca",
           "id": "qs_code",
+          "last_activity_at_ms": 1800000061000,
           "model": {
             "model": "example-model",
             "provider": "example"

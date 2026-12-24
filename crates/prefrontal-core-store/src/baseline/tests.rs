@@ -92,8 +92,10 @@ fn quick_sessions_own_folder_migration_keeps_rows_and_schema_objects() {
             .unwrap().query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
             .unwrap().collect::<rusqlite::Result<Vec<(String, _)>>>().unwrap()
             .into_iter()
-            // A later migration's own triggers.
-            .filter(|(name, _)| !name.starts_with("session_description_"))
+            // Later migrations add their own index and triggers.
+            .filter(|(name, _)| {
+                name != "quick_sessions_runner_ref" && !name.starts_with("session_description_")
+            })
             .collect()
     };
     let revision = |conn: &Connection| -> i64 {
@@ -105,6 +107,8 @@ fn quick_sessions_own_folder_migration_keeps_rows_and_schema_objects() {
     let mut before = rows(&conn);
     for row in &mut before {
         row.push(Value::Integer(0));
+        // The run columns a later migration adds start empty.
+        row.extend([Value::Null, Value::Null, Value::Null, Value::Null]);
     }
     let before_objects = objects(&conn);
     let before_revision = revision(&conn);
@@ -115,7 +119,7 @@ fn quick_sessions_own_folder_migration_keeps_rows_and_schema_objects() {
     let conn = Connection::open(&path).unwrap();
     assert_eq!(
         recorded_versions(&conn).unwrap().get("quick_sessions"),
-        Some(&3)
+        Some(&4)
     );
     assert_eq!(rows(&conn), before);
     assert_eq!(objects(&conn), before_objects);
@@ -951,6 +955,7 @@ fn a_store_at_890_runs_only_the_later_migrations_and_matches_a_fresh_open() {
             ("private_persona", 1),
             ("push_phone_note", 1),
             ("quick_sessions", 3),
+            ("quick_sessions", 4),
             ("room_hub", 20),
             ("runner_head", 28),
             ("runner_head_restart_prompt", 1),

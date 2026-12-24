@@ -326,6 +326,7 @@ impl SessionPort for Fixture {
             created_at_ms: NOW,
             open_request_key: key.into(),
             context_provider: None,
+            last_activity_at_ms: None,
         })
     }
 
@@ -541,6 +542,7 @@ const SESSION_CODE: &str = "@cortexkit/persona-session-code";
 const SESSION_WEB: &str = "@cortexkit/persona-session-code-web";
 const ALFONSO: &str = "@example/persona-alfonso";
 
+mod activity;
 mod private_slots;
 mod workspaces;
 
@@ -727,6 +729,8 @@ async fn quick_sessions_vectors_match_serving_handlers() {
         .unwrap()
         .push_back(EraseSample(ERASED));
     service(&state).fixture.set(fixture.clone()).ok().unwrap();
+    let run_events = prefrontal_core_module::bus::run_events(&state.manager);
+    service(&state).follow_runs(run_events);
     let mut module = ModuleHarness::start(|_| handler.clone(), std::iter::empty()).await;
     let desktop = module
         .bind_route(operator_app_authority::desktop_bind_request(
@@ -881,6 +885,18 @@ async fn quick_sessions_vectors_match_serving_handlers() {
     refusals.push(reused);
     samples.insert("refusals.json", json!(refusals));
 
+    // One session works, one is idle again, and no event told of the third.
+    let code = |kind, seq| activity::broca_event("quick-session-code", kind, "epoch", seq);
+    for (event, at_ms) in [
+        (code("run.started", 3), NOW + 1_000),
+        (code("run.ended", 9), NOW + 61_000),
+        (
+            activity::turn_event("quick-session-code_web", "turn_started", 4_096),
+            NOW + 90_000,
+        ),
+    ] {
+        activity::deliver(run_events, &event, at_ms).await;
+    }
     let list = exchange(
         &mut module,
         paired,
@@ -892,6 +908,10 @@ async fn quick_sessions_vectors_match_serving_handlers() {
     let sessions = &list["reply"]["result"]["sessions"];
     assert_eq!(sessions[0]["id"], "qs_code_web", "{list}");
     assert_eq!(sessions[1]["id"], "qs_code");
+    assert_eq!(sessions[0]["activity"], "working");
+    assert_eq!(sessions[0]["last_activity_at_ms"], NOW + 90_000);
+    assert_eq!(sessions[1]["activity"], "idle");
+    assert_eq!(sessions[1]["last_activity_at_ms"], NOW + 61_000);
     let cursor = &list["reply"]["result"]["next_cursor"];
     let next = exchange(
         &mut module,
@@ -905,6 +925,9 @@ async fn quick_sessions_vectors_match_serving_handlers() {
         next["reply"]["result"]["sessions"][0]["id"], "qs_chat",
         "{next}"
     );
+    for member in ["activity", "last_activity_at_ms"] {
+        assert!(next["reply"]["result"]["sessions"][0].get(member).is_none());
+    }
     // The last page carries no cursor at all, not a null cursor.
     assert!(
         !next["reply"]["result"]
@@ -996,7 +1019,7 @@ async fn quick_sessions_vectors_match_serving_handlers() {
 
     let reconnect = module.send_request(paired, watch_body).await;
     let reconnect_baseline = watch_event(&mut module, reconnect).await;
-    assert_eq!(reconnect_baseline, json!({"version":3,"changed":[]}));
+    assert_eq!(reconnect_baseline, json!({"version":6,"changed":[]}));
     let delete = json!({"request_key":"delete-chat","id":"qs_chat"});
     let deleted = exchange(&mut module, paired, &paired_label, DELETE, delete.clone()).await;
     assert_eq!(
@@ -1014,7 +1037,7 @@ async fn quick_sessions_vectors_match_serving_handlers() {
         Some(deletion) => deletion,
         None => watch_event(&mut module, reconnect).await,
     };
-    assert_eq!(deletion, json!({"version":4,"deleted":["qs_chat"]}));
+    assert_eq!(deletion, json!({"version":7,"deleted":["qs_chat"]}));
     module.cancel_request(paired, reconnect).await;
     let _ = module.read_reply(paired, reconnect).await;
     samples.insert("delete.json", deleted.clone());

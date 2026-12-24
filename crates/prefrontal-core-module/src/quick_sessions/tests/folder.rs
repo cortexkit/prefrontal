@@ -121,7 +121,7 @@ pub(in crate::app_operation) async fn samples(
     pending.session = "quick-session-pending-folder-lookup".into();
     pending.scope = "pending-folder-lookup-scope".into();
     pending.open_request_key = "open-pending-folder-lookup".into();
-    assert!(store.reserve_quick_session(&pending).unwrap());
+    assert!(store.reserve_quick_session(&pending, "pending").unwrap());
     assert_eq!(
         read(store, Some(&principal), modules(), params(&pending.session))
             .await

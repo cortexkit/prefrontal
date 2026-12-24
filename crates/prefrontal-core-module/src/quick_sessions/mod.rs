@@ -20,6 +20,7 @@ use subc_protocol::{
 
 use crate::{error_body_outcome, operator_app_authority, result_outcome, CoreState, RouteContext};
 
+mod activity;
 pub(super) mod live;
 mod own_folder;
 mod personas;
@@ -192,6 +193,9 @@ pub(crate) struct Service {
     mutation: Mutex<()>,
     keys: Mutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>,
     changes: tokio::sync::broadcast::Sender<SessionChange>,
+    /// Whether each session's run is open, by session id. Kept in memory only:
+    /// after a restart nobody can tell until the session's next run event.
+    working: Mutex<HashMap<String, bool>>,
     #[cfg(test)]
     fixture: std::sync::OnceLock<Arc<dyn SessionPort>>,
 }
@@ -203,6 +207,7 @@ impl Service {
             mutation: Mutex::new(()),
             keys: Mutex::default(),
             changes: tokio::sync::broadcast::channel(128).0,
+            working: Mutex::default(),
             #[cfg(test)]
             fixture: std::sync::OnceLock::new(),
         }
@@ -251,6 +256,17 @@ impl Service {
     }
 
     async fn open(
+        &self,
+        params: Value,
+        port: &dyn SessionPort,
+        catalog: Option<&CatalogConsumer>,
+    ) -> Reply {
+        let mut reply = self.open_once(params, port, catalog).await?;
+        self.add_opened_activity(&mut reply["session"]);
+        Ok(reply)
+    }
+
+    async fn open_once(
         &self,
         params: Value,
         port: &dyn SessionPort,
@@ -390,9 +406,16 @@ impl Service {
     fn abandon_open(&self, key: &str, row: &StoredSession, error: ErrorBody) -> Reply {
         own_folder::remove(&self.store, row)?;
         let reply = Err(error);
-        self.store
-            .abandon_quick_session_open(key, &encoded_reply(&reply))
-            .map_err(store_error)?;
+        {
+            let _guard = self
+                .mutation
+                .lock()
+                .expect("quick session publication lock poisoned");
+            self.store
+                .abandon_quick_session_open(key, &encoded_reply(&reply))
+                .map_err(store_error)?;
+            self.working().remove(&row.id);
+        }
         prefrontal_base::scope_owner::scope_set_changed();
         reply
     }
@@ -408,6 +431,9 @@ impl Service {
             .lock()
             .expect("quick session publication lock poisoned");
         if let Some(version) = commit().map_err(store_error)? {
+            if deleted {
+                self.working().remove(id);
+            }
             let _ = self.changes.send(SessionChange {
                 version,
                 id: id.into(),
