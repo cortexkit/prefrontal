@@ -950,6 +950,7 @@ fn a_store_at_890_runs_only_the_later_migrations_and_matches_a_fresh_open() {
             ("plugin_access_notice", 1),
             ("private_persona", 1),
             ("push_phone_note", 1),
+            ("quick_sessions", 3),
             ("room_hub", 20),
             ("runner_head", 28),
             ("runner_head_restart_prompt", 1),

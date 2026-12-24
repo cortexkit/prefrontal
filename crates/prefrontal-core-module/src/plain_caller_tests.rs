@@ -126,6 +126,7 @@ const REFUSALS: &[&str] = &[
     "not_permitted",
     "not_work_owner",
     "notice.module_principal_refused",
+    "permissions_operator_required",
     "occipital_required",
     "operator_carrier_required",
     "operator_declined",

@@ -697,6 +697,13 @@ pub const EXCLUDED_ROWS: &[FamilyRow] = &[
                 "LlmRunnerConsumer::raw_call",
                 "OP_SESSION_SEND",
             ),
+            // Reads the plan of a request its caller already composed, to describe the
+            // session; it adds no session text.
+            site(
+                "crates/prefrontal-core-module/src/runner_head_runtime/port.rs",
+                "SubcRunnerHeadPort::request_staged_history",
+                "OP_SESSION_SEND",
+            ),
             // Applies the runner's advertised service tier to a send already composed
             // by its caller, then hands it to the scoped send path.
             site(
