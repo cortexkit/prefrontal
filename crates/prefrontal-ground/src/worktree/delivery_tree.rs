@@ -106,7 +106,11 @@ pub(super) fn compare_delivery_tree_with_paths(
     let Some(tree) = fields.next().filter(|tree| is_full_sha(tree)) else {
         return Err(Refusal::new(
             "containment_tree_unavailable",
-            "git merge-tree did not produce a tree",
+            if prefrontal_process::git_at_least(2, 38) {
+                "git merge-tree did not produce a tree"
+            } else {
+                "comparing a delivery with a branch needs Git 2.38 or newer, and this computer has an older one; update Git"
+            },
         ));
     };
     let target = git(repo_path, &["rev-parse", &format!("{merged}^{{tree}}")])

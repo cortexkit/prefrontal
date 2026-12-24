@@ -248,12 +248,11 @@ fn fast_forward_campaign_branch(
     if upstream.behind == 0 {
         return Ok((resolved, None));
     }
-    let listing =
-        campaign_internal_git_text(repo_path, &["worktree", "list", "--porcelain", "-z"])?;
+    let listing = git_discovery::worktree_list(|args| campaign_internal_git_text(repo_path, args))?;
     let mut checkouts = Vec::new();
     let mut detached_checkouts = Vec::new();
     let mut path = None;
-    for field in listing.split('\0') {
+    for field in &listing {
         if let Some(value) = field.strip_prefix("worktree ") {
             path = Some(value.to_string());
         } else if field.strip_prefix("branch ") == Some(branch_ref.as_str()) {

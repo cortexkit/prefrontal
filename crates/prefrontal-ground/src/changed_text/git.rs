@@ -404,6 +404,15 @@ impl Git<'_> {
         let mut args = vec!["check-attr".to_owned(), "-z".into()];
         match subject {
             Subject::Staged => args.push("--cached".into()),
+            // Git before 2.40 can't read the attributes of a revision. The index
+            // has nearly always the same ones.
+            Subject::Commit { .. }
+            | Subject::Range { .. }
+            | Subject::Files { revision: Some(_) }
+                if !prefrontal_process::git_at_least(2, 40) =>
+            {
+                args.push("--cached".into())
+            }
             Subject::Commit { .. }
             | Subject::Range { .. }
             | Subject::Files { revision: Some(_) } => {

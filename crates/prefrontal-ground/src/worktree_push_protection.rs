@@ -125,6 +125,8 @@ const CREDENTIAL_HELPER: &str = "credential.helper";
 const EXCLUDES_FILE: &str = "core.excludesfile";
 const REMOTE_PREFIX: &str = "remote.";
 const PUSHURL_SUFFIX: &str = ".pushurl";
+/// A path that can't be a repository, because the hook before it is a file.
+const REFUSED_PATH: &str = "pre-push/mason-worktrees-cannot-push";
 
 /// Who a worker's commits name when nobody has told Git who they are, as on most new
 /// computers. Git refuses to commit without a name, or invents an address from the
@@ -144,6 +146,10 @@ pub(crate) fn push_protection_key(key: &str) -> bool {
             | CREDENTIAL_HELPER
             | EXCLUDES_FILE
     ) || (key.starts_with(REMOTE_PREFIX) && key.ends_with(PUSHURL_SUFFIX))
+        || key
+            .strip_prefix("url.")
+            .and_then(|key| key.strip_suffix(".insteadof"))
+            .is_some_and(|url| url.ends_with(REFUSED_PATH))
         || (key.starts_with("credential.") && key.ends_with(".helper"))
         || FALLBACK_COMMIT_IDENTITY
             .iter()
@@ -1111,28 +1117,39 @@ fn install_with_hooks_root(
     // refused URL would still push to the operator's explicit pushurl first.
     // A path below a regular file is unconditionally not a Git repository and
     // cannot invoke a remote transport helper or the operator's credentials.
-    let refused_url = git_hooks
-        .join("pre-push")
-        .join("mason-worktrees-cannot-push");
-    for remote in git.run(worktree, &["remote"])?.lines() {
+    let refused = format!("{}/{REFUSED_PATH}", git_hooks.to_string_lossy());
+    let mut kept_push_urls = std::collections::BTreeSet::new();
+    let remotes = git.run(worktree, &["remote"])?;
+    for remote in remotes.lines() {
         let key = format!("{REMOTE_PREFIX}{remote}{PUSHURL_SUFFIX}");
         git.run(
             worktree,
             &["config", "--worktree", "--replace-all", &key, ""],
         )?;
-        git.run(
-            worktree,
-            &[
-                "config",
-                "--worktree",
-                "--add",
-                &key,
-                &refused_url.to_string_lossy(),
-            ],
-        )?;
-        // Fail closed on Git versions that do not implement the empty reset.
+        git.run(worktree, &["config", "--worktree", "--add", &key, &refused])?;
+        if !prefrontal_process::git_at_least(2, 46) {
+            let urls = git.config_value(worktree, &["config", "--get-all", &key])?;
+            kept_push_urls.extend(
+                urls.unwrap_or_default()
+                    .lines()
+                    .filter(|url| !url.is_empty() && *url != refused)
+                    .map(str::to_owned),
+            );
+        }
+    }
+    // Git before 2.46 doesn't take the empty value as a reset and keeps the
+    // operator's own push URLs. Rewrite each of them to the refused one. A worker
+    // then can't fetch from a remote whose push URL is also its fetch URL.
+    let rewrite = format!("url.{refused}.insteadOf");
+    for (index, url) in kept_push_urls.iter().enumerate() {
+        let mode = if index == 0 { "--replace-all" } else { "--add" };
+        git.run(worktree, &["config", "--worktree", mode, &rewrite, url])?;
+    }
+    for remote in remotes.lines() {
+        // Fail closed when an inherited push URL is still there.
         let push_urls = git.run(worktree, &["remote", "get-url", "--push", "--all", remote])?;
-        if push_urls != refused_url.to_string_lossy() {
+        let mut named = push_urls.lines().filter(|url| !url.is_empty()).peekable();
+        if named.peek().is_none() || named.any(|url| url != refused) {
             return Err(format!(
                 "Git did not isolate push URLs for remote {remote}: it reports {push_urls:?}"
             ));

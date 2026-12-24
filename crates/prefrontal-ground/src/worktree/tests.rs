@@ -1214,6 +1214,9 @@ fn pool_cleanup_deletes_reftable_branches() {
     if !isolated_git_identity_process("worktree::tests::pool_cleanup_deletes_reftable_branches") {
         return;
     }
+    if !prefrontal_process::git_at_least(2, 45) {
+        return; // Older versions don't know the format.
+    }
     let scratch = tempfile::tempdir_in(prefrontal_test_support::scratch_root()).unwrap();
     let repo = scratch.path().join("repo");
     fixture_git(

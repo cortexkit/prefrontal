@@ -272,15 +272,36 @@ pub fn discover_git_common_directory(worktree_path: &Path) -> Result<String, Str
     Ok(common)
 }
 
+/// The fields of Git's worktree list. Git before 2.36 can only separate them by
+/// line ends, which is wrong for a path that contains one.
+pub(super) fn worktree_list<E>(
+    run: impl FnOnce(&[&str]) -> Result<String, E>,
+) -> Result<Vec<String>, E> {
+    let mut args = vec!["worktree", "list", "--porcelain"];
+    let mut separator = '\n';
+    if prefrontal_process::git_at_least(2, 36) {
+        args.push("-z");
+        separator = '\0';
+    }
+    Ok(run(&args)?.split(separator).map(str::to_owned).collect())
+}
+
+/// Whether any worktree of the repository has the branch checked out.
+pub(super) fn is_checked_out<E>(
+    branch_ref: &str,
+    run: impl FnOnce(&[&str]) -> Result<String, E>,
+) -> Result<bool, E> {
+    let listing = worktree_list(run)?;
+    Ok(listing
+        .iter()
+        .any(|field| field.strip_prefix("branch ") == Some(branch_ref)))
+}
+
 /// Git lists the primary checkout first, even when queried from a linked checkout.
 pub fn primary_checkout(repo_path: &str) -> Result<String, String> {
-    let listing = git_at_checkout_root(
-        Path::new(repo_path),
-        &["worktree", "list", "--porcelain", "-z"],
-    )?;
+    let listing = worktree_list(|args| git_at_checkout_root(Path::new(repo_path), args))?;
     listing
-        .split('\0')
-        .next()
+        .first()
         .and_then(|line| line.strip_prefix("worktree "))
         .filter(|path| !path.is_empty())
         .map(str::to_owned)

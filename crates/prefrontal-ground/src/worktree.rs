@@ -5289,6 +5289,10 @@ fn reattach_retry_branch(
         {
             return Err(refusal);
         }
+        // Older Git versions let -B move a branch that another worktree has checked out.
+        if git_discovery::is_checked_out(&branch_ref, |args| runner.text(&previous.path, args))? {
+            return Err(refusal);
+        }
         // -B updates the ref only if checkout succeeds. Without --force, checkout protects
         // dirty files and branches held by other worktrees; --no-track avoids config writes.
         runner
