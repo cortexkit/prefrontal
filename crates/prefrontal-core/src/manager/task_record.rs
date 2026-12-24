@@ -36,6 +36,10 @@ pub struct ManagerTaskRecord {
     pub parent_directory: Option<String>,
     pub description: Option<String>,
     pub prompt: Option<String>,
+    /// When the finished worker's `prompt` was deleted. `None` with no prompt means that none
+    /// was recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_deleted_at: Option<i64>,
     pub agent: Option<String>,
     pub parent_agent: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -45,6 +49,10 @@ pub struct ManagerTaskRecord {
     /// Substrate-private Broca state: active and queued run ids needed to retract queued work
     /// and cancel active runs when abort handling is retried.
     pub substrate_run_json: Option<String>,
+    /// When the finished worker's run record was deleted. `substrate_run_json` then holds only
+    /// the summary the lists use.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub substrate_run_deleted_at: Option<i64>,
 
     pub task_state: Option<String>,
     pub status_snapshot: String,
@@ -84,12 +92,20 @@ pub struct ManagerTaskRecord {
     /// (agent/model/variant/system/tools/parts), replayed verbatim as the durable `initial_prompt`
     /// effect once the session binds. NULL for tasks with no initial prompt (pure resumes).
     pub initial_prompt_json: Option<String>,
+    /// When the finished worker's initial prompt was deleted. `None` with no prompt means
+    /// that none was recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub initial_prompt_deleted_at: Option<i64>,
     pub worktree_json: Option<String>,
     /// SHA-256 content hashes of carried documents/scripts copied at launch. NULL is legacy;
     /// an empty map records a launch with no copied files.
     #[serde(default)]
     pub internal_doc_launch_hashes_json: Option<String>,
     pub routing_json: Option<String>,
+    /// When the record of how the finished worker's model was chosen was deleted. `routing_json`
+    /// then holds only the summary the lists use.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub routing_deleted_at: Option<i64>,
     pub concurrency_group: Option<String>,
     pub spawn_depth: Option<i64>,
     pub ttl: Option<i64>,
@@ -132,11 +148,13 @@ impl ManagerTaskRecord {
             parent_directory: self.parent_directory.clone(),
             description: self.description.clone(),
             prompt: self.prompt.clone(),
+            prompt_deleted_at: self.prompt_deleted_at,
             agent: self.agent.clone(),
             parent_agent: self.parent_agent.clone(),
             worker_role: self.worker_role.clone(),
             substrate: self.substrate.clone(),
             substrate_run_json,
+            substrate_run_deleted_at: self.substrate_run_deleted_at,
             task_state: self.task_state.clone(),
             status_snapshot: self.status_snapshot.clone(),
             terminal_reason: self.terminal_reason.clone(),
@@ -163,9 +181,11 @@ impl ManagerTaskRecord {
             system_content: self.system_content.clone(),
             session_permission_json: self.session_permission_json.clone(),
             initial_prompt_json: self.initial_prompt_json.clone(),
+            initial_prompt_deleted_at: self.initial_prompt_deleted_at,
             worktree_json: self.worktree_json.clone(),
             internal_doc_launch_hashes_json: self.internal_doc_launch_hashes_json.clone(),
             routing_json: self.routing_json.clone(),
+            routing_deleted_at: self.routing_deleted_at,
             concurrency_group: self.concurrency_group.clone(),
             spawn_depth: self.spawn_depth,
             ttl: self.ttl,

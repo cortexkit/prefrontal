@@ -49,7 +49,7 @@ At startup Prefrontal converts older settings files: it renames moved settings, 
 | `remote_exec.enabled` | boolean | off | user, workspace, project | Lets workers run builds and tests on your build servers, which sends them a copy of the project. A workspace or project can only turn this off. See [Remote builds and tests](#remote-builds-and-tests). |
 | `remote_tools.enabled` | boolean | `false` | user, project | Lets Fonsos use tools on your other paired computers. A project can only turn this off. See [Tools on paired computers](#tools-on-paired-computers). |
 | `session_retention.athena` | integer, 0 to 3650 | `30` | user, workspace, project | How many days the chats of Athena reviews and spec campaigns are kept. 0 keeps none. |
-| `session_retention.masons` | integer, 0 to 3650 | `30` | user, workspace, project | How many days a finished worker's chat is kept. 0 keeps none. |
+| `session_retention.masons` | integer, 0 to 3650 | `30` | user, workspace, project | How many days a finished worker's chat, instructions and run record are kept. 0 deletes them soon after the work is settled. |
 | `session_retention.sidekicks` | integer, 0 to 3650 | `30` | user, workspace, project | How many days a sidekick's chats are kept. 0 keeps none. |
 | `workers.build_jobs` | integer, 0 to 1024 | none | user | Development only. The most Rust compilers that run at the same time across all worker checkouts. 0 or no value means no limit. See [Local Rust limits](#local-rust-limits). |
 | `workers.compaction` | boolean | `true` | user, workspace, project | New coding workers use Magic Context to shorten long conversations when the runner supports it. Existing conversations keep their original mode. |
@@ -69,7 +69,7 @@ At startup Prefrontal converts older settings files: it renames moved settings, 
 
 ### Chat retention
 
-`session_retention` sets how many days a runner keeps the chat of finished delegated work: `masons` for coding workers, `athena` for Athena reviews and spec campaigns with their evidence gathering, `sidekicks` for sidekick research. 0 deletes the chat when the work ends. A runner keeps a chat no longer than its own limit. A change applies to chats that start after it, on runners that support retention.
+`session_retention` sets how many days a runner keeps the chat of finished delegated work: `masons` for coding workers, `athena` for Athena reviews and spec campaigns with their evidence gathering, `sidekicks` for sidekick research. `masons` sets how many days a finished worker's chat, instructions and run record are kept. 0 deletes them soon after the work is settled. For the other two, 0 deletes the chat when the work ends. A runner keeps a chat no longer than its own limit. A change applies to chats that start after it, on runners that support retention. A change counts at once for the instructions and run records of work that has already finished; a chat keeps the number it started with.
 
 ### Session cache policy
 

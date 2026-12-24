@@ -343,6 +343,22 @@ const PEER_MESSAGE_PAIR: StartupIndex = StartupIndex {
 /// Rows one read transaction covers while the inbox is read ahead of the build.
 const READ_AHEAD_ROWS: i64 = 20_000;
 
+pub(crate) const FINISHED_TASK_TEXTS: StartupIndex = StartupIndex {
+    slot: 45,
+    name: "manager_task_text_expiry_idx",
+    table: "manager_task",
+    create: include_str!("startup_indexes/911_finished_task_text_expiry_index.sql"),
+    fallback_hint: "",
+};
+
+pub(crate) const CLOSED_ITEM_BRIEFS: StartupIndex = StartupIndex {
+    slot: 46,
+    name: "work_items_brief_expiry_idx",
+    table: "work_items",
+    create: include_str!("startup_indexes/912_closed_item_brief_expiry_index.sql"),
+    fallback_hint: "",
+};
+
 const INDEXES: &[StartupIndex] = &[
     CONSULT_FIRE,
     SETTLED_INTENTS,
@@ -383,6 +399,8 @@ const INDEXES: &[StartupIndex] = &[
     LISTABLE_INBOX,
     INBOX_FILES,
     PEER_MESSAGE_PAIR,
+    FINISHED_TASK_TEXTS,
+    CLOSED_ITEM_BRIEFS,
 ];
 
 fn deferred_indexes() -> impl Iterator<Item = &'static StartupIndex> {

@@ -1648,8 +1648,14 @@ impl WorkService {
                 if !open_items.is_empty() {
                     execution["openAwaitedWork"] = json!(open_items);
                 }
-                execution["allow_paths"] =
-                    crate::work_allow_paths::recorded_list(task).unwrap_or_else(|| json!([]));
+                // An empty list would say that the worker was allowed no extra paths.
+                if task.initial_prompt_deleted_at.is_none() {
+                    execution["allow_paths"] =
+                        crate::work_allow_paths::recorded_list(task).unwrap_or_else(|| json!([]));
+                }
+                if let Some(deleted) = super::deleted_texts::for_show(task) {
+                    execution["deletedTexts"] = deleted;
+                }
                 if let Some(status) = crate::worker_liveness::idle_wait::display(task, now_ms()) {
                     execution["idleStatus"] = json!(status);
                 }

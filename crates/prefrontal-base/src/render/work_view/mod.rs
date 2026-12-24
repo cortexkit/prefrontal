@@ -752,6 +752,29 @@ fn human_bytes(bytes: u64) -> String {
     format!("{bytes} B")
 }
 
+/// Tells deleted texts of a finished worker from ones that were never recorded.
+fn deleted_texts_line(row: &Value) -> Option<String> {
+    let deleted = row.get("deletedTexts")?;
+    let texts = [
+        ("instructionsAtMs", "instructions"),
+        ("runRecordAtMs", "run record"),
+        ("modelChoiceAtMs", "model choice"),
+    ]
+    .into_iter()
+    .filter_map(|(key, name)| {
+        let at = deleted.get(key)?.as_i64()?;
+        Some(format!("{name} {}", show_header::utc(at)))
+    })
+    .collect::<Vec<_>>();
+    (!texts.is_empty()).then(|| {
+        format!(
+            "{} deleted with its chat: {}",
+            string(row.get("backgroundTaskId")).unwrap_or("worker"),
+            texts.join(", ")
+        )
+    })
+}
+
 /// One line naming the build output core removed from an execution's worktree after the task sat
 /// idle, for example `build output removed from bg_1 3h ago: target, node_modules/.cache (free disk
 /// space rose by about 4.2 GB meanwhile; a revived task rebuilds it)`.
@@ -1885,6 +1908,9 @@ fn render_work_show_selected(
         .into_iter()
         .flatten()
     {
+        if let Some(line) = deleted_texts_line(row) {
+            sections.push(line);
+        }
         if let Some(paths) = row
             .get("allow_paths")
             .and_then(Value::as_array)
@@ -2211,6 +2237,33 @@ mod mutation_evidence_tests {
             "{rendered}"
         );
         assert!(!rendered.contains("EVIDENCE: 2 controls"), "{rendered}");
+    }
+
+    #[test]
+    fn work_show_says_which_texts_were_deleted_and_when() {
+        let value = |deleted: Value| {
+            json!({
+                "item": {"id": "wi_old", "status": "done"},
+                "executions": [{
+                    "backgroundTaskId": "bg_old",
+                    "state": "completed",
+                    "deletedTexts": deleted
+                }]
+            })
+        };
+        let rendered = show(
+            value(json!({"instructionsAtMs": 0, "runRecordAtMs": 1000, "modelChoiceAtMs": null})),
+            None,
+        );
+        let line = rendered
+            .lines()
+            .find(|line| line.contains("deleted with its chat"))
+            .unwrap_or_else(|| panic!("{rendered}"));
+        assert!(line.starts_with("bg_old "), "{line}");
+        assert!(line.contains("instructions 1970-01-01T00:00:00Z"), "{line}");
+        assert!(line.contains("run record 1970-01-01T00:00:01Z"), "{line}");
+        assert!(!line.contains("model"), "{line}");
+        assert!(!show(value(Value::Null), None).contains("deleted with its chat"));
     }
 
     #[test]

@@ -10,6 +10,7 @@ mod closed_execution_reclaim;
 pub mod closeout_ordering;
 pub mod coding_worker_admission;
 pub mod comparison_argument;
+pub mod deleted_texts;
 pub mod execution_facts;
 mod first_send_plan;
 pub mod launch_admission;

@@ -172,6 +172,13 @@ pub const AFTER: &[(&str, &[Migration])] = &[
             statements: include_str!("../migrations/909_worker_prompt.sql"),
         }],
     ),
+    (
+        "payload_archive",
+        &[Migration {
+            version: 9,
+            statements: include_str!("../migrations/910_finished_task_texts_deleted.sql"),
+        }],
+    ),
 ];
 
 /// A namespace whose recorded version differs from what this build expects.

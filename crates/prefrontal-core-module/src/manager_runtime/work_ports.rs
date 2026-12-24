@@ -5,6 +5,12 @@ use crate::worktree_runtime::WorktreeReadinessMode;
 use subc_protocol::scope::ScopeStamp;
 
 impl ManagerRuntime {
+    /// One reclaim tick, for the tests of the binary.
+    #[cfg(feature = "test-support")]
+    pub async fn reclaim_worktrees_for_test(&self, now: i64) {
+        self.worktree_runtime_reclaim_with_project_io(now).await;
+    }
+
     pub fn work_context(&self) -> WorkCx<'_> {
         WorkCx {
             work: &self.work,

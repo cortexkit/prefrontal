@@ -137,7 +137,8 @@ pub(crate) fn task_retry_overlay_time(c: &Connection, task: &str) -> rusqlite::R
         "SELECT COALESCE((SELECT MAX(time_updated) FROM manager_task_mason_report_retry
                           WHERE background_task_id=?1),0)
          FROM manager_task WHERE background_task_id=?1
-           AND (typeof(substrate_run_json)<>'null' OR substrate_run_archive_sha256 IS NOT NULL)",
+           AND (typeof(substrate_run_json)<>'null' OR substrate_run_archive_sha256 IS NOT NULL
+             OR substrate_run_scan_json IS NOT NULL)",
     )?
     .query_row([task], |row| row.get(0))
     .optional()

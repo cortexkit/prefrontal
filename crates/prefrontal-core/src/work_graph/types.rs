@@ -122,6 +122,10 @@ pub struct WorkItemRecord {
     pub title: String,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub description: Option<String>,
+    /// When the closed item's description, its worker's brief, was deleted. `None` without a
+    /// description means that none was recorded.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub description_deleted_at: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub acceptance_criteria: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none", default)]

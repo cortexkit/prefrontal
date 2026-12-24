@@ -391,7 +391,7 @@ pub(crate) fn row_to_task_projection(row: &Row<'_>) -> rusqlite::Result<ManagerT
         prompt: row.get("prompt")?,
         agent: row.get("agent")?,
         parent_agent: row.get("parent_agent")?,
-        worker_role: crate::payload_archive::optional_column(row, "worker_role_json")?
+        worker_role: crate::payload_archive::optional_column::<String>(row, "worker_role_json")?
             .map(|raw| {
                 serde_json::from_str(&raw).map_err(|error| {
                     rusqlite::Error::FromSqlConversionFailure(
@@ -403,7 +403,7 @@ pub(crate) fn row_to_task_projection(row: &Row<'_>) -> rusqlite::Result<ManagerT
             })
             .transpose()?,
         substrate: row.get("substrate")?,
-        substrate_run_json: if crate::payload_archive::optional_column(
+        substrate_run_json: if crate::payload_archive::optional_column::<String>(
             row,
             "substrate_run_archive_sha256",
         )?
@@ -411,8 +411,21 @@ pub(crate) fn row_to_task_projection(row: &Row<'_>) -> rusqlite::Result<ManagerT
         {
             row.get("substrate_run_scan_json")?
         } else {
-            row.get("substrate_run_json")?
+            // Only a deleted run leaves a summary without a run or a reference.
+            row.get::<_, Option<String>>("substrate_run_json")?.or(
+                crate::payload_archive::optional_column(row, "substrate_run_scan_json")?,
+            )
         },
+        substrate_run_deleted_at: crate::payload_archive::optional_column(
+            row,
+            "substrate_run_deleted_at",
+        )?,
+        routing_deleted_at: crate::payload_archive::optional_column(row, "routing_deleted_at")?,
+        initial_prompt_deleted_at: crate::payload_archive::optional_column(
+            row,
+            "initial_prompt_deleted_at",
+        )?,
+        prompt_deleted_at: crate::payload_archive::optional_column(row, "prompt_deleted_at")?,
         task_state: row.get("task_state")?,
         status_snapshot: row.get("status_snapshot")?,
         terminal_reason: row.get("terminal_reason")?,

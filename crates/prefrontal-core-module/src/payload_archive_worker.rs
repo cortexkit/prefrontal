@@ -8,10 +8,23 @@ use tokio::{sync::Notify, task::JoinHandle, time};
 
 use crate::{ManagerRuntime, SharedStore};
 
+#[path = "payload_expiry_worker.rs"]
+pub(crate) mod expiry;
+
 const WORK_PERIOD: Duration = Duration::from_secs(1);
 const SAFETY_PERIOD: Duration = Duration::from_secs(5 * 60);
 
-pub(super) fn spawn(manager: &Arc<ManagerRuntime>, store: SharedStore) -> Option<JoinHandle<()>> {
+/// Moves the texts of finished work to the archive, and deletes those of
+/// workers whose chats are gone.
+pub(super) fn spawn(manager: &Arc<ManagerRuntime>, store: SharedStore) -> Vec<JoinHandle<()>> {
+    let expiry = expiry::spawn(manager, Arc::clone(&store));
+    spawn_mover(manager, store)
+        .into_iter()
+        .chain([expiry])
+        .collect()
+}
+
+fn spawn_mover(manager: &Arc<ManagerRuntime>, store: SharedStore) -> Option<JoinHandle<()>> {
     MOVEMENT_ENABLED.then(|| {
         let commits = store.change_feed().subscribe(Some(CANDIDATE_INPUTS));
         let mover = Arc::new(PayloadArchiveMover::new(store));

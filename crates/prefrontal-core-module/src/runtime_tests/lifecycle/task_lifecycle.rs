@@ -2906,6 +2906,37 @@ macro_rules! task_lifecycle_manager_tests_helpers {
         }
     }
 
+    #[tokio::test]
+    async fn work_retry_and_show_answer_for_deleted_instructions() {
+        let rt = runtime();
+        init_git_repo(&rt.core_ctx.project_root);
+        let root = rt.core_ctx.project_root.to_str().unwrap();
+        let (item, _, _) = seed_standalone_retry(&rt, root, "error", "session_error");
+        rusqlite::Connection::open(&rt.core_ctx.sqlite_path).unwrap().execute(
+            "UPDATE manager_task SET initial_prompt_json=NULL,initial_prompt_deleted_at=1000 WHERE background_task_id='bg_failed_retry'", [],
+        ).unwrap();
+        let shown = rt.work_surface_op("work.show_composite", json!({"id":item, "callerDirectory":rt.core_ctx.project_root})).unwrap();
+        let execution = &shown["executions"][0];
+        assert_eq!(execution["deletedTexts"]["instructionsAtMs"], 1000, "{execution}");
+        assert!(execution.get("allow_paths").is_none(), "an empty list would be a claim: {execution}");
+        let rendered = crate::work_view_render::dispatch("work.render_show", &json!({"value":shown, "now_ms":now_ms()})).unwrap();
+        assert!(rendered["rendered_text"].as_str().unwrap().contains("instructions 1970-01-01T00:00:01Z"), "{rendered}");
+
+        let held = crate::manager_runtime::tests::hold_fixture_project_pools(&rt);
+        rt.launch_reply_budget_ms.store(120_000, std::sync::atomic::Ordering::Relaxed);
+        let mut params = json!({"backgroundTaskId":"bg_after_deletion", "providerId":"prov", "parentSessionId":"parent", "agent":"mason", "directory":root, "model":"mock/model", "workItemId":item, "workExecutionGeneration":2, "prompt":"retry", "initialPrompt":{"parts":[{"type":"text", "text":"retry"}]}});
+        let refusal = rt.launch(params.clone()).await.unwrap_err();
+        assert_eq!(refusal.code, "instructions_deleted", "{refusal:?}");
+        assert!(refusal.message.contains("bg_failed_retry"), "{refusal:?}");
+        assert!(rt.store.get_task("bg_after_deletion").unwrap().is_none());
+        assert_eq!(refusal.message, "The instructions of bg_failed_retry were deleted together with its chat, so this retry can't repeat its attachments and allowed paths. Nothing was started. Send the whole brief in prompt, and attach and allow_paths as well ([] for none).");
+        params["attach"] = json!([]);
+        params["allowPaths"] = json!([]);
+        let reply = rt.launch(params).await.unwrap();
+        assert_eq!(reply["state"], "queued", "{reply}");
+        drop(held);
+    }
+
     /// Script the runner's plan composition and first send so launches need no daemon.
     pub(crate) fn script_broca_masons(rt: &ManagerRuntime, launches: usize) {
         *rt.work.broca_worker_test.lock().unwrap() = Some(BrocaWorkerTest {

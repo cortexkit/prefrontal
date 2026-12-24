@@ -12,7 +12,7 @@ fn reference(value: &str) -> &str {
     }
 }
 
-fn utc(at_ms: i64) -> String {
+pub(super) fn utc(at_ms: i64) -> String {
     chrono::DateTime::from_timestamp_millis(at_ms)
         .map(|at| at.format("%Y-%m-%dT%H:%M:%SZ").to_string())
         .unwrap_or_else(|| "unknown time".to_string())

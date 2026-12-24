@@ -81,7 +81,7 @@ Most of Prefrontal works the same on macOS, Linux and Windows. These parts diffe
 - macOS and Linux: `~/.local/share/cortexkit/prefrontal/`, or `$XDG_DATA_HOME/cortexkit/prefrontal/` when that variable is set.
 - Windows: `%LOCALAPPDATA%\cortexkit\prefrontal\` (falling back to `%USERPROFILE%\AppData\Local\cortexkit\prefrontal\`), or under `XDG_DATA_HOME` when that is set.
 
-Beside it lies `archive.db`. The large texts of finished delegated work move there about ten minutes after a task ends: the instructions the worker got, the record of its run, the record of how its model was chosen, and the internal documents it delivered.
+Beside it lies `archive.db`. The large texts of finished delegated work move there about ten minutes after a task ends: the instructions the worker got, the record of its run, the record of how its model was chosen, and the internal documents it delivered. The instructions, the run record and the record of the model choice are deleted with the worker's chat; delivered documents stay.
 
 **To delete everything Prefrontal stores,** stop CortexKit and delete these:
 
@@ -94,7 +94,7 @@ The chats belong to the model runners. Their pages say where they lie.
 
 The store holds agents' inboxes, asks and your answers, notices, boards, rooms, records of delegated work, persona revisions and the prompt material served to sessions, and the request and reply bodies of finished model calls until their retention period ends. Artifacts and attachments are kept as files in the `artifacts` and `attachments` folders of the same data folder. Worker checkouts live under `/worktrees/root`, by default `~/.local/share/cortexkit/alfonso/worktrees/`. When Prefrontal converts an older user settings file at startup, it keeps a copy of the original, readable only by you, in its data folder.
 
-**How long it keeps things.** Model runners keep the chat of finished masons, Athena work and sidekicks for 30 days each by default (`/session_retention`). Prefrontal keeps the request and reply bodies of finished reviews and spec campaigns for 7 days after they end, or 14 days when later work still builds on them; wake-up history and finished inbox items for 30 days; the tool list and prompt text a worker was started with for 30 days after its task ends; served prompt material for 14 days; and old persona revisions for 90 days. The record of delegated work isn't deleted by age: titles, instructions, results, reviews, and what `archive.db` holds. Neither are your answered questions and room posts; a worker's answered questions to its Fonso are deleted 30 days after they close. A finished worker's checkout is kept for 12 hours for review, or 1 hour after its last activity when it isn't waiting for review, and its build output is deleted when the task finishes.
+**How long it keeps things.** Model runners keep the chat of finished masons, Athena work and sidekicks for 30 days each by default (`/session_retention`). Prefrontal keeps the request and reply bodies of finished reviews and spec campaigns for 7 days after they end, or 14 days when later work still builds on them; wake-up history and finished inbox items for 30 days; the tool list and prompt text a worker was started with for 30 days after its task ends; served prompt material for 14 days; and old persona revisions for 90 days. The full instructions and run records of finished workers are deleted with their chats, after 30 days by default. The rest of the record of delegated work isn't deleted by age: titles, results, reviews, scores, cost and delivered documents. Your answered questions and room posts aren't deleted either; a worker's answered questions to its Fonso are deleted 30 days after they close. A finished worker's checkout is kept for 12 hours for review, or 1 hour after its last activity when it isn't waiting for review, and its build output is deleted when the task finishes.
 
 When an agent or an automation asks Prefrontal for its self-diagnosis, it looks through the tool results in those chats for ones that were shown to a model as raw data. It keeps the first 200 characters of each one it finds for up to seven days, and shows one per tool in the diagnosis.
 
@@ -467,7 +467,7 @@ Type: object. Layers: user, workspace, project. Applies: live.
 
 ### `/session_retention/masons`
 
-Days to keep a finished mason's chat. `0` keeps none: the chat is deleted when the work ends.
+How many days a finished worker's chat, instructions and run record are kept. 0 deletes them soon after the work is settled.
 
 Type: integer from 0 to 3650. Default: `30`. Layers: user, workspace, project. Applies: live.
 

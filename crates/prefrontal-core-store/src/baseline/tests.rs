@@ -753,6 +753,7 @@ fn a_store_at_890_runs_only_the_later_migrations_and_matches_a_fresh_open() {
             ("flows", 20),
             ("head_catalog_hold", 1),
             ("inbox_receipt_prune_floor", 1),
+            ("payload_archive", 9),
             ("plugin_access_notice", 1),
             ("private_persona", 1),
             ("runner_head", 28),

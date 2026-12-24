@@ -95,6 +95,7 @@ impl AlfonsoCoreStore {
                             THEN t.status_snapshot ELSE COALESCE(t.task_state,t.status_snapshot) END,
                         MAX(t.time_updated, COALESCE(h.time_updated,t.time_updated),
                             CASE WHEN t.substrate_run_json IS NOT NULL OR t.substrate_run_archive_sha256 IS NOT NULL
+                                    OR t.substrate_run_scan_json IS NOT NULL
                                 THEN COALESCE((SELECT MAX(r.time_updated) FROM manager_task_mason_report_retry r
                                     WHERE r.background_task_id=t.background_task_id),0)
                                 ELSE t.time_updated END),

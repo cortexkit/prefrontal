@@ -584,6 +584,26 @@ pub(super) async fn run(work: &Work<'_>) -> Result<String, ErrorBody> {
         }
     }
     let addendum = work.arg_str("prompt").unwrap_or("").to_owned();
+    // With the brief deleted, the sent prompt is the whole brief, not an
+    // addition to it. An item that never had a worker still has its defaults
+    // for the other two.
+    let brief_deleted = original_brief.is_empty()
+        && retry
+            .as_ref()
+            .is_some_and(|item| !item["descriptionDeletedAt"].is_null());
+    let lists_deleted = !execution_ids.is_empty()
+        && (work.arg("attach").is_none() || work.arg("allow_paths").is_none());
+    if brief_deleted && (addendum.trim().is_empty() || lists_deleted) {
+        let deleted = execution_ids
+            .last()
+            .map(String::as_str)
+            .or_else(|| retry.as_ref()?["id"].as_str())
+            .unwrap_or_default();
+        return Ok(format!(
+            "Error: {}",
+            prefrontal_base::task_lifecycle::deleted_texts::retry_refusal(deleted)
+        ));
+    }
     let retry_refused_provider = work.arg("retry_refused_provider") == Some(&json!(true));
     // A retry replaces a never-started execution (core cancels it before
     // recording this one) and carries its addenda forward, oldest first, so

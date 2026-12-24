@@ -30,7 +30,7 @@ const SUMMARY_KEYS: [&str; 3] = ["active_run_id", "latest_run_id", "ended_run"];
 const TASK_RUN_SUMMARY_SQL: &str = "SELECT t.background_task_id, t.session_id,
     t.parent_session_id, t.substrate, t.model_json, t.task_state, t.status_snapshot,
     t.finalized_at, t.started_at, t.time_created, t.progress_json,
-    t.substrate_run_archive_sha256 IS NOT NULL,
+    t.substrate_run_archive_sha256 IS NOT NULL OR t.substrate_run_scan_json IS NOT NULL,
     typeof(t.substrate_run_json) = 'text',
     CASE WHEN json_valid(h.run_observation_json) AND json_type(h.run_observation_json)='object'
         THEN h.run_observation_json END,

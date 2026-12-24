@@ -1117,6 +1117,19 @@ fn parse_dep_type(s: &str) -> rusqlite::Result<WorkItemDepType> {
         .ok_or_else(|| rusqlite::Error::InvalidParameterName(format!("bad dep type: {s}")))
 }
 
+fn json_column<T: serde::de::DeserializeOwned>(
+    row: &Row<'_>,
+    name: &str,
+) -> rusqlite::Result<Option<T>> {
+    let raw: Option<String> = row.get(name)?;
+    raw.map(|raw| serde_json::from_str(&raw))
+        .transpose()
+        .map_err(|error| {
+            let text = rusqlite::types::Type::Text;
+            rusqlite::Error::FromSqlConversionFailure(0, text, Box::new(error))
+        })
+}
+
 fn row_to_item(row: &Row<'_>) -> rusqlite::Result<WorkItemRecord> {
     #[cfg(any(test, feature = "test-support"))]
     ITEM_DECODES.with(|n| n.set(n.get() + 1));
@@ -1125,19 +1138,12 @@ fn row_to_item(row: &Row<'_>) -> rusqlite::Result<WorkItemRecord> {
         item_type: parse_type(&row.get::<_, String>("type")?)?,
         title: row.get("title")?,
         description: row.get("description")?,
+        description_deleted_at: crate::payload_archive::optional_column(
+            row,
+            "description_deleted_at",
+        )?,
         acceptance_criteria: row.get("acceptance_criteria")?,
-        file_fence: row
-            .get::<_, Option<String>>("file_fence_json")?
-            .map(|raw| {
-                serde_json::from_str(&raw).map_err(|e| {
-                    rusqlite::Error::FromSqlConversionFailure(
-                        0,
-                        rusqlite::types::Type::Text,
-                        Box::new(e),
-                    )
-                })
-            })
-            .transpose()?,
+        file_fence: json_column(row, "file_fence_json")?,
         status: parse_status(&row.get::<_, String>("status")?)?,
         parent_id: row.get("parent_id")?,
         assignee: row.get("assignee")?,
@@ -1150,18 +1156,7 @@ fn row_to_item(row: &Row<'_>) -> rusqlite::Result<WorkItemRecord> {
         rearm_at: row.get("rearm_at")?,
         cancellation_reason: row.get("cancellation_reason")?,
         model_pin: row.get("model_pin")?,
-        run_defaults: row
-            .get::<_, Option<String>>("run_defaults_json")?
-            .map(|raw| {
-                serde_json::from_str(&raw).map_err(|e| {
-                    rusqlite::Error::FromSqlConversionFailure(
-                        0,
-                        rusqlite::types::Type::Text,
-                        Box::new(e),
-                    )
-                })
-            })
-            .transpose()?,
+        run_defaults: json_column(row, "run_defaults_json")?,
     })
 }
 

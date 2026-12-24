@@ -143,8 +143,7 @@ pub struct TaskPromptStatus {
 }
 
 const TASK_RECORDED_PLAN_SQL: &str = "WITH task AS (
-    SELECT session_id,CASE WHEN substrate_run_archive_sha256 IS NOT NULL
-        THEN substrate_run_scan_json ELSE substrate_run_json END AS run
+    SELECT session_id,COALESCE(substrate_run_scan_json,substrate_run_json) AS run
     FROM manager_task WHERE background_task_id=?1
 )
 SELECT session_id,CASE WHEN json_valid(run) THEN COALESCE(

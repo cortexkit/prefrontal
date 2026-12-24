@@ -163,7 +163,7 @@ pub fn expected_schema_versions() -> BTreeMap<&'static str, i64> {
         ("opencode2_residence", 1),
         ("owned_execution_stall", 8),
         ("page_bundle", 2),
-        ("payload_archive", 8),
+        ("payload_archive", 9),
         ("peer_inbox_adoption", 1),
         ("peer_inbox_name_index_cleanup", 1),
         ("peer_messages", 7),

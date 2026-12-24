@@ -935,7 +935,7 @@
         "masons": {
           "type": "integer",
           "title": "Coding workers (days)",
-          "description": "Chats with workers that edit a checkout.",
+          "description": "How many days a finished worker's chat, instructions and run record are kept. 0 deletes them soon after the work is settled.",
           "x-ck-level": "simple",
           "x-ck-layers": [
             "user",

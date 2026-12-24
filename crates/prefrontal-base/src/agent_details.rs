@@ -3,7 +3,7 @@
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use prefrontal_core_store::{
     agent_details::WorkRow, agent_move::DelegatedWorkItem, agent_registry::AgentRow,
-    AlfonsoCoreStore,
+    payload_archive::BriefOf, AlfonsoCoreStore,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -643,6 +643,38 @@ pub(crate) fn work_title(
     Ok(work_title_from_documents(row, &documents))
 }
 
+/// Whether the stored title is only text of the brief, so that a better one is
+/// derived from the brief.
+fn taken_from_brief(source: &str, given: &str, brief: &str) -> bool {
+    match source {
+        "work_item" => given.trim() == run_fallback_title(brief),
+        "task" => given.trim() == brief.trim(),
+        _ => false,
+    }
+}
+
+/// The title to store when a finished worker's brief is deleted: the one the
+/// brief gave until then. `None` when the stored title stands on its own.
+pub fn title_for_deleted_brief(of: BriefOf, stored: Option<&str>, brief: &str) -> Option<String> {
+    let source = match of {
+        BriefOf::Task => "task",
+        BriefOf::WorkItem => "work_item",
+    };
+    let given =
+        stored.filter(|title| !title.trim().is_empty() && !taken_from_brief(source, title, brief));
+    // Storing a title that repeats the whole brief would keep the brief, so it
+    // is replaced by the shortened form that readers display.
+    let own = given.is_some_and(|title| title.trim() != brief.trim());
+    (!own).then(|| {
+        crate::work_title::work_title(crate::work_title::TitleSources {
+            given,
+            drafts: &[],
+            request: Some(brief),
+            kind_name: kind_name(source),
+        })
+    })
+}
+
 fn work_title_from_documents(row: &WorkRow, documents: &[Vec<u8>]) -> String {
     let prompt = row.prompt.as_deref().filter(|p| !p.trim().is_empty());
     if row.source == "sidekick"
@@ -656,11 +688,7 @@ fn work_title_from_documents(row: &WorkRow, documents: &[Vec<u8>]) -> String {
     let given = row
         .given_title
         .as_deref()
-        .filter(|given| match row.source.as_str() {
-            "work_item" => prompt.is_none_or(|prompt| given.trim() != run_fallback_title(prompt)),
-            "task" => prompt.is_none_or(|prompt| given.trim() != prompt.trim()),
-            _ => true,
-        });
+        .filter(|given| prompt.is_none_or(|prompt| !taken_from_brief(&row.source, given, prompt)));
     // Older sidekick rows kept only a display title, which was either the
     // caller's or the start of the request; it is the only request text left.
     let request = match row.source.as_str() {
@@ -2124,6 +2152,50 @@ mod tests {
 
     /// Every work kind derives its title with the shared rule when the entry is
     /// read, and carries the full stored request apart from the title.
+    #[test]
+    fn a_title_reads_the_same_after_its_brief_is_deleted() {
+        let long = "Teach the parser to skip comments and blank lines everywhere it reads a file";
+        let brief = format!("{long}. Then report.");
+        let words = run_fallback_title(&brief);
+        for (of, source) in [(BriefOf::Task, "task"), (BriefOf::WorkItem, "work_item")] {
+            for brief in [brief.as_str(), long, "---", "Fix it"] {
+                for stored in [None, Some(""), Some("My title"), Some(&words), Some(brief)] {
+                    let mut row = WorkRow {
+                        kind: "mason".into(),
+                        id: "id".into(),
+                        title: stored.unwrap_or("id").into(),
+                        status: "done".into(),
+                        model_json: None,
+                        started_at_ms: None,
+                        ended_at_ms: None,
+                        score: None,
+                        task_id: None,
+                        broca_session: None,
+                        sort_at: 1,
+                        given_title: stored.map(str::to_owned),
+                        prompt: Some(brief.into()),
+                        source: source.into(),
+                        paused_at_ms: None,
+                        paused_reason: None,
+                    };
+                    let shown = work_title_from_documents(&row, &[]);
+                    let title = title_for_deleted_brief(of, stored, brief);
+                    row.given_title = title.clone().or(row.given_title);
+                    row.prompt = None;
+                    let case = format!("{source} {stored:?} {brief:?}");
+                    assert_eq!(work_title_from_documents(&row, &[]), shown, "{case}");
+                    assert!(!shown.is_empty(), "{case}");
+                    if stored == Some("My title") {
+                        assert_eq!(title, None, "{case}");
+                    }
+                    if brief == long {
+                        assert_ne!(row.given_title.as_deref(), Some(long), "{case}");
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn agent_details_titles_follow_one_rule_and_keep_the_full_prompt() {
         let (dir, store) = fixture();

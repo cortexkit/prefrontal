@@ -9,6 +9,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
+mod expiry;
+pub use expiry::{BriefOf, ClosedItem, TextCursor, TextPage, TitleFromBrief};
 pub(crate) mod orphan_sweep;
 mod run_trim;
 
@@ -386,7 +388,10 @@ pub(crate) fn task_column(
 
 // Read-only opens after the boot-failure breaker trips do not migrate. A pre-archive schema has
 // inline bytes only; a missing new column is not a missing archived object.
-pub(crate) fn optional_column(row: &Row<'_>, name: &str) -> rusqlite::Result<Option<String>> {
+pub(crate) fn optional_column<T: rusqlite::types::FromSql>(
+    row: &Row<'_>,
+    name: &str,
+) -> rusqlite::Result<Option<T>> {
     match row.get(name) {
         Err(rusqlite::Error::InvalidColumnName(_)) => Ok(None),
         value => value,
@@ -421,6 +426,8 @@ pub(crate) struct TaskPayload {
 impl TaskPayload {
     pub(crate) fn from_row(row: &Row<'_>) -> rusqlite::Result<Self> {
         // Missing columns mean a pre-archive read-only schema, not a missing blob.
+        // A deleted text has no reference. The projection's summary stands in for
+        // a deleted run or routing, and the record says when each was deleted.
         Ok(Self {
             task: crate::manager::row_to_task_projection(row)?,
             references: [
@@ -592,6 +599,19 @@ fn projection(raw: Option<&str>, keys: &[&str]) -> Option<String> {
     Some(Value::Object(result).to_string())
 }
 
+fn routing_projection(raw: Option<&str>) -> Option<String> {
+    projection(
+        raw,
+        &[
+            "project_id",
+            "decisionID",
+            "selectionDecisionID",
+            "modelPin",
+            "requirements",
+        ],
+    )
+}
+
 fn run_projection(raw: Option<&str>) -> Option<String> {
     let keys = [
         "active_run_id",
@@ -726,16 +746,7 @@ impl TaskPublication {
                 hashes: [run, routing, prompt]
                     .map(|raw| raw.as_ref().map(|raw| digest(raw.as_bytes()))),
                 run: run_projection(run.as_deref()),
-                routing: projection(
-                    routing.as_deref(),
-                    &[
-                        "project_id",
-                        "decisionID",
-                        "selectionDecisionID",
-                        "modelPin",
-                        "requirements",
-                    ],
-                ),
+                routing: routing_projection(routing.as_deref()),
                 heartbeat: heartbeat_projection(run.as_deref()),
                 structure: run
                     .as_deref()

@@ -649,24 +649,23 @@ impl WorkService {
         });
         let admission = pulse.supervise(admit).await.map_err(cancelled)??;
 
-        let inherited_allow_paths = if params.get("allowPaths").is_none() {
-            if let Some(item_id) = work_item_id.as_deref() {
-                self.ctx
-                    .store
-                    .executions(item_id)
-                    .map_err(ManagerOpError::store)?
-                    .last()
-                    .map(|id| self.ctx.store.get_task(id).map_err(ManagerOpError::store))
-                    .transpose()?
-                    .flatten()
-                    .as_ref()
-                    .and_then(crate::work_allow_paths::recorded_list)
-            } else {
-                None
-            }
-        } else {
-            None
+        let previous = match work_item_id.as_deref() {
+            Some(item_id) => self
+                .ctx
+                .store
+                .executions(item_id)
+                .map_err(ManagerOpError::store)?
+                .last()
+                .map(|id| self.ctx.store.get_task(id).map_err(ManagerOpError::store))
+                .transpose()?
+                .flatten(),
+            None => None,
         };
+        super::deleted_texts::refuse_retry(previous.as_ref(), &params)?;
+        let inherited_allow_paths = previous
+            .as_ref()
+            .filter(|_| params.get("allowPaths").is_none())
+            .and_then(crate::work_allow_paths::recorded_list);
         let allow_paths_input = params.get("allowPaths").or(inherited_allow_paths.as_ref());
         let allow_paths =
             crate::work_allow_paths::normalize(allow_paths_input).map_err(|message| {

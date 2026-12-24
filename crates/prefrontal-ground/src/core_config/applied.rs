@@ -45,6 +45,13 @@ pub fn process_effective(root: Option<&Path>) -> Result<Value, ConfigRefusal> {
     }
 }
 
+/// The settings of the project in `root`, or `None` while they aren't known.
+/// [`process_effective`] answers with the user's settings then, which is wrong
+/// for a caller that deletes something the project may ask to keep.
+pub async fn process_delivered(root: &Path) -> Option<Value> {
+    process_settings()?.delivered(root).await
+}
+
 pub async fn refresh_process(root: &Path) -> Result<(), ConfigRefusal> {
     if let Some(settings) = process_settings() {
         settings.ensure_root(root).await?;
@@ -210,6 +217,32 @@ impl AppliedSettings {
             }
         }
         Ok(self.user_or_defaults())
+    }
+
+    /// [`Self::latest`] without its fallback for a project whose view is missing.
+    /// A folder that belongs to no project uses the user's settings.
+    pub async fn delivered(&self, root: &Path) -> Option<Value> {
+        let root = identity_root(root);
+        let project = match (self.project_id(&root), self.registry.get()) {
+            (Some(project), _) => Some(project),
+            (None, None) => None,
+            (None, Some(registry)) => {
+                match tokio::time::timeout(VIEW_WAIT, registry.stamp_project_id(&root)).await {
+                    Ok(Ok(ProjectStampOutcome::Resolved { project_id, .. })) => Some(project_id),
+                    _ => return None,
+                }
+            }
+        };
+        if let Some(project) = project {
+            self.ensure_project(&root, &project).await.ok()?;
+            if let Some(view) = self.project_view(&project) {
+                return Some(view.effective.clone());
+            }
+            if !crate::projects_consumer::has_implicit_project_id_spelling(&project) {
+                return None;
+            }
+        }
+        self.is_initialized().then(|| self.user_or_defaults())
     }
 
     /// A stale project view cannot keep remote tools enabled after the user opts out.

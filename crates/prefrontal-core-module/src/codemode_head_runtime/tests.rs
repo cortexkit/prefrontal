@@ -2495,6 +2495,7 @@ fn work_tool_ask_wire(f: &Fixture) -> Value {
 mod ask_wake;
 mod work_list_campaigns;
 mod work_list_sidekick;
+mod worker_text_deletion;
 
 #[tokio::test]
 async fn work_tool_text_to_the_item_is_a_message_and_leaves_the_question_open() {

@@ -227,6 +227,20 @@ pub fn opening_policy(root: &Path, session: &str) -> Option<RetentionPolicy> {
     Some(kind.policy(WorkflowSessionRetention::for_root(root)))
 }
 
+/// How many days the chat of a worker started in `root` is kept after its last
+/// activity, by the policy its opening send asks for. `None` keeps for good, and
+/// is also the answer while the settings of the project aren't known: what is
+/// deleted with the chat can't be brought back once they arrive.
+pub async fn worker_keep_days(root: &Path) -> Option<u32> {
+    let effective = crate::core_config::applied::process_delivered(root).await?;
+    let settings = WorkflowSessionRetention::from_effective(&effective);
+    match RetainedSessionKind::Worker.policy(settings).keep {
+        Keep::None => Some(0),
+        Keep::Days { days } => Some(days),
+        _ => None,
+    }
+}
+
 /// Whether `description` (a `role.describe` reply) declares `session_retention`
 /// on `llm-runner/v1`.
 pub fn declared(description: &Value) -> bool {
@@ -600,6 +614,28 @@ mod tests {
             assert_eq!(may_release(root.path(), session), releasable, "{session}");
         }
         assert!(!RetainedSessionKind::Head.may_release(WorkflowSessionRetention::default()));
+    }
+
+    #[tokio::test]
+    async fn worker_keep_days_follow_the_project_and_wait_for_its_settings() {
+        use crate::core_config::applied::fixtures::publish_process_project;
+        let root = prefrontal_test_support::ScratchDir::new("worker-keep-days");
+        for (setting, days) in [(json!({"masons": 7}), 7), (json!({"masons": 0}), 0)] {
+            publish_process_project(root.path(), json!({ "session_retention": setting }));
+            assert_eq!(worker_keep_days(root.path()).await, Some(days));
+            let policy = opening_policy(root.path(), "bg_1").unwrap();
+            let chat = match policy.keep {
+                Keep::None => 0,
+                Keep::Days { days } => days,
+                _ => panic!("a worker's chat is not kept for good"),
+            };
+            assert_eq!(chat, days, "the same days as the chat");
+        }
+        publish_process_project(root.path(), json!({"session_retention": {"sidekicks": 1}}));
+        assert_eq!(worker_keep_days(root.path()).await, Some(30));
+        // The chat falls back to 30 days here. A deletion waits.
+        let unknown = prefrontal_test_support::ScratchDir::new("worker-keep-days-unknown");
+        assert_eq!(worker_keep_days(unknown.path()).await, None);
     }
 
     #[test]
