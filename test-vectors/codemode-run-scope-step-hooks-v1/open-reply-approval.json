@@ -1,0 +1,86 @@
+{
+  "catalog": [
+    {
+      "module": "kestrel-files",
+      "op": "read",
+      "tool": "read"
+    },
+    {
+      "module": "kestrel-files",
+      "op": "write",
+      "tool": "write"
+    }
+  ],
+  "expires_at_ms": 101000,
+  "omitted_tools": [
+    {
+      "code": "step_hook_approval",
+      "message": "bash isn't available in programs: a module asks you to approve this tool's calls, and code programs can't wait for that. Call the tool directly.",
+      "module": "kestrel-files",
+      "tool": "bash"
+    },
+    {
+      "code": "step_hook_approval",
+      "message": "edit isn't available in programs: a module asks you to approve this tool's calls, and code programs can't wait for that. Call the tool directly.",
+      "module": "kestrel-files",
+      "tool": "edit"
+    },
+    {
+      "code": "step_hook_approval",
+      "message": "nest_sweep isn't available in programs: a module asks you to approve this tool's calls, and code programs can't wait for that. This Fonso can't use it until then.",
+      "module": "kestrel-files",
+      "tool": "nest_sweep"
+    }
+  ],
+  "preset": "head",
+  "scope": {
+    "epoch": 1,
+    "ref": "run:test-run"
+  },
+  "step_hooks": {
+    "items": [
+      {
+        "params": {
+          "nests": "guarded"
+        },
+        "preset": "head",
+        "provider": "kestrel-rules",
+        "subscriptions": [
+          {
+            "budget_ms": 800,
+            "hook": "pre_tool",
+            "on_unavailable": "refuse",
+            "ops": [],
+            "phase": "approve",
+            "tools": [
+              "bash",
+              "nest_sweep"
+            ]
+          },
+          {
+            "budget_ms": 800,
+            "hook": "pre_tool",
+            "on_unavailable": "pass",
+            "ops": [],
+            "phase": "approve",
+            "tools": [
+              "edit"
+            ]
+          },
+          {
+            "budget_ms": 800,
+            "hook": "pre_tool",
+            "on_unavailable": "refuse",
+            "ops": [],
+            "phase": "validate",
+            "tools": [
+              "write"
+            ]
+          }
+        ]
+      }
+    ],
+    "plan_id": "2949e16733819f8df0f534b8ee233c8d502382240fa811644f8eb2b6ff0480ba",
+    "user_grants": []
+  }
+}

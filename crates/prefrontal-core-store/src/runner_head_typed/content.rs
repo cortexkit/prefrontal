@@ -233,6 +233,20 @@ pub(super) fn comparison_body_in(conn: &Connection, key: &str) -> rusqlite::Resu
     .optional()
 }
 
+/// A stored plan as [`comparison_body_in`] reads it, with the identity it was
+/// sent under.
+pub(super) fn identified_body_in(
+    conn: &Connection,
+    key: &str,
+) -> rusqlite::Result<Option<(Value, String)>> {
+    conn.query_row(
+        "SELECT body,plan_identity FROM runner_head_plan WHERE content_key=?1",
+        [key],
+        |r| Ok((decode_body(r.get_ref(0)?.as_blob()?)?, r.get(1)?)),
+    )
+    .optional()
+}
+
 fn text_item_in(conn: &Connection, key: &str) -> rusqlite::Result<Option<Value>> {
     conn.query_row(
         "SELECT body FROM runner_head_text_item WHERE content_key=?1",

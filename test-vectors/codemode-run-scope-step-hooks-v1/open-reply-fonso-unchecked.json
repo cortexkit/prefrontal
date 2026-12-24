@@ -1,0 +1,40 @@
+{
+  "catalog": [
+    {
+      "module": "kestrel-files",
+      "op": "nest_sweep",
+      "tool": "nest_sweep"
+    },
+    {
+      "module": "kestrel-files",
+      "op": "read",
+      "tool": "read"
+    }
+  ],
+  "expires_at_ms": 101000,
+  "omitted_tools": [
+    {
+      "code": "step_hook_uncheckable",
+      "message": "bash isn't available in programs: a module checks this tool before each call, and code programs can't ask it yet. Call the tool directly.",
+      "module": "kestrel-files",
+      "tool": "bash"
+    },
+    {
+      "code": "step_hook_uncheckable",
+      "message": "edit isn't available in programs: a module checks this tool before each call, and code programs can't ask it yet. Call the tool directly.",
+      "module": "kestrel-files",
+      "tool": "edit"
+    },
+    {
+      "code": "step_hook_uncheckable",
+      "message": "write isn't available in programs: a module checks this tool before each call, and code programs can't ask it yet. Call the tool directly.",
+      "module": "kestrel-files",
+      "tool": "write"
+    }
+  ],
+  "preset": "head",
+  "scope": {
+    "epoch": 1,
+    "ref": "run:test-run"
+  }
+}

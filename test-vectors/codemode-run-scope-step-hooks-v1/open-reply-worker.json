@@ -1,0 +1,57 @@
+{
+  "catalog": [
+    {
+      "module": "kestrel-files",
+      "op": "bash",
+      "tool": "bash"
+    },
+    {
+      "module": "kestrel-files",
+      "op": "edit",
+      "tool": "edit"
+    },
+    {
+      "module": "kestrel-files",
+      "op": "read",
+      "tool": "read"
+    },
+    {
+      "module": "kestrel-files",
+      "op": "write",
+      "tool": "write"
+    }
+  ],
+  "expires_at_ms": 101000,
+  "preset": "worker",
+  "scope": {
+    "epoch": 1,
+    "ref": "run:test-run"
+  },
+  "step_hooks": {
+    "items": [
+      {
+        "params": {
+          "nests": "guarded"
+        },
+        "preset": "worker",
+        "provider": "kestrel-rules",
+        "subscriptions": [
+          {
+            "budget_ms": 800,
+            "hook": "pre_tool",
+            "on_unavailable": "refuse",
+            "ops": [],
+            "phase": "validate",
+            "tools": [
+              "bash",
+              "write",
+              "edit"
+            ]
+          }
+        ]
+      }
+    ],
+    "plan_id": "2f0a556486c7e515a9e28d0d75d0919b86a10f009dff33e4c6484abe6b3be44b",
+    "user_grants": []
+  }
+}

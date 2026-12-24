@@ -42,7 +42,16 @@ fn only_old_settled_catalogs_are_aged_and_replay_stays_terminal() {
             tx.commit()
         })
         .unwrap();
+    store
+        .with_conn(|conn| {
+            conn.execute(
+                "UPDATE codemode_run_scope SET program_hooks_json='{\"omitted_tools\":[]}'",
+                [],
+            )
+        })
+        .unwrap();
     let original = store.owned_run_scope("old-settled").unwrap().unwrap();
+    assert!(original.program_hooks_json.is_some());
 
     assert_eq!(
         store.age_terminal_run_scope_catalogs(NOW, 7, 128).unwrap(),
@@ -56,14 +65,14 @@ fn only_old_settled_catalogs_are_aged_and_replay_stays_terminal() {
         tombstone,
         OwnedRunScope {
             catalog_json: "[]".into(),
+            program_hooks_json: None,
             ..original
         }
     );
     for (id, _, _, _) in &rows[1..] {
-        assert_eq!(
-            store.owned_run_scope(id).unwrap().unwrap().catalog_json,
-            CATALOG
-        );
+        let kept = store.owned_run_scope(id).unwrap().unwrap();
+        assert_eq!(kept.catalog_json, CATALOG);
+        assert!(kept.program_hooks_json.is_some());
     }
 
     let revision = store.scope_input_revision().unwrap();

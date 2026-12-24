@@ -192,6 +192,13 @@ pub const AFTER: &[(&str, &[Migration])] = &[
             statements: include_str!("../migrations/911_room_hub_told.sql"),
         }],
     ),
+    (
+        crate::run_scope::NAMESPACE,
+        &[Migration {
+            version: 7,
+            statements: include_str!("../migrations/915_codemode_program_hooks.sql"),
+        }],
+    ),
 ];
 
 /// A namespace whose recorded version differs from what this build expects.

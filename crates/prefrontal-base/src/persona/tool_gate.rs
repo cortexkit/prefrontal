@@ -8,11 +8,13 @@ pub const CODEMODE_CAPABILITY: &str = "basal:codemode/v1";
 /// Direct codemode requires a recorded, admitted basal:codemode/v1 grant.
 /// Old run states, missing tasks and unreadable records all keep the refusal.
 pub fn worker_codemode_granted(store: &AlfonsoCoreStore, task_id: Option<&str>) -> bool {
-    with_worker_codemode_admission(store, task_id, |_, _| ()).is_some()
+    with_worker_codemode_admission(store, task_id, |_, _, _| ()).is_some()
 }
 
 pub(crate) struct WorkerCodemodeAdmission {
     pub plan: Value,
+    /// The plan's identity, which was checked against `plan` when it was read.
+    pub plan_identity: String,
     pub tools: BTreeSet<(String, String)>,
 }
 
@@ -20,16 +22,19 @@ pub(crate) fn worker_codemode_admission(
     store: &AlfonsoCoreStore,
     task_id: Option<&str>,
 ) -> Option<WorkerCodemodeAdmission> {
-    with_worker_codemode_admission(store, task_id, |plan, tools| WorkerCodemodeAdmission {
-        plan: plan.clone(),
-        tools,
+    with_worker_codemode_admission(store, task_id, |plan, identity, tools| {
+        WorkerCodemodeAdmission {
+            plan: plan.clone(),
+            plan_identity: identity.to_owned(),
+            tools,
+        }
     })
 }
 
 fn with_worker_codemode_admission<T>(
     store: &AlfonsoCoreStore,
     task_id: Option<&str>,
-    use_plan: impl FnOnce(&Value, BTreeSet<(String, String)>) -> T,
+    use_plan: impl FnOnce(&Value, &str, BTreeSet<(String, String)>) -> T,
 ) -> Option<T> {
     let Some(task) = task_id.and_then(|id| store.get_task(id).ok().flatten()) else {
         return None;
@@ -39,9 +44,8 @@ fn with_worker_codemode_admission<T>(
     }
     let state: crate::llm_runner_consumer::LlmRunnerRunState =
         serde_json::from_str(task.substrate_run_json.as_deref()?).ok()?;
-    if !state
-        .plan
-        .as_ref()?
+    let record = state.plan.as_ref()?;
+    if !record
         .granted_capabilities
         .iter()
         .any(|tag| tag == CODEMODE_CAPABILITY)
@@ -56,7 +60,7 @@ fn with_worker_codemode_admission<T>(
             tools.insert((module.to_owned(), tool["name"].as_str()?.to_owned()));
         }
     }
-    Some(use_plan(plan, tools))
+    Some(use_plan(plan, &record.identity, tools))
 }
 
 /// Core grants these capabilities to interactive heads. Catalog tags, not

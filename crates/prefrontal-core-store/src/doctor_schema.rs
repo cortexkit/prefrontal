@@ -103,7 +103,7 @@ pub fn expected_schema_versions() -> BTreeMap<&'static str, i64> {
         ("catalog_generation", 1),
         ("change_seq", 2),
         ("claude_code_residence", 1),
-        ("codemode_run_scope", 6),
+        ("codemode_run_scope", 7),
         ("codemode_runs", 1),
         ("codemode_schema_cache", 1),
         ("confirmation_push", 1),

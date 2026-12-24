@@ -61,20 +61,21 @@ impl Fixture {
             {"provider":"basal","preset":"","params":{},"optional":true},
             {"provider":"aft","preset":"worker","params":{}}
         ]});
+        self.grant_worker_plan(task_id, &value);
+    }
+
+    /// Record `value` as the plan the worker's runner admitted.
+    pub(super) fn grant_worker_plan(&self, task_id: &str, value: &Value) {
         let mut plan = crate::fetch_plan::admission::PlanRecord {
-            identity: crate::fetch_plan::plan::plan_identity(&value).unwrap(),
+            identity: crate::fetch_plan::plan::plan_identity(value).unwrap(),
             composition_digest: "".into(),
             send_id: "test-send".into(),
             baseline: None,
             granted_capabilities: vec![],
         };
-        plan.record_baseline(
-            &value,
-            json!({
-                "composition_digest":crate::fetch_plan::plan::jcs_digest(&composition).unwrap(),
-            }),
-        )
-        .unwrap();
+        let composition = crate::fetch_plan::plan::jcs_digest(&value["composition"]).unwrap();
+        plan.record_baseline(value, json!({"composition_digest": composition}))
+            .unwrap();
         let mut state = crate::llm_runner_consumer::LlmRunnerRunState {
             plan: Some(plan),
             ..Default::default()

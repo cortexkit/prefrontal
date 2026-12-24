@@ -29,9 +29,11 @@ some tools but leaves out unavailable providers. Each entry has `module`,
 ID returns its frozen catalog without the diagnostics; a new run ID discovers
 providers again.
 
-These samples leave out the optional member `tool_catalogs`, which is described
-and sampled in [`codemode-run-scope-catalogs-v1`](../codemode-run-scope-catalogs-v1/README.md).
-Everything else in a reply that has it is as shown here.
+These samples leave out three optional members: `tool_catalogs`, described and
+sampled in [`codemode-run-scope-catalogs-v1`](../codemode-run-scope-catalogs-v1/README.md),
+and `step_hooks` and `omitted_tools`, in
+[`codemode-run-scope-step-hooks-v1`](../codemode-run-scope-step-hooks-v1/README.md).
+Everything else in a reply that has them is as shown here.
 
 Run `shasum -a 256 -c SHA256SUMS` from this directory to check the exact UTF-8
 bytes, including the final newlines. `open-reply.sha256` holds the digest of

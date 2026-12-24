@@ -1634,6 +1634,7 @@ async fn run_scopes_keep_routing_and_inherit_catalog_providers_session_targets()
                 catalog_json: catalog.to_string(),
                 lifecycle: RunScopeLifecycle::Running,
                 end_settled: false,
+                program_hooks_json: None,
             })
             .unwrap();
         let mut expected = vec![

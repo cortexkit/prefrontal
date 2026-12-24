@@ -13,7 +13,7 @@ use prefrontal_core_store::run_scope::{
     NewOwnedRunScope, OwnedRunScope, RunScopeLifecycle, RunScopeOwner as StoredOwner,
 };
 use prefrontal_core_store::runner_head::RunnerHeadLookup;
-use prefrontal_core_store::runner_head_typed::{PlanRoutes, ToolDefinitions};
+use prefrontal_core_store::runner_head_typed::{HeadProgramPlan, PlanRoutes, ToolDefinitions};
 use prefrontal_core_store::session_scope::{SessionScopeKind, SessionScopeRow};
 use prefrontal_core_store::AlfonsoCoreStore;
 use serde::{Deserialize, Serialize};
@@ -31,9 +31,12 @@ use crate::runner_head_tools::{
 };
 use crate::scope_owner::{lock_run_scope_open, FlowCatalogPort, RunScopeChange, RunScopeOwner};
 use open_phases::{timed, OpenPhases};
+use prefrontal_ground::program_step_hooks::Gap;
+use step_hooks::{FollowedPlan, FrozenHooks, Gate};
 
 mod open_phases;
 pub mod sidekick_run;
+mod step_hooks;
 mod tool_catalogs;
 
 pub const OPEN: &str = "codemode.run_scope.open";
@@ -538,7 +541,7 @@ pub fn head_run_plan(
     harness: &str,
     session: &str,
 ) -> Result<Option<Value>, ErrorBody> {
-    head_route_plan(store, agent, harness, session).map(|(plan, _)| plan)
+    Ok(head_route_plan(store, agent, harness, session)?.map(|followed| followed.plan))
 }
 
 fn head_route_plan(
@@ -546,14 +549,16 @@ fn head_route_plan(
     agent: &str,
     harness: &str,
     session: &str,
-) -> Result<(Option<Value>, PlanRoutes), ErrorBody> {
+) -> Result<Option<HeadProgramPlan>, ErrorBody> {
     let binding = store.runner_head_binding(agent).map_err(store_error)?;
     let Some(binding) = binding.filter(|b| b.harness == harness && b.native_session == session)
     else {
-        return Ok((None, PlanRoutes::Unmarked));
+        return Ok(None);
     };
-    let followed = store.head_program_plan(&binding).map_err(store_error)?;
-    Ok((Some(followed.plan), followed.routes))
+    store
+        .head_program_plan(&binding)
+        .map(Some)
+        .map_err(store_error)
 }
 
 /// The scope a Fonso's own provider reads are stamped with: its live head
@@ -600,9 +605,10 @@ async fn discover_head_program_catalog(
     port: &dyn FlowCatalogPort,
     project: Option<&Path>,
     scope: &HeadScope,
-    plan: Option<&Value>,
-    routes: &PlanRoutes,
+    followed: Option<&HeadProgramPlan>,
 ) -> Result<(ObservedRunCatalog, Vec<CatalogTool>, BTreeSet<String>), ErrorBody> {
+    let plan = followed.map(|followed| &followed.plan);
+    let routes = followed.map_or(&PlanRoutes::Unmarked, |followed| &followed.routes);
     let selection = plan.map(HeadSelection::from_plan).transpose()?.flatten();
     let catalog = port
         .observed_head_run_catalog(project, scope, selection.as_ref())
@@ -629,29 +635,40 @@ async fn discover_head_program_catalog(
     Ok((catalog, tools, before_config))
 }
 
+/// What a guide has to know about the tools of a program started now.
+#[derive(Debug, Clone, Default)]
+pub struct LiveProgramTools {
+    pub definitions: ToolDefinitions,
+    /// The tools among them that such a program doesn't get, because modules
+    /// check their calls and it couldn't ask them.
+    pub left_out: BTreeMap<String, Gap>,
+}
+
 /// Read schemas for tools admitted by a new head program, without opening a run.
 pub async fn live_head_program_definitions(
     store: &AlfonsoCoreStore,
     config: &AppliedSettings,
     port: &dyn FlowCatalogPort,
     agent_id: &str,
-) -> Option<ToolDefinitions> {
+) -> Option<LiveProgramTools> {
     let (row, scope) = live_head_scope(store, agent_id).ok()?;
     let agent = store.get_agent_row(agent_id).ok()??;
     let root = project_key(store, &agent, &row)?;
-    let (plan, routes) =
-        head_route_plan(store, agent_id, &scope.harness, &scope.session_id).ok()?;
+    let followed = head_route_plan(store, agent_id, &scope.harness, &scope.session_id).ok()??;
     let (catalog, tools, _) = discover_head_program_catalog(
         config,
         port,
         Some(Path::new(&root)),
         &scope,
-        Some(plan.as_ref()?),
-        &routes,
+        Some(&followed),
     )
     .await
     .ok()?;
-    Some(program_definitions(&catalog.modules, tools))
+    let gate = Gate::of(store, &row, Some(&followed.plan), &catalog.modules);
+    Some(LiveProgramTools {
+        left_out: gate.left_out(&tools),
+        definitions: program_definitions(&catalog.modules, tools),
+    })
 }
 
 fn program_definitions(modules: &[Value], admitted: Vec<CatalogTool>) -> ToolDefinitions {
@@ -813,6 +830,7 @@ fn answer(
     if !tool_routes.is_empty() {
         reply["tool_routes"] = json!(tool_routes);
     }
+    FrozenHooks::add(row, &mut reply).map_err(store_error)?;
     Ok(reply)
 }
 
@@ -1101,8 +1119,9 @@ async fn open(
         .owned_run_scope(&request.run_id)
         .map_err(store_error)?;
     let mut provider_answers: BTreeMap<String, ProviderAnswer> = BTreeMap::new();
-    let (catalog_json, omitted_providers) = match (existing, &sidekick) {
-        (Some(row), _) => (row.catalog_json, Vec::new()),
+    let (catalog_json, omitted_providers, hooks) = match (existing, &sidekick) {
+        // The stored run is answered below with the hooks it was opened with.
+        (Some(row), _) => (row.catalog_json, Vec::new(), FrozenHooks::default()),
         (None, Some(binding)) => {
             // The lane already fetched the reader catalog(s) to compose its
             // plan. A live provider lookup could admit a different tool set.
@@ -1115,6 +1134,7 @@ async fn open(
             (
                 serde_json::to_string(&tools).map_err(store_error)?,
                 Vec::new(),
+                FrozenHooks::default(),
             )
         }
         (None, None) => {
@@ -1146,7 +1166,7 @@ async fn open(
                 };
             let preflight_scope = preflight_scope(&scope, harness, session);
             let project = key.as_deref().map(std::path::Path::new);
-            let (tools, failures) = match scope.kind {
+            let (tools, omissions, hooks) = match scope.kind {
                 SessionScopeKind::Worker => {
                     let admitted = crate::persona::tool_gate::worker_codemode_admission(
                         store,
@@ -1179,10 +1199,17 @@ async fn open(
                                 module == &failure.module && name != "codemode"
                             })
                     });
-                    (tools, failures)
+                    let omissions = provider_failures(failures, &tools)?;
+                    let gate = Gate::of(store, &scope, Some(&admitted.plan), &catalog.modules);
+                    let followed = FollowedPlan {
+                        plan: &admitted.plan,
+                        identity: &admitted.plan_identity,
+                    };
+                    let (tools, hooks) = gate.apply(scope.kind, Some(followed), tools);
+                    (tools, omissions, hooks)
                 }
                 SessionScopeKind::Head => {
-                    let (plan, routes) = head_route_plan(
+                    let followed = head_route_plan(
                         store,
                         &preflight_scope.agent_id,
                         &preflight_scope.harness,
@@ -1195,22 +1222,33 @@ async fn open(
                             port,
                             project,
                             &preflight_scope,
-                            plan.as_ref(),
-                            &routes,
+                            followed.as_ref(),
                         ),
                     )
                     .await?;
                     phases.reads = catalog.reads();
                     provider_answers = catalog.take_answers();
                     let failures = catalog.take_failures();
+                    let followed = followed.as_ref().map(|followed| FollowedPlan {
+                        plan: &followed.plan,
+                        identity: &followed.identity,
+                    });
+                    let gate = Gate::of(
+                        store,
+                        &scope,
+                        followed.map(|followed| followed.plan),
+                        &catalog.modules,
+                    );
                     catalog.warn_empty(&preflight_scope, &before_config, &tools);
-                    (tools, failures)
+                    let omissions = provider_failures(failures, &tools)?;
+                    let (tools, hooks) = gate.apply(scope.kind, followed, tools);
+                    (tools, omissions, hooks)
                 }
             };
-            let omissions = provider_failures(failures, &tools)?;
             (
                 serde_json::to_string(&tools).map_err(store_error)?,
                 omissions,
+                hooks,
             )
         }
     };
@@ -1240,8 +1278,9 @@ async fn open(
         expires_at_ms: expires,
         catalog_json,
     };
+    let hooks_json = hooks.json().map_err(store_error)?;
     let inserted = timed(&mut phases.store, async {
-        store.insert_owned_run_scope(&run)
+        store.insert_owned_run_scope_with_hooks(&run, hooks_json.as_deref())
     })
     .await
     .map_err(store_error)?;

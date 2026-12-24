@@ -550,7 +550,8 @@ impl AlfonsoCoreStore {
             let candidates = crate::startup_indexes::RUN_SCOPE_CATALOG
                 .sql(&tx, RUN_SCOPE_CATALOG_CANDIDATES_SQL)?;
             let update = format!(
-                "UPDATE codemode_run_scope SET catalog_json='[]' WHERE rowid IN ({candidates})"
+                "UPDATE codemode_run_scope SET catalog_json='[]',program_hooks_json=NULL
+                  WHERE rowid IN ({candidates})"
             );
             let count = tx
                 .prepare_cached(&update)?

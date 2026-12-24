@@ -41,6 +41,17 @@ pub(crate) fn run_scope_record_with_session(
             targets.push(target.to_owned());
         }
     }
+    // The executor asks the modules whose hooks check the program's calls.
+    // They get no carrier of their own and give the program no tools.
+    if let Some(json) = &row.program_hooks_json {
+        let hooks: Value = serde_json::from_str(json)
+            .map_err(|error| format!("corrupt program hooks: {error}"))?;
+        for module in prefrontal_ground::program_step_hooks::hook_modules(&hooks["step_hooks"]) {
+            if !targets.iter().any(|id| id == module) {
+                targets.push(module.to_owned());
+            }
+        }
+    }
     let mut carriers = vec![
         ScopeCarrier::new(reserved(BASAL)).with_targets(Some(targets)),
         targeted(BROCA, &[CINGULATE, ROUTING_MODULE_ID]),

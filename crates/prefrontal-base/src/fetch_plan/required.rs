@@ -240,6 +240,15 @@ fn declares_nothing_yet(entry: &Value) -> bool {
             .is_none_or(Vec::is_empty)
 }
 
+/// Whether one of a persona's mandatory `tags` needs the hooks of a module in
+/// the list. A module that is still starting doesn't say yet what it offers, so
+/// a tag that names it counts too.
+pub fn needs_step_transform(modules: &[Value], tags: &[String]) -> bool {
+    tags.iter()
+        .any(|tag| super::step_transform::offering(modules, tag).is_some())
+        || still_starting(modules, tags).is_some()
+}
+
 /// The first of `tags` whose module is listed but still starting.
 pub fn still_starting(modules: &[Value], tags: &[String]) -> Option<Unserved> {
     tags.iter().find_map(|tag| {

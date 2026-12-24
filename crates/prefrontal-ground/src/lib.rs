@@ -154,6 +154,7 @@ pub mod presence_delivery;
 pub mod primary_session_evidence;
 pub mod private_state;
 pub mod process_incarnation;
+pub mod program_step_hooks;
 pub mod project_information;
 pub mod project_revalidation;
 pub mod project_root_guard;

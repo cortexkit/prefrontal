@@ -33,7 +33,11 @@ pub enum PlanRoutes {
 #[derive(Debug, Clone, PartialEq)]
 pub struct HeadProgramPlan {
     pub generation: i64,
+    /// Without the texts of its message templates, which are stored apart. So
+    /// `identity` can't be computed from it.
     pub plan: Value,
+    /// The identity of the plan as the runner received it.
+    pub identity: String,
     pub routes: PlanRoutes,
 }
 
@@ -189,6 +193,7 @@ fn applied(
         return Ok(HeadProgramPlan {
             generation: 0,
             plan: binding.plan.clone(),
+            identity: binding.plan_identity.clone(),
             routes: accepted(conn, agent)?,
         });
     };
@@ -196,6 +201,7 @@ fn applied(
         at_generation(conn, agent, generation)?.unwrap_or_else(|| HeadProgramPlan {
             generation: 0,
             plan: binding.plan.clone(),
+            identity: binding.plan_identity.clone(),
             routes: PlanRoutes::Projected(None),
         }),
     )
@@ -231,12 +237,13 @@ fn at_generation(
     let Some(key) = journal::plan_key(conn, agent, generation)? else {
         return Ok(None);
     };
-    let Some(plan) = content::comparison_body_in(conn, &key)? else {
+    let Some((plan, identity)) = content::identified_body_in(conn, &key)? else {
         return Ok(None);
     };
     Ok(Some(HeadProgramPlan {
         generation,
         plan,
+        identity,
         routes: read(conn, agent, generation)?.unwrap_or(PlanRoutes::Projected(None)),
     }))
 }

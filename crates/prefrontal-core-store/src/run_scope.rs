@@ -45,6 +45,9 @@ pub struct OwnedRunScope {
     pub catalog_json: String,
     pub lifecycle: RunScopeLifecycle,
     pub end_settled: bool,
+    /// The members of the open answer that come from the plan's step hooks,
+    /// as they were when the program started. `None` without such hooks.
+    pub program_hooks_json: Option<String>,
 }
 
 impl OwnedRunScope {
@@ -62,7 +65,7 @@ pub struct OwnedRunScopeInsert {
     pub row: OwnedRunScope,
 }
 
-const COLUMNS: &str = "run_id,agent_id,invoking_ref,invoking_epoch,scope_ref,scope_epoch,expires_at_ms,catalog_json,lifecycle,end_settled,task_id,outer_call_key";
+const COLUMNS: &str = "run_id,agent_id,invoking_ref,invoking_epoch,scope_ref,scope_epoch,expires_at_ms,catalog_json,lifecycle,end_settled,task_id,outer_call_key,program_hooks_json";
 fn active_query() -> String {
     format!("SELECT {COLUMNS} FROM codemode_run_scope WHERE lifecycle!='terminal' ORDER BY run_id")
 }
@@ -96,6 +99,7 @@ fn read_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<OwnedRunScope> {
             _ => return Err(rusqlite::Error::InvalidQuery),
         },
         end_settled: row.get(9)?,
+        program_hooks_json: row.get(12)?,
     })
 }
 
@@ -104,6 +108,16 @@ impl AlfonsoCoreStore {
         &self,
         run: &NewOwnedRunScope,
     ) -> Result<OwnedRunScopeInsert, CoreStoreError> {
+        self.insert_owned_run_scope_with_hooks(run, None)
+    }
+
+    /// `program_hooks_json` stays with the run, so that a repeated open and a
+    /// new publication of its scope see the hooks the program started with.
+    pub fn insert_owned_run_scope_with_hooks(
+        &self,
+        run: &NewOwnedRunScope,
+        program_hooks_json: Option<&str>,
+    ) -> Result<OwnedRunScopeInsert, CoreStoreError> {
         let (agent_id, task_id) = match &run.owner {
             RunScopeOwner::Head(id) => (Some(id), None),
             RunScopeOwner::Worker(id) => (None, Some(id)),
@@ -111,9 +125,9 @@ impl AlfonsoCoreStore {
         self.with_conn(|conn| {
             let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
             let inserted = tx.execute(
-                "INSERT INTO codemode_run_scope (run_id,agent_id,invoking_ref,invoking_epoch,scope_ref,scope_epoch,expires_at_ms,catalog_json,lifecycle,task_id,outer_call_key)
-                 VALUES (?1,?2,?3,?4,'run:' || ?1,1,?5,?6,'opening',?7,?8) ON CONFLICT(run_id) DO NOTHING",
-                params![run.run_id,agent_id,run.invoking_ref,crate::sql_int::bind(run.invoking_epoch)?,run.expires_at_ms,run.catalog_json,task_id,run.outer_call_key],
+                "INSERT INTO codemode_run_scope (run_id,agent_id,invoking_ref,invoking_epoch,scope_ref,scope_epoch,expires_at_ms,catalog_json,lifecycle,task_id,outer_call_key,program_hooks_json)
+                 VALUES (?1,?2,?3,?4,'run:' || ?1,1,?5,?6,'opening',?7,?8,?9) ON CONFLICT(run_id) DO NOTHING",
+                params![run.run_id,agent_id,run.invoking_ref,crate::sql_int::bind(run.invoking_epoch)?,run.expires_at_ms,run.catalog_json,task_id,run.outer_call_key,program_hooks_json],
             )? == 1;
             let row = tx.query_row(&format!("SELECT {COLUMNS} FROM codemode_run_scope WHERE run_id=?1"), [&run.run_id], read_row)?;
             tx.commit()?;

@@ -162,7 +162,20 @@ fn mandatory_tags(
     persona: &PersonaService,
     agent: &str,
 ) -> Result<Vec<String>, String> {
-    let Some(payload) = persona_revision(store, persona, agent)? else {
+    mandatory(persona_revision(store, persona, agent)?)
+}
+
+/// The mandatory capabilities of the persona that an agent's running plan was
+/// composed with, as the store has it. The installed catalog isn't asked.
+pub(crate) fn running_mandatory_tags(
+    store: &AlfonsoCoreStore,
+    agent: &str,
+) -> Result<Vec<String>, String> {
+    mandatory(applied_revision(store, agent)?)
+}
+
+fn mandatory(payload: Option<SourceRevisionPayload>) -> Result<Vec<String>, String> {
+    let Some(payload) = payload else {
         return Ok(Vec::new());
     };
     let capabilities = revision_capabilities(&payload).map_err(|error| error.to_string())?;

@@ -20,7 +20,7 @@ const TAG: &str = "browser.use/v1";
 const ID: &str = "tool-browser-use-v1";
 const PROVIDER: &str = "fixture-provider";
 
-async fn no_live_lookup() -> Option<ToolDefinitions> {
+async fn no_live_lookup() -> Option<LiveProgramTools> {
     panic!("the field list does not need the program catalog")
 }
 
@@ -241,7 +241,7 @@ fn recorded_browser_tool_skill_is_smaller_without_raw_schema() {
     let schema = input_schema(&tools[0]).unwrap();
     let description = tools[0]["description"].as_str().unwrap();
     for guide in [Some(&guide), None] {
-        let skill = skill_plan.skill(TAG, selected, guide, None);
+        let skill = skill_plan.skill(TAG, selected, guide, None, |_| ProgramCall::Example);
         assert_eq!(skill.id, ID);
         assert!(!skill.body.contains("Input schema:"));
         assert!(!skill.body.contains(&schema.to_string()));
@@ -422,12 +422,98 @@ async fn program_tool_skill_without_snapshot_uses_live_fields() {
         };
         let skill = skill_plan
             .fetch(TAG, Some(&preflighter), Path::new("/project"), async {
-                Some(live_definitions.clone())
+                Some(LiveProgramTools {
+                    definitions: live_definitions.clone(),
+                    left_out: Default::default(),
+                })
             })
             .await
             .expect("a missing snapshot must not hide a program tool guide");
         assert!(skill.body.contains("Provider browser guide."));
         assert!(skill.body.contains("Fields:\n- target: string (required)"));
+    }
+}
+
+#[tokio::test]
+async fn a_guide_says_why_a_program_cannot_call_a_tool_with_hooks() {
+    const CALL: &str = "Call it from a codemode program";
+    const CHECKED: &str = "\nbrowser_use can't be called right now: a module checks it before each call, and code programs can't ask that module yet.\n";
+    const APPROVED: &str = "\nbrowser_use can't be called right now: a module asks the person to approve its calls, and code programs can't wait for that.\n";
+    let preflighter = Preflighter::new(
+        Default::default(),
+        GuidePort {
+            params: json!({"profile":"fixture"}),
+            guide: Arc::new(Mutex::new(json!({"guide":"Provider browser guide."}))),
+        },
+        "test",
+    );
+    let mut definitions = ToolDefinitions::new();
+    tool_definitions::add(
+        &mut definitions,
+        PROVIDER,
+        &[json!({"name":"browser_use","input_schema":{
+            "type":"object","properties":{"target":{"type":"string"}},"required":["target"]
+        }})],
+    );
+    let live = |left_out: Option<Gap>| {
+        Some(LiveProgramTools {
+            definitions: definitions.clone(),
+            left_out: left_out
+                .map(|gap| ("browser_use".to_owned(), gap))
+                .into_iter()
+                .collect(),
+        })
+    };
+    let root = Path::new("/project");
+    for recorded in [true, false] {
+        for (phase, live, expected) in [
+            ("validate", live(Some(Gap::Uncheckable)), Some(CHECKED)),
+            ("validate", live(None), None),
+            ("approve", live(Some(Gap::Approval)), Some(APPROVED)),
+            // The program catalog can't be read, so nothing shows that a
+            // program could ask the module.
+            ("validate", None, Some(CHECKED)),
+        ] {
+            let plan = json!({
+                "tool_items":[{"provider":PROVIDER,"preset":"head","params":{"profile":"fixture"}}],
+                "system_text_items":[{"provider":prefrontal_core::MODULE_ID,"params":{
+                    "head_selection":{"version":1,"capabilities":{
+                        TAG: {"delivery":"search","provider":PROVIDER,"tools":["browser_use"]}
+                    }}
+                }}],
+                "composition":{"providers":[{"provider":PROVIDER,"tools":[]}]},
+                "step_transform_items":[{"provider":"rules","preset":"head","params":{},"subscriptions":[
+                    {"hook":"pre_tool","phase":phase,"tools":["browser_use"],"ops":[],
+                     "on_unavailable":"refuse","budget_ms":800}
+                ]}]
+            });
+            let skill_plan = ToolSkillPlan {
+                selection: HeadSelection::from_plan(&plan).unwrap().unwrap(),
+                plan,
+                unlisted: Default::default(),
+                definitions: if recorded {
+                    definitions.clone()
+                } else {
+                    ToolDefinitions::new()
+                },
+            };
+            let has_fields = recorded || live.is_some();
+            let skill = skill_plan
+                .fetch(TAG, Some(&preflighter), root, async { live })
+                .await
+                .unwrap();
+            let body = &skill.body;
+            assert_eq!(body.contains("Fields:\n- target"), has_fields, "{body}");
+            assert_eq!(body.contains(CALL), expected.is_none(), "{body}");
+            for text in [CHECKED, APPROVED] {
+                assert_eq!(body.contains(text), expected == Some(text), "{body}");
+            }
+
+            // A search doesn't read the program catalog.
+            let entries = skill_plan.search_entries(&preflighter, root).await;
+            assert!(!entries[0].body.contains(CALL));
+            assert!(!entries[0].body.contains("can't be called"));
+        }
     }
 }
 

@@ -1156,6 +1156,7 @@ fn program_plan(store: &AlfonsoCoreStore) -> (i64, String) {
     let binding = store.runner_head_binding("head").unwrap().unwrap();
     let followed = store.head_program_plan(&binding).unwrap();
     let marker = followed.plan["marker"].as_str().unwrap().to_owned();
+    assert_eq!(followed.identity, marker);
     assert_eq!(
         followed.routes,
         PlanRoutes::Projected(Some(projection(&marker))),
@@ -1176,6 +1177,23 @@ fn head_with_applied_plan() -> AlfonsoCoreStore {
         )
         .unwrap();
     store
+}
+
+/// The stored body has its templates replaced by keys, so nobody can compute
+/// from it the identity that the runner knows the plan by.
+#[test]
+fn a_program_plan_names_the_identity_it_was_sent_under() {
+    let store = store();
+    let mut binding = binding("head", "sent-identity", json!("applied"));
+    binding.plan["senders"] = json!([{"kind":"mail","templates":[{"id":"a","text":"Hello"}]}]);
+    store
+        .record_rechecked_runner_head_plan_mode(&binding, false, 1, None, None)
+        .unwrap();
+    let binding = store.runner_head_binding("head").unwrap().unwrap();
+    observe_head(&store, baseline(0, Some(0)));
+    let followed = store.head_program_plan(&binding).unwrap();
+    assert!(followed.plan["senders"][0]["templates"].is_string());
+    assert_eq!(followed.identity, "sent-identity");
 }
 
 fn observe_head(store: &AlfonsoCoreStore, baseline: Baseline) {

@@ -14,6 +14,9 @@ use prefrontal_core_store::{
 use serde_json::{json, Map, Value};
 use subc_protocol::ErrorBody;
 
+use prefrontal_ground::program_step_hooks::{Gap, ProgramStepHooks};
+
+use crate::codemode_scope::LiveProgramTools;
 use crate::fetch_plan::{
     head_selection::{
         capability_knowhow_id, capability_text, CatalogPreset, HeadSelection, SelectedCapability,
@@ -155,7 +158,7 @@ impl ToolSkillPlan {
         tag: &str,
         preflighter: Option<&Preflighter<P>>,
         root: &Path,
-        live_program_definitions: impl std::future::Future<Output = Option<ToolDefinitions>>,
+        live_program_tools: impl std::future::Future<Output = Option<LiveProgramTools>>,
     ) -> Option<Skill> {
         let selected = self.selection.capabilities.get(tag)?;
         let manifest = match (GuideSource::for_capability(selected), preflighter) {
@@ -167,18 +170,28 @@ impl ToolSkillPlan {
         let live = if selected.provider.as_deref().is_some_and(|module| {
             selected.tools.iter().any(|name| {
                 self.program_only(selected, module, name)
-                    && exact_definition(&self.definitions, module, name).is_none()
+                    && (exact_definition(&self.definitions, module, name).is_none()
+                        || self.checked_in_programs(name).is_some())
             })
         }) {
-            live_program_definitions.await
+            live_program_tools.await
         } else {
             None
+        };
+        let call = |name: &str| {
+            let left_out = match &live {
+                Some(live) => live.left_out.get(name).copied(),
+                // Nothing shows that a program could ask the hooks.
+                None => self.checked_in_programs(name),
+            };
+            left_out.map_or(ProgramCall::Example, ProgramCall::LeftOut)
         };
         Some(self.skill(
             tag,
             selected,
             selected.guide(tag, manifest.as_ref()),
-            live.as_ref(),
+            live.as_ref().map(|live| &live.definitions),
+            call,
         ))
     }
 
@@ -205,6 +218,12 @@ impl ToolSkillPlan {
         while let Some((source, manifest)) = requests.next().await {
             manifests.insert(source, manifest);
         }
+        // A search doesn't read what programs can call right now, so an entry
+        // of a tool with hooks says neither how to call it nor that it can't be.
+        let call = |name: &str| match self.checked_in_programs(name) {
+            Some(_) => ProgramCall::Unsaid,
+            None => ProgramCall::Example,
+        };
         self.checked()
             .filter_map(|(tag, selected)| {
                 let manifest = GuideSource::for_capability(selected)
@@ -214,7 +233,7 @@ impl ToolSkillPlan {
                 // Nobody chose these, so they are worth finding only for their guide.
                 let empty = guide.is_none_or(|guide| guide.guide.is_empty());
                 (!empty || !self.unlisted.contains(tag))
-                    .then(|| self.skill(tag, selected, guide, None))
+                    .then(|| self.skill(tag, selected, guide, None, call))
             })
             .collect()
     }
@@ -269,12 +288,24 @@ impl ToolSkillPlan {
             && !composed_tool_names(&self.plan, module).any(|direct| direct == name)
     }
 
+    /// Why a program can't call the tool unless its executor asks the plan's
+    /// hooks, or `None` when no hook keeps it from the tool.
+    fn checked_in_programs(&self, name: &str) -> Option<Gap> {
+        let Ok(hooks) = ProgramStepHooks::read(&self.plan) else {
+            return Some(Gap::Uncheckable);
+        };
+        [false, true]
+            .into_iter()
+            .find_map(|executor_asks| hooks.gap(name, executor_asks))
+    }
+
     fn skill(
         &self,
         tag: &str,
         selected: &SelectedCapability,
         guide: Option<&CapabilityGuide>,
         live: Option<&ToolDefinitions>,
+        call: impl Fn(&str) -> ProgramCall,
     ) -> Skill {
         let (title, summary) = capability_text(tag, guide);
         let title = if title == tag {
@@ -294,7 +325,11 @@ impl ToolSkillPlan {
                     name,
                     tool,
                     schema,
-                    program,
+                    call: if program {
+                        call(name)
+                    } else {
+                        ProgramCall::Unsaid
+                    },
                 })
             })
             .collect::<Option<Vec<_>>>();
@@ -312,6 +347,14 @@ impl ToolSkillPlan {
             skill
                 .body
                 .push_str("\n\nThis Fonso's current plan doesn't record these tools' exact fields, so they are left out here. Call the tools as the guide describes.\n");
+            for name in &selected.tools {
+                let module = selected.provider.as_deref().unwrap_or_default();
+                if let ProgramCall::LeftOut(gap) = call(name) {
+                    if self.program_only(selected, module, name) {
+                        let _ = write!(skill.body, "\n{}\n", gap.guide_message(name));
+                    }
+                }
+            }
         }
         skill
     }
@@ -348,7 +391,7 @@ fn plugin_program_tools(manifest: &Manifest) -> impl Iterator<Item = (&str, Tool
                     name: &tool.name,
                     tool: definition,
                     schema: input_schema(definition)?,
-                    program: true,
+                    call: ProgramCall::Example,
                 },
             ))
         })
@@ -407,7 +450,15 @@ struct ToolFields<'a> {
     name: &'a str,
     tool: &'a Value,
     schema: &'a Value,
-    program: bool,
+    call: ProgramCall,
+}
+
+/// What a guide says about calling a tool from a program.
+#[derive(Clone, Copy)]
+enum ProgramCall {
+    Unsaid,
+    Example,
+    LeftOut(Gap),
 }
 
 fn render_skill<'a>(
@@ -431,7 +482,7 @@ fn render_skill<'a>(
         name,
         tool,
         schema,
-        program,
+        call,
     } in tools
     {
         keywords.push(name.to_owned());
@@ -444,9 +495,17 @@ fn render_skill<'a>(
         write_fields(&mut body, schema);
         if plugin {
             example.get_or_insert_with(|| codemode_call(name, schema));
-        } else if program {
-            let call = codemode_call(name, schema);
-            let _ = write!(body, "\nCall it from a codemode program, with your own values in place of the placeholders:\n```javascript\n{call}\n```\n");
+        } else {
+            match call {
+                ProgramCall::Unsaid => {}
+                ProgramCall::Example => {
+                    let call = codemode_call(name, schema);
+                    let _ = write!(body, "\nCall it from a codemode program, with your own values in place of the placeholders:\n```javascript\n{call}\n```\n");
+                }
+                ProgramCall::LeftOut(gap) => {
+                    let _ = write!(body, "\n{}\n", gap.guide_message(name));
+                }
+            }
         }
     }
     if let Some(call) = example {

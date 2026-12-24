@@ -66,6 +66,28 @@ fn scope_insert_is_idempotent_and_boot_retirement_never_settles_the_end() {
 }
 
 #[test]
+fn a_run_keeps_the_hooks_it_was_opened_with() {
+    let dir = ScratchDir::new("codemode-scope-hooks");
+    let path = dir.path().join("core.db");
+    let store = open_migrated_for_tests(&dev_descriptor(
+        prefrontal_core::MODULE_ID,
+        path.to_str().unwrap(),
+    ))
+    .unwrap();
+    let plain = store.insert_owned_run_scope(&input("plain")).unwrap();
+    assert_eq!(plain.row.program_hooks_json, None);
+    let first = r#"{"step_hooks":{"plan_id":"first"}}"#;
+    for hooks in [Some(first), Some("{}"), None] {
+        let row = store
+            .insert_owned_run_scope_with_hooks(&input("run"), hooks)
+            .unwrap()
+            .row;
+        assert_eq!(row.program_hooks_json.as_deref(), Some(first));
+        assert_eq!(store.owned_run_scope("run").unwrap(), Some(row));
+    }
+}
+
+#[test]
 fn worker_and_head_scopes_share_storage_and_preserve_conflicting_owners() {
     let dir = ScratchDir::new("codemode-scope-owners");
     let path = dir.path().join("core.db");
