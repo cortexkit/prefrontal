@@ -172,7 +172,10 @@ fn knowledge_without_a_head_uses_the_project_import_contract() {
         params,
         json!({"import_id": RUN, "project_id": f.project.project_id, "folders": [ROOT]})
     );
-    let already_present = json!({"done": {"already_present": true}});
+    let already_present = json!({"done": {
+        "memories": 0, "notes": 0, "primers": 0, "commits": 0, "user_memories": 0,
+        "already_present": {"memories": 812, "notes": 14, "primers": 3, "commits": 2210, "user_memories": 40},
+    }});
     assert_eq!(
         magic_context_reply(OwnerCall::Knowledge, already_present.clone()).unwrap(),
         already_present

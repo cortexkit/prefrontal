@@ -214,9 +214,9 @@ impl Owners for RepeatKnowledge {
         assert_eq!(req.project.roots, self.roots);
         assert_eq!(req.project.workspace_id, "workspace-1");
         assert!(req.pick.is_none());
-        let already_present = self.calls.fetch_add(1, Ordering::SeqCst) != 0;
+        let again = self.calls.fetch_add(1, Ordering::SeqCst) != 0;
         OwnerOutcome::Done {
-            reply: json!({"done": {"already_present": already_present}}),
+            reply: project_reply(again),
             binding: None,
         }
     }
@@ -282,7 +282,7 @@ async fn capture_chat_after_knowledge(samples: &mut Samples) {
     assert_eq!(owner.calls.load(Ordering::SeqCst), 2);
     assert_eq!(
         with_chat.rows[0].calls["knowledge"].reply,
-        Some(json!({"done": {"already_present": true}}))
+        Some(project_reply(true))
     );
     assert_eq!(with_chat.rows[1].role.unwrap().as_str(), "head");
     assert_eq!(
@@ -298,4 +298,14 @@ async fn capture_chat_after_knowledge(samples: &mut Samples) {
         vec![done],
         &f.root,
     );
+}
+
+/// What Magic Context answers to the first import of a project, and to a later
+/// one, which finds everything there already.
+fn project_reply(again: bool) -> Value {
+    let (copied, there) = if again { (0, 12) } else { (12, 0) };
+    let counts = |memories: u64| json!({"memories": memories, "notes": 0, "primers": 0, "commits": 0, "user_memories": 0});
+    let mut done = counts(copied);
+    done["already_present"] = counts(there);
+    json!({ "done": done })
 }
