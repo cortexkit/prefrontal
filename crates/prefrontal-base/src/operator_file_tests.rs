@@ -403,7 +403,7 @@ fn a_path_on_another_computer_is_refused_before_it_is_opened() {
     ] {
         let path = Path::new(path);
         for refused in [
-            status(path, &denylist).unwrap_err(),
+            super::status(path, &denylist).unwrap_err(),
             list_directory(path, &denylist, 10).unwrap_err(),
             super::read(path, &denylist, 0, 1, None).unwrap_err(),
         ] {
