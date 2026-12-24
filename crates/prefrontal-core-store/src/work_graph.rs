@@ -54,7 +54,9 @@ use owner_notices::{
 };
 mod commit_map_restamp;
 mod score_correction;
+mod set_status;
 mod settlement_corrector;
+use crate::manager::attempt_finalization::finish_item_attempts_tx;
 pub use commit_map_restamp::{CommitMapRestampCandidate, CommitMapRestampStamp};
 use settlement_corrector::SettlementCorrector;
 mod spec_close;
@@ -2165,6 +2167,7 @@ fn complete_spec_graph_tx(
         "UPDATE work_items SET status='done',state_version=state_version+1,completed_at=?2,updated_at=?2
          WHERE id=?1 AND status!='done'", params![epic, now],
     )?;
+    finish_item_attempts_tx(tx, &epic, now)?;
     tx.execute(
         "UPDATE consult SET phase='done',phase_epoch=phase_epoch+1,updated_at=?2 WHERE consult_id=?1",
         params![campaign_id, now],
@@ -2408,7 +2411,7 @@ pub(crate) fn cascade_terminal_spec_graph_tx(
         // A terminal consult cannot dispatch re-armed work. Fail pending intents
         // along with their cancelled leaves so recovery cannot revive work the
         // consult can no longer own.
-        changed += tx.prepare_cached(
+        let cancelled = tx.prepare_cached(
             "WITH RECURSIVE cancelled(id) AS (
                SELECT leaf.id
                FROM work_items leaf
@@ -2449,8 +2452,13 @@ pub(crate) fn cascade_terminal_spec_graph_tx(
              UPDATE work_items
              SET state_version=state_version+1,status='cancelled',claimed_by=NULL,claimed_at=NULL,updated_at=?3
              WHERE id IN (SELECT id FROM cancelled)
-                AND status NOT IN ('done','cancelled')",
-        )?.execute(params![epic_id, campaign_id, now])?;
+                 AND status NOT IN ('done','cancelled') RETURNING id",
+        )?.query_map(params![epic_id, campaign_id, now], |row| row.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        changed += cancelled.len();
+        for id in cancelled {
+            finish_item_attempts_tx(tx, &id, now)?;
+        }
         changed += tx
             .prepare_cached(
                 "UPDATE work_dispatch_intent
@@ -2494,6 +2502,7 @@ pub(crate) fn cascade_terminal_spec_graph_tx(
                  SET state_version=state_version+1,status='done',completed_at=COALESCE(completed_at,?2),updated_at=?2
                   WHERE id=+?1 AND status!='done'",
             )?.execute(params![epic_id, now])?;
+            finish_item_attempts_tx(tx, &epic_id, now)?;
         }
     }
     Ok(changed)
@@ -4085,11 +4094,18 @@ pub(crate) fn record_campaign_delivery_rejection_tx(
             params![item_id],
             |row| row.get(0),
         )?;
-        tx.execute(
+        let verifiers = tx.prepare_cached(
             "UPDATE work_items SET status='cancelled',state_version=state_version+1,claimed_by=NULL,claimed_at=NULL,updated_at=?2
-             WHERE campaign_id=?1 AND campaign_role=?3 AND status!='cancelled'",
-            params![campaign_id, now, format!("{slice_role}v")],
-        )?;
+             WHERE campaign_id=?1 AND campaign_role=?3 AND status!='cancelled' RETURNING id",
+        )?.query_map(params![campaign_id, now, format!("{slice_role}v")], |row| row.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for id in verifiers
+            .iter()
+            .map(String::as_str)
+            .chain([item_id.as_str()])
+        {
+            finish_item_attempts_tx(tx, id, now)?;
+        }
         tx.execute(
             "INSERT INTO work_epic_failure
              (epic_id,campaign_id,item_id,campaign_revision,attempt_ordinal,failure_reason,created_at,updated_at)
@@ -4635,6 +4651,7 @@ impl AlfonsoCoreStore {
             )?;
             for id in outcome.cancelled.iter().chain(&outcome.already_terminal) {
                 fail_terminal_dispatch_tx(&tx, id)?;
+                finish_item_attempts_tx(&tx, id, cancelled_at)?;
             }
             tx.commit()?;
             Ok(outcome)
@@ -5603,64 +5620,7 @@ impl WorkGraphStore for AlfonsoCoreStore {
     }
 
     fn set_status(&self, item_id: &str, status: WorkItemStatus) -> Result<(), WorkGraphStoreError> {
-        self.with_conn(|c| {
-            let tx = crate::board_generations::transaction(c)?;
-            let c = &tx;
-            let owner = c
-                .query_row(
-                    "SELECT campaign_id FROM work_items WHERE id = ?1",
-                    params![item_id],
-                    |row| row.get::<_, Option<String>>(0),
-                )
-                .optional()?;
-            if let Some(Some(campaign_id)) = owner {
-                return Err(WorkGraphRefusal::campaign_owned_status(&campaign_id).error());
-            }
-            let now = now_ms();
-            if status == WorkItemStatus::Cancelled {
-                let exists = tx
-                    .query_row(
-                        "SELECT 1 FROM work_items WHERE id = ?1",
-                        params![item_id],
-                        |_| Ok(()),
-                    )
-                    .optional()?
-                    .is_some();
-                if !exists {
-                    return Ok(SetStatusOutcome::NotFound);
-                }
-                tx.execute(
-                    "UPDATE work_items SET state_version=state_version+1,status = 'cancelled', updated_at = ?1 WHERE id = ?2 AND status NOT IN ('done', 'cancelled')",
-                    params![now, item_id],
-                )?;
-                tx.execute(
-                    "WITH RECURSIVE descendants(id) AS (                         SELECT id FROM work_items WHERE parent_id = ?1                         UNION                         SELECT wi.id                         FROM work_items wi                         JOIN descendants d ON wi.parent_id = d.id                     )                     UPDATE work_items                     SET state_version=state_version+1,status = 'cancelled', updated_at = ?2                     WHERE id IN (SELECT id FROM descendants)                       AND status NOT IN ('done', 'cancelled')",
-                    params![item_id, now],
-                )?;
-                tx.commit()?;
-                return Ok(SetStatusOutcome::Ok);
-            }
-            let completed_at: Option<i64> = if status == WorkItemStatus::Done {
-                Some(now)
-            } else {
-                None
-            };
-            let changes = c.execute(
-                "UPDATE work_items SET state_version=state_version+1,status = ?1, updated_at = ?2, completed_at = COALESCE(?3, completed_at) WHERE id = ?4 AND status NOT IN ('done', 'cancelled')",
-                params![status.as_str(), now, completed_at, item_id],
-            )?;
-            tx.commit()?;
-            Ok(if changes == 0 {
-                SetStatusOutcome::NotFound
-            } else {
-                SetStatusOutcome::Ok
-            })
-        })
-        .map_err(err)
-        .and_then(|outcome| match outcome {
-            SetStatusOutcome::NotFound => Err(WorkGraphRefusal::UnknownWorkItem(item_id.to_owned()).direct()),
-            SetStatusOutcome::Ok => Ok(()),
-        })
+        set_status::set_status(self, item_id, status)
     }
 
     fn mint_graph(&self, input: &MintGraphInput) -> Result<MintGraphResult, WorkGraphStoreError> {
@@ -5748,6 +5708,7 @@ impl WorkGraphStore for AlfonsoCoreStore {
                 "UPDATE work_items SET status='done',state_version=state_version+1,completed_at=?1,updated_at=?1 WHERE id=?2",
                 params![now, epic_id],
             )?;
+            finish_item_attempts_tx(&tx, epic_id, now)?;
             let campaign_exists: bool = tx.query_row(
                 "SELECT EXISTS(SELECT 1 FROM campaign WHERE campaign_id=?1)",
                 params![campaign_id],
@@ -6245,6 +6206,7 @@ impl WorkGraphStore for AlfonsoCoreStore {
                     _ => WorkGraphRefusal::stamp_merged_not_verifier(&input.item_id).error(),
                 });
             }
+            finish_item_attempts_tx(&tx, &input.item_id, now)?;
             complete_item_spec_graph_tx(&tx, &input.item_id, now)?;
             tx.commit()?;
             Ok(())
@@ -6809,6 +6771,7 @@ impl WorkGraphStore for AlfonsoCoreStore {
                  WHERE id=?1 AND status != 'done'",
                 params![item_id, now],
             )?;
+            finish_item_attempts_tx(&tx, &item_id, now)?;
             tx.execute(
                 "INSERT INTO work_epic_failure
                  (epic_id,campaign_id,item_id,campaign_revision,attempt_ordinal,failure_reason,created_at,updated_at)
@@ -6938,6 +6901,7 @@ impl WorkGraphStore for AlfonsoCoreStore {
                 params![now, background_task_id],
             )?;
             complete_item_spec_graph_tx(&tx, &item_id, now)?;
+            finish_item_attempts_tx(&tx, &item_id, now)?;
             tx.commit()?;
             Ok(Some(campaign_id))
         })
@@ -7343,7 +7307,6 @@ impl AlfonsoCoreStore {
                     return Err(rusqlite::Error::InvalidParameterName("linked execution requires a score".into()));
                 }
                 let (
-                    finalized_at,
                     task_state,
                     status_snapshot,
                     agent,
@@ -7352,7 +7315,6 @@ impl AlfonsoCoreStore {
                     time_updated,
                     result_snapshotted_at,
                 ): (
-                    Option<i64>,
                     Option<String>,
                     String,
                     Option<String>,
@@ -7361,7 +7323,7 @@ impl AlfonsoCoreStore {
                     i64,
                     Option<i64>,
                 ) = tx.query_row(
-                    "SELECT finalized_at,task_state,status_snapshot,agent,model_json,row_version,time_updated,
+                    "SELECT task_state,status_snapshot,agent,model_json,row_version,time_updated,
                             (SELECT MAX(snapshotted_at) FROM manager_task_result
                              WHERE background_task_id=manager_task.background_task_id)
                      FROM manager_task WHERE background_task_id=?1",
@@ -7375,7 +7337,6 @@ impl AlfonsoCoreStore {
                             row.get(4)?,
                             row.get(5)?,
                             row.get(6)?,
-                            row.get(7)?,
                         ))
                     },
                 )?;
@@ -7446,14 +7407,6 @@ impl AlfonsoCoreStore {
                         withdraw_contract_stall_asks_tx(&tx, task_id, now)?;
                     }
                 }
-                if finalized_at.is_none() && tx.execute(
-                    "UPDATE manager_task SET finalized_at=?2,time_updated=?2,
-                     progress_json=CASE WHEN json_valid(progress_json) AND json_type(progress_json, '$.slot_prompt') = 'object' THEN json_remove(progress_json, '$.slot_prompt', '$.startupSteers') ELSE progress_json END
-                     WHERE background_task_id=?1 AND finalized_at IS NULL AND task_state IN ('completed','error','cancelled','interrupt')",
-                    params![task_id, now],
-                )? == 0 {
-                    return Err(rusqlite::Error::InvalidParameterName("linked execution could not be finalized".into()));
-                }
                 if input.unscored {
                     // A scoreless acceptance closes the execution without leaving
                     // an evaluation row for model routing to learn from.
@@ -7472,9 +7425,6 @@ impl AlfonsoCoreStore {
                     )?;
                 }
                 tx.execute("UPDATE work_dispatch_intent SET state='settled',settled_at=?1 WHERE bg_task_id=?2", params![now, task_id])?;
-                // Settlement ends the execution: drop its scope and queue its session's end in this commit.
-                crate::session_scope::refresh_closed_task_scope_tx(&tx, &*task_id, now)?;
-                crate::entorhinal_session_sync::queue_ended_session_end_tx(&tx, &task_id, now)?;
             }
             let candidate_json = serde_json::to_string(&input.candidate_identity).map_err(|error| rusqlite::Error::InvalidParameterName(error.to_string()))?;
             let verifier_binding_json = serde_json::to_string(&prefrontal_core::work_graph::types::VerifierBindingV1 {
@@ -7554,6 +7504,9 @@ impl AlfonsoCoreStore {
                 tx.execute_batch("ROLLBACK TO settlement_validation; RELEASE settlement_validation;")?;
                 ("git_pending", "settling", Some(recovery.to_string()))
             } else {
+                for item in &affected_item_ids {
+                    finish_item_attempts_tx(&tx, item, now)?;
+                }
                 if let Some(task_id) = context.execution_task_id.as_deref() {
                     tx.execute("UPDATE manager_task SET progress_json=json_remove(progress_json,'$.follow_up_failure')
                         WHERE background_task_id=?1 AND json_valid(progress_json)

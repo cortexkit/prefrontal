@@ -302,6 +302,7 @@ fn close_partial(
          WHERE id=?1 AND status NOT IN ('done','cancelled')",
         params![epic, now],
     )?;
+    crate::manager::attempt_finalization::finish_item_attempts_tx(tx, epic, now)?;
     tx.execute(
         "UPDATE consult SET phase='done',phase_epoch=phase_epoch+1,terminal_reason='partial',updated_at=?2
          WHERE consult_id=?1 AND phase IN ('dispatch','close')",

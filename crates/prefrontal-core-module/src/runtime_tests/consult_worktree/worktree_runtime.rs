@@ -935,7 +935,8 @@ macro_rules! worktree_runtime_manager_tests_items {
             background_task_id: latest.into(), outcome: "discarded".into(), created_at: now_ms(),
             ..Default::default()
         }, rt.store.get_task(latest).unwrap().unwrap().started_at).unwrap(), prefrontal_core_store::TerminalWorkItemCloseOutcome::Closed);
-        assert!(rt.store.get_task(task_id).unwrap().unwrap().finalized_at.is_none());
+        let finalized_at = rt.store.get_task(task_id).unwrap().unwrap().finalized_at
+            .expect("closing the item finalizes its ended attempts");
         watch_worktree_removals_for_test(task_id);
         let now = now_ms();
         let RecordOutcome::Armed(stop) = rt.store.record_intent(&RecordIntentInput {
@@ -946,7 +947,7 @@ macro_rules! worktree_runtime_manager_tests_items {
         }, now).unwrap() else { panic!("expected a pending scope stop") };
         rt.worktree_runtime_run_worktree_reclaim(now).await;
         assert!(path.exists(), "the terminal row is not proof that its commands stopped");
-        assert!(rt.store.get_task(task_id).unwrap().unwrap().finalized_at.is_none());
+        assert_eq!(rt.store.get_task(task_id).unwrap().unwrap().finalized_at, Some(finalized_at));
         rt.store.settle_intent(&stop.effect_id, stop.intent_epoch, &IntentOutcome::Completed {
             result_json: "{}".into(),
         }, now).unwrap();
@@ -12441,6 +12442,69 @@ macro_rules! worktree_runtime_manager_tests_items {
             operational_notice(&rt,&format!("worktree-kept-{task_id}")).unwrap().is_none(),
             "nothing is kept, so no kept-worktree wake is sent"
         );
+        let _ = std::fs::remove_dir_all(&fixture.dir);
+    }
+
+    #[tokio::test]
+    async fn reclaimed_earlier_attempt_keeps_uncommitted_and_untracked_work_after_settlement() {
+        use prefrontal_core::work_graph::types::{CandidateIdentityV1, CreateWorkItemInput, SettleWorkItemInput, WorkItemType};
+
+        let rt = runtime();
+        let now = now_ms();
+        let earlier = "bg_earlier_dirty";
+        let delivered = "bg_later_delivered";
+        let fixture = leftover_fixture("earlier-dirty", earlier);
+        configure_cancel_fixture_identity(&fixture);
+        let checkout = Path::new(&fixture.wt.path);
+        std::fs::write(checkout.join("README.md"), "base\nfirst attempt edit\n").unwrap();
+        std::fs::write(checkout.join("scratch-notes.txt"), "notes from the first attempt\n").unwrap();
+        record_leftover_task(&rt, earlier, "error", &fixture, now);
+        rt.store.record_task(&RecordTaskInput {
+            background_task_id: delivered.into(),
+            task_state: Some("completed".into()),
+            status_snapshot: "completed".into(),
+            parent_directory: Some(fixture.wt.repo_root.clone()),
+            ..Default::default()
+        }, now).unwrap();
+        let item = rt.store.create_item(&CreateWorkItemInput::new(WorkItemType::Task, "Delivered work")).unwrap();
+        rt.store.link_execution(&item.id, earlier).unwrap();
+        rt.store.link_execution(&item.id, delivered).unwrap();
+        rusqlite::Connection::open(&rt.core_ctx.sqlite_path).unwrap().execute(
+            "UPDATE work_item_executions SET created_at=1 WHERE background_task_id=?1", [earlier],
+        ).unwrap();
+        let ctx = rt.store.settlement_context(&item.id).unwrap();
+        assert_eq!(ctx.execution_task_id.as_deref(), Some(delivered));
+        let head = fixture.wt.base_sha.clone();
+        let tree = leftover_git(&fixture.repo, &["rev-parse", &format!("{head}^{{tree}}")]);
+        let candidate_identity = CandidateIdentityV1::from_identity_fields(
+            fixture.wt.repo_root.clone(), head.clone(), tree.clone(), head.clone(), tree.clone(),
+            1, head.clone(), tree, String::new(), String::new(), String::new(),
+        ).unwrap();
+
+        let settled = rt.store.settle_work_item(&SettleWorkItemInput {
+            item_id: item.id,
+            execution_generation: ctx.execution_generation,
+            expected_state_version: ctx.state_version,
+            idempotency_key: "settle-with-dirty-earlier-attempt".into(),
+            merged_ref: head.clone(), provenance_ref: head,
+            candidate_identity, work_quality: Some(90), integrated: true,
+            outside_graph: false, replaced_by: None, git_receipt: None, accepted_ref: None,
+            left_out: vec![], merged_with_changes: vec![], unscored: false, notes: None,
+            evaluator_session_id: None, scorer_agent_id: None, attested_without_declaration: false,
+        }).unwrap();
+        assert_eq!(settled.outcome, "settled");
+        assert!(rt.store.get_task(earlier).unwrap().unwrap().finalized_at.is_some());
+
+        rt.run_worktree_reclaim(now_ms() + WORKTREE_RECLAIM_INTERVAL_MS).await;
+        let row = wait_for_cleanup_completed(&rt, earlier).await;
+        assert!(worktree_cleanup_completed(&row), "{:?}", worktree_cleanup_value(&row, "cleanupError"));
+        assert!(!checkout.exists());
+        let reclaimed = reclaimed_ref_sha(&fixture, earlier).expect("earlier work is kept in Git");
+        assert_eq!(leftover_git(&fixture.repo, &["show", &format!("{reclaimed}:README.md")]), "base\nfirst attempt edit");
+        assert_eq!(leftover_git(&fixture.repo, &["show", &format!("{reclaimed}:scratch-notes.txt")]), "notes from the first attempt");
+        let patch = std::fs::read_to_string(leftovers_patch_path(&fixture, earlier)).unwrap();
+        assert!(patch.contains("+first attempt edit"), "{patch}");
+        assert!(patch.contains("?? scratch-notes.txt"), "{patch}");
         let _ = std::fs::remove_dir_all(&fixture.dir);
     }
 

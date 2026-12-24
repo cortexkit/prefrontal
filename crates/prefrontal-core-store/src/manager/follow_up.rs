@@ -47,7 +47,7 @@ pub(crate) fn follow_up_cas_tx(
 /// (a later terminal, a cancel, another run) is left alone. Returns whether
 /// the task was restored.
 pub(crate) fn restore_follow_up_tx(
-    c: &rusqlite::Connection,
+    c: &rusqlite::Transaction<'_>,
     background_task_id: &str,
     claimed_row_version: i64,
     prior: &crate::inbox::FollowUpPriorTerminal,
@@ -94,5 +94,6 @@ pub(crate) fn restore_follow_up_tx(
     // state decides again whether the scope stays.
     crate::session_scope::refresh_closed_task_scope_tx(c, background_task_id, now)?;
     crate::entorhinal_session_sync::queue_ended_session_end_tx(c, background_task_id, now)?;
+    super::attempt_finalization::finish_closed_attempt_tx(c, background_task_id, now)?;
     Ok(true)
 }

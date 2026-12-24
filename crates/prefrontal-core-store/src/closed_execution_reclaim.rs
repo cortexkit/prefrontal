@@ -1,3 +1,4 @@
+use crate::manager::attempt_finalization::{finish_closed_attempt_tx, NO_OPEN_ITEM};
 use crate::AlfonsoCoreStore;
 use rusqlite::params;
 
@@ -25,17 +26,24 @@ pub(crate) fn closed_older_reclaim_sql() -> String {
             WHERE finalized_at IS NULL AND worktree_json IS NOT NULL AND worktree_json!=''
               AND worktree_reclaimed_at IS NULL
          )
-         SELECT t.background_task_id FROM eligible t WHERE EXISTS (SELECT 1 {CLOSED_OLDER})"
+          SELECT t.background_task_id FROM eligible t WHERE EXISTS (SELECT 1 {CLOSED_OLDER})
+            AND {NO_OPEN_ITEM}"
     )
 }
 
 impl AlfonsoCoreStore {
     pub fn execution_has_open_work_item(&self, task: &str) -> Result<bool, String> {
-        self.with_read(|conn| conn.query_row(
-            "SELECT EXISTS (SELECT 1 FROM work_item_executions x JOIN work_items i ON i.id=x.work_item_id
-             WHERE x.background_task_id=?1 AND x.adoption_state IS NULL AND i.status NOT IN ('done','cancelled'))",
-            [task], |row| row.get(0),
-        )).map_err(|error| error.to_string())
+        self.with_read(|conn| {
+            conn.query_row(
+                &format!(
+                    "SELECT EXISTS(SELECT 1 FROM manager_task t
+                     WHERE t.background_task_id=?1 AND NOT ({NO_OPEN_ITEM}))"
+                ),
+                [task],
+                |row| row.get(0),
+            )
+        })
+        .map_err(|error| error.to_string())
     }
 
     /// An open item can still need its checkout even after the delivery packet was captured.
@@ -78,22 +86,30 @@ impl AlfonsoCoreStore {
     }
 
     pub fn is_closed_older_execution(&self, task: &str) -> Result<bool, String> {
-        self.with_read(|conn| conn.query_row(
-            &format!("SELECT EXISTS (SELECT 1 {CLOSED_OLDER}) FROM manager_task t WHERE t.background_task_id=?1"),
-            [task], |row| row.get(0),
-        )).map_err(|error| error.to_string())
+        self.with_read(|conn| {
+            conn.query_row(
+                &format!(
+                    "SELECT EXISTS (SELECT 1 FROM manager_task t WHERE t.background_task_id=?1
+                      AND EXISTS (SELECT 1 {CLOSED_OLDER}) AND {NO_OPEN_ITEM})"
+                ),
+                [task],
+                |row| row.get(0),
+            )
+        })
+        .map_err(|error| error.to_string())
     }
 
     pub fn older_executions_of_closed_item(&self, closing: &str) -> Result<Vec<String>, String> {
         self.with_read(|conn| {
-            let mut stmt = conn.prepare(
-                "SELECT x.background_task_id
+            let mut stmt = conn.prepare(&format!(
+                "SELECT t.background_task_id
                  FROM work_item_executions closing JOIN work_items i ON i.id=closing.work_item_id
                  JOIN work_item_executions x ON x.work_item_id=i.id
+                 CROSS JOIN manager_task t ON t.background_task_id=x.background_task_id
                  WHERE closing.background_task_id=?1 AND closing.adoption_state IS NULL
                    AND i.status IN ('done','cancelled') AND x.adoption_state IS NULL
-                   AND (x.created_at,x.id)<(closing.created_at,closing.id)",
-            )?;
+                   AND (x.created_at,x.id)<(closing.created_at,closing.id) AND {NO_OPEN_ITEM}"
+            ))?;
             let rows = stmt.query_map([closing], |row| row.get(0))?.collect();
             rows
         })
@@ -119,20 +135,17 @@ impl AlfonsoCoreStore {
             let tx = crate::board_generations::transaction(conn)?;
             // This is checkout cleanup, not a second decision about the item or
             // delivery. Keep its existing evaluation and campaign disposition.
-            let changed = tx.execute(&format!(
-                "UPDATE manager_task AS t SET finalized_at=?3,time_updated=?3,
-                     progress_json=CASE WHEN json_valid(progress_json) AND json_type(progress_json, '$.slot_prompt') = 'object' THEN json_remove(progress_json, '$.slot_prompt', '$.startupSteers') ELSE progress_json END
-                 WHERE background_task_id=?1 AND row_version=?2 AND finalized_at IS NULL
-                   AND COALESCE(task_state,status_snapshot) IN ('completed','error','cancelled','interrupt')
-                   AND EXISTS (SELECT 1 {CLOSED_OLDER})"
-            ), params![task, version, now])?;
-            if changed > 0 {
-                crate::session_scope::refresh_closed_task_scope_tx(&tx, task, now)?;
-                crate::entorhinal_session_sync::queue_ended_session_end_tx(&tx, task, now)?;
-            }
+            let eligible = tx
+                .prepare_cached(&format!(
+                    "SELECT 1 FROM manager_task t WHERE t.background_task_id=?1
+                   AND t.row_version=?2 AND EXISTS (SELECT 1 {CLOSED_OLDER})"
+                ))?
+                .exists(params![task, version])?;
+            let changed = eligible && finish_closed_attempt_tx(&tx, task, now)?.is_some();
             tx.commit()?;
-            Ok(changed > 0)
-        }).map_err(|error| error.to_string())
+            Ok(changed)
+        })
+        .map_err(|error| error.to_string())
     }
 
     pub fn closed_execution_stop_confirmed(&self, task: &str) -> Result<bool, String> {

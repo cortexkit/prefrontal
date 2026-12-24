@@ -29,14 +29,19 @@ pub(super) fn settle_task_state_update_tx(
             Some("completed" | "error" | "cancelled" | "timeout" | "interrupt")
         )
     };
+    let ended = update
+        .task_state
+        .as_deref()
+        .or(update.status_snapshot.as_deref());
+    if super::attempt_finalization::is_ended(ended) {
+        if let Some(counts) = super::attempt_finalization::finish_closed_attempt_tx(tx, task, now)?
+        {
+            return Ok(counts);
+        }
+    }
     if update.finalized_at.is_some()
         || update.recovery_state.as_deref() == Some("terminal")
-        || finished(
-            update
-                .task_state
-                .as_deref()
-                .or(update.status_snapshot.as_deref()),
-        )
+        || finished(ended)
     {
         crate::owned_execution_stall::clear_finished_task_tool_wait(tx, task, now)?;
         crate::owned_execution_stall::settle_finished_task_stall(tx, task, now)?;

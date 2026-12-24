@@ -1,3 +1,4 @@
+mod attempt_finalization;
 pub(super) mod terminal_sweep;
 
 use super::*;

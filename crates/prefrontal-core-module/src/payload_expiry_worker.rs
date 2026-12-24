@@ -33,6 +33,8 @@ const LAP_PAUSE: Duration = Duration::from_secs(60 * 60);
 /// done are no longer found.
 #[derive(Default)]
 pub(crate) struct Lap {
+    attempts: Option<String>,
+    checked_attempts: bool,
     root: Option<String>,
     /// Set while `root` has more due tasks, with the days its chats are kept.
     page: Option<(u32, TextCursor)>,
@@ -43,6 +45,7 @@ pub(crate) struct Lap {
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Step {
+    CheckedAttempts,
     Deleted(usize),
     LapDone,
     NotReady,
@@ -57,7 +60,7 @@ pub(super) fn spawn(manager: &Arc<ManagerRuntime>, store: SharedStore) -> JoinHa
                 .run_cadence_pass("payload_expiry", step(&store, &mut lap, now_ms()))
                 .await;
             let pause = match step {
-                Some(Ok(Step::Deleted(_))) => PAGE_PAUSE,
+                Some(Ok(Step::Deleted(_) | Step::CheckedAttempts)) => PAGE_PAUSE,
                 Some(Ok(Step::LapDone)) => LAP_PAUSE,
                 Some(Ok(Step::NotReady)) => RETRY_PAUSE,
                 Some(Err(error)) => {
@@ -84,6 +87,18 @@ pub(crate) async fn step(
 ) -> Result<Step, CoreStoreError> {
     if !read(store, |store| store.finished_task_texts_ready()).await? {
         return Ok(Step::NotReady);
+    }
+    if !lap.checked_attempts {
+        let after = lap.attempts.clone().unwrap_or_default();
+        let (finished, next) = read(store, move |store| {
+            store.finish_old_attempts_page(&after, now)
+        })
+        .await?;
+        lap.checked_attempts = next.is_none();
+        lap.attempts = next;
+        if finished != 0 || !lap.checked_attempts {
+            return Ok(Step::CheckedAttempts);
+        }
     }
     while lap.items.is_none() {
         let Some((days, after)) = lap.page.take() else {
@@ -161,6 +176,7 @@ async fn delete_item_briefs(
             return Ok(Step::Deleted(deleted));
         }
     }
+    *lap = Lap::default();
     Ok(Step::LapDone)
 }
 

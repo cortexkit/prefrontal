@@ -1337,11 +1337,10 @@ impl WorkService {
             Arc::clone(&self.ctx.store),
             task.parent_session_id.as_deref(),
         );
-        // The settlement removed the worker's scope in its commit; sync it now.
+        // Publish the worker scopes the settlement closed in its commit.
         crate::scope_owner::scope_set_changed();
-        // The store transaction latched the linked task's finalized_at together with the work
-        // settlement. Re-read that durable row before creating the close effect so a primary
-        // parent session can never be targeted from stale pre-settlement task data.
+        // Re-read the execution before scheduling cleanup. The settlement leaves
+        // it unfinalized if another item still needs it.
         let finalized_task = self
             .ctx
             .store
@@ -1350,7 +1349,17 @@ impl WorkService {
             .ok_or_else(|| {
                 ManagerOpError::invalid("linked execution is missing after settlement")
             })?;
-        if let Some(session_id) = finalized_task.session_id.as_deref() {
+        let close_execution = finalized_task.finalized_at.is_some()
+            && !self
+                .ctx
+                .store
+                .execution_has_open_work_item(task_id)
+                .map_err(ManagerOpError::store)?;
+        if let Some(session_id) = finalized_task
+            .session_id
+            .as_deref()
+            .filter(|_| close_execution)
+        {
             crate::persona::role::pin::store::release_spawn_session(session_id);
         }
         // The finalized-worker reconciler also resumes session closure after a crash.
@@ -1378,9 +1387,13 @@ impl WorkService {
             "requested": requested_merged_ref,
             "sha": value["resolvedMergedRef"].clone(),
         });
-        value["worktreeReclaim"] = json!({ "outcome": "scheduled" });
-        if let Some(hold) = uncarried_files_reclaim_hold(self.ctx.store.as_ref(), &finalized_task) {
-            value["worktreeReclaim"] = hold;
+        if close_execution {
+            value["worktreeReclaim"] = json!({ "outcome": "scheduled" });
+            if let Some(hold) =
+                uncarried_files_reclaim_hold(self.ctx.store.as_ref(), &finalized_task)
+            {
+                value["worktreeReclaim"] = hold;
+            }
         }
         if let Some(attestation) = owner_attestation.as_ref() {
             value["declaration"] = json!(format!(
@@ -1390,7 +1403,9 @@ impl WorkService {
             value["withdrawnAsks"] = json!(attestation.stall_asks);
         }
         if let Some(reference) = accepted_ref.as_deref() {
-            value["worktreeReclaim"]["deliveryKeptAt"] = json!(reference);
+            if close_execution {
+                value["worktreeReclaim"]["deliveryKeptAt"] = json!(reference);
+            }
             let tip = value["resolvedMergedRef"]
                 .as_str()
                 .unwrap_or_default()
@@ -1414,16 +1429,19 @@ impl WorkService {
         // Start cleanup only after the reply is built, so its disk and store work
         // cannot compete with assembling the durable settlement receipt. The
         // finalized row remains the reclaim queue if core exits before scheduling.
-        tokio::spawn(async move {
-            if let Err(error) =
-                Box::pin(close_work.emit_finalized_worker_session_close(&close_task, close_effect))
-                    .await
-            {
-                eprintln!("[{PREFRONTAL_MODULE_ID}] WARN: settled worker close deferred to recovery: {error:?}");
-            }
-        });
+        if close_execution {
+            tokio::spawn(async move {
+                if let Err(error) = Box::pin(
+                    close_work.emit_finalized_worker_session_close(&close_task, close_effect),
+                )
+                .await
+                {
+                    eprintln!("[{PREFRONTAL_MODULE_ID}] WARN: settled worker close deferred to recovery: {error:?}");
+                }
+            });
+        }
         timing.phase("schedule_worker_session_close");
-        if let Some(worktree) = parse_worktree(&finalized_task) {
+        if let Some(worktree) = parse_worktree(&finalized_task).filter(|_| close_execution) {
             if !uncarried_files_retain_checkout(self.ctx.store.as_ref(), &finalized_task) {
                 ports.schedule_worktree_removal(
                     task_id,
@@ -2417,8 +2435,14 @@ impl WorkService {
                         Arc::clone(&self.ctx.store),
                         task.parent_session_id.as_deref(),
                     );
-                    let reply = self
-                        .release_retained_worktree(ports, &task, timing)
+                    let still_needed = self
+                        .ctx
+                        .store
+                        .execution_has_open_work_item(&task_id)
+                        .map_err(ManagerOpError::store)?;
+                    let reply = (!still_needed)
+                        .then(|| self.release_retained_worktree(ports, &task, timing))
+                        .flatten()
                         .unwrap_or_else(|| {
                             json!({
                                 "ok": true,
@@ -2827,6 +2851,20 @@ impl WorkService {
                     json!({ "ok": false, "code": "task_active", "error": format!("Task is no longer terminal (a follow-up revived it): {task_id}") }),
                 );
             }
+        }
+        if item_close == prefrontal_core_store::TerminalWorkItemCloseOutcome::Closed
+            && self
+                .ctx
+                .store
+                .execution_has_open_work_item(&task_id)
+                .map_err(ManagerOpError::store)?
+        {
+            return Ok(json!({
+                "ok": true,
+                "backgroundTaskId": task_id,
+                "worktreeRemovalScheduled": false,
+                "orphanedCommit": Value::Null,
+            }));
         }
         let internal_docs_rollup = internal_docs
             .as_ref()

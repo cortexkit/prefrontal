@@ -141,6 +141,79 @@ fn texts_are_due_when_the_chat_is_and_not_a_millisecond_sooner() {
 }
 
 #[test]
+fn backfilled_attempt_texts_expire_from_the_end_not_the_pass() {
+    let scratch = ScratchDir::new("backfilled-attempt-text-expiry");
+    let store = open(&scratch);
+    for (id, ended) in [
+        ("bg_retry", DUE),
+        ("bg_young_retry", DUE + 1),
+        ("bg_obsolete", DUE),
+        ("bg_young_obsolete", DUE + 1),
+        ("bg_manual_promptable", DUE),
+        ("bg_manual_no_session", DUE),
+        ("bg_linked_open", DUE),
+        ("bg_recent", NOW),
+    ] {
+        finished(&store, id, ended);
+    }
+    execute(&store, &format!(
+        "UPDATE manager_task SET finalized_at=NULL;
+         UPDATE manager_task SET substrate='broca' WHERE background_task_id NOT LIKE '%obsolete';
+         UPDATE manager_task SET completed_at=NULL,task_state='error',status_snapshot='error'
+           WHERE background_task_id IN ('bg_retry','bg_obsolete');
+         UPDATE manager_task SET time_updated={DUE}+5 WHERE background_task_id='bg_manual_no_session';
+         UPDATE manager_task SET session_id=NULL WHERE background_task_id='bg_manual_no_session';
+         INSERT INTO work_items(id,type,title,status,created_at,updated_at) VALUES
+           ('closed','task','closed','done',1,1),('open','task','open','open',1,1);
+         INSERT INTO work_item_executions(id,work_item_id,background_task_id,created_at) VALUES
+           ('old','closed','bg_retry',1),('young','closed','bg_young_retry',1),
+           ('recent','closed','bg_recent',1),('open','open','bg_linked_open',1);"
+    ));
+
+    assert_eq!(store.finish_old_attempts_page("", NOW).unwrap(), (4, None));
+    for id in ["bg_retry", "bg_obsolete", "bg_manual_no_session"] {
+        assert_eq!(
+            store.get_task(id).unwrap().unwrap().finalized_at,
+            Some(DUE),
+            "{id}"
+        );
+    }
+    assert_eq!(
+        store
+            .get_task("bg_young_retry")
+            .unwrap()
+            .unwrap()
+            .finalized_at,
+        Some(DUE + 1)
+    );
+    for id in [
+        "bg_young_obsolete",
+        "bg_manual_promptable",
+        "bg_linked_open",
+        "bg_recent",
+    ] {
+        assert_eq!(
+            store.get_task(id).unwrap().unwrap().finalized_at,
+            None,
+            "{id}"
+        );
+    }
+    store
+        .with_read(|c| {
+            assert!(!c
+                .prepare("SELECT 1 FROM entorhinal_session_sync WHERE op='end'")?
+                .exists([])?);
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(expire(&store, 30), 3);
+    assert!(deleted(&store, "bg_retry"));
+    assert!(deleted(&store, "bg_obsolete"));
+    assert!(deleted(&store, "bg_manual_no_session"));
+    assert!(!deleted(&store, "bg_young_retry"));
+}
+
+#[test]
 fn a_setting_of_zero_days_deletes_the_texts_of_settled_work() {
     let scratch = ScratchDir::new("task-text-zero-days");
     let store = open(&scratch);

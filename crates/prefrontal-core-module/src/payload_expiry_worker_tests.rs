@@ -85,6 +85,7 @@ async fn each_project_keeps_the_texts_as_long_as_its_chats() {
     loop {
         match step(&store, &mut lap, NOW).await.unwrap() {
             Step::Deleted(tasks) => deleted += tasks,
+            Step::CheckedAttempts => {}
             Step::LapDone => break,
             Step::NotReady => panic!("the index is built"),
         }

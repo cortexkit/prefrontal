@@ -194,11 +194,8 @@ fn terminal_spec_orphan_sweep_settles_stale_claims_but_preserves_live_work() {
         .unwrap();
 
     drop(store);
-    let (store, short_history, changes) = reopen_with_probe(&desc);
-    assert!(
-        short_history > 0,
-        "the probe must see statement compilation"
-    );
+    let (store, repair_reads, changes) = reopen_with_probe(&desc);
+    assert!(repair_reads > 0, "the probe must see statement compilation");
     assert!(changes > 0, "the first open must repair stranded work");
     assert_eq!(
         store.get_item(&stale_slice).unwrap().unwrap().status,
@@ -246,6 +243,11 @@ fn terminal_spec_orphan_sweep_settles_stale_claims_but_preserves_live_work() {
         store.get_item(&live_graph.epic_id).unwrap().unwrap().status,
         WorkItemStatus::Open
     );
+    // The repair prepared additional queries to finish cancelled attempts.
+    // Compare steady-state sweeps so only the size of settled history differs.
+    drop(store);
+    let (store, short_history, changes) = reopen_with_probe(&desc);
+    assert_eq!(changes, 0, "repair must not repeat on a later open");
     for i in 0..96 {
         let campaign_id = format!("ct_settled_{i}");
         prepare_spec_dispatch(&store, &campaign_id);
@@ -274,5 +276,8 @@ fn terminal_spec_orphan_sweep_settles_stale_claims_but_preserves_live_work() {
         long_history, short_history,
         "cascade SQL was prepared again for settled graphs"
     );
-    assert_eq!(changes, 0, "the second open must not write any graph rows");
+    assert_eq!(
+        changes, 0,
+        "the sweep must not write any settled graph rows"
+    );
 }

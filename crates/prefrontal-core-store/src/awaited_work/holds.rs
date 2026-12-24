@@ -288,7 +288,7 @@ pub(crate) fn worker_completion_waits_conn(
 /// the claim even if an earlier read saw neither hold. A completed runner has
 /// no call left to acknowledge a published ask answer; an unanswered ask still blocks.
 pub(crate) fn claim_completing_conn(
-    c: &Connection,
+    c: &Transaction<'_>,
     background_task_id: &str,
     update: &TaskStateUpdate,
     expected_row_version: i64,
@@ -338,6 +338,18 @@ pub(crate) fn claim_completing_conn(
         // can change its delivery backfill membership.
         if update.task_state.as_deref() == Some("completed") {
             crate::manager::delivery_backfill::refresh_candidate(c, background_task_id)?;
+        }
+        if crate::manager::attempt_finalization::is_ended(
+            update
+                .task_state
+                .as_deref()
+                .or(update.status_snapshot.as_deref()),
+        ) {
+            crate::manager::attempt_finalization::finish_closed_attempt_tx(
+                c,
+                background_task_id,
+                now,
+            )?;
         }
         crate::entorhinal_session_sync::queue_ended_session_end_tx(c, background_task_id, now)?;
     }

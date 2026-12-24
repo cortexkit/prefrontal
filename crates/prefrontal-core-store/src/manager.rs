@@ -26,6 +26,7 @@ use crate::effects::settle_moot_task_intents_tx;
 use crate::slice_owner_addenda::{reject_campaign_delivery_tx, reject_unfinished_slice_tx};
 use crate::{AlfonsoCoreStore, CoreStoreError, ProjectIdentitySnapshot};
 
+pub(crate) mod attempt_finalization;
 mod completion_sweep;
 pub(crate) mod delivery_backfill;
 mod evaluation;
@@ -1090,16 +1091,6 @@ impl AlfonsoCoreStore {
             if terminal != run_close::TerminalRun::Reviewed || active {
                 return Ok(TerminalWorkItemCloseOutcome::TaskActive);
             }
-            // Preserve every field of an already-finalized execution. For a first explicit
-            // close-out, latch it along with the item and evaluation so a follow-up cannot race.
-            tx.execute(
-                "UPDATE manager_task SET finalized_at=?2,worktree_reclaimed_at=NULL,time_updated=?2,
-                    progress_json=CASE WHEN json_valid(progress_json) AND json_type(progress_json, '$.slot_prompt') = 'object' THEN json_remove(progress_json, '$.slot_prompt', '$.startupSteers') ELSE progress_json END
-                 WHERE background_task_id=?1 AND finalized_at IS NULL
-                   AND COALESCE(task_state,status_snapshot) IN
-                       ('completed','error','cancelled','interrupt')",
-                params![task_id, evaluation.created_at],
-            )?;
             tx.execute(
                 "UPDATE work_items SET status='cancelled',state_version=state_version+1,
                      completed_at=?2,updated_at=?2,cancellation_reason=?3
@@ -1107,8 +1098,7 @@ impl AlfonsoCoreStore {
                 params![item_id, evaluation.created_at, evaluation.outcome],
             )?;
             record_evaluation_tx(&tx, evaluation)?;
-            crate::session_scope::refresh_closed_task_scope_tx(&tx, task_id, evaluation.created_at)?;
-            crate::entorhinal_session_sync::queue_ended_session_end_tx(&tx, task_id, evaluation.created_at)?;
+            attempt_finalization::finish_item_attempts_tx(&tx, &item_id, evaluation.created_at)?;
             tx.commit()?;
             Ok(TerminalWorkItemCloseOutcome::Closed)
         })
@@ -3558,20 +3548,15 @@ impl ManagerTaskStore for AlfonsoCoreStore {
             // First-writer-wins: only stamp when still NULL, so a concurrent second finalize/discard
             // sees changed == 0 and reports already_finalized (no double worktree teardown).
             let tx = crate::board_generations::transaction(c)?;
-            let changed = tx.execute(
-                "UPDATE manager_task
-                 SET finalized_at = ?2, worktree_reclaimed_at = NULL, time_updated = ?2,
-                     progress_json=CASE WHEN json_valid(progress_json) AND json_type(progress_json, '$.slot_prompt') = 'object' THEN json_remove(progress_json, '$.slot_prompt', '$.startupSteers') ELSE progress_json END
-                 WHERE background_task_id = ?1 AND finalized_at IS NULL",
-                params![background_task_id, finalized_at],
+            let changed = attempt_finalization::mark_finalized_tx(
+                &tx,
+                background_task_id,
+                finalized_at,
+                Some(finalized_at),
+                finalized_at,
             )?;
-            if changed > 0 {
-                crate::session_scope::refresh_task_scope_tx(&tx, background_task_id, finalized_at)?;
-                run_close::settle_finished_task_tx(&tx, background_task_id, finalized_at)?;
-                crate::entorhinal_session_sync::queue_ended_session_end_tx(&tx, background_task_id, finalized_at)?;
-            }
             tx.commit()?;
-            Ok(changed > 0)
+            Ok(changed.is_some())
         })
         .map_err(err)
     }
@@ -4080,12 +4065,16 @@ impl AlfonsoCoreStore {
                 let mut result = FinalizeLatchResult::new(FinalizeLatchOutcome::Latched);
                 match disposition {
                     FinalizeDisposition::Accept if completed => {
-                        tx.execute(
+                        if let Some(item) = tx.query_row(
                             "UPDATE work_items
                              SET status='done',completed_at=?1,updated_at=?1,delivery_execution_id=?2
-                             WHERE id=(SELECT item_id FROM work_dispatch_intent WHERE bg_task_id=?2)",
+                             WHERE id=(SELECT item_id FROM work_dispatch_intent WHERE bg_task_id=?2)
+                             RETURNING id",
                             params![now, background_task_id],
-                        )?;
+                            |row| row.get::<_, String>(0),
+                        ).optional()? {
+                            attempt_finalization::finish_item_attempts_tx(&tx, &item, now)?;
+                        }
                         tx.execute(
                             "UPDATE work_dispatch_intent SET state='settled',settled_at=?1
                              WHERE bg_task_id=?2",

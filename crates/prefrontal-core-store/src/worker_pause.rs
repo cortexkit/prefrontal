@@ -607,6 +607,7 @@ impl AlfonsoCoreStore {
             crate::entorhinal_session_sync::queue_ended_session_end_tx(&tx, id, now)?;
             crate::task_run_heartbeat::replace_run_in_transaction(&tx, id, run_json, now)?;
             end_task_pause_conn(&tx, id, "completed_on_resume", now)?;
+            crate::manager::attempt_finalization::finish_closed_attempt_tx(&tx, id, now)?;
             tx.commit_input()?;
             Ok(TaskCasOutcome::Applied { row_version:version+1 })
         })
