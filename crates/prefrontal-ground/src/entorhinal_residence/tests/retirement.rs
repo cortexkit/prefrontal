@@ -520,7 +520,7 @@ async fn two_candidates_trip_once_and_later_single_candidate_stays_protected() {
         .is_some());
     let count_notices = || {
         let db = rusqlite::Connection::open(root.path().join("store.db")).unwrap();
-        db.query_row("SELECT count(*) FROM user_notice WHERE sender_kind='system' AND key=?1 AND update_count=1 AND title='Prefrontal kept several agents'' sessions after a location report'", [NOTICE_KEY], |row| row.get::<_, i64>(0)).unwrap()
+        db.query_row("SELECT count(*) FROM user_notice WHERE sender_kind='system' AND key=?1 AND update_count=1 AND title='Several Fonsos were reported on another computer at once'", [NOTICE_KEY], |row| row.get::<_, i64>(0)).unwrap()
     };
     assert_eq!(count_notices(), 1);
 

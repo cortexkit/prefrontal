@@ -399,7 +399,7 @@ where
     {
         return HireReply::Refused {
             code: HIERARCHY_UNAVAILABLE.into(),
-            detail: Some("A head reporting to another head needs a newer Entorhinal on this computer. Hire it without Reports to, or try again after Entorhinal is updated.".into()),
+            detail: Some("A Fonso that reports to another one needs a newer version of CortexKit on this computer. Hire it without Reports to, or update CortexKit and try again.".into()),
             dependency: None,
             private_persona: Default::default(),
         };
@@ -825,7 +825,7 @@ async fn set_hire_supervisor(
             match store.record_hire_post_create_refusal(
                 &request.request_key,
                 error.code,
-                "Entorhinal refused to set who the new Fonso reports to. Change Reports to on its details page, or ask for help if it refuses again.".into(),
+                "Who the new Fonso reports to couldn't be set. Change Reports to on its details page.".into(),
                 now_ms(),
             ) {
                 Ok(reply) => Err(reply),

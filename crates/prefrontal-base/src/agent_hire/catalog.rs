@@ -491,7 +491,7 @@ pub(super) fn refusal(code: &str, detail: Option<Value>) -> Option<ErrorBody> {
             "A module refused to install this persona's packages, so no Fonso was hired."
         }
         "kind_not_allowed" => "That catalog package isn't a persona, so no Fonso was hired. Pick a persona package, or leave the persona out to use the default.",
-        _ => "Entorhinal refused this catalog persona hire, so no Fonso was hired.",
+        _ => "The hire with this persona was refused, so no Fonso was hired.",
     };
     let mut error = ErrorBody::new(code, message);
     error.detail = detail;

@@ -1723,7 +1723,7 @@ fn assert_create_refusal_logged(
 }
 
 const CATALOG_ROLE_SHAPE_MESSAGE: &str =
-    "Entorhinal refused this catalog persona hire, so no Fonso was hired.";
+    "The hire with this persona was refused, so no Fonso was hired.";
 
 #[tokio::test]
 async fn role_shape_reader_hire_app_projects_refusals() {

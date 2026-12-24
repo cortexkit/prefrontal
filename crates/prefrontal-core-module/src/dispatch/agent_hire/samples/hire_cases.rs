@@ -446,7 +446,7 @@ pub(super) async fn collect(f: &Fixture, samples: &mut Samples) -> Hired {
     );
     assert_eq!(
         refused["detail"],
-        "A head reporting to another head needs a newer Entorhinal on this computer. Hire it without Reports to, or try again after Entorhinal is updated."
+        "A Fonso that reports to another one needs a newer version of CortexKit on this computer. Hire it without Reports to, or update CortexKit and try again."
     );
     assert!(!f
         .relay
@@ -727,7 +727,7 @@ pub(super) async fn collect(f: &Fixture, samples: &mut Samples) -> Hired {
         if !code.is_empty() {
             assert_eq!(
                 reply["detail"],
-                "Entorhinal refused to set who the new Fonso reports to. Change Reports to on its details page, or ask for help if it refuses again."
+                "Who the new Fonso reports to couldn't be set. Change Reports to on its details page."
             );
             let stored = f.store().hire_request(key).unwrap().unwrap();
             assert_eq!(json!(stored.terminal_reply().unwrap()), reply);

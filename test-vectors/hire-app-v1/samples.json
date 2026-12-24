@@ -3289,7 +3289,7 @@
     "reply": {
       "result": {
         "code": "invalid_supervisor",
-        "detail": "Entorhinal refused to set who the new Fonso reports to. Change Reports to on its details page, or ask for help if it refuses again.",
+        "detail": "Who the new Fonso reports to couldn't be set. Change Reports to on its details page.",
         "state": "refused"
       }
     },
@@ -3318,7 +3318,7 @@
     "reply": {
       "result": {
         "code": "workspace_head_hierarchy_unavailable",
-        "detail": "A head reporting to another head needs a newer Entorhinal on this computer. Hire it without Reports to, or try again after Entorhinal is updated.",
+        "detail": "A Fonso that reports to another one needs a newer version of CortexKit on this computer. Hire it without Reports to, or update CortexKit and try again.",
         "state": "refused"
       }
     },
@@ -3347,7 +3347,7 @@
     "reply": {
       "result": {
         "code": "invalid_supervisor",
-        "detail": "Entorhinal refused to set who the new Fonso reports to. Change Reports to on its details page, or ask for help if it refuses again.",
+        "detail": "Who the new Fonso reports to couldn't be set. Change Reports to on its details page.",
         "state": "refused"
       }
     },
@@ -3376,7 +3376,7 @@
     "reply": {
       "result": {
         "code": "unknown_op",
-        "detail": "Entorhinal refused to set who the new Fonso reports to. Change Reports to on its details page, or ask for help if it refuses again.",
+        "detail": "Who the new Fonso reports to couldn't be set. Change Reports to on its details page.",
         "state": "refused"
       }
     },
@@ -3405,7 +3405,7 @@
     "reply": {
       "result": {
         "code": "supervisor_cycle",
-        "detail": "Entorhinal refused to set who the new Fonso reports to. Change Reports to on its details page, or ask for help if it refuses again.",
+        "detail": "Who the new Fonso reports to couldn't be set. Change Reports to on its details page.",
         "state": "refused"
       }
     },

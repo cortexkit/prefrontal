@@ -452,7 +452,7 @@ fn person_and_proposer_requester_mismatches_are_generic_final_refusals() {
         assert!(!retryable_upstream(&error.code), "{name}");
         assert_eq!(
             refusal(&error.code, error.detail).unwrap().message,
-            "Entorhinal refused this catalog persona hire, so no Fonso was hired.",
+            "The hire with this persona was refused, so no Fonso was hired.",
             "{name}"
         );
     }
@@ -558,8 +558,7 @@ fn v142_refusal_codes_classify_through_the_hire_mapping() {
         .map(|code| {
             let retry = retryable_upstream(code);
             let known = refusal(code, None).is_some_and(|error| {
-                error.message
-                    != "Entorhinal refused this catalog persona hire, so no Fonso was hired."
+                error.message != "The hire with this persona was refused, so no Fonso was hired."
             });
             format!("{code}: retryable={retry} dedicated={known}")
         })

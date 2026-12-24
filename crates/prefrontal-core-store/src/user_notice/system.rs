@@ -376,7 +376,7 @@ pub(crate) fn stalled_move(
     let content = UserNoticeContent {
         title: format!("{name}'s move to another computer has not finished"),
         body: Some(format!(
-            "{name} now runs on another computer, but that computer has not confirmed that it has the agent's data, one hour after the move started (move {cut}). Prefrontal keeps the copy on this computer unchanged and does not delete it."
+            "{name} now runs on another computer, but that computer has not confirmed that it has the agent's data, one hour after the move started (move {cut}). The copy on this computer stays as it is and isn't deleted."
         )),
         severity: "attention".into(),
         key: None,
@@ -461,7 +461,7 @@ impl AlfonsoCoreStore {
         let content = UserNoticeContent {
             title: "Old board history couldn't be converted".into(),
             body: Some(format!(
-                "Prefrontal couldn't convert part of this agent's old board history (room {}, from entry {}). That history stays in the old room, and prefrontal won't clean up old board rooms until it's resolved. The agent's current board isn't affected.",
+                "Part of this Fonso's old board history couldn't be converted (room {}, from entry {}). It stays in the old room, and old board rooms aren't cleaned up until it's resolved. The Fonso's current board isn't affected.",
                 room.room_id, room.seq
             )),
             severity: "attention".into(),
@@ -511,8 +511,8 @@ impl AlfonsoCoreStore {
 
     pub fn raise_remote_head_retirement_breaker(&self, now: i64) -> Result<(), CoreStoreError> {
         let content = UserNoticeContent {
-            title: "Prefrontal kept several agents' sessions after a location report".into(),
-            body: Some("Entorhinal reported that two or more agents on this computer now run on another computer, in the same check. That is not a normal move, so prefrontal ended none of their sessions. Until prefrontal restarts, it ends no session for a move. Check where each agent runs with `ck agents where <name>`. If an agent really moved, restart prefrontal after its move finishes.".into()),
+            title: "Several Fonsos were reported on another computer at once".into(),
+            body: Some("Two or more Fonsos of this computer were reported on another computer in the same check. That isn't a normal move, so none of their chats here was ended, and none is ended for a move until Agent Coordination restarts. Check where each one runs with `ck agents where <name>`. If one really moved, restart Agent Coordination after its move finishes.".into()),
             severity: "attention".into(),
             key: None,
             attachments: None,
@@ -531,7 +531,7 @@ impl AlfonsoCoreStore {
             resolve_system_notice(
                 conn,
                 &SystemNoticePrefix::RemoteHeadRetirement.key("breaker"),
-                "Prefrontal restarted, so moved sessions end normally again.",
+                "Agent Coordination restarted, so chats of moved Fonsos end normally again.",
                 now,
             )
         })
