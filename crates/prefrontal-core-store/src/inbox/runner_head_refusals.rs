@@ -80,6 +80,22 @@ pub(super) fn agent_held(c: &Connection, item: &str) -> rusqlite::Result<bool> {
         [item], |row| row.get(0))
 }
 
+/// Let every head that is held because its runner refused the scope be tried
+/// once more after a start. The refused send itself is where core takes over a
+/// scope that the runner kept (`take_scope_frozen_by_runner`), and a build that
+/// couldn't do so yet has left its heads held. A send refused again puts the
+/// hold back; the notice stays open until one lands.
+pub(super) fn release_scope_holds(c: &Connection) -> rusqlite::Result<usize> {
+    c.execute(
+        "UPDATE runner_head_delivery_refusals AS h SET host_refused=0
+         WHERE h.host_refused=1 AND EXISTS (
+             SELECT 1 FROM inbox_item i JOIN inbox_target_refusal r USING(item_id)
+             WHERE i.target_kind='head' AND i.target_id=h.agent_id AND i.state='pending'
+               AND r.code='scope_owner_mismatch')",
+        [],
+    )
+}
+
 impl AlfonsoCoreStore {
     /// Account admission refuses the bundle before writing, and blocks other
     /// bundles on the same head binding and model until its next check.

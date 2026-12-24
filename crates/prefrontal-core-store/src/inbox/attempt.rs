@@ -1442,6 +1442,7 @@ impl AlfonsoCoreStore {
         self.with_conn(|c| {
             let tx = Transaction::new_unchecked(c, TransactionBehavior::Immediate)?;
             claim::expire_dnd(&tx, now)?;
+            super::runner_head_refusals::release_scope_holds(&tx)?;
             let ids = tx.prepare("SELECT attempt_id FROM inbox_attempt WHERE phase IN ('claimed','ready')")?
                 .query_map([], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
             for id in ids { abandon(&tx,&id,now)?; }

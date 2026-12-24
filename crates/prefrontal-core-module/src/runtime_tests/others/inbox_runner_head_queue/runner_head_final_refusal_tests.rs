@@ -1062,6 +1062,17 @@ async fn thalamus_session_retention_inbox_permanent_refusals_wait_for_the_owner(
             "{code}"
         );
         assert!(notice(&f, "head").unwrap().body.unwrap().contains(&code));
+
+        // A start tries a head refused over its scope once more, because core
+        // can take that scope over. The other two still wait for the owner.
+        f.store.inbox_recover_attempts(10_000_001).unwrap();
+        *sender.reply.lock().unwrap() = Ok(json!({"state":"active"}));
+        let sent = send_at(&f, &clock, "head", 10_000_002).await.is_some();
+        assert_eq!(sent, code == "scope_owner_mismatch", "{code}");
+        if sent {
+            assert_eq!(f.item(&item).state, ItemState::Landed);
+            assert!(notice(&f, "head").unwrap().resolved_at.is_some());
+        }
     }
 }
 
