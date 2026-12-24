@@ -30,7 +30,8 @@ mod environment;
 
 mod git;
 pub use git::{
-    git_path, git_path_str, git_relative_key, native_git_command, GitDeveloperToolsUnavailable,
+    git_at_least, git_path, git_path_str, git_relative_key, native_git_command,
+    GitDeveloperToolsUnavailable,
 };
 #[cfg(target_os = "macos")]
 mod git_macos;

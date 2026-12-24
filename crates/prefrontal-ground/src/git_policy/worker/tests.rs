@@ -441,6 +441,9 @@ fn recorded_registration_ignores_replaced_checkout_pointer() {
 
 #[test]
 fn add_uses_recorded_attributes_instead_of_checkout_attributes() {
+    if !prefrontal_process::git_at_least(2, 41) {
+        return; // Older versions have no option for it.
+    }
     let f = Fixture::new();
     git(&f.primary, &["config", "core.autocrlf", "false"]);
     fs::write(

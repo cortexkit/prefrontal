@@ -7593,6 +7593,60 @@ fn settle_300_changed_files_uses_bounded_git_invocations() {
     std::fs::remove_dir_all(repo).unwrap();
 }
 
+/// Git before 2.40 can't be told the merge base, so it gets one from two
+/// throwaway commits. The tests run with a newer Git, so both ways are compared.
+#[test]
+fn a_virtual_merge_is_the_same_when_git_cannot_be_told_the_base() {
+    let repo = unique_tmp("wt-virtual-merge-base");
+    let base = init_repo(&repo);
+    fixture_git(&repo, &["checkout", "-qb", "delivery"]);
+    let tip = fixture_commit(&repo, "delivered.txt", "delivery\n");
+    fixture_git(&repo, &["checkout", "-q", "main"]);
+    let other = fixture_commit(&repo, "other.txt", "main\n");
+    // The delivery is in the history, but its file isn't in the tree.
+    let tree = format!("{other}^{{tree}}");
+    let dropped = fixture_git(
+        &repo,
+        &[
+            "commit-tree",
+            &tree,
+            "-p",
+            &other,
+            "-p",
+            &tip,
+            "-m",
+            "dropped",
+        ],
+    );
+    let conflicting = fixture_commit(&repo, "delivered.txt", "main\n");
+    let path = repo.to_string_lossy();
+    let objects = git_commands::MergeObjects::for_raw(&path).unwrap();
+    for (merged, clean) in [(&other, true), (&dropped, true), (&conflicting, false)] {
+        let read = |takes_base| {
+            let output =
+                delivery_tree::virtual_merge(&objects, &path, &base, [merged, &tip], takes_base)
+                    .unwrap();
+            assert_eq!(output.status.success(), clean, "{output:?}");
+            let text = String::from_utf8(output.stdout).unwrap();
+            let mut fields = text.split_terminator('\0');
+            let tree = fields.next().unwrap().to_owned();
+            let conflicts = delivery_tree::merge_tree_conflict_paths(fields)
+                .map(|paths| paths.into_keys().collect::<Vec<_>>());
+            (tree, conflicts)
+        };
+        let without = read(false);
+        assert!(clean || without.1.as_deref() == Some(&["delivered.txt".to_owned()][..]));
+        if prefrontal_process::git_at_least(2, 40) {
+            assert_eq!(read(true).1, without.1);
+            // The markers inside a conflicting file name the two commits.
+            if clean {
+                assert_eq!(read(true).0, without.0);
+            }
+        }
+    }
+    std::fs::remove_dir_all(repo).unwrap();
+}
+
 #[test]
 fn manifest_blob_batches_preserve_sizes_missing_paths_and_lossy_text() {
     let repo = unique_tmp("wt-manifest-batches");

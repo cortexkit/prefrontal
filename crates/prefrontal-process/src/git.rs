@@ -1,4 +1,4 @@
-use std::{borrow::Cow, ffi::OsStr, fmt, io, path::Path};
+use std::{borrow::Cow, ffi::OsStr, fmt, io, path::Path, sync::OnceLock};
 
 #[cfg(windows)]
 const LONG_PATHS_CONFIG: [&str; 2] = ["-c", "core.longpaths=true"];
@@ -49,6 +49,25 @@ impl crate::Command {
         }
         Ok(())
     }
+}
+
+/// Whether the default Git is at least version `major.minor`. Debian 12 and older
+/// macOS Command Line Tools still have 2.39, which refuses options that newer
+/// ones take. A version that can't be read counts as new enough, so that Git's
+/// own message says what is wrong; it is read again the next time.
+pub fn git_at_least(major: u32, minor: u32) -> bool {
+    static VERSION: OnceLock<(u32, u32)> = OnceLock::new();
+    let version = VERSION.get().copied().or_else(|| {
+        let output = crate::Command::git().arg("--version").output().ok()?;
+        let read = git_version(std::str::from_utf8(&output.stdout).ok()?)?;
+        Some(*VERSION.get_or_init(|| read))
+    });
+    version.is_none_or(|version| version >= (major, minor))
+}
+
+fn git_version(text: &str) -> Option<(u32, u32)> {
+    let mut numbers = text.strip_prefix("git version ")?.split(['.', ' ', '\n']);
+    Some((numbers.next()?.parse().ok()?, numbers.next()?.parse().ok()?))
 }
 
 /// Start Git for fixtures that deliberately use the native spawn route.
@@ -102,6 +121,22 @@ mod tests {
         let expected: &[&str] = &[];
         assert!(wrapped.get_args().eq(expected.iter().map(OsStr::new)));
         assert!(native.get_args().eq(expected.iter().map(OsStr::new)));
+    }
+
+    #[test]
+    fn the_version_is_read_from_every_builds_spelling() {
+        for (text, version) in [
+            ("git version 2.39.5\n", Some((2, 39))),
+            ("git version 2.39.5 (Apple Git-154)\n", Some((2, 39))),
+            ("git version 2.51.0.windows.1\n", Some((2, 51))),
+            ("git version 2.52\n", Some((2, 52))),
+            ("git version 3.0.rc1\n", Some((3, 0))),
+            ("xcode-select: note: no developer tools were found\n", None),
+        ] {
+            assert_eq!(git_version(text), version, "{text}");
+        }
+        assert!(git_at_least(2, 0));
+        assert!(!git_at_least(99, 0));
     }
 
     #[test]

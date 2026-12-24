@@ -357,7 +357,13 @@ impl WorkerGit {
                 matches!(base.len(), 40 | 64) && base.bytes().all(|b| b.is_ascii_hexdigit())
             });
             let base = base.ok_or("worker Git needs a recorded base commit for attributes")?;
-            command.arg(format!("--attr-source={base}"));
+            // An older Git refuses the option and reads the checkout's own
+            // attributes. With those a worker can change line endings and choose
+            // among the filters of the person's own configuration, but it can't
+            // name a program: the checkout's configuration is sealed.
+            if prefrontal_process::git_at_least(2, 41) {
+                command.arg(format!("--attr-source={base}"));
+            }
         }
         Ok(command)
     }
