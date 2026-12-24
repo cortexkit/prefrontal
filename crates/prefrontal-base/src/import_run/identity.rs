@@ -117,6 +117,7 @@ pub(super) async fn create(
                 .as_deref()
                 .is_some_and(catalog::is_install_refusal) =>
         {
+            tracing::warn!(detail = ?error.detail, "the catalog refused an import's install");
             install_failed(
                 error.upstream_code.as_deref().unwrap_or(error.code),
                 Some(&error.message),

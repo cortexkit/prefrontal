@@ -297,6 +297,8 @@ async fn prepare_inner(
     let value = match result {
         Ok(Ok(value)) => value,
         Ok(Err(RelayFailure::Refused(error) | RelayFailure::VerifiedEntorhinalRefusal(error))) => {
+            // The detail names the module that refused, and nobody else logs it.
+            tracing::warn!(package = %package.package, code = %error.code, detail = ?error.detail, "the catalog refused to prepare a hire");
             return Err(refusal(&error.code, error.detail)
                 .unwrap_or_else(|| unprepared(&format!("{}: {}", error.code, error.message))));
         }
