@@ -107,11 +107,20 @@ fn fixture(source: &str) -> crate::CoreHandler {
 
 /// A chat that switched with sealed history before.
 pub(crate) fn commit_sealed_switch(store: &AlfonsoCoreStore) {
+    commit_switch_with_parts(
+        store,
+        json!([{
+            "store": THALAMUS, "locator": "part", "incarnation": "one", "position": "at-5",
+            "first": 1, "tag_before": 0, "through": {"ordinal": 5, "mid": "m5", "tag_checkpoint": 5},
+        }]),
+    );
+}
+
+fn commit_switch_with_parts(store: &AlfonsoCoreStore, parts: Value) {
     let source = json!(store.runner_head_binding(AGENT).unwrap().unwrap()).to_string();
-    let sealed = json!({"fits": true, "through": {"mid": "m9", "source_entry": 9}, "parts": [{
-        "store": THALAMUS, "locator": "part", "incarnation": "one", "position": "at-5",
-        "first": 1, "tag_before": 0, "through": {"ordinal": 5, "mid": "m5", "tag_checkpoint": 5},
-    }]});
+    let sealed = json!({
+        "fits": true, "through": {"mid": "m9", "source_entry": 9}, "parts": parts,
+    });
     store
         .with_board_write_for_test(|c| {
             c.execute(
@@ -283,6 +292,22 @@ async fn the_limits_are_announced_only_before_the_first_sealed_move() {
         .unwrap();
 }
 
+/// A switch that found nothing closed took nothing away, so the next one may be
+/// the first that does.
+#[tokio::test]
+async fn the_limits_are_still_announced_after_a_move_without_parts() {
+    let handler = fixture("opencode2");
+    let store = &handler.state().unwrap().store;
+    commit_switch_with_parts(store, json!([]));
+    let list = listed(store, &Sealing::new()).await;
+    assert_eq!(entry(&list, "claude-code")["notice"], FIRST_SEALED_NOTICE);
+    let refused = start_with(store, start_params("claude-code"), &Sealing::new())
+        .await
+        .unwrap_err();
+    assert_eq!(refused.0, "switch_notice_required");
+    start(store, "claude-code", &Sealing::new()).await.unwrap();
+}
+
 #[tokio::test]
 async fn a_chat_that_cant_leave_its_parts_is_refused_by_name_and_never_copied() {
     use HistoryRefusal::*;
@@ -355,7 +380,6 @@ async fn the_status_counts_sealed_messages_only_while_it_seals() {
             "export",
             "import",
             "check",
-            "code_history",
             "move_memory",
             "first_view",
             "start",

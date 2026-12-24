@@ -611,6 +611,39 @@ fn magic_context_follows_only_when_the_catalog_says_so() {
     ));
 }
 
+/// The list of a chat of which nothing is closed has no border. Magic Context
+/// takes it with the view that the old chat had, which can drop results long
+/// before anything is summarized. We hand on its description only.
+#[test]
+fn a_move_list_without_a_border_keeps_a_view_without_a_cut() {
+    use cortexkit_role_compaction::view::{Edit, EditOp, View};
+
+    let mut value: Value =
+        serde_json::from_slice(&sample_bytes(LISTS, "move-single.json")).unwrap();
+    value.as_object_mut().unwrap().remove("sealed_through");
+    for ordinal in [
+        "/messages/0/entry/ordinal",
+        "/messages/0/source/0/ordinal",
+        "/newest/ordinal",
+        "/source_newest/ordinal",
+    ] {
+        *value.pointer_mut(ordinal).unwrap() = json!(1);
+    }
+    let dropped = |part: &str| {
+        let op = EditOp::Drop {
+            mid: "msg-1651".into(),
+            part: Some(part.into()),
+        };
+        Edit::new(1, op)
+    };
+    let view = View::seal(1, vec![dropped("result-one"), dropped("result-two")]);
+    value["view"] = json!(view);
+    let list: move_list::MoveList = serde_json::from_value(value).unwrap();
+    assert_eq!(list.border(), None);
+    assert_eq!(list.view, Some(view));
+    assert_eq!(move_list::check(&list), Ok(()));
+}
+
 /// Magic Context reads the list itself. For each recorded bad list, the code the
 /// contract gives it must reach the person as it is and stop the switch.
 #[test]

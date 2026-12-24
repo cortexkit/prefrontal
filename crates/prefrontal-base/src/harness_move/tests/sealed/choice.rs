@@ -26,7 +26,17 @@ fn a_chat_that_depends_on_nothing_is_sealed_when_everyone_can_and_copied_otherwi
     };
     assert_eq!(choose_history(everyone), Ok(SwitchHistory::Sealed));
     let blind = stores("broca", &["broca"]);
+    // An earlier switch that found nothing closed left nothing behind.
+    let moved_whole = HistoryFacts {
+        stored_parts: Some(&[]),
+        ..everyone
+    };
+    assert_eq!(choose_history(moved_whole), Ok(SwitchHistory::Sealed));
     for facts in [
+        HistoryFacts {
+            source: None,
+            ..moved_whole
+        },
         HistoryFacts {
             source: None,
             ..everyone
@@ -58,7 +68,7 @@ fn a_chat_that_depends_on_its_parts_is_sealed_or_refused_by_name_but_never_copie
         (Some(&parts[..]), false),
         (Some(&parts[..]), true),
         (None, true),
-        (Some(&empty[..]), false),
+        (Some(&empty[..]), true),
     ] {
         let everyone = HistoryFacts {
             stored_parts,

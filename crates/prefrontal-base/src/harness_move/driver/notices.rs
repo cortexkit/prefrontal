@@ -1,7 +1,16 @@
 use super::*;
 use crate::harness_move::{ports::CallResult, start::harness_title};
 
-pub(super) const DONE_TEXT: &str = "The person moved you to another harness. Your conversation came with you, so carry on where you left off.";
+macro_rules! done_text {
+    () => {
+        "The person moved you to another harness. Your conversation came with you, so carry on where you left off."
+    };
+}
+const DONE_TEXT: &str = done_text!();
+const DONE_WITHOUT_UNDO_TEXT: &str = concat!(
+    done_text!(),
+    " Your undo history didn't come along, so you can't undo file changes from before the move."
+);
 const STUCK_TEXT: &str = "Moving this Fonso to another harness stopped before it finished. Open its details page to see why and try again.";
 const PERSON_WRAP_UP_STALLED_TEXT: &str = "Moving this Fonso to another harness stopped: Magic Context's summary of its history made no progress for an hour. Nothing moved, and the Fonso gets its messages again. Try the move again later.";
 const ALFONSO_WRAP_UP_STALLED_TEXT: &str = "The person's move of you to another harness stopped before anything moved, because summarizing your history stalled. You stay where you are, so carry on.";
@@ -78,6 +87,15 @@ fn pause_texts(code: &str) -> PauseTexts {
     }
 }
 
+/// What the Fonso reads first in its new chat.
+pub(super) fn done_text(row: &HarnessSwitch) -> &'static str {
+    if postpoint::undo_history_left_behind(row) {
+        DONE_WITHOUT_UNDO_TEXT
+    } else {
+        DONE_TEXT
+    }
+}
+
 impl Driver<'_> {
     pub(super) async fn deliver_notices(&self, saved: &Notify) {
         let mut wake = self.wake.clone();
@@ -142,7 +160,7 @@ impl Driver<'_> {
             }
             Notice::Done => {
                 let key = format!("{}:done", self.id);
-                self.await_notice(port.alfonso_done(agent, &key, DONE_TEXT))
+                self.await_notice(port.alfonso_done(agent, &key, done_text(row)))
                     .await?;
                 self.store()
                     .mark_app_runner_head_switch_done_notice_sent(self.id, self.now())?;

@@ -45,6 +45,15 @@ impl Driver<'_> {
             }) => {
                 self.finish_wrapup(row, WrapUpEnd::Finished(through_message_id))?;
             }
+            // Usual for a young chat: nothing is summarized, so nothing is closed
+            // either. A sealed switch then moves every message.
+            Answer::Accepted(WrapUpStart::NothingToDo {
+                through_message_id: None,
+            }) if is_sealed(row) => {
+                self.advance(SwitchStep::WrapUp, SwitchStep::Export)?;
+            }
+            // A copy can't go on: the call that writes the chat in the new harness's
+            // form has to name the last summarized message.
             Answer::Accepted(WrapUpStart::NothingToDo {
                 through_message_id: None,
             }) => {

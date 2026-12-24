@@ -45,10 +45,6 @@
             "state": "pending"
           },
           {
-            "name": "code_history",
-            "state": "pending"
-          },
-          {
             "name": "move_memory",
             "state": "pending"
           },

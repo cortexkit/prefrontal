@@ -3,7 +3,8 @@
 //! The runner that wrote closed messages keeps them in sealed parts. A sealed
 //! switch hands the next runner the list of those parts and moves only the
 //! messages after the last one. The list of the newest committed sealed switch
-//! is the only record of where a chat's older messages are.
+//! is the only record of where a chat's older messages are. It is empty while
+//! nothing of the chat is closed; the switch then moves every message.
 
 use super::{
     app_switch_steps, initial_step_states, load_app, start_abort, write_call_reply, FreezeBlocker,
@@ -49,6 +50,7 @@ pub struct NewestMessage {
 /// What a source answers once it froze a chat for a sealed switch.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct SealedHistory {
+    /// Empty when nothing of the chat is closed yet.
     pub parts: Vec<SealedPart>,
     /// Whether the messages in use fit the new model without another summary.
     pub fits: bool,
@@ -118,8 +120,9 @@ pub(in crate::runner_head::switch_harness) fn copy_can_move(
 }
 
 /// Whether the chat's older messages exist only in sealed parts, so that a copy
-/// of the chat would lose them: a sealed switch of this chat was committed, or
-/// its runner once refused to move it without its parts.
+/// of the chat would lose them: a sealed switch of this chat was committed with
+/// at least one part, or its runner once refused to move it without its parts.
+/// A committed sealed switch whose list is missing counts as one with parts.
 pub(crate) fn chat_depends_on_parts(
     c: &Connection,
     agent: &str,
@@ -128,7 +131,8 @@ pub(crate) fn chat_depends_on_parts(
 ) -> rusqlite::Result<bool> {
     c.query_row(
         "SELECT EXISTS(SELECT 1 FROM runner_head_harness_switch
-          WHERE agent_id=?1 AND ((phase='committed' AND history='sealed')
+          WHERE agent_id=?1 AND ((phase='committed' AND history='sealed'
+              AND coalesce(json_array_length(sealed_json,'$.parts'),1)>0)
             OR (json_extract(abort_detail_json,'$.code')='sealed_history_required'
                 AND json_extract(source_binding_json,'$.harness')=?2
                 AND json_extract(source_binding_json,'$.native_session')=?3)))",
@@ -438,8 +442,9 @@ impl AlfonsoCoreStore {
         })
     }
 
-    /// The sealed parts that hold the agent's older messages, oldest first, or
-    /// `None` when no sealed switch of it was committed. A committed sealed
+    /// The sealed parts that hold the agent's older messages, oldest first. The
+    /// list is empty when the last sealed switch found nothing closed, and
+    /// `None` when no sealed switch of the agent was committed. A committed sealed
     /// switch without its list is an error, never "no parts": a caller that
     /// took it for none would copy the chat without its older messages.
     pub fn runner_head_sealed_parts(

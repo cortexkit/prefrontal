@@ -9,7 +9,8 @@ use super::ports::{PartEnd, SealedPart, SealedStores};
 /// What the choice between the two kinds of switch depends on.
 #[derive(Clone, Copy, Debug)]
 pub struct HistoryFacts<'a> {
-    /// The parts of the chat's newest committed sealed switch.
+    /// The parts of the chat's newest committed sealed switch. The list is empty
+    /// when nothing of the chat was closed by then.
     pub stored_parts: Option<&'a [SealedPart]>,
     /// The chat's runner refused earlier to move it without its parts.
     pub runner_requires_parts: bool,
@@ -45,11 +46,14 @@ impl HistoryRefusal {
 pub fn choose_history(facts: HistoryFacts<'_>) -> Result<SwitchHistory, HistoryRefusal> {
     match sealing_obstacle(&facts) {
         None => Ok(SwitchHistory::Sealed),
-        Some(_) if facts.stored_parts.is_none() && !facts.runner_requires_parts => {
-            Ok(SwitchHistory::Copy)
-        }
-        Some(refusal) => Err(refusal),
+        Some(refusal) if depends_on_parts(&facts) => Err(refusal),
+        Some(_) => Ok(SwitchHistory::Copy),
     }
+}
+
+/// A switch with an empty list moved the whole chat, so nothing stayed behind.
+fn depends_on_parts(facts: &HistoryFacts<'_>) -> bool {
+    facts.runner_requires_parts || facts.stored_parts.is_some_and(|parts| !parts.is_empty())
 }
 
 fn sealing_obstacle(facts: &HistoryFacts<'_>) -> Option<HistoryRefusal> {
@@ -69,12 +73,13 @@ fn sealing_obstacle(facts: &HistoryFacts<'_>) -> Option<HistoryRefusal> {
 
 /// Check a source's list of parts by itself and against the list the chat was
 /// committed with, and name the rule it breaks. A list that lost or changed an
-/// older part would lose that part's messages for good.
+/// older part would lose that part's messages for good. An empty list says that
+/// nothing of the chat is closed yet, so it is valid only while none was saved.
 pub fn check_list(saved: Option<&[SealedPart]>, new: &[SealedPart]) -> Result<(), &'static str> {
     let new = wire_parts(new);
-    contract::check_parts(&new).map_err(|error| parts_reason(error, new.len()))?;
+    contract::check_parts(&new).map_err(parts_reason)?;
     contract::check_successor(&wire_parts(saved.unwrap_or_default()), &new)
-        .map_err(|error| successor_reason(error, new.len()))
+        .map_err(successor_reason)
 }
 
 /// The parts in the runner contract's own type.
@@ -117,10 +122,9 @@ pub fn stored_parts(parts: Vec<contract::SealedPart>) -> Vec<SealedPart> {
         .collect()
 }
 
-fn parts_reason(error: contract::PartsError, parts: usize) -> &'static str {
+fn parts_reason(error: contract::PartsError) -> &'static str {
     use contract::PartsError::*;
     match error {
-        Length if parts == 0 => "no_parts",
         Length => "too_many_parts",
         First { .. } | ThroughOrdinal { .. } => "message_numbers_broken",
         TagBefore { .. } | ThroughTagCheckpoint { .. } => "tag_numbers_broken",
@@ -128,11 +132,11 @@ fn parts_reason(error: contract::PartsError, parts: usize) -> &'static str {
     }
 }
 
-fn successor_reason(error: contract::SuccessorError, parts: usize) -> &'static str {
+fn successor_reason(error: contract::SuccessorError) -> &'static str {
     use contract::SuccessorError::*;
     match error {
         Saved(_) => "saved_parts_broken",
-        New(error) => parts_reason(error, parts),
+        New(error) => parts_reason(error),
         Removed { .. } => "part_lost",
         ChangedEarlierPart { .. } => "older_part_changed",
         ChangedLastIdentity { .. } => "last_part_replaced",

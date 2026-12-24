@@ -6,7 +6,8 @@
 //! with the agent would leave private messages on the computer for good. So the
 //! transaction that records the release of a retired agent's current session
 //! also records the release of every session the chat ran in before and of every
-//! part.
+//! part. A chat of which nothing was closed when it switched has no parts, but
+//! each session it left still holds its messages.
 //!
 //! Three rules decide the order:
 //! - A part waits until the current session is released: the runner refuses to
@@ -86,8 +87,8 @@ const MOVED: &str = "(s.phase='committed'
 
 /// Record the release of everything a retired agent's chat left behind when it
 /// switched harness. `current` is the harness and session of the chat's current
-/// session, whose own release is recorded already. A chat without sealed parts
-/// needs nothing here.
+/// session, whose own release is recorded already. A chat that was only ever
+/// copied from one harness to the next records nothing here.
 pub(crate) fn record(
     tx: &Transaction<'_>,
     agent: &str,
@@ -97,11 +98,13 @@ pub(crate) fn record(
     let agents = with_merged_agents(tx, agent)?;
     let mut parts = Vec::new();
     let mut left = Vec::new();
+    let mut left_in_place = false;
     for agent in &agents {
+        left_in_place |= left_a_session_in_place(tx, agent)?;
         parts.extend(stored_parts(tx, agent)?);
         left.extend(left_sessions(tx, agent)?);
     }
-    if parts.is_empty() {
+    if !left_in_place {
         return Ok(());
     }
     if let Some((_, session)) = current {
@@ -209,6 +212,15 @@ fn stored_parts(c: &Connection, agent: &str) -> rusqlite::Result<Vec<HistoryPart
         })
     })?
     .collect()
+}
+
+/// Whether a switch closed one of the agent's sessions without releasing it.
+fn left_a_session_in_place(c: &Connection, agent: &str) -> rusqlite::Result<bool> {
+    c.prepare_cached(&format!(
+        "SELECT EXISTS(SELECT 1 FROM runner_head_harness_switch s
+          WHERE s.agent_id=?1 AND s.history='sealed' AND {MOVED})"
+    ))?
+    .query_row([agent], |row| row.get(0))
 }
 
 fn left_sessions(c: &Connection, agent: &str) -> rusqlite::Result<Vec<RunnerHeadBinding>> {

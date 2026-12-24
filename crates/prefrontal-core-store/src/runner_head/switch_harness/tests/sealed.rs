@@ -604,6 +604,37 @@ fn a_chat_that_depends_on_its_parts_is_never_copied() {
     }
 }
 
+/// Nothing of the chat was closed when it switched, so it left no message behind.
+#[test]
+fn a_chat_that_moved_without_parts_can_be_copied_and_moved_until_its_first_part() {
+    let empty = SealedHistory {
+        parts: vec![],
+        ..history(5)
+    };
+    let (_dir, store, source) = fixture();
+    committed(&store, "whole", 2, "ses_a", Some(json!(empty)));
+    assert_eq!(store.runner_head_sealed_parts(AGENT).unwrap(), Some(vec![]));
+    assert!(!store.runner_head_chat_depends_on_parts(&source).unwrap());
+    assert!(!store.agent_move_leaves_messages_behind(AGENT).unwrap());
+    assert!(!matches!(begin_move(&store), PrepareSource::SealedHistory));
+
+    // A source that can't seal the chat this time still leaves the copy.
+    let (_dir, store, source) = fixture();
+    committed(&store, "whole", 2, "ses_a", Some(json!(empty)));
+    thawed_unsealed(&store, &source, "claude-code");
+    assert!(store.sealed_switch_can_become_copy("app").unwrap());
+
+    let (_dir, store, source) = fixture();
+    committed(&store, "whole", 2, "ses_a", Some(json!(empty)));
+    start_app(&store, &source, "claude-code");
+
+    let (_dir, store, source) = fixture();
+    committed(&store, "whole", 2, "ses_a", Some(json!(empty)));
+    committed(&store, "parts", 3, "ses_b", Some(json!(history(5))));
+    assert!(store.runner_head_chat_depends_on_parts(&source).unwrap());
+    assert!(matches!(begin_move(&store), PrepareSource::SealedHistory));
+}
+
 #[test]
 fn only_a_sealed_switch_can_go_to_pi() {
     let (_dir, store, source) = fixture();

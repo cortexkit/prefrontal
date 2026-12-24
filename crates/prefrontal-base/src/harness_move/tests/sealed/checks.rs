@@ -35,6 +35,14 @@ fn a_list_may_stay_grow_its_last_part_and_gain_parts() {
     assert_eq!(check_list(Some(&saved()), &longer), Ok(()));
 }
 
+/// Nothing of a young chat is closed. Its first part comes with a later switch.
+#[test]
+fn a_list_may_be_empty_until_the_first_part() {
+    assert_eq!(check_list(None, &[]), Ok(()));
+    assert_eq!(check_list(Some(&[]), &[]), Ok(()));
+    assert_eq!(check_list(Some(&[]), &saved()), Ok(()));
+}
+
 #[test]
 fn a_list_that_lost_changed_or_shrank_a_part_is_refused() {
     type Edit = fn(&mut Vec<SealedPart>);
@@ -42,7 +50,7 @@ fn a_list_that_lost_changed_or_shrank_a_part_is_refused() {
         ("part_lost", |parts| {
             parts.pop();
         }),
-        ("no_parts", |parts| parts.clear()),
+        ("part_lost", |parts| parts.clear()),
         ("message_numbers_broken", |parts| {
             parts.remove(0);
         }),

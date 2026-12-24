@@ -1,0 +1,84 @@
+{
+  "consumers": [
+    "desktop",
+    "phone"
+  ],
+  "replies": [
+    {
+      "switch": {
+        "agentId": "switch-app-head",
+        "cancellable": false,
+        "endedAtMs": 1700000000003,
+        "from": {
+          "harness": "opencode2",
+          "model": {
+            "model": "claude",
+            "provider": "anthropic"
+          }
+        },
+        "startedAtMs": 1700000000000,
+        "state": "aborted",
+        "step": "wrap_up",
+        "steps": [
+          {
+            "name": "hold",
+            "state": "done"
+          },
+          {
+            "name": "wrap_up",
+            "progress": {
+              "on": "account",
+              "state": "waiting",
+              "until_ms": 1700000060000,
+              "wrapup": {
+                "done_messages": 8,
+                "runs_done": 1,
+                "started_ms": 1700000000001,
+                "total_messages": 20
+              }
+            },
+            "state": "failed"
+          },
+          {
+            "name": "translate",
+            "state": "pending"
+          },
+          {
+            "name": "check",
+            "state": "pending"
+          },
+          {
+            "name": "move_memory",
+            "state": "pending"
+          },
+          {
+            "name": "first_view",
+            "state": "pending"
+          },
+          {
+            "name": "start",
+            "state": "pending"
+          }
+        ],
+        "stopped": {
+          "code": "cancelled",
+          "message": "The person cancelled the move to another harness."
+        },
+        "switchId": "00000000000000000000000000000001",
+        "to": {
+          "harness": "claude-code",
+          "model": {
+            "model": "claude",
+            "provider": "anthropic"
+          }
+        }
+      }
+    }
+  ],
+  "request": {
+    "method": "agent.switch_status",
+    "params": {
+      "agentId": "switch-app-head"
+    }
+  }
+}

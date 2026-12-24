@@ -336,11 +336,12 @@ async fn sealing_stops_one_hour_after_the_last_growth() {
 
 #[tokio::test(start_paused = true)]
 async fn only_a_chat_that_fits_skips_the_summary() {
-    for (size, limit, summary) in [
-        (100, Some(1_000), false),
-        (5_000, Some(1_000), true),
-        (100, None, true),
+    for (size, limit, reason) in [
+        (100, Some(1_000), None),
+        (5_000, Some(1_000), Some("size_unknown_or_too_large")),
+        (100, None, Some("no_limit_known")),
     ] {
+        let summary = reason.is_some();
         let rig = Rig::new();
         rig.world.state().size = size;
         rig.world.state().limit = limit;
@@ -352,6 +353,8 @@ async fn only_a_chat_that_fits_skips_the_summary() {
             summary,
             "a summary that never ran is no step of the switch"
         );
+        let saved = rig.app().call_replies.remove(&SwitchCall::SummaryReason);
+        assert_eq!(saved, reason.map(Value::from), "{size} of {limit:?}");
     }
 }
 
@@ -401,8 +404,9 @@ async fn there_and_back_keeps_all_three_names_and_the_right_parts() {
 #[tokio::test(start_paused = true)]
 async fn a_list_that_lost_changed_or_shrank_a_part_stops_and_the_chat_works_on() {
     type Edit = fn(&mut Vec<crate::harness_move::ports::SealedPart>);
-    let cases: [(&str, Edit); 3] = [
+    let cases: [(&str, Edit); 4] = [
         ("part_lost", |parts| parts.truncate(1)),
+        ("part_lost", |parts| parts.clear()),
         ("older_part_changed", |parts| {
             parts[0].through.mid = "other".into()
         }),
@@ -494,6 +498,25 @@ async fn the_copy_after_the_fallback_takes_the_name_the_harness_picks() {
         (SwitchState::Done, SwitchHistory::Copy)
     );
     assert_eq!(row.destination.unwrap().native_session, "ses_minted_switch");
+    let replies = row.app.unwrap().call_replies;
+    assert_eq!(replies[&SwitchCall::SummaryReason], json!("copy"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_fonso_learns_that_its_undo_history_stayed_behind() {
+    const LEFT: &str = "undo history didn't come along";
+    for (target, key) in [("claude-code", "switch:done"), ("broca", "switch:first")] {
+        for fails in [false, true] {
+            let rig = Rig::new();
+            rig.world.state().undo_failure =
+                fails.then(|| CallFailure::transport("timeout", "no answer", false));
+            let row = rig.switch(ID, target).await;
+            assert_eq!(row.state, SwitchState::Done, "{target}");
+            let told = rig.world.state().notices[key].clone();
+            assert!(told.starts_with("The person moved you to another harness."));
+            assert_eq!(told.contains(LEFT), fails, "{target}: {told}");
+        }
+    }
 }
 
 #[tokio::test(start_paused = true)]

@@ -340,7 +340,7 @@ fn owner_module(row: &HarnessSwitch, call: SwitchCall) -> &str {
         Import | AbortDestination | InstallView if is_sealed(row) => {
             runner_module(&row.target_harness)
         }
-        InputLimit | PlanCompaction => "prefrontal",
+        InputLimit | SummaryReason | PlanCompaction => "prefrontal",
         Freeze | FreezeAgain | Translate | AbortSource | ReleaseSource | CommitThalamus
         | Export | Leave => "thalamus-harness",
         WrapUpStart | SummarizerRead | SummarizerWatch | Check | MoveRun => "magic-context",

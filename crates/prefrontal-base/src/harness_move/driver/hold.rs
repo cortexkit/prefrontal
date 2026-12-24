@@ -44,8 +44,19 @@ impl Driver<'_> {
         if is_sealed(row) {
             self.after_sealed_freeze().await
         } else {
-            self.advance(SwitchStep::Hold, SwitchStep::WrapUp)
+            // A copy starts at the last summarized message, so it always needs one.
+            self.start_summary("copy")
         }
+    }
+
+    /// Ask for a summary, and keep in the row why one was needed.
+    pub(super) fn start_summary(&self, reason: &str) -> Result<(), CoreStoreError> {
+        let entry = SwitchCall::SummaryReason;
+        if !self.prepare(Path::Forward, entry)? {
+            return Ok(());
+        }
+        self.save(entry, &reason)?;
+        self.advance(SwitchStep::Hold, SwitchStep::WrapUp)
     }
 
     /// Settle what the inbox sent to the old session and has no receipt for. The

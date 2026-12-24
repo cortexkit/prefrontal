@@ -1,0 +1,84 @@
+{
+  "consumers": [
+    "desktop",
+    "phone"
+  ],
+  "replies": [
+    {
+      "switch": {
+        "agentId": "switch-app-head",
+        "cancellable": false,
+        "endedAtMs": null,
+        "from": {
+          "harness": "opencode2",
+          "model": {
+            "model": "claude",
+            "provider": "anthropic"
+          }
+        },
+        "startedAtMs": 1700000000000,
+        "state": "running",
+        "step": "start",
+        "steps": [
+          {
+            "name": "hold",
+            "state": "done"
+          },
+          {
+            "name": "wrap_up",
+            "progress": {
+              "state": "idle",
+              "wrapup": {
+                "done_messages": 20,
+                "ended": "finished",
+                "runs_done": 2,
+                "started_ms": 1700000000001,
+                "through_message_id": "mid-finished",
+                "total_messages": 20
+              }
+            },
+            "state": "done"
+          },
+          {
+            "name": "translate",
+            "state": "done"
+          },
+          {
+            "name": "import",
+            "state": "done"
+          },
+          {
+            "name": "check",
+            "state": "done"
+          },
+          {
+            "name": "move_memory",
+            "state": "done"
+          },
+          {
+            "name": "first_view",
+            "state": "done"
+          },
+          {
+            "name": "start",
+            "state": "running"
+          }
+        ],
+        "switchId": "00000000000000000000000000000001",
+        "to": {
+          "harness": "broca",
+          "model": {
+            "model": "claude",
+            "provider": "anthropic"
+          }
+        }
+      }
+    }
+  ],
+  "request": {
+    "method": "agent.switch_status",
+    "params": {
+      "agentId": "switch-app-head"
+    }
+  }
+}

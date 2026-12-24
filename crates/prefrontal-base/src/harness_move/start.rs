@@ -128,7 +128,7 @@ impl DriverRegistry {
         let stored = shared.store.runner_head_sealed_parts(&source.agent_id)?;
         choose_history(HistoryFacts {
             stored_parts: stored.as_deref(),
-            runner_requires_parts: stored.is_none()
+            runner_requires_parts: stored.as_ref().is_none_or(Vec::is_empty)
                 && shared.store.runner_head_chat_depends_on_parts(source)?,
             source: declared.stores.as_ref(),
             destination: to.as_ref(),

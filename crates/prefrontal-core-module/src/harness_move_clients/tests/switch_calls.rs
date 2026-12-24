@@ -57,8 +57,24 @@ struct Switch {
     to: Option<SealedTarget>,
 }
 
-/// Replays one recording and returns the methods of each switch in it.
-fn replay(recording: &str) -> Vec<Vec<String>> {
+/// The recorded calls as the same programs make them for a chat of which nothing
+/// is closed: the list of parts is empty, wherever it stands.
+fn without_parts(mut calls: Vec<Call>) -> Vec<Call> {
+    for call in &mut calls {
+        if let Some(sealed) = call.params.pointer_mut("/sealed/parts") {
+            *sealed = json!([]);
+        }
+        if let WireReply::Result(result) = &mut call.answer {
+            if let Some(sealed) = result.pointer_mut("/sealed/parts") {
+                *sealed = json!([]);
+            }
+        }
+    }
+    calls
+}
+
+/// Replays the calls of one recording and returns the methods of each switch in it.
+fn replay(recording: &str, calls: Vec<Call>) -> Vec<Vec<String>> {
     let mut switches: Vec<Vec<String>> = vec![Vec::new()];
     let mut saved_parts = None;
     let mut switch = Switch::default();
@@ -66,7 +82,7 @@ fn replay(recording: &str) -> Vec<Vec<String>> {
         method,
         params,
         answer,
-    } in calls(recording)
+    } in calls
     {
         let move_id = || string(&params["move_id"]);
         let request_key = || string(&params["request_key"]);
@@ -96,7 +112,7 @@ fn replay(recording: &str) -> Vec<Vec<String>> {
                 match accepted(decode_freeze(answer)) {
                     SealedFreeze::Sealing { done, total } => assert!(done < total),
                     SealedFreeze::Frozen(history) => {
-                        let history = history.expect("the chat has closed messages");
+                        let history = history.expect("the chat can be sealed");
                         assert_eq!(
                             check_list(saved_parts.as_deref(), &history.parts),
                             Ok(()),
@@ -174,10 +190,27 @@ fn recorded_switches_are_sent_and_read_as_recorded() {
         ("without-a-marker", 2),
         ("to-antigravity", 1),
     ] {
-        assert_eq!(
-            replay(recording),
-            vec![one.clone(); switches],
-            "{recording}"
-        );
+        for calls in [calls(recording), without_parts(calls(recording))] {
+            assert_eq!(
+                replay(recording, calls),
+                vec![one.clone(); switches],
+                "{recording}"
+            );
+        }
     }
+}
+
+/// The way back can't lose the parts that the way there was committed with.
+#[test]
+fn a_recorded_list_with_parts_is_never_followed_by_an_empty_one() {
+    let frozen: Vec<_> = calls("there-and-back")
+        .into_iter()
+        .filter(|call| call.method == ops::HARNESS_MOVE_FREEZE)
+        .filter_map(|call| match accepted(decode_freeze(call.answer)) {
+            SealedFreeze::Frozen(history) => Some(history.unwrap().parts),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(check_list(Some(&frozen[0]), frozen.last().unwrap()), Ok(()));
+    assert_eq!(check_list(Some(&frozen[0]), &[]), Err("part_lost"));
 }

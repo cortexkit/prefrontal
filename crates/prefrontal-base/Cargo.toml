@@ -126,7 +126,7 @@ cortexkit-role-tool-display = { workspace = true, features = ["test-vectors"] }
 cortexkit-role-llm-runner = { workspace = true, features = ["test-vectors"] }
 cortexkit-role-llm-runner-conformance = { workspace = true }
 cortexkit-role-step-transform-provider = { workspace = true, features = ["test-vectors"] }
-cortexkit-role-agent-data = "=0.4.2"
+cortexkit-role-agent-data = "=0.5.2"
 subc-daemon = { workspace = true }
 subc-client-rs = { workspace = true, features = ["test-support"] }
 cortexkit-bus-inmemory = { workspace = true }

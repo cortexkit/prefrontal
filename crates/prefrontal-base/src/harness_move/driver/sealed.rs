@@ -312,7 +312,14 @@ impl Driver<'_> {
                 .skip_sealed_switch_summary(self.id, self.now())?;
             Ok(())
         } else {
-            self.advance(SwitchStep::Hold, SwitchStep::WrapUp)
+            // The source says only that the messages don't fit. It says so too
+            // when it doesn't know the size of the chat's last request.
+            let limit: Option<InputLimit> = reply(&row, SwitchCall::InputLimit)?;
+            self.start_summary(if limit.is_some_and(|limit| limit.tokens.is_some()) {
+                "size_unknown_or_too_large"
+            } else {
+                "no_limit_known"
+            })
         }
     }
 

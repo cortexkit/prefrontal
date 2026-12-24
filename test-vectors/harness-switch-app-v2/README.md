@@ -1,9 +1,10 @@
 # App harness switch samples, v2
 
 Desktop and phone fixtures from Prefrontal's real handlers, for the replies that
-a move with sealed history changes. Each JSON file contains `consumers`, one
+a move with sealed history changes and for the `agent.switch_status` replies that
+no longer list `code_history`. Each JSON file contains `consumers`, one
 `request`, and its `replies`. Every reply not listed here is still the one in
-`test-vectors/harness-switch-app-v1`, and nothing that set shows was removed.
+`test-vectors/harness-switch-app-v1`.
 
 A move with sealed history leaves the chat's older messages where they were
 written and moves only the messages in use. `agent.switch_targets` says before
@@ -12,9 +13,14 @@ the start which kind a move will be (`test-vectors/harness-switch-targets-v2`).
 ## `agent.switch_status`
 
 The steps of such a move are `seal`, `hold`, `wrap_up`, `export`, `import`,
-`check`, `code_history`, `move_memory`, `first_view`, `start` and `leave`.
+`check`, `move_memory`, `first_view`, `start` and `leave`.
 `seal`, `export` and `leave` are new; there is no `translate`. An app shows a
 step it doesn't know as running.
+
+No move lists `code_history` any more. While Prefrontal copies the undo history,
+`move_memory` is the current step, or `start` where there is no memory to move.
+A file with the name of one in the first set shows the same case without that
+step; `status-code-history.json` is the moment of the copy.
 
 - `status-seal-pending.json`: just started.
 - `status-seal-running.json`: the old chat's older messages are being prepared.
@@ -35,8 +41,9 @@ step it doesn't know as running.
 
 - `start-invalid-params.json`: a harness that doesn't exist. The v1 file of this
   name asks for `pi`, which is a harness now.
-- `start-switch-notice-required.json`: the chat's first move with sealed
-  history, from an app that didn't show the entry's `notice`. An app sends
+- `start-switch-notice-required.json`: a move with sealed history of a chat that
+  no earlier move left messages of in place, from an app that didn't show the
+  entry's `notice`. An app sends
   `noticeShown: true` only when it showed the `notice` it was served. Entries
   without a `notice` don't need the member.
 - `start-harness-unsupported.json`: a move to Pi that would have to copy the

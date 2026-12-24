@@ -39,8 +39,22 @@ impl Chats {
 
     /// A switch of `agent` out of `from`, as (harness, session), in the state
     /// `phase` with the parts `parts`. An open one is past the point where the
-    /// new chat may have started.
+    /// new chat may have started. Without parts it is a copy.
     fn switched(&self, agent: &str, epoch: i64, from: (&str, &str), phase: &str, parts: &[&str]) {
+        let sealed = (!parts.is_empty()).then_some(parts);
+        self.switched_with(agent, epoch, from, phase, sealed);
+    }
+
+    /// `parts` is `None` for a copy, and empty for a switch that left the old
+    /// session in place while nothing of the chat was closed.
+    fn switched_with(
+        &self,
+        agent: &str,
+        epoch: i64,
+        from: (&str, &str),
+        phase: &str,
+        parts: Option<&[&str]>,
+    ) {
         let source = json!({
             "agent_id": agent, "harness": from.0, "native_session": from.1,
             "runner_module": if from.0 == "broca" { "broca" } else { "thalamus-harness" },
@@ -51,7 +65,7 @@ impl Chats {
         let sealed = json!({
             "fits": true,
             "through": {"mid": "m9", "source_entry": 9},
-            "parts": parts.iter().map(|part| json!({
+            "parts": parts.unwrap_or_default().iter().map(|part| json!({
                 "store": "thalamus-harness", "locator": part, "incarnation": "one",
                 "position": format!("in switch {epoch}"), "first": 1, "tag_before": 0, "through": end,
             })).collect::<Vec<_>>(),
@@ -74,8 +88,8 @@ impl Chats {
                         epoch,
                         phase,
                         state,
-                        if parts.is_empty() { "copy" } else { "sealed" },
-                        (!parts.is_empty()).then(|| sealed.to_string()),
+                        if parts.is_some() { "sealed" } else { "copy" },
+                        parts.map(|_| sealed.to_string()),
                     ],
                 )
             })
@@ -218,6 +232,26 @@ fn a_chat_that_was_only_copied_records_what_it_always_did() {
     assert_eq!(
         chats.sessions(),
         [("ses_b".into(), reason::AGENT_TERMINAL.into(), false)]
+    );
+    assert!(chats.parts().is_empty());
+}
+
+/// Nothing of the chat was closed when it switched, so no part names the
+/// sessions it left. Each of them still holds the chat's messages.
+#[test]
+fn a_chat_that_moved_without_parts_releases_every_session_it_left() {
+    let chats = chats();
+    chats.lives_in(A, "ses_c");
+    chats.switched_with(A, 1, ("opencode2", "ses_a"), "committed", Some(&[]));
+    chats.switched_with(A, 2, ("broca", "ses_b"), "committed", Some(&[]));
+    chats.end(A, 61, None).unwrap();
+    assert_eq!(
+        chats.sessions(),
+        [
+            ("ses_a".into(), reason::LEFT_SESSION.into(), true),
+            ("ses_b".into(), reason::LEFT_SESSION.into(), true),
+            ("ses_c".into(), reason::AGENT_TERMINAL.into(), true),
+        ]
     );
     assert!(chats.parts().is_empty());
 }

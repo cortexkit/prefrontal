@@ -116,7 +116,7 @@ impl From<&RunnerHeadBinding> for CodeHistorySession {
     }
 }
 
-#[derive(Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CodeHistoryCopy {
     Done {

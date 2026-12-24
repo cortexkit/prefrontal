@@ -41,10 +41,6 @@
             "state": "done"
           },
           {
-            "name": "code_history",
-            "state": "done"
-          },
-          {
             "name": "move_memory",
             "state": "done"
           },

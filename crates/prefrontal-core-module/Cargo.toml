@@ -57,7 +57,7 @@ path = "tests/role_migration_spec/main.rs"
 sha2 = { workspace = true }
 
 [dependencies]
-cortexkit-role-agent-data = "=0.4.2"
+cortexkit-role-agent-data = "=0.5.2"
 cortexkit-doctor = { workspace = true }
 fs2 = "0.4"
 tempfile = { workspace = true }

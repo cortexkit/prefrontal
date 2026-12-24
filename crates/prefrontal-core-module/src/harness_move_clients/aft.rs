@@ -22,6 +22,15 @@ pub(super) fn copy_session_body(request: &CodeHistoryRequest) -> CallResult<Vec<
 pub(super) fn decode_copy_session(reply: WireReply) -> CallResult<CodeHistoryCopy> {
     match reply {
         WireReply::Error(error) if error["code"] == "busy" => Ok(CodeHistoryCopy::Busy),
+        // The undo history belongs to the Fonso and not to one of its chats. Both
+        // chats of a switch are the same Fonso's, so there is nothing to copy.
+        WireReply::Error(error) if error["code"] == "agent_boundary" => Ok(CodeHistoryCopy::Done {
+            undo_files: 0,
+            undo_entries: 0,
+            checkpoints: 0,
+            dropped: Default::default(),
+            already_done: true,
+        }),
         reply => parse(reply.result()?),
     }
 }

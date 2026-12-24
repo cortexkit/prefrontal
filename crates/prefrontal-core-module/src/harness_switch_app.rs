@@ -5,7 +5,10 @@ use prefrontal_base::fetch_plan::admission::{describe_advertises_plans, LLM_RUNN
 use prefrontal_base::harness_move::start::{open_switch, NewSwitch};
 use prefrontal_base::runner_head::{declares_group, ADOPT_GROUP, OP_HOST_START, OP_SESSION_ADOPT};
 use prefrontal_core_store::runner_head::switch_harness::{
-    app::{app_switch_steps, sealed_switch_steps, AppSwitchCancel, SwitchStep, SwitchStepState},
+    app::{
+        app_switch_steps, sealed_switch_steps, AppSwitchCancel, AppSwitchProgress, SwitchStep,
+        SwitchStepState,
+    },
     HarnessSwitch, StartSwitch, SwitchHistory, SwitchOrigin, SwitchState,
 };
 use prefrontal_core_store::runner_head::RunnerHeadBinding;
@@ -42,9 +45,10 @@ const CANCEL_WAIT: Duration = Duration::from_secs(10);
 /// Stop message recorded when the person cancels a switch before the point of
 /// no return.
 pub(crate) const CANCELLED: &str = "The person cancelled the move to another harness.";
-/// Shown before a chat's first switch that leaves its older messages where they
-/// are, because that is when these limits begin.
-const FIRST_SEALED_NOTICE: &str = "After this switch, this Fonso can't be archived or moved to another computer until a later update. Everything else works as before.";
+/// Shown before a switch that may be the chat's first to leave older messages
+/// where they are, because that is when these limits begin. Whether any message
+/// stays behind is known only once the source is frozen.
+const FIRST_SEALED_NOTICE: &str = "If this Fonso's chat was ever summarized, the Fonso can't be archived or moved to another computer after this switch, until a later update. Everything else works as before.";
 
 const THALAMUS: &str = "thalamus-harness";
 const MAGIC_CONTEXT: &str = "magic-context";
@@ -371,9 +375,9 @@ impl AppSwitchOps<'_> {
                 _ => refusal,
             })?;
 
-        // The first such move takes away what the person can do with the Fonso
-        // later, so it never starts from an app that didn't say so.
-        if !notice_shown && first_sealed_move(self.store, &agent_id, history)? {
+        // Such a move can take away what the person can do with the Fonso later,
+        // so it never starts from an app that didn't say so.
+        if !notice_shown && may_leave_first_part(self.store, &agent_id, history)? {
             return Err(Refusal("switch_notice_required", None));
         }
 
@@ -668,7 +672,7 @@ fn thalamus_adopts(describe: &Value) -> bool {
 /// serves. Models are not checked here; the apps read each harness's models
 /// from `route.head_choices`. A refused entry carries the code, and any detail,
 /// that the start would refuse with. An offered entry says how the history moves,
-/// and warns before the chat's first move that leaves older messages in place.
+/// and warns while no earlier move has left older messages in place.
 ///
 /// Every request asks the modules anew, so the list is as fresh as its reply. A
 /// harness is left out while a module that decides how the history would move
@@ -701,7 +705,7 @@ async fn targets(
             Ok((_, history)) => {
                 target["offered"] = json!(true);
                 target["history"] = json!(history);
-                if first_sealed_move(store, &agent_id, history)? {
+                if may_leave_first_part(store, &agent_id, history)? {
                     target["notice"] = json!(FIRST_SEALED_NOTICE);
                 }
             }
@@ -728,7 +732,9 @@ async fn targets(
     Ok(json!({"targets": targets}))
 }
 
-fn first_sealed_move(
+/// Whether the switch can leave the chat's first messages behind. Earlier sealed
+/// switches that found nothing closed left none.
+fn may_leave_first_part(
     store: &AlfonsoCoreStore,
     agent_id: &str,
     history: SwitchHistory,
@@ -737,7 +743,7 @@ fn first_sealed_move(
         && store
             .runner_head_sealed_parts(agent_id)
             .map_err(store_error)?
-            .is_none())
+            .is_none_or(|parts| parts.is_empty()))
 }
 
 async fn checked<T>(read: impl std::future::Future<Output = Result<T, String>>) -> Reply<T> {
@@ -842,6 +848,18 @@ fn payload(row: Option<&HarnessSwitch>) -> Value {
     json!({"switch": row.map(record)})
 }
 
+/// The step an app is told about. Copying the undo history takes a moment and
+/// means nothing to the person, so it shows as the step that comes after it.
+fn served_step(app: &AppSwitchProgress) -> SwitchStep {
+    match app.step {
+        SwitchStep::CodeHistory if app.steps.contains_key(&SwitchStep::MoveMemory) => {
+            SwitchStep::MoveMemory
+        }
+        SwitchStep::CodeHistory => SwitchStep::Start,
+        step => step,
+    }
+}
+
 fn record(row: &HarnessSwitch) -> Value {
     let app = row
         .app
@@ -851,11 +869,16 @@ fn record(row: &HarnessSwitch) -> Value {
         SwitchHistory::Copy => app_switch_steps(&row.target_harness).collect(),
         SwitchHistory::Sealed => sealed_switch_steps().collect(),
     };
+    let current = served_step(app);
     let steps: Vec<_> = order
         .into_iter()
+        .filter(|name| *name != SwitchStep::CodeHistory)
         .filter_map(|name| {
-            // Older rows can already be past the point where code history is copied.
-            let state = *app.steps.get(&name)?;
+            // A step can be missing in the row, for example when the chat has no memory.
+            let mut state = *app.steps.get(&name)?;
+            if name == current {
+                state = *app.steps.get(&app.step)?;
+            }
             let mut step = json!({"name": name, "state": state});
             if name == app.step && state == SwitchStepState::Waiting {
                 if let Some(until) = app.until_ms {
@@ -894,7 +917,7 @@ fn record(row: &HarnessSwitch) -> Value {
                 visible.remove("owner_stop");
                 visible.remove("owner_transport");
                 visible.remove("retirement_release");
-                if name == app.step {
+                if name == current {
                     if let Some(cause) = progress.get("owner_transport") {
                         visible.insert("owner_transport".into(), cause.clone());
                     }
@@ -920,7 +943,7 @@ fn record(row: &HarnessSwitch) -> Value {
         "from": {"harness": row.source.harness, "model": wire_model(from)},
         "to": {"harness": row.target_harness, "model": wire_model(&row.target_model)},
         "state": row.state,
-        "step": app.step,
+        "step": current,
         "steps": steps,
         "cancellable": app.cancellable,
         "startedAtMs": app.started_at_ms,

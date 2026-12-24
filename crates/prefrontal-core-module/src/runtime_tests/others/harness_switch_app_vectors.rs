@@ -828,8 +828,38 @@ mod harness_switch_targets_vectors;
 #[path = "plan_change_fleet_vectors.rs"]
 mod plan_change_fleet_vectors;
 
-#[tokio::test]
-async fn harness_switch_app_real_handler_samples() {
+/// Samples in `harness-switch-app-v1` that list the copy of the undo history as
+/// a step. Apps aren't told about that step any more, so `harness-switch-app-v2`
+/// has the same samples without it.
+const LISTED_UNDO_HISTORY: &[&str] = &[
+    "cancel-before-point-of-no-return.json",
+    "cancel-chain-started.json",
+    "status-aborted-cancelled.json",
+    "status-aborted-check-failed.json",
+    "status-aborted-check-stalled.json",
+    "status-aborted-wrap-up-stalled.json",
+    "status-check.json",
+    "status-code-history.json",
+    "status-done.json",
+    "status-first-view.json",
+    "status-hold-blocked.json",
+    "status-hold-running.json",
+    "status-hold-waiting.json",
+    "status-import.json",
+    "status-move-memory.json",
+    "status-pending.json",
+    "status-start.json",
+    "status-stuck-abort-unconfirmed.json",
+    "status-stuck-move-failed.json",
+    "status-stuck-source-advanced.json",
+    "status-stuck-timed-out.json",
+    "status-translate.json",
+    "status-unknown-step.json",
+    "status-wrap-up-waiting.json",
+    "switch-status-watch.json",
+];
+
+async fn capture_app_replies() -> Samples {
     let mut samples = Samples::default();
     capture_start(&mut samples).await;
     capture_steps(&mut samples).await;
@@ -841,6 +871,14 @@ async fn harness_switch_app_real_handler_samples() {
     capture_cancel(&mut samples, false).await;
     tokio::time::resume();
     capture_watches(&mut samples).await;
-    // The old sample asked for a move to Pi, which was no harness then.
-    samples.check_older_set("harness-switch-app-v1", &["start-invalid-params.json"]);
+    samples
+}
+
+#[tokio::test]
+async fn harness_switch_app_real_handler_samples() {
+    // The old sample of this start asked for a move to Pi, which was no harness then.
+    let replaced = [&["start-invalid-params.json"][..], LISTED_UNDO_HISTORY].concat();
+    capture_app_replies()
+        .await
+        .check_older_set("harness-switch-app-v1", &replaced);
 }

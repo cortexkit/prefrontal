@@ -9,7 +9,7 @@
         {
           "harness": "opencode2",
           "history": "sealed",
-          "notice": "After this switch, this Fonso can't be archived or moved to another computer until a later update. Everything else works as before.",
+          "notice": "If this Fonso's chat was ever summarized, the Fonso can't be archived or moved to another computer after this switch, until a later update. Everything else works as before.",
           "offered": true,
           "runnerModule": "thalamus-harness",
           "title": "OpenCode 2"
@@ -17,7 +17,7 @@
         {
           "harness": "claude-code",
           "history": "sealed",
-          "notice": "After this switch, this Fonso can't be archived or moved to another computer until a later update. Everything else works as before.",
+          "notice": "If this Fonso's chat was ever summarized, the Fonso can't be archived or moved to another computer after this switch, until a later update. Everything else works as before.",
           "offered": true,
           "runnerModule": "thalamus-harness",
           "title": "Claude Code"
@@ -25,7 +25,7 @@
         {
           "harness": "antigravity",
           "history": "sealed",
-          "notice": "After this switch, this Fonso can't be archived or moved to another computer until a later update. Everything else works as before.",
+          "notice": "If this Fonso's chat was ever summarized, the Fonso can't be archived or moved to another computer after this switch, until a later update. Everything else works as before.",
           "offered": true,
           "runnerModule": "thalamus-harness",
           "title": "Antigravity"
@@ -33,7 +33,7 @@
         {
           "harness": "pi",
           "history": "sealed",
-          "notice": "After this switch, this Fonso can't be archived or moved to another computer until a later update. Everything else works as before.",
+          "notice": "If this Fonso's chat was ever summarized, the Fonso can't be archived or moved to another computer after this switch, until a later update. Everything else works as before.",
           "offered": true,
           "runnerModule": "thalamus-harness",
           "title": "Pi"

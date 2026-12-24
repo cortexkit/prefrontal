@@ -4,10 +4,29 @@ use super::{
 };
 use crate::harness_move::ports::{
     Answer, CallResult, CodeHistoryCopy, CodeHistoryRequest, InstallViewRequest, MoveCheck,
-    MoveRun, TranslateRefusal, Translation,
+    MoveRun, TranslateRefusal, Translation, AFT_MODULE,
 };
+use serde_json::json;
 
 mod start;
+
+/// Five tries within a minute.
+const UNDO_COPY_LIMIT: Duration = Duration::from_secs(60);
+const UNDO_COPY_PAUSES: [Duration; 4] = [
+    Duration::from_secs(5),
+    Duration::from_secs(10),
+    Duration::from_secs(15),
+    Duration::from_secs(20),
+];
+/// The member of the saved reply that says why the copy was given up.
+const UNDO_LEFT_BEHIND: &str = "left_behind";
+
+pub(super) fn undo_history_left_behind(row: &HarnessSwitch) -> bool {
+    progress(row)
+        .call_replies
+        .get(&SwitchCall::CopySession)
+        .is_some_and(|reply| !reply[UNDO_LEFT_BEHIND].is_null())
+}
 
 impl Driver<'_> {
     pub(super) async fn after_point_of_no_return(
@@ -136,9 +155,11 @@ impl Driver<'_> {
         }
     }
 
+    /// Copy the old chat's undo history. It isn't worth a stopped switch: after
+    /// a few tries the switch goes on without it and tells the Fonso.
     async fn code_history(&self, row: &HarnessSwitch) -> Result<(), CoreStoreError> {
         let call = SwitchCall::CopySession;
-        if reply::<CodeHistoryCopy>(row, call)?.is_none() {
+        if reply::<Value>(row, call)?.is_none() {
             let destination = row
                 .destination
                 .as_ref()
@@ -149,22 +170,36 @@ impl Driver<'_> {
                 to: destination.into(),
                 folder: row.source.project_root.clone(),
             };
-            let mut backoff = Backoff::default();
+            let give_up_at = Instant::now() + UNDO_COPY_LIMIT;
+            let mut pauses = UNDO_COPY_PAUSES.into_iter();
             loop {
-                match self
-                    .post_rpc(call, self.shared.aft.copy_session(&request))
-                    .await?
-                {
-                    Owner::Answer(answer @ CodeHistoryCopy::Done { .. }) => {
+                let copy =
+                    tokio::time::timeout_at(give_up_at, self.shared.aft.copy_session(&request));
+                // Every failure is an answer here, so none of them stops the switch.
+                let failure = match self.post_rpc(call, async { Ok(copy.await) }).await? {
+                    Owner::Answer(Ok(Ok(answer @ CodeHistoryCopy::Done { .. }))) => {
                         self.save(call, &answer)?;
                         break;
                     }
-                    Owner::Answer(CodeHistoryCopy::Busy) | Owner::Retry => {
-                        if !self.post_pause(backoff.next()).await? {
-                            return Ok(());
-                        }
-                    }
+                    Owner::Answer(Ok(Ok(CodeHistoryCopy::Busy))) => "busy".into(),
+                    Owner::Answer(Ok(Err(failure))) => format!("{failure:?}"),
+                    Owner::Answer(Err(_)) => "no answer in time".into(),
+                    Owner::Retry => continue,
                     Owner::Stop => return Ok(()),
+                };
+                let Some(pause) = pauses.next().filter(|_| Instant::now() < give_up_at) else {
+                    tracing::warn!(
+                        switch_id = self.id,
+                        agent_id = row.source.agent_id,
+                        module = AFT_MODULE,
+                        %failure,
+                        "the undo history of the old chat stayed behind"
+                    );
+                    self.save(call, &json!({ UNDO_LEFT_BEHIND: failure }))?;
+                    break;
+                };
+                if !self.post_pause(pause).await? {
+                    return Ok(());
                 }
             }
         }

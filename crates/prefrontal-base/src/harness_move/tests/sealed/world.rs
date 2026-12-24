@@ -60,6 +60,8 @@ pub struct ChatState {
     pub frozen_by: Option<String>,
     pub staged: bool,
     pub left: bool,
+    /// The first view the chat got from a switch.
+    pub view: Option<Value>,
 }
 
 impl ChatState {
@@ -94,6 +96,11 @@ pub struct State {
     polled_again: u64,
     /// Messages the model still sees. The summary lowers it to `IN_USE`.
     pub in_use: u64,
+    /// Nothing of the chat was ever summarized, and there is nothing to
+    /// summarize yet: the model still sees every message.
+    pub young: bool,
+    /// The first view that the memory module gives a moved chat.
+    pub view: Value,
     pub stop: Option<(usize, Stop)>,
     pub seals: bool,
     pub compaction: bool,
@@ -113,6 +120,8 @@ pub struct State {
     pub compaction_comes_with: Option<&'static str>,
     /// How the source fails to drop a package.
     pub release_failure: Option<CallFailure>,
+    /// How Code Tools fails to copy the undo history, every time.
+    pub undo_failure: Option<CallFailure>,
     /// How the start of the new chat fails before it succeeds.
     pub start_failures: VecDeque<CallFailure>,
     /// How many first sends find that a module changed its part of the plan.
@@ -175,9 +184,9 @@ impl State {
     /// starts a new one after a part of another runner.
     fn seal(&mut self, session: &str) -> SealedHistory {
         let (size, limit, edit) = (self.size, self.limit, self.edit_list);
-        let in_use = self.in_use;
+        let (in_use, young) = (self.in_use, self.young);
         let chat = self.chat(session);
-        let border = chat.last - in_use;
+        let border = if young { 0 } else { chat.last - in_use };
         if border >= chat.first {
             let grows = chat
                 .parts
@@ -351,6 +360,7 @@ impl SealedRunner for World {
                         frozen_by: None,
                         staged: true,
                         left: false,
+                        view: None,
                     };
                     let earlier = state.chats.insert(session.clone(), staged);
                     assert!(earlier.is_none(), "{session} exists already");
@@ -406,7 +416,9 @@ impl SealedRunner for World {
             .call("view", |state| {
                 let key = format!("{switch_id}:view");
                 state.once(&key, &(destination, request), |state| {
-                    assert!(state.chat(&destination.session).staged);
+                    let chat = state.chat(&destination.session);
+                    assert!(chat.staged);
+                    chat.view = Some(request.view.clone());
                 });
                 Answer::Accepted(())
             })
@@ -568,10 +580,11 @@ impl MagicContext for World {
         Ok(self
             .call("wrap_up", |state| {
                 state.in_use = IN_USE;
+                let young = state.young;
                 let chat = state.chat(&chat.session);
                 assert!(chat.frozen_by.is_some());
                 Answer::Accepted(WrapUpStart::NothingToDo {
-                    through_message_id: Some(format!("m{}", chat.last)),
+                    through_message_id: (!young).then(|| format!("m{}", chat.last)),
                 })
             })
             .await)
@@ -595,12 +608,14 @@ impl MagicContext for World {
     }
 
     async fn move_run(&self, request: &MoveRequest) -> CallResult<MoveRun> {
-        self.call("move_run", |state| {
-            state.once(&format!("{}:run", request.switch_id), request, |_| ());
-        })
-        .await;
+        let view = self
+            .call("move_run", |state| {
+                state.once(&format!("{}:run", request.switch_id), request, |_| ());
+                state.view.clone()
+            })
+            .await;
         Ok(MoveRun::Done {
-            view: json!({"moved": true}),
+            view,
             tag_checkpoint: json!({"floor": 1}),
             source_advanced: false,
         })
@@ -611,16 +626,19 @@ impl MagicContext for World {
 impl Aft for World {
     async fn copy_session(&self, request: &CodeHistoryRequest) -> CallResult<CodeHistoryCopy> {
         self.call("code_history", |state| {
+            if let Some(failure) = state.undo_failure.clone() {
+                return Err(failure);
+            }
             state.once(&request.request_key, request, |_| ());
+            Ok(CodeHistoryCopy::Done {
+                undo_files: 1,
+                undo_entries: 1,
+                checkpoints: 1,
+                dropped: BTreeMap::new(),
+                already_done: false,
+            })
         })
-        .await;
-        Ok(CodeHistoryCopy::Done {
-            undo_files: 1,
-            undo_entries: 1,
-            checkpoints: 1,
-            dropped: BTreeMap::new(),
-            already_done: false,
-        })
+        .await
     }
 }
 
@@ -724,6 +742,10 @@ impl Start for World {
             state.once(&request.send_id, &(pinned, request), |state| {
                 state.start(pinned);
             });
+            // Model Runner's first message says what the notice says elsewhere.
+            state
+                .notices
+                .insert(request.send_id.clone(), request.prompt.into());
             Ok(Answer::Accepted(json!({"state": "active"})))
         })
         .await
@@ -872,6 +894,7 @@ impl Rig {
                         frozen_by: None,
                         staged: false,
                         left: false,
+                        view: None,
                     },
                 )]),
                 polls: Box::new(|poll| match poll {
@@ -886,6 +909,8 @@ impl Rig {
                 polls_again: Box::new(|_| None),
                 polled_again: 0,
                 in_use: IN_USE,
+                young: false,
+                view: json!({"moved": true}),
                 stop: None,
                 seals: true,
                 compaction: true,
@@ -900,6 +925,7 @@ impl Rig {
                 compaction_comes_with: None,
                 may_get_stuck: false,
                 release_failure: None,
+                undo_failure: None,
                 start_failures: VecDeque::new(),
                 stale_plans: 0,
             }),

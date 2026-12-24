@@ -9,7 +9,9 @@ the single reply is the result payload. The entries are those of
   the whole chat, `history: "sealed"` leaves the older messages where they were
   written and moves only the messages in use, which takes seconds.
 - An offered entry carries `notice`, a sentence to show before the person
-  starts the move, when this would be the chat's first move with sealed history.
+  starts the move, while no earlier move left messages of the chat in place. A
+  young chat that was never summarized moves whole, so it can carry `notice`
+  before more than one move.
   `agent.switch_harness` refuses such a start (`switch_notice_required`) unless
   the app says with `noticeShown: true` that it showed the sentence.
 - `pi` is listed, between `antigravity` and `broca`, when the Fonso can move to

@@ -2,7 +2,7 @@ use cortexkit_role_llm_runner::errors::PLAN_STALE;
 
 use super::*;
 use crate::harness_move::{
-    driver::notices::DONE_TEXT,
+    driver::notices::done_text,
     ports::{Commit, FirstSend, Release},
 };
 use prefrontal_core_store::runner_head::switch_harness::PlanPin;
@@ -143,7 +143,7 @@ impl Driver<'_> {
         if progress(row).first_send_reply.is_none() {
             let request = FirstSend {
                 send_id: format!("{}:first", self.id),
-                prompt: DONE_TEXT,
+                prompt: done_text(row),
             };
             let reply = match self
                 .post_rpc(SwitchCall::FirstSend, start.first_send(&binding, &request))

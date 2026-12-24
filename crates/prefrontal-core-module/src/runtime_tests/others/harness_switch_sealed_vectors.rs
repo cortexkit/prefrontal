@@ -1,6 +1,7 @@
 //! Real-handler samples of the switch replies that a move with sealed history
-//! changes (`test-vectors/harness-switch-app-v2`). Every other switch reply is
-//! still the one in `test-vectors/harness-switch-app-v1`.
+//! changes, and of those that no longer list the copy of the undo history
+//! (`test-vectors/harness-switch-app-v2`). Every other switch reply is still the
+//! one in `test-vectors/harness-switch-app-v1`.
 
 use super::*;
 use crate::harness_switch_app::tests::sealed::Sealing;
@@ -159,6 +160,8 @@ fn capture_without_memory(samples: &mut Samples) {
         .unwrap());
     advance(store, Import, Check);
     enter_postpoint(store);
+    // There is no memory step the copy of the undo history could show as.
+    assert_eq!(read_status(store)["switch"]["step"], "start");
     advance(store, CodeHistory, Start);
     samples.status("status-sealed-start-without-memory", store);
 }
@@ -193,6 +196,9 @@ async fn harness_switch_sealed_real_handler_samples() {
     capture_stopped_seal(&mut samples);
     capture_leave(&mut samples);
     capture_without_memory(&mut samples);
+    let mut copies = capture_app_replies().await.0;
+    copies.retain(|name, _| LISTED_UNDO_HISTORY.contains(&name.as_str()));
+    samples.0.extend(copies);
     samples.check_or_record(
         "harness-switch-app-v2",
         "RECORD_HARNESS_SWITCH_SEALED_SAMPLES",

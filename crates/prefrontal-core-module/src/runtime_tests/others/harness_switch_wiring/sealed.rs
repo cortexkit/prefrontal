@@ -300,6 +300,44 @@ async fn a_round_sends_the_contracts_requests_on_the_right_routes_for_each_kind_
     }
 }
 
+/// Nothing of the old chat was ever summarized, so nothing of it is closed.
+fn answer_without_parts(call: &Call) -> Option<Reply> {
+    let result = match call.method.as_str() {
+        ops::HARNESS_MOVE_FREEZE => {
+            let mut frozen = recorded("freeze-does-not-fit.json");
+            frozen["sealed"]["parts"] = json!([]);
+            frozen
+        }
+        "wrapup.start" => json!({"outcome":"nothing_to_do", "through_message_id":null}),
+        _ => return answer(call),
+    };
+    Some(Reply::Answer(Ok(json!({ "result": result }))))
+}
+
+#[tokio::test]
+async fn a_round_of_a_chat_without_a_summary_sends_an_empty_list_and_leaves_it_free() {
+    for (from, to) in PAIRS.into_iter().chain([("opencode2", "pi")]) {
+        let rig = Rig::new(from, false).await;
+        rig.owners.script(answer_without_parts);
+        open(&rig, to);
+        let run = Run::start(&rig);
+        rig.done(ID).await;
+        rig.assert_cutover(ID, to);
+        let calls = switch_calls(&rig.owners.calls());
+        assert_eq!(names(&calls), expected_calls(from, to), "{from} -> {to}");
+        let import = calls
+            .iter()
+            .find(|call| call.method == ops::HARNESS_MOVE_IMPORT)
+            .unwrap();
+        assert_eq!(import.params["sealed"], json!({"parts":[]}));
+        let store = &rig.state.store;
+        assert_eq!(store.runner_head_sealed_parts(AGENT).unwrap(), Some(vec![]));
+        assert!(!store.agent_move_leaves_messages_behind(AGENT).unwrap());
+        run.stop().await;
+        rig.close().await;
+    }
+}
+
 /// The old session has no compaction provider, and its messages in use fit.
 fn answer_without_list(call: &Call) -> Option<Reply> {
     let sample = match call.method.as_str() {
