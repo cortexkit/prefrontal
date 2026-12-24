@@ -57,7 +57,7 @@ fn request(id: &str, project: &str, chat: &str) -> NewImportRun {
                 }
                 .into(),
             ],
-            head: pick("head", chat),
+            head: Some(pick("head", chat)),
             hires: Vec::new(),
         }],
     }
@@ -122,6 +122,56 @@ fn finish(s: &AlfonsoCoreStore, import_id: &str) {
 }
 
 #[test]
+fn loads_a_frozen_request_with_the_previous_head_object_shape() {
+    let s = store();
+    let req = request("first", "project-1", "session-1");
+    let head = req.projects[0].head.as_ref().unwrap();
+    let legacy = json!([{
+        "row_id": "knowledge", "project_id": "project-1", "workspace_id": "workspace-1",
+        "roots": req.projects[0].roots, "head": head, "hires": [],
+    }]);
+    s.with_conn(|c| {
+        c.execute(
+            "INSERT INTO import_run (import_id, request_key, body_digest, frozen_projects_json, state, started_at_ms)
+              VALUES ('first', 'legacy-key', 'legacy-digest', ?1, 'running', 10)",
+            [legacy.to_string()],
+        )?;
+        Ok(())
+    }).unwrap();
+    let run = s.import_run("first").unwrap().unwrap();
+    assert_eq!(run.projects, req.projects);
+    assert_eq!(serde_json::to_value(&run.projects).unwrap(), legacy);
+}
+
+#[test]
+fn knowledge_only_project_does_not_need_a_free_head_claim() {
+    let s = store();
+    let claimed = request("first", "project-1", "session-1");
+    s.start_import_run(&claimed).unwrap().unwrap();
+    update(&s, "first", "knowledge", |r| r.state = ImportRowState::Done);
+    update(&s, "first", "head", |r| {
+        r.step = ImportStep::Create;
+        fail(r, true);
+    });
+    finish(&s, "first");
+
+    let mut second = request("second", "project-1", "session-2");
+    assert_eq!(
+        s.start_import_run(&second).unwrap().unwrap_err().code,
+        "project_head_pending"
+    );
+    second.projects[0].head = None;
+    assert_eq!(s.start_import_run(&second).unwrap(), Ok("second".into()));
+    let run = s.import_run("second").unwrap().unwrap();
+    assert_eq!(run.rows.len(), 1);
+    let row = &run.rows[0];
+    assert_eq!(row.step, ImportStep::Knowledge);
+    assert_eq!(row.role, None);
+    assert_eq!(row.chat, None);
+    assert_eq!(row.supervisor_agent_id, None);
+}
+
+#[test]
 fn start_rechecks_request_key_and_running_guard_after_preflight() {
     let s = store();
     let request_a = request("first", "project-1", "session-1");
@@ -131,7 +181,7 @@ fn start_rechecks_request_key_and_running_guard_after_preflight() {
             &request_b.request_key,
             &request_b.body_digest,
             &["project-2"],
-            &[&request_b.projects[0].head.chat]
+            &[&request_b.projects[0].head.as_ref().unwrap().chat]
         )
         .unwrap(),
         Ok(None)
@@ -146,7 +196,14 @@ fn start_rechecks_request_key_and_running_guard_after_preflight() {
     );
     let mut replay = request_a.clone();
     replay.import_id = "not-inserted".into();
-    replay.projects[0].head.avatar.as_mut().unwrap().genome = "different-mint".into();
+    replay.projects[0]
+        .head
+        .as_mut()
+        .unwrap()
+        .avatar
+        .as_mut()
+        .unwrap()
+        .genome = "different-mint".into();
     assert_eq!(s.start_import_run(&replay).unwrap(), Ok("first".into()));
     replay.body_digest = "different-digest".into();
     assert_eq!(
@@ -234,7 +291,7 @@ fn retryable_head_refusal_holds_project_and_chats_waiting_on_it() {
         s.start_import_run(&second).unwrap(),
         Err(ImportRefusal {
             code: "chat_already_imported",
-            detail: json!({"chat":second.projects[0].head.chat,"agentId":null,"importId":"first","rowId":"hire"})
+            detail: json!({"chat":second.projects[0].head.as_ref().unwrap().chat,"agentId":null,"importId":"first","rowId":"hire"})
         })
     );
     assert_eq!(s.list_import_runs().unwrap().len(), 1);
@@ -263,7 +320,7 @@ fn final_failure_only_holds_chat_after_create_reply() {
                 start,
                 Err(ImportRefusal {
                     code: "chat_already_imported",
-                    detail: json!({"chat":retry.projects[0].head.chat,"agentId":"agent-made","importId":"first","rowId":"head"})
+                    detail: json!({"chat":retry.projects[0].head.as_ref().unwrap().chat,"agentId":"agent-made","importId":"first","rowId":"head"})
                 })
             );
         } else {
@@ -356,7 +413,7 @@ fn start_plans_only_hires_when_a_head_appears_after_preflight() {
             &req.request_key,
             &req.body_digest,
             &["project-1"],
-            &[&req.projects[0].head.chat]
+            &[&req.projects[0].head.as_ref().unwrap().chat]
         )
         .unwrap(),
         Ok(None)

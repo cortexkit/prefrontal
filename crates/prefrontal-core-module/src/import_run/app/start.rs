@@ -23,7 +23,8 @@ struct Start {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Project {
     project_id: String,
-    head: Pick,
+    head: Option<Pick>,
+    #[serde(default)]
     hires: Vec<Pick>,
 }
 
@@ -141,7 +142,7 @@ impl Pick {
     }
 }
 
-type ValidProject = (String, ValidPick, Vec<ValidPick>);
+type ValidProject = (String, Option<ValidPick>, Vec<ValidPick>);
 
 fn validate(input: Start, sources: &dyn Sources) -> Reply<Vec<ValidProject>> {
     if input.projects.is_empty() {
@@ -150,7 +151,17 @@ fn validate(input: Start, sources: &dyn Sources) -> Reply<Vec<ValidProject>> {
     if input
         .projects
         .iter()
-        .map(|p| 1 + p.hires.len())
+        .any(|p| p.head.is_none() && !p.hires.is_empty())
+    {
+        return Err(Refusal(
+            "invalid_params",
+            serde_json::json!({"field": "hires"}),
+        ));
+    }
+    if input
+        .projects
+        .iter()
+        .map(|p| usize::from(p.head.is_some()) + p.hires.len())
         .sum::<usize>()
         > 50
         || input.projects.iter().any(|p| p.hires.len() > 20)
@@ -163,7 +174,7 @@ fn validate(input: Start, sources: &dyn Sources) -> Reply<Vec<ValidProject>> {
         if project.project_id.trim().is_empty() || !ids.insert(project.project_id.as_str()) {
             return Err(Refusal::invalid());
         }
-        for pick in std::iter::once(&project.head).chain(&project.hires) {
+        for pick in project.head.iter().chain(&project.hires) {
             let chat = pick.chat.stored();
             if !chats.insert((chat.harness, chat.session)) {
                 return Err(Refusal::invalid());
@@ -174,7 +185,10 @@ fn validate(input: Start, sources: &dyn Sources) -> Reply<Vec<ValidProject>> {
         .projects
         .into_iter()
         .map(|project| {
-            let head = project.head.validate(sources)?;
+            let head = project
+                .head
+                .map(|pick| pick.validate(sources))
+                .transpose()?;
             let hires = project
                 .hires
                 .into_iter()
@@ -221,7 +235,7 @@ fn freeze_project(
         project_id,
         workspace_id: workspace_id.clone(),
         roots: roots.clone(),
-        head: place(head)?,
+        head: head.map(place).transpose()?,
         hires: hires.into_iter().map(place).collect::<Reply<_>>()?,
     })
 }
@@ -254,16 +268,22 @@ impl Ops<'_> {
         let key = input.request_key.clone();
         let picks = validate(input, self.sources)?;
         let _ = first?;
-        let ids = picks.iter().map(|(id, ..)| id.as_str()).collect::<Vec<_>>();
+        let head_projects = picks
+            .iter()
+            .filter(|(_, head, _)| head.is_some())
+            .map(|(id, ..)| id.as_str())
+            .collect::<Vec<_>>();
         let chats = picks
             .iter()
-            .flat_map(|(_, head, hires)| std::iter::once(head).chain(hires))
+            .flat_map(|(_, head, hires)| head.iter().chain(hires))
             .map(|pick| &pick.pick.chat)
             .collect::<Vec<_>>();
-        if let Some(id) = store_reply(
-            self.store
-                .preflight_import_start(&key, &digest, &ids, &chats),
-        )? {
+        if let Some(id) =
+            store_reply(
+                self.store
+                    .preflight_import_start(&key, &digest, &head_projects, &chats),
+            )?
+        {
             return Ok(serde_json::json!({"importId": id}));
         }
         let census = projects

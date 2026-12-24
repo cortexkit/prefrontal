@@ -169,6 +169,7 @@ impl Driver {
                         "store_unavailable".into(),
                         Value::Null,
                         Disposition::KeepAttempt,
+                        inputs.project.head.is_none(),
                     ),
                 )?;
             }
@@ -402,7 +403,14 @@ impl Driver {
                     let disposition = policy::disposition(Some(name), &code);
                     return self.stop(
                         &row,
-                        policy::failure(&row, Some(name), code, detail, disposition),
+                        policy::failure(
+                            &row,
+                            Some(name),
+                            code,
+                            detail,
+                            disposition,
+                            inputs.project.head.is_none(),
+                        ),
                     );
                 }
                 OwnerOutcome::Retry { code, retry_after } => {
@@ -453,6 +461,7 @@ impl Driver {
                     "last_retry_code": last_retry_code,
                 }}),
                 Disposition::KeepAttempt,
+                inputs.project.head.is_none(),
             ),
         )
     }
@@ -537,6 +546,7 @@ impl Driver {
                         "prepare_mismatch".into(),
                         reply,
                         Disposition::Final,
+                        false,
                     ),
                 );
             }
@@ -602,6 +612,7 @@ impl Driver {
                     error.code.into(),
                     error.detail,
                     policy::disposition(None, error.code),
+                    false,
                 );
                 self.stop(row, stop)?;
                 Ok(false)
@@ -803,7 +814,9 @@ impl RowInputs {
         let project = frozen_project(run, row)?;
         let pick = if row.role.is_some() {
             Some(
-                std::iter::once(&project.head)
+                project
+                    .head
+                    .iter()
                     .chain(&project.hires)
                     .find(|pick| pick.row_id == row.row_id)
                     .ok_or_else(|| invariant("import row has no frozen pick"))?
@@ -840,6 +853,10 @@ fn project_and_head<'a>(
     row: &ImportRow,
 ) -> Result<(&'a ImportRow, &'a ImportRow), CoreStoreError> {
     let project = frozen_project(run, row)?;
+    let head = project
+        .head
+        .as_ref()
+        .ok_or_else(|| invariant("waiting chat has no frozen head pick"))?;
     let find_row = |id| {
         run.rows
             .iter()
@@ -848,6 +865,6 @@ fn project_and_head<'a>(
     };
     Ok((
         find_row(project.row_id.as_str())?,
-        find_row(project.head.row_id.as_str())?,
+        find_row(head.row_id.as_str())?,
     ))
 }

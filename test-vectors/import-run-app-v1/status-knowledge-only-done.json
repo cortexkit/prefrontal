@@ -1,0 +1,36 @@
+{
+  "consumers": [
+    "desktop"
+  ],
+  "replies": [
+    {
+      "import": {
+        "endedAtMs": 1800000000001,
+        "importId": "import-02020202020202020202020202020202",
+        "rows": [
+          {
+            "kind": "project",
+            "projectId": "pj-maple-notes",
+            "rowId": "row-01010101010101010101010101010101",
+            "state": "done",
+            "step": "knowledge",
+            "steps": [
+              {
+                "name": "knowledge",
+                "state": "done"
+              }
+            ]
+          }
+        ],
+        "startedAtMs": 1800000000001,
+        "state": "done"
+      }
+    }
+  ],
+  "request": {
+    "method": "import.status",
+    "params": {
+      "importId": "import-02020202020202020202020202020202"
+    }
+  }
+}

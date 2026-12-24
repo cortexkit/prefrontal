@@ -1,0 +1,36 @@
+{
+  "consumers": [
+    "desktop"
+  ],
+  "replies": [
+    {
+      "importId": "import-05050505050505050505050505050505"
+    }
+  ],
+  "request": {
+    "method": "import.start",
+    "params": {
+      "projects": [
+        {
+          "head": {
+            "chat": {
+              "harness": "pi",
+              "session": "chat-049"
+            },
+            "folder": "/import-sample/nested",
+            "model": {
+              "model": "claude",
+              "provider": "anthropic",
+              "variant": "fast"
+            },
+            "name": "Ada",
+            "tag": "ADA"
+          },
+          "hires": [],
+          "projectId": "pj-maple-notes"
+        }
+      ],
+      "requestKey": "sample-start"
+    }
+  }
+}

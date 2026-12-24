@@ -113,6 +113,7 @@ pub(super) fn failure(
     code: String,
     detail: Value,
     disposition: Disposition,
+    knowledge_only: bool,
 ) -> ImportFailure {
     let before_create = row.is_initial_preflight();
     let disposition = if before_create {
@@ -128,7 +129,9 @@ pub(super) fn failure(
         disposition
     };
     let retryable = disposition != Disposition::Final;
-    let message = if before_create {
+    let message = if knowledge_only {
+        format!("The project's memories and notes couldn't be brought over ({code}).")
+    } else if before_create {
         format!("The import stopped ({code}) before a Fonso was created. Nothing was created for this chat, and Try again checks it again.")
     } else if code == "prepare_mismatch" {
         "The chat didn't match the copy checked for this import, so the import stopped. Trying again won't help."
@@ -333,6 +336,20 @@ pub fn retry_row(
 }
 
 pub(super) fn end_notice(run: &ImportRun) -> String {
+    if run.rows.iter().all(|row| row.role.is_none()) {
+        let all = run.rows.len();
+        let failed = run
+            .rows
+            .iter()
+            .filter(|row| row.state == ImportRowState::Failed)
+            .count();
+        return match (all, failed) {
+            (1, 0) => "Import finished. The project's memories and notes came over.".into(),
+            (_, 0) => format!("Import finished. The memories and notes of {all} projects came over."),
+            (1, _) => "Import stopped. The project's memories and notes couldn't be brought over. Open the import to see why.".into(),
+            _ => format!("Import stopped. The memories and notes of {failed} of {all} projects couldn't be brought over. Open the import to see why."),
+        };
+    }
     let mut final_rows: HashSet<_> = run
         .rows
         .iter()

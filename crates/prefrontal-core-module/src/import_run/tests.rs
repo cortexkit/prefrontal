@@ -38,7 +38,7 @@ impl Fixture {
             project_id: "pj-example".into(),
             workspace_id: "workspace-example".into(),
             roots: vec![ROOT.into()],
-            head: FrozenPick {
+            head: Some(FrozenPick {
                 row_id: "row-head".into(),
                 chat: ImportChat {
                     harness: "opencode2".into(),
@@ -51,7 +51,7 @@ impl Fixture {
                 avatar: None,
                 folder: ROOT.into(),
                 project_root: ROOT.into(),
-            },
+            }),
             hires: vec![],
         };
         let scratch = ScratchDir::new("import-request-fixture");
@@ -71,10 +71,8 @@ impl Fixture {
             })
             .unwrap()
             .unwrap();
-        let mut row = store
-            .import_row(RUN, &project.head.row_id)
-            .unwrap()
-            .unwrap();
+        let head = project.head.as_ref().unwrap();
+        let mut row = store.import_row(RUN, &head.row_id).unwrap().unwrap();
         assert_eq!(row.step, ImportStep::Check);
         let preflight = row.clone();
         row.state = ImportRowState::Running;
@@ -100,7 +98,7 @@ impl Fixture {
             harness: "opencode2".into(),
             native_session: Some(SESSION.into()),
             project_root: ROOT.into(),
-            model: project.head.model.clone(),
+            model: head.model.clone(),
             plan: plan.value,
             plan_identity: plan.identity,
             route_projection: None,
@@ -147,7 +145,7 @@ impl Fixture {
         OwnerRequest {
             call,
             project: &self.project,
-            pick: (call != OwnerCall::Knowledge).then_some(&self.project.head),
+            pick: (call != OwnerCall::Knowledge).then(|| self.project.head.as_ref().unwrap()),
             row: &self.row,
             request_key: key,
             is_resend: false,
@@ -157,6 +155,28 @@ impl Fixture {
 
 fn encoded((op, params): (&str, Value)) -> Value {
     serde_json::from_slice(&wire::body("method", op, params)).unwrap()
+}
+
+#[test]
+fn knowledge_without_a_head_uses_the_project_import_contract() {
+    let mut f = Fixture::new();
+    f.project.head = None;
+    f.row.role = None;
+    f.row.chat = None;
+    f.row.agent_id = None;
+    f.row.step = ImportStep::Knowledge;
+    let (method, params) =
+        magic_context_request(&f.request(OwnerCall::Knowledge, "unused")).unwrap();
+    assert_eq!(method, "import.project");
+    assert_eq!(
+        params,
+        json!({"import_id": RUN, "project_id": f.project.project_id, "folders": [ROOT]})
+    );
+    let already_present = json!({"done": {"already_present": true}});
+    assert_eq!(
+        magic_context_reply(OwnerCall::Knowledge, already_present.clone()).unwrap(),
+        already_present
+    );
 }
 
 #[test]
@@ -327,7 +347,7 @@ fn real_owner_request_samples() {
         json!({
             "request_key": prepare_key,
             "import_id": RUN,
-            "source": f.project.head.chat,
+            "source": f.project.head.as_ref().unwrap().chat,
             "tag_floor": 33,
         })
     );
@@ -412,7 +432,7 @@ fn real_owner_request_samples() {
     };
     add("agent.register_session.request.json", register(&f));
 
-    f.project.head.chat = ImportChat {
+    f.project.head.as_mut().unwrap().chat = ImportChat {
         harness: "oh-my-pi".into(),
         session: "legacy-omp-session".into(),
     };

@@ -10,6 +10,20 @@ handlers against a scratch store with a fixed clock, ID source, and fake owners.
 `/import-sample` stands in for the test's real scratch folder. The test compares
 the files and `SHA256SUMS` byte for byte.
 
+A project can be imported without a chat, for its memories and notes only. Such
+a project has one row, `kind: "project"`, and the status names no counts. Send it
+only to a version that declares `import-knowledge-only/v1`.
+
+- `start-knowledge-only.json`: one project with only its `projectId`; `hires`
+  may be left out, too.
+- `status-knowledge-only-{running,done,stopped}.json`: that run under way,
+  finished, and stopped for good.
+- `start-knowledge-and-chat.json` and `status-knowledge-and-chat-{running,done}.json`:
+  one run with a project that has a head and one that hasn't.
+- `start-chat-after-knowledge.json` and `status-chat-after-knowledge-done.json`:
+  the same project a second time, now with its chat.
+- `start-hires-without-head.json`: hires without a head are refused.
+
 The full sample list is in `SHA256SUMS`. The create-stop and retry examples
 include:
 

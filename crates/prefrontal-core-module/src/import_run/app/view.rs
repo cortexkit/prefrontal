@@ -74,7 +74,9 @@ pub(super) fn row_view(
             .iter()
             .find(|p| p.project_id == row.project_id)
             .expect("import row has a frozen project");
-        let pick = std::iter::once(&project.head)
+        let pick = project
+            .head
+            .iter()
             .chain(&project.hires)
             .find(|p| p.row_id == row.row_id)
             .expect("chat row has a frozen pick");

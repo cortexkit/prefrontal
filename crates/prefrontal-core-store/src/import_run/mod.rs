@@ -96,7 +96,8 @@ pub struct FrozenProject {
     pub workspace_id: String,
     pub roots: Vec<String>,
     /// The request's head pick; the row can instead be planned as a hire.
-    pub head: FrozenPick,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head: Option<FrozenPick>,
     pub hires: Vec<FrozenPick>,
 }
 

@@ -1,3 +1,4 @@
+mod knowledge;
 mod media;
 mod owners;
 
@@ -134,6 +135,8 @@ impl Fixture {
     fn head_id(&self, id: &str) -> String {
         self.store.import_run(id).unwrap().unwrap().projects[0]
             .head
+            .as_ref()
+            .unwrap()
             .row_id
             .clone()
     }
@@ -194,9 +197,13 @@ impl Samples {
                             }
                         }
                     };
-                    capture_folder(&mut project["head"]);
-                    for hire in project["hires"].as_array_mut().unwrap() {
-                        capture_folder(hire);
+                    if let Some(head) = project.get_mut("head") {
+                        capture_folder(head);
+                    }
+                    if let Some(hires) = project.get_mut("hires").and_then(Value::as_array_mut) {
+                        for hire in hires {
+                            capture_folder(hire);
+                        }
                     }
                 }
             }
@@ -397,7 +404,7 @@ async fn import_uses_the_census_root_containing_the_nested_folder() {
         .unwrap()
         .unwrap();
     assert_eq!(
-        Path::new(&run.projects[0].head.project_root),
+        Path::new(&run.projects[0].head.as_ref().unwrap().project_root),
         f.root,
         "the bound root must contain the selected chat folder"
     );
@@ -523,6 +530,7 @@ async fn real_handler_samples() {
     capture_legacy_retry(&mut samples, OwnerCall::History).await;
     capture_invalid_starts(&mut samples).await;
     capture_runs(&mut samples).await;
+    knowledge::capture(&mut samples).await;
     capture_sprouts_avatar(&mut samples).await;
     capture_create_stops(&mut samples).await;
     capture_retries(&mut samples).await;
@@ -753,10 +761,11 @@ async fn capture_runs(samples: &mut Samples) {
     let id = text(&reply, "importId");
     assert_eq!(id, format!("import-{}", "04".repeat(16)));
     let frozen = f.store.import_run(&id).unwrap().unwrap().projects.remove(0);
-    let avatar = frozen.head.avatar.unwrap();
+    let head = frozen.head.unwrap();
+    let avatar = head.avatar.unwrap();
     assert_eq!(avatar.genome, "01".repeat(1024));
     assert_eq!(avatar.version, Some(2));
-    assert_eq!(frozen.head.project_root, f.root.to_str().unwrap());
+    assert_eq!(head.project_root, f.root.to_str().unwrap());
     samples.add(
         "start-accepted",
         "import.start",

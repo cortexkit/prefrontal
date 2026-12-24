@@ -29,6 +29,7 @@ use tokio::{
 use super::*;
 use crate::agent_identity_relay::{IdentityRelay, RelayFailure};
 
+mod knowledge;
 mod prepare;
 
 const RUN: &str = "fixture";
@@ -200,7 +201,8 @@ impl IdentityRelay for RelayFake {
                 .unwrap();
             assert_eq!(find_row(&run, &project.row_id).state, ImportRowState::Done);
             if body["role"] == "hiree" {
-                let head = find_row(&run, &project.head.row_id);
+                let head_pick = project.head.as_ref().unwrap();
+                let head = find_row(&run, &head_pick.row_id);
                 assert_eq!(
                     body["supervisor_agent_id"],
                     head.agent_id
@@ -211,8 +213,7 @@ impl IdentityRelay for RelayFake {
                 );
                 if head.role == Some(ImportRole::Head) {
                     assert_ne!(head.step, ImportStep::Create);
-                    if project
-                        .head
+                    if head_pick
                         .avatar
                         .as_ref()
                         .and_then(|avatar| avatar.version)
@@ -460,7 +461,7 @@ impl Fixture {
             project_id: format!("project-{n}"),
             workspace_id: "ws-test".into(),
             roots: vec![root.into()],
-            head: pick("head", harness),
+            head: Some(pick("head", harness)),
             hires: with_hire
                 .then(|| pick("hire", "oh-my-pi"))
                 .into_iter()
@@ -616,10 +617,17 @@ async fn ordered_parallel_rows_wait_for_knowledge_and_head_avatar_with_writer_fr
     let pause = Arc::new(Semaphore::new(0));
     let fixture = Fixture::new(|_| None, Some(pause.clone()));
     let mut project = fixture.project(0, "pi", true);
-    project.head.avatar =
+    project.head.as_mut().unwrap().avatar =
         Some(freeze_avatar(fixture.clock.as_ref(), "creature.classic", None, Some(2)).unwrap());
     assert_eq!(
-        project.head.avatar.as_ref().unwrap().genome,
+        project
+            .head
+            .as_ref()
+            .unwrap()
+            .avatar
+            .as_ref()
+            .unwrap()
+            .genome,
         "ab".repeat(1024)
     );
     fixture.start(vec![
@@ -1114,6 +1122,7 @@ fn retry_tag_override_requires_a_create_name_or_tag_stop() {
             code.into(),
             Value::Null,
             policy::disposition(None, code),
+            false,
         ));
         let now = fixture.clock.now_ms();
         assert!(matches!(
@@ -1153,7 +1162,7 @@ async fn answered_name_conflict_waits_for_head_and_install_refusal_relists_on_bu
         None,
     );
     let mut project = fixture.project(0, "opencode2", true);
-    project.head.name = "taken".into();
+    project.head.as_mut().unwrap().name = "taken".into();
     fixture.start(vec![project, fixture.project(1, "opencode2", false)]);
     let driver = fixture.driver();
     driver.run(RUN).await.unwrap();

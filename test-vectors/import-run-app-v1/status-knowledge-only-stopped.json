@@ -1,0 +1,44 @@
+{
+  "consumers": [
+    "desktop"
+  ],
+  "replies": [
+    {
+      "import": {
+        "endedAtMs": 1800000000001,
+        "importId": "import-02020202020202020202020202020202",
+        "rows": [
+          {
+            "kind": "project",
+            "projectId": "pj-maple-notes",
+            "rowId": "row-01010101010101010101010101010101",
+            "state": "failed",
+            "step": "knowledge",
+            "steps": [
+              {
+                "name": "knowledge",
+                "state": "failed"
+              }
+            ],
+            "stopped": {
+              "code": "not_found",
+              "detail": {
+                "owner_message": "Folder is not in a registered project."
+              },
+              "message": "The project's memories and notes couldn't be brought over (not_found).",
+              "retryable": false
+            }
+          }
+        ],
+        "startedAtMs": 1800000000001,
+        "state": "stopped"
+      }
+    }
+  ],
+  "request": {
+    "method": "import.status",
+    "params": {
+      "importId": "import-02020202020202020202020202020202"
+    }
+  }
+}

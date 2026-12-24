@@ -7,7 +7,7 @@ fn check_start(
     c: &Connection,
     request_key: &str,
     body_digest: &str,
-    project_ids: &[&str],
+    head_projects: &[&str],
     chats: &[&ImportChat],
 ) -> rusqlite::Result<Result<Option<String>, ImportRefusal>> {
     let existing: Option<(String, String)> = c
@@ -30,7 +30,7 @@ fn check_start(
     if let Some(refusal) = in_progress(c, None)? {
         return Ok(Err(refusal));
     }
-    for project_id in project_ids {
+    for project_id in head_projects {
         if let Some((import_id, row_id, _)) = claim(c, Claim::Head(project_id), None)? {
             return Ok(Err(ImportRefusal {
                 code: "project_head_pending",
@@ -146,10 +146,10 @@ impl AlfonsoCoreStore {
         &self,
         request_key: &str,
         body_digest: &str,
-        project_ids: &[&str],
+        head_projects: &[&str],
         chats: &[&ImportChat],
     ) -> Result<Result<Option<String>, ImportRefusal>, CoreStoreError> {
-        self.with_read(|c| check_start(c, request_key, body_digest, project_ids, chats))
+        self.with_read(|c| check_start(c, request_key, body_digest, head_projects, chats))
     }
 
     pub fn import_live_project_head(
@@ -171,21 +171,22 @@ impl AlfonsoCoreStore {
         &self,
         run: &NewImportRun,
     ) -> Result<Result<String, ImportRefusal>, CoreStoreError> {
-        let project_ids = run
+        let head_projects = run
             .projects
             .iter()
+            .filter(|p| p.head.is_some())
             .map(|p| p.project_id.as_str())
             .collect::<Vec<_>>();
         let chats = run
             .projects
             .iter()
-            .flat_map(|p| std::iter::once(&p.head).chain(&p.hires))
+            .flat_map(|p| p.head.iter().chain(&p.hires))
             .map(|pick| &pick.chat)
             .collect::<Vec<_>>();
         let frozen = encode_json(&run.projects).map_err(|e| CoreStoreError::new(e.to_string()))?;
         self.with_conn(|c| {
             let tx = crate::board_generations::transaction_with_behavior(c, TransactionBehavior::Immediate)?;
-            match check_start(&tx, &run.request_key, &run.body_digest, &project_ids, &chats)? {
+            match check_start(&tx, &run.request_key, &run.body_digest, &head_projects, &chats)? {
                 Ok(Some(id)) => return Ok(Ok(id)),
                 Err(refusal) => return Ok(Err(refusal)),
                 Ok(None) => (),
@@ -195,18 +196,19 @@ impl AlfonsoCoreStore {
                 params![run.import_id, run.request_key, run.body_digest, frozen, run.started_at_ms])?;
             let mut ordinal = 0i64;
             for project in &run.projects {
+                tx.execute("INSERT INTO import_run_row (import_id, ordinal, row_id, project_id, step, state)
+                    VALUES (?1, ?2, ?3, ?4, 'knowledge', 'pending')",
+                    params![run.import_id, ordinal, project.row_id, project.project_id])?;
+                ordinal += 1;
+                let Some(head) = &project.head else { continue };
                 let supervisor = if self.is_agent_identity_cut() {
                     live_project_head(&tx, &project.project_id)?
                 } else {
                     None
                 };
                 let first_role = if supervisor.is_some() { ImportRole::Hire } else { ImportRole::Head };
-                tx.execute("INSERT INTO import_run_row (import_id, ordinal, row_id, project_id, step, state)
-                    VALUES (?1, ?2, ?3, ?4, 'knowledge', 'pending')",
-                    params![run.import_id, ordinal, project.row_id, project.project_id])?;
-                for (role, pick) in std::iter::once((first_role, &project.head))
+                for (role, pick) in std::iter::once((first_role, head))
                     .chain(project.hires.iter().map(|hire| (ImportRole::Hire, hire))) {
-                    ordinal += 1;
                     let step = match pick.chat.harness.as_str() {
                         "opencode2" | "pi" => ImportStep::Check,
                         _ => ImportStep::Create,
@@ -216,8 +218,8 @@ impl AlfonsoCoreStore {
                         VALUES (?1, ?2, ?3, ?4, ?10, 'waiting', ?5, ?6, ?7, ?8, ?9)",
                         params![run.import_id, ordinal, pick.row_id, project.project_id, role.as_str(),
                             pick.chat.harness, pick.chat.session, project.row_id, supervisor, step.as_str()])?;
+                    ordinal += 1;
                 }
-                ordinal += 1;
             }
             tx.commit_at(run.started_at_ms)?;
             Ok(Ok(run.import_id.clone()))
