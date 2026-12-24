@@ -38,6 +38,7 @@ impl Fixture {
             project_id: "pj-example".into(),
             workspace_id: "workspace-example".into(),
             roots: vec![ROOT.into()],
+            old_projects: vec![],
             head: Some(FrozenPick {
                 row_id: "row-head".into(),
                 chat: ImportChat {
@@ -181,6 +182,82 @@ fn knowledge_without_a_head_uses_the_project_import_contract() {
         magic_context_reply(OwnerCall::Knowledge, already_present.clone()).unwrap(),
         already_present
     );
+}
+
+#[test]
+fn import_project_sends_old_projects_unchanged_and_omits_empty() {
+    let mut f = Fixture::new();
+    let expected_without = r#"{"method":"import.project","params":{"folders":["/projects/example"],"import_id":"import-example","project_id":"pj-example"}}"#;
+    let (method, params) =
+        magic_context_request(&f.request(OwnerCall::Knowledge, "unused")).unwrap();
+    assert_eq!(method, "import.project");
+    assert_eq!(
+        wire::body("method", method, params).as_slice(),
+        expected_without.as_bytes()
+    );
+
+    f.project.old_projects = vec!["mc-old-2".into(), " mc-old-1 ".into(), "é-old".into()];
+    let expected_with = r#"{"method":"import.project","params":{"folders":["/projects/example"],"import_id":"import-example","old_projects":["mc-old-2"," mc-old-1 ","é-old"],"project_id":"pj-example"}}"#;
+    for is_resend in [false, true] {
+        let req = OwnerRequest {
+            is_resend,
+            ..f.request(OwnerCall::Knowledge, "unused")
+        };
+        let (method, params) = magic_context_request(&req).unwrap();
+        assert_eq!(method, "import.project");
+        assert_eq!(
+            wire::body("method", method, params).as_slice(),
+            expected_with.as_bytes()
+        );
+    }
+
+    // A project without a chat uses the same knowledge contract.
+    f.project.head = None;
+    f.row.role = None;
+    f.row.chat = None;
+    f.row.agent_id = None;
+    f.row.step = ImportStep::Knowledge;
+    let (method, params) =
+        magic_context_request(&f.request(OwnerCall::Knowledge, "unused")).unwrap();
+    assert_eq!(
+        wire::body("method", method, params).as_slice(),
+        expected_with.as_bytes()
+    );
+    f.project.old_projects.clear();
+    let (method, params) =
+        magic_context_request(&f.request(OwnerCall::Knowledge, "unused")).unwrap();
+    assert_eq!(
+        wire::body("method", method, params).as_slice(),
+        expected_without.as_bytes()
+    );
+}
+
+#[test]
+fn import_project_unknown_member_refusal_decodes_to_owner_stop() {
+    for reply in [
+        json!({"error": {
+            "code": "invalid_params",
+            "message": "Unknown parameter: old_projects",
+            "detail": {"field": "old_projects"},
+        }}),
+        json!({
+            "code": "invalid_params",
+            "message": "Unknown parameter: old_projects",
+            "detail": {"field": "old_projects"},
+        }),
+    ] {
+        let OwnerOutcome::Stop { code, detail } = wire::decode(reply).unwrap_err().outcome() else {
+            panic!("expected a refusal stop");
+        };
+        assert_eq!(code, "invalid_params");
+        assert_eq!(
+            detail,
+            json!({
+                "field": "old_projects",
+                "owner_message": "Unknown parameter: old_projects",
+            })
+        );
+    }
 }
 
 #[test]

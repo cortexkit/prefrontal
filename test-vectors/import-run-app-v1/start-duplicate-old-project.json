@@ -1,0 +1,29 @@
+{
+  "consumers": [
+    "desktop"
+  ],
+  "replies": [
+    {
+      "code": "invalid_params",
+      "detail": {
+        "field": "oldProjects"
+      },
+      "message": "The app sent an import request that couldn't be read, so nothing was started or changed."
+    }
+  ],
+  "request": {
+    "method": "import.start",
+    "params": {
+      "projects": [
+        {
+          "oldProjects": [
+            "mc-old-dup",
+            "mc-old-dup"
+          ],
+          "projectId": "pj-maple-notes"
+        }
+      ],
+      "requestKey": "start-maple-notes"
+    }
+  }
+}

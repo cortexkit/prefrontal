@@ -1,4 +1,5 @@
-use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::{AtomicBool, AtomicUsize};
+use std::sync::Mutex;
 
 use prefrontal_base::import_run::{OwnerOutcome, OwnerRequest};
 
@@ -21,6 +22,7 @@ pub(super) async fn capture(samples: &mut Samples) {
     capture_stopped(samples).await;
     capture_chat_after_knowledge(samples).await;
     capture_hires_without_head(samples).await;
+    capture_old_projects(samples).await;
 }
 
 async fn capture_knowledge_only(samples: &mut Samples) {
@@ -319,4 +321,325 @@ pub(super) fn project_reply(again: bool) -> Value {
     let (mut done, present) = if again { (none, all) } else { (all, none) };
     done["already_present"] = present;
     json!({ "done": done })
+}
+
+async fn capture_old_projects(samples: &mut Samples) {
+    let f = Fixture::new();
+    let mut start = f.params();
+    start["projects"][0]["oldProjects"] = json!(["mc-old-b", "mc-old-a"]);
+    let reply = f.start(start.clone()).await.unwrap();
+    let id = text(&reply, "importId");
+    assert_eq!(
+        f.store.import_run(&id).unwrap().unwrap().projects[0].old_projects,
+        ["mc-old-b", "mc-old-a"]
+    );
+    samples.add("start-old-projects", START, start, vec![reply], &f.root);
+
+    let f = Fixture::new();
+    let mut start = start_params(NOTES);
+    start["projects"][0]["oldProjects"] = json!(["mc-old-notes-2", "mc-old-notes-1"]);
+    let reply = f
+        .ops()
+        .start(start.clone(), future::ready(f.census(NOTES)))
+        .await
+        .unwrap();
+    let id = text(&reply, "importId");
+    let frozen = &f.store.import_run(&id).unwrap().unwrap().projects[0];
+    assert!(frozen.head.is_none());
+    assert_eq!(frozen.old_projects, ["mc-old-notes-2", "mc-old-notes-1"]);
+    samples.add(
+        "start-knowledge-only-old-projects",
+        START,
+        start,
+        vec![reply],
+        &f.root,
+    );
+
+    let f = Fixture::new();
+    let mut start = start_params(NOTES);
+    start["projects"][0]["oldProjects"] = json!(["mc-old-dup", "mc-old-dup"]);
+    let error = samples.refusal(
+        "start-duplicate-old-project",
+        START,
+        start.clone(),
+        f.ops().start(start, future::ready(f.census(NOTES))).await,
+        "invalid_params",
+        &f.root,
+    );
+    assert_eq!(error["detail"], json!({"field": "oldProjects"}));
+    assert!(f.store.list_import_runs().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn old_projects_refusals() {
+    let f = Fixture::new();
+    let before = f.store.writer_access_call_count();
+    let base = f.params();
+    let too_many: Vec<String> = (0..201).map(|i| format!("old-{i}")).collect();
+    for value in [
+        json!(too_many),
+        json!([""]),
+        json!([" \t\n "]),
+        json!(["a".repeat(201)]),
+        json!(["é".repeat(101)]),
+        json!(["dup", "dup"]),
+    ] {
+        let mut p = base.clone();
+        p["projects"][0]["oldProjects"] = value;
+        let body = error_body(f.start(p).await.unwrap_err().outcome());
+        assert_eq!(body["code"], "invalid_params", "{body}");
+        assert_eq!(body["detail"], json!({"field": "oldProjects"}), "{body}");
+    }
+
+    let mut p = base.clone();
+    p["projects"][0]["oldProjects"] = json!(["shared-old", "unique-a"]);
+    p["projects"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"projectId": NOTES, "oldProjects": ["unique-b", "shared-old"]}));
+    let mut census = f.census(PROJECT).unwrap();
+    census.projects.push(f.project(NOTES));
+    let reply = f
+        .ops()
+        .start(p.clone(), future::ready(Ok::<_, ()>(census)))
+        .await;
+    let body = error_body(reply.unwrap_err().outcome());
+    assert_eq!(body["code"], "invalid_params", "{body}");
+    assert_eq!(body["detail"], json!({"field": "oldProjects"}), "{body}");
+
+    let mut notes = start_params(NOTES);
+    notes["projects"][0]["oldProjects"] = json!(["ok-id", "  "]);
+    let body = error_body(
+        f.ops()
+            .start(notes, future::ready(f.census(NOTES)))
+            .await
+            .unwrap_err()
+            .outcome(),
+    );
+    assert_eq!(body["code"], "invalid_params", "{body}");
+    assert_eq!(body["detail"], json!({"field": "oldProjects"}), "{body}");
+
+    for value in [json!("not-a-list"), json!([7])] {
+        let mut p = base.clone();
+        p["projects"][0]["oldProjects"] = value;
+        let body = error_body(f.start(p).await.unwrap_err().outcome());
+        assert_eq!(body["code"], "invalid_params", "{body}");
+    }
+
+    assert!(f.store.list_import_runs().unwrap().is_empty());
+    assert_eq!(f.store.writer_access_call_count(), before);
+}
+
+#[tokio::test]
+async fn old_projects_limits_empty_list_and_unchanged_storage() {
+    let f = Fixture::new();
+    let mut empty = f.params();
+    empty["projects"][0]["oldProjects"] = json!([]);
+    let id = text(&f.start(empty).await.unwrap(), "importId");
+    let frozen = &f.store.import_run(&id).unwrap().unwrap().projects[0];
+    assert!(frozen.old_projects.is_empty());
+    assert!(serde_json::to_value(frozen)
+        .unwrap()
+        .get("old_projects")
+        .is_none());
+
+    let f = Fixture::new();
+    let mut ids: Vec<String> = (0..199).map(|i| format!("mc-old-{i}")).collect();
+    ids.push("é".repeat(100));
+    assert_eq!(ids.len(), 200);
+    let mut start = f.params();
+    start["projects"][0]["oldProjects"] = json!(ids);
+    start["projects"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"projectId": NOTES, "oldProjects": [" padded-old "]}));
+    let mut census = f.census(PROJECT).unwrap();
+    census.projects.push(f.project(NOTES));
+    let reply = f
+        .ops()
+        .start(start, future::ready(Ok::<_, ()>(census)))
+        .await
+        .unwrap();
+    let id = text(&reply, "importId");
+    let run = f.store.import_run(&id).unwrap().unwrap();
+    let with_chat = run
+        .projects
+        .iter()
+        .find(|p| p.project_id == PROJECT)
+        .unwrap();
+    let knowledge_only = run.projects.iter().find(|p| p.project_id == NOTES).unwrap();
+    assert_eq!(with_chat.old_projects, ids);
+    assert_eq!(knowledge_only.old_projects, [" padded-old "]);
+    assert!(knowledge_only.head.is_none());
+    assert_eq!(
+        serde_json::to_value(knowledge_only).unwrap()["old_projects"],
+        json!([" padded-old "])
+    );
+}
+
+struct FlakyKnowledge {
+    ids: Vec<String>,
+    seen: Mutex<Vec<Vec<String>>>,
+    fail_next: AtomicBool,
+    chats: Owner,
+}
+
+#[async_trait::async_trait]
+impl Owners for FlakyKnowledge {
+    async fn call(&self, req: OwnerRequest<'_>) -> OwnerOutcome {
+        if req.call != OwnerCall::Knowledge {
+            return self.chats.call(req).await;
+        }
+        self.seen
+            .lock()
+            .unwrap()
+            .push(req.project.old_projects.clone());
+        if self.fail_next.swap(false, Ordering::SeqCst) {
+            return OwnerOutcome::Stop {
+                code: "store_unavailable".into(),
+                detail: json!({"owner_message": "temporary store outage"}),
+            };
+        }
+        assert_eq!(req.project.old_projects, self.ids);
+        OwnerOutcome::Done {
+            reply: project_reply(false),
+            binding: None,
+        }
+    }
+
+    async fn discard(&self, prepare_id: &str) -> OwnerOutcome {
+        self.chats.discard(prepare_id).await
+    }
+}
+
+#[tokio::test]
+async fn old_projects_retry_sends_the_same_ids() {
+    let f = Fixture::new();
+    let ids = vec!["old-z".to_owned(), "old-a".to_owned()];
+    let mut start = start_params(NOTES);
+    start["projects"][0]["oldProjects"] = json!(ids);
+    let id = text(
+        &f.ops()
+            .start(start, future::ready(f.census(NOTES)))
+            .await
+            .unwrap(),
+        "importId",
+    );
+    let owner = Arc::new(FlakyKnowledge {
+        ids: ids.clone(),
+        seen: Mutex::new(Vec::new()),
+        fail_next: AtomicBool::new(true),
+        chats: Owner::new(false),
+    });
+    let driver = f.driver_with(owner.clone());
+    driver.run(&id).await.unwrap();
+
+    let stopped = f.store.import_run(&id).unwrap().unwrap();
+    let row = &stopped.rows[0];
+    assert_eq!(row.state, ImportRowState::Failed);
+    assert_eq!(row.role, None);
+    assert!(row.failure.as_ref().unwrap().retryable);
+    let row_id = row.row_id.clone();
+
+    let retried = f
+        .ops()
+        .retry(json!({"importId": id, "rowId": row_id}))
+        .unwrap();
+    assert_eq!(retried["row"]["state"], "pending");
+    driver.run(&id).await.unwrap();
+
+    let done = f.store.import_run(&id).unwrap().unwrap();
+    assert_eq!(done.state.as_str(), "done");
+    assert_eq!(done.rows[0].state, ImportRowState::Done);
+    assert_eq!(done.projects[0].old_projects, ids);
+    assert_eq!(*owner.seen.lock().unwrap(), vec![ids.clone(), ids]);
+}
+
+struct RefuseKnowledge {
+    code: &'static str,
+    detail: Value,
+    chats: Owner,
+}
+
+#[async_trait::async_trait]
+impl Owners for RefuseKnowledge {
+    async fn call(&self, req: OwnerRequest<'_>) -> OwnerOutcome {
+        if req.call == OwnerCall::Knowledge {
+            return OwnerOutcome::Stop {
+                code: self.code.into(),
+                detail: self.detail.clone(),
+            };
+        }
+        self.chats.call(req).await
+    }
+
+    async fn discard(&self, prepare_id: &str) -> OwnerOutcome {
+        self.chats.discard(prepare_id).await
+    }
+}
+
+#[tokio::test]
+async fn old_projects_unknown_member_refusal_fails_row_like_other_refusals() {
+    let refusal_detail = json!({
+        "field": "old_projects",
+        "owner_message": "Unknown parameter: old_projects",
+    });
+
+    for with_chat in [false, true] {
+        let mut observed = Vec::new();
+        for include_old in [true, false] {
+            let f = Fixture::new();
+            let mut start = if with_chat {
+                f.params()
+            } else {
+                start_params(NOTES)
+            };
+            if include_old {
+                start["projects"][0]["oldProjects"] = json!(["mc-old-1"]);
+            }
+            let id = text(
+                &f.ops()
+                    .start(
+                        start,
+                        future::ready(f.census(if with_chat { PROJECT } else { NOTES })),
+                    )
+                    .await
+                    .unwrap(),
+                "importId",
+            );
+            // An older Magic Context's refusal of `old_projects` reaches the
+            // driver as the same stop as any other refusal of `import.project`.
+            f.driver_with(Arc::new(RefuseKnowledge {
+                code: "invalid_params",
+                detail: refusal_detail.clone(),
+                chats: Owner::new(false),
+            }))
+            .run(&id)
+            .await
+            .unwrap();
+            let status = f.ops().status(json!({"importId": id})).unwrap();
+            let row = &status["import"]["rows"][0];
+            assert_eq!(row["kind"], "project");
+            assert_eq!(row["state"], "failed");
+            assert_eq!(row["stopped"]["code"], "invalid_params");
+            assert_eq!(row["stopped"]["detail"], refusal_detail);
+            assert_eq!(row["stopped"]["retryable"], false);
+            let stored = f.store.import_run(&id).unwrap().unwrap();
+            let failure = stored.rows[0].failure.clone().unwrap();
+            assert_eq!(failure.code, "invalid_params");
+            assert_eq!(failure.failed_call.as_deref(), Some("knowledge"));
+            assert!(!failure.retryable);
+            let retry_err = f
+                .ops()
+                .retry(json!({"importId": id, "rowId": stored.rows[0].row_id}))
+                .unwrap_err();
+            assert_eq!(retry_err.0, "row_not_retryable");
+            observed.push((
+                failure,
+                row["stopped"].clone(),
+                status["import"]["state"].clone(),
+            ));
+        }
+        assert_eq!(observed[0], observed[1]);
+    }
 }

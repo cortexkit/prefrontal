@@ -1,0 +1,25 @@
+{
+  "consumers": [
+    "desktop"
+  ],
+  "replies": [
+    {
+      "importId": "import-02020202020202020202020202020202"
+    }
+  ],
+  "request": {
+    "method": "import.start",
+    "params": {
+      "projects": [
+        {
+          "oldProjects": [
+            "mc-old-notes-2",
+            "mc-old-notes-1"
+          ],
+          "projectId": "pj-maple-notes"
+        }
+      ],
+      "requestKey": "start-maple-notes"
+    }
+  }
+}

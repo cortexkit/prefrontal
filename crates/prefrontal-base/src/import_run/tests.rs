@@ -472,6 +472,7 @@ impl Fixture {
             project_id: format!("project-{n}"),
             workspace_id: "ws-test".into(),
             roots: vec![root.into()],
+            old_projects: Vec::new(),
             head: Some(pick("head", harness)),
             hires: with_hire
                 .then(|| pick("hire", "oh-my-pi"))

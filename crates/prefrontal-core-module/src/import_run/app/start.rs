@@ -26,6 +26,8 @@ struct Project {
     head: Option<Pick>,
     #[serde(default)]
     hires: Vec<Pick>,
+    #[serde(default)]
+    old_projects: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -142,7 +144,7 @@ impl Pick {
     }
 }
 
-type ValidProject = (String, Option<ValidPick>, Vec<ValidPick>);
+type ValidProject = (String, Option<ValidPick>, Vec<ValidPick>, Vec<String>);
 
 fn validate(input: Start, sources: &dyn Sources) -> Reply<Vec<ValidProject>> {
     if input.projects.is_empty() {
@@ -170,9 +172,20 @@ fn validate(input: Start, sources: &dyn Sources) -> Reply<Vec<ValidProject>> {
     }
     let mut ids = HashSet::new();
     let mut chats = HashSet::new();
+    let mut old_projects = HashSet::new();
     for project in &input.projects {
         if project.project_id.trim().is_empty() || !ids.insert(project.project_id.as_str()) {
             return Err(Refusal::invalid());
+        }
+        if project.old_projects.len() > 200
+            || project.old_projects.iter().any(|id| {
+                id.trim().is_empty() || id.len() > 200 || !old_projects.insert(id.as_str())
+            })
+        {
+            return Err(Refusal(
+                "invalid_params",
+                serde_json::json!({"field": "oldProjects"}),
+            ));
         }
         for pick in project.head.iter().chain(&project.hires) {
             let chat = pick.chat.stored();
@@ -194,13 +207,13 @@ fn validate(input: Start, sources: &dyn Sources) -> Reply<Vec<ValidProject>> {
                 .into_iter()
                 .map(|pick| pick.validate(sources))
                 .collect::<Reply<_>>()?;
-            Ok((project.project_id, head, hires))
+            Ok((project.project_id, head, hires, project.old_projects))
         })
         .collect()
 }
 
 fn freeze_project(
-    (project_id, head, hires): ValidProject,
+    (project_id, head, hires, old_projects): ValidProject,
     census: &[EnumeratedProject],
     sources: &dyn Sources,
 ) -> Reply<FrozenProject> {
@@ -235,6 +248,7 @@ fn freeze_project(
         project_id,
         workspace_id: workspace_id.clone(),
         roots: roots.clone(),
+        old_projects,
         head: head.map(place).transpose()?,
         hires: hires.into_iter().map(place).collect::<Reply<_>>()?,
     })
@@ -270,12 +284,12 @@ impl Ops<'_> {
         let _ = first?;
         let head_projects = picks
             .iter()
-            .filter(|(_, head, _)| head.is_some())
+            .filter(|(_, head, ..)| head.is_some())
             .map(|(id, ..)| id.as_str())
             .collect::<Vec<_>>();
         let chats = picks
             .iter()
-            .flat_map(|(_, head, hires)| head.iter().chain(hires))
+            .flat_map(|(_, head, hires, _)| head.iter().chain(hires))
             .map(|pick| &pick.pick.chat)
             .collect::<Vec<_>>();
         if let Some(id) =

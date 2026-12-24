@@ -57,6 +57,7 @@ fn request(id: &str, project: &str, chat: &str) -> NewImportRun {
                 }
                 .into(),
             ],
+            old_projects: Vec::new(),
             head: Some(pick("head", chat)),
             hires: Vec::new(),
         }],
@@ -141,6 +142,36 @@ fn loads_a_frozen_request_with_the_previous_head_object_shape() {
     let run = s.import_run("first").unwrap().unwrap();
     assert_eq!(run.projects, req.projects);
     assert_eq!(serde_json::to_value(&run.projects).unwrap(), legacy);
+}
+
+#[test]
+fn frozen_project_without_old_projects_loads_and_keeps_them_when_stored() {
+    let s = store();
+    let req = request("first", "project-1", "session-1");
+    let legacy = json!([{
+        "row_id": "knowledge", "project_id": "project-1", "workspace_id": "workspace-1",
+        "roots": req.projects[0].roots, "head": req.projects[0].head, "hires": [],
+    }]);
+    s.with_conn(|c| {
+        c.execute(
+            "INSERT INTO import_run (import_id, request_key, body_digest, frozen_projects_json, state, started_at_ms)
+              VALUES ('first', 'before-old-projects', 'before-old-projects', ?1, 'running', 10)",
+            [legacy.to_string()],
+        )?;
+        Ok(())
+    }).unwrap();
+    let loaded = s.import_run("first").unwrap().unwrap();
+    assert_eq!(loaded.projects, req.projects);
+    assert!(loaded.projects[0].old_projects.is_empty());
+    assert_eq!(serde_json::to_value(&loaded.projects).unwrap(), legacy);
+
+    let other = store();
+    let mut with_ids = request("second", "project-2", "session-2");
+    with_ids.projects[0].old_projects = vec!["old-b".into(), " old-a ".into()];
+    other.start_import_run(&with_ids).unwrap().unwrap();
+    let loaded = other.import_run("second").unwrap().unwrap();
+    assert_eq!(loaded.projects, with_ids.projects);
+    assert_eq!(loaded.projects[0].old_projects, ["old-b", " old-a "]);
 }
 
 #[test]

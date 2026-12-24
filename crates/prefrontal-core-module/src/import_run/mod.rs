@@ -134,14 +134,17 @@ fn magic_context_request(req: &OwnerRequest<'_>) -> Result<(&'static str, Value)
     let import_id = &req.row.import_id;
     let project_id = &req.row.project_id;
     Ok(match req.call {
-        OwnerCall::Knowledge => (
-            "import.project",
-            json!({
+        OwnerCall::Knowledge => {
+            let mut params = json!({
                 "import_id": import_id,
                 "project_id": project_id,
                 "folders": req.project.roots,
-            }),
-        ),
+            });
+            if !req.project.old_projects.is_empty() {
+                params["old_projects"] = json!(req.project.old_projects);
+            }
+            ("import.project", params)
+        }
         OwnerCall::Check if req.row.agent_id.is_none() => (
             "import.check",
             json!({"import_id": import_id, "source": pick(req)?.chat}),

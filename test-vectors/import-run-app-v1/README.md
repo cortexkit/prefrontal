@@ -14,6 +14,12 @@ A project can be imported without a chat, for its memories and notes only. Such
 a project has one row, `kind: "project"`. Send it only to a version that
 declares `import-knowledge-only/v1`.
 
+`oldProjects` on a project names old Magic Context projects whose folder is
+gone, by the ids from Magic Context's own list. Their memories and notes come
+into this project. A project takes at most 200, and each id may stand in one
+project only; anything else is refused with `field: "oldProjects"`. Send the
+member only to a version that declares `import-old-projects/v1`.
+
 The finished row of every project, with chats or without, has `brought`: how many
 memories and notes of the project are here now. A second import counts those that
 were here already, too. The member is missing while the row runs, after a stop,

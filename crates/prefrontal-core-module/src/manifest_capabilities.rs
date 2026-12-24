@@ -54,6 +54,9 @@ pub(crate) fn capability_declarations(projects_registry_enabled: bool) -> Capabi
             // `import.start` takes a project without `head`: its memories and notes
             // come over without a chat. An older core refuses such a project.
             "import-knowledge-only/v1".to_string(),
+            // `import.start` accepts `oldProjects` for a project's old Magic Context
+            // ids and `import.project` forwards them as `old_projects`.
+            "import-old-projects/v1".to_string(),
             prefrontal_core_module::flow_wait_resolve::CAPABILITY.to_string(),
             "flow-room-post/v1".to_string(),
             "flow-notice/v1".to_string(),

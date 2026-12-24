@@ -90,6 +90,7 @@ impl Fixture {
                     project_id: "project-1".into(),
                     workspace_id: "workspace-1".into(),
                     roots: vec![root.into()],
+                    old_projects: vec![],
                     head: Some(pick.clone()),
                     hires: vec![],
                 }],
