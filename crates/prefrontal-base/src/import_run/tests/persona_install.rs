@@ -119,7 +119,7 @@ async fn a_failed_install_creates_nothing_and_try_again_repeats_it() {
     assert!(failure.retryable);
     assert_eq!(
         failure.message,
-        "This Fonso's persona couldn't be installed, so nothing was created for this chat yet. Check the internet connection, then use Try again."
+        "This Fonso's persona couldn't be installed, so nothing was created for this chat yet. Use Try again. If it stops here once more, check the internet connection."
     );
     retry_row(
         &fixture.store,

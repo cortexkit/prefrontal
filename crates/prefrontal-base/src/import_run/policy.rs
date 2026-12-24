@@ -86,7 +86,7 @@ fn retry_disposition(stopped: &ImportFailure) -> Disposition {
 const RETRY_CODE_HISTORY_MESSAGE: &str = "The import stopped while copying this chat's undo history. The Fonso stays, and Try again continues from this step without creating another Fonso.";
 const RETRY_HISTORY_MESSAGE: &str = "The import stopped while copying this chat's summaries. The Fonso stays, and Try again continues from this step without creating another Fonso.";
 
-const RETRY_PERSONA_INSTALL_MESSAGE: &str = "This Fonso's persona couldn't be installed, so nothing was created for this chat yet. Check the internet connection, then use Try again.";
+const RETRY_PERSONA_INSTALL_MESSAGE: &str = "This Fonso's persona couldn't be installed, so nothing was created for this chat yet. Use Try again. If it stops here once more, check the internet connection.";
 const UNREADABLE_CHAT_MESSAGE: &str = "This chat comes from a version of its program that CortexKit can't read yet. Nothing was created for it. After an update of CortexKit, Try again checks it again.";
 const RETRY_PERSONA_NOT_READY_MESSAGE: &str = "This Fonso's persona isn't installed on this computer. Install it on the Packages page, then use Try again. The Fonso and the chat stay as they are.";
 
