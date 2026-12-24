@@ -30,7 +30,7 @@ use crate::llm_runner_consumer::refusal_rule::{
     prewrite_run_refusal, retryable_refusal_code, send_retracted, wait_refusal_code,
 };
 use crate::scope_owner::upgrade_readiness::{self, current_readiness_owner, is_upgrade_refusal};
-use crate::scope_owner::RunScopeOwner;
+use crate::upgrade_readiness::ReadinessOwner;
 
 pub use prefrontal_core_store::inbox::{RUNNER_HEAD_ADAPTER, RUNNER_HEAD_QUEUE};
 mod catalog;
@@ -371,7 +371,7 @@ fn is_prewrite(body: &ErrorBody) -> bool {
 
 fn upgrade_transient(body: &ErrorBody) -> bool {
     let owner = current_readiness_owner();
-    let readiness = owner.as_deref().and_then(RunScopeOwner::upgrade_readiness);
+    let readiness = owner.as_deref().and_then(ReadinessOwner::upgrade_readiness);
     readiness
         .and_then(upgrade_readiness::RunScopeReadiness::resend_generation)
         .is_some()
@@ -1953,7 +1953,7 @@ impl RunnerHeadAdapter {
         catalog_send_error: &mut bool,
     ) -> Result<Value, ErrorBody> {
         let owner = current_readiness_owner();
-        let readiness = owner.as_deref().and_then(RunScopeOwner::upgrade_readiness);
+        let readiness = owner.as_deref().and_then(ReadinessOwner::upgrade_readiness);
         let deadline = upgrade_readiness::deadline(crate::llm_runner_consumer::CALL_TIMEOUT);
         let mut retry = false;
         loop {

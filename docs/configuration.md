@@ -164,13 +164,13 @@ Prefrontal reads these at startup or when it needs them. Set them for the `ck-pr
 | Variable | Default | What it does | Code |
 |---|---|---|---|
 | `HOME` | none | Base of the fallback folders below, and of your persona and skill folders. | `crates/prefrontal-base/src/lib.rs`, `user_home` |
-| `XDG_CONFIG_HOME` | `~/.config` | Folder that holds `cortexkit/prefrontal.jsonc`. | `crates/prefrontal-base/src/core_config/paths.rs` |
-| `XDG_DATA_HOME` | `~/.local/share`; on Windows `%LOCALAPPDATA%` | Folder that holds `cortexkit/prefrontal`, with the store, artifacts and logs, and the workers' checkouts. | `crates/prefrontal-base/src/artifacts_v2.rs`, `artifact_store_location` |
-| `PREFRONTAL_ARTIFACT_STORE_DIR` | `cortexkit/prefrontal/artifacts` in the data folder | Folder for artifact files. | `crates/prefrontal-base/src/artifacts_v2.rs`, `artifact_store_location` |
-| `PREFRONTAL_ATTACHMENT_SPOOL_DIR` | `cortexkit/prefrontal/attachments` in the data folder | Folder for uploads that aren't finished or adopted yet. | `crates/prefrontal-base/src/attachments/queries.rs` |
-| `PREFRONTAL_WORKTREE_ROOT` | none | Folder for worker checkouts when `worktrees.root` isn't set. | `crates/prefrontal-base/src/worktree.rs`, `WorktreesConfig` |
-| `PREFRONTAL_REVIEW_PACKAGE_TOKEN_BUDGET` | `30000` | How many tokens of changed code a delivery review shows in full. A value that isn't a positive whole number is ignored. | `crates/prefrontal-base/src/delivery_review.rs`, `DEFAULT_REVIEW_PACKAGE_TOKEN_BUDGET` |
-| `PREFRONTAL_CORE_PROJECTS_REGISTRY` | enabled | `disabled` turns off project and workspace lookup in Entorhinal. | `crates/prefrontal-base/src/projects_consumer.rs`, `ProjectsRegistryConfig` |
+| `XDG_CONFIG_HOME` | `~/.config` | Folder that holds `cortexkit/prefrontal.jsonc`. | `crates/prefrontal-ground/src/core_config/paths.rs` |
+| `XDG_DATA_HOME` | `~/.local/share`; on Windows `%LOCALAPPDATA%` | Folder that holds `cortexkit/prefrontal`, with the store, artifacts and logs, and the workers' checkouts. | `crates/prefrontal-ground/src/artifacts_v2.rs`, `artifact_store_location` |
+| `PREFRONTAL_ARTIFACT_STORE_DIR` | `cortexkit/prefrontal/artifacts` in the data folder | Folder for artifact files. | `crates/prefrontal-ground/src/artifacts_v2.rs`, `artifact_store_location` |
+| `PREFRONTAL_ATTACHMENT_SPOOL_DIR` | `cortexkit/prefrontal/attachments` in the data folder | Folder for uploads that aren't finished or adopted yet. | `crates/prefrontal-ground/src/attachments/queries.rs` |
+| `PREFRONTAL_WORKTREE_ROOT` | none | Folder for worker checkouts when `worktrees.root` isn't set. | `crates/prefrontal-ground/src/worktree.rs`, `WorktreesConfig` |
+| `PREFRONTAL_REVIEW_PACKAGE_TOKEN_BUDGET` | `30000` | How many tokens of changed code a delivery review shows in full. A value that isn't a positive whole number is ignored. | `crates/prefrontal-ground/src/delivery_review.rs`, `DEFAULT_REVIEW_PACKAGE_TOKEN_BUDGET` |
+| `PREFRONTAL_CORE_PROJECTS_REGISTRY` | enabled | `disabled` turns off project and workspace lookup in Entorhinal. | `crates/prefrontal-ground/src/projects_consumer.rs`, `ProjectsRegistryConfig` |
 | `TZ` | the system's time zone, else `GMT` | Time zone named in an agent's instructions. | `crates/prefrontal-base/src/persona/context/dispatch.rs` |
 | `LANG`, then `LC_ALL` | `en-US` | Language named in an agent's instructions. | `crates/prefrontal-base/src/persona/context/dispatch.rs` |
 
@@ -254,8 +254,8 @@ A skill is a folder with a `SKILL.md`. Prefrontal reads the folders again for ea
 3. `~/.agents/skills/<id>/`
 4. `~/.cortexkit/skills/<id>/`
 
-The front matter needs `name` (or `title`) and `description` (or `oneliner`), and may have `keywords`. Other files, such as `scripts/` and `references/`, may be beside it. (`crates/prefrontal-base/src/knowhow.rs`)
+The front matter needs `name` (or `title`) and `description` (or `oneliner`), and may have `keywords`. Other files, such as `scripts/` and `references/`, may be beside it. (`crates/prefrontal-ground/src/knowhow.rs`)
 
 ## Phone notifications
 
-Prefrontal asks Callosum for the paired phones before every notification (`callosum.push_targets_read`), encrypts the content for each phone, and gives it to Callosum to send (`callosum.push_submit`). It holds no key of the push service. If the phones can't be read, nothing is sent. A phone without a route is skipped. After a temporary failure Prefrontal waits at least 60 seconds before the next notification to that phone, and it doesn't repeat a notification that may have arrived. (`crates/prefrontal-base/src/push_sender.rs`, `crates/prefrontal-base/src/callosum_consumer.rs`)
+Prefrontal asks Callosum for the paired phones before every notification (`callosum.push_targets_read`), encrypts the content for each phone, and gives it to Callosum to send (`callosum.push_submit`). It holds no key of the push service. If the phones can't be read, nothing is sent. A phone without a route is skipped. After a temporary failure Prefrontal waits at least 60 seconds before the next notification to that phone, and it doesn't repeat a notification that may have arrived. (`crates/prefrontal-ground/src/push_sender.rs`, `crates/prefrontal-ground/src/callosum_consumer.rs`)

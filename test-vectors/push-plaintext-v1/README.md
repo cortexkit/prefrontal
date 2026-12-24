@@ -75,7 +75,7 @@ the `sealed_payload_keeps_ask_data_off_the_relay_plane` Rust test with
 `CK_ASK_THREAD_UPDATE_VECTOR_OUTPUT` set to an absolute file path under
 `target/scratch/`, then pass that file to the generator with
 `--ask-thread-update PATH`.
-Tests in `crates/prefrontal-base/src/push_sender_tests.rs` compare the
+Tests in `crates/prefrontal-ground/src/push_sender_tests.rs` compare the
 producer output to these bytes and pin the digests. The phone app can pin each fixture
 by tag, fixture name, and SHA-256.
 

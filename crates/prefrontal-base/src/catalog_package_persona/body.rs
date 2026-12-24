@@ -4,7 +4,7 @@ use serde_json::{Map, Value};
 
 use crate::catalog_blob::valid_digest;
 use crate::catalog_github_skill::{split_name, valid_commit};
-use crate::catalog_skill::{mapped_id, path_valid};
+use crate::catalog_skill::{display_title, mapped_id, path_valid};
 use crate::persona::manifest::{
     CapabilityDelivery, OptionMessageTool, PersonaCapability, PersonaNeed, PersonaOption,
     PersonaOptionValue, PersonaSkill, SkillDelivery,
@@ -280,18 +280,6 @@ fn option_id(id: &str) -> bool {
 
 fn option_title(title: &str) -> bool {
     display_title(title, 40)
-}
-
-pub(crate) fn display_title(title: &str, max_bytes: usize) -> bool {
-    // Keep title validation aligned with JavaScript's trim(), which also trims U+FEFF.
-    (1..=max_bytes).contains(&title.len())
-        && title == title.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
-        && !title.chars().any(|c| {
-            matches!(c,
-                '\u{0}'..='\u{1f}' | '\u{7f}'..='\u{9f}' | '\u{61c}' | '\u{200e}' | '\u{200f}'
-                | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
-            )
-        })
 }
 
 pub(super) fn role(

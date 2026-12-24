@@ -70,7 +70,7 @@ fn room_registration_and_host_wait_boundary_hold() {
         );
     }
 
-    let module = fs::read_to_string(root.join("crates/prefrontal-base/src/render/rooms/mod.rs"))
+    let module = fs::read_to_string(root.join("crates/prefrontal-ground/src/render/rooms/mod.rs"))
         .expect("room renderer must be readable");
     assert!(!module.contains("hasUserMessageSince"));
     assert!(!module.contains("AbortSignal"));

@@ -13,6 +13,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Serialize;
 use serde_json::Value;
 
+pub use crate::catalog_skill::is_valid_persona_id;
+pub use crate::persona_skill::{PersonaNeed, PersonaSkill, SkillDelivery};
+
 mod lists;
 mod options;
 pub(crate) use lists::merge_need;
@@ -143,23 +146,6 @@ pub struct PersonaSkillRef {
     pub injection: u8,
 }
 
-#[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize, Serialize,
-)]
-#[serde(rename_all = "lowercase")]
-pub enum PersonaNeed {
-    Optional,
-    Recommended,
-    #[default]
-    Mandatory,
-}
-
-impl PersonaNeed {
-    fn is_mandatory(&self) -> bool {
-        *self == Self::Mandatory
-    }
-}
-
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum CapabilityDelivery {
@@ -169,26 +155,11 @@ pub enum CapabilityDelivery {
     Search,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Deserialize, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum SkillDelivery {
-    Pinned,
-    #[default]
-    Search,
-}
-
 pub(crate) const RECOMMENDED_CAPABILITY_DELIVERY: CapabilityDelivery = CapabilityDelivery::Direct;
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, Serialize)]
 pub struct PersonaCapability<D = CapabilityDelivery> {
     pub capability: String,
-    pub need: PersonaNeed,
-    pub default_delivery: D,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, Serialize)]
-pub struct PersonaSkill<D = SkillDelivery> {
-    pub skill: String,
     pub need: PersonaNeed,
     pub default_delivery: D,
 }
@@ -486,21 +457,6 @@ impl CatalogManifest {
         prefrontal_core::rfc8785::canonical_json(&self.canonical_value())
             .expect("catalog manifest contains only canonical JSON values")
     }
-}
-
-/// A persona id is the bundle directory name: `^[a-z0-9][a-z0-9._-]{0,127}$`.
-pub fn is_valid_persona_id(id: &str) -> bool {
-    let bytes = id.as_bytes();
-    if bytes.is_empty() || bytes.len() > 128 {
-        return false;
-    }
-    let head_ok = bytes[0].is_ascii_lowercase() || bytes[0].is_ascii_digit();
-    if !head_ok {
-        return false;
-    }
-    bytes[1..]
-        .iter()
-        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'-'))
 }
 
 /// Canonical lowercase id used for providers, grand families, and each side of

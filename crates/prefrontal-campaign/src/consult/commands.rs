@@ -363,16 +363,19 @@ mod tests {
 
     /// A drive that queues another kick of its own consult on every pass, like a
     /// seating pass that re-prepares the same seat and kicks after each prepare.
+    /// It stops after `limit` drives, so a worker that never waits ends too: it
+    /// would otherwise keep the paused clock from moving and hang the test.
     struct SelfKickingDriveSeam {
         consult: Consult,
-        drives: AtomicUsize,
-        stop: std::sync::atomic::AtomicBool,
+        limit: usize,
+        driven_at: Mutex<Vec<tokio::time::Instant>>,
     }
 
     impl ConsultDriveSeam for SelfKickingDriveSeam {
         async fn run_consult_drive_seam(&self, consult_id: String) {
-            self.drives.fetch_add(1, Ordering::SeqCst);
-            if !self.stop.load(Ordering::SeqCst) {
+            let mut driven_at = self.driven_at.lock().expect("drive times poisoned");
+            driven_at.push(tokio::time::Instant::now());
+            if driven_at.len() < self.limit {
                 self.consult.queue_kick(consult_id);
             }
         }
@@ -383,25 +386,28 @@ mod tests {
     // A drive that kicks itself without making progress must not rerun back to
     // back forever: after a few prompt reruns the worker waits, with a growing
     // bounded backoff, before it serves the next queued kick.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[tokio::test(start_paused = true)]
     async fn a_self_kicking_drive_backs_off_instead_of_spinning() {
         let consult = Consult::default();
         let seam = Arc::new(SelfKickingDriveSeam {
             consult: consult.clone(),
-            drives: AtomicUsize::new(0),
-            stop: std::sync::atomic::AtomicBool::new(false),
+            limit: 7,
+            driven_at: Mutex::default(),
         });
         consult.kick(Arc::clone(&seam), "ct_spin".to_string());
-        tokio::time::sleep(Duration::from_millis(500)).await;
-        let drives = seam.drives.load(Ordering::SeqCst);
-        seam.stop.store(true, Ordering::SeqCst);
-        // One initial drive, three immediate reruns, then reruns after 100 ms and
-        // 200 ms: six drives in the first half second, give or take scheduling.
-        assert!(
-            drives >= 5,
-            "queued kicks are still served after the backoff: {drives}"
+        // Paused time passes only while every task waits, so this outlasts all
+        // the worker's waits however busy the machine is.
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        let driven_at = seam.driven_at.lock().expect("drive times poisoned");
+        let waits: Vec<_> = driven_at
+            .windows(2)
+            .map(|pair| (pair[1] - pair[0]).as_millis())
+            .collect();
+        assert_eq!(
+            waits,
+            [0, 0, 0, 100, 200, 400],
+            "three immediate reruns, then a wait that doubles"
         );
-        assert!(drives <= 8, "the self-kicking drive spun: {drives} drives");
     }
 
     #[test]

@@ -936,8 +936,7 @@ pub fn start(
             .lock()
             .unwrap()
             .wake_consumer_down(now_ms(), "no credential yet");
-        health.lock().unwrap().broca_run_events =
-            Some(Arc::clone(&manager.core_ctx.broca_run_events));
+        health.lock().unwrap().broca_run_events = Some(manager.core_ctx.broca_run_events.clone());
         manager
             .core_ctx
             .broca_run_events

@@ -342,7 +342,7 @@ fn manifest_fields(manifest: &Manifest) -> Result<(), &'static str> {
     if manifest.title.as_ref().is_some_and(|title| {
         !title
             .as_str()
-            .is_some_and(|title| body::display_title(title, 64))
+            .is_some_and(|title| crate::catalog_skill::display_title(title, 64))
     }) {
         return Err("title");
     }

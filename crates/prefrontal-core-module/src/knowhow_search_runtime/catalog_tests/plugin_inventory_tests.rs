@@ -266,8 +266,14 @@ async fn ranking_is_fenced_by_plugin_invalidation_but_not_by_local_observation()
                 .await
                 .unwrap();
         let settings = ProviderSettings::Synapse;
-        let search =
-            knowhow::ResolvedSearch::new(snapshot.inventory(), &installed, QUERY, Vec::new());
+        let search = knowhow::ResolvedSearch::new(
+            snapshot.inventory(),
+            &prefrontal_base::catalog_consumer::CatalogConsumer::searchable_skill_packages(
+                &installed,
+            ),
+            QUERY,
+            Vec::new(),
+        );
         let fills = FillCoordinator::default();
         let resolver =
             SearchResolver::new(fixture.state.store.clone(), &fills).with_resolved_skills(&search);

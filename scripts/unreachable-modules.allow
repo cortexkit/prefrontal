@@ -20,4 +20,4 @@ prefrontal-bus-rig/server  # acceptance rig support, reached from its tests only
 
 # Files declared in both the library and the ck-prefrontal-core binary. Each is a
 # separate crate, so a binary-only test module needs its own copy. Key: duplicate:<path>.
-duplicate:crates/prefrontal-base/src/runner_send_early_samples_tests.rs  # each library and binary harness pins the same recorded bytes in its own executable
+duplicate:crates/prefrontal-ground/src/runner_send_early_samples_tests.rs  # each library and binary harness pins the same recorded bytes in its own executable

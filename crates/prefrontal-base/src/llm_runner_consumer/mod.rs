@@ -66,7 +66,6 @@ use send_policy::{supply_mason_workload, worker_send_is_mason, worker_send_purpo
 
 // This product identity must match the daemon catalog and every forwarded harness token.
 pub const MODULE_ID: &str = "broca";
-pub const THALAMUS_MODULE_ID: &str = "thalamus-harness";
 
 #[derive(Clone, Copy)]
 pub enum WorkerNeeds {
@@ -1625,28 +1624,6 @@ pub fn decode_send_reply_envelope(
     bytes: &[u8],
 ) -> Result<LlmRunnerSendReply, LlmRunnerConsumerError> {
     parse_envelope(method, bytes)
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum LlmRunnerLineageRunState {
-    Idle,
-    #[serde(alias = "running")]
-    Active,
-    Paused,
-    Interrupted,
-    Completed,
-    MaxSteps,
-    BudgetExhausted,
-    ContextCeiling,
-    Cancelled,
-    Error,
-    TransformUnavailable,
-    /// Broca's per-run `unknown`: it holds no record of the run.
-    Unknown,
-    /// A future state is not proof that the run ended. Keep waiting for a known state.
-    #[serde(other)]
-    Unrecognized,
 }
 
 fn default_llm_runner_error_class() -> String {
@@ -5301,42 +5278,11 @@ fn provider_error_event(session_id: &str, error: &Value) -> CanonicalEvent {
     }
 }
 
-/// Project-free Broca route labels. Keep the durable `broca` harness and
-/// `alfonso:` session prefix stable; Broca obtains scoped location from workdir,
-/// and normalizes unscoped routes to its own fixed root.
-pub fn bind_identity(_project_root: &Path, session: &str) -> BindIdentity {
-    BindIdentity::new("broca".to_string(), wrap_broca_session(session))
-}
-
-pub fn worker_bind_identity(
-    placement: &prefrontal_core::manager::substrate::WorkerPlacement,
-    project_root: &Path,
-    session: &str,
-) -> BindIdentity {
-    let mut identity = bind_identity(project_root, session);
-    identity.harness.clone_from(&placement.harness);
-    identity
-}
-
-pub use prefrontal_core_store::attribution::{unwrap_broca_session, wrap_broca_session};
-
-/// The harness on every route Broca opens to a tool provider for a session it
-/// runs, worker tool calls included (broca-subc `TOOL_MODULE_HARNESS`). This
-/// is the translation into AFT's closed harness vocabulary that the comment
-/// on [`bind_identity`] describes: AFT refuses a route bound as `broca` with
-/// `config_divergence`. A route core itself opens to a tool provider for a
-/// session that runs on Broca binds with this harness too.
-pub const BROCA_TOOL_ROUTE_HARNESS: &str = "runner";
-
-/// Translate a session's residence harness only when opening a tool-provider
-/// route. Broca keeps `broca` in its durable session and scope identities, but
-/// its tool providers admit the `runner` harness instead.
-pub fn tool_route_harness(residence_harness: &str) -> &str {
-    match residence_harness {
-        "broca" => BROCA_TOOL_ROUTE_HARNESS,
-        other => other,
-    }
-}
+pub use crate::harness_attach::LlmRunnerLineageRunState;
+pub use crate::runner_bind_identity::{
+    bind_identity, tool_route_harness, unwrap_broca_session, worker_bind_identity,
+    wrap_broca_session, BROCA_TOOL_ROUTE_HARNESS, THALAMUS_MODULE_ID,
+};
 
 #[cfg(test)]
 mod tool_route_harness_tests;

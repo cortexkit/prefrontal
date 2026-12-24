@@ -1,5 +1,6 @@
 //! Work list, show, and action-value rendering owned by the manager module.
 
+use crate::clock::{age_since, compact_duration};
 use crate::delivery_review::MutationEvidenceSummary;
 use serde_json::{json, Map, Value};
 use subc_protocol::manifest::ManagementOperationKind;
@@ -556,33 +557,6 @@ fn truncate_line(text: &str, max: usize) -> String {
     format!("{prefix}…")
 }
 
-fn compact_duration(total_seconds: f64) -> String {
-    let seconds = total_seconds.max(0.0).floor() as i64;
-    if seconds < 60 {
-        return format!("{seconds}s");
-    }
-    let minutes = seconds / 60;
-    if minutes < 60 {
-        return format!("{minutes}m");
-    }
-    let hours = minutes / 60;
-    if hours < 24 {
-        let remainder = minutes % 60;
-        return if remainder > 0 {
-            format!("{hours}h {remainder}m")
-        } else {
-            format!("{hours}h")
-        };
-    }
-    let days = hours / 24;
-    let remainder = hours % 24;
-    if remainder > 0 {
-        format!("{days}d {remainder}h")
-    } else {
-        format!("{days}d")
-    }
-}
-
 /// Wall-clock time of an epoch-ms instant as `HH:MM UTC`.
 fn utc_clock(at_ms: i64) -> String {
     let seconds_of_day = at_ms.div_euclid(1_000).rem_euclid(86_400);
@@ -591,10 +565,6 @@ fn utc_clock(at_ms: i64) -> String {
         seconds_of_day / 3_600,
         seconds_of_day % 3_600 / 60
     )
-}
-
-pub(crate) fn age_since(now_ms: i64, at_ms: i64) -> String {
-    compact_duration(now_ms.saturating_sub(at_ms) as f64 / 1_000.0)
 }
 
 /// How long a running tool call has run. Whole minutes below two hours (`71m` reads faster
@@ -2714,31 +2684,6 @@ mod long_running_tool_tests {
             "state":"running", "lastToolCall":{"name":"ask","atMs":1}
         }]}]});
         assert!(!render_scoped_list(value.as_object().unwrap(), now).contains("open tool call:"));
-    }
-}
-
-#[cfg(test)]
-mod duration_tests {
-    use super::compact_duration;
-
-    /// The recorded render examples hold no age at a unit boundary, so they don't
-    /// notice a boundary that moved by one.
-    #[test]
-    fn compact_duration_changes_unit_exactly_at_each_boundary() {
-        for (seconds, expected) in [
-            (0.0, "0s"),
-            (59.9, "59s"),
-            (60.0, "1m"),
-            (3_599.0, "59m"),
-            (3_600.0, "1h"),
-            (3_660.0, "1h 1m"),
-            (86_399.0, "23h 59m"),
-            (86_400.0, "1d"),
-            (90_000.0, "1d 1h"),
-            (172_800.0, "2d"),
-        ] {
-            assert_eq!(compact_duration(seconds), expected, "{seconds}s");
-        }
     }
 }
 

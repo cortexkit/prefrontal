@@ -192,7 +192,7 @@ jobs:
       - name: Check Linux glibc requirements
         if: runner.os == 'Linux'
         run: |
-          helpers=("$RELEASE_DIR"/build/prefrontal-base/*/out/prefrontal-build-slot)
+          helpers=("$RELEASE_DIR"/build/prefrontal-ground/*/out/prefrontal-build-slot)
           if [[ "${#helpers[@]}" != 1 || ! -f "${helpers[0]}" ]]; then
             echo '::error::expected exactly one embedded prefrontal-build-slot executable'
             exit 1

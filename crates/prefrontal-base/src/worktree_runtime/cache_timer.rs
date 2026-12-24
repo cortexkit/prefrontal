@@ -101,11 +101,7 @@ impl Drop for TimerClaim {
     }
 }
 
-#[derive(Clone, Copy)]
-pub enum CachePurgeRetry {
-    Backoff,
-    At(i64),
-}
+pub use crate::worktree::activity::CachePurgeRetry;
 
 pub enum TimerRetry {
     OperationBusy,

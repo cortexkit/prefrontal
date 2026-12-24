@@ -20,6 +20,7 @@ members = [
     "crates/prefrontal-core",
     "crates/prefrontal-process",
     "crates/prefrontal-core-store",
+    "crates/prefrontal-ground",
     "crates/prefrontal-base",
     "crates/prefrontal-campaign",
     "crates/prefrontal-core-module",

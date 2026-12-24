@@ -3,7 +3,7 @@ use super::*;
 use crate::catalog_follower::{CatalogConsumer, CatalogSlot};
 use crate::fetch_plan::preflight::PreflightPort;
 use crate::scope_owner::upgrade_readiness::{self, is_upgrade_call_refusal, is_upgrade_refusal};
-use crate::scope_owner::RunScopeOwner;
+use crate::upgrade_readiness::ReadinessOwner;
 use subc_client_rs::{CallError, CallOptions, ConsumerOptions, RouteEndReason, RouteHandle};
 use subc_protocol::{BindIdentity, RouteTarget};
 use tokio::sync::Mutex as AsyncMutex;
@@ -330,7 +330,7 @@ impl SubcPort {
     ) -> Result<(Arc<CatalogConsumer>, RouteHandle), ErrorBody> {
         let open = Self::scoped_open(module, context, projected)?;
         let owner = upgrade_readiness::current_readiness_owner();
-        let readiness = owner.as_deref().and_then(RunScopeOwner::upgrade_readiness);
+        let readiness = owner.as_deref().and_then(ReadinessOwner::upgrade_readiness);
         let deadline = upgrade_readiness::deadline(open.options().timeout);
         let mut resending = false;
         loop {
@@ -468,7 +468,7 @@ impl SubcPort {
             Err(error) => return route_open_failure(module, context, error),
         };
         let owner = upgrade_readiness::current_readiness_owner();
-        let readiness = owner.as_deref().and_then(RunScopeOwner::upgrade_readiness);
+        let readiness = owner.as_deref().and_then(ReadinessOwner::upgrade_readiness);
         let can_resend = readiness
             .and_then(RunScopeReadiness::resend_generation)
             .is_some();

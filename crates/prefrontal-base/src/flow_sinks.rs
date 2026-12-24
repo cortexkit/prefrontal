@@ -1219,7 +1219,7 @@ mod tests {
             .unwrap();
         let (reply, ticks) = runtime.block_on(async {
             let projects = crate::projects_consumer::DisabledProjectsConsumer;
-            let (revocations, _delivery) = crate::flow_approvals::tests::ready_cache().await;
+            let (revocations, _delivery) = crate::flow_approvals::fixture::ready_cache().await;
             let stamp = cutover::run_stamp("flow-x", Some("test-install"), None);
             let call = dispatch_live_with_revocations(
                 &store,

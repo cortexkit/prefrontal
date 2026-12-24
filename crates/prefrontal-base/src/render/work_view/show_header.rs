@@ -1,6 +1,7 @@
 //! A work header selects public facts rather than dumping orchestration records.
 
-use super::{age_since, render_stall_line, string, truncate_line};
+use super::{render_stall_line, string, truncate_line};
+use crate::clock::age_since;
 use serde_json::{json, Map, Value};
 
 fn reference(value: &str) -> &str {
@@ -686,10 +687,7 @@ pub(super) fn render(value: &Value, now_ms: i64, show_full_file_fence: bool) -> 
                         label,
                         item["cardId"].as_str(),
                     );
-                    lines.push(format!(
-                        "  {text} ({})",
-                        super::age_since(now_ms, opened_at)
-                    ));
+                    lines.push(format!("  {text} ({})", age_since(now_ms, opened_at)));
                 }
             }
         }

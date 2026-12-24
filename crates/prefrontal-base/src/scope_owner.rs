@@ -23,7 +23,7 @@
 //! Scoped `route.open`s are made by their senders, not here.
 
 use prefrontal_core::MODULE_ID as PREFRONTAL_MODULE_ID;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::future::Future;
 use std::panic::Location;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -59,17 +59,22 @@ pub(crate) use repair::lock_run_scope_open;
 pub use run_scope::run_scope_record;
 pub(crate) use run_scope::run_scope_record_with_session;
 pub mod quick_sessions;
+#[cfg(any(test, feature = "test-support"))]
+#[path = "scope_owner/test_daemon_tests.rs"]
+pub mod test_daemon;
 mod waits;
 mod workdir;
 #[allow(unused_imports)]
+use crate::scope_pokes::{scope_pokes, ScopePokes};
+pub use crate::scope_pokes::{scope_set_changed, scope_sync_pokes_by_source};
+#[allow(unused_imports)]
 use waits::{
-    run_sync_loop, scope_pokes, scope_view, wait_next_pass, wait_scope_held_at, wait_until_held,
-    ScopePokes, POKE_PASS_INTERVAL,
+    run_sync_loop, scope_view, wait_next_pass, wait_scope_held_at, wait_until_held,
+    POKE_PASS_INTERVAL,
 };
 pub use waits::{
-    scope_set_changed, scope_sync_pokes_by_source, spawn_sync_loop, synced_task_scope,
-    wait_next_sync_pass, wait_scope_held, wait_scope_removed, wait_scope_synced, wait_until_synced,
-    ScopeWaitError, SCOPE_SYNC_WAIT, SEND_SCOPE_NOT_SYNCED,
+    spawn_sync_loop, synced_task_scope, wait_next_sync_pass, wait_scope_held, wait_scope_removed,
+    wait_scope_synced, wait_until_synced, ScopeWaitError, SCOPE_SYNC_WAIT, SEND_SCOPE_NOT_SYNCED,
 };
 
 /// How often the loop re-derives the set when nothing poked it. The pass is a
@@ -94,16 +99,16 @@ const BUSY_RETRY_BUDGET: Duration = Duration::from_secs(4);
 /// snapshot; retry those without marking scope registration deferred.
 const STALE_RETRIES: usize = 3;
 
-const BROCA: &str = "broca";
 use crate::routing_target::ROUTING_MODULE_ID;
-const AFT: &str = "aft";
-const PLEXUS: &str = "plexus";
-const CEREBELLUM: &str = "cerebellum";
-const CINGULATE: &str = "cingulate";
-const CLAUSTRUM: &str = "claustrum";
-const STRIATUM: &str = "striatum";
-const MAGIC_CONTEXT: &str = "magic-context";
-const BASAL: &str = "basal";
+#[allow(unused_imports)]
+use crate::scope_record::{
+    add_carrier_target, bare, scope_carriers_with_runner, scope_record_with_parent_agent, targeted,
+    AFT, BASAL, BROCA, CEREBELLUM, CINGULATE, CLAUSTRUM, MAGIC_CONTEXT, PLEXUS, STRIATUM,
+};
+pub use crate::scope_record::{
+    own_module_id, reserved, same_principal, scope_carriers, scope_record, DEFAULT_CORE_MODULE_ID,
+};
+
 pub const FLOW_SCOPES_CAPABILITY: &str = "flow-scopes/v1";
 /// Declares that core reads the flow version, code hash and install id on a
 /// flow scope's route stamp. The daemon forwards those three attributes only to
@@ -114,149 +119,6 @@ pub const ON_BEHALF_OF_AGENT_CAPABILITY: &str = "scope-on-behalf-of/v1";
 /// Daemon and provider support for codemode runs with descriptive worker attribution.
 /// Kept locally until the protocol crate exports the capability constant.
 pub const WORKER_RUNS_CAPABILITY: &str = "worker-runs/v1";
-
-pub fn reserved(module_id: &str) -> Principal {
-    Principal::Reserved {
-        module_id: module_id.to_owned(),
-    }
-}
-
-/// The reserved prefrontal-core and prefrontal principals identify the same owner.
-pub fn same_principal(left: &Principal, right: &Principal) -> bool {
-    match (left, right) {
-        (Principal::Reserved { module_id: left }, Principal::Reserved { module_id: right }) => {
-            prefrontal_core::identity::same_module(left, right)
-        }
-        _ => left == right,
-    }
-}
-
-/// The module id core runs as when the daemon names none.
-pub const DEFAULT_CORE_MODULE_ID: &str = prefrontal_core::MODULE_ID;
-
-/// The module id this process serves as: the daemon's `SUBC_MODULE_ID` when
-/// it set one, otherwise [`DEFAULT_CORE_MODULE_ID`]. The daemon records the
-/// publishing module as the owner of every scope core syncs, so code that
-/// names one of core's scopes outside the [`ScopeOwner`] takes the owner
-/// from here.
-pub fn own_module_id() -> String {
-    std::env::var(subc_protocol::SUBC_MODULE_ID_ENV)
-        .ok()
-        .filter(|value| !value.trim().is_empty())
-        .unwrap_or_else(|| DEFAULT_CORE_MODULE_ID.to_owned())
-}
-
-fn bare(principal: Principal) -> ScopeCarrier {
-    ScopeCarrier::new(principal)
-}
-
-fn targeted(module_id: &str, targets: &[&str]) -> ScopeCarrier {
-    ScopeCarrier::new(reserved(module_id)).with_targets(Some(
-        targets.iter().map(|target| (*target).to_owned()).collect(),
-    ))
-}
-
-/// Modules allowed to open routes under a session's scope. Broca can target
-/// any module by default. Other runners gain the same access only when sync
-/// reads a binding for the session.
-/// Targeted carriers can reach only their listed modules:
-/// - AFT forwards GitHub calls to Plexus, background work and verification to
-///   core, and tool-permission asks to Cingulate with the asking session's scope,
-///   and sends background command completions into a runner-hosted session
-///   through that session's runner (Broca or the Thalamus harness). It also
-///   opens Claustrum, the credential vault, when a command names a stored
-///   secret, so the vault can judge the asking session itself: a head by its
-///   agent's grants, a worker by its own card or by a head grant the person
-///   extended to that head's workers (the vault reads the worker's `parent`);
-/// - Plexus can ask core for consent on behalf of the session, and files its
-///   approval cards with Cingulate under the scope of the call it holds;
-/// - Cerebellum sends browser and computer consent cards straight to Cingulate
-///   on both scopes, without waiting for provider selection. A worker's card
-///   is answered at its parent head;
-/// - Colliculus routes image requests through Striatum on both scopes and
-///   publishes the result to core for a head only;
-/// - Entorhinal opens Cingulate routes while handling an agent-initiated hire
-///   under that agent's head scope. It is not a worker carrier because workers
-///   have no agent identity to name on the consent card;
-/// - the external harness module relays Magic Context steps for an OpenCode
-///   session that the operator enrolled with it, opening routes to Magic
-///   Context under that head's own scope. It is on every head because the
-///   module, not core, decides which sessions are enrolled, and it reaches
-///   Magic Context only;
-/// - Basal serves the `flow` tool to heads directly. When a head installs or
-///   updates a flow, Basal reads the script and manifest files the head named
-///   through AFT under that head's own scope, so AFT applies the head's own
-///   file permissions. It is on heads only, because workers have no `flow`
-///   tool, and it reaches AFT only.
-///
-/// Other provider-owned consent routes are added separately, on heads only and
-/// only after a provider is selected ([`consent_scope_carriers`]). Rendering
-/// rights are a separate list.
-///
-/// The list is derived on every sync, never stored, so a change here reaches
-/// live sessions under their persisted epochs. When a record at the same
-/// epoch only adds a carrier or a target, the daemon changes the live scope
-/// in place (its sync reply says `updated`) and closes no open route;
-/// removing a carrier or target closes that carrier's affected routes.
-pub fn scope_carriers(
-    kind: SessionScopeKind,
-    harness: ScopeHarness,
-    core_module_id: &str,
-) -> Vec<ScopeCarrier> {
-    scope_carriers_with_runner(kind, harness, core_module_id, None)
-}
-
-fn scope_carriers_with_runner(
-    kind: SessionScopeKind,
-    harness: ScopeHarness,
-    core_module_id: &str,
-    worker_runner: Option<&str>,
-) -> Vec<ScopeCarrier> {
-    let mut carriers = vec![
-        targeted(AFT, &[PLEXUS, core_module_id, CINGULATE, CLAUSTRUM]),
-        // Plexus asks routing to choose a search provider under the searching
-        // session's scope, so the search's cost lands on that session.
-        targeted(PLEXUS, &[core_module_id, CINGULATE, STRIATUM]),
-        targeted(CEREBELLUM, &[CINGULATE]),
-        // Voice and Media generates images for the session's Alfonso: it asks
-        // routing for the image model's account, stores each image as the
-        // Alfonso's artifact here, and files the Locked-level spend card with
-        // Cingulate, all under this scope so each names the Alfonso.
-        targeted("colliculus", &[STRIATUM, core_module_id, CINGULATE]),
-    ];
-    // AFT's background command completion goes to the bound runner. Only
-    // heads and older worker rows without a runner need a harness-based default.
-    if let Some(runner) = worker_runner.or_else(|| default_session_runner(harness)) {
-        add_carrier_target(&mut carriers, AFT, runner);
-    }
-    if worker_runner == Some(BROCA) || (worker_runner.is_none() && harness == ScopeHarness::Broca) {
-        carriers.insert(0, bare(reserved(BROCA)));
-    }
-    if kind == SessionScopeKind::Head {
-        carriers.push(targeted("entorhinal", &[CINGULATE]));
-        carriers.push(targeted(
-            crate::flow_relay::HARNESS_MODULE_ID,
-            &[MAGIC_CONTEXT],
-        ));
-        carriers.push(targeted(BASAL, &[AFT]));
-    }
-    if let Some(runner) = worker_runner.filter(|runner| *runner != BROCA) {
-        carriers.push(bare(reserved(runner)));
-    }
-    carriers
-}
-
-/// AFT's runner target when no explicit worker runner is recorded.
-fn default_session_runner(harness: ScopeHarness) -> Option<&'static str> {
-    match harness {
-        ScopeHarness::Broca => Some(BROCA),
-        ScopeHarness::OpenCode2
-        | ScopeHarness::ClaudeCode
-        | ScopeHarness::Antigravity
-        | ScopeHarness::Pi => Some(crate::llm_runner_consumer::THALAMUS_MODULE_ID),
-        _ => None,
-    }
-}
 
 /// The modules besides core that core will serve a scope's system text to:
 /// persona text on a head, role text on a worker. This is core's own list,
@@ -340,73 +202,6 @@ fn consent_scope_carriers_with_runner(
         );
     }
     carriers
-}
-
-/// Add `target` to the targets of the carrier whose principal is
-/// `reserved:<module_id>`, found by principal rather than by its place in the
-/// list. A target already listed is not repeated, and a carrier without a
-/// target list already reaches every module, so it is left unchanged. Answers
-/// whether the list has such a carrier.
-fn add_carrier_target(carriers: &mut [ScopeCarrier], module_id: &str, target: &str) -> bool {
-    let principal = reserved(module_id);
-    let Some(carrier) = carriers
-        .iter_mut()
-        .find(|carrier| carrier.principal == principal)
-    else {
-        return false;
-    };
-    if let Some(targets) = carrier.targets.as_mut() {
-        if !targets.iter().any(|listed| listed == target) {
-            targets.push(target.to_owned());
-        }
-    }
-    true
-}
-
-/// One stored scope as the record `scope.sync` sends. The epoch is the
-/// persisted one, unchanged.
-pub fn scope_record(row: &SessionScopeRow, core_module_id: &str) -> ScopeRecord {
-    scope_record_with_parent_agent(row, core_module_id, None)
-}
-
-fn scope_record_with_parent_agent(
-    row: &SessionScopeRow,
-    core_module_id: &str,
-    parent_head_agent_id: Option<&str>,
-) -> ScopeRecord {
-    let (kind, parent, child_owners, attributes) = match row.kind {
-        // A head lists Magic Context as a child owner for its historian,
-        // dreamer and `verify` children, and carries its agent. Every head core
-        // manages acts as its agent (bot speech needs `delegates`).
-        SessionScopeKind::Head => (
-            ScopeKind::Head,
-            None,
-            vec![reserved(MAGIC_CONTEXT)],
-            ScopeAttributes::new()
-                .with_agent_id(row.agent_id.clone())
-                .with_delegates(row.agent_id.is_some()),
-        ),
-        // A worker names its head at the head's current epoch (no parent while
-        // the head's scope is removed). Its attribution is descriptive only;
-        // it never gives the worker the head's live agent authority.
-        SessionScopeKind::Worker => (
-            ScopeKind::Worker,
-            row.parent.as_ref().map(|parent| {
-                ScopeParent::new(
-                    reserved(core_module_id),
-                    parent.scope_ref.clone(),
-                    parent.scope_epoch,
-                )
-            }),
-            Vec::new(),
-            ScopeAttributes::new().with_on_behalf_of_agent(parent_head_agent_id.map(str::to_owned)),
-        ),
-    };
-    ScopeRecord::new(row.scope_ref.clone(), row.scope_epoch, kind)
-        .with_parent(parent)
-        .with_child_owners(child_owners)
-        .with_carriers(scope_carriers(row.kind, row.harness, core_module_id))
-        .with_attributes(attributes)
 }
 
 /// Whether replacing the current scope epoch requires that no routes remain
@@ -2042,19 +1837,15 @@ fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
-#[path = "upgrade_readiness.rs"]
-pub mod upgrade_readiness;
-use upgrade_readiness::registered_view;
-pub use upgrade_readiness::{
-    clear_current_scope_owner, current_scope_owner, set_current_scope_owner,
-};
+pub use crate::upgrade_readiness;
+use crate::upgrade_readiness::ReadinessOwner;
+mod current;
+use current::registered_view;
+pub use current::{clear_current_scope_owner, current_scope_owner, set_current_scope_owner};
 
 /// The operations needed by run publishers, independent of the connection's port type.
 #[async_trait]
-pub trait RunScopeOwner: Send + Sync {
-    fn upgrade_readiness(&self) -> Option<&dyn upgrade_readiness::RunScopeReadiness> {
-        None
-    }
+pub trait RunScopeOwner: ReadinessOwner {
     async fn scope_metadata(
         &self,
         _scope_ref: String,
@@ -2135,11 +1926,14 @@ pub trait RunScopeOwner: Send + Sync {
     }
 }
 
-#[async_trait]
-impl<P: ScopeSyncPort> RunScopeOwner for ScopeOwner<P> {
+impl<P: ScopeSyncPort> ReadinessOwner for ScopeOwner<P> {
     fn upgrade_readiness(&self) -> Option<&dyn upgrade_readiness::RunScopeReadiness> {
         Some(self)
     }
+}
+
+#[async_trait]
+impl<P: ScopeSyncPort> RunScopeOwner for ScopeOwner<P> {
     async fn scope_metadata(
         &self,
         scope_ref: String,

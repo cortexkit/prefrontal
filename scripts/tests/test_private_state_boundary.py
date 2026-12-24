@@ -22,12 +22,12 @@ FIELDS = {
     "spec": "spec_dispatch_reprobes",
     "wake_external_events": "next_recovery_at",
 }
-BASE_DOMAINS = ("attachments", "wake_external_events")
+GROUND_DOMAINS = ("attachments", "wake_external_events")
 CAMPAIGN_DOMAINS = ("consult", "gather_evidence", "spec")
 
 
 def diagnostic(domain, field):
-    package = "prefrontal-campaign" if domain in CAMPAIGN_DOMAINS else "prefrontal-base"
+    package = "prefrontal-campaign" if domain in CAMPAIGN_DOMAINS else "prefrontal-ground"
     return {
         "level": "error",
         "code": {"code": "E0616"},
@@ -101,12 +101,12 @@ class PrivateStateBoundary(unittest.TestCase):
             return [cargo_result([], 0), cargo_result([diagnostic(domain, FIELDS[domain]) for domain in domains])]
 
         with patch.object(BOUNDARY.subprocess, "check_output", return_value="cargo fixture"), \
-             patch.object(BOUNDARY.subprocess, "run", side_effect=results(BASE_DOMAINS) + results(CAMPAIGN_DOMAINS)) as run, \
+             patch.object(BOUNDARY.subprocess, "run", side_effect=results(GROUND_DOMAINS) + results(CAMPAIGN_DOMAINS)) as run, \
              contextlib.redirect_stdout(io.StringIO()):
             self.assertFalse(BOUNDARY.main())
         self.assertEqual(len(run.call_args_list), 4)
         for start, package, domains in (
-            (0, "prefrontal-base", BASE_DOMAINS), (2, "prefrontal-campaign", CAMPAIGN_DOMAINS)
+            (0, "prefrontal-ground", GROUND_DOMAINS), (2, "prefrontal-campaign", CAMPAIGN_DOMAINS)
         ):
             positive, negative = run.call_args_list[start:start + 2]
             self.assertEqual(positive.args[0], [

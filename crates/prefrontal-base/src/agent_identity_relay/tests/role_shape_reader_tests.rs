@@ -1,4 +1,5 @@
 use super::*;
+use subc_client_rs::CallError;
 
 const PLAIN: &[u8] = include_bytes!(
     "../../../../../test-vectors/entorhinal-reader-checks/catalog-hire-v1-role-shape-pretag/create-role-shape-refusals.json"

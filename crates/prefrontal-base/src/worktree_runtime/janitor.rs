@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Mutex;
 
 mod artifact_pass;
-pub mod project_io;
+pub use crate::worktree::project_io;
 mod task_outputs;
 pub use artifact_pass::run_artifact_prune_pass;
 

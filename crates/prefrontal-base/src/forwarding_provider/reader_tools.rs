@@ -1,4 +1,6 @@
 //! Checkout-bound, read-only repository history.
+#[cfg(any(test, feature = "test-support"))]
+pub use prefrontal_test_support::TestCheckout;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::ffi::OsStr;
@@ -3858,30 +3860,5 @@ mod tests {
             assert!(error.contains("ambiguous"), "{args}: {error}");
             assert!(!error.contains("no revision"), "{args}: {error}");
         }
-    }
-}
-
-#[cfg(any(test, feature = "test-support"))]
-pub struct TestCheckout(PathBuf);
-#[cfg(any(test, feature = "test-support"))]
-impl TestCheckout {
-    pub fn new() -> Self {
-        static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let path = prefrontal_test_support::scratch_root().join(format!(
-            "core-reader-{}-{}",
-            std::process::id(),
-            SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(&path).unwrap();
-        Self(path)
-    }
-    pub fn path(&self) -> &Path {
-        &self.0
-    }
-}
-#[cfg(any(test, feature = "test-support"))]
-impl Drop for TestCheckout {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }

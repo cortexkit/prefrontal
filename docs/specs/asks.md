@@ -43,20 +43,20 @@ Claimant: the delivery consumer recorded in `consumed_by`, which is coupled to t
 5. A dead owner leaves its answer durable; revival candidates are blocking parent asks with an answer and no consumption or cancellation. (`crates/prefrontal-core-store/src/ask.rs`)
 6. Provider recovery gives retained owners two heartbeat intervals after module restart, and ask takeover waits an additional grace window beyond lease expiry. (`crates/prefrontal-core-module/src/manager_runtime.rs`)
 7. Reclaimable user asks can be reassigned when their owner differs from the current instance and they remain neither consumed nor auto-proceeded. (`crates/prefrontal-core-store/src/ask.rs`)
-8. Push creation sends a visible delivery only for user asks above low urgency or asks marked blocking; append sends a thread update under the same urgency gate. (`crates/prefrontal-base/src/push_sender.rs`)
-9. Answer, dismissal, cancellation, or auto-proceed retracts an accepted visible banner and emits a silent resolved event. (`crates/prefrontal-base/src/push_sender.rs`)
+8. Push creation sends a visible delivery only for user asks above low urgency or asks marked blocking; append sends a thread update under the same urgency gate. (`crates/prefrontal-ground/src/push_sender.rs`)
+9. Answer, dismissal, cancellation, or auto-proceed retracts an accepted visible banner and emits a silent resolved event. (`crates/prefrontal-ground/src/push_sender.rs`)
 10. An authenticated operator device may answer any user ask across projects, while agent primaries remain project-scoped. (`crates/prefrontal-core-store/src/ask.rs`)
 
 ## Invariants
 - `a_runner_heads_ask_parks_for_the_user_and_returns_at_once` pins the head tool's nonblocking behavior; `record_reply_carries_module_owned_block_or_park_mode` pins module-owned audience policy. (`crates/prefrontal-core-module/src/runner_head_tool_runtime_tests.rs`, `crates/prefrontal-core-module/src/dispatch/ask/tests.rs`)
 - Audience authority is pinned by `persist_answer_enforces_audience_and_keeps_authorized_replays_idempotent`. (`crates/prefrontal-core-module/src/dispatch/ask/tests.rs`)
-- Push urgency is pinned by `urgency_gate_low_or_non_user_ask_sends_nothing`, including its eligible normal/high and blocking-low cases. (`crates/prefrontal-base/src/push_sender_tests.rs`)
-- Retraction and silent resolution are pinned by `all_terminal_transitions_retract_and_resolve_only_visible_banners`. (`crates/prefrontal-base/src/push_sender_tests.rs`)
+- Push urgency is pinned by `urgency_gate_low_or_non_user_ask_sends_nothing`, including its eligible normal/high and blocking-low cases. (`crates/prefrontal-ground/src/push_sender_tests.rs`)
+- Retraction and silent resolution are pinned by `all_terminal_transitions_retract_and_resolve_only_visible_banners`. (`crates/prefrontal-ground/src/push_sender_tests.rs`)
 - Without a test: dead-owner revival selects answered, unconsumed, uncanceled blocking parent asks. (`crates/prefrontal-core-store/src/ask.rs`)
 
 ## Failure modes and recovery
 - Missing caller identity returns `IdentityMissing`, while a present but unauthorized identity returns `Denied` with the required authority. (`crates/prefrontal-core-store/src/ask.rs`)
-- No device, no route, environment mismatch, and credential failure are durable push outcomes rather than successful delivery. (`crates/prefrontal-base/src/push_sender.rs`)
+- No device, no route, environment mismatch, and credential failure are durable push outcomes rather than successful delivery. (`crates/prefrontal-ground/src/push_sender.rs`)
 - Campaign approval answers cannot be cleared or consumed through ordinary ask operations. (`crates/prefrontal-core-store/src/ask.rs`)
 
 ## Purposes

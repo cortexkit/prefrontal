@@ -31,14 +31,7 @@ pub(crate) fn worker_catalog_params(
     if kind != SessionKind::Worker {
         return params;
     }
-    let siblings = crate::remote_workspaces::worker_siblings(
-        crate::worktree::resolved_siblings(root),
-        allow_paths,
-    );
-    match crate::remote_workspaces::policy_for_repository(store, root) {
-        Some(policy) => crate::remote_workspaces::worker_params(params, &policy, &siblings),
-        None => crate::remote_workspaces::worker_params_with_siblings(params, &siblings),
-    }
+    crate::remote_workspaces::worker_params_for_root(store, root, params, allow_paths)
 }
 
 pub async fn compose_session_until(

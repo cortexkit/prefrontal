@@ -4,6 +4,7 @@
 use super::{
     LlmRunnerReadPage, LlmRunnerStatusSnapshot, LlmRunnerStreamCursor, LlmRunnerSubscriptionEvent,
 };
+use crate::bus::broca_run_events::RunViewsPort;
 use prefrontal_core::manager::canonical::CanonicalMessage;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -309,6 +310,16 @@ impl RunViews {
                     || !cell.state.lock().expect("run view poisoned").terminal
             });
         drop(lease);
+    }
+}
+
+impl RunViewsPort for RunViews {
+    fn disconnect(&self, session: Option<&str>) {
+        self.disconnect(session);
+    }
+
+    fn invalidate(&self, session: &str) {
+        self.invalidate(session);
     }
 }
 

@@ -412,7 +412,7 @@ async fn ask_append_vectors_match_real_runner_head_handler() {
     // The push task `ask_op` spawns records each entry's push-routing
     // decision asynchronously; without presence data the route is phone (see
     // `disconnected_or_expired_presence_is_unknown` in
-    // `crates/prefrontal-base/src/presence/tests.rs`). Wait for both
+    // `crates/prefrontal-ground/src/presence/tests.rs`). Wait for both
     // decisions so the capture is not a scheduling race, then read the reply
     // over the wire exactly as the desktop app does.
     tokio::time::timeout(std::time::Duration::from_secs(30), async {

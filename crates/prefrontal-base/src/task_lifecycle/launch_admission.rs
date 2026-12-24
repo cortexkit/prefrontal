@@ -1,4 +1,5 @@
 //! Source-root admission before task planning, adoption, or host effects.
+pub use crate::git_policy::execution_root::{binding_container, refusal, verify_git_identity};
 use crate::project_root_guard::root_paths_equal;
 use crate::projects_consumer::{
     BindingStatus, ExecutionBinding, ProjectAdmission, ProjectResolveVia, ProjectRootRecord,
@@ -77,10 +78,6 @@ pub struct Admission {
     pub project_id: String,
     pub binding: Option<ExecutionBinding>,
     pub gated: bool,
-}
-
-pub fn refusal(code: &str, root: &str, binding: &str, approval: &str) -> String {
-    format!("{code}: root {root}; binding={binding}; approval={approval}. Run `ck projects approve {root}`; if project identity is unavailable, retry after Entorhinal recovers.")
 }
 
 pub fn manager_error(message: impl Into<String>) -> crate::op_error::ManagerOpError {
@@ -866,57 +863,6 @@ async fn admit_with_policy(
         binding,
         gated,
     }))
-}
-
-pub fn binding_container(
-    config: &crate::worktree::WorktreesConfig,
-    binding: &ExecutionBinding,
-) -> PathBuf {
-    use sha2::{Digest, Sha256};
-    let base = match config.root.as_deref() {
-        None | Some("auto") => crate::worktree::default_worktree_root(),
-        Some(path) if Path::new(path).is_absolute() => PathBuf::from(path),
-        Some(path) => Path::new(&binding.root).join(path),
-    };
-    let fingerprint = format!(
-        "{:x}",
-        Sha256::digest(serde_json::to_vec(binding).expect("binding serializes"))
-    );
-    base.join(crate::worktree::sha256_hex16(&binding.root))
-        .join(fingerprint)
-}
-
-pub fn verify_git_identity(source: &str, binding: &ExecutionBinding) -> Result<(), String> {
-    let mut command = crate::git_policy::operation_command(
-        Path::new(source),
-        "git".as_ref(),
-        "rev-parse".as_ref(),
-    )?;
-    command.args([
-        "rev-parse",
-        "--path-format=absolute",
-        "--show-toplevel",
-        "--git-common-dir",
-    ]);
-    let output = crate::call_keepalive::blocking::output(command).map_err(|e| e.to_string())?;
-    let text = String::from_utf8_lossy(&output.stdout);
-    let mut lines = text.lines();
-    if !output.status.success()
-        || !lines
-            .next()
-            .is_some_and(|top| root_paths_equal(top, source))
-        || !lines
-            .next()
-            .is_some_and(|common| root_paths_equal(common, &binding.common_dir))
-    {
-        return Err(refusal(
-            "root_replaced",
-            source,
-            "Git disagrees with admitted identity",
-            "approved",
-        ));
-    }
-    Ok(())
 }
 
 #[cfg(any(test, feature = "test-support"))]

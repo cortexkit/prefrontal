@@ -187,17 +187,7 @@ enum AgentPass {
     Sweep,
 }
 
-/// Reads the daemon catalog to check that Basal owns flow approvals.
-#[async_trait::async_trait]
-pub trait FlowCatalogSource: Send + Sync {
-    async fn read(&self) -> Result<Vec<Value>, ErrorBody>;
-
-    async fn read_basal_owner(&self) -> Result<bool, ErrorBody> {
-        Ok(crate::flow_approvals::basal_owns_approvals(
-            &self.read().await?,
-        ))
-    }
-}
+pub use crate::flow_approvals::FlowCatalogSource;
 
 pub struct DaemonFlowCatalogSource {
     pub connection_file: PathBuf,
@@ -419,6 +409,23 @@ impl FlowReconciler {
                 Ok(())
             }
         }
+    }
+
+    /// A reconciler that reads the catalog `presence` follows.
+    pub fn follow(
+        presence: &Arc<crate::flow_presence::FlowPresence>,
+        store: &Arc<AlfonsoCoreStore>,
+        client: &Arc<BasalCoreClient>,
+    ) -> Arc<Self> {
+        Self::new(
+            store.clone(),
+            client.clone(),
+            Arc::new(DaemonFlowCatalogSource {
+                connection_file: presence.connection_file.clone(),
+                catalog_consumer: presence.slot.clone(),
+            }),
+        )
+        .with_presence(presence.clone())
     }
 
     pub fn new(

@@ -2,6 +2,7 @@
 //! replica: only the pull consumer owns its order and checkpoint.
 
 use crate::agent_registry_ops::{self as ops, RegistryOpError};
+pub use crate::entorhinal_route::{classify_call_error, RelayFailure};
 use crate::op_error::ManagerOpError;
 use prefrontal_core_store::{
     agent_identity_replica::{AppliedPair, CutoverState, IdentitySnapshot, RelayIntent},
@@ -16,7 +17,7 @@ use std::{
     path::{Path, PathBuf},
     time::Duration,
 };
-use subc_client_rs::{CallError, CallOptions};
+use subc_client_rs::CallOptions;
 use subc_protocol::{BindIdentity, ErrorBody, RouteTarget};
 
 mod create_recovery;
@@ -28,16 +29,6 @@ pub const RELAY_LOCAL_WAIT_MS: u64 = 5_000;
 const CREATE_CLAIM_WAIT_MS: u64 = 7_000;
 const CREATE_CLAIM_RETRY_MS: u64 = 2_000;
 const HIRE_AVATAR_KEY_PREFIX: &str = "hire-avatar:";
-
-#[derive(Debug)]
-pub enum RelayFailure {
-    Refused(ErrorBody),
-    /// Refusal on core's fixed Entorhinal route; requires `entorhinal` to be
-    /// configured with `reserved:true` in the daemon (see responder verification).
-    VerifiedEntorhinalRefusal(ErrorBody),
-    NotSent(String),
-    OutcomeUnknown(String),
-}
 
 #[async_trait::async_trait]
 pub trait IdentityRelay: Send + Sync {
@@ -89,16 +80,6 @@ fn entorhinal_responder_verified(target: &RouteTarget) -> bool {
     // 0.31.0 CatalogEntry has no reserved-registration field. This is the daemon's
     // fixed management target, not a name lookup or module-supplied attestation.
     matches!(target, RouteTarget::ManagementSurface { module_id } if module_id == "entorhinal")
-}
-
-pub fn classify_call_error(error: CallError) -> RelayFailure {
-    match error {
-        CallError::Module(body) => RelayFailure::Refused(body),
-        e @ (CallError::NotSent(_) | CallError::StaleRouteHandle(_)) => {
-            RelayFailure::NotSent(e.to_string())
-        }
-        e => RelayFailure::OutcomeUnknown(e.to_string()),
-    }
 }
 
 #[async_trait::async_trait]

@@ -73,7 +73,7 @@ async fn poke_burst_derives_once_and_keeps_the_timer_pass() {
         assert_eq!(derivations(&owner) - before, 1);
         assert_eq!(
             pokes.counts(),
-            BTreeMap::from([(format!("{}:{}", source.file(), source.line()), 4)])
+            std::collections::BTreeMap::from([(format!("{}:{}", source.file(), source.line()), 4)])
         );
         // The coalesced burst left no trailing permit, and the periodic pass
         // still runs with no more pokes.

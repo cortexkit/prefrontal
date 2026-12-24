@@ -6,7 +6,7 @@ mod tests {
         for (name, source) in [
             (
                 "residence.rs",
-                include_str!("../../prefrontal-base/src/residence.rs"),
+                include_str!("../../prefrontal-ground/src/residence.rs"),
             ),
             (
                 "gather_evidence/runtime.rs",
@@ -14,7 +14,7 @@ mod tests {
             ),
             (
                 "render/persona/mod.rs",
-                include_str!("../../prefrontal-base/src/render/persona/mod.rs"),
+                include_str!("../../prefrontal-ground/src/render/persona/mod.rs"),
             ),
         ] {
             assert!(

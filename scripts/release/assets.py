@@ -128,9 +128,9 @@ def check_glibc(args):
 
 def check_windows(args):
     main = args.source / binary_name(args.target)
-    # prefrontal-base embeds the helper. prefrontal-core-module runs the same
-    # build script, but its copy doesn't reach the executable.
-    helpers = list(args.source.glob("build/prefrontal-base/*/out/prefrontal-build-slot.exe"))
+    # prefrontal-ground embeds the helper. prefrontal-base and prefrontal-core-module
+    # run the same build script, but their copies don't reach the executable.
+    helpers = list(args.source.glob("build/prefrontal-ground/*/out/prefrontal-build-slot.exe"))
     if len(helpers) != 1 or not helpers[0].is_file():
         raise ValueError(f"{args.source}: expected exactly one embedded prefrontal-build-slot.exe build output")
     helper = helpers[0]

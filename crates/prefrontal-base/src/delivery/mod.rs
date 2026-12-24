@@ -5,21 +5,17 @@
 //! parallel `composed_text` array for a current bundle to forward without
 //! owning wording or completion-hint policy.
 
+pub use crate::delivery_review::declaration::work_surface_delivery_value;
 use crate::worktree::task_checkout::{parse_worktree, worktree_commits_ahead, worktree_git_output};
 use prefrontal_core::manager::task_record::ManagerTaskRecord;
 use prefrontal_core::manager::task_record::TaskResultRecord;
 use serde_json::{json, Map, Value};
 
-pub(crate) mod path_history;
+pub(crate) use crate::delivery_review::path_history;
 
 const RESEARCH_AGENTS: [&str; 2] = ["explore", "librarian"];
 const ASK_PREFIX: &str = "Reply with `background_prompt(\"";
 const ASK_SUFFIX: &str = "\", \"<your answer>\")`.";
-
-pub fn work_surface_delivery_value(text: Option<&str>) -> Value {
-    let Some(text) = text else { return Value::Null };
-    crate::finalization_contract::declaration_value(text).unwrap_or(Value::Null)
-}
 
 fn work_surface_mutation_evidence(value: &Value) -> Option<Value> {
     let entries = value.get("mutation_evidence")?.as_array()?;

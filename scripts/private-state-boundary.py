@@ -9,7 +9,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGES = {
-    "prefrontal-base": {
+    "prefrontal-ground": {
         "attachments": "upload_locks",
         "wake_external_events": "next_recovery_at",
     },

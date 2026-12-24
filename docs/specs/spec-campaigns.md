@@ -59,7 +59,7 @@ Every settle must land there: the slice's `merged_ref` must be contained in the 
 
 ### A new project's first slice
 
-In a project without source files the first slice lays the project out, so the other slices wait for it. The rule looks at the commit the slices start from, not at the project's folder: it applies while that commit has no source file and no build file anywhere in its tree, and it ends when the campaign's first slice has settled. `work show` names the slice the others wait for. (`crates/prefrontal-base/src/worktree/new_project.rs`)
+In a project without source files the first slice lays the project out, so the other slices wait for it. The rule looks at the commit the slices start from, not at the project's folder: it applies while that commit has no source file and no build file anywhere in its tree, and it ends when the campaign's first slice has settled. `work show` names the slice the others wait for. (`crates/prefrontal-ground/src/worktree/new_project.rs`)
 
 ### Citations that can't be checked
 

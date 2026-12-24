@@ -172,7 +172,7 @@ _add_override(
 
 # Worktree
 _add_override(
-    "crates/prefrontal-base/src/worktree.rs",
+    "crates/prefrontal-ground/src/worktree.rs",
     "repo_root",
     lifetime="embedded_worktree",
     persistence_boundary="json_blob_field",
@@ -214,6 +214,8 @@ def owner_for(file: str) -> str:
         return "prefrontal-core-store"
     if file.startswith("crates/prefrontal-core-module/"):
         return "prefrontal-core-module"
+    if file.startswith("crates/prefrontal-ground/"):
+        return "prefrontal-ground"
     if file.startswith("crates/prefrontal-base/"):
         return "prefrontal-base"
     if file.startswith("crates/prefrontal-campaign/"):

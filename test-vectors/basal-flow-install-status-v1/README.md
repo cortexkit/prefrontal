@@ -2,7 +2,7 @@
 
 Replies of core's `flow.install_status` for a flow package installed from the
 catalog, recorded from the real handler. Nothing here is hand-written. The test
-`crates/prefrontal-base/src/basal_core_client/install_status_vector_tests.rs`
+`crates/prefrontal-ground/src/basal_core_client/install_status_vector_tests.rs`
 reads them.
 
 `request.json` is the management request envelope: no `version`, so core

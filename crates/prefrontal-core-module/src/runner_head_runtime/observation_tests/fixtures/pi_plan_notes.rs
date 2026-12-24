@@ -30,7 +30,7 @@ fn pi_plan_notes_scoped_head_reads_describe_capabilities() {
     }
 
     install_isolated_fixture_nonce("pi-plan-notes-reader");
-    use crate::flow_relay::test_support::{scope_owner, ScopeDaemon};
+    use crate::scope_owner::test_daemon::{scope_owner, ScopeDaemon};
     use crate::scope_owner::{clear_current_scope_owner, set_current_scope_owner, RunScopeOwner};
 
     let daemon = FakeSubcDaemon::for_refused_send_tests("pi-plan-notes-head-describe");

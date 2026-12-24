@@ -176,7 +176,7 @@ const ALLOWANCES: &[Allowance] = &[
         reason: GATHERER_LABEL,
     },
     Allowance {
-        path: "crates/prefrontal-base/src/reader_result.rs",
+        path: "crates/prefrontal-ground/src/reader_result.rs",
         hits: &[("gather.context", 1)],
         reason: GATHERER_LABEL,
     },

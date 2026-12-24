@@ -54,7 +54,7 @@ fn broca_plan_notes_scoped_head_describe_and_capability_retry() {
         scratch.path().to_owned(),
     );
     tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
-        use crate::flow_relay::test_support::{scope_owner, ScopeDaemon};
+        use crate::scope_owner::test_daemon::{scope_owner, ScopeDaemon};
         use crate::scope_owner::{clear_current_scope_owner, set_current_scope_owner, RunScopeOwner};
         let owner: Arc<dyn RunScopeOwner> = scope_owner(&store, Arc::new(ScopeDaemon::default())).await;
         set_current_scope_owner(owner.clone());

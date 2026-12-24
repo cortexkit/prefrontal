@@ -362,6 +362,23 @@ impl CatalogConsumer {
         Ok(summary)
     }
 
+    /// The installed packages whose publisher's summary a skill search can return.
+    pub fn searchable_skill_packages(
+        installed: &crate::catalog_install::InstalledPackages,
+    ) -> BTreeSet<&str> {
+        installed
+            .pins()
+            .filter(|pin| pin.github.is_none())
+            .filter(|pin| {
+                matches!(
+                    Self::installed_skill_search_summary(installed, pin),
+                    Ok(Some(_))
+                )
+            })
+            .map(|pin| pin.name.as_str())
+            .collect()
+    }
+
     pub fn installed_skill_notices(
         installed: &crate::catalog_install::InstalledPackages,
         visible: &BTreeSet<String>,

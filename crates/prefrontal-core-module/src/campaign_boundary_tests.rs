@@ -169,14 +169,18 @@ fn base_has_no_upward_campaign_edges() {
         ));
     }
     let workspace: toml::Value = toml::from_str(include_str!("../../../Cargo.toml")).unwrap();
-    let base = toml::from_str(include_str!("../../prefrontal-base/Cargo.toml")).unwrap();
-    assert!(
-        !names_campaign_dependency(
-            &base,
-            workspace["workspace"]["dependencies"].as_table().unwrap(),
-        ),
-        "base has a Cargo dependency on campaign",
-    );
+    for (name, manifest) in [
+        ("ground", include_str!("../../prefrontal-ground/Cargo.toml")),
+        ("base", include_str!("../../prefrontal-base/Cargo.toml")),
+    ] {
+        assert!(
+            !names_campaign_dependency(
+                &toml::from_str(manifest).unwrap(),
+                workspace["workspace"]["dependencies"].as_table().unwrap(),
+            ),
+            "{name} has a Cargo dependency on campaign",
+        );
+    }
 
     for source in [
         "use crate::spec as specs;",
@@ -198,11 +202,16 @@ fn base_has_no_upward_campaign_edges() {
     )
     .is_empty());
 
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../prefrontal-base/src");
-    let mut count = 0;
     let mut violations = Vec::new();
-    scan_directory(&root, &root, &mut count, &mut violations);
-    assert!(count > 0, "no base sources scanned");
+    for name in ["prefrontal-ground", "prefrontal-base"] {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join(name)
+            .join("src");
+        let mut count = 0;
+        scan_directory(&root, &root, &mut count, &mut violations);
+        assert!(count > 0, "no {name} sources scanned");
+    }
     violations.sort();
     assert!(
         violations.is_empty(),

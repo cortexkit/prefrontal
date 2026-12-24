@@ -390,7 +390,7 @@ pub const ROWS: &[FamilyRow] = &[
         #[cfg(any(test, feature = "test-support"))]
         sites: &[
             site(
-                "crates/prefrontal-base/src/wake_external_events/runtime.rs",
+                "crates/prefrontal-ground/src/wake_external_events/runtime.rs",
                 "plan_agent_wakes_labelled",
                 "\"prompt_session\"",
             ),

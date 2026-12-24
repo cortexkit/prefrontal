@@ -12,7 +12,7 @@ fn with_current_session_routes(
     .unwrap();
     carriers.retain(|carrier| carrier.principal != Principal::Direct);
     add_carrier_target(&mut carriers, AFT, CLAUSTRUM);
-    if let Some(runner) = default_session_runner(harness) {
+    if let Some(runner) = crate::scope_record::default_session_runner(harness) {
         add_carrier_target(&mut carriers, AFT, runner);
     }
     carriers

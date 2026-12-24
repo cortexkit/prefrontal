@@ -153,8 +153,10 @@ async fn run_attempt(
                 publishing.store(true, Ordering::Relaxed);
                 mark_ready();
             };
+            let sessions =
+                crate::entorhinal_sessions::SubcSessionService::new(path, Default::default());
             tokio::select! {
-                result = run_consumer(store, &hub, vault, &box_id, &deliver, path, inbox_ready) => result.map_err(HubAttemptError::Other),
+                result = run_consumer(store, &hub, vault, &box_id, &deliver, &sessions, inbox_ready) => result.map_err(HubAttemptError::Other),
                 result = run_publisher_reporting(store, &hub, vault, publisher_ready) => result.map_err(HubAttemptError::Other),
             }
         },
@@ -405,8 +407,10 @@ pub(super) mod test_bus_hub {
             publishing.store(true, Ordering::Relaxed);
             mark_ready();
         };
+        let sessions =
+            crate::entorhinal_sessions::SubcSessionService::new(path, Default::default());
         tokio::select! {
-            result = run_consumer(store, &hub, &ScratchSeal, &box_id, &deliver, path, inbox_ready) => result.map_err(HubAttemptError::Other),
+            result = run_consumer(store, &hub, &ScratchSeal, &box_id, &deliver, &sessions, inbox_ready) => result.map_err(HubAttemptError::Other),
             result = run_publisher_reporting(store, &hub, &ScratchSeal, publisher_ready) => result.map_err(HubAttemptError::Other),
         }
     }

@@ -475,28 +475,28 @@ fn catalog_paths_match_the_runtime_openers() {
         assert_eq!(path_for(CATALOG_BYTES, entry_id), expected_path);
     }
     assert!(
-        include_str!("../../../../prefrontal-base/src/daemon_log.rs")
+        include_str!("../../../../prefrontal-ground/src/daemon_log.rs")
             .contains("const LOG_FILE_NAME: &str = \"daemon.log\";")
     );
     assert!(include_str!("../../sidekick_detach.rs").contains(".join(\"sidekick-traces\")"));
     assert!(
-        include_str!("../../../../prefrontal-base/src/worktree_push_protection.rs")
+        include_str!("../../../../prefrontal-ground/src/worktree_push_protection.rs")
             .contains("join(prefrontal_core::DATA_DIRECTORY)")
     );
     assert!(
-        include_str!("../../../../prefrontal-base/src/build_budget.rs")
+        include_str!("../../../../prefrontal-ground/src/build_budget.rs")
             .contains("join(prefrontal_core::DATA_DIRECTORY)")
     );
     assert!(
-        include_str!("../../../../prefrontal-base/src/artifacts_v2.rs")
+        include_str!("../../../../prefrontal-ground/src/artifacts_v2.rs")
             .contains("join(prefrontal_core::DATA_DIRECTORY)")
     );
     assert!(
-        include_str!("../../../../prefrontal-base/src/attachments/queries.rs")
+        include_str!("../../../../prefrontal-ground/src/attachments/queries.rs")
             .contains("join(prefrontal_core::DATA_DIRECTORY)")
     );
     assert!(
-        include_str!("../../../../prefrontal-base/src/engram_catalog.rs")
+        include_str!("../../../../prefrontal-ground/src/engram_catalog.rs")
             .contains("join(prefrontal_core::DATA_DIRECTORY)")
     );
 }

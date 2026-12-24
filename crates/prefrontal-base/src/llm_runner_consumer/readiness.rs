@@ -4,7 +4,7 @@ use crate::scope_owner::upgrade_readiness;
 use crate::scope_owner::upgrade_readiness::{
     current_readiness_owner, is_upgrade_call_refusal, wait_to_resend, RunScopeReadiness,
 };
-use crate::scope_owner::RunScopeOwner;
+use crate::upgrade_readiness::ReadinessOwner;
 use std::sync::OnceLock;
 
 type Attempt<'a> = Option<(&'a str, &'a OnceLock<bool>)>;
@@ -32,7 +32,7 @@ impl LlmRunnerConsumer {
         options: CallOptions,
     ) -> Result<Vec<u8>, CallError> {
         let owner = current_readiness_owner();
-        let readiness = owner.as_deref().and_then(RunScopeOwner::upgrade_readiness);
+        let readiness = owner.as_deref().and_then(ReadinessOwner::upgrade_readiness);
         let deadline = upgrade_readiness::deadline(options.timeout);
         let mut resend: Option<upgrade_readiness::Turn<'_>> = None;
         loop {
@@ -176,7 +176,7 @@ impl LlmRunnerConsumer {
                     options.clone(),
                 )?;
                 let owner = current_readiness_owner();
-                let readiness = owner.as_deref().and_then(RunScopeOwner::upgrade_readiness);
+                let readiness = owner.as_deref().and_then(ReadinessOwner::upgrade_readiness);
                 let mut resending = false;
                 loop {
                     let mut turn = open.turn(owner.as_deref(), deadline).await?;

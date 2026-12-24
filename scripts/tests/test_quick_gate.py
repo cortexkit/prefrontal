@@ -21,7 +21,7 @@ spec.loader.exec_module(gate)
 
 
 def metadata():
-    names = ("prefrontal-core-module", "prefrontal-base", "prefrontal-campaign", "prefrontal-core-store", "prefrontal-build-slot")
+    names = ("prefrontal-core-module", "prefrontal-ground", "prefrontal-base", "prefrontal-campaign", "prefrontal-core-store", "prefrontal-build-slot")
     return {"workspace_members": list(names), "packages": [
         {"id": name, "name": name, "manifest_path": str(ROOT / "crates" / name / "Cargo.toml"),
          "targets": [{"kind": ["bin" if name == "prefrontal-build-slot" else "lib"]}]}
@@ -88,8 +88,8 @@ class QuickGate(unittest.TestCase):
         self.assertTrue(all(command[0] == "cargo" for command in commands))
 
     def test_touched_core_module_selects_compiled_module_including_path_override(self):
-        selection = gate.plan(metadata(), [gate.BASE + "src/render/ask/mod.rs"])
-        self.assertEqual(selection["targets"], [{"package": "prefrontal-base", "target": "--lib",
+        selection = gate.plan(metadata(), [gate.GROUND + "src/render/ask/mod.rs"])
+        self.assertEqual(selection["targets"], [{"package": "prefrontal-ground", "target": "--lib",
                                                  "filter": "test(/^ask_render::/)"}])
         selection = gate.plan(metadata(), [gate.CORE + "src/runtime_tests/runner/llm_runner_consumer.rs"])
         self.assertIn("filter", selection["targets"][0])
@@ -119,7 +119,7 @@ class QuickGate(unittest.TestCase):
 
     def test_global_rust_diff_and_binary_only_crate(self):
         selection = gate.plan(metadata(), ["Cargo.lock"])
-        self.assertEqual(len(selection["targets"]), 5)
+        self.assertEqual(len(selection["targets"]), 6)
         self.assertIn({"package": "prefrontal-build-slot", "target": "--bins"}, selection["targets"])
         self.assertTrue(all("filter" not in target for target in selection["targets"]))
 

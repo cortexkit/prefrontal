@@ -225,7 +225,7 @@ async fn flow_wait_carrier_and_strict_params_refuse_spoofing() {
     }))
     .unwrap();
     req["stamp"]["flow_id"] = json!("other");
-    let (revocations, _delivery) = crate::flow_approvals::tests::ready_cache().await;
+    let (revocations, _delivery) = crate::flow_approvals::fixture::ready_cache().await;
     assert_eq!(
         crate::flow_sinks::dispatch_live_with_revocations(
             &std::sync::Arc::new(store),

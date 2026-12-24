@@ -14,6 +14,10 @@
 use prefrontal_core::manager::canonical::{CanonicalMessage, CanonicalPart};
 use serde_json::Value;
 
+pub use crate::delivery_review::declaration::declaration_value;
+use crate::delivery_review::declaration::json_close_offset;
+use crate::delivery_review::{MASON_RESULT_CLOSE, MASON_RESULT_OPEN};
+pub(crate) use crate::git_policy::quoted_path::unquote_porcelain_path;
 use crate::worktree::TaskWorktree;
 
 /// Nudge budget before an unmet contract is escalated to a blocking parent ask.
@@ -31,8 +35,6 @@ pub const COMMITLESS_REPORT: &str = "commitless_report";
 /// generic stall ladder.
 pub const CONTRACT_REASON_PREFIX: &str = "contract:";
 
-const MASON_RESULT_OPEN: &str = "<alfonso_background_result>";
-const MASON_RESULT_CLOSE: &str = "</alfonso_background_result>";
 /// Repair marker for a result block whose closing tag was omitted but whose remaining text was
 /// exactly one valid declaration. The stored block carries it as `result_repair` so repaired
 /// deliveries stay countable.
@@ -1199,33 +1201,6 @@ fn decode_mason_result(parsed: &Value) -> Result<MasonResult, String> {
     })
 }
 
-/// JSON strings may themselves contain result tags (for example a patch to this parser).
-/// Locate framing after the complete JSON value, never inside a quoted patch or log.
-fn json_close_offset(text: &str) -> Option<usize> {
-    let mut stream = serde_json::Deserializer::from_str(text).into_iter::<Value>();
-    stream.next()?.ok()?;
-    let end = stream.byte_offset();
-    let whitespace = text[end..].len() - text[end..].trim_start().len();
-    text[end + whitespace..]
-        .starts_with(MASON_RESULT_CLOSE)
-        .then_some(end + whitespace)
-}
-
-pub fn declaration_value(text: &str) -> Option<Value> {
-    let mut remaining = text;
-    let mut latest = None;
-    while let Some(open) = remaining.find(MASON_RESULT_OPEN) {
-        let start = open + MASON_RESULT_OPEN.len();
-        if let Some(close) = json_close_offset(&remaining[start..]) {
-            latest = serde_json::from_str(&remaining[start..start + close]).ok();
-            remaining = &remaining[start + close + MASON_RESULT_CLOSE.len()..];
-        } else {
-            remaining = &remaining[start..];
-        }
-    }
-    latest
-}
-
 /// Intake follows the same last-readable-contract choice as completion, including repaired tags.
 pub fn mason_declaration_value(text: &str) -> Option<Value> {
     let (_, block) = parse_mason_result_text(text, decode_mason_result).accepted?;
@@ -1647,68 +1622,6 @@ pub fn declared_uncommitted_nudge(dirty_status: &str) -> Option<String> {
         ("have", "them")
     };
     Some(format!("You reported done, but {listed} still {verb} uncommitted changes, and a delivery needs a commit. Commit {them}, then submit your report again."))
-}
-
-/// Git quotes a pathname (`core.quotePath`, on by default) whenever it holds a
-/// byte outside printable ASCII, encoding each one as a `\nnn` octal escape plus
-/// the usual C escapes. Decoding only `\"` and `\\` left those escapes standing as
-/// literal text, so a declared `実装.rs` arrived here as `\345\256\237...` and
-/// compared unequal to itself: the declared-dirt check saw unrelated dirt, which
-/// the contract ALLOWS, and completion was granted for an implementation that was
-/// never committed. The drift reader and evidence gate read raw bytes instead;
-/// this reader keeps its text surface and decodes the grammar Git actually emits.
-pub(crate) fn unquote_porcelain_path(path: &str) -> String {
-    let path = path.trim();
-    if path.len() < 2 || !path.starts_with('"') || !path.ends_with('"') {
-        return path.to_string();
-    }
-    let inner = path[1..path.len() - 1].as_bytes();
-    let mut out: Vec<u8> = Vec::with_capacity(inner.len());
-    let mut index = 0;
-    while index < inner.len() {
-        let byte = inner[index];
-        index += 1;
-        if byte != b'\\' {
-            out.push(byte);
-            continue;
-        }
-        let Some(&escape) = inner.get(index) else {
-            out.push(b'\\');
-            break;
-        };
-        index += 1;
-        match escape {
-            b'a' => out.push(0x07),
-            b'b' => out.push(0x08),
-            b'f' => out.push(0x0c),
-            b'n' => out.push(b'\n'),
-            b'r' => out.push(b'\r'),
-            b't' => out.push(b'\t'),
-            b'v' => out.push(0x0b),
-            b'"' => out.push(b'"'),
-            b'\\' => out.push(b'\\'),
-            b'0'..=b'7' => {
-                // `\nnn`, one to three octal digits, one byte of a UTF-8 sequence.
-                let mut value = u32::from(escape - b'0');
-                for _ in 0..2 {
-                    match inner.get(index) {
-                        Some(&digit @ b'0'..=b'7') => {
-                            value = value * 8 + u32::from(digit - b'0');
-                            index += 1;
-                        }
-                        _ => break,
-                    }
-                }
-                out.push(value as u8);
-            }
-            other => {
-                // Not a grammar we know: keep both bytes rather than inventing one.
-                out.push(b'\\');
-                out.push(other);
-            }
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
 }
 
 fn normalize_repo_path(path: &str) -> String {

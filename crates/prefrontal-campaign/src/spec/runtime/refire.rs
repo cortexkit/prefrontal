@@ -356,7 +356,7 @@ impl CampaignService {
             .spec_resume_reminder_source_is_parked(&source_id)
             .map_err(ManagerOpError::store)?;
         if source_has_pending_attempts && !wall_refire {
-            return Err(ManagerOpError::spec_refire_source_busy(
+            return Err(prefrontal_base::spec_attempts::spec_refire_source_busy(
                 &source_id,
                 &source_snapshot.attempts,
             ));

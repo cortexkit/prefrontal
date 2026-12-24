@@ -2,7 +2,6 @@
 
 pub(crate) mod activation;
 mod body;
-pub(crate) use body::display_title;
 mod chain;
 pub(crate) mod install;
 pub(crate) mod local;

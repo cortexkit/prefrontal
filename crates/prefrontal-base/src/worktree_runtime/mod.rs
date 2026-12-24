@@ -1,7 +1,6 @@
 //! Worktree lifecycle and activity tracking.
 
-pub mod activity;
-pub mod cache_diagnostics;
+pub use crate::worktree::{activity, cache_diagnostics};
 #[doc(hidden)]
 pub mod cache_scan;
 mod cache_task;

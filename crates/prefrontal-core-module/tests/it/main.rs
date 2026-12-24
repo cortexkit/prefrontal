@@ -4,7 +4,7 @@ mod render_examples;
 mod agent_labels;
 mod agent_registry_wire;
 mod board_wire_v3;
-#[path = "../../../prefrontal-base/src/broca_send_fixtures_tests.rs"]
+#[path = "../../../prefrontal-ground/src/broca_send_fixtures_tests.rs"]
 mod broca_session_change_fixtures;
 mod bus_outbox_foundation;
 #[path = "campaign_export_persona/main.rs"]

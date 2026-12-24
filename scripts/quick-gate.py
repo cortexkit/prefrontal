@@ -19,10 +19,12 @@ GUARDS = (
     "delivery_and_room_post_hot_paths_do_not_call_identity_or_project_routes",
 )
 CORE = "crates/prefrontal-core-module/"
+GROUND = "crates/prefrontal-ground/"
 BASE = "crates/prefrontal-base/"
 CAMPAIGN = "crates/prefrontal-campaign/"
 SOURCE_PACKAGES = {
     "prefrontal-core-module": CORE,
+    "prefrontal-ground": GROUND,
     "prefrontal-base": BASE,
     "prefrontal-campaign": CAMPAIGN,
 }

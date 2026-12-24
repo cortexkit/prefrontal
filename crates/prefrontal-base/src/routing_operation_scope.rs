@@ -188,6 +188,7 @@ mod tests {
         ended: Notify,
         ends: AtomicUsize,
     }
+    impl crate::upgrade_readiness::ReadinessOwner for HeldOpen {}
     #[async_trait]
     impl RunScopeOwner for HeldOpen {
         fn synced_view(&self) -> watch::Receiver<SyncedView> {

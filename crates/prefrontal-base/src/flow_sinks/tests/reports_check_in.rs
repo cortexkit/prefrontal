@@ -1,6 +1,6 @@
 use super::cutover::run_stamp;
 use super::*;
-use crate::flow_approvals::{tests::ready_cache, RevocationDelivery, RevokedInstalls};
+use crate::flow_approvals::{fixture::ready_cache, RevocationDelivery, RevokedInstalls};
 use crate::projects_consumer::DisabledProjectsConsumer;
 use prefrontal_core::rooms::{BoardUpdateInput, RoomIdentity};
 use prefrontal_core_store::agent_registry::AgentRole;

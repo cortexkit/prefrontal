@@ -1,4 +1,5 @@
 //! Revalidate immutable execution provenance before repository access.
+pub use crate::git_policy::execution_root::BindingRefusal;
 use crate::project_root_guard::root_paths_equal;
 use crate::projects_consumer::{
     BindingStatus, ExecutionBinding, ProjectAdmission, ProjectResolveVia, ProjectsConsumer,
@@ -8,28 +9,6 @@ use std::{path::Path, sync::Arc, time::Duration};
 
 mod removal;
 pub use removal::{verify_removal, verify_removal_sync, RemovalKind};
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BindingRefusal {
-    pub code: &'static str,
-    pub message: String,
-}
-impl BindingRefusal {
-    fn new(code: &'static str) -> Self {
-        Self {
-            code,
-            message: code.into(),
-        }
-    }
-}
-impl From<BindingRefusal> for crate::op_error::ManagerOpError {
-    fn from(value: BindingRefusal) -> Self {
-        Self {
-            code: value.code,
-            message: value.message,
-        }
-    }
-}
 
 // Admission and drain must interpret checkout identity with the same reader.
 fn read_physical_identity(

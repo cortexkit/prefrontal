@@ -1512,7 +1512,7 @@ mod tests {
         let new = FakeSender::new(vec![
             Err(ActivityError::Refused {
                 reason: subc_client_rs::ActivityRefusal::Unavailable,
-                body: Box::new(crate::scope_owner::upgrade_readiness::tests::upgrade_refusal()),
+                body: Box::new(crate::upgrade_readiness::tests::upgrade_refusal()),
             }),
             Ok(()),
         ]);

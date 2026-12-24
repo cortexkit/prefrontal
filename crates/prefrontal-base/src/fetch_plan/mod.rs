@@ -39,7 +39,7 @@ pub mod reminders;
 pub mod session_notices;
 pub mod step_transform;
 pub mod system_text_facts;
-pub mod transport;
+pub use crate::catalog_follower::transport;
 
 /// Synthetic role catalogs model advertised variants independently of enabled
 /// tools. Preset-bearing answers must omit the declaration list.

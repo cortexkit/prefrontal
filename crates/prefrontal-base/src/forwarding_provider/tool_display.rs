@@ -139,7 +139,8 @@ pub fn answer_views(arguments: &Value) -> Result<Value, subc_protocol::ErrorBody
     Ok(json!({"views": views(&pins)}))
 }
 
-use cortexkit_role_tool_display::{DisplayKind, DisplayLimits, DisplayWrite, DESCRIBE_GROUP};
+pub use crate::catalog_follower::display::{display_server, DisplayPort, DisplayServer};
+use cortexkit_role_tool_display::{DisplayKind, DisplayWrite};
 use serde_json::{Map, Value};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -611,49 +612,6 @@ pub fn note_board(args: &Value, reply: &Value) {
     }
 }
 
-#[async_trait::async_trait]
-pub trait DisplayPort: Send + Sync {
-    async fn server(&self) -> Option<DisplayServer>;
-    async fn request(
-        &self,
-        module: &str,
-        request: Value,
-    ) -> Result<Value, subc_client_rs::CallError>;
-}
-
-/// A tool display provider and its limits for one catalog snapshot.
-#[derive(Clone)]
-pub struct DisplayServer {
-    module: String,
-    limits: Arc<tokio::sync::Mutex<Option<Arc<DisplayLimits>>>>,
-}
-
-impl DisplayServer {
-    pub fn new(module: String) -> Self {
-        Self {
-            module,
-            limits: Default::default(),
-        }
-    }
-
-    async fn limits(&self, port: &dyn DisplayPort) -> Option<Arc<DisplayLimits>> {
-        // Hold the lock through a cache miss so concurrent writes share one describe.
-        let mut cached = self.limits.lock().await;
-        if let Some(limits) = cached.as_ref() {
-            return Some(limits.clone());
-        }
-        let describe = port
-            .request(&self.module, json!({"name":"role.describe","arguments":{}}))
-            .await
-            .ok()?;
-        let limits = Arc::new(
-            serde_json::from_value::<DisplayLimits>(describe.get(DESCRIBE_GROUP)?.clone()).ok()?,
-        );
-        *cached = Some(limits.clone());
-        Some(limits)
-    }
-}
-
 struct SubcDisplayPort {
     connection_file: std::path::PathBuf,
     catalog_consumer: crate::catalog_follower::CatalogSlot,
@@ -706,24 +664,6 @@ pub fn core_port(
         connection_file: connection_file.to_owned(),
         catalog_consumer,
     }
-}
-
-pub fn display_server(modules: &[Value]) -> Option<&str> {
-    let mut servers = modules.iter().filter(|module| {
-        module
-            .pointer("/capabilities/provides")
-            .and_then(Value::as_array)
-            .is_some_and(|capabilities| {
-                capabilities
-                    .iter()
-                    .any(|value| value == cortexkit_role_tool_display::TOOL_DISPLAY_CAPABILITY)
-            })
-    });
-    let module = servers.next()?;
-    if servers.next().is_some() {
-        return None;
-    }
-    module["module_id"].as_str()
 }
 
 pub async fn write_record(port: &dyn DisplayPort, write: DisplayWrite) -> Option<()> {

@@ -266,6 +266,7 @@ fn runtime_process_constructors_use_disclaimed_helper() {
     // launch git in cortexkit-cow.
     for package in [
         "prefrontal-core-module",
+        "prefrontal-ground",
         "prefrontal-base",
         "prefrontal-campaign",
         "prefrontal-core",

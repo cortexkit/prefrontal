@@ -518,12 +518,6 @@ pub fn build_notify_payload(
     )
 }
 
-/// True when a merged ref is written as a commit id (7 to 40 hex digits) rather
-/// than a ref name, so it names the same object in every clone of the repository.
-pub fn is_commit_id_like(reference: &str) -> bool {
-    (7..=40).contains(&reference.len()) && reference.bytes().all(|byte| byte.is_ascii_hexdigit())
-}
-
 pub fn terminal_wake_recovery_advice(succeeded: bool, has_delivery: bool) -> String {
     if succeeded || has_delivery {
         "Inspect the delivery with work(show).".to_string()

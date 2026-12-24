@@ -8,10 +8,10 @@ Accepting work isn't finishing it. A queued worker, an Athena consult or a spec 
 
 | Work | Limit | Code |
 |---|---|---|
-| Coding workers in one project | `workers.max_running`, no limit when unset. Older launches start first. | `crates/prefrontal-base/src/project_worker_slots.rs` |
+| Coding workers in one project | `workers.max_running`, no limit when unset. Older launches start first. | `crates/prefrontal-ground/src/project_worker_slots.rs` |
 | First messages to new workers | 4 per model in 15 seconds. Running workers don't count. | `crates/prefrontal-base/src/task_lifecycle/delivery_items.rs`, `FIRST_SENDS_PER_WINDOW` |
 | Requests per provider account | Decided by routing. A refusal for capacity becomes a stored wait, and Prefrontal selects again when it ends. | `crates/prefrontal-base/src/task_lifecycle/service_launch.rs` |
-| Rust compilers in worker checkouts | `workers.build_jobs`, off by default | `crates/prefrontal-base/src/build_budget.rs` |
+| Rust compilers in worker checkouts | `workers.build_jobs`, off by default | `crates/prefrontal-ground/src/build_budget.rs` |
 | Removing a worker checkout | 1 | `crates/prefrontal-base/src/worktree_runtime/runtime.rs`, `WORKTREE_REMOVAL_CONCURRENCY` |
 | Checks of prepared checkouts | 4 | same file, `POOL_AUDIT_CONCURRENCY` |
 | Reading workers' status | 8, at most 4 for one provider | `crates/prefrontal-base/src/task_lifecycle/launch_items.rs`, `MAX_CONCURRENT_STATUS_POLLS`, `MAX_POLLS_PER_PROVIDER` |
@@ -29,7 +29,7 @@ The limits on checkout removal and compilers count for the whole computer, so on
 | A worker's `ask` | 110 seconds; the ask stays open afterwards | `crates/prefrontal-base/src/broca_ask.rs`, `TOOL_WAIT_LIMIT` |
 | An ordinary call to a runner | 10 seconds | `crates/prefrontal-base/src/llm_runner_consumer/mod.rs`, `CALL_TIMEOUT` |
 | A tool call passed on to its provider | The provider's `reply.max_ms` plus 30 seconds; 31 minutes when it names none, because the call may wait for the person's consent | `crates/prefrontal-base/src/head_tools/mod.rs`, `reply_wait` |
-| Blocking work at shutdown | 1 second | `crates/prefrontal-base/src/shutdown.rs`, `BLOCKING_WORK_GRACE` |
+| Blocking work at shutdown | 1 second | `crates/prefrontal-ground/src/shutdown.rs`, `BLOCKING_WORK_GRACE` |
 | Health | Answered from memory; the snapshot counts as stale after 10 minutes | `crates/prefrontal-core-module/src/manager_runtime.rs`, `HEALTH_SNAPSHOT_STALE_MS` |
 
 A long tool call can last longer than the daemon gives a module to stop. The phone app should therefore not wait for slow calls inside its polling loop.

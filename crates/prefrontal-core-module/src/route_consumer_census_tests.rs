@@ -421,6 +421,7 @@ fn route_select_consumer_census_matches_constraints() {
     let mut files = Vec::new();
     for source in [
         "crates/prefrontal-core-module/src",
+        "crates/prefrontal-ground/src",
         "crates/prefrontal-base/src",
         "crates/prefrontal-campaign/src",
     ] {
@@ -588,6 +589,7 @@ fn report_operation_census_pins_the_remaining_legacy_allowlist() {
     let mut files = Vec::new();
     for source in [
         "crates/prefrontal-core-module/src",
+        "crates/prefrontal-ground/src",
         "crates/prefrontal-base/src",
         "crates/prefrontal-campaign/src",
     ] {
@@ -667,8 +669,8 @@ fn report_operation_census_pins_the_remaining_legacy_allowlist() {
         "crates/prefrontal-base/src/routing_report.rs:sweep:operation:report",
         // Non-routing counters and traces share the method names; keeping them in
         // the census prevents a new sender bypassing the inventory by changing receiver.
-        "crates/prefrontal-base/src/runtime_lag.rs:report_outbound_call:operation:report",
-        "crates/prefrontal-base/src/runtime_lag.rs:start_with_reporter:operation:report",
+        "crates/prefrontal-ground/src/runtime_lag.rs:report_outbound_call:operation:report",
+        "crates/prefrontal-ground/src/runtime_lag.rs:start_with_reporter:operation:report",
         "crates/prefrontal-core-module/src/sidekick_lanes_runtime.rs:trace_lanes:operation:report",
         "crates/prefrontal-core-module/src/sidekick_module_call.rs:serve_module_sidekick:operation:report",
         "crates/prefrontal-base/src/worktree_runtime/janitor/artifact_pass.rs:run_pass:operation:report",

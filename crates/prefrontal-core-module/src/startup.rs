@@ -630,7 +630,10 @@ impl CoreHandler {
         let residence = prefrontal_core_module::entorhinal_residence::spawn(
             Arc::clone(&state.store),
             self.inner.connection_file_path.clone(),
-            state.manager.catalog_consumer(),
+            prefrontal_core_module::entorhinal_sessions::SubcSessionService::new(
+                &self.inner.connection_file_path,
+                state.manager.catalog_consumer(),
+            ),
             state.projects_consumer.clone(),
             closed.clone(),
             location_position,

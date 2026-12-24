@@ -394,12 +394,12 @@ pub const EXCLUDED_ROWS: &[FamilyRow] = &[
                 "\"notify_parent\"",
             ),
             site(
-                "crates/prefrontal-base/src/harness_controls.rs",
+                "crates/prefrontal-ground/src/harness_controls.rs",
                 "HostEffect::effect_type",
                 "\"prompt_session\"",
             ),
             site(
-                "crates/prefrontal-base/src/harness_controls.rs",
+                "crates/prefrontal-ground/src/harness_controls.rs",
                 "RunnerOperation::effect_type",
                 "\"prompt_session\"",
             ),

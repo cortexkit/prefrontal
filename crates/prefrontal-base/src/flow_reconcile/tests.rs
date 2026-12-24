@@ -3325,7 +3325,7 @@ async fn swe_head_rollout_retires_confirmed_replacements_without_waiting_for_pla
     settle(now + 1).await;
     assert!(f.calls("flow.instance.remove").is_empty());
     assert!(f.calls("flow.instance.end").is_empty());
-    let (revocations, _delivery) = crate::flow_approvals::tests::ready_cache().await;
+    let (revocations, _delivery) = crate::flow_approvals::fixture::ready_cache().await;
     let holder = Arc::new(crate::status_line::StatusLineHolder::default());
     let read = |stamp| {
         crate::flow_sinks::dispatch_live_with_revocations(

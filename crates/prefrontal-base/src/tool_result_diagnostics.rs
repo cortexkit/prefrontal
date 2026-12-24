@@ -1,5 +1,8 @@
 //! Incremental, read-only inspection of the text runners showed to models.
 
+pub use crate::tool_result_pages::is_json_dump;
+#[cfg(test)]
+use crate::tool_result_pages::{JSON_DATA_TOOLS, MIN_DUMP_BYTES};
 use async_trait::async_trait;
 use cortexkit_role_llm_runner::errors::{
     ServedBytesChangedDetail, SEALED_HISTORY_NOT_REQUESTED, SERVED_BYTES_CHANGED,
@@ -710,47 +713,6 @@ fn cursor_at_head(head: &Value) -> Result<Value, String> {
         cursor["incarnation"] = json!(incarnation);
     }
     Ok(cursor)
-}
-
-// These tools return caller-owned data, where JSON is a legitimate rendering.
-const JSON_DATA_TOOLS: &[&str] = &["bash", "read", "read_json", "codemode", "todowrite"];
-const MIN_DUMP_BYTES: usize = 200;
-
-/// A provider error shown to the model as one JSON object carries its readable
-/// message at the top level (`code` plus a non-empty `message`, with or without
-/// `outcome`). It is an error reply the model can read, not an unreadable dump.
-fn is_provider_error_envelope(value: &Value) -> bool {
-    let Some(object) = value.as_object() else {
-        return false;
-    };
-    object
-        .get("code")
-        .and_then(Value::as_str)
-        .is_some_and(|code| !code.is_empty())
-        && object
-            .get("message")
-            .and_then(Value::as_str)
-            .is_some_and(|message| !message.trim().is_empty())
-}
-
-/// BROCA's tool-result intake uses the same rule as core's diagnostics collector;
-/// keep the allowlist, byte floor and whole-JSON test alike in both programs.
-pub fn is_json_dump(tool: &str, text: &str) -> bool {
-    let text = text.trim();
-    !JSON_DATA_TOOLS.contains(&tool)
-        && text.len() >= MIN_DUMP_BYTES
-        && serde_json::from_str::<Value>(text).is_ok_and(|value| match value {
-            Value::Object(_) => !is_provider_error_envelope(&value),
-            Value::Array(_) => true,
-            Value::String(inner) => {
-                serde_json::from_str::<Value>(&inner).is_ok_and(|inner| match &inner {
-                    Value::Object(_) => !is_provider_error_envelope(&inner),
-                    Value::Array(_) => true,
-                    _ => false,
-                })
-            }
-            _ => false,
-        })
 }
 
 #[cfg(test)]

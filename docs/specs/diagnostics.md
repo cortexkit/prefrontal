@@ -12,7 +12,7 @@
 - `scope_id` limits the rows to one project or task.
 - `live_seconds`, 1 to 60, takes two censuses that far apart and returns the difference. It holds no store connection while it waits.
 
-A wrong parameter returns `invalid_request`. (`crates/prefrontal-base/src/diagnostics_writes.rs`)
+A wrong parameter returns `invalid_request`. (`crates/prefrontal-ground/src/diagnostics_writes.rs`)
 
 The reply has one row per `domain` and `scope_id`, with `logical_bytes` (what was submitted), `physical_bytes` (what was written to files) and `read_bytes`. It also has the process's own totals from the operating system, and `unattributed_physical_bytes`: process writes minus the attributed ones. That number is signed, because filesystem accounting and sampling times differ. The process totals always include every scope. They are `null` where the operating system doesn't provide them. `pending_rows` holds what the last fold hasn't stored yet. (`crates/prefrontal-core/src/write_ledger.rs`, `Census`)
 

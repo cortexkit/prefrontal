@@ -790,3 +790,28 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
+
+/// An empty folder for a checkout under test, removed when dropped.
+pub struct TestCheckout(PathBuf);
+
+impl TestCheckout {
+    pub fn new() -> Self {
+        static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let path = scratch_root().join(format!(
+            "core-reader-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TestCheckout {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}

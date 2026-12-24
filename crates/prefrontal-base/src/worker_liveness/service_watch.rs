@@ -1,4 +1,5 @@
 use crate::clock::now_ms;
+pub use crate::core_config::quiet_hours::{parse_hhmm, QUIET_HOURS_PATH};
 use crate::task_lifecycle::work_service::WorkService;
 use prefrontal_core::effects::EffectStore;
 use prefrontal_core::manager::ManagerTaskStore;
@@ -2694,10 +2695,6 @@ impl WorkService {
     }
 }
 
-/// The settings path of the quiet hours. They moved from `autonomy` to
-/// `notices`, since they hold notices; old settings files are converted.
-pub const QUIET_HOURS_PATH: &str = "/notices/quiet_hours";
-
 pub fn merged_quiet_hours_for_directory(
     directory: &str,
 ) -> Result<Option<QuietHoursConfig>, String> {
@@ -2780,23 +2777,6 @@ pub fn merged_quiet_hours_from_paths(
         }
     }
     Ok(quiet)
-}
-
-pub fn parse_hhmm(value: &str) -> Option<i32> {
-    let (h, m) = value.split_once(':')?;
-    if h.len() != 2
-        || m.len() != 2
-        || !h.chars().all(|c| c.is_ascii_digit())
-        || !m.chars().all(|c| c.is_ascii_digit())
-    {
-        return None;
-    }
-    let h: i32 = h.parse().ok()?;
-    let m: i32 = m.parse().ok()?;
-    if h > 23 || m > 59 {
-        return None;
-    }
-    Some(h * 60 + m)
 }
 
 #[cfg(unix)]

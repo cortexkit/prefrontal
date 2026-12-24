@@ -419,13 +419,13 @@ class RemotePlan(unittest.TestCase):
                 rows[name] = (package, reasons.split(","))
         expected = {
             # A test in a module whose `mod` declaration is macOS-only.
-            "native_paths_match_self_and_reject_dead_pids_and_pipes": ("prefrontal-base", "macos-module"),
+            "native_paths_match_self_and_reject_dead_pids_and_pipes": ("prefrontal-ground", "macos-module"),
             # A test carrying #[cfg(target_os = "macos")].
-            "hydration_macos_clone_falls_back_only_for_unsupported_or_cross_device": ("prefrontal-base", "macos-cfg"),
+            "hydration_macos_clone_falls_back_only_for_unsupported_or_cross_device": ("prefrontal-ground", "macos-cfg"),
             # A test that branches on cfg!(target_os = "macos").
-            "hydration_cow_file_matches_bytes_and_preserves_readonly_mode": ("prefrontal-base", "macos-branch"),
+            "hydration_cow_file_matches_bytes_and_preserves_readonly_mode": ("prefrontal-ground", "macos-branch"),
             # A test of macOS dynamic-loader handling that names no cfg.
-            "direct_launcher_repairs_dyld_path_and_preserves_compiler_arguments": ("prefrontal-base", "macos-facility"),
+            "direct_launcher_repairs_dyld_path_and_preserves_compiler_arguments": ("prefrontal-ground", "macos-facility"),
         }
         filter_line = next(
             line for line in self.output.splitlines() if line.startswith("darwin filter: ")

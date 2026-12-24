@@ -799,7 +799,7 @@ fn updated_declarations_do_not_change_board_pages_or_their_continuation() {
 }
 
 async fn agent_stamped_vector() -> (Value, Value) {
-    use crate::flow_approvals::tests::ready_cache;
+    use crate::flow_approvals::fixture::ready_cache;
     use crate::flow_sinks::dispatch_live_with_revocations;
     use crate::projects_consumer::DisabledProjectsConsumer;
     use crate::status_line::StatusLineHolder;

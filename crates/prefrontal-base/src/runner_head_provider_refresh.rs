@@ -398,7 +398,7 @@ mod core_identity_tests {
 
     #[tokio::test]
     async fn catalog_state_recorded_drain_retains_plan_tools_past_absence_grace() {
-        use crate::catalog_follower::raw_probe_tests::{RawFallback, ACCEPTING, WARMING};
+        use crate::catalog_follower::raw_probe_fixture::{RawFallback, ACCEPTING, WARMING};
         use crate::fetch_plan::preflight::{missing_tool_provider_claim, MissingToolProviderClaim};
 
         let provider = "sample-reader";

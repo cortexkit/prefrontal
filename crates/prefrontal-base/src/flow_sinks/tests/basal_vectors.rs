@@ -1,5 +1,5 @@
 use super::*;
-use crate::flow_approvals::{tests::ready_cache, VersionChange, VersionKind, VersionState};
+use crate::flow_approvals::{fixture::ready_cache, VersionChange, VersionKind, VersionState};
 use crate::projects_consumer::DisabledProjectsConsumer;
 use prefrontal_core::rooms::{store::RoomStore, types::*};
 use subc_protocol::scope::{ScopeAttributes, ScopeKind, ScopeStamp};

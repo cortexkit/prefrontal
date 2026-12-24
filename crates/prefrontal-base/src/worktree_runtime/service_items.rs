@@ -1,4 +1,5 @@
 use crate::op_error::ManagerOpError;
+pub use crate::worktree::op_guard::{leftovers_output_dir, WorktreeOpGuard, WorktreeOpInfo};
 use crate::worktree::{task_checkout::parse_worktree, HydrationOmission, TaskWorktree};
 use prefrontal_core::manager::store::ManagerTaskStore;
 use prefrontal_core::manager::task_record::ManagerTaskRecord;
@@ -8,7 +9,6 @@ use serde_json::json;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::time::Instant;
@@ -354,41 +354,6 @@ pub struct WorktreePreparation {
     pub ready_at: Option<i64>,
 }
 
-/// Diagnostic facts for a live operation, never a durable lease to steal on age alone.
-pub struct WorktreeOpInfo {
-    pub name: &'static str,
-    pub started: Instant,
-    pub preservation: Option<Arc<crate::worktree::RetryPreservationControl>>,
-}
-
-/// The owning worker releases its claim on return or unwind; process exit clears all claims.
-pub struct WorktreeOpGuard {
-    pub set: Arc<Mutex<HashMap<String, WorktreeOpInfo>>>,
-    pub task_id: String,
-}
-
-impl WorktreeOpGuard {
-    pub fn set_retry_preservation(&self, control: Arc<crate::worktree::RetryPreservationControl>) {
-        self.set
-            .lock()
-            .expect("worktree ops poisoned")
-            .get_mut(&self.task_id)
-            .expect("owned worktree slot")
-            .preservation = Some(control);
-    }
-}
-
-impl Drop for WorktreeOpGuard {
-    fn drop(&mut self) {
-        self.set
-            .lock()
-            .expect("worktree ops poisoned")
-            .remove(&self.task_id);
-        #[cfg(any(test, feature = "test-support"))]
-        crate::worktree_runtime::notify_worktree_op_release_for_test(&self.task_id);
-    }
-}
-
 /// The accept/reject decision from the synchronous worktree validation gate.
 pub enum FinalizeVerdict {
     Accept,
@@ -690,17 +655,6 @@ pub fn settlement_uncarried_deletion_notes(
         }
     }
     Some(lines.join("\n"))
-}
-
-/// Where a task's leftovers patch goes: the task-output directory of its parent project, or
-/// of the worktree's repository when the task recorded no parent directory.
-pub fn leftovers_output_dir(
-    task: Option<&ManagerTaskRecord>,
-    wt: &crate::worktree::TaskWorktree,
-) -> PathBuf {
-    task.and_then(crate::task_output::task_output_path)
-        .and_then(|path| path.parent().map(Path::to_path_buf))
-        .unwrap_or_else(|| Path::new(&wt.repo_root).join(crate::task_output::OUTPUT_DIR))
 }
 
 pub fn append_removed_checkout_files(response: &mut Value, files: Vec<String>) {

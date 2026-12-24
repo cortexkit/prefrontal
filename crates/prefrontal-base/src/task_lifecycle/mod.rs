@@ -29,7 +29,7 @@ pub mod worker_plan_admission;
 pub use crate::state_token;
 pub mod work_attachments;
 pub mod work_list;
-pub mod work_list_git;
+pub use crate::git_policy::work_list_git;
 pub mod worker_read;
 pub mod worker_visibility;
 mod worktree_include_notice;

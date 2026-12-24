@@ -77,7 +77,7 @@ fn pass_hub(store: &AlfonsoCoreStore) -> HubIntake {
 }
 
 async fn send(store: &Arc<AlfonsoCoreStore>, key: &str) -> Result<Value, SinkError> {
-    let (revocations, _delivery) = crate::flow_approvals::tests::ready_cache().await;
+    let (revocations, _delivery) = crate::flow_approvals::fixture::ready_cache().await;
     dispatch_live_with_revocations(
         store,
         &Arc::new(StatusLineHolder::default()),
@@ -227,7 +227,7 @@ async fn a_rejection_ends_the_wait_with_the_final_refusal() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_waiting_post_holds_neither_the_revocations_nor_the_writer() {
     let shared = Shared::new();
-    let (revocations, _delivery) = crate::flow_approvals::tests::ready_cache().await;
+    let (revocations, _delivery) = crate::flow_approvals::fixture::ready_cache().await;
     let holder = Arc::new(StatusLineHolder::default());
     let stamp = cutover::run_stamp("flow-x", Some("test-install"), Some(AUTHOR));
     let waiting = dispatch_live_with_revocations(
@@ -243,7 +243,7 @@ async fn a_waiting_post_holds_neither_the_revocations_nor_the_writer() {
     );
     let meanwhile = async {
         until_queued(&shared.store).await;
-        let revoked = crate::flow_approvals::tests::revoked_event().await;
+        let revoked = crate::flow_approvals::fixture::revoked_event().await;
         let list = Arc::clone(&revocations);
         tokio::time::timeout(
             Duration::from_secs(5),

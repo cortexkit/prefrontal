@@ -1,9 +1,7 @@
 //! Scope publication across an announced daemon reconnect.
 
-use super::upgrade_readiness::{
-    clear_failed_scope_owner_registration, clear_scope_owner_registration, Publication, Readiness,
-    ResendGeneration, RunScopeReadiness,
-};
+use super::current::{clear_failed_scope_owner_registration, clear_scope_owner_registration};
+use super::upgrade_readiness::{Publication, Readiness, ResendGeneration, RunScopeReadiness};
 use super::*;
 use tokio::time::Instant;
 

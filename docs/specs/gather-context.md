@@ -61,7 +61,7 @@ If failed snippet reads exceed half of attempts, the package names the root and 
 
 The active gatherer must use repository read tools, prefer `search`, then `outline`, then `zoom` or `read`, then callgraph, and use grep or glob only as fallback. (`crates/prefrontal-campaign/src/gather_prompt.rs`)
 
-The final JSON reply contains `interpretation` and snippet pointers with ids, paths, and line ranges. Language and completeness are optional. Omissions, answers, and unanswered entries default to empty lists. The prompt's reply shape is derived from the decoder. (`crates/prefrontal-base/src/gather/reply.rs`, `crates/prefrontal-campaign/src/gather_prompt.rs`)
+The final JSON reply contains `interpretation` and snippet pointers with ids, paths, and line ranges. Language and completeness are optional. Omissions, answers, and unanswered entries default to empty lists. The prompt's reply shape is derived from the decoder. (`crates/prefrontal-ground/src/gather/reply.rs`, `crates/prefrontal-campaign/src/gather_prompt.rs`)
 
 An `empty_result` omission records absent evidence rather than fabricating a snippet. (`crates/prefrontal-core/src/evidence/types.rs`)
 

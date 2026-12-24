@@ -9,7 +9,7 @@ pub mod drains_pass;
 pub mod host_crash;
 pub mod idle_wait;
 #[cfg(target_os = "macos")]
-mod native_process;
+use crate::worktree::native_process;
 pub mod owned_stall;
 mod progress_files;
 mod runtime;

@@ -6,7 +6,7 @@ Prefrontal coordinates Fonsos, CortexKit's long-lived agents, under the [Subcons
 
 Core runs no model and hosts no session: runners do. Tools come from tool providers, which core picks by declared capability, never by module name.
 
-The code is in three crates, each depending only on those below it. `prefrontal-base` holds what doesn't need the runtime: the work service, worktrees, plans, the inbox, routing, personas and most of sidekick. `prefrontal-campaign` holds Athena consults, spec campaigns and evidence gathering. `prefrontal-core-module` holds `ManagerRuntime`, which wires the areas together and implements their ports, and the `ck-prefrontal` binary. Base reaches campaign code only through hooks the top crate installs.
+The code is in four crates, each depending only on those below it. `prefrontal-ground` holds worktrees, bus, settings, knowhow; `prefrontal-base` the work service, plans, inbox, routing, personas and sidekick. `prefrontal-campaign` holds Athena consults, spec campaigns and evidence gathering. `prefrontal-core-module` holds `ManagerRuntime`, which wires the areas together and implements their ports, and the `ck-prefrontal` binary. Base reaches campaign code only through hooks the top crate installs.
 
 ## Terms
 

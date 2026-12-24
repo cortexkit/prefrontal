@@ -289,7 +289,7 @@ else:
         self.assertEqual(list(self.built.glob("*.sha256")), [])
 
     def write_windows_build(self, target, helper, *, main=None):
-        path = self.source / "build/prefrontal-base/0123456789abcdef/out/prefrontal-build-slot.exe"
+        path = self.source / "build/prefrontal-ground/0123456789abcdef/out/prefrontal-build-slot.exe"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(helper)
         (self.source / WINDOWS_BINARY).write_bytes(windows_image(target, embedded=helper) if main is None else main)

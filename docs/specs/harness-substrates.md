@@ -16,7 +16,7 @@ This page also covers the runner consumer that talks to the runner, and the stat
 
 Prefrontal asks routing with `route.select` (or `route.select_panel` for Athena and spec panels). One function maps each request's completion kind to the harness capabilities it needs: `submit_tool` or `final_text`, and always `plans`. They travel as `requirements.harness_capabilities`, so routing skips runners and harnesses that don't declare them. (`crates/prefrontal-base/src/routing_cooldown.rs` `CompletionKind::harness_capabilities`, `v1_requirements`; `crates/prefrontal-base/src/routing_panels.rs`)
 
-The answer's `runner.module` and `runner.harness` become the worker's placement, stored with its model. A reply without a runner is refused rather than guessed. Prefrontal sends no `runners` or `harness` of its own: where workers run is routing's setting. (`crates/prefrontal-base/src/routing_cooldown.rs` `broca_runner`, `crates/prefrontal-base/src/routing_wire.rs` `RunnerModel::placement`)
+The answer's `runner.module` and `runner.harness` become the worker's placement, stored with its model. A reply without a runner is refused rather than guessed. Prefrontal sends no `runners` or `harness` of its own: where workers run is routing's setting. (`crates/prefrontal-base/src/routing_cooldown.rs` `broca_runner`, `crates/prefrontal-ground/src/routing_wire.rs` `RunnerModel::placement`)
 
 Before opening a worker's session, prefrontal reads the chosen runner's declared capabilities and checks that it fits: every worker needs `plans`, and submit-tool work needs structured output. A runner that doesn't fit refuses that launch with `runner_capability_missing`, naming the runner and harness. Prefrontal doesn't pick a replacement itself. (`crates/prefrontal-base/src/llm_runner_consumer/mod.rs` `require_worker_fit`, `crates/prefrontal-base/src/llm_runner_consumer/service.rs` `open_worker_runner`)
 
@@ -36,9 +36,9 @@ Raw prompts and replies are kept by the consult and manager ledgers, not in a se
 
 ## Status line
 
-Prefrontal keeps an in-process status holder. Nothing outside prefrontal writes to it: flow status sinks publish into it, and runner heads read their status line from its `global` and `project:<root>` scopes. Other modules, such as AFT, render their own status in their tool results. (`crates/prefrontal-base/src/status_line.rs`)
+Prefrontal keeps an in-process status holder. Nothing outside prefrontal writes to it: flow status sinks publish into it, and runner heads read their status line from its `global` and `project:<root>` scopes. Other modules, such as AFT, render their own status in their tool results. (`crates/prefrontal-ground/src/status_line.rs`)
 
-Segments live in memory, expire by TTL, and resolve updates by transport connection epoch, then by publisher revision. The echoed publisher epoch tells a publisher whether its update landed; it grants nothing. Modules must match `[a-z0-9-]{1,8}`, scopes are `global`, `project:<root>` or `session:<id>`, and text over 200 characters is refused. Rendering sorts by module, then by global, project and session scope, and the 200-character line cap drops whole segments from the tail. (`crates/prefrontal-base/src/status_line.rs`)
+Segments live in memory, expire by TTL, and resolve updates by transport connection epoch, then by publisher revision. The echoed publisher epoch tells a publisher whether its update landed; it grants nothing. Modules must match `[a-z0-9-]{1,8}`, scopes are `global`, `project:<root>` or `session:<id>`, and text over 200 characters is refused. Rendering sorts by module, then by global, project and session scope, and the 200-character line cap drops whole segments from the tail. (`crates/prefrontal-ground/src/status_line.rs`)
 
 The status line is a quick glance, not lifecycle authority: read an expired or absent segment through the task, consult or runner records behind it.
 
@@ -54,7 +54,7 @@ The status line is a quick glance, not lifecycle authority: read an expired or a
 - `stored_placement_distinguishes_historical_host_rows_from_placed_workers` and `parses_only_canonical_substrate_names` pin which stored values name a runner. (`crates/prefrontal-core/src/manager/substrate.rs`)
 - The routing replay tests pin that a worker selection sends no `runners` or `harness`, and that the selected runner and harness reach the placement. (`crates/prefrontal-base/src/routing_replay_core_tests.rs`)
 - The launch tests in `crates/prefrontal-core-module/src/runtime_tests/lifecycle/task_lifecycle.rs` pin `runner_capability_missing`. The consumer tests in `crates/prefrontal-core-module/src/runtime_tests/runner/llm_runner_consumer_thalamus.rs` and `crates/prefrontal-core-module/src/runtime_tests/runner/llm_runner_consumer_ephemeral_route.rs` exercise the Agent Runner path and ephemeral route cleanup.
-- `revision_supersede_and_reconnect_epoch_order_are_lexicographic`, `ttl_expiry_and_absence_render_identically` and `mutation_proves_whole_segment_tail_drop` pin status-line ordering and bounded composition. (`crates/prefrontal-base/src/status_line.rs`)
+- `revision_supersede_and_reconnect_epoch_order_are_lexicographic`, `ttl_expiry_and_absence_render_identically` and `mutation_proves_whole_segment_tail_drop` pin status-line ordering and bounded composition. (`crates/prefrontal-ground/src/status_line.rs`)
 
 ## Operational notes
 

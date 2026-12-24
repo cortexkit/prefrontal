@@ -6,7 +6,7 @@ captured from the real runner-head tool path, never written by hand: the
 `ask` handler in
 `crates/prefrontal-core-module/src/runner_head_tool_runtime.rs` (the
 `append` arm) and its renderer `render_append` in
-`crates/prefrontal-base/src/render/ask/mod.rs`. The pinning test is
+`crates/prefrontal-ground/src/render/ask/mod.rs`. The pinning test is
 `ask_append_vectors_match_real_runner_head_handler` in
 `crates/prefrontal-core-module/src/ask_append_vectors_tests.rs` (wired into
 `runner_head_tool_runtime_tests.rs`, beside the other runner-head tool

@@ -1,3 +1,4 @@
+pub use crate::catalog_follower::chat_gateway::catalog_admits;
 use prefrontal_core::wakes::render::sanitize_wake_value;
 use prefrontal_core_store::{
     inbox::chat::{Delivery, Place, Sender, Source},
@@ -7,19 +8,8 @@ use serde_json::{json, Map, Value};
 use subc_protocol::ErrorBody;
 
 pub const OP: &str = "chat.deliver";
-const CAPABILITY: &str = "chat-gateway/v1";
-const MAX_TEXT_BYTES: usize = 64 * 1024;
 
-pub fn catalog_admits(module: &str, entries: &[Value]) -> bool {
-    entries.iter().any(|entry| {
-        entry["module_id"] == module
-            && entry["first_party"] == true
-            && entry["nonce_verified"] == true
-            && entry["capabilities"]["provides"]
-                .as_array()
-                .is_some_and(|provides| provides.iter().any(|capability| capability == CAPABILITY))
-    })
-}
+const MAX_TEXT_BYTES: usize = 64 * 1024;
 
 pub fn not_permitted() -> ErrorBody {
     ErrorBody::new(

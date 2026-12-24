@@ -3,7 +3,7 @@ use sha2::{Digest, Sha256};
 
 #[tokio::test]
 async fn stopped_catalog_tool_provider_has_the_absent_plan_observation() {
-    use crate::catalog_follower::{raw_probe_tests::RawFallback, read_daemon_catalog_modules};
+    use crate::catalog_follower::{raw_probe_fixture::RawFallback, read_daemon_catalog_modules};
 
     let daemon = RawFallback::new().await;
     let path = daemon.path();

@@ -1,5 +1,5 @@
 use super::*;
-use crate::flow_approvals::tests::{ready_cache, revoked_event};
+use crate::flow_approvals::fixture::{ready_cache, revoked_event};
 use crate::projects_consumer::DisabledProjectsConsumer;
 use subc_protocol::scope::{ScopeAttributes, ScopeKind, ScopeStamp};
 

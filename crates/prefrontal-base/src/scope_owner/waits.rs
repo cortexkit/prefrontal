@@ -9,52 +9,6 @@ use super::*;
 /// Leave a burst of change notifications in the same permit until the next pass.
 pub(super) const POKE_PASS_INTERVAL: Duration = Duration::from_millis(500);
 
-#[derive(Default)]
-pub(super) struct ScopePokes {
-    pub(super) changes: Notify,
-    by_source: Mutex<BTreeMap<(&'static str, u32), u64>>,
-}
-
-impl ScopePokes {
-    pub(super) fn poke(&self, source: &'static Location<'static>) {
-        // Count requests even when Notify coalesces them into one permit.
-        *self
-            .by_source
-            .lock()
-            .expect("scope poke counts poisoned")
-            .entry((source.file(), source.line()))
-            .or_default() += 1;
-        self.changes.notify_one();
-    }
-
-    pub(super) fn counts(&self) -> BTreeMap<String, u64> {
-        self.by_source
-            .lock()
-            .expect("scope poke counts poisoned")
-            .iter()
-            .map(|(&(file, line), &count)| (format!("{file}:{line}"), count))
-            .collect()
-    }
-}
-
-pub(super) fn scope_pokes() -> &'static ScopePokes {
-    static POKES: OnceLock<ScopePokes> = OnceLock::new();
-    POKES.get_or_init(ScopePokes::default)
-}
-
-/// Process-lifetime poke counts by Rust call site, before pass coalescing.
-pub fn scope_sync_pokes_by_source() -> BTreeMap<String, u64> {
-    scope_pokes().counts()
-}
-
-/// Tell the sync loop the scope set may have changed (a launch, a settle,
-/// cancel, reject or discard, a head registration). The store already holds
-/// the change; this requests a pass before the next periodic tick.
-#[track_caller]
-pub fn scope_set_changed() {
-    scope_pokes().poke(Location::caller());
-}
-
 /// How long a sender waits for its session's scope to be synced before it
 /// refuses to send. The scope is written with the task row and synced right
 /// after; a sync takes one daemon round trip.

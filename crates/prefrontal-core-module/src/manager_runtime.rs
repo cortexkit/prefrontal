@@ -17,7 +17,7 @@ use crate::consult::service_items::is_consult_owned_clarification_ask;
 pub(crate) use crate::gather_evidence::service_items::gather_wire_session;
 use crate::gather_evidence::service_items::lineage_usage;
 use crate::worktree_runtime::timing as worktree_timing;
-use crate::{athena_render, work_view_render};
+use crate::{athena_render, flow_reconcile::FlowReconciler, work_view_render};
 use prefrontal_core::MODULE_ID as PREFRONTAL_MODULE_ID;
 mod activity_ledger;
 #[cfg(test)]
@@ -2770,7 +2770,7 @@ impl ManagerRuntime {
             Arc::clone(&basal_core),
         )
         .with_presence(Arc::clone(&flow_presence));
-        let flow_reconciler = Some(flow_presence.reconciler(store.clone(), basal_core.clone()));
+        let flow_reconciler = Some(FlowReconciler::follow(&flow_presence, &store, &basal_core));
         // Head tools stop a relayed sidekick call by its relay key when the
         // calling head's turn stops, so both share the registry of running calls.
         let sidekick_inflight = Arc::new(crate::sidekick::inflight::SidekickInflight::default());

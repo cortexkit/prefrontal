@@ -1,6 +1,6 @@
 use super::*;
 use crate::flow_approvals::{
-    tests::{ready_cache, revoked_event},
+    fixture::{ready_cache, revoked_event},
     RevokedInstalls,
 };
 use crate::projects_consumer::DisabledProjectsConsumer;

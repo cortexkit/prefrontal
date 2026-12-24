@@ -197,9 +197,8 @@ async fn thalamus_restarts_replay_run_view_and_commit_without_rewinding_partial_
 
     let lost = f.commit().await;
     let mut destination = f.row().destination.unwrap();
-    let plan = crate::fetch_plan::plan::build_plan(&Default::default()).unwrap();
-    destination.plan_identity = plan.identity;
-    destination.plan = plan.value;
+    destination.plan_identity = "destination-plan".into();
+    destination.plan = json!({"items": []});
     assert!(f
         .store
         .pin_runner_head_switch_plan(ID, &destination)

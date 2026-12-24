@@ -2964,6 +2964,8 @@ impl SyncedScopeOwner {
     }
 }
 
+impl crate::scope_owner::upgrade_readiness::ReadinessOwner for SyncedScopeOwner {}
+
 #[subc_client_rs::async_trait]
 impl crate::scope_owner::RunScopeOwner for SyncedScopeOwner {
     fn synced_view(&self) -> watch::Receiver<crate::scope_owner::SyncedView> {

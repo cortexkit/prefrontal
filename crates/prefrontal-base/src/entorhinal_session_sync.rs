@@ -69,6 +69,7 @@ use crate::entorhinal_sessions::{
     register_head_runner, BrocaSessionEndState, EndOutcome, EndSession, Network, Registration,
     SessionService,
 };
+pub use crate::process_incarnation::process_incarnation;
 
 /// End attempts shared by task, orphan and ephemeral queues in one minute's pass.
 pub const PASS_LIMIT: usize = 100;
@@ -1229,20 +1230,6 @@ async fn send_end(
 /// The session string core's Broca bind registers for `session`.
 pub fn bind_session(session: &str) -> String {
     crate::entorhinal_sessions::registered_session_id("broca", session)
-}
-
-/// A token for this core process. Sidekick and gather runs live only inside
-/// the process that started them, so the sync treats their rows recorded under
-/// another token as ended.
-pub fn process_incarnation() -> &'static str {
-    static INCARNATION: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    INCARNATION.get_or_init(|| {
-        let started = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|elapsed| elapsed.as_nanos())
-            .unwrap_or_default();
-        format!("{}-{started}", std::process::id())
-    })
 }
 
 /// Remember a successful registration for app session joins, and queue short-lived

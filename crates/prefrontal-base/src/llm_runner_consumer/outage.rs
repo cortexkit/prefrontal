@@ -42,7 +42,7 @@ mod tests {
 
     #[test]
     fn catalog_state_recorded_route_refusal_keeps_launch_in_expected_back() {
-        use crate::catalog_follower::raw_probe_tests::WARMING_ERROR;
+        use crate::catalog_follower::raw_probe_fixture::WARMING_ERROR;
 
         let reply: subc_protocol::ErrorBody = serde_json::from_slice(WARMING_ERROR).unwrap();
         let error = mapped_read_call_error("route.open", CallError::Module(reply));

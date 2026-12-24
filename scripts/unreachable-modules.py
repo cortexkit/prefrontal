@@ -51,6 +51,7 @@ BINARY_CRATES = {
 CRATE_ALIASES = {
     "prefrontal_core": "prefrontal-core",
     "prefrontal_core_store": "prefrontal-core-store",
+    "prefrontal_ground": "prefrontal-ground",
     "prefrontal_base": "prefrontal-base",
     "prefrontal_campaign": "prefrontal-campaign",
     "prefrontal_core_module": "prefrontal-core-module",

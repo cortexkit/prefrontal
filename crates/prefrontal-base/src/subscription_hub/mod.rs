@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-pub mod connection;
+pub use crate::catalog_follower::connection;
 pub mod read_access;
 #[cfg(test)]
 mod reopen_tests;

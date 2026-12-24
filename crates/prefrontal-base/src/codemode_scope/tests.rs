@@ -64,6 +64,7 @@ struct Port {
     worker_runs_supported: bool,
     failure: Mutex<Option<&'static str>>,
 }
+impl crate::upgrade_readiness::ReadinessOwner for Port {}
 #[async_trait]
 impl RunScopeOwner for Port {
     fn synced_view(&self) -> watch::Receiver<SyncedView> {

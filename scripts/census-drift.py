@@ -37,6 +37,7 @@ SCAN_GLOBS = [
     "crates/prefrontal-core-store/src/**/*.rs",
     "crates/prefrontal-core-store/migrations/**/*.sql",
     "crates/prefrontal-core-module/src/**/*.rs",
+    "crates/prefrontal-ground/src/**/*.rs",
     "crates/prefrontal-base/src/**/*.rs",
     "crates/prefrontal-campaign/src/**/*.rs",
     "scripts/rust-test-gate.sh",
@@ -100,8 +101,8 @@ SLICE_FENCES: dict[str, list[str]] = {
         "scripts/**",
     ],
     "slice-2-consumer-interfaces": [
-        "crates/prefrontal-base/src/projects_consumer.rs",
-        "crates/prefrontal-base/src/disk_truth.rs",
+        "crates/prefrontal-ground/src/projects_consumer.rs",
+        "crates/prefrontal-ground/src/disk_truth.rs",
         "Cargo.toml",
         "Cargo.lock",
         "test-fixtures/census/d1-resolve-contract.json",
@@ -111,7 +112,7 @@ SLICE_FENCES: dict[str, list[str]] = {
     ],
     "slice-4-durable-identity-and-coordinator": [
         "crates/prefrontal-core-store/src/*.rs",
-        "crates/prefrontal-base/src/worktree.rs",
+        "crates/prefrontal-ground/src/worktree.rs",
     ],
     "slice-5-leases-and-projections": [
         "crates/prefrontal-core-module/src/provider_leases.rs",
@@ -124,8 +125,8 @@ SLICE_FENCES: dict[str, list[str]] = {
         "packages/*/src/features/alfonso-core/**",
     ],
     "slice-7-revalidation-scheduling": [
-        "crates/prefrontal-base/src/revalidation.rs",
-        "crates/prefrontal-base/src/markers.rs",
+        "crates/prefrontal-ground/src/revalidation.rs",
+        "crates/prefrontal-ground/src/markers.rs",
     ],
     "slice-8-compat-and-retirement": [
         "crates/prefrontal-core-module/src/dispatch.rs",

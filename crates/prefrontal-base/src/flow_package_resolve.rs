@@ -2,6 +2,7 @@
 //! staged persona catalog. Package identities are global; source conflicts and
 //! read failures belong to a single reference, never to the shared approval.
 
+pub(crate) use crate::basal_core_client::PERSONA_SOURCE;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -11,7 +12,7 @@ use prefrontal_core_store::{AlfonsoCoreStore, PersonaActivationTarget};
 use serde_json::Value;
 
 use crate::basal_core_client::{
-    BasalCoreClient, BasalCoreError, FlowPersona, FlowPersonaSource, PackageRegisterParams,
+    BasalCoreClient, BasalCoreError, FlowPersona, PackageRegisterParams,
 };
 use crate::catalog_skill::mapped_id;
 use crate::persona::catalog::CatalogRootInputs;
@@ -23,10 +24,6 @@ pub mod embedded;
 
 pub(crate) const WAITING_FOR_BASAL_APPROVALS: &str = "waiting_for_basal_approvals";
 pub(crate) const NO_FLOWS_ROOT: &str = "no_flows_root";
-pub(crate) const PERSONA_SOURCE: FlowPersonaSource = FlowPersonaSource {
-    kind: "module",
-    module: Some("prefrontal"),
-};
 
 /// An unregistered reference has a reason and no usable registration, even if
 /// another agent successfully registered and approved the same package version.

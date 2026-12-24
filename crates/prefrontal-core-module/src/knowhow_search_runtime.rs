@@ -320,7 +320,9 @@ async fn handle_knowhow(
     let search = resolved.as_ref().map(|resolved| {
         knowhow::ResolvedSearch::new(
             resolved.inventory(),
-            &projection,
+            &prefrontal_base::catalog_consumer::CatalogConsumer::searchable_skill_packages(
+                &projection,
+            ),
             params["query"].as_str().unwrap_or_default(),
             tool_entries.clone(),
         )
@@ -384,7 +386,13 @@ async fn get_skill(
     connection_file: &Path,
 ) -> HandlerOutcome {
     let local_error = if let Some(resolved) = resolved {
-        knowhow::ResolvedSearch::unknown(resolved.inventory(), projection, id)
+        knowhow::ResolvedSearch::unknown(
+            resolved.inventory(),
+            &prefrontal_base::catalog_consumer::CatalogConsumer::searchable_skill_packages(
+                projection,
+            ),
+            id,
+        )
     } else {
         match knowhow::get(root, id) {
             Ok(text) => return surface.text("get", text, &Value::Null),
@@ -897,7 +905,7 @@ mod tests {
     use tokio::sync::Notify;
 
     const MODELS: &[u8] = include_bytes!(
-        "../../prefrontal-base/test-vectors/synapse-knowhow-ranking-2ca7525f/replies/models-list.json"
+        "../../prefrontal-ground/test-vectors/synapse-knowhow-ranking-2ca7525f/replies/models-list.json"
     );
     const QUERY: &str = "How do I update the board?";
 

@@ -322,6 +322,8 @@ impl Drop for RunnerDaemon {
 
 struct HeldHeadScope(tokio::sync::watch::Sender<prefrontal_core_module::scope_owner::SyncedView>);
 
+impl prefrontal_core_module::scope_owner::upgrade_readiness::ReadinessOwner for HeldHeadScope {}
+
 #[subc_client_rs::async_trait]
 impl prefrontal_core_module::scope_owner::RunScopeOwner for HeldHeadScope {
     fn synced_view(

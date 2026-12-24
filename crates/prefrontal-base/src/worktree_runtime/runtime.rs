@@ -7,13 +7,10 @@
 mod reclaim_admission_log;
 #[path = "reclaim_pass.rs"]
 mod reclaim_pass;
-#[cfg(any(test, feature = "test-support"))]
-#[path = "release_signal.rs"]
-mod release_signal;
 #[path = "task_log_claim.rs"]
 mod task_log_claim;
 #[cfg(any(test, feature = "test-support"))]
-pub use release_signal::{
+pub use crate::worktree::release_signal::{
     notify_worktree_op_release_for_test, worktree_op_release_signal_for_test,
 };
 

@@ -34,7 +34,7 @@ enum Path {
     Postpoint,
 }
 
-pub(super) struct Driver<'a> {
+pub struct Driver<'a> {
     shared: &'a Shared,
     id: &'a str,
     pub wake: watch::Receiver<()>,

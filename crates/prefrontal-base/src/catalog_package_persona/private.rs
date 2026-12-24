@@ -114,7 +114,7 @@ pub fn prepare(
 ) -> Result<Draft, ErrorBody> {
     let pins = ActivePins::new(installed);
     let name = local_name(&input.slug).ok_or_else(|| invalid("slug"))?;
-    if !body::display_title(&input.title, 64) {
+    if !crate::catalog_skill::display_title(&input.title, 64) {
         return Err(invalid("title"));
     }
     if input.summary.trim().is_empty() {

@@ -359,7 +359,7 @@ crate_scope_output="$(
 )"
 # Cargo metadata selects every workspace package in the reverse path-dependency
 # closure, including consumers that reach core through test-support crates.
-assert_contains "$crate_scope_output" "scope: packages: cortexkit-cow,prefrontal-base,prefrontal-bus-rig,prefrontal-campaign,prefrontal-core,prefrontal-core-module,prefrontal-core-store,prefrontal-process,prefrontal-test-support"
+assert_contains "$crate_scope_output" "scope: packages: cortexkit-cow,prefrontal-base,prefrontal-bus-rig,prefrontal-campaign,prefrontal-core,prefrontal-core-module,prefrontal-core-store,prefrontal-ground,prefrontal-process,prefrontal-test-support"
 echo "ok: crate scope includes reverse dependents"
 
 printf '%s\n' "Cargo.toml" > "$scope_diff"

@@ -2,12 +2,12 @@
 //! Stop) is selected by its daemon capability, never by module name.
 
 use std::collections::BTreeSet;
-use std::sync::{Mutex, OnceLock};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::plan::PlanSpec;
+pub use crate::catalog_follower::capability_server::select_capability;
 
 /// Shared two-minute daemon-absence window for app servers and the optional
 /// context provider retained by `runner_head_provider_refresh::retain_unavailable`.
@@ -209,48 +209,11 @@ pub fn select(modules: &[Value]) -> Option<&str> {
     select_capability(modules, PROVIDES)
 }
 
-/// Select the sole live module advertising the requested capability in the daemon catalog.
-pub fn select_capability<'a>(modules: &'a [Value], capability: &str) -> Option<&'a str> {
-    let claimants: BTreeSet<&str> = modules
-        .iter()
-        .filter(|entry| {
-            entry
-                .pointer("/capabilities/provides")
-                .and_then(Value::as_array)
-                .is_some_and(|provides| {
-                    provides
-                        .iter()
-                        .any(|role| role.as_str() == Some(capability))
-                })
-        })
-        .filter_map(|entry| entry["module_id"].as_str())
-        .collect();
-    match claimants.len() {
-        0 => None,
-        1 => claimants.into_iter().next(),
-        _ => {
-            static LOGGED: OnceLock<Mutex<BTreeSet<String>>> = OnceLock::new();
-            let set = format!(
-                "{capability}: {}",
-                claimants.iter().copied().collect::<Vec<_>>().join(", ")
-            );
-            if LOGGED
-                .get_or_init(Mutex::default)
-                .lock()
-                .expect("app server log poisoned")
-                .insert(set.clone())
-            {
-                eprintln!("[preflight] capability server skipped: multiple claimants: {set}");
-            }
-            None
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+    use std::sync::Mutex;
 
     fn module(id: &str, provides: &[&str]) -> Value {
         json!({"module_id": id, "capabilities": {"provides": provides}})
