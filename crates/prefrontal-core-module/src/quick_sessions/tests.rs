@@ -278,6 +278,15 @@ impl SessionPort for Fixture {
             assert_eq!(editor["preset"], "head");
         }
         assert_eq!(plan["compaction_item"]["preset"], "session");
+        // Magic Context refuses a part with a parameter that only another part has,
+        // and then the runner refuses the chat.
+        assert_eq!(plan["compaction_item"]["params"], json!({}));
+        let text = plan["system_text_items"].as_array().unwrap();
+        let context = text
+            .iter()
+            .find(|item| item["provider"] == CONTEXT)
+            .unwrap();
+        assert_eq!(context["params"], json!({"compacting": true}));
         assert_eq!(plan["readers"], json!(["occipital"]));
         assert_eq!(plan["senders"][0]["module"], "occipital");
         assert!(plan["tool_items"]

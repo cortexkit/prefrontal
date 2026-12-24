@@ -1,6 +1,8 @@
 use prefrontal_base::fetch_plan::{
     app_server, context_provider,
-    plan::{build_plan, PlanItem, PlanSpec, RunnerCapabilities, ToolItem},
+    plan::{
+        build_plan, context_provider_params, PlanItem, PlanSpec, RunnerCapabilities, ToolItem,
+    },
     preflight::{PreflightPort, Preflighter},
 };
 use prefrontal_base::{
@@ -80,13 +82,13 @@ pub(super) async fn compose<P: PreflightPort>(
         item: context.clone(),
         tools: manifest.tools,
     });
-    assemble(session, selected, context, reader, describe)
+    assemble(session, selected, &context, reader, describe)
 }
 
 fn assemble(
     session: &super::StoredSession,
     tool_items: Vec<ToolItem>,
-    context: PlanItem,
+    context: &PlanItem,
     app: &str,
     describe: &Value,
 ) -> Result<Value, ErrorBody> {
@@ -96,12 +98,15 @@ fn assemble(
             .as_array()
             .is_some_and(|groups| groups.iter().any(|group| group == name))
     };
+    // The tool selection belongs to the tool item only: a provider refuses
+    // parameters that the part it's asked for doesn't have.
+    let context = |params| PlanItem::new(&context.provider, PRESET, params);
     let spec = PlanSpec {
         system_text_items: vec![
             PlanItem::new(prefrontal_core::MODULE_ID, PRESET, json!({})),
-            context.clone(),
+            context(context_provider_params(true)),
         ],
-        compaction_item: Some(context),
+        compaction_item: Some(context(json!({}))),
         readers: vec![app.into()],
         senders: vec![PlanSender::new(app).with_idle_start().with_interrupt()],
         tool_items,
