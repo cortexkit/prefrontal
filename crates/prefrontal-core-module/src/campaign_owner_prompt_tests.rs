@@ -361,6 +361,19 @@ mod campaign_owner_prompt {
         }, AT).unwrap();
     }
 
+    /// A refired campaign is refused outside a Git repository with a commit.
+    fn commit_all(root: &Path) {
+        assert!(!root.join(".git").exists());
+        for args in [
+            &["init", "-q", "-b", "main"][..],
+            &["add", "."],
+            &["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "-m", "first"],
+        ] {
+            let output = std::process::Command::new("git").arg("-C").arg(root).args(args).output().unwrap();
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        }
+    }
+
     fn parked_mint_rejected_runtime() -> (SharedStore, Arc<prefrontal_core_module::manager_runtime::ManagerRuntime>, String) {
         parked_mint_runtime(false)
     }
@@ -368,7 +381,9 @@ mod campaign_owner_prompt {
     fn parked_mint_runtime(missing_detail: bool) -> (SharedStore, Arc<prefrontal_core_module::manager_runtime::ManagerRuntime>, String) {
         let ScratchPath { scratch, path } = temp_path("parked-mint-refire.sqlite");
         let root = path.parent().unwrap().join("repo");
-        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/only.rs"), "// The file that the rulings name.\n").unwrap();
+        commit_all(&root);
         let store = Arc::new(prefrontal_core_store::open_migrated_for_tests(&dev_descriptor("parked-mint-refire", path.to_string_lossy())).unwrap().with_test_scratch(scratch));
         seed_prompt_spec_campaign(&store, &root);
         let draft = root.join("wildcard.md");
