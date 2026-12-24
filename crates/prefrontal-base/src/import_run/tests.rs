@@ -1344,6 +1344,42 @@ async fn a_chat_from_an_unproven_version_says_why_it_cannot_come() {
     );
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_long_conversion_is_waited_for_and_its_refusal_is_shown_in_the_owners_words() {
+    let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = asked.clone();
+    let fixture = Fixture::new(
+        move |req| {
+            if req.call != OwnerCall::Prepare {
+                return None;
+            }
+            // 17 minutes of "running" are longer than the limit of every other step.
+            if count.fetch_add(1, std::sync::atomic::Ordering::SeqCst) < 17 {
+                return Some(OwnerOutcome::Retry {
+                    code: "running".into(),
+                    retry_after: Some(Duration::from_secs(60)),
+                });
+            }
+            stop(
+                "not_enough_space",
+                json!({"needed_bytes": 9, "available_bytes": 1,
+                    "owner_message": "This chat needs more free space on the disk."}),
+            )
+        },
+        None,
+    );
+    fixture.start(vec![fixture.project(0, "opencode2", false)]);
+    fixture.driver().run(RUN).await.unwrap();
+    let failure = find_row(&fixture.run(), "head0").failure.clone().unwrap();
+    assert_eq!(failure.code, "not_enough_space");
+    assert!(failure.retryable);
+    assert_eq!(
+        failure.message,
+        "This chat needs more free space on the disk."
+    );
+    assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 18);
+}
+
 #[tokio::test]
 async fn magic_context_stop_is_final_and_keeps_owner_detail_separate_from_created_agent() {
     let fixture = Fixture::new(

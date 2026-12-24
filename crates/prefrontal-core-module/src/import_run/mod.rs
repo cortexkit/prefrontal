@@ -111,13 +111,19 @@ impl Clients {
     }
 }
 
+/// An owner that needs longer than one call says when to ask again with the
+/// same key. Closing the call doesn't stop its work.
+fn still_running(reply: &Value) -> WireError {
+    match reply["retry_after_ms"].as_u64() {
+        Some(delay) => WireError::Running(Duration::from_millis(delay)),
+        None => WireError::InvalidReply,
+    }
+}
+
 fn magic_context_reply(call: OwnerCall, reply: Value) -> Result<Value> {
     match call {
         OwnerCall::Knowledge | OwnerCall::History if reply["state"] == "running" => {
-            let delay = reply["retry_after_ms"]
-                .as_u64()
-                .ok_or(WireError::InvalidReply)?;
-            Err(WireError::Running(Duration::from_millis(delay)))
+            Err(still_running(&reply))
         }
         OwnerCall::Knowledge if reply["done"].is_object() => Ok(reply),
         OwnerCall::Check if reply["ok"] == true && reply["floor"].is_u64() => Ok(reply),

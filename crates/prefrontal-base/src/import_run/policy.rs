@@ -102,6 +102,16 @@ fn retry_message(call: Option<&str>, code: &str) -> Option<&'static str> {
     }
 }
 
+/// The refusals of a preparation whose own message is a finished sentence for the person.
+fn owner_sentence<'a>(code: &str, detail: &'a Value) -> Option<&'a str> {
+    matches!(
+        code,
+        "conversion_failed" | "conversion_timed_out" | "not_enough_space" | "harness_not_installed"
+    )
+    .then(|| detail["owner_message"].as_str())
+    .flatten()
+}
+
 /// Project the retry policy for an app reading a stopped row from any version.
 pub fn failure_view(stopped: &ImportFailure) -> (&str, bool) {
     let retryable = retry_disposition(stopped) != Disposition::Final;
@@ -139,6 +149,8 @@ pub(super) fn failure(
         format!("The project's memories and notes couldn't be brought over ({code}).")
     } else if before_create && detail["code"] == "unproven_version" {
         UNREADABLE_CHAT_MESSAGE.to_owned()
+    } else if let Some(message) = owner_sentence(&code, &detail).filter(|_| before_create) {
+        message.to_owned()
     } else if before_create {
         format!("The import stopped ({code}) before a Fonso was created. Nothing was created for this chat, and Try again checks it again.")
     } else if code == "prepare_mismatch" {

@@ -20,6 +20,9 @@ use policy::Disposition;
 
 const MAX_RUNNING: usize = 3;
 const OWNER_BUDGET: Duration = Duration::from_secs(15 * 60);
+/// Converting a chat for its import has a limit of 15 minutes of its own. This
+/// one is longer, so that the owner's refusal arrives and says what happened.
+const PREPARE_BUDGET: Duration = Duration::from_secs(20 * 60);
 /// Other modules need a moment to take in the packages of the install before.
 const REINSTALL_PAUSE: Duration = Duration::from_secs(5);
 const LATE_REPLAY_TIMEOUT: Duration = Duration::from_secs(90);
@@ -309,8 +312,13 @@ impl Driver {
         let mark = &row.calls[name];
         let key = mark.request_key.as_deref().unwrap_or(&derived_key);
         let attempted_at = mark.attempted_at_ms;
+        let budget = if call == Call::Owner(OwnerCall::Prepare) {
+            PREPARE_BUDGET
+        } else {
+            OWNER_BUDGET
+        };
         let remaining = || {
-            OWNER_BUDGET.saturating_sub(Duration::from_millis(
+            budget.saturating_sub(Duration::from_millis(
                 self.now().saturating_sub(attempted_at).max(0) as u64,
             ))
         };

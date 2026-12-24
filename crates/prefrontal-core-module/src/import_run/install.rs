@@ -6,7 +6,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 use super::wire::{move_list, text, Result, WireError};
-use super::{binding, pick, prior, Clients, BROCA, MAGIC_CONTEXT, THALAMUS};
+use super::{binding, pick, prior, still_running, Clients, BROCA, MAGIC_CONTEXT, THALAMUS};
 
 impl Clients {
     pub(super) async fn list_sources(&self, req: &OwnerRequest<'_>) -> Result<Value> {
@@ -154,6 +154,10 @@ pub(super) fn install_view_request(req: &OwnerRequest<'_>) -> Result<(&'static s
 }
 
 fn decode_thalamus_prepare(reply: Value) -> Result<Value> {
+    // A chat of OpenCode 1 is converted first, which can take minutes.
+    if reply["state"] == "running" {
+        return Err(still_running(&reply));
+    }
     let prepared = &reply["prepared"];
     text(&prepared["prepare_id"])?;
     prepared["expires_at_ms"]
@@ -289,6 +293,17 @@ mod tests {
                 Err(WireError::InvalidReply)
             ));
         }
+        for progress in [Value::Null, json!({"done": 120, "total": 900})] {
+            let running = json!({"state": "running", "retry_after_ms": 2000, "progress": progress});
+            assert!(matches!(
+                decode_thalamus_prepare(running),
+                Err(WireError::Running(delay)) if delay.as_secs() == 2
+            ));
+        }
+        assert!(matches!(
+            decode_thalamus_prepare(json!({"state": "running"})),
+            Err(WireError::InvalidReply)
+        ));
         let install = prepare_capture("install.reply.json");
         let expected = install["result"]["installed"]["session_id_new"].clone();
         let installed =
