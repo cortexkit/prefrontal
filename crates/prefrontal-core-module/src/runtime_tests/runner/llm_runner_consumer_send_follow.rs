@@ -184,12 +184,15 @@ impl RawCallTransport for ScriptedRunner {
                         json!({"state":"unknown"})
                     }
                 }
-                "run.result" => self
-                    .run_status_reply
-                    .lock()
-                    .unwrap()
-                    .clone()
-                    .expect("scripted run.result"),
+                "run.result" => {
+                    let mut reply = self.run_status_reply.lock().unwrap().clone();
+                    let reply = reply.as_mut().expect("scripted run.result");
+                    // Unlike `run.status`, `run.result` always names its run.
+                    if reply["run_id"].is_null() {
+                        reply["run_id"] = request["params"]["run_id"].clone();
+                    }
+                    reply.take()
+                }
                 OP_SESSION_READ => {
                     json!({"history_version":1,"incarnation":"record-test","messages":[{"ordinal":1,"mid":"m1","message":{"role":"assistant","content":[{"type":"text","text":"answer"}]}}], "lineage_state":{"state":"completed","last_run_id":"run-R"}})
                 }
