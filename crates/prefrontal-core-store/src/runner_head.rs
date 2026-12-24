@@ -1929,6 +1929,8 @@ impl AlfonsoCoreStore {
 
     /// Find a recorded send for a run or an in-flight send not yet correlated
     /// by its receipt. A settled attempt is a candidate, not delivery proof.
+    /// `run` is one of the head's last runs, so a settled send for it is among
+    /// the newest.
     pub fn runner_head_catalog_sends(
         &self,
         scope: &crate::inbox::head_catalog::HeadCatalogScope,
@@ -1937,31 +1939,29 @@ impl AlfonsoCoreStore {
         run: &str,
     ) -> Result<Vec<RunnerHeadCatalogSend>, CoreStoreError> {
         self.with_read(|conn| {
-            conn.prepare_cached(
-                "SELECT attempt_id,
-                        CASE WHEN json_type(wire_request_json, '$._core_media.fallback_reason')='text'
-                             THEN send_id || '-text' ELSE send_id END,
-                        runner_submission_id,runner_run_id,catalog_refusal_json
-                 FROM inbox_attempt
-                 WHERE target_kind='head' AND target_id=?1 AND residence_epoch=?2 AND adapter=?3
-                   AND sending_at_ms IS NOT NULL AND json_extract(address_json,'$.runner_module')=?4
-                   AND json_extract(address_json,'$.session')=?5 AND json_extract(address_json,'$.harness')=?6
-                   AND json_extract(address_json,'$.project_root')=?7
-                   AND (runner_run_id=?8 OR (phase='sending' AND runner_run_id IS NULL))
-                 ORDER BY sending_at_ms DESC, attempt_id DESC",
-            )?
-            .query_map(
-                params![scope.agent_id, scope.residence_epoch, crate::inbox::RUNNER_HEAD_ADAPTER,
-                    scope.runner_module, scope.native_session, harness, project_root, run],
-                |row| Ok(RunnerHeadCatalogSend {
-                    attempt_id: row.get(0)?,
-                    send_id: row.get(1)?,
-                    submission_id: row.get(2)?,
-                    run_id: row.get(3)?,
-                    refusal_json: row.get(4)?,
-                }),
-            )?
-            .collect()
+            conn.prepare_cached(CATALOG_SENDS_SQL)?
+                .query_map(
+                    params![
+                        scope.agent_id,
+                        scope.residence_epoch,
+                        crate::inbox::RUNNER_HEAD_ADAPTER,
+                        scope.runner_module,
+                        scope.native_session,
+                        harness,
+                        project_root,
+                        run
+                    ],
+                    |row| {
+                        Ok(RunnerHeadCatalogSend {
+                            attempt_id: row.get(0)?,
+                            send_id: row.get(1)?,
+                            submission_id: row.get(2)?,
+                            run_id: row.get(3)?,
+                            refusal_json: row.get(4)?,
+                        })
+                    },
+                )?
+                .collect()
         })
     }
 
@@ -1974,6 +1974,79 @@ impl AlfonsoCoreStore {
             params![attempt, crate::inbox::head_catalog::HEAD_CATALOG_CONTINUATION],
             |row| row.get(0),
         ))
+    }
+}
+
+/// Heads keep tens of thousands of settled sends, and most runs have none of
+/// them because the person started the run. So only the newest are looked at,
+/// and the few that are still open, whatever their age.
+const CATALOG_SENDS_SQL: &str = "SELECT attempt_id,
+            CASE WHEN json_type(wire_request_json, '$._core_media.fallback_reason')='text'
+                 THEN send_id || '-text' ELSE send_id END,
+            runner_submission_id,runner_run_id,catalog_refusal_json
+     FROM inbox_attempt
+     WHERE attempt_id IN (
+           SELECT attempt_id FROM (
+               SELECT attempt_id FROM inbox_attempt INDEXED BY inbox_head_last_send_idx
+               WHERE target_kind='head' AND target_id=?1 AND residence_epoch=?2 AND adapter=?3
+                 AND sending_at_ms IS NOT NULL
+               ORDER BY sending_at_ms DESC LIMIT 500)
+           UNION ALL
+           SELECT attempt_id FROM inbox_attempt INDEXED BY inbox_attempt_target
+           WHERE target_kind='head' AND target_id=?1 AND phase='sending')
+       AND residence_epoch=?2 AND adapter=?3
+       AND sending_at_ms IS NOT NULL AND json_extract(address_json,'$.runner_module')=?4
+       AND json_extract(address_json,'$.session')=?5 AND json_extract(address_json,'$.harness')=?6
+       AND json_extract(address_json,'$.project_root')=?7
+       AND (runner_run_id=?8 OR (phase='sending' AND runner_run_id IS NULL))
+     ORDER BY sending_at_ms DESC, attempt_id DESC";
+
+#[cfg(test)]
+mod catalog_sends_tests {
+    use super::CATALOG_SENDS_SQL;
+    use rusqlite::{params, Connection};
+
+    #[test]
+    fn one_run_costs_the_newest_sends_and_the_open_ones() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(
+            "CREATE TABLE inbox_attempt(attempt_id TEXT PRIMARY KEY, target_kind TEXT,
+                target_id TEXT, residence_epoch INTEGER, adapter TEXT, sending_at_ms INTEGER,
+                phase TEXT, send_id TEXT, runner_submission_id TEXT, runner_run_id TEXT,
+                catalog_refusal_json TEXT, wire_request_json TEXT, address_json TEXT);
+             CREATE INDEX inbox_attempt_target ON inbox_attempt(target_kind,target_id,phase);",
+        )
+        .unwrap();
+        c.execute_batch(&crate::baseline::object_sql("inbox_head_last_send_idx"))
+            .unwrap();
+        let address =
+            r#"{"runner_module":"broca","session":"chat","harness":"broca","project_root":"/p"}"#;
+        for n in 0..600 {
+            let phase = if n == 3 { "sending" } else { "settled" };
+            let run = (n != 3).then(|| format!("run-{n}"));
+            c.execute(
+                "INSERT INTO inbox_attempt VALUES(?1,'head','agent',1,'runner',?2,?3,?1,NULL,?4,
+                    NULL,'{}',?5)",
+                params![format!("send-{n}"), n, phase, run, address],
+            )
+            .unwrap();
+        }
+        let sends = |run: &str| -> Vec<String> {
+            c.prepare(CATALOG_SENDS_SQL)
+                .unwrap()
+                .query_map(
+                    params!["agent", 1, "runner", "broca", "chat", "broca", "/p", run],
+                    |row| row.get(0),
+                )
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap()
+        };
+        assert_eq!(sends("run-599"), ["send-599", "send-3"]);
+        assert_eq!(sends("run-100"), ["send-100", "send-3"]);
+        // Beyond the newest sends, only the one that is still open counts.
+        assert_eq!(sends("run-99"), ["send-3"]);
+        assert_eq!(sends("started by the person"), ["send-3"]);
     }
 }
 
