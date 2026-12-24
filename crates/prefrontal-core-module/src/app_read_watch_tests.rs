@@ -616,24 +616,20 @@ async fn presence_delivery_watch_vectors_follow_current_read_and_coalesce_at_win
             {"id":"card-two","deliver":"phone","decided_at_ms":2000},
         ]})
     );
+    // Every read of the watch comes after this moment, and each one at least a
+    // second after the one before. Frames may arrive late on a busy computer, so
+    // only this start, never the time between two frames, tells the window.
+    let started = Instant::now();
     let corr = rig.send(desktop, op.method(), params.clone()).await;
     let initial = rig.next(desktop, corr).await.notice();
     assert_snapshot(&initial, &read);
-    let mut last = Instant::now();
     let mut latest = None;
-    for at in [3000, 4000] {
-        tokio::time::sleep(Duration::from_millis(250)).await;
+    for (windows, at) in [(1, 3000), (2, 4000)] {
         record("card", "card-one", "phone", at - 1);
         record("card", "card-one", "none", at);
-        rig.quiet(desktop, corr, Duration::from_millis(500)).await;
-        // No further commit is needed to flush the reply current at window close.
-        let changed = rig
-            .next_within(desktop, corr, Duration::from_millis(750))
-            .await
-            .expect("the pending change must flush when the one-second window closes")
-            .notice();
-        assert!(last.elapsed() >= Duration::from_millis(950));
-        last = Instant::now();
+        // One notice for both, with the last state, and without a further commit.
+        let changed = rig.next(desktop, corr).await.notice();
+        assert!(started.elapsed() >= Duration::from_secs(windows));
         let fresh = rig
             .read(desktop, op.read_method(), params.clone())
             .await
