@@ -58,7 +58,10 @@ impl crate::Command {
 pub fn git_at_least(major: u32, minor: u32) -> bool {
     static VERSION: OnceLock<(u32, u32)> = OnceLock::new();
     let version = VERSION.get().copied().or_else(|| {
-        let output = crate::Command::git().arg("--version").output().ok()?;
+        let output = crate::Command::git()
+            .args(["--no-optional-locks", "--version"])
+            .output()
+            .ok()?;
         let read = git_version(std::str::from_utf8(&output.stdout).ok()?)?;
         Some(*VERSION.get_or_init(|| read))
     });
