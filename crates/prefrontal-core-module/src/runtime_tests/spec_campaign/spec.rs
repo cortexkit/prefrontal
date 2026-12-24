@@ -28164,6 +28164,7 @@ Read the following references.
     include!("spec/campaign_branch_tests.rs");
     include!("spec/coding_worker_admission_tests.rs");
     include!("spec/discarded_slice_tests.rs");
+    include!("spec/rejected_slice_demand_tests.rs");
     include!("spec/new_project_tests.rs");
     include!("spec/subfolder_project_tests.rs");
     include!("spec/registry_outage_tests.rs");

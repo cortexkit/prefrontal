@@ -1884,6 +1884,7 @@ impl WorkService {
                                     &task_id,
                                     prefrontal_core::manager::store::FinalizeDisposition::Reject {
                                         notes: message.into(),
+                                        demand: None,
                                     },
                                     now_ms(),
                                 )

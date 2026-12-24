@@ -10,7 +10,7 @@ use super::task_record::{
     FinalizationIntentSpec, ManagerTaskRecord, RecordTaskEvaluationInput, RecordTaskInput,
     SnapshotTaskResultInput, TaskEvaluationRecord, TaskResultRecord,
 };
-use crate::work_graph::types::CampaignDeliveryRejectionOutcome;
+use crate::work_graph::types::{CampaignDeliveryRejectionOutcome, SliceWorkerDemand};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ManagerStoreError(pub String);
@@ -363,7 +363,13 @@ pub enum WorktreePoolAdoptionOutcome {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FinalizeDisposition {
     Accept,
-    Reject { notes: String },
+    Reject {
+        notes: String,
+        /// What the owner who rejects the delivery asks of the slice's next run;
+        /// a missing `iq` then asks for more than the rejected run did. `None` when
+        /// core itself closes the task, which says nothing about its model.
+        demand: Option<SliceWorkerDemand>,
+    },
     Discard,
     Cancel,
 }
@@ -389,6 +395,8 @@ pub struct FinalizeLatchResult {
     pub rejection: Option<CampaignDeliveryRejectionOutcome>,
     /// Discarding the current delivery reopened its slice for another dispatch.
     pub slice_reopened: bool,
+    /// The `iq` (reasoning demand) a rejected campaign slice asks for when it runs again.
+    pub next_slice_iq: Option<i64>,
 }
 
 impl FinalizeLatchResult {
@@ -397,6 +405,7 @@ impl FinalizeLatchResult {
             outcome,
             rejection: None,
             slice_reopened: false,
+            next_slice_iq: None,
         }
     }
 }

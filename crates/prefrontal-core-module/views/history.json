@@ -5092,7 +5092,7 @@
     "schema_digest": "6af043a6ad6a6df5745ac0f07f9b4ead6c5aa1a4e16079bb23d5a4e7742232cd",
     "semantics": 1,
     "view": {
-      "template_revision": 4,
+      "template_revision": 5,
       "record_schema": {
         "name": "core.work",
         "revision": 1,
@@ -5250,7 +5250,7 @@
           "type": "string"
         },
         "iq": {
-          "description": "reasoning demand 0-100",
+          "description": "reasoning demand 0-100; with reject on a campaign slice, the demand of its next run",
           "maximum": 100,
           "minimum": 0,
           "type": "integer"

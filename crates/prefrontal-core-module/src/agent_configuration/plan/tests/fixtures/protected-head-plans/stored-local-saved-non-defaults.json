@@ -3917,7 +3917,7 @@
             "type": "string"
           },
           "iq": {
-            "description": "reasoning demand 0-100",
+            "description": "reasoning demand 0-100; with reject on a campaign slice, the demand of its next run",
             "maximum": 100,
             "minimum": 0,
             "type": "integer"
@@ -4060,7 +4060,7 @@
       "result_format": "tool-result/v1",
       "schema_digest": "6af043a6ad6a6df5745ac0f07f9b4ead6c5aa1a4e16079bb23d5a4e7742232cd",
       "semantics": 1,
-      "version": "1.4.0"
+      "version": "1.4.1"
     }
   }
 }

@@ -23,7 +23,7 @@ use serde_json::Value;
 use std::sync::atomic::Ordering;
 
 use crate::effects::settle_moot_task_intents_tx;
-use crate::work_graph::record_campaign_delivery_rejection_tx;
+use crate::slice_owner_addenda::{reject_campaign_delivery_tx, reject_unfinished_slice_tx};
 use crate::{AlfonsoCoreStore, CoreStoreError, ProjectIdentitySnapshot};
 
 mod completion_sweep;
@@ -4093,13 +4093,15 @@ impl AlfonsoCoreStore {
                         )?;
                     }
                     FinalizeDisposition::Accept => {}
-                    FinalizeDisposition::Reject { notes } if completed => {
-                        let outcome = record_campaign_delivery_rejection_tx(
+                    FinalizeDisposition::Reject { notes, demand } if completed => {
+                        let (outcome, next_slice_iq) = reject_campaign_delivery_tx(
                             &tx,
                             background_task_id,
                             &notes,
+                            demand.as_ref(),
                             now,
                         )?;
+                        result.next_slice_iq = next_slice_iq;
                         if matches!(
                             outcome,
                             prefrontal_core::work_graph::types::CampaignDeliveryRejectionOutcome::NotCampaignDelivery
@@ -4113,7 +4115,11 @@ impl AlfonsoCoreStore {
                         }
                         result.rejection = Some(outcome);
                     }
-                    FinalizeDisposition::Reject { .. } => {
+                    FinalizeDisposition::Reject { demand, .. } => {
+                        if let Some(demand) = &demand {
+                            result.next_slice_iq =
+                                reject_unfinished_slice_tx(&tx, background_task_id, demand, now)?;
+                        }
                         settle_dispatch_negative_tx(
                             &tx,
                             background_task_id,

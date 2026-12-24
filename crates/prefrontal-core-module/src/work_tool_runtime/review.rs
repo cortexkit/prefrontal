@@ -340,6 +340,8 @@ async fn discard_execution(
                 ("outcome", json!(outcome)),
                 ("workQuality", score.map(Value::from).unwrap_or(Value::Null)),
                 ("notes", notes),
+                ("iq", opt(work.arg("iq"))),
+                ("eq", opt(work.arg("eq"))),
                 ("evaluatorSessionId", json!(work.session())),
             ]),
         )

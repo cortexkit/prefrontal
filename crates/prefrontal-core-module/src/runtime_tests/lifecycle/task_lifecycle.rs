@@ -22379,7 +22379,7 @@ async fn review_parent_answer_never_aborts_the_replacement_session() {
 
         let reply = rt.work.discard_inner(rt.work_context().ports, &reviewed,
             &json!({"notes":"reject the earlier run"}), "rejected",
-            FinalizeDisposition::Reject { notes: "reject the earlier run".into() }).unwrap();
+            FinalizeDisposition::Reject { notes: "reject the earlier run".into(), demand: None }).unwrap();
         assert_eq!(reply["ok"], false, "{reply}");
         assert_eq!(reply["code"], "run_changed", "{reply}");
         assert!(rt.store.get_task(task).unwrap().unwrap().finalized_at.is_none());

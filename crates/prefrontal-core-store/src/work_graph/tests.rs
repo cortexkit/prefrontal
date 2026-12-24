@@ -5627,7 +5627,10 @@ fn settling_rejecting_discarding_or_cancelling_a_standalone_worker_records_no_re
         ("bg_sa_accept", FinalizeDisposition::Accept),
         (
             "bg_sa_reject",
-            FinalizeDisposition::Reject { notes: "no".into() },
+            FinalizeDisposition::Reject {
+                notes: "no".into(),
+                demand: None,
+            },
         ),
         ("bg_sa_discard", FinalizeDisposition::Discard),
         ("bg_sa_cancel", FinalizeDisposition::Cancel),

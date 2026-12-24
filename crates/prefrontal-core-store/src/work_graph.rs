@@ -24,8 +24,8 @@ use rusqlite::{params, Connection, OptionalExtension, Row};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeSet, HashSet};
 
-use crate::effects::settle_moot_task_intents_tx;
-use crate::{mint_id, now_ms, AlfonsoCoreStore};
+use crate::slice_owner_addenda::reject_campaign_delivery_tx;
+use crate::{effects::settle_moot_task_intents_tx, mint_id, now_ms, AlfonsoCoreStore};
 
 mod captured_delivery;
 use captured_delivery::{captured_delivery_repo_path, captured_delivery_was_observed};
@@ -4164,8 +4164,7 @@ impl AlfonsoCoreStore {
         }
         self.with_conn(|connection| {
             let tx = crate::board_generations::transaction(connection)?;
-            let outcome =
-                record_campaign_delivery_rejection_tx(&tx, background_task_id, notes, now)?;
+            let outcome = reject_campaign_delivery_tx(&tx, background_task_id, notes, None, now)?.0;
             tx.commit()?;
             Ok(outcome)
         })

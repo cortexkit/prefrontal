@@ -92,7 +92,7 @@ fn action_parameters(action: &str) -> &'static [&'static str] {
             "unintegrated",
             "unscored",
         ],
-        "reject" => &["id", "score", "notes"],
+        "reject" => &["id", "score", "notes", "iq", "eq"],
         "discard" => &["id", "notes"],
         "restamp" => &[
             "id",

@@ -2058,3 +2058,36 @@ async fn work_cancel_and_discard_keep_a_named_closed_execution() {
         assert_eq!(*calls.lock().unwrap(), [format!("manager.{action}")]);
     }
 }
+
+#[tokio::test]
+async fn work_reject_sends_iq_and_eq_with_the_rejection() {
+    let fixture = PromptFixture::new().await;
+    let reply = execute_with_call_stub(
+        &fixture.state,
+        &fixture.head,
+        &json!({"action":"reject","id":"wi_slice","score":10,"notes":"Too weak","iq":90,"eq":20}),
+        "reject-demand",
+        5,
+        Box::new(|method, params| {
+            Some(Ok(match method {
+                "work.resolve_alias" => json!({"workItemId":"wi_slice"}),
+                "work.get" => json!({"id":"wi_slice","status":"in_progress"}),
+                "work.executions" => json!(["bg_slice"]),
+                "manager.discard" => {
+                    assert_eq!(params["backgroundTaskId"], "bg_slice");
+                    assert_eq!(params["outcome"], "rejected");
+                    assert_eq!(params["iq"], 90);
+                    assert_eq!(params["eq"], 20);
+                    json!({"ok":true,"next":"The slice runs again at iq 90."})
+                }
+                "work.render_value" => {
+                    json!({"rendered_text": params["value"]["next"].as_str().unwrap()})
+                }
+                other => panic!("unexpected operation {other}"),
+            }))
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(reply.text, "The slice runs again at iq 90.");
+}

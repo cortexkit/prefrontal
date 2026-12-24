@@ -130,6 +130,8 @@ pub(crate) struct FakeDaemonState {
     sends: Vec<Value>,
     refreshes: Vec<Value>,
     refetch_fixture: Option<(Value, Value)>,
+    /// A module that offers these tools as `tool-provider/v1` in every preset.
+    tool_provider: Option<(String, Value)>,
     send_replies: Vec<(String, Value)>,
     send_reply: Option<Value>,
     send_error: Option<Value>,
@@ -253,6 +255,12 @@ impl FakeSubcDaemon {
 
     pub(crate) fn set_refetch_catalog(&self, arguments: Value, catalog: Value) {
         self.state.lock().unwrap().refetch_fixture = Some((arguments, catalog));
+    }
+
+    /// Host `module` as a tool provider, which composing a head's plan needs for
+    /// its repository tools.
+    pub(crate) fn set_tool_provider(&self, module: &str, tools: Value) {
+        self.state.lock().unwrap().tool_provider = Some((module.into(), tools));
     }
 
     pub(crate) fn set_prompt_status(&self, session: Value, historical_run: Value) {
@@ -526,14 +534,22 @@ async fn serve_connection(
             FrameType::Request if header.channel == 0 => {
                 let body: Value = serde_json::from_slice(&frame.body).unwrap_or(Value::Null);
                 if body["op"] == "catalog.list" {
-                    let declaration = egress.state.lock().unwrap().pool_declaration.clone();
-                    let modules: Vec<Value> = declaration.into_iter().map(|flag| {
+                    let (declaration, provider) = {
+                        let state = egress.state.lock().unwrap();
+                        (state.pool_declaration.clone(), state.tool_provider.clone())
+                    };
+                    let mut modules: Vec<Value> = declaration.into_iter().map(|flag| {
                         let mut runner = json!({"tool_capabilities":[]});
                         runner.as_object_mut().unwrap().extend(flag.as_object().unwrap().clone());
                         json!({"module_id":"broca","module_version":"0.1.0","ready":true,"roles":[],"control_ops":[],
                             "nonce_verified":true,"capabilities":{"provides":["llm-runner/v1"],"requires":[]},
                             "role_declarations":{"routing/v1":{"runner":runner}}})
                     }).collect();
+                    modules.extend(provider.map(|(module, _)| {
+                        json!({"module_id":module,"module_version":"0.1.0","ready":true,"roles":[],"control_ops":[],
+                            "nonce_verified":true,"capabilities":{"provides":["tool-provider/v1"],"requires":[]},
+                            "role_declarations":{}})
+                    }));
                     egress.push(Frame::build_with_version(header.ver, FrameType::Response, header.flags, 0, 0, header.corr,
                         serde_json::to_vec(&json!({"op":"catalog.list","generation":1,"subc_ops":["catalog.list"],"modules":modules})).unwrap()).unwrap());
                     continue;
@@ -607,6 +623,39 @@ async fn serve_connection(
             }
             FrameType::Request => {
                 let body: Value = serde_json::from_slice(&frame.body).unwrap_or(Value::Null);
+                // Tool providers are called by `name`; a runner's ops by `method`.
+                let provider = egress.state.lock().unwrap().tool_provider.clone();
+                if let Some((_, tools)) = provider {
+                    let reply = match body["name"].as_str() {
+                        Some("role.describe") => Some(json!({
+                            "majors":[{"version":"tool-provider/v1", "ops":["role.describe", "tool.catalog"], "stability":"alpha"}],
+                            "implementation_version":"test", "capabilities":[],
+                        })),
+                        Some("tool.catalog") => {
+                            let mut catalog = json!({"tools": tools});
+                            if body["arguments"]["preset"].is_null() {
+                                catalog["presets"] = json!(["head"]);
+                            }
+                            Some(catalog)
+                        }
+                        _ => None,
+                    };
+                    if let Some(reply) = reply {
+                        egress.push(
+                            Frame::build_with_version(
+                                header.ver,
+                                FrameType::Response,
+                                Flags::new(false, Priority::Interactive, false),
+                                header.channel,
+                                header.epoch,
+                                header.corr,
+                                serde_json::to_vec(&reply).unwrap(),
+                            )
+                            .unwrap(),
+                        );
+                        continue;
+                    }
+                }
                 if body["name"] == "tool.catalog" || body["method"] == "session.baseline" {
                     let fixture = egress.state.lock().unwrap().refetch_fixture.clone();
                     if let Some((arguments, catalog)) = fixture {

@@ -3279,7 +3279,4 @@ mod tests {
     }
 }
 
-/// Demand floor for spec-campaign slice workers. Slices are real implementation
-/// work with adversarially-reviewed acceptance criteria, so they need a capable
-/// coder, not the sidekick tier.
-pub const SPEC_SLICE_WORKER_IQ: i64 = 70;
+pub use prefrontal_core::work_graph::types::SPEC_SLICE_WORKER_IQ;

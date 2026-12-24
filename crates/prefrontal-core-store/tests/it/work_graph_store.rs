@@ -982,6 +982,7 @@ fn rejected_slice_redispatch(dir: &Path, store: &AlfonsoCoreStore) -> ClaimDispa
             &first.bg_task_id,
             FinalizeDisposition::Reject {
                 notes: "missing dependency contract".into(),
+                demand: None,
             },
             12,
         )
@@ -1400,6 +1401,7 @@ fn rejected_finalize_is_atomic_and_keeps_dependents_unclaimable_after_reopen() {
             &intent.bg_task_id,
             FinalizeDisposition::Reject {
                 notes: "dependency contract missing".into(),
+                demand: None,
             },
             11,
         )
@@ -1600,6 +1602,7 @@ fn board_work_wait_rejected_slice_stays_open_during_redispatch() {
             &first.bg_task_id,
             FinalizeDisposition::Reject {
                 notes: "missing dependency contract".into(),
+                demand: None,
             },
             12,
         )
@@ -2461,6 +2464,7 @@ fn settle_dispatch_accept_refuses_rejected_deliveries_and_superseded_eras() {
             &intent.bg_task_id,
             FinalizeDisposition::Reject {
                 notes: "wrong seam".into(),
+                demand: None,
             },
             11,
         )
@@ -3314,6 +3318,7 @@ fn rearmed_rejected_slice_can_verify_and_close_without_waiver() {
                     &intent.bg_task_id,
                     FinalizeDisposition::Reject {
                         notes: "incorrect implementation".into(),
+                        demand: None,
                     },
                     ordinal * 10 + 1,
                 )

@@ -2639,6 +2639,7 @@ mod tests {
                 "bg_reject",
                 FinalizeDisposition::Reject {
                     notes: "wrong".into(),
+                    demand: None,
                 },
             ),
             ("bg_discard", FinalizeDisposition::Discard),

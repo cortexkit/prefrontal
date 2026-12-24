@@ -50,6 +50,7 @@ use prefrontal_core::manager::ManagerTaskStore;
 use prefrontal_core::manager::WorkerSubstrate;
 use prefrontal_core::work_graph::types::RestampWorkItemInput;
 use prefrontal_core::work_graph::types::SettleWorkItemInput;
+use prefrontal_core::work_graph::types::SliceWorkerDemand;
 use prefrontal_core::work_graph::types::WorkItemStatus;
 use prefrontal_core::work_graph::WorkGraphStore;
 use prefrontal_core::MODULE_ID as PREFRONTAL_MODULE_ID;
@@ -62,6 +63,10 @@ use std::sync::Arc;
 
 fn reviewed_run_changed() -> Value {
     json!({"ok": false, "code": "run_changed", "error": "A newer run of this task finished after the one you reviewed. Nothing was closed. Review its delivery with work(action=\"show\") first, then settle, reject or discard again."})
+}
+
+fn slice_runs_again(iq: i64) -> String {
+    format!("The slice runs again at iq {iq}.")
 }
 
 fn automatic_changes_note(paths: &[String]) -> String {
@@ -2328,6 +2333,7 @@ impl WorkService {
             timing.item_id(&item_id);
         }
         timing.phase("store_context");
+        let slice_demand = self.rejected_slice_demand(&task_id, &params)?;
 
         if self
             .ctx
@@ -2437,23 +2443,28 @@ impl WorkService {
             }
         }
         if task.finalized_at.is_some() && outcome == "rejected" {
-            let recovery = self
+            let (recovery, next_slice_iq) = self
                 .ctx
                 .store
-                .record_campaign_delivery_rejection(
+                .reject_campaign_delivery(
                     &task_id,
                     opt_str(&params, "notes").as_deref().unwrap_or_default(),
+                    &slice_demand,
                     now_ms(),
                 )
-                .map_err(|error| ManagerOpError::store(error.to_string()))?;
+                .map_err(ManagerOpError::store)?;
             if let Some(carrier) = campaign_recovery_carrier(recovery) {
-                return Ok(json!({
+                let mut reply = json!({
                     "ok": true,
                     "backgroundTaskId": task_id,
                     "worktreeRemovalScheduled": false,
                     "orphanedCommit": Value::Null,
                     "campaignRecovery": carrier,
-                }));
+                });
+                if let Some(iq) = next_slice_iq {
+                    reply["next"] = json!(slice_runs_again(iq));
+                }
+                return Ok(reply);
             }
         }
         if task.finalized_at.is_some() {
@@ -2467,6 +2478,7 @@ impl WorkService {
         let disposition = if outcome == "rejected" {
             FinalizeDisposition::Reject {
                 notes: opt_str(&params, "notes").unwrap_or_default(),
+                demand: Some(slice_demand),
             }
         } else {
             FinalizeDisposition::Discard
@@ -2484,6 +2496,44 @@ impl WorkService {
             self.close_older_executions(ports, &task_id).await;
         }
         Ok(reply)
+    }
+
+    /// The demand (`iq` and `eq`) an owner names while rejecting a campaign slice's delivery.
+    /// Work that isn't a slice has no next run to ask them for, so there they are
+    /// refused before anything is recorded.
+    fn rejected_slice_demand(
+        &self,
+        task_id: &str,
+        params: &Value,
+    ) -> Result<SliceWorkerDemand, ManagerOpError> {
+        let mut demand = SliceWorkerDemand::default();
+        if params["outcome"] != "rejected" {
+            return Ok(demand);
+        }
+        for (name, slot) in [("iq", &mut demand.iq), ("eq", &mut demand.eq)] {
+            let value = &params[name];
+            if value.is_null() {
+                continue;
+            }
+            if !self
+                .ctx
+                .store
+                .is_campaign_slice_task(task_id)
+                .map_err(ManagerOpError::store)?
+            {
+                return Err(ManagerOpError::invalid(format!(
+                    "work reject does not accept {name}."
+                )));
+            }
+            let score = value
+                .as_i64()
+                .filter(|score| (0..=100).contains(score))
+                .ok_or_else(|| {
+                    ManagerOpError::invalid(format!("{name} must be an integer 0-100"))
+                })?;
+            *slot = Some(score);
+        }
+        Ok(demand)
     }
 
     pub fn broken_checkout_release_files(
@@ -2896,6 +2946,9 @@ impl WorkService {
         });
         if let Some(carrier) = campaign_recovery {
             response["campaignRecovery"] = carrier;
+        }
+        if let Some(iq) = latch.next_slice_iq {
+            response["next"] = json!(slice_runs_again(iq));
         }
         if latch.slice_reopened {
             response["sliceReopened"] = json!(true);

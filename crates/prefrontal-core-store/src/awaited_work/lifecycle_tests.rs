@@ -492,6 +492,7 @@ fn permanent_worker_ends_sweep_items_and_notices_before_restart() {
         Some(FinalizeDisposition::Accept),
         Some(FinalizeDisposition::Reject {
             notes: "not accepted".into(),
+            demand: None,
         }),
         Some(FinalizeDisposition::Discard),
         None,

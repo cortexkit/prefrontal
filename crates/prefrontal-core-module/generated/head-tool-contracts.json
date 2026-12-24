@@ -1271,7 +1271,7 @@
           "type": "string"
         },
         "iq": {
-          "description": "reasoning demand 0-100",
+          "description": "reasoning demand 0-100; with reject on a campaign slice, the demand of its next run",
           "maximum": 100,
           "minimum": 0,
           "type": "integer"

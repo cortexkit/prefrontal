@@ -33,7 +33,7 @@ fn slice_rearm_at(conn: &Connection, item_id: &str) -> rusqlite::Result<Option<i
         .flatten())
 }
 
-pub(super) fn dispatch_budget_offsets_tx(
+pub(crate) fn dispatch_budget_offsets_tx(
     tx: &Transaction<'_>,
     item_id: &str,
     revision: i64,

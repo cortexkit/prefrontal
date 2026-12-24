@@ -196,3 +196,32 @@ async fn owned_tool_catalog_pins_gate_real_runner_head_execution() {
     }
     module.shutdown().await;
 }
+
+/// A runner reports a refusal as `tool_changed`, and so gets the head its new
+/// tool, only when the refusal names the called tool and the exact pin the call
+/// carried. The reply on the wire must therefore keep all three members.
+#[tokio::test]
+async fn an_older_major_of_an_owned_tool_is_refused_with_the_pins_a_runner_reports() {
+    const OLD: &str = "tp2:room:a4f504bc99cfb94cfaf9d92dd031a3dc059de7808a977be04f5886baa5332a0b:1";
+    let f = Fixture::new(&["room"]).await;
+    let mut module = ModuleHarness::start(|_| f.handler.clone(), std::iter::empty()).await;
+    let route = f.bind(&mut module, RUNNER, 1006).await;
+    let current = runner_head_tools::catalog_tool("room")
+        .unwrap()
+        .schema_pin()
+        .encode()
+        .unwrap();
+    let request = json!({
+        "name": "room", "arguments": {"action": "list"},
+        "schema_pin": OLD, "call_key": "older-room",
+    });
+    let (ty, body) = send(&mut module, route, &request).await;
+    assert_eq!(ty, FrameType::Error, "{body}");
+    assert_eq!(body["code"], "tool_major_changed", "{body}");
+    assert_eq!(
+        body["detail"],
+        json!({"tool": "room", "expected": OLD, "current": current}),
+        "{body}"
+    );
+    module.shutdown().await;
+}

@@ -3059,7 +3059,10 @@ async fn settle_cancel_and_reject_each_drop_the_worker_from_the_synced_set() {
         .store()
         .mark_finalized_if_terminal(
             "bg_reject",
-            FinalizeDisposition::Reject { notes: "no".into() },
+            FinalizeDisposition::Reject {
+                notes: "no".into(),
+                demand: None,
+            },
             40,
         )
         .unwrap();
