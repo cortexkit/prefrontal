@@ -638,6 +638,840 @@
       }
     }
   },
+  "configuration-titles-answered-desktop": {
+    "reply": {
+      "result": {
+        "answer": "Decline",
+        "answerKind": "single",
+        "answerPhotos": true,
+        "answeredAt": 1700000000001,
+        "answeredAtMs": 1700000000001,
+        "answeredBy": "operator:local-direct",
+        "askedAt": 1700000000000,
+        "askerAgentID": "agent_00000002",
+        "askerSessionID": "ses_titled_configuration",
+        "blocking": false,
+        "context": "Purpose: Triage new GitHub issues for this project. Tag: titled-config. Persona: @cortexkit/persona-swe-head 1.2.3 from the catalog. Harness: opencode2. Model: anthropic/claude-opus-4-7.\nStarts in the folder /work/hire-persona/project.\nChanges from the persona's defaults: [{\"checked\":false,\"id\":\"code.read/v1\",\"kind\":\"capability\"},{\"checked\":false,\"id\":\"phone-template\",\"kind\":\"flow\"},{\"checked\":false,\"id\":\"fixture-notes\",\"kind\":\"skill\"},{\"checked\":true,\"id\":\"unknown-plugin:missing-tool/v1\",\"kind\":\"capability\"}]",
+        "deliver": "phone",
+        "hireDecision": {
+          "action": "hire",
+          "configuration": [
+            {
+              "checked": false,
+              "id": "code.read/v1",
+              "kind": "capability",
+              "title": "Code reading"
+            },
+            {
+              "checked": false,
+              "id": "phone-template",
+              "kind": "flow",
+              "title": "Fixture flow"
+            },
+            {
+              "checked": false,
+              "id": "fixture-notes",
+              "kind": "skill",
+              "title": "Workspace review notes"
+            },
+            {
+              "checked": true,
+              "id": "unknown-plugin:missing-tool/v1",
+              "kind": "capability"
+            }
+          ],
+          "harness": "opencode2",
+          "model": {
+            "model": "claude-opus-4-7",
+            "provider": "anthropic"
+          },
+          "name": "titled-config",
+          "persona": {
+            "package": "@cortexkit/persona-swe-head",
+            "version": "1.2.3"
+          },
+          "placement": {
+            "hire": true,
+            "project_id": "project-reef"
+          },
+          "purpose": "Triage new GitHub issues for this project.",
+          "start_folder": "/work/hire-persona/project",
+          "tag": "titled-config"
+        },
+        "materialDamage": false,
+        "options": [
+          {
+            "label": "Approve"
+          },
+          {
+            "label": "Decline"
+          }
+        ],
+        "purpose": "hire_decision",
+        "question": "Hire a new Fonso named titled-config?",
+        "recipientKind": "user",
+        "renudgeAttempts": 0,
+        "requestID": "ask-titled-configuration-sample",
+        "revisionDeliver": {
+          "deliver": "phone",
+          "revision": 1
+        },
+        "urgency": "normal",
+        "whyItMatters": "New issues wait days for a first reply."
+      }
+    },
+    "request": {
+      "method": "ask.get",
+      "params": {
+        "clientFeatures": [
+          "hire-change-titles"
+        ],
+        "requestID": "ask-titled-configuration-sample"
+      }
+    }
+  },
+  "configuration-titles-answered-phone": {
+    "reply": {
+      "result": {
+        "answer": "Decline",
+        "answerKind": "single",
+        "answerPhotos": true,
+        "answeredAt": 1700000000001,
+        "answeredAtMs": 1700000000001,
+        "answeredBy": "operator:local-direct",
+        "askedAt": 1700000000000,
+        "askerAgentID": "agent_00000002",
+        "askerSessionID": "ses_titled_configuration",
+        "blocking": false,
+        "context": "Purpose: Triage new GitHub issues for this project. Tag: titled-config. Persona: @cortexkit/persona-swe-head 1.2.3 from the catalog. Harness: opencode2. Model: anthropic/claude-opus-4-7.\nStarts in the folder /work/hire-persona/project.\nChanges from the persona's defaults: [{\"checked\":false,\"id\":\"code.read/v1\",\"kind\":\"capability\"},{\"checked\":false,\"id\":\"phone-template\",\"kind\":\"flow\"},{\"checked\":false,\"id\":\"fixture-notes\",\"kind\":\"skill\"},{\"checked\":true,\"id\":\"unknown-plugin:missing-tool/v1\",\"kind\":\"capability\"}]",
+        "deliver": "phone",
+        "hireDecision": {
+          "action": "hire",
+          "configuration": [
+            {
+              "checked": false,
+              "id": "code.read/v1",
+              "kind": "capability",
+              "title": "Code reading"
+            },
+            {
+              "checked": false,
+              "id": "phone-template",
+              "kind": "flow",
+              "title": "Fixture flow"
+            },
+            {
+              "checked": false,
+              "id": "fixture-notes",
+              "kind": "skill",
+              "title": "Workspace review notes"
+            },
+            {
+              "checked": true,
+              "id": "unknown-plugin:missing-tool/v1",
+              "kind": "capability"
+            }
+          ],
+          "harness": "opencode2",
+          "model": {
+            "model": "claude-opus-4-7",
+            "provider": "anthropic"
+          },
+          "name": "titled-config",
+          "persona": {
+            "package": "@cortexkit/persona-swe-head",
+            "version": "1.2.3"
+          },
+          "placement": {
+            "hire": true,
+            "project_id": "project-reef"
+          },
+          "purpose": "Triage new GitHub issues for this project.",
+          "start_folder": "/work/hire-persona/project",
+          "tag": "titled-config"
+        },
+        "materialDamage": false,
+        "options": [
+          {
+            "label": "Approve"
+          },
+          {
+            "label": "Decline"
+          }
+        ],
+        "purpose": "hire_decision",
+        "question": "Hire a new Fonso named titled-config?",
+        "recipientKind": "user",
+        "renudgeAttempts": 0,
+        "requestID": "ask-titled-configuration-sample",
+        "revisionDeliver": {
+          "deliver": "phone",
+          "revision": 1
+        },
+        "urgency": "normal",
+        "whyItMatters": "New issues wait days for a first reply."
+      }
+    },
+    "request": {
+      "method": "ask.get",
+      "params": {
+        "clientFeatures": [
+          "hire-change-titles"
+        ],
+        "requestID": "ask-titled-configuration-sample"
+      }
+    }
+  },
+  "configuration-titles-legacy-ask": {
+    "reply": {
+      "result": {
+        "answerKind": "single",
+        "answerPhotos": true,
+        "askedAt": 1700000000000,
+        "askerAgentID": "agent_00000002",
+        "askerSessionID": "ses_titled_configuration",
+        "blocking": false,
+        "context": "Purpose: Triage new GitHub issues for this project. Tag: issue-triage.",
+        "deliver": "phone",
+        "hireDecision": {
+          "action": "hire",
+          "configuration": [
+            {
+              "checked": false,
+              "id": "code.read/v1",
+              "kind": "capability"
+            }
+          ],
+          "harness": "opencode2",
+          "model": {
+            "model": "claude-opus-4-7",
+            "provider": "anthropic"
+          },
+          "name": "legacy-titles",
+          "persona": "@cortexkit/persona-swe-head",
+          "placement": {
+            "hire": true,
+            "project_id": "project-reef"
+          },
+          "purpose": "Triage new GitHub issues for this project.",
+          "tag": "legacy-titles"
+        },
+        "materialDamage": false,
+        "options": [
+          {
+            "label": "Approve"
+          },
+          {
+            "label": "Decline"
+          }
+        ],
+        "purpose": "hire_decision",
+        "question": "Hire a new Fonso named Issue Triage?",
+        "recipientKind": "user",
+        "renudgeAttempts": 0,
+        "requestID": "ask-titles-legacy",
+        "urgency": "normal",
+        "whyItMatters": "New issues wait days for a first reply."
+      }
+    },
+    "request": {
+      "method": "ask.get",
+      "params": {
+        "clientFeatures": [
+          "hire-change-titles"
+        ],
+        "requestID": "ask-titles-legacy"
+      }
+    }
+  },
+  "configuration-titles-pending-desktop": {
+    "reply": {
+      "result": {
+        "answerKind": "single",
+        "answerPhotos": true,
+        "askedAt": 1700000000000,
+        "askerAgentID": "agent_00000002",
+        "askerSessionID": "ses_titled_configuration",
+        "blocking": false,
+        "context": "Purpose: Triage new GitHub issues for this project. Tag: titled-config. Persona: @cortexkit/persona-swe-head 1.2.3 from the catalog. Harness: opencode2. Model: anthropic/claude-opus-4-7.\nStarts in the folder /work/hire-persona/project.\nChanges from the persona's defaults: [{\"checked\":false,\"id\":\"code.read/v1\",\"kind\":\"capability\"},{\"checked\":false,\"id\":\"phone-template\",\"kind\":\"flow\"},{\"checked\":false,\"id\":\"fixture-notes\",\"kind\":\"skill\"},{\"checked\":true,\"id\":\"unknown-plugin:missing-tool/v1\",\"kind\":\"capability\"}]",
+        "deliver": "phone",
+        "hireDecision": {
+          "action": "hire",
+          "configuration": [
+            {
+              "checked": false,
+              "id": "code.read/v1",
+              "kind": "capability",
+              "title": "Code reading"
+            },
+            {
+              "checked": false,
+              "id": "phone-template",
+              "kind": "flow",
+              "title": "Fixture flow"
+            },
+            {
+              "checked": false,
+              "id": "fixture-notes",
+              "kind": "skill",
+              "title": "Workspace review notes"
+            },
+            {
+              "checked": true,
+              "id": "unknown-plugin:missing-tool/v1",
+              "kind": "capability"
+            }
+          ],
+          "harness": "opencode2",
+          "model": {
+            "model": "claude-opus-4-7",
+            "provider": "anthropic"
+          },
+          "name": "titled-config",
+          "persona": {
+            "package": "@cortexkit/persona-swe-head",
+            "version": "1.2.3"
+          },
+          "placement": {
+            "hire": true,
+            "project_id": "project-reef"
+          },
+          "purpose": "Triage new GitHub issues for this project.",
+          "start_folder": "/work/hire-persona/project",
+          "tag": "titled-config"
+        },
+        "materialDamage": false,
+        "options": [
+          {
+            "label": "Approve"
+          },
+          {
+            "label": "Decline"
+          }
+        ],
+        "purpose": "hire_decision",
+        "question": "Hire a new Fonso named titled-config?",
+        "recipientKind": "user",
+        "renudgeAttempts": 0,
+        "requestID": "ask-titled-configuration-sample",
+        "revisionDeliver": {
+          "deliver": "phone",
+          "revision": 1
+        },
+        "urgency": "normal",
+        "whyItMatters": "New issues wait days for a first reply."
+      }
+    },
+    "request": {
+      "method": "ask.get",
+      "params": {
+        "clientFeatures": [
+          "hire-change-titles"
+        ],
+        "requestID": "ask-titled-configuration-sample"
+      }
+    }
+  },
+  "configuration-titles-pending-phone": {
+    "reply": {
+      "result": {
+        "answerKind": "single",
+        "answerPhotos": true,
+        "askedAt": 1700000000000,
+        "askerAgentID": "agent_00000002",
+        "askerSessionID": "ses_titled_configuration",
+        "blocking": false,
+        "context": "Purpose: Triage new GitHub issues for this project. Tag: titled-config. Persona: @cortexkit/persona-swe-head 1.2.3 from the catalog. Harness: opencode2. Model: anthropic/claude-opus-4-7.\nStarts in the folder /work/hire-persona/project.\nChanges from the persona's defaults: [{\"checked\":false,\"id\":\"code.read/v1\",\"kind\":\"capability\"},{\"checked\":false,\"id\":\"phone-template\",\"kind\":\"flow\"},{\"checked\":false,\"id\":\"fixture-notes\",\"kind\":\"skill\"},{\"checked\":true,\"id\":\"unknown-plugin:missing-tool/v1\",\"kind\":\"capability\"}]",
+        "deliver": "phone",
+        "hireDecision": {
+          "action": "hire",
+          "configuration": [
+            {
+              "checked": false,
+              "id": "code.read/v1",
+              "kind": "capability",
+              "title": "Code reading"
+            },
+            {
+              "checked": false,
+              "id": "phone-template",
+              "kind": "flow",
+              "title": "Fixture flow"
+            },
+            {
+              "checked": false,
+              "id": "fixture-notes",
+              "kind": "skill",
+              "title": "Workspace review notes"
+            },
+            {
+              "checked": true,
+              "id": "unknown-plugin:missing-tool/v1",
+              "kind": "capability"
+            }
+          ],
+          "harness": "opencode2",
+          "model": {
+            "model": "claude-opus-4-7",
+            "provider": "anthropic"
+          },
+          "name": "titled-config",
+          "persona": {
+            "package": "@cortexkit/persona-swe-head",
+            "version": "1.2.3"
+          },
+          "placement": {
+            "hire": true,
+            "project_id": "project-reef"
+          },
+          "purpose": "Triage new GitHub issues for this project.",
+          "start_folder": "/work/hire-persona/project",
+          "tag": "titled-config"
+        },
+        "materialDamage": false,
+        "options": [
+          {
+            "label": "Approve"
+          },
+          {
+            "label": "Decline"
+          }
+        ],
+        "purpose": "hire_decision",
+        "question": "Hire a new Fonso named titled-config?",
+        "recipientKind": "user",
+        "renudgeAttempts": 0,
+        "requestID": "ask-titled-configuration-sample",
+        "revisionDeliver": {
+          "deliver": "phone",
+          "revision": 1
+        },
+        "urgency": "normal",
+        "whyItMatters": "New issues wait days for a first reply."
+      }
+    },
+    "request": {
+      "method": "ask.get",
+      "params": {
+        "clientFeatures": [
+          "hire-change-titles"
+        ],
+        "requestID": "ask-titled-configuration-sample"
+      }
+    }
+  },
+  "configuration-titles-proposal": {
+    "reply": {
+      "result": {
+        "ok": true,
+        "request": {
+          "answerKind": "single",
+          "askedAt": 1700000000000,
+          "askerSessionID": "ses_titled_configuration",
+          "blocking": false,
+          "context": "Purpose: Triage new GitHub issues for this project. Tag: titled-config. Persona: @cortexkit/persona-swe-head 1.2.3 from the catalog. Harness: opencode2. Model: anthropic/claude-opus-4-7.\nStarts in the folder /work/hire-persona/project.\nChanges from the persona's defaults: [{\"checked\":false,\"id\":\"code.read/v1\",\"kind\":\"capability\"},{\"checked\":false,\"id\":\"phone-template\",\"kind\":\"flow\"},{\"checked\":false,\"id\":\"fixture-notes\",\"kind\":\"skill\"},{\"checked\":true,\"id\":\"unknown-plugin:missing-tool/v1\",\"kind\":\"capability\"}]",
+          "materialDamage": false,
+          "options": [
+            {
+              "label": "Approve"
+            },
+            {
+              "label": "Decline"
+            }
+          ],
+          "purpose": "hire_decision",
+          "question": "Hire a new Fonso named titled-config?",
+          "recipientKind": "user",
+          "renudgeAttempts": 0,
+          "requestID": "ask-titled-configuration-sample",
+          "urgency": "normal",
+          "whyItMatters": "New issues wait days for a first reply."
+        },
+        "requestID": "ask-titled-configuration-sample"
+      }
+    },
+    "request": {
+      "method": "hire",
+      "params": {
+        "action": "propose",
+        "configuration": [
+          {
+            "checked": false,
+            "id": "code.read/v1",
+            "kind": "capability"
+          },
+          {
+            "checked": false,
+            "id": "phone-template",
+            "kind": "flow"
+          },
+          {
+            "checked": false,
+            "id": "fixture-notes",
+            "kind": "skill"
+          },
+          {
+            "checked": true,
+            "id": "unknown-plugin:missing-tool/v1",
+            "kind": "capability"
+          }
+        ],
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "titled-config",
+        "persona": {
+          "package": "@cortexkit/persona-swe-head"
+        },
+        "placement": {
+          "hire": true,
+          "project_id": "project-reef"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "reason": "New issues wait days for a first reply.",
+        "start_folder": "/work/hire-persona/project",
+        "tag": "titled-config"
+      }
+    }
+  },
+  "configuration-untitled-answered-desktop": {
+    "reply": {
+      "result": {
+        "answer": "Decline",
+        "answerKind": "single",
+        "answerPhotos": true,
+        "answeredAt": 1700000000001,
+        "answeredAtMs": 1700000000001,
+        "answeredBy": "operator:local-direct",
+        "askedAt": 1700000000000,
+        "askerAgentID": "agent_00000002",
+        "askerSessionID": "ses_titled_configuration",
+        "blocking": false,
+        "context": "Purpose: Triage new GitHub issues for this project. Tag: titled-config. Persona: @cortexkit/persona-swe-head 1.2.3 from the catalog. Harness: opencode2. Model: anthropic/claude-opus-4-7.\nStarts in the folder /work/hire-persona/project.\nChanges from the persona's defaults: [{\"checked\":false,\"id\":\"code.read/v1\",\"kind\":\"capability\"},{\"checked\":false,\"id\":\"phone-template\",\"kind\":\"flow\"},{\"checked\":false,\"id\":\"fixture-notes\",\"kind\":\"skill\"},{\"checked\":true,\"id\":\"unknown-plugin:missing-tool/v1\",\"kind\":\"capability\"}]",
+        "deliver": "phone",
+        "hireDecision": {
+          "action": "hire",
+          "configuration": [
+            {
+              "checked": false,
+              "id": "code.read/v1",
+              "kind": "capability"
+            },
+            {
+              "checked": false,
+              "id": "phone-template",
+              "kind": "flow"
+            },
+            {
+              "checked": false,
+              "id": "fixture-notes",
+              "kind": "skill"
+            },
+            {
+              "checked": true,
+              "id": "unknown-plugin:missing-tool/v1",
+              "kind": "capability"
+            }
+          ],
+          "harness": "opencode2",
+          "model": {
+            "model": "claude-opus-4-7",
+            "provider": "anthropic"
+          },
+          "name": "titled-config",
+          "persona": {
+            "package": "@cortexkit/persona-swe-head",
+            "version": "1.2.3"
+          },
+          "placement": {
+            "hire": true,
+            "project_id": "project-reef"
+          },
+          "purpose": "Triage new GitHub issues for this project.",
+          "start_folder": "/work/hire-persona/project",
+          "tag": "titled-config"
+        },
+        "materialDamage": false,
+        "options": [
+          {
+            "label": "Approve"
+          },
+          {
+            "label": "Decline"
+          }
+        ],
+        "purpose": "hire_decision",
+        "question": "Hire a new Fonso named titled-config?",
+        "recipientKind": "user",
+        "renudgeAttempts": 0,
+        "requestID": "ask-titled-configuration-sample",
+        "revisionDeliver": {
+          "deliver": "phone",
+          "revision": 1
+        },
+        "urgency": "normal",
+        "whyItMatters": "New issues wait days for a first reply."
+      }
+    },
+    "request": {
+      "method": "ask.get",
+      "params": {
+        "requestID": "ask-titled-configuration-sample"
+      }
+    }
+  },
+  "configuration-untitled-answered-phone": {
+    "reply": {
+      "result": {
+        "answer": "Decline",
+        "answerKind": "single",
+        "answerPhotos": true,
+        "answeredAt": 1700000000001,
+        "answeredAtMs": 1700000000001,
+        "answeredBy": "operator:local-direct",
+        "askedAt": 1700000000000,
+        "askerAgentID": "agent_00000002",
+        "askerSessionID": "ses_titled_configuration",
+        "blocking": false,
+        "context": "Purpose: Triage new GitHub issues for this project. Tag: titled-config. Persona: @cortexkit/persona-swe-head 1.2.3 from the catalog. Harness: opencode2. Model: anthropic/claude-opus-4-7.\nStarts in the folder /work/hire-persona/project.\nChanges from the persona's defaults: [{\"checked\":false,\"id\":\"code.read/v1\",\"kind\":\"capability\"},{\"checked\":false,\"id\":\"phone-template\",\"kind\":\"flow\"},{\"checked\":false,\"id\":\"fixture-notes\",\"kind\":\"skill\"},{\"checked\":true,\"id\":\"unknown-plugin:missing-tool/v1\",\"kind\":\"capability\"}]",
+        "deliver": "phone",
+        "hireDecision": {
+          "action": "hire",
+          "configuration": [
+            {
+              "checked": false,
+              "id": "code.read/v1",
+              "kind": "capability"
+            },
+            {
+              "checked": false,
+              "id": "phone-template",
+              "kind": "flow"
+            },
+            {
+              "checked": false,
+              "id": "fixture-notes",
+              "kind": "skill"
+            },
+            {
+              "checked": true,
+              "id": "unknown-plugin:missing-tool/v1",
+              "kind": "capability"
+            }
+          ],
+          "harness": "opencode2",
+          "model": {
+            "model": "claude-opus-4-7",
+            "provider": "anthropic"
+          },
+          "name": "titled-config",
+          "persona": {
+            "package": "@cortexkit/persona-swe-head",
+            "version": "1.2.3"
+          },
+          "placement": {
+            "hire": true,
+            "project_id": "project-reef"
+          },
+          "purpose": "Triage new GitHub issues for this project.",
+          "start_folder": "/work/hire-persona/project",
+          "tag": "titled-config"
+        },
+        "materialDamage": false,
+        "options": [
+          {
+            "label": "Approve"
+          },
+          {
+            "label": "Decline"
+          }
+        ],
+        "purpose": "hire_decision",
+        "question": "Hire a new Fonso named titled-config?",
+        "recipientKind": "user",
+        "renudgeAttempts": 0,
+        "requestID": "ask-titled-configuration-sample",
+        "revisionDeliver": {
+          "deliver": "phone",
+          "revision": 1
+        },
+        "urgency": "normal",
+        "whyItMatters": "New issues wait days for a first reply."
+      }
+    },
+    "request": {
+      "method": "ask.get",
+      "params": {
+        "requestID": "ask-titled-configuration-sample"
+      }
+    }
+  },
+  "configuration-untitled-pending-desktop": {
+    "reply": {
+      "result": {
+        "answerKind": "single",
+        "answerPhotos": true,
+        "askedAt": 1700000000000,
+        "askerAgentID": "agent_00000002",
+        "askerSessionID": "ses_titled_configuration",
+        "blocking": false,
+        "context": "Purpose: Triage new GitHub issues for this project. Tag: titled-config. Persona: @cortexkit/persona-swe-head 1.2.3 from the catalog. Harness: opencode2. Model: anthropic/claude-opus-4-7.\nStarts in the folder /work/hire-persona/project.\nChanges from the persona's defaults: [{\"checked\":false,\"id\":\"code.read/v1\",\"kind\":\"capability\"},{\"checked\":false,\"id\":\"phone-template\",\"kind\":\"flow\"},{\"checked\":false,\"id\":\"fixture-notes\",\"kind\":\"skill\"},{\"checked\":true,\"id\":\"unknown-plugin:missing-tool/v1\",\"kind\":\"capability\"}]",
+        "deliver": "phone",
+        "hireDecision": {
+          "action": "hire",
+          "configuration": [
+            {
+              "checked": false,
+              "id": "code.read/v1",
+              "kind": "capability"
+            },
+            {
+              "checked": false,
+              "id": "phone-template",
+              "kind": "flow"
+            },
+            {
+              "checked": false,
+              "id": "fixture-notes",
+              "kind": "skill"
+            },
+            {
+              "checked": true,
+              "id": "unknown-plugin:missing-tool/v1",
+              "kind": "capability"
+            }
+          ],
+          "harness": "opencode2",
+          "model": {
+            "model": "claude-opus-4-7",
+            "provider": "anthropic"
+          },
+          "name": "titled-config",
+          "persona": {
+            "package": "@cortexkit/persona-swe-head",
+            "version": "1.2.3"
+          },
+          "placement": {
+            "hire": true,
+            "project_id": "project-reef"
+          },
+          "purpose": "Triage new GitHub issues for this project.",
+          "start_folder": "/work/hire-persona/project",
+          "tag": "titled-config"
+        },
+        "materialDamage": false,
+        "options": [
+          {
+            "label": "Approve"
+          },
+          {
+            "label": "Decline"
+          }
+        ],
+        "purpose": "hire_decision",
+        "question": "Hire a new Fonso named titled-config?",
+        "recipientKind": "user",
+        "renudgeAttempts": 0,
+        "requestID": "ask-titled-configuration-sample",
+        "revisionDeliver": {
+          "deliver": "phone",
+          "revision": 1
+        },
+        "urgency": "normal",
+        "whyItMatters": "New issues wait days for a first reply."
+      }
+    },
+    "request": {
+      "method": "ask.get",
+      "params": {
+        "requestID": "ask-titled-configuration-sample"
+      }
+    }
+  },
+  "configuration-untitled-pending-phone": {
+    "reply": {
+      "result": {
+        "answerKind": "single",
+        "answerPhotos": true,
+        "askedAt": 1700000000000,
+        "askerAgentID": "agent_00000002",
+        "askerSessionID": "ses_titled_configuration",
+        "blocking": false,
+        "context": "Purpose: Triage new GitHub issues for this project. Tag: titled-config. Persona: @cortexkit/persona-swe-head 1.2.3 from the catalog. Harness: opencode2. Model: anthropic/claude-opus-4-7.\nStarts in the folder /work/hire-persona/project.\nChanges from the persona's defaults: [{\"checked\":false,\"id\":\"code.read/v1\",\"kind\":\"capability\"},{\"checked\":false,\"id\":\"phone-template\",\"kind\":\"flow\"},{\"checked\":false,\"id\":\"fixture-notes\",\"kind\":\"skill\"},{\"checked\":true,\"id\":\"unknown-plugin:missing-tool/v1\",\"kind\":\"capability\"}]",
+        "deliver": "phone",
+        "hireDecision": {
+          "action": "hire",
+          "configuration": [
+            {
+              "checked": false,
+              "id": "code.read/v1",
+              "kind": "capability"
+            },
+            {
+              "checked": false,
+              "id": "phone-template",
+              "kind": "flow"
+            },
+            {
+              "checked": false,
+              "id": "fixture-notes",
+              "kind": "skill"
+            },
+            {
+              "checked": true,
+              "id": "unknown-plugin:missing-tool/v1",
+              "kind": "capability"
+            }
+          ],
+          "harness": "opencode2",
+          "model": {
+            "model": "claude-opus-4-7",
+            "provider": "anthropic"
+          },
+          "name": "titled-config",
+          "persona": {
+            "package": "@cortexkit/persona-swe-head",
+            "version": "1.2.3"
+          },
+          "placement": {
+            "hire": true,
+            "project_id": "project-reef"
+          },
+          "purpose": "Triage new GitHub issues for this project.",
+          "start_folder": "/work/hire-persona/project",
+          "tag": "titled-config"
+        },
+        "materialDamage": false,
+        "options": [
+          {
+            "label": "Approve"
+          },
+          {
+            "label": "Decline"
+          }
+        ],
+        "purpose": "hire_decision",
+        "question": "Hire a new Fonso named titled-config?",
+        "recipientKind": "user",
+        "renudgeAttempts": 0,
+        "requestID": "ask-titled-configuration-sample",
+        "revisionDeliver": {
+          "deliver": "phone",
+          "revision": 1
+        },
+        "urgency": "normal",
+        "whyItMatters": "New issues wait days for a first reply."
+      }
+    },
+    "request": {
+      "method": "ask.get",
+      "params": {
+        "requestID": "ask-titled-configuration-sample"
+      }
+    }
+  },
   "desktop-pending-compose": {
     "reply": {
       "result": [

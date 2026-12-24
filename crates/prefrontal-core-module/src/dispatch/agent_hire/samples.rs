@@ -24,6 +24,7 @@ pub(crate) mod reporting_tree;
 mod rootless;
 pub(crate) mod start_failure;
 mod start_folder;
+mod title_cards;
 
 const PROJECT: &str = "project-reef";
 const EMPTY_PROJECT: &str = "project-lagoon";
@@ -617,6 +618,7 @@ async fn hire_app_samples_match_real_handlers() {
     catalog::capture_project_person_review(&mut samples).await;
     catalog::capture_workspace_person_review(&mut samples).await;
     hire_cases::collect_paired_desktop_catalog_hire(&fixture, &head, &mut samples).await;
+    title_cards::collect_samples(&fixture, &head, &mut samples).await;
     let mut value = serde_json::to_value(samples).unwrap();
     normalize(&fixture, &mut value);
     let bytes = format!("{}\n", serde_json::to_string_pretty(&value).unwrap());

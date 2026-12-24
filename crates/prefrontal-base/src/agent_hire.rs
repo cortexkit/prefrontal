@@ -350,6 +350,11 @@ where
     F: FnOnce(HireRequest) -> Fut,
     Fut: Future<Output = HireReply>,
 {
+    // Apps copy a proposal card's configuration back into `agent.hire`, including
+    // its display-only `title` members. Drop them before replay comparison,
+    // parameter freezing and validation so titles never affect the hire.
+    let cleaned = without_configuration_titles(raw);
+    let raw = &cleaned;
     let key = raw["request_key"]
         .as_str()
         .expect("validated hire request key");
@@ -764,6 +769,21 @@ where
         }
     }
     continue_hire(request).await
+}
+
+fn without_configuration_titles(raw: &Value) -> Value {
+    let mut cleaned = raw.clone();
+    if let Some(changes) = cleaned
+        .get_mut("configuration")
+        .and_then(Value::as_array_mut)
+    {
+        for change in changes {
+            if let Some(object) = change.as_object_mut() {
+                object.remove("title");
+            }
+        }
+    }
+    cleaned
 }
 
 async fn wait_for_catalog_hire_activation(

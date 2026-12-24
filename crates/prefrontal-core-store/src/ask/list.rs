@@ -324,7 +324,7 @@ impl AlfonsoCoreStore {
     ) -> Result<AskListPage, AskStoreError> {
         self.with_read(|conn| {
             let (asks, has_more) = listed_asks_in(conn, scope, state, after)?;
-            let rows = ask_wire_projections_in(conn, &asks)?
+            let rows = ask_wire_projections_in(conn, &asks, false)?
                 .into_iter()
                 .zip(asks)
                 .map(|(summary, ask)| {

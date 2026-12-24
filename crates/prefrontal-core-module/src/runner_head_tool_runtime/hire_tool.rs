@@ -84,6 +84,7 @@ pub(crate) async fn execute(
     }
     let input =
         serde_json::from_value::<Input>(args.clone()).map_err(|_| refusal("invalid_params"))?;
+    let mut configuration_titles = None;
     let (action, reason, context, attachment) = match input {
         Input::List => {
             let hires = state
@@ -191,7 +192,7 @@ pub(crate) async fn execute(
                 }
                 _ => None,
             };
-            let (persona_label, attachment) = match (selected, workspace_pin) {
+            let (persona_label, attachment) = match (&selected, workspace_pin) {
                 (Resolved::Catalog(_), Some(pin)) => {
                     match persona {
                         Selection::Package(_) => params["persona"]["version"] = json!(pin.version),
@@ -213,7 +214,7 @@ pub(crate) async fn execute(
                         prefrontal_base::llm_runner_consumer::service_items::mint_uuid_like()
                     );
                     let prepared =
-                        catalog::prepare(relay.as_ref(), &package, &target, &key, &head.agent_id)
+                        catalog::prepare(relay.as_ref(), package, &target, &key, &head.agent_id)
                             .await?;
                     params["persona"]["version"] = json!(prepared.version());
                     let label = match prepared {
@@ -283,6 +284,20 @@ pub(crate) async fn execute(
             append_hire_computer(&mut context, &state.store, &head.agent_id);
             append_start_folder(&mut context, &params);
             if let Some(configuration) = configuration {
+                if !configuration.is_empty() {
+                    // Freeze display names on the card now; reading an ask only reads
+                    // stored rows and never asks another module for names.
+                    configuration_titles = Some(
+                        state
+                            .manager
+                            .hire_configuration_titles(
+                                &selected,
+                                params["start_folder"].as_str(),
+                                &configuration,
+                            )
+                            .await,
+                    );
+                }
                 params["configuration"] = json!(configuration);
                 context.push_str(&format!(
                     "\nChanges from the persona's defaults: {}",
@@ -356,6 +371,7 @@ pub(crate) async fn execute(
             attachment
                 .as_ref()
                 .map(|(id, digest)| (id.as_str(), digest.as_str())),
+            configuration_titles,
         )
         .map_err(storage)?
         .map_err(refusal)?;

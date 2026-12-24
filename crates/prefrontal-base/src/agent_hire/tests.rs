@@ -292,6 +292,38 @@ impl HireChecks for TestChecks {
         Ok(self.root.clone())
     }
 
+    async fn initial_catalog_configuration(
+        &self,
+        package: &str,
+        version: &str,
+        _launch: &HireLaunch,
+        changes: &[ConfigurationChange],
+    ) -> Result<InitialAgentConfiguration, &'static str> {
+        use prefrontal_core_store::agent_configuration::{
+            AgentConfigurationItem, ConfigurationItemChange,
+        };
+        Ok(InitialAgentConfiguration {
+            persona_id: package.into(),
+            persona_incarnation: None,
+            persona_version: Some(version.into()),
+            changes: changes
+                .iter()
+                .map(|change| {
+                    ConfigurationItemChange::Set(AgentConfigurationItem {
+                        kind: change.kind,
+                        item_id: change.id.clone(),
+                        incarnation: None,
+                        checked: change.checked.unwrap_or(true),
+                        delivery: change.delivery,
+                        served_by: change.served_by.clone(),
+                        unticked_tools: change.unticked_tools.clone(),
+                        settings: change.settings.clone(),
+                    })
+                })
+                .collect(),
+        })
+    }
+
     fn activate_persona(&self, id: &str, operator: Option<&str>) -> Result<(), ErrorBody> {
         assert_eq!(operator, Some("operator:test"));
         let row = self.store.get_agent_row(id).unwrap().unwrap();
@@ -1005,6 +1037,123 @@ async fn a_failed_persona_checkpoint_resumes_without_creating_again() {
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0]["supervisor_agent_id"], SUPERVISOR);
     assert_eq!(calls[0]["role"], "hiree");
+}
+
+#[tokio::test]
+async fn configuration_titles_are_ignored_in_agent_hire_and_key_replay() {
+    let f = Fixture::new(false);
+    let relay = f.relay(Effect::Commit);
+    let checks = f.checks(PersonaEffect::Activate);
+    let clean = json!([{"kind":"capability","id":"shell.exec/v1","checked":false}]);
+
+    let mut first = head("title-replay");
+    first["configuration"] = clean.clone();
+    let started = run(&f.store, &relay, &checks, first).await;
+    assert!(matches!(started, HireReply::Started { .. }), "{started:?}");
+    let stored = f
+        .store
+        .hire_request("title-replay")
+        .unwrap()
+        .unwrap()
+        .params;
+    assert_eq!(stored["configuration"], clean);
+    let frozen = f
+        .store
+        .frozen_hire_configuration("title-replay")
+        .unwrap()
+        .unwrap();
+    assert_eq!(frozen.changes.len(), 1);
+
+    // A card read includes titles; sending it back under the same key must replay
+    // the stored request whatever the titles say.
+    for title in ["Shell commands", "Another name", ""] {
+        let mut retry = head("title-replay");
+        retry["configuration"] =
+            json!([{"kind":"capability","id":"shell.exec/v1","checked":false,"title":title}]);
+        assert_eq!(run(&f.store, &relay, &checks, retry).await, started);
+    }
+    assert_eq!(
+        f.store
+            .hire_request("title-replay")
+            .unwrap()
+            .unwrap()
+            .params,
+        stored
+    );
+    assert_eq!(relay.calls.lock().unwrap().len(), 1);
+
+    // A real change to the configuration under the same key still conflicts.
+    let mut different = head("title-replay");
+    different["configuration"] =
+        json!([{"kind":"capability","id":"shell.exec/v1","checked":true,"title":"Shell commands"}]);
+    assert_eq!(
+        run(&f.store, &relay, &checks, different).await,
+        HireReply::refused("request_key_conflict")
+    );
+
+    // The app's locked path goes straight to run_hire_locked; on the stored key
+    // it replays the original result without a second create.
+    let lock = try_lock_hire_request("title-replay").unwrap();
+    let mut locked_retry = head("title-replay");
+    locked_retry["configuration"] = json!([{"kind":"capability","id":"shell.exec/v1","checked":false,"title":"Shell commands"}]);
+    let locked_reply = lock
+        .run_operator(
+            &f.store,
+            &relay,
+            &checks,
+            "operator:test",
+            locked_retry,
+            |row| settle(&f.store, row),
+        )
+        .await;
+    assert_eq!(locked_reply, started);
+    assert_eq!(relay.calls.lock().unwrap().len(), 1);
+
+    // A first call that already carries titles is accepted, stores clean params
+    // and applies the same initial configuration as an untitled call. Use fresh
+    // projects because each project holds one first Fonso.
+    for locked in [false, true] {
+        let f2 = Fixture::new(false);
+        let relay2 = f2.relay(Effect::Commit);
+        let checks2 = f2.checks(PersonaEffect::Activate);
+        let mut titled = head("title-first");
+        titled["configuration"] = json!([{"kind":"capability","id":"shell.exec/v1","checked":false,"title":"Shell commands"}]);
+        let second = if locked {
+            let lock = try_lock_hire_request("title-first").unwrap();
+            lock.run_operator(
+                &f2.store,
+                &relay2,
+                &checks2,
+                "operator:test",
+                titled,
+                |row| settle(&f2.store, row),
+            )
+            .await
+        } else {
+            run(&f2.store, &relay2, &checks2, titled).await
+        };
+        assert!(matches!(second, HireReply::Started { .. }), "{second:?}");
+        let second_request = f2.store.hire_request("title-first").unwrap().unwrap();
+        assert_eq!(second_request.params["configuration"], clean);
+        let frozen_second = f2
+            .store
+            .frozen_hire_configuration("title-first")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(&frozen_second.changes).unwrap(),
+            serde_json::to_value(&frozen.changes).unwrap()
+        );
+        let agent_id = match second {
+            HireReply::Started { agent_id } => agent_id,
+            _ => unreachable!(),
+        };
+        let config = f2.store.agent_configuration(&agent_id).unwrap().unwrap();
+        assert!(config
+            .items
+            .iter()
+            .any(|item| item.item_id == "shell.exec/v1" && !item.checked));
+    }
 }
 
 #[tokio::test]

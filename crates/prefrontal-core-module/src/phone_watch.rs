@@ -441,6 +441,10 @@ impl Watch {
         crate::operator_app_authority::operator_route(self.route.as_ref())
     }
 
+    pub(super) fn hire_change_titles(&self) -> bool {
+        crate::dispatch::ask::hire_change_titles_requested(&self.params)
+    }
+
     /// Run the read's admission again, so a caller the read would now refuse
     /// loses its watch with that refusal. Returns the params to dispatch.
     fn readmit(&self) -> Result<Value, HandlerOutcome> {

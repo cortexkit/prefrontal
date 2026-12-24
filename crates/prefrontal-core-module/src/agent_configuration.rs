@@ -16,6 +16,7 @@ use crate::manager_runtime::ManagerRuntime;
 
 mod catalog_flows;
 mod edit_skills;
+mod hire_titles;
 mod inventory;
 #[path = "agent_configuration/skills/knowhow_bridge.rs"]
 mod knowhow_bridge;

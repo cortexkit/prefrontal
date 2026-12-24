@@ -139,11 +139,16 @@ struct FrozenAction {
     action: HireDecisionAction,
     #[serde(skip_serializing_if = "Option::is_none")]
     name: Option<String>,
+    /// Display names for `params.configuration`, by entry index. Kept outside
+    /// `params` so approval and `agent.hire` never compare or run them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    configuration_titles: Option<Vec<Option<String>>>,
 }
 
 pub(super) fn wire_proposals(
     conn: &Connection,
     requests: &[AskRequest],
+    include_titles: bool,
 ) -> rusqlite::Result<std::collections::HashMap<String, serde_json::Value>> {
     let ids: Vec<_> = requests
         .iter()
@@ -160,8 +165,12 @@ pub(super) fn wire_proposals(
     )?;
     let rows = statement.query_map([ids], |row| {
         let raw: String = row.get(1)?;
-        let frozen: FrozenAction = serde_json::from_str(&raw).map_err(json_err)?;
-        let mut projection = match frozen.action {
+        let FrozenAction {
+            action,
+            name,
+            configuration_titles,
+        } = serde_json::from_str(&raw).map_err(json_err)?;
+        let mut projection = match action {
             HireDecisionAction::Hire { params } => {
                 let mut proposal = serde_json::Map::new();
                 proposal.insert("action".into(), "hire".into());
@@ -181,6 +190,24 @@ pub(super) fn wire_proposals(
                         proposal.insert(key.into(), value.clone());
                     }
                 }
+                if include_titles {
+                    if let (Some(titles), Some(changes)) = (
+                        configuration_titles.as_ref(),
+                        proposal
+                            .get_mut("configuration")
+                            .and_then(Value::as_array_mut),
+                    ) {
+                        for (change, title) in changes.iter_mut().zip(titles.iter()) {
+                            let Some(title) = title.as_deref().filter(|title| !title.is_empty())
+                            else {
+                                continue;
+                            };
+                            if let Some(object) = change.as_object_mut() {
+                                object.insert("title".into(), title.into());
+                            }
+                        }
+                    }
+                }
                 if let Some(picks) = params.pointer("/catalog_review/picks") {
                     proposal.insert("picks".into(), picks.clone());
                 }
@@ -191,7 +218,7 @@ pub(super) fn wire_proposals(
             }
             HireDecisionAction::Retire { agent_id } => {
                 let mut proposal = serde_json::json!({"action":"retire", "agentId":agent_id});
-                if let Some(name) = frozen.name {
+                if let Some(name) = name {
                     proposal["name"] = name.into();
                 }
                 proposal
@@ -433,7 +460,7 @@ impl AlfonsoCoreStore {
         input: &RecordAskInput,
         action: &HireDecisionAction,
     ) -> Result<Result<AskRequest, &'static str>, AskStoreError> {
-        self.record_hire_decision_with_artifact(proposer, input, action, None)
+        self.record_hire_decision_with_artifact(proposer, input, action, None, None)
     }
 
     pub fn record_hire_decision_with_artifact(
@@ -442,7 +469,10 @@ impl AlfonsoCoreStore {
         input: &RecordAskInput,
         action: &HireDecisionAction,
         artifact: Option<(&str, &str)>,
+        configuration_titles: Option<Vec<Option<String>>>,
     ) -> Result<Result<AskRequest, &'static str>, AskStoreError> {
+        let configuration_titles =
+            configuration_titles.filter(|titles| titles.iter().any(Option::is_some));
         self.with_ask_conn(|conn| {
             let tx = crate::board_generations::transaction(conn)?;
             let name = match action {
@@ -481,7 +511,11 @@ impl AlfonsoCoreStore {
             }
             tx.execute("UPDATE ask_requests SET head_agent_id=?2, asker_agent_id=?2 WHERE request_id=?1",
                 params![ask.request_id, proposer])?;
-            let frozen = FrozenAction { action: action.clone(), name };
+            let frozen = FrozenAction {
+                action: action.clone(),
+                name,
+                configuration_titles,
+            };
             tx.execute("INSERT INTO hire_decisions(ask_id,proposer,action_json) VALUES(?1,?2,?3)",
                  params![ask.request_id, proposer, serde_json::to_string(&frozen).map_err(json_err)?])?;
             tx.commit()?;
@@ -563,7 +597,11 @@ impl AlfonsoCoreStore {
             let ask = record_ask_conn_with_purpose_and_attachments(&tx, AskPurpose::HireDecision, input, &[])?;
             tx.execute("UPDATE ask_requests SET head_agent_id=?2, asker_agent_id=?2 WHERE request_id=?1",
                 params![ask.request_id, decision.proposer])?;
-            let frozen = FrozenAction { action: HireDecisionAction::Hire { params }, name: None };
+            let frozen = FrozenAction {
+                action: HireDecisionAction::Hire { params },
+                name: None,
+                configuration_titles: None,
+            };
             tx.execute("INSERT INTO hire_decisions(ask_id,proposer,action_json) VALUES(?1,?2,?3)",
                 params![ask.request_id, decision.proposer, serde_json::to_string(&frozen).map_err(json_err)?])?;
             tx.execute("UPDATE catalog_hire_replacement SET replacement_ask_id=?2 WHERE original_ask_id=?1",

@@ -97,7 +97,7 @@ impl<'a> StoreSnapshot<'a> {
         &self,
         request: &AskRequest,
     ) -> Result<serde_json::Value, AskStoreError> {
-        crate::ask::ask_wire_projection_in(self.conn, request).map_err(ask_error)
+        crate::ask::ask_wire_projection_in(self.conn, request, false).map_err(ask_error)
     }
 
     /// Project a list on this snapshot with one capability query for the set.
@@ -105,7 +105,16 @@ impl<'a> StoreSnapshot<'a> {
         &self,
         requests: &[AskRequest],
     ) -> Result<Vec<serde_json::Value>, AskStoreError> {
-        crate::ask::ask_wire_projections_in(self.conn, requests).map_err(ask_error)
+        crate::ask::ask_wire_projections_in(self.conn, requests, false).map_err(ask_error)
+    }
+
+    pub fn ask_wire_projections_with_hire_titles(
+        &self,
+        requests: &[AskRequest],
+        include_hire_change_titles: bool,
+    ) -> Result<Vec<serde_json::Value>, AskStoreError> {
+        crate::ask::ask_wire_projections_in(self.conn, requests, include_hire_change_titles)
+            .map_err(ask_error)
     }
 
     /// Each pending ask's change token in this snapshot; see

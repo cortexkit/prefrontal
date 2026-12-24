@@ -159,7 +159,7 @@ impl AlfonsoCoreStore {
                     params![serde_json::to_string(&extras.thread).map_err(json_err)?, id])?;
                 link_photos(&tx, id, &ids)?;
                 crate::inbox::record_clarification_conn(&tx, &request, extras.thread.len()-1, text, at_ms)?;
-                let projection = ask_wire_projection_in(&tx, &request)?;
+                let projection = ask_wire_projection_in(&tx, &request, false)?;
                 json!({"requestID":id,"thread":projection["thread"]})
             } else {
                 tx.execute("UPDATE ask_requests SET answer_artifact_ids_json=?1 WHERE request_id=?2",
@@ -186,7 +186,7 @@ impl AlfonsoCoreStore {
                             },
                             None => None,
                         };
-                        let mut reply = json!({"ok":true,"alreadyAnswered":false,"request":ask_wire_projection_in(&tx, &request)?});
+                        let mut reply = json!({"ok":true,"alreadyAnswered":false,"request":ask_wire_projection_in(&tx, &request, false)?});
                         // The same review fields a verdict without photos replies with.
                         if let Some(write) = round {
                             let client_ids = write.notes.iter()

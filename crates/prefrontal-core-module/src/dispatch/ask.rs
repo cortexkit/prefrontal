@@ -959,16 +959,47 @@ fn validate_attachment_total(
 }
 
 fn ask_wire_value(store: &SharedStore, request: &AskRequest) -> Result<Value, OpError> {
+    ask_wire_value_with_hire_titles(store, request, false)
+}
+
+fn ask_wire_value_with_hire_titles(
+    store: &SharedStore,
+    request: &AskRequest,
+    include_hire_change_titles: bool,
+) -> Result<Value, OpError> {
     store
-        .ask_wire_projection(request)
+        .ask_wire_projection_with_hire_titles(request, include_hire_change_titles)
         .map_err(|error| store_err(error.to_string()))
 }
 
 fn ask_wire_values(store: &SharedStore, requests: Vec<AskRequest>) -> Result<Value, OpError> {
+    ask_wire_values_with_hire_titles(store, requests, false)
+}
+
+fn ask_wire_values_with_hire_titles(
+    store: &SharedStore,
+    requests: Vec<AskRequest>,
+    include_hire_change_titles: bool,
+) -> Result<Value, OpError> {
     store
-        .ask_wire_projections(&requests)
+        .ask_wire_projections_with_hire_titles(&requests, include_hire_change_titles)
         .map_err(|error| store_err(error.to_string()))
         .map(Value::Array)
+}
+
+pub(crate) const HIRE_CHANGE_TITLES_FEATURE: &str = "hire-change-titles";
+
+/// Apps that render change titles name them in `clientFeatures`; older iPhones
+/// reject extra members on a change and must get the original bytes.
+pub(crate) fn hire_change_titles_requested(params: &Value) -> bool {
+    params
+        .get("clientFeatures")
+        .and_then(Value::as_array)
+        .is_some_and(|features| {
+            features
+                .iter()
+                .any(|feature| feature.as_str() == Some(HIRE_CHANGE_TITLES_FEATURE))
+        })
 }
 
 pub(crate) fn app_ask_scope(
@@ -2025,7 +2056,11 @@ pub(super) fn dispatch_with_evidence_root(
                     .map_err(|error| store_err(error.to_string()))?;
             }
             match request {
-                Some(request) => ask_wire_value(store, &request),
+                Some(request) => ask_wire_value_with_hire_titles(
+                    store,
+                    &request,
+                    hire_change_titles_requested(&params),
+                ),
                 None => Ok(Value::Null),
             }
         }
@@ -2272,11 +2307,12 @@ pub(super) fn dispatch_with_evidence_root(
         }
         "list_pending_for_user" => {
             let scope = app_ask_scope(&params)?;
+            let include_hire_change_titles = hire_change_titles_requested(&params);
             let Some(wire_cursor) = params.get("cursor") else {
                 let asks = store
                     .list_app_asks_latest(scope)
                     .map_err(|error| store_err(error.to_string()))?;
-                return ask_wire_values(store, asks);
+                return ask_wire_values_with_hire_titles(store, asks, include_hire_change_titles);
             };
             let cursor = match wire_cursor {
                     Value::Null => None,
@@ -2292,7 +2328,7 @@ pub(super) fn dispatch_with_evidence_root(
             let (asks, more) = store
                 .list_app_asks_page(scope, cursor.as_ref())
                 .map_err(|error| store_err(error.to_string()))?;
-            let mut page = json!({"asks": ask_wire_values(store, asks)?});
+            let mut page = json!({"asks": ask_wire_values_with_hire_titles(store, asks, include_hire_change_titles)?});
             if let Some(more) = more {
                 page["more"] = to_value(more)?;
             }

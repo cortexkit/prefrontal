@@ -265,7 +265,7 @@ impl AlfonsoCoreStore {
                 };
                 return Err(refusal(code));
             };
-            let request = ask_wire_projection_in(&tx, &request)?;
+            let request = ask_wire_projection_in(&tx, &request, false)?;
             tx.commit()?;
             Ok(request)
         })
@@ -291,7 +291,7 @@ impl AlfonsoCoreStore {
                 return Err(refusal("invalid_escalation_note"));
             }
             let ask = escalate(&tx, &ask, Some(note), at)?;
-            let request = ask_wire_projection_in(&tx, &ask)?;
+            let request = ask_wire_projection_in(&tx, &ask, false)?;
             tx.commit()?;
             Ok(request)
         })

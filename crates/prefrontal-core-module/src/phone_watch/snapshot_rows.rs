@@ -174,6 +174,7 @@ impl AskWatchRows {
             .and_then(super::RouteContext::binding_snapshot);
         let store = Arc::clone(&watch.state.store);
         let mut previous = std::mem::take(self);
+        let include_hire_change_titles = watch.hire_change_titles();
         let (next, ordered) = blocking(move || {
             crate::dispatch::ask_route_project_id(binding.as_ref()).map_err(op_failure)?;
             let scope = crate::dispatch::ask::app_ask_scope(&params).map_err(op_failure)?;
@@ -192,7 +193,7 @@ impl AskWatchRows {
                 .map(|(id, (token, _))| (id.clone(), *token))
                 .collect();
             let page = store
-                .pending_ask_watch_page(scope, &tokens, &changed)
+                .pending_ask_watch_page(scope, &tokens, &changed, include_hire_change_titles)
                 .map_err(|error| op_failure(crate::dispatch::store_err(error.to_string())))?;
             let mut rows = HashMap::with_capacity(page.len());
             let mut ordered = Vec::with_capacity(page.len());
@@ -346,7 +347,7 @@ impl Watch {
                     .filter(|id| !current.contains(id.as_str()))
                     .cloned()
                     .collect();
-                terminal = terminal_records(&self.state, departed).await;
+                terminal = terminal_records(&self.state, departed, self.hire_change_titles()).await;
             }
         }
         let version = clock

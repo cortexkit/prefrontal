@@ -31,7 +31,11 @@ pub(super) fn pending_ask_row(row: &mut Value) {
 }
 
 /// Do not send a terminal row for a deleted ask or an open ask displaced from the window.
-pub(super) async fn terminal_records(state: &CoreState, request_ids: Vec<String>) -> Vec<Value> {
+pub(super) async fn terminal_records(
+    state: &CoreState,
+    request_ids: Vec<String>,
+    include_hire_change_titles: bool,
+) -> Vec<Value> {
     if request_ids.is_empty() {
         return Vec::new();
     }
@@ -48,7 +52,9 @@ pub(super) async fn terminal_records(state: &CoreState, request_ids: Vec<String>
                             || ask.auto_proceeded_at.is_some()
                     })
                     .collect::<Vec<_>>();
-                let mut rows = snapshot.ask_wire_projections(&asks).unwrap_or_default();
+                let mut rows = snapshot
+                    .ask_wire_projections_with_hire_titles(&asks, include_hire_change_titles)
+                    .unwrap_or_default();
                 rows.iter_mut().for_each(pending_ask_row);
                 rows
             })

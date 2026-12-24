@@ -2,8 +2,20 @@
 
 These samples come from the hire tool and the app hire and Ask handlers. The desktop and
 phone see the same composed persona proposal, with its requested configuration
-changes and a Markdown attachment. `read-persona-markdown` reads the attachment
+changes and a Markdown attachment. `title` on `hireDecision.configuration` entries
+is opt-in: a reader gets it only by naming `hire-change-titles` in `clientFeatures`
+on `ask.get`, `ask.list_pending_for_user` or `ask.watch_pending_for_user`. Readers
+without it get the exact pre-change bytes, because older iPhones reject extra members
+on a change entry. When served, `title` is the display name `agent.configuration`
+shows for that item, frozen at proposal; the `hire` reply, `context`, stored
+parameters and `agent.hire` never carry it. `read-persona-markdown` reads the attachment
 through the app operation; its digest covers the exact prompt saved on approval.
+The `configuration-untitled-*` and `configuration-titles-*` samples record both
+forms on the same 4-item proposal (a capability, a flow, a workspace skill and one
+item without a known title, which never has `title`), pending and answered on desktop
+and phone. The pending list and pending watch apply the same `clientFeatures` gate.
+`configuration-titles-legacy-ask` asks for titles on a proposal from before they were
+stored and still gets none.
 The catalog hire samples show a head's proposal, the Entorhinal install review
 v2 and its picks on the hire card, and the approval that submits those picks.
 Other samples show a missing or invalid pick, an untrusted publisher, an

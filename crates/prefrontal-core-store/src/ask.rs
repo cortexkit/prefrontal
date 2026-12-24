@@ -2014,7 +2014,15 @@ impl AlfonsoCoreStore {
         &self,
         request: &AskRequest,
     ) -> Result<serde_json::Value, AskStoreError> {
-        self.with_read(|conn| ask_wire_projection_in(conn, request))
+        self.ask_wire_projection_with_hire_titles(request, false)
+    }
+
+    pub fn ask_wire_projection_with_hire_titles(
+        &self,
+        request: &AskRequest,
+        include_hire_change_titles: bool,
+    ) -> Result<serde_json::Value, AskStoreError> {
+        self.with_read(|conn| ask_wire_projection_in(conn, request, include_hire_change_titles))
             .map_err(err)
     }
 
@@ -2054,10 +2062,18 @@ impl AlfonsoCoreStore {
         &self,
         requests: &[AskRequest],
     ) -> Result<Vec<serde_json::Value>, AskStoreError> {
+        self.ask_wire_projections_with_hire_titles(requests, false)
+    }
+
+    pub fn ask_wire_projections_with_hire_titles(
+        &self,
+        requests: &[AskRequest],
+        include_hire_change_titles: bool,
+    ) -> Result<Vec<serde_json::Value>, AskStoreError> {
         #[cfg(feature = "test-support")]
         self.ask_list_projected_rows
             .fetch_add(requests.len(), std::sync::atomic::Ordering::Relaxed);
-        self.with_read(|conn| ask_wire_projections_in(conn, requests))
+        self.with_read(|conn| ask_wire_projections_in(conn, requests, include_hire_change_titles))
             .map_err(err)
     }
 

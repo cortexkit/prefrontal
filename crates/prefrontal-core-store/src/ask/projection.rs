@@ -21,8 +21,14 @@ pub(crate) const WORKER_ASK_SQL: &str = "(a.task_id IS NOT NULL
 pub(crate) fn ask_wire_projection_in(
     conn: &Connection,
     request: &AskRequest,
+    include_hire_change_titles: bool,
 ) -> rusqlite::Result<serde_json::Value> {
-    Ok(ask_wire_projections_in(conn, std::slice::from_ref(request))?.remove(0))
+    Ok(ask_wire_projections_in(
+        conn,
+        std::slice::from_ref(request),
+        include_hire_change_titles,
+    )?
+    .remove(0))
 }
 
 /// Fetch delivery and answer-photo capabilities together for the whole list.
@@ -30,6 +36,7 @@ pub(crate) fn ask_wire_projection_in(
 pub(crate) fn ask_wire_projections_in(
     conn: &Connection,
     requests: &[AskRequest],
+    include_hire_change_titles: bool,
 ) -> rusqlite::Result<Vec<serde_json::Value>> {
     if requests.is_empty() {
         return Ok(Vec::new());
@@ -65,7 +72,7 @@ pub(crate) fn ask_wire_projections_in(
         .collect::<rusqlite::Result<Vec<_>>>()?;
     lineage::add_to_projections_in(conn, &ids, &mut projections)?;
     keep_for_later::add_to_projections_in(conn, &ids, &mut projections)?;
-    let mut proposals = hire_decision::wire_proposals(conn, requests)?;
+    let mut proposals = hire_decision::wire_proposals(conn, requests, include_hire_change_titles)?;
     for (request, projection) in requests.iter().zip(&mut projections) {
         if let Some(proposal) = proposals.remove(&request.request_id) {
             projection["hireDecision"] = proposal;

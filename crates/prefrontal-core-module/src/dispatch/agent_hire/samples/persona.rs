@@ -385,6 +385,7 @@ async fn hire_persona_samples_match_real_handlers() {
     assert!(!query("triage").contains("private-marker"));
     assert!(query("private-marker").is_empty());
 
+    super::title_cards::collect_samples(&f, head, &mut samples).await;
     let mut sample_json = serde_json::to_value(samples).unwrap();
     super::normalize_sample_folders(
         &mut sample_json,

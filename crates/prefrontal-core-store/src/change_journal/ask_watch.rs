@@ -26,6 +26,7 @@ impl AlfonsoCoreStore {
         scope: AppAskScope<'_>,
         previous: &HashMap<String, blake3::Hash>,
         changed_tables: &BTreeSet<String>,
+        include_hire_change_titles: bool,
     ) -> Result<Vec<WatchAskRow>, AskStoreError> {
         let all_changed = changed_tables.iter().any(|table| {
             !PENDING_ASK_KEYED_INPUTS.contains(&table.as_str())
@@ -85,9 +86,14 @@ impl AlfonsoCoreStore {
             #[cfg(feature = "test-support")]
             self.ask_list_projected_rows
                 .fetch_add(stale.len(), std::sync::atomic::Ordering::Relaxed);
-            for (index, row) in stale_positions
-                .into_iter()
-                .zip(crate::ask::ask_wire_projections_in(conn, &stale)?)
+            for (index, row) in
+                stale_positions
+                    .into_iter()
+                    .zip(crate::ask::ask_wire_projections_in(
+                        conn,
+                        &stale,
+                        include_hire_change_titles,
+                    )?)
             {
                 result[index].projected = Some(row);
             }
