@@ -1,15 +1,7 @@
-use prefrontal_core_store::agent_registry::AgentRole;
 use prefrontal_core_store::runner_head::RunnerHeadBinding;
 use subc_protocol::ErrorBody;
 
 use super::{refuse, ManagerRuntime};
-
-pub(super) fn is_runner_head_role(role: AgentRole) -> bool {
-    matches!(
-        role,
-        AgentRole::Head | AgentRole::Hiree | AgentRole::WorkspaceHead
-    )
-}
 
 pub(super) enum PlanControl {
     InspectOrFlush,
@@ -41,7 +33,7 @@ impl ManagerRuntime {
             .store
             .get_agent_row(agent_id)
             .map_err(|_| refuse("runner_head_store", agent_read_error))?;
-        if !agent.is_some_and(|agent| is_runner_head_role(agent.role) && agent.terminal.is_none()) {
+        if !agent.is_some_and(|agent| agent.role.is_fonso() && agent.terminal.is_none()) {
             return Err(refuse("runner_head_not_runner_head", not_head));
         }
         self.store

@@ -212,7 +212,7 @@ pub(crate) fn write_residence(
     residence: &AgentResidence,
     now: i64,
 ) -> rusqlite::Result<usize> {
-    let old = c.query_row("SELECT residence_harness,residence_address_json FROM agent WHERE agent_id=?1 AND role='head' AND residence_harness IS NOT NULL", [id], |r| Ok((r.get::<_, String>(0)?,r.get::<_, String>(1)?))).optional()?;
+    let old = c.query_row(concat!("SELECT residence_harness,residence_address_json FROM agent WHERE agent_id=?1 AND residence_harness IS NOT NULL", " AND role IN ", crate::agent_registry::fonso_roles_sql!()), [id], |r| Ok((r.get::<_, String>(0)?,r.get::<_, String>(1)?))).optional()?;
     let changed = c.execute("UPDATE agent_residence SET residence_machine_id=?2,residence_harness=?3,residence_address_json=?4,residence_epoch=?5,residence_state=?6,updated_at_ms=?7 WHERE agent_id=?1 AND EXISTS(SELECT 1 FROM core_agent WHERE agent_id=?1 AND terminal_reason IS NULL)",params![id,residence.machine_id,residence.harness.as_str(),residence.address_json,residence.epoch,residence.state.as_str(),now])?;
     if changed == 1 {
         crate::released_here::clear_on_local_live(c, id)?;

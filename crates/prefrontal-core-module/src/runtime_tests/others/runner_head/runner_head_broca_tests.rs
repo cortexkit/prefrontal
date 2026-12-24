@@ -546,6 +546,78 @@ async fn broca_history_routes_recheck_head_role_on_hits() {
     assert_eq!(factory.calls.lock().unwrap().len(), 1, "a cached route cannot bypass the head role check");
 }
 
+/// A hire that moved to this computer has no record of its hire here, only the
+/// folder its move placed it in.
+#[tokio::test]
+async fn hired_and_c_level_fonsos_import_history_and_restart_on_a_fresh_session() {
+    use prefrontal_core_store::agent_identity_replica::{Placement, PlacementSnapshot};
+    use prefrontal_core_store::inbox::DndLayerKey;
+
+    for columns in [
+        "role='hiree',supervisor_agent_id='supervisor'",
+        "role='workspace_head',project_id=NULL,workspace_id='workspace-start'",
+    ] {
+        let (runtime, backend, params, dir) = broca_fixture();
+        let store = &backend.store;
+        let agent = params["agent_id"].as_str().unwrap();
+        store.reconcile_session_scopes(2, 60_000).unwrap();
+        let become_role = || {
+            store
+                .with_board_write_for_test(|conn| {
+                    conn.execute(
+                        &format!("UPDATE agent_identity_replica_agent SET {columns} WHERE agent_id=?1"),
+                        [agent],
+                    )
+                })
+                .unwrap()
+        };
+        let imported = json!({"moves": []});
+        let port = HistoryRunner { calls: Default::default(), reply: Ok(imported.clone()) };
+        become_role();
+        assert_eq!(
+            runtime.runner_head_history_using(history_request(&params), "session.import", Some(&port)).await.unwrap(),
+            imported, "{columns}"
+        );
+
+        // Start it while it is still the fixture's head, which needs no hire.
+        store
+            .with_board_write_for_test(|conn| {
+                conn.execute(
+                    "UPDATE agent_identity_replica_agent SET role='head',project_id='project-start',workspace_id=NULL WHERE agent_id=?1",
+                    [agent],
+                )
+            })
+            .unwrap();
+        runtime.runner_head_start_using(params.clone(), &backend).await.unwrap();
+        become_role();
+        let now = crate::clock::now_ms();
+        store
+            .inbox_dnd_set(&DndLayerKey::MoveHold(agent.into()), now + 60_000, now)
+            .unwrap()
+            .unwrap();
+        let epoch = store.get_agent_row(agent).unwrap().unwrap().residence.unwrap().epoch;
+        let fresh = runtime
+            .runner_head_fresh_session_using(
+                json!({"agent_id":agent, "expected_residence_epoch":epoch}),
+                &backend,
+            )
+            .await
+            .unwrap();
+        assert_eq!(fresh["residence_epoch"], epoch + 1, "{columns}");
+        if columns.contains("hiree") {
+            store
+                .replace_agent_placement(&PlacementSnapshot {
+                    watermark: "moved-hire".into(), last_success_ms: 1, lag_ms: 0,
+                    projects: vec![Placement { rootless: false, project_id: "project-start".into(),
+                        workspace_id: None, roots: vec![dir.path().to_str().unwrap().into()] }],
+                })
+                .unwrap();
+            let started = runtime.runner_head_start_using(params.clone(), &backend).await.unwrap();
+            assert_eq!(started["session"], fresh["session"]);
+        }
+    }
+}
+
 #[tokio::test]
 async fn open_transient_1113_import_refusal_is_forwarded_without_retry() {
     use crate::broca_open_transient_samples::{refusal, IMPORT};
@@ -1677,7 +1749,7 @@ async fn broca_runner_head_fresh_session_requires_move_hold_and_replaces_an_unse
         backend
             .store
             .set_held_runner_head_residence(agent_id, &before, &destination, now + 60_000),
-        Err(prefrontal_core_store::agent_registry::AgentRegistryError::ResidenceBusy)
+        Err(prefrontal_core_store::agent_registry::AgentRegistryError::MoveHoldMissing)
     ));
     assert_eq!(
         backend

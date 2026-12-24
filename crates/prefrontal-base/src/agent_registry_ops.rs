@@ -1285,7 +1285,9 @@ pub fn registry_error(error: AgentRegistryError) -> RegistryOpError {
             "peer_delivery_refused",
             format!("registry peer delivery refused: {code}"),
         ),
-        error @ (AgentRegistryError::LocalMachineIdUnavailable
+        error @ (AgentRegistryError::RoleCannotMove { .. }
+        | AgentRegistryError::MoveHoldMissing
+        | AgentRegistryError::LocalMachineIdUnavailable
         | AgentRegistryError::InvalidLocalMachineId { .. }) => {
             RegistryOpError::new(error.code(), error.to_string())
         }

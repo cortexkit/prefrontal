@@ -21,6 +21,7 @@ mod archive_vectors;
 mod board;
 mod carried_content;
 mod delegated_work;
+mod every_fonso;
 mod harness_switch;
 mod incoming;
 mod release;
@@ -324,8 +325,8 @@ async fn prepare_resumes_recorded_project_and_membership_and_replies_before_cut_
         .unwrap();
     let header = rig.freeze();
     assert_eq!(
-        (header.generation, header.project_id.as_str()),
-        (17, "project-head")
+        (header.generation, header.project_id.as_deref()),
+        (17, Some("project-head"))
     );
     assert_eq!(header.counts["inbox_item"], 1);
     rig.sql("UPDATE agent_identity_replica_agent SET generation=18,project_id='reassigned' WHERE agent_id='head'");
@@ -420,9 +421,9 @@ async fn prepare_resumes_recorded_project_and_membership_and_replies_before_cut_
         (
             repeat.inbox_cutoff,
             repeat.generation,
-            repeat.project_id.as_str()
+            repeat.project_id.as_deref()
         ),
-        (header.inbox_cutoff, 17, "project-head")
+        (header.inbox_cutoff, 17, Some("project-head"))
     );
     let door = Door::default();
     let data = request(CUT);

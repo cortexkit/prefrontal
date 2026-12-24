@@ -6,7 +6,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use subc_protocol::ErrorBody;
 
-use super::{plan_control_binding::is_runner_head_role, refuse, ManagerRuntime};
+use super::{refuse, ManagerRuntime};
 
 pub(super) fn hire_unfinished() -> ErrorBody {
     refuse(
@@ -47,7 +47,7 @@ impl ManagerRuntime {
         {
             return Err(hire_unfinished());
         }
-        if !is_runner_head_role(agent.role) {
+        if !agent.role.is_fonso() {
             return Err(refuse(
                 "runner_head_not_head",
                 "runner_head.start only starts heads; this agent isn't a head.",
@@ -59,8 +59,19 @@ impl ManagerRuntime {
         let bound = self
             .store
             .runner_head_hire_start_folder(&agent.agent_id, hire_key)
-            .map_err(store_error)?
-            .ok_or_else(hire_unfinished)?;
+            .map_err(store_error)?;
+        let bound = match bound {
+            Some(bound) => bound,
+            // The hire was recorded on the computer it ran on. A Fonso that moved
+            // here has only the folder its move placed it in.
+            None if hire_key.is_none() => self
+                .store
+                .runner_head_binding(&agent.agent_id)
+                .map_err(store_error)?
+                .map(|binding| binding.project_root)
+                .ok_or_else(hire_unfinished)?,
+            None => return Err(hire_unfinished()),
+        };
         if bound.is_empty() && agent.role == AgentRole::Head {
             if let Some(project_id) = project_id {
                 if self

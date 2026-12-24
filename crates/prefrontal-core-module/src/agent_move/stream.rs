@@ -112,6 +112,11 @@ pub(super) fn decode<'a>(
     if header.cut_id != cut && Some(header.cut_id.as_str()) != source_cut {
         return Err(wrong_move());
     }
+    if header.home().is_none() {
+        return Err(super::door::damaged(
+            "move stream doesn't name the one project or workspace its agent belongs to",
+        ));
+    }
     if header.agent_id != agent || header.residence_epoch.checked_add(1).is_none() {
         return Err(super::door::damaged(
             "move stream names a different agent or an invalid epoch",

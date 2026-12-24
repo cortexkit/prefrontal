@@ -1,4 +1,5 @@
 use super::*;
+use crate::agent_move::FORMAT_V3;
 use crate::{dev_descriptor, open_cut_migrated_for_tests, open_migrated_for_tests, ScratchDir};
 use serde_json::json;
 
@@ -14,7 +15,8 @@ pub(super) fn header() -> MoveHeader {
         origin_machine_id: "origin".into(),
         providers: vec![],
         generation: 1,
-        project_id: "project".into(),
+        project_id: Some("project".into()),
+        workspace_id: None,
         runner_module: "runner".into(),
         harness: "broca".into(),
         native_session: "session".into(),

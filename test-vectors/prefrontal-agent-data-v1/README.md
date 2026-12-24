@@ -12,6 +12,11 @@ an ask answer, before the cut is prepared.
 
 `describe` declares `prefrontal-agent/3` for new writes, matching the stream
 produced by `prepare` and `export`. Readers still accept `/1` and `/2` streams.
+A Fonso that `/3` can't describe in full moves in `prefrontal-agent/4` instead: a
+C-level Fonso, whose header names `workspace_id` in place of `project_id`, and any
+Fonso with a saved purpose, which adds an `agent_purpose` row. The header names
+exactly one of the two homes. A computer that can't read `/4` refuses the import
+with `incompatible_version`.
 
 Prefrontal is a required participant: `describe` omits `optional` because
 Prefrontal runs on every computer an agent can move to. If Prefrontal has data

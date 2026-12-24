@@ -8,7 +8,7 @@ impl ManagerRuntime {
         params: Value,
         backend: &dyn RunnerHeadStartBackend,
     ) -> Result<Value, ErrorBody> {
-        use prefrontal_core_store::agent_registry::{AgentRole, ResidenceHarness, ResidenceState};
+        use prefrontal_core_store::agent_registry::{ResidenceHarness, ResidenceState};
         #[derive(serde::Deserialize)]
         #[serde(deny_unknown_fields)]
         struct Request {
@@ -33,7 +33,7 @@ impl ManagerRuntime {
             .store
             .get_agent_row(&request.agent_id)
             .map_err(|error| refuse("runner_head_store", error.to_string()))?
-            .filter(|agent| agent.terminal.is_none() && agent.role == AgentRole::Head)
+            .filter(|agent| agent.terminal.is_none() && agent.role.is_fonso())
             .ok_or_else(|| {
                 refuse(
                     "runner_head_unknown_agent",

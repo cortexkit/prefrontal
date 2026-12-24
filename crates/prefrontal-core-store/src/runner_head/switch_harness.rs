@@ -1,6 +1,6 @@
 use super::*;
 use crate::agent_move::json_error;
-use crate::agent_registry::ResidenceHarness;
+use crate::agent_registry::{AgentRegistryError, ResidenceHarness};
 use crate::inbox::{DndLayerKey, MoveHoldOwner};
 use crate::runner_head_typed::{discard_candidates_conn, initialize_admission_conn, PreparedPlan};
 use rusqlite::{Connection, Row, Transaction, TransactionBehavior};
@@ -170,12 +170,15 @@ pub(crate) fn record_landing(
 }
 
 fn source_epoch(c: &Connection, source: &RunnerHeadBinding) -> rusqlite::Result<Option<i64>> {
-    // A switch moves the head to a new session while its inbox is held for the move, and
-    // only a project head may change residence that way (agent_registry/runner_head_residence.rs).
-    // Hired heads have no move authority, so they are left out here.
+    // Refuse at the start whoever the residence change at the commit would refuse.
+    if !crate::agent_registry::load_agent(c, &source.agent_id)?
+        .is_some_and(|agent| agent.role.is_fonso())
+    {
+        return Ok(None);
+    }
     c.query_row("SELECT a.residence_epoch FROM agent a JOIN runner_head_binding b USING(agent_id)
         JOIN machine_binding m ON m.machine_id=a.residence_machine_id AND m.binding_kind='local'
-        WHERE a.agent_id=?1 AND a.terminal_reason IS NULL AND a.role IN ('assistant','workspace_head','head')
+        WHERE a.agent_id=?1 AND a.terminal_reason IS NULL
           AND a.residence_state='live' AND a.residence_harness=b.harness
           AND json_extract(a.residence_address_json,'$.session')=b.native_session
           AND b.harness=?2 AND b.native_session=?3 AND b.runner_module=?4 AND b.adopted_at_ms IS NOT NULL
@@ -567,16 +570,33 @@ impl AlfonsoCoreStore {
         id: &str,
         now: i64,
     ) -> Result<bool, CoreStoreError> {
+        Ok(match self.adopt_runner_head_switch(id, now)? {
+            Ok(adopted) => adopted,
+            Err(refused) => {
+                tracing::warn!(switch_id = id, code = refused.code(), %refused, "harness switch couldn't change the residence");
+                false
+            }
+        })
+    }
+
+    /// Make the new session the agent's home. `false` means the switch or the
+    /// agent changed meanwhile; an inner error names why the residence itself
+    /// can't change.
+    pub fn adopt_runner_head_switch(
+        &self,
+        id: &str,
+        now: i64,
+    ) -> Result<Result<bool, AgentRegistryError>, CoreStoreError> {
         self.with_conn(|c| {
             let tx = crate::board_generations::transaction_with_behavior(
                 c,
                 TransactionBehavior::Immediate,
             )?;
             let Some(switch) = load(&tx, id)? else {
-                return Ok(false);
+                return Ok(Ok(false));
             };
             let Some(mut binding) = switch.destination else {
-                return Ok(false);
+                return Ok(Ok(false));
             };
             let broca = switch.origin == SwitchOrigin::App && switch.target_harness == "broca";
             let admitted = if broca {
@@ -590,7 +610,7 @@ impl AlfonsoCoreStore {
                 switch.host_start_reply.is_some()
             };
             if binding.plan_identity.is_empty() || !admitted {
-                return Ok(false);
+                return Ok(Ok(false));
             }
             let agent = &switch.source.agent_id;
             let epoch = switch
@@ -598,7 +618,7 @@ impl AlfonsoCoreStore {
                 .checked_add(1)
                 .ok_or(rusqlite::Error::InvalidQuery)?;
             if binding.adopted_at_ms.is_some() {
-                return destination_is_live(&tx, &binding, epoch);
+                return destination_is_live(&tx, &binding, epoch).map(Ok);
             }
             if switch.phase != SwitchPhase::Open
                 || !switch.scope_staged
@@ -609,12 +629,12 @@ impl AlfonsoCoreStore {
                     .is_some_and(|app| app.point_of_no_return_at_ms.is_none())
                 || source_epoch(&tx, &switch.source)? != Some(switch.source_epoch)
             {
-                return Ok(false);
+                return Ok(Ok(false));
             }
             let Some(source) =
                 crate::agent_registry::load_agent(&tx, agent)?.and_then(|a| a.residence)
             else {
-                return Ok(false);
+                return Ok(Ok(false));
             };
             let mut destination = source.clone();
             destination.harness =
@@ -622,8 +642,7 @@ impl AlfonsoCoreStore {
             destination.epoch = epoch;
             let current: Value = serde_json::from_str(&source.address_json).map_err(json_error)?;
             destination.address_json = switched_address(current, &binding).to_string();
-            if self
-                .set_runner_head_residence_tx(
+            if let Err(refused) = self.set_runner_head_residence_tx(
                     &tx,
                     agent,
                     Some(&source),
@@ -632,9 +651,8 @@ impl AlfonsoCoreStore {
                     true,
                     false,
                 )?
-                .is_err()
             {
-                return Ok(false);
+                return Ok(Err(refused));
             }
             binding.adopted_at_ms = Some(now);
             tx.execute(
@@ -649,7 +667,7 @@ impl AlfonsoCoreStore {
                 ],
             )?;
             tx.commit_at(now)?;
-            Ok(true)
+            Ok(Ok(true))
         })
     }
 

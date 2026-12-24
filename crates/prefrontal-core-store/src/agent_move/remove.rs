@@ -87,6 +87,11 @@ pub(super) fn remove_members(
     }
     for (table, key, digest) in members {
         let table = membership::table(&table)?;
+        if table.name == "agent_purpose" {
+            // Its supervisor may live here and still read what the Fonso is for.
+            // When the Fonso comes back, the purpose it brings replaces this one.
+            continue;
+        }
         let Some(row) = membership::project(tx, table, &key).optional()? else {
             removed.kept_changed += 1;
             continue;

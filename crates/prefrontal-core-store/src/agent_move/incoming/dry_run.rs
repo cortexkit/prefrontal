@@ -18,7 +18,7 @@ use super::{
 };
 use crate::agent_move::{
     active_cut, leftover, load_cut, membership, MoveAdvanced, MoveContent, MoveHeader,
-    PrepareSource,
+    MoveIdentity, PrepareSource,
 };
 use crate::{AlfonsoCoreStore, CoreStoreError};
 
@@ -368,13 +368,7 @@ fn preconditions(
             "board_not_converted: board storage has not been converted on this computer",
         );
     }
-    let identity: Option<(Option<String>, i64, bool)> = c
-        .query_row(
-            "SELECT project_id,generation,terminal_reason IS NOT NULL FROM agent_identity_replica_agent WHERE agent_id=?1",
-            [agent],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )
-        .optional()?;
+    let identity = MoveIdentity::load(c, agent)?;
     let table = "agent_identity_replica_agent";
     match identity {
         None => report.refuse(
@@ -382,8 +376,9 @@ fn preconditions(
             agent,
             "identity_behind: this computer's identity replica has no row for the agent",
         ),
-        Some((project, generation, retired)) => {
-            if retired {
+        Some(identity) => {
+            let generation = identity.generation;
+            if identity.retired {
                 report.refuse(table, agent, "identity_changed: the agent is retired here");
             }
             if generation < header.generation {
@@ -396,14 +391,14 @@ fn preconditions(
                     ),
                 );
             }
-            if project.as_deref() != Some(header.project_id.as_str()) {
+            if identity.home().is_none() || identity.home() != header.home() {
                 report.refuse(
                     table,
                     agent,
                     format!(
-                        "identity_changed: the agent's project here is {}, the move's is {}",
-                        project.as_deref().unwrap_or("none"),
-                        header.project_id
+                        "identity_changed: the agent belongs to {:?} here, the move says {:?}",
+                        identity.home(),
+                        header.home()
                     ),
                 );
             }

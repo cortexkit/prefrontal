@@ -246,6 +246,58 @@ fn assert_board_move(harness: ResidenceHarness) {
     }
 }
 
+#[test]
+fn the_role_list_for_queries_matches_the_rule_for_rows() {
+    use rusqlite::Connection;
+    let listed = |role: &str| -> bool {
+        Connection::open_in_memory()
+            .unwrap()
+            .query_row(
+                concat!("SELECT ?1 IN ", crate::agent_registry::fonso_roles_sql!()),
+                [role],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    for role in [
+        AgentRole::Assistant,
+        AgentRole::WorkspaceHead,
+        AgentRole::Head,
+        AgentRole::Hiree,
+    ] {
+        assert_eq!(listed(role.as_str()), role.is_fonso(), "{role:?}");
+    }
+    assert!(!listed("worker"));
+}
+
+/// A chat imported into another harness keeps its session id, and its room
+/// seats have to follow whatever role the Fonso has.
+#[test]
+fn room_seats_follow_a_hired_and_a_c_level_fonso_to_another_harness() {
+    for role in [AgentRole::Hiree, AgentRole::WorkspaceHead] {
+        let (_dir, store, agent, old) = fixture_with_snapshot(true, |snapshot| {
+            let row = &mut snapshot.agents[0];
+            row.role = role;
+            if role == AgentRole::WorkspaceHead {
+                row.project_id = None;
+                row.workspace_id = Some("moving-workspace".into());
+            }
+        });
+        let room = channel(&store);
+        store
+            .set_runner_head_residence(&agent, Some(&old), &moved(&old), 20)
+            .unwrap();
+        let seats: Vec<String> = store
+            .with_read(|c| {
+                c.prepare("SELECT harness FROM room_members WHERE room_id=?1 AND session_id='ses_same-session'")?
+                    .query_map([&room], |r| r.get(0))?
+                    .collect()
+            })
+            .unwrap();
+        assert_eq!(seats, ["opencode2"], "{role:?}");
+    }
+}
+
 fn channel(store: &AlfonsoCoreStore) -> String {
     channel_at(store, &old_identity())
 }

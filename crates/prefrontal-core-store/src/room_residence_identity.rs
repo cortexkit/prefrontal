@@ -295,12 +295,16 @@ pub(crate) fn follow_flip(
     if let (Some(harness), Some(address)) =
         (flip.source_harness, flip.source_address_json.as_deref())
     {
-        let head: bool = conn.query_row(
-            "SELECT role='head' FROM agent WHERE agent_id=?1",
+        let fonso: bool = conn.query_row(
+            concat!(
+                "SELECT role IN ",
+                crate::agent_registry::fonso_roles_sql!(),
+                " FROM agent WHERE agent_id=?1"
+            ),
             [&flip.agent_id],
             |r| r.get(0),
         )?;
-        if head {
+        if fonso {
             follow_residence(
                 conn,
                 &flip.agent_id,

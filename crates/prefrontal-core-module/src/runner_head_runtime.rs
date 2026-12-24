@@ -1359,7 +1359,6 @@ impl ManagerRuntime {
         method: &str,
         port: Option<&dyn RunnerHeadPort>,
     ) -> Result<Value, ErrorBody> {
-        use prefrontal_core_store::agent_registry::AgentRole;
         #[derive(serde::Deserialize)]
         #[serde(deny_unknown_fields)]
         struct ImportRequest {
@@ -1429,7 +1428,7 @@ impl ManagerRuntime {
             });
         history_timing(&key, method, "agent_lookup", started, agent.is_ok());
         let agent = agent?;
-        if agent.role != AgentRole::Head {
+        if !agent.role.is_fonso() {
             return Err(refuse(
                 "runner_head_not_head",
                 "This agent isn't a head. History import and view installation move a head's session; workers never move.",

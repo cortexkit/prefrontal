@@ -14,6 +14,7 @@ use rusqlite::{params, Connection};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
+mod every_fonso;
 mod reverse_samples;
 mod sealed_commit;
 mod stall_notices;
@@ -167,6 +168,10 @@ struct Fake<'a> {
     start_failure: Mutex<Option<StartFailure>>,
     /// How many host starts find that a module changed its part of the plan.
     stale_starts: AtomicUsize,
+    new_session: &'static str,
+    source_epoch: i64,
+    /// The hold is gone once the runner took the chat over.
+    lose_hold_after_adopt: bool,
 }
 
 impl<'a> Fake<'a> {
@@ -183,6 +188,9 @@ impl<'a> Fake<'a> {
             land_during_compose: None,
             start_failure: Mutex::default(),
             stale_starts: AtomicUsize::new(0),
+            new_session: NEW,
+            source_epoch: 3,
+            lose_hold_after_adopt: false,
         }
     }
 
@@ -208,7 +216,7 @@ impl<'a> Fake<'a> {
     }
 
     async fn commit(&self, id: &str) -> Result<Value, ErrorBody> {
-        self.call(json!({"action":"commit","switch_id":id,"session_id":NEW}))
+        self.call(json!({"action":"commit","switch_id":id,"session_id":self.new_session}))
             .await
     }
 
@@ -413,7 +421,7 @@ impl SwitchRunner for Fake<'_> {
                 .unwrap()
                 .unwrap()
                 .bound_session,
-            Some(format!("{}:{NEW}", binding.harness))
+            Some(format!("{}:{}", binding.harness, self.new_session))
         );
         // Antigravity resumes a moved chat only with the head compaction preset.
         binding.plan = json!({"harness":binding.harness});
@@ -461,6 +469,13 @@ impl SwitchRunner for Fake<'_> {
         if self.refuse_adopt_once.swap(false, Ordering::SeqCst) {
             return Err(refuse("fixture", ""));
         }
+        if self.lose_hold_after_adopt {
+            let c = self.rig.conn();
+            c.execute_batch(
+                "DELETE FROM inbox_move_hold_claim; DELETE FROM inbox_dnd_layer WHERE layer='move_hold'",
+            )
+            .unwrap();
+        }
         Ok(())
     }
 
@@ -477,14 +492,14 @@ impl SwitchRunner for Fake<'_> {
         assert_eq!(residence.harness.as_str(), binding.harness);
         assert_eq!(
             serde_json::from_str::<Value>(&residence.address_json).unwrap()["session"],
-            NEW
+            self.new_session
         );
         Ok(())
     }
 
     async fn end_binding(&self, source: &RunnerHeadBinding, epoch: i64) -> Result<(), ErrorBody> {
         self.record("end_binding", source);
-        assert_eq!(epoch, 3);
+        assert_eq!(epoch, self.source_epoch);
         assert_eq!(
             self.rig.store.runner_head_binding(AGENT).unwrap().unwrap(),
             *source

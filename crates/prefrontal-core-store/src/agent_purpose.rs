@@ -87,6 +87,9 @@ impl AlfonsoCoreStore {
             let Some(role) = role else {
                 return Ok(Err(AgentPurposeError::AgentNotFound));
             };
+            // While the Fonso moves, its purpose is already on the way. Once it lives
+            // on another computer, only that one can change it.
+            crate::agent_move::agent_write(&tx, agent_id)?;
             if role == "hiree" && purpose.is_none() {
                 return Ok(Err(AgentPurposeError::Required));
             }

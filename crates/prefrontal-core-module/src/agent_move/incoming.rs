@@ -133,7 +133,7 @@ fn refused(agent: &str, refused: IncomingRefusal) -> ErrorBody {
             format!("Agent {agent} has not reached this computer's identity replica yet."),
         ),
         IdentityChanged => participant_failed(format!(
-            "Agent {agent} is retired or no longer belongs to the move's project."
+            "Agent {agent} is retired, or no longer belongs to the project or workspace it had when the move began."
         )),
         FlipInProgress => busy(
             agent,

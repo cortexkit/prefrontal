@@ -3,7 +3,7 @@ use serde_json::Value;
 
 use super::{
     active_cut, json_error, leftover, load_cut, membership, record_reply, MoveBindingPlan,
-    MoveCollision, MoveContent, MoveHeader,
+    MoveCollision, MoveContent, MoveHeader, MoveIdentity,
 };
 use crate::runner_head_typed::{
     conversion::clear_legacy_history_on_release, discard_candidates_conn,
@@ -229,21 +229,17 @@ fn preconditions(
         return Ok(Err(BoardNotConverted));
     }
     let agent = &header.agent_id;
-    let identity: Option<(Option<String>, i64, bool)> = c.query_row(
-        "SELECT project_id,generation,terminal_reason IS NOT NULL FROM agent_identity_replica_agent WHERE agent_id=?1",
-        [agent], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?)),
-    ).optional()?;
-    match identity {
-        Some((_, _, true)) => return Ok(Err(IdentityChanged)),
+    match MoveIdentity::load(c, agent)? {
+        Some(identity) if identity.retired => return Ok(Err(IdentityChanged)),
         None if activating => return Ok(Err(IdentityChanged)),
         None => return Ok(Err(IdentityBehind)),
-        Some((_, generation, false)) if !activating && generation < header.generation => {
+        Some(identity) if !activating && identity.generation < header.generation => {
             return Ok(Err(IdentityBehind))
         }
-        Some((project, _, false)) if project.as_deref() != Some(&header.project_id) => {
+        Some(identity) if identity.home().is_none() || identity.home() != header.home() => {
             return Ok(Err(IdentityChanged))
         }
-        _ => {}
+        Some(_) => {}
     }
     if crate::runner_head::switch_harness::switch_is_open(c, agent)?
         || active_cut(c, agent)?.is_some()

@@ -22,13 +22,18 @@ use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBe
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::agent_registry::AgentRole;
 use crate::{AlfonsoCoreStore, CoreStoreError};
 
 pub const FORMAT_V1: &str = "prefrontal-agent/1";
 pub const FORMAT_V2: &str = "prefrontal-agent/2";
 pub const FORMAT_V3: &str = "prefrontal-agent/3";
-pub const READ_FORMATS: [&str; 3] = [FORMAT_V1, FORMAT_V2, FORMAT_V3];
+pub const FORMAT_V4: &str = "prefrontal-agent/4";
+pub const READ_FORMATS: [&str; 4] = [FORMAT_V1, FORMAT_V2, FORMAT_V3, FORMAT_V4];
 // Format 3 carries the agent's saved configuration and local persona packages.
+// Format 4 adds what only some Fonsos have: a home in a workspace instead of a
+// project, and a purpose. A move is written in format 3 whenever that can say
+// everything about the Fonso, so an older computer can still receive it.
 pub const WRITE_FORMAT: &str = FORMAT_V3;
 
 /// Refusal for a write to an agent whose data is frozen while it moves to another computer.
@@ -90,7 +95,10 @@ pub struct MoveHeader {
     #[serde(default)]
     pub providers: Vec<MoveProvider>,
     pub generation: i64,
-    pub project_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_id: Option<String>,
     pub runner_module: String,
     pub harness: String,
     pub native_session: String,
@@ -101,6 +109,74 @@ pub struct MoveHeader {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inbox_hold_started_at_ms: Option<i64>,
     pub counts: std::collections::BTreeMap<String, usize>,
+}
+
+/// What the moving Fonso belongs to, and so where the other computer looks for
+/// the folder it works in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MoveHome<'a> {
+    Project(&'a str),
+    /// A C-level Fonso's (role `workspace_head`). It has no project.
+    Workspace(&'a str),
+}
+
+impl MoveHeader {
+    /// `None` when the header names no home, two homes, or a workspace in a
+    /// format that has none. Such a stream is damaged.
+    pub fn home(&self) -> Option<MoveHome<'_>> {
+        match (&self.project_id, &self.workspace_id) {
+            (Some(project), None) => Some(MoveHome::Project(project)),
+            (None, Some(workspace)) if self.format == FORMAT_V4 => {
+                Some(MoveHome::Workspace(workspace))
+            }
+            _ => None,
+        }
+    }
+
+    fn carries_configuration(&self) -> bool {
+        matches!(self.format.as_str(), FORMAT_V3 | FORMAT_V4)
+    }
+}
+
+/// Who may move, as this computer's copy of the agent identities knows it: a
+/// Fonso with its own chat, in the project or workspace its role gives it.
+struct MoveIdentity {
+    project_id: Option<String>,
+    workspace_id: Option<String>,
+    role: Option<AgentRole>,
+    generation: i64,
+    retired: bool,
+}
+
+impl MoveIdentity {
+    fn load(c: &Connection, agent: &str) -> rusqlite::Result<Option<Self>> {
+        c.query_row(
+            "SELECT project_id,workspace_id,role,generation,terminal_reason IS NOT NULL
+             FROM agent_identity_replica_agent WHERE agent_id=?1",
+            [agent],
+            |r| {
+                Ok(Self {
+                    project_id: r.get(0)?,
+                    workspace_id: r.get(1)?,
+                    role: AgentRole::parse(&r.get::<_, String>(2)?),
+                    generation: r.get(3)?,
+                    retired: r.get(4)?,
+                })
+            },
+        )
+        .optional()
+    }
+
+    fn is_fonso(&self) -> bool {
+        self.role.is_some_and(AgentRole::is_fonso)
+    }
+
+    fn home(&self) -> Option<MoveHome<'_>> {
+        match self.role.filter(|role| role.is_fonso())? {
+            AgentRole::WorkspaceHead => self.workspace_id.as_deref().map(MoveHome::Workspace),
+            _ => self.project_id.as_deref().map(MoveHome::Project),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -293,12 +369,25 @@ fn begin(
             "it has never started on a runner on this computer, so it has no chat to carry. Start it here first",
         ));
     };
-    let identity = tx.query_row(
-        "SELECT project_id,generation FROM agent_identity_replica_agent WHERE agent_id=?1 AND terminal_reason IS NULL",
-        [agent], |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, i64>(1)?)),
-    ).optional()?;
-    let Some((Some(project_id), generation)) = identity else {
+    let identity = MoveIdentity::load(tx, agent)?.filter(|identity| !identity.retired);
+    if identity
+        .as_ref()
+        .is_some_and(|identity| !identity.is_fonso())
+    {
+        return Ok(NotExportable("it isn't a Fonso with its own chat"));
+    }
+    let Some((home, identity)) = identity
+        .as_ref()
+        .and_then(|identity| Some((identity.home()?, identity)))
+    else {
         return Ok(NotExportable("no_live_project_identity"));
+    };
+    let format = if options.format == WRITE_FORMAT
+        && (matches!(home, MoveHome::Workspace(_)) || membership::has_purpose(tx, agent)?)
+    {
+        FORMAT_V4
+    } else {
+        options.format
     };
     let residence = tx.query_row(
         "SELECT r.residence_state,r.residence_harness,r.residence_address_json,r.residence_epoch,m.binding_kind,r.residence_machine_id
@@ -370,13 +459,20 @@ fn begin(
     let mut providers = move_providers(&plan);
     missing_tools::annotate_export(tx, agent, &plan, &mut providers)?;
     let mut header = MoveHeader {
-        format: options.format.into(),
+        format: format.into(),
         agent_id: agent.into(),
         cut_id: cut.into(),
         origin_machine_id,
         providers,
-        generation,
-        project_id,
+        generation: identity.generation,
+        project_id: match home {
+            MoveHome::Project(id) => Some(id.into()),
+            MoveHome::Workspace(_) => None,
+        },
+        workspace_id: match home {
+            MoveHome::Project(_) => None,
+            MoveHome::Workspace(id) => Some(id.into()),
+        },
         runner_module,
         harness,
         native_session,

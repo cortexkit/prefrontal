@@ -2,7 +2,9 @@ use super::*;
 use crate::agent_move::incoming::{self, MoveAdoption};
 use crate::agent_move::MoveReceiver;
 use cortexkit_role_agent_data::errors::{ErrorBody as MoveError, RefusalCode};
-use prefrontal_core_store::agent_move::{MoveCheckoutPlan, MoveContent, MoveHeader, MovePlanItem};
+use prefrontal_core_store::agent_move::{
+    MoveCheckoutPlan, MoveContent, MoveHeader, MoveHome, MovePlanItem,
+};
 use prefrontal_core_store::runner_head::RunnerHeadBinding;
 
 impl ManagerRuntime {
@@ -225,6 +227,26 @@ impl MoveReceiver for ManagerRuntime {
 
     async fn checkout(&self, header: &MoveHeader) -> Result<String, MoveError> {
         use crate::projects_consumer::{ProjectAdmission, ProjectResolveVia};
+        let project_id = match header.home() {
+            Some(MoveHome::Project(id)) => id,
+            Some(MoveHome::Workspace(id)) => {
+                return self
+                    .approved_workspace_start_root(id, None)
+                    .await
+                    .map_err(|error| {
+                        if error.code == "project_identity_unavailable" {
+                            unavailable(error.message)
+                        } else {
+                            incoming::participant_failed(error.message)
+                        }
+                    });
+            }
+            None => {
+                return Err(incoming::participant_failed(
+                    "The move names no project or workspace for this Fonso.",
+                ))
+            }
+        };
         let projects = self.projects_consumer();
         let catalog = projects
             .enumerate()
@@ -234,7 +256,7 @@ impl MoveReceiver for ManagerRuntime {
         for project in catalog
             .projects
             .into_iter()
-            .filter(|project| project.project_id == header.project_id && !project.implicit)
+            .filter(|project| project.project_id == project_id && !project.implicit)
         {
             for root in project.roots.into_iter().chain(
                 project
@@ -258,11 +280,11 @@ impl MoveReceiver for ManagerRuntime {
                 }
                 match projects.resolve_admission(&root, None).await {
                     ProjectAdmission::Resolved {
-                        project_id,
+                        project_id: resolved,
                         via: ProjectResolveVia::Registered,
                         gone,
                         ..
-                    } if project_id == header.project_id && gone != Some(true) => {
+                    } if resolved == project_id && gone != Some(true) => {
                         checkouts.insert(root);
                     }
                     ProjectAdmission::Unavailable { cause } => {
@@ -274,14 +296,13 @@ impl MoveReceiver for ManagerRuntime {
                 }
             }
         }
-        let project = &header.project_id;
         match checkouts.len() {
             1 => Ok(checkouts.into_iter().next().expect("one checkout")),
             0 => Err(incoming::participant_failed(format!(
-                "No checkout of project {project} is registered on this computer."
+                "No checkout of project {project_id} is registered on this computer."
             ))),
             _ => Err(incoming::participant_failed(format!(
-                "More than one checkout of project {project} is registered on this computer."
+                "More than one checkout of project {project_id} is registered on this computer."
             ))),
         }
     }

@@ -39,6 +39,8 @@ pub(super) struct Receiver {
     /// without `harness.host_start`.
     model_runner: Mutex<Option<Arc<model_runner::ModelRunner>>>,
     scope_changes: AtomicUsize,
+    /// When set, this runtime finds the folder, as in the running module.
+    pub(super) folders: Option<Arc<crate::manager_runtime::ManagerRuntime>>,
 }
 
 impl Receiver {
@@ -60,6 +62,7 @@ impl Receiver {
             catalog: None,
             model_runner: Mutex::default(),
             scope_changes: AtomicUsize::new(0),
+            folders: None,
         }
     }
 
@@ -92,8 +95,11 @@ impl MoveReceiver for Receiver {
     fn prepared_plan(&self, _: &str) -> Result<PathBuf, ErrorBody> {
         Ok(self.path.clone())
     }
-    async fn checkout(&self, _: &MoveHeader) -> Result<String, ErrorBody> {
+    async fn checkout(&self, header: &MoveHeader) -> Result<String, ErrorBody> {
         self.check("checkout")?;
+        if let Some(runtime) = &self.folders {
+            return runtime.checkout(header).await;
+        }
         Ok(self.root.to_str().unwrap().into())
     }
     async fn preflight(

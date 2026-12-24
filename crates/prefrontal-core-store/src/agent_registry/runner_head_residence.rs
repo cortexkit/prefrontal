@@ -148,6 +148,9 @@ impl AlfonsoCoreStore {
             Ok(agent) => agent,
             Err(error) => return Ok(Err(error)),
         };
+        if !agent.role.is_fonso() {
+            return Ok(Err(AgentRegistryError::RoleCannotMove { role: agent.role }));
+        }
         if agent.residence.as_ref() != expected {
             return Ok(Err(AgentRegistryError::ResidenceChanged));
         }
@@ -159,11 +162,9 @@ impl AlfonsoCoreStore {
                 |row| row.get::<_, bool>(0),
             )?
         {
-            return Ok(Err(AgentRegistryError::ResidenceBusy));
+            return Ok(Err(AgentRegistryError::MoveHoldMissing));
         }
-        if !(agent.role == AgentRole::Head
-            || (!require_move_hold && matches!(agent.role, AgentRole::Hiree | AgentRole::WorkspaceHead)))
-            || expected.is_some_and(|residence| residence.state != ResidenceState::Live)
+        if expected.is_some_and(|residence| residence.state != ResidenceState::Live)
             || tx.query_row(
                 "SELECT EXISTS(SELECT 1 FROM residence_flip WHERE agent_id=?1 AND phase NOT IN ('completed','quarantined','failed'))",
                 [agent_id], |row| row.get::<_, bool>(0),

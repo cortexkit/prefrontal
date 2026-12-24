@@ -1,5 +1,6 @@
 use super::*;
 use crate::runner_head::{self, ModelRef, StartFailure};
+use prefrontal_core_store::agent_registry::AgentRegistryError;
 use prefrontal_core_store::runner_head::switch_harness::{
     switched_address, HarnessSwitch, PlanPin, StartSwitch, SwitchHistory, SwitchOrigin, SwitchPhase,
 };
@@ -372,7 +373,13 @@ async fn commit(
             if app { return error; }
             refuse("runner_head_switch_adopt_failed", "Adopting the new session isn't confirmed yet. Commit again; the switch can only go forward now.")
         })?;
-        changed(store.confirm_runner_head_switch_adopted(id, now()))?;
+        if !store
+            .adopt_runner_head_switch(id, now())
+            .map_err(store_error)?
+            .map_err(residence_refused)?
+        {
+            return Err(switch_changed());
+        }
         destination = load(store, id)?.destination.ok_or_else(switch_changed)?;
     }
     runner.register(&destination).await.map_err(|error| {
@@ -482,6 +489,14 @@ fn switch_changed() -> ErrorBody {
         "runner_head_switch_changed",
         "The switch or the agent's residence changed while commit ran. Commit again.",
     )
+}
+
+fn residence_refused(error: AgentRegistryError) -> ErrorBody {
+    refuse(
+        "runner_head_switch_residence_refused",
+        format!("The new chat is ready, but this Fonso couldn't be moved to it: {error}."),
+    )
+    .with_detail(json!({"reason": error.code()}))
 }
 
 fn store_error<T>(_: T) -> ErrorBody {

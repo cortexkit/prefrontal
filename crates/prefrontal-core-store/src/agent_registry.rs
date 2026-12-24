@@ -115,7 +115,7 @@ pub(crate) const SET_PEER_OUTBOX_CONTEXT_SQL: &str = "UPDATE bus_outbox SET cont
 // Apply the index after the registry chain has finished rebuilding peer_messages.
 /// The SQL list of agent roles that are heads, for `role IN` filters. A hired
 /// Alfonso is a full head: it has its own inbox, board and runner plan, though
-/// no operator or move authority (those checks live elsewhere). Queries that
+/// no operator authority (those checks live elsewhere). Queries that
 /// select heads use this one list so a role can't be left out of some of them.
 /// It is a macro, not a `const`, so `concat!` can build SQL constants from it.
 macro_rules! head_roles_sql {
@@ -124,6 +124,14 @@ macro_rules! head_roles_sql {
     };
 }
 pub(crate) use head_roles_sql;
+
+/// The roles [`AgentRole::is_fonso`] accepts, for `role IN` filters.
+macro_rules! fonso_roles_sql {
+    () => {
+        "('head','hiree','workspace_head')"
+    };
+}
+pub(crate) use fonso_roles_sql;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -144,13 +152,25 @@ impl AgentRole {
         }
     }
 
-    fn parse(value: &str) -> Option<Self> {
+    pub(crate) fn parse(value: &str) -> Option<Self> {
         match value {
             "assistant" => Some(Self::Assistant),
             "workspace_head" => Some(Self::WorkspaceHead),
             "head" => Some(Self::Head),
             "hiree" => Some(Self::Hiree),
             _ => None,
+        }
+    }
+
+    /// Whether an agent of this role is a Fonso with a chat of its own on a
+    /// runner. This one rule decides who can start on a runner, switch its
+    /// harness, move to another computer and have its history imported. A new
+    /// role has to be sorted here before any of that is open to it. Workers
+    /// aren't agents, so they have no role and never pass.
+    pub fn is_fonso(self) -> bool {
+        match self {
+            Self::Head | Self::Hiree | Self::WorkspaceHead => true,
+            Self::Assistant => false,
         }
     }
 }
@@ -450,6 +470,12 @@ pub enum AgentRegistryError {
     },
     IdempotencyConflict,
     ResidenceBusy,
+    /// Only a Fonso has a residence on a runner that can change.
+    RoleCannotMove {
+        role: AgentRole,
+    },
+    /// The change needs the inbox held for a move, and no such hold is active.
+    MoveHoldMissing,
     ResidenceChanged,
     ResidenceMismatch,
     RegistryDeliveryRefusal {
@@ -486,6 +512,8 @@ impl AgentRegistryError {
             Self::MergeTargetNotLive { .. } => "merge_target_not_live",
             Self::IdempotencyConflict => "idempotency_conflict",
             Self::ResidenceBusy => "residence_busy",
+            Self::RoleCannotMove { .. } => "role_cannot_move",
+            Self::MoveHoldMissing => "move_hold_missing",
             Self::ResidenceChanged => "residence_changed",
             Self::ResidenceMismatch => "residence_mismatch",
             Self::RegistryDeliveryRefusal { .. } => "peer_delivery_refused",
@@ -549,6 +577,14 @@ impl fmt::Display for AgentRegistryError {
                 write!(formatter, "idempotency key was reused with different input")
             }
             Self::ResidenceBusy => write!(formatter, "agent has a nonterminal residence flip"),
+            Self::RoleCannotMove { role } => write!(
+                formatter,
+                "an agent with the role {} isn't a Fonso with its own chat, so it can't switch or move",
+                role.as_str()
+            ),
+            Self::MoveHoldMissing => {
+                write!(formatter, "agent's inbox isn't held for a move, or the hold ran out")
+            }
             Self::ResidenceChanged => {
                 write!(formatter, "agent residence no longer matches the request")
             }

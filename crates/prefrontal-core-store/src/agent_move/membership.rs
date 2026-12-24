@@ -5,7 +5,7 @@ use rusqlite::{params, types::ValueRef, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{board, json_error, MoveHeader, FORMAT_V3};
+use super::{board, json_error, MoveHeader, FORMAT_V4};
 use crate::ask::{AskArtifactPointer, AskAttachment, AskThreadEntry};
 use crate::startup_indexes::HEAD_ASK_SIDEKICKS;
 
@@ -81,6 +81,22 @@ const LOCAL_PERSONA: Table = Table {
     order: "agent_id",
 };
 
+/// What the Fonso is for. Format 4 carries it.
+const PURPOSE: Table = Table {
+    name: "agent_purpose",
+    key: "agent_id",
+    columns: "agent_id,purpose",
+    order: "agent_id",
+};
+
+pub(super) fn has_purpose(c: &Connection, agent: &str) -> rusqlite::Result<bool> {
+    c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM agent_purpose WHERE agent_id=?1 AND purpose IS NOT NULL)",
+        [agent],
+        |r| r.get(0),
+    )
+}
+
 const ASK_KEEP_TABLES: &[Table] = &[
     Table::all("ask_kept_for_later", "request_id"),
     Table::all("ask_stale_nudge", "request_id"),
@@ -90,7 +106,7 @@ pub(super) fn table(name: &str) -> rusqlite::Result<&'static Table> {
     TABLES
         .iter()
         .chain(CONFIGURATION_TABLES)
-        .chain(std::iter::once(&LOCAL_PERSONA))
+        .chain([&LOCAL_PERSONA, &PURPOSE])
         .chain(ASK_KEEP_TABLES)
         .chain(board::TABLES)
         .find(|table| table.name == name)
@@ -318,7 +334,11 @@ fn select_members(
     ] {
         keys(c, &mut out, table, "agent_id=?1", agent)?;
     }
-    if header.format == FORMAT_V3 {
+    if header.format == FORMAT_V4 {
+        let predicate = "agent_id=?1 AND purpose IS NOT NULL";
+        keys(c, &mut out, PURPOSE.name, predicate, agent)?;
+    }
+    if header.carries_configuration() {
         keys(c, &mut out, LOCAL_PERSONA.name, "agent_id=?1", agent)?;
         for table in CONFIGURATION_TABLES {
             keys(c, &mut out, table.name, "agent_id=?1", agent)?;
@@ -386,7 +406,7 @@ fn select_members(
         ] {
             keys(c, &mut out, table, "request_id=?1", &ask)?;
         }
-        if header.format == FORMAT_V3 {
+        if header.carries_configuration() {
             for table in ASK_KEEP_TABLES {
                 keys(c, &mut out, table.name, "request_id=?1", &ask)?;
             }

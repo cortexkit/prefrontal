@@ -10,7 +10,8 @@
           "reads": [
             "prefrontal-agent/1",
             "prefrontal-agent/2",
-            "prefrontal-agent/3"
+            "prefrontal-agent/3",
+            "prefrontal-agent/4"
           ],
           "writes": {
             "agent": "prefrontal-agent/3"

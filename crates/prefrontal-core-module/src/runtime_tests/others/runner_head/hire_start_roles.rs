@@ -361,7 +361,7 @@ async fn runner_head_plan_controls_accept_started_hires_and_workspace_heads() {
 }
 
 #[tokio::test]
-async fn started_roles_get_their_own_residence_scope_and_board_but_cannot_move() {
+async fn started_roles_get_their_own_residence_scope_and_board_and_move_while_held() {
     use prefrontal_core::rooms::types::RoomIdentity;
     use prefrontal_core_store::inbox::{DndLayerKey, InboxTarget, RUNNER_HEAD_ADAPTER};
 
@@ -417,29 +417,24 @@ async fn started_roles_get_their_own_residence_scope_and_board_but_cannot_move()
             .unwrap();
         assert_eq!(board.agent_id, agent);
 
+        let mut destination = residence.clone();
+        destination.epoch += 1;
+        destination.address_json = json!({"project_root":root, "session":"ses_move"}).to_string();
+        let change = || {
+            backend
+                .store
+                .set_held_runner_head_residence(agent, &residence, &destination, now)
+        };
+        assert_eq!(change(), Err(AgentRegistryError::MoveHoldMissing));
         assert!(backend
             .store
             .inbox_dnd_set(&DndLayerKey::MoveHold(agent.into()), now + 60_000, now)
             .unwrap()
             .is_ok());
-        let mut destination = residence.clone();
-        destination.epoch += 1;
-        destination.address_json = json!({"session":"ses_move", "project_root":root}).to_string();
-        assert!(matches!(
-            backend
-                .store
-                .set_held_runner_head_residence(agent, &residence, &destination, now),
-            Err(AgentRegistryError::ResidenceBusy)
-        ));
-        assert_eq!(
-            backend
-                .store
-                .get_agent_row(agent)
-                .unwrap()
-                .unwrap()
-                .residence,
-            Some(residence)
-        );
+        assert_eq!(change(), Ok(()));
+        let moved = backend.store.get_agent_row(agent).unwrap().unwrap();
+        assert_eq!(moved.residence, Some(destination.clone()));
+        assert_eq!(moved.project_id, row.project_id);
     }
     let fleet = backend
         .store

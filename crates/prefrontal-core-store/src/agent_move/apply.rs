@@ -9,7 +9,7 @@ use serde_json::Value;
 use super::{
     board, json_error,
     membership::{self, Record, Row, Table, ASK_ROUTING_COLUMNS},
-    rooms, MoveBlob, MoveHeader, FORMAT_V2, FORMAT_V3, READ_FORMATS,
+    rooms, MoveBlob, MoveHeader, FORMAT_V2, FORMAT_V4, READ_FORMATS,
 };
 use crate::agent_configuration::{replay::StoredConfigurationReceipt, valid_tool_names};
 use crate::local_persona::{self, LocalPersonaBytes};
@@ -168,7 +168,7 @@ impl MoveContent {
                 "ask_requests" => matches(&row, "asker_agent_id", agent) && null(&row, "task_id"),
                 "ask_tool_completion" => null(&row, "state"),
                 "ask_artifact" | "ask_artifact_replacement" | "ask_photo_response" => true,
-                "ask_kept_for_later" | "ask_stale_nudge" => header.format == FORMAT_V3,
+                "ask_kept_for_later" | "ask_stale_nudge" => header.carries_configuration(),
                 "review_round" | "review_note" | "review_reply" | "review_send"
                 | "review_event" => true,
                 "inbox_item" => {
@@ -188,7 +188,7 @@ impl MoveContent {
                     matches(&row, "target_kind", "head") && matches(&row, "target_id", agent)
                 }
                 "agent_delivery" => {
-                    matches!(header.format.as_str(), FORMAT_V2 | FORMAT_V3)
+                    (header.format == FORMAT_V2 || header.carries_configuration())
                         && matches(&row, "agent_id", agent)
                         && delivery_body(&row).is_ok()
                 }
@@ -198,10 +198,11 @@ impl MoveContent {
                 | "agent_catalog_flow_desired"
                 | "agent_catalog_flow_outcome"
                 | "agent_legacy_flow_rewrite" => {
-                    header.format == FORMAT_V3 && matches(&row, "agent_id", agent)
+                    header.carries_configuration() && matches(&row, "agent_id", agent)
                 }
+                "agent_purpose" => header.format == FORMAT_V4 && matches(&row, "agent_id", agent),
                 "agent_local_persona" => {
-                    header.format == FORMAT_V3
+                    header.carries_configuration()
                         && matches(&row, "agent_id", agent)
                         && local_persona_bytes(&row)?.checked_package().is_some()
                 }
@@ -765,7 +766,12 @@ impl CarriedRow {
             // A computer could mark a Fonso's old flow choices as handled while the
             // Fonso lived elsewhere. That mark holds nothing of the Fonso's own, and
             // `apply_import` replaces it with what was carried.
-            "agent_runtime" | "review_event" | "agent_legacy_flow_rewrite" => return Ok(false),
+            //
+            // A purpose here is one the Fonso left behind when it moved away. The
+            // carried one is newer and replaces it.
+            "agent_runtime" | "review_event" | "agent_legacy_flow_rewrite" | "agent_purpose" => {
+                return Ok(false)
+            }
             // `known_here` makes room for these.
             "inbox_receipt"
             | "inbox_dnd_interval"
@@ -899,7 +905,7 @@ impl CarriedRow {
     fn insert(&self, tx: &Transaction<'_>, row: &Row) -> rusqlite::Result<()> {
         let columns = row.keys().map(String::as_str).collect::<Vec<_>>();
         let placeholders = vec!["?"; columns.len()].join(",");
-        let update = if self.table.name == "agent_runtime" {
+        let update = if matches!(self.table.name, "agent_runtime" | "agent_purpose") {
             let assignments = columns
                 .iter()
                 .filter(|name| **name != "agent_id")
