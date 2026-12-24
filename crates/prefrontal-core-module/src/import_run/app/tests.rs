@@ -4,7 +4,7 @@ mod owners;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use std::{fs, future};
@@ -78,6 +78,7 @@ impl Fixture {
             store: &self.store,
             sources: self.fixed.as_ref(),
             kick: &|| {},
+            missing: Arc::new(|_| false),
         }
     }
 
@@ -532,6 +533,7 @@ async fn real_handler_samples() {
     capture_runs(&mut samples).await;
     knowledge::capture(&mut samples).await;
     capture_sprouts_avatar(&mut samples).await;
+    capture_installing_persona(&mut samples).await;
     capture_create_stops(&mut samples).await;
     capture_retries(&mut samples).await;
     capture_route_refusals(&mut samples).await;
@@ -555,6 +557,62 @@ async fn import_without_avatar_version_preserves_the_seeded_avatar() {
     let avatar = f.store.get_agent_avatar(HEAD).unwrap().unwrap();
     assert_eq!(avatar.genome, "cd".repeat(1024));
     assert_eq!(avatar.version, Some(2));
+}
+
+#[tokio::test]
+async fn a_chat_names_the_persona_it_waits_for_until_its_fonso_exists() {
+    let f = Fixture::new();
+    let id = text(&f.start(f.params()).await.unwrap(), "importId");
+    let is_missing = Arc::new(AtomicBool::new(true));
+    let missing: MissingPersona = {
+        let is_missing = is_missing.clone();
+        Arc::new(move |package| {
+            assert_eq!(package, "@cortexkit/persona-swe-head");
+            is_missing.load(Ordering::SeqCst)
+        })
+    };
+    let installing = |step, agent: Option<&str>| {
+        let mut run = f.store.import_run(&id).unwrap().unwrap();
+        let head = f.head_id(&id);
+        let row = run.rows.iter_mut().find(|row| row.row_id == head).unwrap();
+        row.state = ImportRowState::Running;
+        row.step = step;
+        row.agent_id = agent.map(str::to_owned);
+        let view = run_view(&run, &missing);
+        let rows = view["rows"].as_array().unwrap();
+        rows.iter().find(|row| row["rowId"] == head).unwrap()["installing"].clone()
+    };
+    assert_eq!(
+        installing(ImportStep::Create, None),
+        json!({"package": "@cortexkit/persona-swe-head"})
+    );
+    assert!(installing(ImportStep::Check, None).is_null());
+    assert!(installing(ImportStep::Create, Some(HEAD)).is_null());
+    is_missing.store(false, Ordering::SeqCst);
+    assert!(installing(ImportStep::Create, None).is_null());
+}
+
+async fn capture_installing_persona(samples: &mut Samples) {
+    let f = Fixture::new();
+    let id = text(&f.start(f.params()).await.unwrap(), "importId");
+    let mut run = f.store.import_run(&id).unwrap().unwrap();
+    let head = f.head_id(&id);
+    for row in &mut run.rows {
+        if row.row_id == head {
+            row.state = ImportRowState::Running;
+            row.step = ImportStep::Create;
+        } else if row.role.is_none() {
+            row.state = ImportRowState::Done;
+        }
+    }
+    let missing: MissingPersona = Arc::new(|_| true);
+    samples.add(
+        "status-installing-persona",
+        "import.status",
+        json!({"importId": id}),
+        vec![json!({"import": run_view(&run, &missing)})],
+        &f.root,
+    );
 }
 
 async fn capture_sprouts_avatar(samples: &mut Samples) {

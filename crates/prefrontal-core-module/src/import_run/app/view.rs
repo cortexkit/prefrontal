@@ -4,6 +4,7 @@ use prefrontal_core_store::import_run::{
     ImportRunState, ImportStep, ImportWatch,
 };
 use serde_json::{json, Value};
+use std::sync::Arc;
 
 use super::{Refusal, Reply};
 
@@ -30,10 +31,14 @@ const PREPARED_CHAT_STEPS: [ImportStep; 9] = [
     ImportStep::Adopt,
 ];
 
+/// Whether a persona's package still has to be installed on this computer.
+pub(super) type MissingPersona = Arc<dyn Fn(&str) -> bool + Send + Sync>;
+
 pub(super) fn row_view(
     projects: &[FrozenProject],
     row: &ImportRowSnapshot,
     blocked_by_head: bool,
+    missing: &MissingPersona,
 ) -> Value {
     let names: &[ImportStep] = match row.role {
         None => &[ImportStep::Knowledge],
@@ -87,6 +92,15 @@ pub(super) fn row_view(
         view["agentId"] = json!(row.agent_id);
         view["supervisorAgentId"] = json!(row.supervisor_agent_id);
         view["waitingOn"] = json!(row.waiting_on);
+        // Creating the first Fonso installs its persona. The others wait for it.
+        if row.state == ImportRowState::Running
+            && row.step == ImportStep::Create
+            && row.agent_id.is_none()
+            && pick.persona.starts_with('@')
+            && missing(&pick.persona)
+        {
+            view["installing"] = json!({"package": pick.persona});
+        }
     }
     if let Some(brought) = row.brought {
         view["brought"] = json!({"memories": brought.memories, "notes": brought.notes});
@@ -105,7 +119,7 @@ pub(super) fn row_view(
     view
 }
 
-pub(super) fn run_view(run: &ImportRun) -> Value {
+pub(super) fn run_view(run: &ImportRun, missing: &MissingPersona) -> Value {
     let stopped_heads = run
         .rows
         .iter()
@@ -121,7 +135,7 @@ pub(super) fn run_view(run: &ImportRun) -> Value {
         "startedAtMs": run.started_at_ms, "endedAtMs": run.ended_at_ms,
         "rows": run.rows.iter().map(|row| {
             let blocked = row.waiting_on.as_deref().is_some_and(|id| stopped_heads.contains(id));
-            row_view(&run.projects, &row.into(), blocked)
+            row_view(&run.projects, &row.into(), blocked, missing)
         }).collect::<Vec<_>>(),
     })
 }
@@ -132,22 +146,24 @@ pub(super) struct Watch {
     ended: bool,
     projects: Vec<FrozenProject>,
     subscription: ImportWatch,
+    missing: MissingPersona,
 }
 
 impl Watch {
-    pub(super) fn new(run: ImportRun, subscription: ImportWatch) -> Self {
+    pub(super) fn new(run: ImportRun, subscription: ImportWatch, missing: MissingPersona) -> Self {
         Self {
             projects: run.projects.clone(),
             initial: Some(run),
             terminal: None,
             ended: false,
             subscription,
+            missing,
         }
     }
 
     pub(super) async fn next(&mut self) -> Reply<Option<Value>> {
         if let Some(run) = self.initial.take() {
-            let view = run_view(&run);
+            let view = run_view(&run, &self.missing);
             if run.state != ImportRunState::Running {
                 self.terminal = Some(view.clone());
             }
@@ -167,11 +183,11 @@ impl Watch {
             .ok_or_else(|| Refusal::new("watch_lagged"))?;
         Ok(Some(match change.as_ref() {
             ImportChange::Row(row) => {
-                json!({"kind": "row", "row": row_view(&self.projects, row, false)})
+                json!({"kind": "row", "row": row_view(&self.projects, row, false, &self.missing)})
             }
             ImportChange::Run(run) => {
                 self.ended = run.state != ImportRunState::Running;
-                json!({"kind": "import", "import": run_view(run)})
+                json!({"kind": "import", "import": run_view(run, &self.missing)})
             }
         }))
     }

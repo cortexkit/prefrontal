@@ -18,7 +18,7 @@ use subc_protocol::manifest::{ManagementOperation, ManagementOperationKind, Oper
 use crate::{CoreHandler, CoreState, DecodedRequest, RouteContext};
 
 pub(super) use coordinator::Wake;
-use view::{row_view, run_view, Watch};
+use view::{row_view, run_view, MissingPersona, Watch};
 
 #[derive(Clone, Copy)]
 enum Op {
@@ -108,6 +108,12 @@ impl<'a> Request<'a> {
                 if let Some(wake) = state._background_tasks.import_runs.get() {
                     wake.signal();
                 }
+            },
+            missing: {
+                let manager = state.manager.clone();
+                std::sync::Arc::new(move |package| {
+                    manager.installed_packages().persona(package).is_none()
+                })
             },
         };
         let params = self.params.clone();
@@ -262,6 +268,7 @@ struct Ops<'a> {
     store: &'a AlfonsoCoreStore,
     sources: &'a dyn Sources,
     kick: &'a (dyn Fn() + Sync),
+    missing: MissingPersona,
 }
 
 impl Ops<'_> {
@@ -272,7 +279,7 @@ impl Ops<'_> {
             .import_run(&import_id)
             .map_err(store_error)?
             .ok_or_else(|| Refusal::new("import_not_found"))?;
-        Ok(json!({"import": run_view(&run)}))
+        Ok(json!({"import": run_view(&run, &self.missing)}))
     }
 
     fn list(&self, params: Value) -> Reply<Value> {
@@ -281,7 +288,9 @@ impl Ops<'_> {
         struct Empty {}
         let Empty {} = parse(params)?;
         let runs = self.store.list_import_runs().map_err(store_error)?;
-        Ok(json!({"imports": runs.iter().map(run_view).collect::<Vec<_>>()}))
+        Ok(
+            json!({"imports": runs.iter().map(|run| run_view(run, &self.missing)).collect::<Vec<_>>()}),
+        )
     }
 
     fn retry(&self, params: Value) -> Reply<Value> {
@@ -305,7 +314,7 @@ impl Ops<'_> {
             .import_run(&import_id)
             .map_err(store_error)?
             .ok_or_else(|| Refusal::new("import_not_found"))?;
-        Ok(json!({"row": row_view(&run.projects, &(&row).into(), false)}))
+        Ok(json!({"row": row_view(&run.projects, &(&row).into(), false, &self.missing)}))
     }
 
     fn watch(&self, params: Value) -> Reply<Watch> {
@@ -315,6 +324,6 @@ impl Ops<'_> {
             .watch_import_run(&import_id)
             .map_err(store_error)?
             .ok_or_else(|| Refusal::new("import_not_found"))?;
-        Ok(Watch::new(run, subscription))
+        Ok(Watch::new(run, subscription, self.missing.clone()))
     }
 }
