@@ -151,6 +151,13 @@ impl ObservedRunCatalog {
             if tools.iter().any(|tool| tool.module == observation.provider) {
                 continue;
             }
+            // These modules offer programs nothing by design.
+            if matches!(
+                observation.cause,
+                "no_tool_provider_claim" | "no_run_capability"
+            ) {
+                continue;
+            }
             if before_config.contains(&observation.provider) {
                 observation.cause = "filtered_by_live_config";
             }
@@ -255,6 +262,8 @@ fn head_program_catalog_remembers_only_empty_provider_warnings() {
                     observe("omitted", "empty_reply"),
                     observe("kept", "empty_reply"),
                     observe("omitted", "catalog_refused"),
+                    observe("no-tools", "no_tool_provider_claim"),
+                    observe("not-for-programs", "no_run_capability"),
                 ],
                 ..Default::default()
             },
