@@ -13,7 +13,7 @@ const ONE_MIB: usize = 1_048_576;
 
 struct UploadWire {
     daemon: TcpStream,
-    serving: tokio::task::JoinHandle<Result<(), SubcModuleError>>,
+    serving: tokio::task::JoinHandle<Result<(), subc_client_rs::SubcModuleError>>,
     root: PathBuf,
     corr: u64,
 }
