@@ -1156,7 +1156,7 @@ impl ManagerRuntime {
             return Err(refuse("invalid_params", "agent_id, provider and model can't be blank, and neither can variant when it's sent."));
         }
         let _guard = crate::runner_head_refresh::head_lock(&request.agent_id).await;
-        self.refuse_moving_runner_head(&request.agent_id)?;
+        self.refuse_change_of_moving_runner_head(&request.agent_id)?;
         let binding = self.plan_control_binding(&request.agent_id, PlanControl::SetModel)?;
         let adopt = AdoptRequest {
             agent_id: request.agent_id.clone(),

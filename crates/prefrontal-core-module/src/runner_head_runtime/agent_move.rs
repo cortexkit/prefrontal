@@ -7,6 +7,15 @@ use prefrontal_core_store::agent_move::{
 };
 use prefrontal_core_store::runner_head::RunnerHeadBinding;
 
+fn head_is_moving() -> ErrorBody {
+    let mut error = refuse(
+        "agent_move_frozen",
+        prefrontal_core_store::agent_move::FROZEN_REFUSAL,
+    );
+    error.detail = Some(json!({"retryable":true}));
+    error
+}
+
 impl ManagerRuntime {
     pub(super) fn refuse_reserved_runner_head(&self, agent: &str) -> Result<(), ErrorBody> {
         if self.store.runner_head_switch_open(agent).map_err(|_| {
@@ -20,9 +29,9 @@ impl ManagerRuntime {
         self.refuse_moving_runner_head(agent)
     }
 
-    /// Refuse a change to a head that is moving to another computer, or that
-    /// has already left this one.
-    pub(super) fn refuse_moving_runner_head(&self, agent: &str) -> Result<(), ErrorBody> {
+    /// Refuse a head that is arriving from another computer, or that has
+    /// already left this one.
+    fn refuse_moving_runner_head(&self, agent: &str) -> Result<(), ErrorBody> {
         if let Some(holder) = self
             .store
             .agent_move_destination(agent)
@@ -38,14 +47,22 @@ impl ManagerRuntime {
             .agent_move_reserved(agent)
             .map_err(|err| refuse("runner_head_store", err.to_string()))?
         {
-            let mut error = refuse(
-                "agent_move_frozen",
-                prefrontal_core_store::agent_move::FROZEN_REFUSAL,
-            );
-            error.detail = Some(json!({"retryable":true}));
-            return Err(error);
+            return Err(head_is_moving());
         }
         Ok(())
+    }
+
+    /// The same for a change that the person makes, which must also wait while
+    /// the head's data is frozen here to leave.
+    pub(super) fn refuse_change_of_moving_runner_head(&self, agent: &str) -> Result<(), ErrorBody> {
+        if self
+            .store
+            .agent_move_leaving(agent)
+            .map_err(|err| refuse("runner_head_store", err.to_string()))?
+        {
+            return Err(head_is_moving());
+        }
+        self.refuse_moving_runner_head(agent)
     }
 
     // Use the installed session scope without exposing the migrating residence

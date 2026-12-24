@@ -333,6 +333,11 @@ impl AlfonsoCoreStore {
         self.with_read(|c| reserved(c, agent))
     }
 
+    /// Whether the agent's data is frozen here while it leaves for another computer.
+    pub fn agent_move_leaving(&self, agent: &str) -> Result<bool, CoreStoreError> {
+        self.with_read(|c| super::frozen(c, agent))
+    }
+
     pub fn agent_move_archive_export(
         &self,
         agent: &str,
