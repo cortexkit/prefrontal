@@ -300,6 +300,9 @@
           "harness": "pi",
           "session": "chat-049"
         },
+        "installing": {
+          "package": "@cortexkit/persona-swe-head"
+        },
         "kind": "chat",
         "name": "Taken",
         "projectId": "pj-ada",
