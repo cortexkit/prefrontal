@@ -178,7 +178,7 @@ fn tool_catalog_admits_a_shipped_tp1_digest_but_keeps_unmapped_refusals() {
 #[test]
 fn existing_head_ask_pins_still_admit_reads_after_optional_selectors_are_added() {
     let head = crate::runner_head_tools::catalog_tool("ask").unwrap();
-    assert_eq!(head.version, Some(ToolVersion::new(1, 5, 1)));
+    assert_eq!(head.version, Some(ToolVersion::new(1, 6, 0)));
     for pin in [
         "tp1:ask:030bdd05068eadd2413204dcfc5498dd5ce6350a4bd6098cb2cda7a20bbbdd39:1",
         "tp2:ask:030bdd05068eadd2413204dcfc5498dd5ce6350a4bd6098cb2cda7a20bbbdd39:1",

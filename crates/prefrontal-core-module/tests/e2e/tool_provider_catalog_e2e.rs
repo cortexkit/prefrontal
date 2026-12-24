@@ -674,7 +674,7 @@ impl ToolProviderSubject for CoreSubject {
         assert!(older_schema.is_object(), "missing shipped ask schema");
 
         let live = runner_head_tools::catalog_tool("ask").unwrap();
-        assert_eq!(live.version, Some(ToolVersion::new(1, 5, 1)));
+        assert_eq!(live.version, Some(ToolVersion::new(1, 6, 0)));
         // The kit needs a newer same-major pin to test refusal of an unknown
         // argument. This schema is hypothetical, not part of shipped history.
         let mut future_schema = live.input_schema;
@@ -688,7 +688,7 @@ impl ToolProviderSubject for CoreSubject {
                 arguments: json!({"action":"list"}),
             },
             newer: MinorVersionProbe {
-                version: ToolVersion::new(1, 6, 0),
+                version: ToolVersion::new(1, 7, 0),
                 input_schema: future_schema,
                 arguments: json!({"action":"list", (FUTURE_ASK_FIELD):"unread"}),
             },
