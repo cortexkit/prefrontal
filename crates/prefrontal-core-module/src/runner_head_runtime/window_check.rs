@@ -217,14 +217,15 @@ impl ManagerRuntime {
         deadline: Instant,
     ) -> CanaryResult {
         let started = Instant::now();
-        let Some(binding) = (match self.select_canary(bindings, module, harness) {
-            Ok(binding) => binding,
+        let binding = match self.select_canary(bindings, module, harness) {
+            Ok(Selected::Canary(binding)) => *binding,
+            Ok(Selected::Nothing(detail)) => {
+                return CanaryResult::Skipped {
+                    detail,
+                    elapsed_ms: elapsed(started),
+                }
+            }
             Err(error) => return result(Err(error), started),
-        }) else {
-            return CanaryResult::Skipped {
-                detail: "this runner holds no live heads besides the canary, so there was nothing to check",
-                elapsed_ms: elapsed(started),
-            };
         };
         let Ok(mut permit) = slot.try_lock() else {
             return result(Err(BUSY), started);
@@ -269,7 +270,7 @@ impl ManagerRuntime {
         bindings: &[RunnerHeadSubscriptionBinding],
         module: &str,
         harness: &str,
-    ) -> Result<Option<RunnerHeadBinding>, Failure> {
+    ) -> Result<Selected, Failure> {
         let mut needed = false;
         let mut eligible = Vec::new();
         for head in bindings.iter().filter(|head| head.runner_module == module) {
@@ -284,9 +285,17 @@ impl ManagerRuntime {
             }
         }
         if !needed {
-            return Ok(None);
+            return Ok(Selected::Nothing(
+                "this runner holds no live heads besides the canary, so there was nothing to check",
+            ));
         }
         let [canary] = eligible.as_slice() else {
+            // The person may have deleted it, or never made one.
+            if eligible.is_empty() && !self.store.runner_has_canary(module).map_err(|_| SEND)? {
+                return Ok(Selected::Nothing(
+                    "this runner has no canary, so nothing was checked",
+                ));
+            }
             if eligible.is_empty()
                 && self
                     .store
@@ -313,8 +322,14 @@ impl ManagerRuntime {
         {
             return Err(SEND);
         }
-        Ok(Some(binding))
+        Ok(Selected::Canary(Box::new(binding)))
     }
+}
+
+/// Whom one runner's check talks to, or why it asks nobody.
+enum Selected {
+    Canary(Box<RunnerHeadBinding>),
+    Nothing(&'static str),
 }
 
 /// A terminal refusal proves it is safe to send another canary, even if the

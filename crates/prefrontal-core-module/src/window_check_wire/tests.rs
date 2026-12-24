@@ -218,7 +218,7 @@ impl TestCanaryRunner for ScriptedRunners {
     }
 }
 
-async fn seed(state: &CoreState, root: &Path, runners: &[&str]) {
+async fn seed(state: &CoreState, root: &Path, runners: &[&str]) -> Vec<IdentityAgent> {
     let store = &state.store;
     let local = "00000000000000000000000000000101";
     adopt_daemon_machine_id(store, Some(local)).unwrap();
@@ -266,7 +266,7 @@ async fn seed(state: &CoreState, root: &Path, runners: &[&str]) {
             &IdentitySnapshot {
                 incarnation: "0123456789abcdef".into(),
                 generation: 1,
-                agents,
+                agents: agents.clone(),
                 claims: vec![],
             },
             epoch,
@@ -323,6 +323,7 @@ async fn seed(state: &CoreState, root: &Path, runners: &[&str]) {
                 .await;
         }
     }
+    agents
 }
 
 fn params() -> Value {
@@ -428,6 +429,42 @@ async fn host_retry_waits_keep_the_window_canary_off_a_busy_head() {
         );
         assert!(runners.sends.lock().unwrap().is_empty(), "{}", capture.host);
     }
+}
+
+#[tokio::test]
+async fn window_check_skips_a_runner_whose_canary_was_deleted() {
+    let (handler, root) = bind_identity_tests::initialized_handler_at();
+    let state = handler.state().unwrap();
+    let mut agents = seed(&state, &root, &[BROCA]).await;
+    let store = &state.store;
+    for agent in &mut agents {
+        if store.runner_head_is_canary(&agent.agent_id).unwrap() {
+            agent.status = "retired".into();
+            agent.terminal_at_ms = Some(3);
+        }
+    }
+    let epoch = store.begin_agent_identity_sync("tests").unwrap();
+    store
+        .replace_agent_identity_snapshot(
+            &IdentitySnapshot {
+                incarnation: "0123456789abcdef".into(),
+                generation: 2,
+                agents,
+                claims: vec![],
+            },
+            epoch,
+            3,
+        )
+        .unwrap();
+    let runners = Arc::new(ScriptedRunners::default());
+    state.manager.set_test_window_canary_runner(runners.clone());
+    let reply = state.manager.window_check(params()).await.unwrap();
+    assert_eq!(reply["canary"]["broca"]["result"], "skipped", "{reply}");
+    assert_eq!(
+        reply["canary"]["broca"]["detail"],
+        "this runner has no canary, so nothing was checked"
+    );
+    assert!(runners.sends.lock().unwrap().is_empty());
 }
 
 #[tokio::test]

@@ -53,6 +53,19 @@ impl AlfonsoCoreStore {
         .map_err(super::store_error)
     }
 
+    /// Whether `runner` has a canary that nobody deleted, adopted or not.
+    pub fn runner_has_canary(&self, runner: &str) -> Result<bool, CoreStoreError> {
+        self.with_read(|connection| {
+            connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM runner_head_canary c JOIN agent a USING(agent_id)
+                               WHERE c.runner_module=?1 AND a.terminal_reason IS NULL)",
+                [runner],
+                |row| row.get(0),
+            )
+        })
+        .map_err(super::store_error)
+    }
+
     pub fn record_canary_read_plan_refused(
         &self,
         agent_id: &str,
