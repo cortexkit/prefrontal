@@ -1,0 +1,19 @@
+{
+  "reply": {
+    "code": "scope_unknown",
+    "message": "No live scope with this ref"
+  },
+  "request": {
+    "method": "session.describe",
+    "params": {
+      "scope": {
+        "epoch": 1,
+        "ref": "00000000000000000000000000000000"
+      }
+    }
+  },
+  "route": {
+    "principal": "reserved:command-check",
+    "surface": "management"
+  }
+}

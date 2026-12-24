@@ -137,6 +137,7 @@ pub mod scope_owner;
 pub use prefrontal_ground::scope_pokes;
 pub use prefrontal_ground::scope_record;
 pub use prefrontal_ground::session_activity;
+pub mod session_description;
 pub use prefrontal_ground::session_notice;
 pub use prefrontal_ground::session_ref;
 pub use prefrontal_ground::short_model_calls;

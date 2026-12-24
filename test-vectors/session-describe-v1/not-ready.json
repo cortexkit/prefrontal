@@ -1,0 +1,22 @@
+{
+  "reply": {
+    "code": "not_ready",
+    "detail": {
+      "retry_after_ms": 1000
+    },
+    "message": "Still starting"
+  },
+  "request": {
+    "method": "session.describe",
+    "params": {
+      "scope": {
+        "epoch": 1,
+        "ref": "55555555555555555555555555555555"
+      }
+    }
+  },
+  "route": {
+    "principal": "reserved:command-check",
+    "surface": "management"
+  }
+}

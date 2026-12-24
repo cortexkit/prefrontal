@@ -422,33 +422,37 @@ pub fn recorded_admitted_composition(
     recorded_admitted_plan(state).map(|(_, composition)| composition)
 }
 
+/// The plan a worker's session was last given, as its run state keeps it.
+pub(crate) fn recorded_plan<'a>(
+    state: &'a crate::llm_runner_consumer::LlmRunnerRunState,
+    record: &PlanRecord,
+) -> Option<&'a Value> {
+    if let Some(plan) = state.refreshed_plan.as_ref() {
+        return Some(plan);
+    }
+    let send = state
+        .send_requests
+        .get(&record.send_id)
+        .or_else(|| {
+            state
+                .run_sends
+                .values()
+                .find(|send| send.send_id == record.send_id)
+        })
+        .or_else(|| {
+            state
+                .last_send
+                .as_ref()
+                .filter(|send| send.send_id == record.send_id)
+        })?;
+    (send.send_id == record.send_id).then(|| &send.request["plan"])
+}
+
 pub(crate) fn recorded_admitted_plan(
     state: &crate::llm_runner_consumer::LlmRunnerRunState,
 ) -> Option<(&Value, Value)> {
     let record = state.plan.as_ref()?;
-    let plan = if let Some(plan) = state.refreshed_plan.as_ref() {
-        plan
-    } else {
-        let send = state
-            .send_requests
-            .get(&record.send_id)
-            .or_else(|| {
-                state
-                    .run_sends
-                    .values()
-                    .find(|send| send.send_id == record.send_id)
-            })
-            .or_else(|| {
-                state
-                    .last_send
-                    .as_ref()
-                    .filter(|send| send.send_id == record.send_id)
-            })?;
-        if send.send_id != record.send_id {
-            return None;
-        }
-        &send.request["plan"]
-    };
+    let plan = recorded_plan(state, record)?;
     if super::plan::plan_identity(plan).ok()? != record.identity {
         return None;
     }

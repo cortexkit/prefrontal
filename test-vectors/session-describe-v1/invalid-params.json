@@ -1,0 +1,23 @@
+{
+  "reply": {
+    "code": "invalid_params",
+    "detail": {
+      "field": "scope.epoch"
+    },
+    "message": "scope.epoch must be an unsigned integer"
+  },
+  "request": {
+    "method": "session.describe",
+    "params": {
+      "plan_id": "d5a4eb7170e51b1ee438114d7172837e0cb497014e2c5fc95f79615460e6a8fb",
+      "scope": {
+        "epoch": "1",
+        "ref": "22222222222222222222222222222222"
+      }
+    }
+  },
+  "route": {
+    "principal": "reserved:command-check",
+    "surface": "management"
+  }
+}

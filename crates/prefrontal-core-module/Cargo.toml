@@ -152,6 +152,7 @@ cortexkit-role-tool-display = { workspace = true, features = ["test-vectors"] }
 cortexkit-role-llm-runner = { workspace = true, features = ["test-vectors"] }
 cortexkit-role-llm-runner-conformance = { workspace = true }
 cortexkit-role-step-transform-provider = { workspace = true, features = ["test-vectors"] }
+cortexkit-session-description = { workspace = true, features = ["test-vectors"] }
 subc-daemon = { workspace = true }
 subc-client-rs = { workspace = true, features = ["test-support"] }
 prefrontal-core-module = { path = ".", features = ["fault-seams", "test-support"] }

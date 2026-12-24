@@ -2752,10 +2752,7 @@ impl CoreHandler {
         request: DecodedRequest,
     ) -> HandlerOutcome {
         let Some(state) = self.state() else {
-            return error_outcome(
-                "module_not_initialized",
-                "prefrontal-core module has not completed initialization",
-            );
+            return module_route_ops::before_start(&request);
         };
 
         let Some(route_context) = state.route_on(connection, &ctx.route_handle()) else {
@@ -2789,10 +2786,10 @@ impl CoreHandler {
                 return error_body_outcome(error.into());
             }
         }
-        if let DecodedRequest::Management(Ok(envelope)) = &request {
-            if let Some(outcome) = fleet_share::dispatch(&state, route_context.as_ref(), envelope) {
-                return outcome;
-            }
+        if let Some(outcome) =
+            module_route_ops::serve_own_callers(&state, route_context.as_ref(), &request)
+        {
+            return outcome;
         }
         if let Some(refusal) =
             operator_app_authority::refuse_paired_computer(route_context.as_ref())

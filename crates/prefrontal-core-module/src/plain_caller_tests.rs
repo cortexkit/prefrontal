@@ -77,6 +77,11 @@ const OPEN: &[(&str, &[&str])] = &[
         &["knowhow.get", "knowhow.search"],
     ),
     (
+        "ids and names for a session whose random scope ref the caller names; only a module that \
+         serves the session gets to know the ref",
+        &["session.describe"],
+    ),
+    (
         "turns what the caller sends into text and reads nothing stored",
         &[
             "ask.render",

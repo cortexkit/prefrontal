@@ -136,6 +136,7 @@ impl Drop for Registered {
 }
 
 fn end(store: &AlfonsoCoreStore, session: &str, scope_ref: &str) {
+    prefrontal_base::session_description::forget_sidekick_role(scope_ref);
     if let Err(error) = store.release_sidekick_session_scope(session, super::now_ms()) {
         eprintln!(
             "[{PREFRONTAL_MODULE_ID}] sidekick session {session}: ending its scope failed: {error}"

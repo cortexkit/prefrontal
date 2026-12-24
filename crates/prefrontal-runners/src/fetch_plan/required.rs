@@ -333,13 +333,34 @@ where
 
 /// Whether the session gets a tool that runs commands or changes files.
 pub fn acts_on_files(spec: &PlanSpec) -> bool {
-    spec.tool_items
+    any_acts_on_files(
+        spec.tool_items
+            .iter()
+            .flat_map(|item| &item.tools)
+            .flat_map(|tool| &tool.capabilities)
+            .map(String::as_str),
+    )
+}
+
+/// [`acts_on_files`] for a plan that is already built.
+pub fn plan_acts_on_files(plan: &Value) -> bool {
+    let list = |value: &'_ Value| value.as_array().cloned().unwrap_or_default();
+    list(&plan["composition"]["providers"])
         .iter()
-        .flat_map(|item| &item.tools)
-        .flat_map(|tool| &tool.capabilities)
-        .any(|tag| {
-            crate::persona::role::contract::workers::READ_ONLY_DENYLIST.contains(&tag.as_str())
+        .flat_map(|provider| list(&provider["tools"]))
+        .any(|tool| {
+            any_acts_on_files(
+                tool["capabilities"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str),
+            )
         })
+}
+
+fn any_acts_on_files<'a>(mut tags: impl Iterator<Item = &'a str>) -> bool {
+    tags.any(|tag| crate::persona::role::contract::workers::READ_ONLY_DENYLIST.contains(&tag))
 }
 
 /// The mandatory capabilities that `plan` meets with tools of a module that is

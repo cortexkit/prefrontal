@@ -1,0 +1,19 @@
+{
+  "reply": {
+    "code": "scope_unknown",
+    "message": "No live scope with this ref"
+  },
+  "request": {
+    "method": "session.describe",
+    "params": {
+      "scope": {
+        "epoch": 1,
+        "ref": "22222222222222222222222222222222"
+      }
+    }
+  },
+  "route": {
+    "principal": "reserved:callosum",
+    "surface": "management"
+  }
+}

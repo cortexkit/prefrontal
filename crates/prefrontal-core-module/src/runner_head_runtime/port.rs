@@ -125,6 +125,19 @@ impl SubcRunnerHeadPort {
                 self.forget_connection();
                 CallError::NotSent(error.message.into())
             })?;
+        // History frames are large and carry no plan, so only these are read.
+        if matches!(
+            method,
+            crate::runner_head::OP_HOST_START
+                | crate::runner_head::OP_SESSION_ADOPT
+                | crate::runner_head::OP_SESSION_SEND
+                | "session.refresh"
+        ) {
+            let request: Value = serde_json::from_slice(&body)
+                .map_err(|error| CallError::NotSent(error.to_string().into()))?;
+            self.describe_plan(&request["params"])
+                .map_err(|error| CallError::NotSent(error.to_string().into()))?;
+        }
         let reply = self.consumer.request(&handle, body, options).await;
         if reply
             .as_ref()
@@ -133,6 +146,27 @@ impl SubcRunnerHeadPort {
             self.forget_connection();
         }
         reply
+    }
+
+    /// Write down what the plan in a request says about the Fonso's session,
+    /// before the runner can get it. Every request of this port to the runner
+    /// passes here, so the plan is the one the runner receives.
+    pub(super) fn describe_plan(
+        &self,
+        params: &Value,
+    ) -> Result<(), prefrontal_core_store::CoreStoreError> {
+        let Some(plan) = params.get("plan").filter(|plan| plan.is_object()) else {
+            return Ok(());
+        };
+        prefrontal_base::session_description::record_plan(
+            &self.manager.store,
+            &self.head_scope.scope_ref,
+            Some(self.head_scope.scope_epoch),
+            plan,
+            crate::clock::now_ms(),
+            |agent_id| Ok(self.manager.head_role_package(agent_id)?.known_now()),
+        )
+        .map(|_| ())
     }
 
     fn check_current_scope(&self) -> Result<(), ErrorBody> {

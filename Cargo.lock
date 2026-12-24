@@ -1138,6 +1138,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "cortexkit-session-description"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0f53bb313d4fc2b8fcf42537149bb272abe1df5d4beba3c884814e543750988f"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "cortexkit-store"
 version = "0.5.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3309,6 +3318,7 @@ dependencies = [
  "cortexkit-role-tool-display",
  "cortexkit-role-tool-provider",
  "cortexkit-role-tool-provider-conformance",
+ "cortexkit-session-description",
  "cortexkit-store",
  "cortexkit-store-types",
  "ed25519-dalek",
@@ -3498,6 +3508,7 @@ dependencies = [
  "cortexkit-role-tool-display",
  "cortexkit-role-tool-provider",
  "cortexkit-role-tool-provider-conformance",
+ "cortexkit-session-description",
  "fusiform-protocol",
  "futures-util",
  "iana-time-zone",

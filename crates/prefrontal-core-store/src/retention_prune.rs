@@ -385,7 +385,7 @@ fn prune_child_table_tx(
 }
 
 impl AlfonsoCoreStore {
-    fn write_retention_batches<T>(
+    pub(crate) fn write_retention_batches<T>(
         &self,
         candidates: &[T],
         mut apply: impl FnMut(&Transaction<'_>, &T) -> rusqlite::Result<usize>,

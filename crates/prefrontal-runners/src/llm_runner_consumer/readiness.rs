@@ -150,6 +150,9 @@ impl LlmRunnerConsumer {
                 )
                 .await;
         }
+        // Every request of this call that carries a plan is described before it
+        // goes out; a retry without a refused field may carry another plan.
+        let described = std::sync::Mutex::new(None);
         let route_open_elapsed =
             (method == OP_SESSION_SEND).then(|| Arc::new(std::sync::Mutex::new(None)));
         self.note_read_call(session, method);
@@ -285,14 +288,19 @@ impl LlmRunnerConsumer {
                     (_, retry) => retry,
                 },
                 |params| async {
+                    self.describe_sent_plan(scope, &params, &described)?;
                     let body = session_call_body(method, params)?;
                     call_with_scope_backoff(|| call(body.clone())).await
                 },
             )
             .await
         } else {
+            self.describe_sent_plan(scope, &params, &described)?;
             call(body).await
         };
+        if result.is_ok() {
+            self.sent_plan_applied(scope, &described);
+        }
         if let Some(call_started) = call_started {
             let error = result.as_ref().err().map(ToString::to_string);
             let route_open_elapsed = route_open_elapsed
@@ -319,6 +327,58 @@ impl LlmRunnerConsumer {
             self.record_open_error(session, error);
         }
         result
+    }
+
+    /// Write down what the plan in `params` says about the session, before the
+    /// runner can get it. A plan without a record must not leave: a module that
+    /// asks about the plan would get no answer and refuse the session's calls.
+    fn describe_sent_plan(
+        &self,
+        scope: &subc_client_rs::ScopeSelector,
+        params: &Value,
+        described: &std::sync::Mutex<Option<String>>,
+    ) -> Result<(), CallError> {
+        let Some(store) = self.worker_store.as_deref() else {
+            return Ok(());
+        };
+        let Some(plan) = params.get("plan").filter(|plan| plan.is_object()) else {
+            return Ok(());
+        };
+        let plan_id = crate::session_description::record_plan(
+            store,
+            &scope.scope_ref,
+            scope.scope_epoch,
+            plan,
+            crate::clock::now_ms(),
+            // Fonsos' plans are sent on their own route, not here.
+            |_| Ok(Default::default()),
+        )
+        .map_err(|error| CallError::NotSent(error.to_string().into()))?;
+        *described
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = plan_id;
+        Ok(())
+    }
+
+    fn sent_plan_applied(
+        &self,
+        scope: &subc_client_rs::ScopeSelector,
+        described: &std::sync::Mutex<Option<String>>,
+    ) {
+        let plan_id = described
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take();
+        let (Some(store), Some(plan_id)) = (self.worker_store.as_deref(), plan_id) else {
+            return;
+        };
+        if let Err(error) = store.mark_session_description_applied(
+            &scope.scope_ref,
+            &plan_id,
+            crate::clock::now_ms(),
+        ) {
+            tracing::warn!(%error, plan_id, "could not note that the runner took a plan");
+        }
     }
 
     async fn evidence_guard(

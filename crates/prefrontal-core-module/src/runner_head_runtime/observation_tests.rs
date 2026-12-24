@@ -370,6 +370,7 @@ mod plan_application_tests;
 mod refetch_tests;
 mod restart_prompt_tests;
 mod run_awaits_tests;
+mod session_description;
 mod subscription_retry_tests;
 mod tool_input_delta_v1_tests;
 mod tool_name_1118_tests;

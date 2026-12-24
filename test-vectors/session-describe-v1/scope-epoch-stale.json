@@ -1,0 +1,19 @@
+{
+  "reply": {
+    "code": "scope_epoch_stale",
+    "message": "The scope has another epoch"
+  },
+  "request": {
+    "method": "session.describe",
+    "params": {
+      "scope": {
+        "epoch": 9,
+        "ref": "22222222222222222222222222222222"
+      }
+    }
+  },
+  "route": {
+    "principal": "reserved:command-check",
+    "surface": "management"
+  }
+}

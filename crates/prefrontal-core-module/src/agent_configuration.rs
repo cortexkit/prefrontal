@@ -26,6 +26,7 @@ mod persona;
 mod persona_flows;
 mod plan;
 pub(crate) mod plugin_delivery;
+mod role_package;
 pub(crate) mod skills;
 mod swe_head_rollout;
 mod uses;

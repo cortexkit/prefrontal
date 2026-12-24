@@ -80,6 +80,8 @@ pub(crate) fn capability_declarations(projects_registry_enabled: bool) -> Capabi
             // The shell provider puts a worker's sandbox-escape request to the
             // worker's head through worker.escape_* only where core declares this.
             prefrontal_base::worker_escape::CAPABILITY.to_string(),
+            // A module that serves a session may ask whom it belongs to.
+            prefrontal_base::session_description::PROVIDES.to_string(),
         ])
         .chain(
             prefrontal_core_module::forwarding_provider::tool_display::SERVE_TOOL_VIEWS

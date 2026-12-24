@@ -257,6 +257,7 @@ pub use prefrontal_ground::scope_pokes;
 pub use prefrontal_ground::scope_record;
 pub use prefrontal_ground::session_activity;
 pub use prefrontal_runners::scope_owner;
+pub use prefrontal_runners::session_description;
 pub mod session_model;
 pub use prefrontal_ground::session_notice;
 pub use prefrontal_ground::session_ref;

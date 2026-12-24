@@ -7,6 +7,7 @@ use prefrontal_core_module::confirmation_push;
 use prefrontal_core_module::inbox::{chat, module_post};
 use subc_client_rs::HandlerOutcome;
 
+use super::app_operation::session_describe;
 use super::{
     breaker_allows_method, error_body_outcome, error_outcome, now_ms, result_outcome,
     BreakerEvidence, CoreHandler, CoreState, DecodedRequest, MethodEnvelope, RouteContext,
@@ -24,6 +25,37 @@ pub(super) fn breaker_method_gate(
     evidence
         .filter(|_| !breaker_allows_method(method))
         .map(breaker_refusal)
+}
+
+/// What a request gets while the store isn't open yet.
+pub(super) fn before_start(request: &DecodedRequest) -> HandlerOutcome {
+    match request {
+        DecodedRequest::Management(Ok(envelope))
+            if envelope.method == prefrontal_base::session_description::OP =>
+        {
+            session_describe::before_start(&envelope.params)
+        }
+        _ => error_outcome(
+            "module_not_initialized",
+            "prefrontal-core module has not completed initialization",
+        ),
+    }
+}
+
+/// Operations that decide themselves who may call them, before paired
+/// computers and flow scopes are refused in general.
+pub(super) fn serve_own_callers(
+    state: &CoreState,
+    route: Option<&RouteContext>,
+    request: &DecodedRequest,
+) -> Option<HandlerOutcome> {
+    let DecodedRequest::Management(Ok(envelope)) = request else {
+        return None;
+    };
+    if envelope.method == prefrontal_base::session_description::OP {
+        return Some(session_describe::serve(state, route, &envelope.params));
+    }
+    super::fleet_share::dispatch(state, route, envelope)
 }
 
 pub(super) async fn serve_confirmation_push(

@@ -173,6 +173,11 @@ impl ManagerRuntime {
                 self.store.prune_agent_sidekick_work(now, RETENTION_CHUNK),
             ),
             (
+                "session_description",
+                30,
+                self.store.prune_session_descriptions(now, RETENTION_CHUNK),
+            ),
+            (
                 "agent_registered_work_session",
                 30,
                 self.store.prune_agent_work_sessions(now, RETENTION_CHUNK),

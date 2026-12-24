@@ -14,6 +14,8 @@ pub(crate) mod project_removal;
 mod quick_session_folder;
 #[path = "quick_sessions/mod.rs"]
 pub(crate) mod quick_sessions;
+#[path = "session_describe.rs"]
+pub(crate) mod session_describe;
 
 pub(super) fn operations() -> impl Iterator<Item = subc_protocol::manifest::ManagementOperation> {
     phone_watch::operations()
@@ -22,6 +24,7 @@ pub(super) fn operations() -> impl Iterator<Item = subc_protocol::manifest::Mana
         .chain(project_removal::operations())
         .chain(quick_sessions::operations())
         .chain(std::iter::once(quick_session_folder::operation()))
+        .chain(session_describe::operations())
 }
 
 /// Operations that check who may call them before general dispatch.

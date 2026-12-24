@@ -1,0 +1,42 @@
+{
+  "reply": {
+    "result": {
+      "agent": {
+        "agent_id": "agent_eeeeeeee",
+        "name": "Willow"
+      },
+      "plan_id": "101a5677e69db75454e135ee13845d2a0ea823a58ba7384fc112138e354caa3b",
+      "program": null,
+      "project": {
+        "name": "Garden planner",
+        "project_id": "project-one"
+      },
+      "role": {
+        "contract": "prefrontal/panelist@1",
+        "kind": "worker",
+        "package": null,
+        "package_version": null,
+        "read_only": true
+      },
+      "session": {
+        "harness": "broca",
+        "runner": "broca",
+        "session": "seat-one"
+      },
+      "step_transforms": []
+    }
+  },
+  "request": {
+    "method": "session.describe",
+    "params": {
+      "scope": {
+        "epoch": 1,
+        "ref": "44444444444444444444444444444444"
+      }
+    }
+  },
+  "route": {
+    "principal": "reserved:command-check",
+    "surface": "management"
+  }
+}

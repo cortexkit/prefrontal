@@ -115,6 +115,8 @@ cortexkit-role-step-transform-provider = "=0.5.2"
 cortexkit-role-agent-inbox = "=0.1.0"
 cortexkit-role-agent-orchestrator = "=0.3.0"
 cortexkit-role-harness = "0.1.0"
+# What a live session is, for the modules that serve it.
+cortexkit-session-description = "=0.1.0"
 # The routing/v1 wire contract used by core's routing consumers. The provider
 # lives in Striatum and continues to serve the same wire contract.
 cortexkit-role-routing = "=0.10.4"

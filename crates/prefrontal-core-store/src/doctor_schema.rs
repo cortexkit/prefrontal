@@ -204,6 +204,7 @@ pub fn expected_schema_versions() -> BTreeMap<&'static str, i64> {
         ("runner_head_restart_prompt", 1),
         ("runner_session_release", 6),
         ("scope_inputs_replica", 2),
+        ("session_description", 1),
         ("session_scope", 15),
         ("sidekick_classify", 12),
         ("sidekick_model_wait", 1),

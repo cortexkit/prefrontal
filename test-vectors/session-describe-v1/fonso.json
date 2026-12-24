@@ -1,0 +1,62 @@
+{
+  "reply": {
+    "result": {
+      "agent": {
+        "agent_id": "agent_eeeeeeee",
+        "name": "Willow"
+      },
+      "plan_id": "c7c88c7874589e388b3b5b5ccb645637206324a1e2bc16655c05ce30a6cc71f0",
+      "program": null,
+      "project": {
+        "name": "Garden planner",
+        "project_id": "project-one"
+      },
+      "role": {
+        "contract": "prefrontal/persona@1",
+        "kind": "head",
+        "package": "@example/persona-gardener",
+        "package_version": "1.4.0",
+        "read_only": false
+      },
+      "session": {
+        "harness": "opencode2",
+        "runner": "example-runner",
+        "session": "ses_one"
+      },
+      "step_transforms": [
+        {
+          "provider": "command-check",
+          "subscriptions": [
+            {
+              "hook": "pre_tool",
+              "on_unavailable": "refuse",
+              "phase": "validate",
+              "tools": [
+                "bash"
+              ]
+            },
+            {
+              "hook": "post_assistant",
+              "on_unavailable": "pass",
+              "phase": null,
+              "tools": null
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "request": {
+    "method": "session.describe",
+    "params": {
+      "scope": {
+        "epoch": 1,
+        "ref": "11111111111111111111111111111111"
+      }
+    }
+  },
+  "route": {
+    "principal": "reserved:command-check",
+    "surface": "management"
+  }
+}

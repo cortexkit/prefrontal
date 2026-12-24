@@ -220,6 +220,13 @@ pub const AFTER: &[(&str, &[Migration])] = &[
             statements: include_str!("../migrations/917_artifact_image_dimensions.sql"),
         }],
     ),
+    (
+        crate::session_description::NAMESPACE,
+        &[Migration {
+            version: 1,
+            statements: include_str!("../migrations/918_session_description.sql"),
+        }],
+    ),
 ];
 
 /// A namespace whose recorded version differs from what this build expects.

@@ -89,7 +89,7 @@ fn manifest_requires_project_identity() {
     assert_eq!(
         serde_json::to_string(manifest.capabilities.as_ref().expect("declared")).unwrap(),
         format!(
-            r#"{{"provides":["operator-app/v1","bind-no-project/v1","scope-workdir/v1","scope-federated/v1","wake-record-writer/v1","tool-provider/v1","call-keepalive/v1","call-yield/v1","stop-session/v1","system-text-default/v1","call-modes/v1","head-program-tools/v1","flow-scopes/v1","flow-identity-scopes/v1","agent-host/v1","agent-orchestrator/v1","awaited-work-card/v1","flow-digest-replace-key/v1","flow-digest-withdraw/v1","flow-digest-title/v1","plugin-access-requests/v1","persona-authoring/v2","import-knowledge-only/v1","import-old-projects/v1","quick-session-without-project/v1","flow-wait-resolve/v1","flow-room-post/v1","flow-notice/v1","flow-owner-notice/v1","artifact-module-maker/v1","artifact-module-reader/v1","doctor/v1","permissions/v1","ck-catalog-consumer-skill/v1","ck-catalog-consumer-persona/v1","ck-catalog-consumer-role/v1","worker-runs/v1","agent-inbox/v1","agent-data/v1","worker-escape/v1","tool-views/v1"],"requires":[{expected}],"must_never_reach":[]}}"#
+            r#"{{"provides":["operator-app/v1","bind-no-project/v1","scope-workdir/v1","scope-federated/v1","wake-record-writer/v1","tool-provider/v1","call-keepalive/v1","call-yield/v1","stop-session/v1","system-text-default/v1","call-modes/v1","head-program-tools/v1","flow-scopes/v1","flow-identity-scopes/v1","agent-host/v1","agent-orchestrator/v1","awaited-work-card/v1","flow-digest-replace-key/v1","flow-digest-withdraw/v1","flow-digest-title/v1","plugin-access-requests/v1","persona-authoring/v2","import-knowledge-only/v1","import-old-projects/v1","quick-session-without-project/v1","flow-wait-resolve/v1","flow-room-post/v1","flow-notice/v1","flow-owner-notice/v1","artifact-module-maker/v1","artifact-module-reader/v1","doctor/v1","permissions/v1","ck-catalog-consumer-skill/v1","ck-catalog-consumer-persona/v1","ck-catalog-consumer-role/v1","worker-runs/v1","agent-inbox/v1","agent-data/v1","worker-escape/v1","session-description/v1","tool-views/v1"],"requires":[{expected}],"must_never_reach":[]}}"#
         )
     );
     let declared = serde_json::to_value(&manifest).unwrap();
@@ -480,6 +480,7 @@ fn manifest_omits_project_identity_when_registry_disabled() {
             "agent-inbox/v1",
             cortexkit_role_agent_data::PROVIDES,
             "worker-escape/v1",
+            "session-description/v1",
             "tool-views/v1"
         ]
     );

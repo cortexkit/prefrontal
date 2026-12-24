@@ -327,6 +327,7 @@ impl Service {
                 .ok_or_else(|| refusal("persona_unavailable"))?
                 .into(),
         );
+        let plan_id = self.describe_plan(&row, &send, port.now_ms())?;
         let mut result = port.send(&row, send.clone()).await;
         if matches!(result, Err(FirstSendError::BackupUnsupported)) {
             if let Some(retry) = session_retention::without_backup(&send) {
@@ -339,7 +340,13 @@ impl Service {
             }
         }
         match result {
-            Ok(_) => {}
+            Ok(_) => {
+                if let Some(plan_id) = plan_id {
+                    self.store
+                        .mark_session_description_applied(&row.scope, &plan_id, port.now_ms())
+                        .map_err(store_error)?;
+                }
+            }
             // A refusal is final; a lost reply instead keeps the exact request
             // for the next open to replay with the same runner send id.
             Err(FirstSendError::Refused(error)) => return self.abandon_open(&key, &row, error),
@@ -354,6 +361,30 @@ impl Service {
                 .finish_quick_session_open(&key, &row, &encoded_reply(&reply), port.now_ms())
         })?;
         reply
+    }
+
+    /// Write down what the plan in the first send says about the session, before
+    /// the runner can work under it. The send goes out as it is here, and a
+    /// retry without a backup carries the same plan.
+    fn describe_plan(
+        &self,
+        row: &StoredSession,
+        send: &Value,
+        now: i64,
+    ) -> Result<Option<String>, ErrorBody> {
+        let Some(plan) = send.get("plan").filter(|plan| plan.is_object()) else {
+            return Ok(None);
+        };
+        // A quick session's scope has one epoch for its whole life.
+        prefrontal_base::session_description::record_plan(
+            &self.store,
+            &row.scope,
+            Some(1),
+            plan,
+            now,
+            |_| Ok(Default::default()),
+        )
+        .map_err(store_error)
     }
 
     fn abandon_open(&self, key: &str, row: &StoredSession, error: ErrorBody) -> Reply {

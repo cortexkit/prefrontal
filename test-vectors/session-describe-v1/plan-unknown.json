@@ -1,0 +1,20 @@
+{
+  "reply": {
+    "code": "plan_unknown",
+    "message": "No such plan is kept for this session"
+  },
+  "request": {
+    "method": "session.describe",
+    "params": {
+      "plan_id": "0ea7e3690e8eccea89a297f02eb6a8a9c49d338838b62d3fc2db86ce92ecd7d5",
+      "scope": {
+        "epoch": 1,
+        "ref": "33333333333333333333333333333333"
+      }
+    }
+  },
+  "route": {
+    "principal": "reserved:command-check",
+    "surface": "management"
+  }
+}

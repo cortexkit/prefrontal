@@ -106,6 +106,11 @@ impl CatalogRoleLaunch {
         }
     }
 
+    /// The name and version of the package that serves this role.
+    pub fn package(&self) -> (&str, &str) {
+        (&self.pin.name, &self.pin.version)
+    }
+
     pub fn capabilities(&self) -> &[String] {
         &self.capabilities
     }

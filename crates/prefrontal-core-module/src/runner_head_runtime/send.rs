@@ -878,6 +878,8 @@ impl SubcRunnerHeadPort {
                     self.forget_connection();
                 }
             })?;
+        self.describe_plan(&params)
+            .map_err(|error| ErrorBody::new("runner_head_not_sent", error.to_string()))?;
         let body = crate::message_marks::wire_body(method, params)
             .map_err(|error| ErrorBody::new("runner_head_not_sent", error.to_string()))?;
         let answer = if crate::call_keepalive::is_tool_work() {

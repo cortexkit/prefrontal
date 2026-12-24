@@ -39,6 +39,12 @@ impl BrocaLanesBackend {
         let scope = self
             .session_scope(session_id, kind, root, &[], placement)
             .await?;
+        let (package, version) = role.package();
+        prefrontal_base::session_description::note_sidekick_role(
+            &scope.selector.scope_ref,
+            package,
+            version,
+        );
         let setup = |message| StageError {
             code: "lane_plan_unavailable".into(),
             message,

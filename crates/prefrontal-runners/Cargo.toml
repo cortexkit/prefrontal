@@ -48,6 +48,7 @@ cortexkit-role-budget = { workspace = true }
 cortexkit-role-llm-runner = { workspace = true }
 cortexkit-role-compaction = { workspace = true }
 cortexkit-role-step-transform-provider = { workspace = true }
+cortexkit-session-description = { workspace = true }
 # The routing/v1 contract: core declares its routing consumers in its manifest's
 # role_declarations slot with this crate's typed, validated ConsumerDeclarations.
 cortexkit-role-routing = { workspace = true }
@@ -93,6 +94,7 @@ cortexkit-role-tool-display = { workspace = true, features = ["test-vectors"] }
 cortexkit-role-llm-runner = { workspace = true, features = ["test-vectors"] }
 cortexkit-role-llm-runner-conformance = { workspace = true }
 cortexkit-role-step-transform-provider = { workspace = true, features = ["test-vectors"] }
+cortexkit-session-description = { workspace = true, features = ["test-vectors"] }
 subc-daemon = { workspace = true }
 subc-client-rs = { workspace = true, features = ["test-support"] }
 prefrontal-test-support = { path = "../prefrontal-test-support" }

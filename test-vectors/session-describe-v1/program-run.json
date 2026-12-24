@@ -1,0 +1,65 @@
+{
+  "reply": {
+    "result": {
+      "agent": {
+        "agent_id": "agent_eeeeeeee",
+        "name": "Willow"
+      },
+      "plan_id": "d5a4eb7170e51b1ee438114d7172837e0cb497014e2c5fc95f79615460e6a8fb",
+      "program": {
+        "run_id": "run-one"
+      },
+      "project": {
+        "name": "Garden planner",
+        "project_id": "project-one"
+      },
+      "role": {
+        "contract": "prefrontal/worker.swe@1",
+        "kind": "worker",
+        "package": null,
+        "package_version": null,
+        "read_only": false
+      },
+      "session": {
+        "harness": "broca",
+        "runner": "broca",
+        "session": "bg_built_in"
+      },
+      "step_transforms": [
+        {
+          "provider": "command-check",
+          "subscriptions": [
+            {
+              "hook": "pre_tool",
+              "on_unavailable": "refuse",
+              "phase": "validate",
+              "tools": [
+                "bash"
+              ]
+            },
+            {
+              "hook": "post_assistant",
+              "on_unavailable": "pass",
+              "phase": null,
+              "tools": null
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "request": {
+    "method": "session.describe",
+    "params": {
+      "plan_id": "d5a4eb7170e51b1ee438114d7172837e0cb497014e2c5fc95f79615460e6a8fb",
+      "scope": {
+        "epoch": 1,
+        "ref": "run:run-one"
+      }
+    }
+  },
+  "route": {
+    "principal": "reserved:command-check",
+    "surface": "management"
+  }
+}
