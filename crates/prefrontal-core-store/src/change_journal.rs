@@ -231,6 +231,7 @@ pub fn feed_observed_tables() -> std::collections::BTreeSet<&'static str> {
         .chain(crate::payload_archive::CANDIDATE_INPUTS.iter().copied())
         .chain(crate::catalog_flow::INPUT_TABLES.iter().copied())
         .chain(crate::catalog_use::INPUT_TABLES.iter().copied())
+        .chain(crate::local_persona::LIST_INPUT_TABLES.iter().copied())
         .chain(crate::worker_escape::WAIT_INPUTS.iter().copied())
         .chain(board_versions_input_tables())
         .collect()

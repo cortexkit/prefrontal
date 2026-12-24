@@ -1,0 +1,10 @@
+{
+  "error": {
+    "code": "caller_not_admitted",
+    "message": "Only your own apps can create or change personas."
+  },
+  "request": {
+    "method": "persona.list_watch",
+    "params": {}
+  }
+}

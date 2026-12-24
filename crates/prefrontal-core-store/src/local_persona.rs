@@ -17,7 +17,9 @@ mod users;
 pub use authoring::{AuthoringRefusal, Renewal, SavePersona, SavedLayer};
 pub use records::{message_tools, LocalPersonaOrigin, LocalPersonaRow, MessageToolSnapshot};
 pub use requests::RequestReceipt;
-pub use users::{PrivatePersonaAgentUse, PrivatePersonaSlotUse, PrivatePersonaUsers};
+pub use users::{
+    PrivatePersonaAgentUse, PrivatePersonaSlotUse, PrivatePersonaUsers, LIST_INPUT_TABLES,
+};
 
 #[cfg(test)]
 mod tests;

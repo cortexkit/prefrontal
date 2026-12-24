@@ -1,0 +1,198 @@
+{
+  "changed": {
+    "body": {
+      "personas": [
+        {
+          "created_at_ms": 1000,
+          "description": "Find a safe route.",
+          "digest": "0c3b3c05bb7d4b1514db23b2cb6cb6ad75cf05ba377719d5199031987c4c7efb",
+          "extends": null,
+          "forked_from": null,
+          "id": "local:persona-ridge-guide",
+          "latest": true,
+          "lineage": "02020202020202020202020202020202",
+          "name": "local:persona-ridge-guide",
+          "selectable": true,
+          "selector": {
+            "package": "local:persona-ridge-guide",
+            "version": "0c3b3c05bb7d4b1514db23b2cb6cb6ad75cf05ba377719d5199031987c4c7efb"
+          },
+          "slot": "local:persona-ridge-guide@0c3b3c05bb7d4b1514db23b2cb6cb6ad75cf05ba377719d5199031987c4c7efb",
+          "source": {
+            "digest": "0c3b3c05bb7d4b1514db23b2cb6cb6ad75cf05ba377719d5199031987c4c7efb",
+            "kind": "local"
+          },
+          "title": "Trail guide",
+          "updated_at_ms": 1000,
+          "used_by": {
+            "agents": [],
+            "slots": []
+          },
+          "version": 1
+        },
+        {
+          "created_at_ms": 1000,
+          "description": "Plan a walk.",
+          "digest": "1081d4fd3a2872d25edf24c1034fa24a4ef0aa6d042851ccd5a1696341355667",
+          "extends": null,
+          "forked_from": null,
+          "id": "local:persona-trail-guide",
+          "latest": true,
+          "lineage": "01010101010101010101010101010101",
+          "name": "local:persona-trail-guide",
+          "selectable": true,
+          "selector": {
+            "package": "local:persona-trail-guide",
+            "version": "1081d4fd3a2872d25edf24c1034fa24a4ef0aa6d042851ccd5a1696341355667"
+          },
+          "slot": "local:persona-trail-guide@1081d4fd3a2872d25edf24c1034fa24a4ef0aa6d042851ccd5a1696341355667",
+          "source": {
+            "digest": "1081d4fd3a2872d25edf24c1034fa24a4ef0aa6d042851ccd5a1696341355667",
+            "kind": "local"
+          },
+          "title": "Trail guide",
+          "updated_at_ms": 1000,
+          "used_by": {
+            "agents": [],
+            "slots": []
+          },
+          "version": 1
+        }
+      ]
+    },
+    "digest": "ebcc1d38b0f1d4d04f551830585ddc938a70793f1b46f37aa2b9954b373ad7b0",
+    "frame": "snapshot"
+  },
+  "changedRead": {
+    "personas": [
+      {
+        "created_at_ms": 1000,
+        "description": "Find a safe route.",
+        "digest": "0c3b3c05bb7d4b1514db23b2cb6cb6ad75cf05ba377719d5199031987c4c7efb",
+        "extends": null,
+        "forked_from": null,
+        "id": "local:persona-ridge-guide",
+        "latest": true,
+        "lineage": "02020202020202020202020202020202",
+        "name": "local:persona-ridge-guide",
+        "selectable": true,
+        "selector": {
+          "package": "local:persona-ridge-guide",
+          "version": "0c3b3c05bb7d4b1514db23b2cb6cb6ad75cf05ba377719d5199031987c4c7efb"
+        },
+        "slot": "local:persona-ridge-guide@0c3b3c05bb7d4b1514db23b2cb6cb6ad75cf05ba377719d5199031987c4c7efb",
+        "source": {
+          "digest": "0c3b3c05bb7d4b1514db23b2cb6cb6ad75cf05ba377719d5199031987c4c7efb",
+          "kind": "local"
+        },
+        "title": "Trail guide",
+        "updated_at_ms": 1000,
+        "used_by": {
+          "agents": [],
+          "slots": []
+        },
+        "version": 1
+      },
+      {
+        "created_at_ms": 1000,
+        "description": "Plan a walk.",
+        "digest": "1081d4fd3a2872d25edf24c1034fa24a4ef0aa6d042851ccd5a1696341355667",
+        "extends": null,
+        "forked_from": null,
+        "id": "local:persona-trail-guide",
+        "latest": true,
+        "lineage": "01010101010101010101010101010101",
+        "name": "local:persona-trail-guide",
+        "selectable": true,
+        "selector": {
+          "package": "local:persona-trail-guide",
+          "version": "1081d4fd3a2872d25edf24c1034fa24a4ef0aa6d042851ccd5a1696341355667"
+        },
+        "slot": "local:persona-trail-guide@1081d4fd3a2872d25edf24c1034fa24a4ef0aa6d042851ccd5a1696341355667",
+        "source": {
+          "digest": "1081d4fd3a2872d25edf24c1034fa24a4ef0aa6d042851ccd5a1696341355667",
+          "kind": "local"
+        },
+        "title": "Trail guide",
+        "updated_at_ms": 1000,
+        "used_by": {
+          "agents": [],
+          "slots": []
+        },
+        "version": 1
+      }
+    ]
+  },
+  "read": {
+    "personas": [
+      {
+        "created_at_ms": 1000,
+        "description": "Plan a walk.",
+        "digest": "1081d4fd3a2872d25edf24c1034fa24a4ef0aa6d042851ccd5a1696341355667",
+        "extends": null,
+        "forked_from": null,
+        "id": "local:persona-trail-guide",
+        "latest": true,
+        "lineage": "01010101010101010101010101010101",
+        "name": "local:persona-trail-guide",
+        "selectable": true,
+        "selector": {
+          "package": "local:persona-trail-guide",
+          "version": "1081d4fd3a2872d25edf24c1034fa24a4ef0aa6d042851ccd5a1696341355667"
+        },
+        "slot": "local:persona-trail-guide@1081d4fd3a2872d25edf24c1034fa24a4ef0aa6d042851ccd5a1696341355667",
+        "source": {
+          "digest": "1081d4fd3a2872d25edf24c1034fa24a4ef0aa6d042851ccd5a1696341355667",
+          "kind": "local"
+        },
+        "title": "Trail guide",
+        "updated_at_ms": 1000,
+        "used_by": {
+          "agents": [],
+          "slots": []
+        },
+        "version": 1
+      }
+    ]
+  },
+  "request": {
+    "method": "persona.list_watch",
+    "params": {}
+  },
+  "snapshot": {
+    "body": {
+      "personas": [
+        {
+          "created_at_ms": 1000,
+          "description": "Plan a walk.",
+          "digest": "1081d4fd3a2872d25edf24c1034fa24a4ef0aa6d042851ccd5a1696341355667",
+          "extends": null,
+          "forked_from": null,
+          "id": "local:persona-trail-guide",
+          "latest": true,
+          "lineage": "01010101010101010101010101010101",
+          "name": "local:persona-trail-guide",
+          "selectable": true,
+          "selector": {
+            "package": "local:persona-trail-guide",
+            "version": "1081d4fd3a2872d25edf24c1034fa24a4ef0aa6d042851ccd5a1696341355667"
+          },
+          "slot": "local:persona-trail-guide@1081d4fd3a2872d25edf24c1034fa24a4ef0aa6d042851ccd5a1696341355667",
+          "source": {
+            "digest": "1081d4fd3a2872d25edf24c1034fa24a4ef0aa6d042851ccd5a1696341355667",
+            "kind": "local"
+          },
+          "title": "Trail guide",
+          "updated_at_ms": 1000,
+          "used_by": {
+            "agents": [],
+            "slots": []
+          },
+          "version": 1
+        }
+      ]
+    },
+    "digest": "0e00080812a91fd59edaa751f74014e1e7cc76b2c036ba69f45eb039421a114f",
+    "frame": "snapshot"
+  }
+}

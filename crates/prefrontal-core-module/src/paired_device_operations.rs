@@ -76,6 +76,7 @@ const OPERATIONS: &[(&str, &[&str])] = &[
     ("persona.delete", APP_AND_PHONE),
     ("persona.flows.list", APP),
     ("persona.list", APP_AND_PHONE),
+    ("persona.list_watch", APP_AND_PHONE),
     ("persona.read", APP_AND_PHONE),
     ("persona.request_status", APP_AND_PHONE),
     ("persona.save", APP_AND_PHONE),
@@ -168,7 +169,7 @@ mod tests {
         // the operation table used to build it.
         assert_eq!(
             canonical_digest(&fragment).unwrap(),
-            "2d896a3c7bce5fa33ae2794bce345c7d7817292edebd1bf0208c58797b0c0027",
+            "5f8dbfa0fcf8fd3e4ec7f7382f89783e34ca0c84645ecfe1a77a740bef1c98bf",
             "Callosum declaration fragment differs from the published JSON"
         );
     }
@@ -223,6 +224,7 @@ mod tests {
             ("persona.delete", "phone, app"),
             ("persona.flows.list", "app"),
             ("persona.list", "phone, app"),
+            ("persona.list_watch", "phone, app"),
             ("persona.preview", "phone, app"),
             ("persona.read", "phone, app"),
             ("persona.request_status", "phone, app"),

@@ -1,12 +1,13 @@
 # App read watches, v1
 
-Three ops push the full answer of an existing read whenever that answer changes, so the apps can stop polling. Each one takes the same params as the read it mirrors:
+These watches report changes to an existing read so the apps can stop polling. Each one takes the same params as the read it mirrors:
 
 | Watch | Read it mirrors | Evaluated at most every |
 | --- | --- | --- |
 | `work.graph_watch` | `work.graph` | 3 s |
 | `artifact.list_for_user_watch` | `artifact.list_for_user` | 1 s |
 | `review.list_for_user_watch` | `review.list_for_user` | 1 s |
+| `persona.list_watch` | `persona.list` | 1 s |
 
 ## Frames
 
@@ -29,3 +30,5 @@ Every notice is one JSON object with a `frame` member:
 ## Files
 
 Each `*-snapshot.json` file holds the request, the mirrored read's answer (`read`), the first notice (`snapshot`), and the answer and notice after one change (`changedRead`, `changed`). Each `*-hint.json` file holds the request, the read's encoded size (`readBytes`), the first notice (`hint`), and the size and notice after one change (`changedReadBytes`, `changedHint`). `SHA256SUMS` covers every file here except this README.
+
+`persona.list_watch-refused.json` records the error returned to a caller that cannot read the persona list.

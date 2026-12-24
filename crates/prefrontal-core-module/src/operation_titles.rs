@@ -96,6 +96,10 @@ const OPERATION_TITLES: &[(&str, &str)] = &[
         "Turn a persona automation on or off",
     ), // operator app
     ("persona.list", "List private personas"),
+    (
+        "persona.list_watch",
+        "Watch changes to your private personas",
+    ),
     ("persona.read", "Read a persona version"),
     ("persona.request_status", "Check a persona save or deletion"),
     ("persona.save", "Save a private persona"),
@@ -203,6 +207,7 @@ const OPERATION_GROUPS: &[(&str, &str, &str, &[&str])] = &[
             "persona.flows.list",
             "persona.flows.override",
             "persona.list",
+            "persona.list_watch",
             "persona.preview",
             "persona.read",
             "persona.request_status",

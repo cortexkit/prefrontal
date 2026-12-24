@@ -13,6 +13,14 @@ use super::records::{decode_row, private_persona, ROW_QUERY};
 use super::LocalPersonaRow;
 use crate::{AlfonsoCoreStore, CoreStoreError};
 
+/// Store tables that can change the private persona list or its users.
+pub const LIST_INPUT_TABLES: &[&str] = &[
+    "private_persona",
+    "private_persona_pin",
+    "quick_session_personas",
+    "agent_identity_replica_agent",
+];
+
 /// The Fonsos and quick-session slots that use any version of one private persona.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct PrivatePersonaUsers {

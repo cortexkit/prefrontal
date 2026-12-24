@@ -23,6 +23,10 @@ pub(super) fn admit(
         }
         return Ok(read_params);
     }
+    if op == WatchOp::PersonaList {
+        crate::dispatch::persona_authoring::admit(route)?;
+        return Ok(read_params);
+    }
     let mut envelope = MethodEnvelope {
         method: op.read_method().to_string(),
         params: read_params,

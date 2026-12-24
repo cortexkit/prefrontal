@@ -1,0 +1,16 @@
+{
+  "changedHint": {
+    "digest": "16baed7808bbbf39503bb64a98ff8f0636885cdfe94ad70d33d79984dfb79cd2",
+    "frame": "hint"
+  },
+  "changedReadBytes": 198071,
+  "hint": {
+    "digest": "de0c53c431ce753b975ee2914b0aec2edcc1d36f0388abf405d9448dacd62be7",
+    "frame": "hint"
+  },
+  "readBytes": 197338,
+  "request": {
+    "method": "persona.list_watch",
+    "params": {}
+  }
+}

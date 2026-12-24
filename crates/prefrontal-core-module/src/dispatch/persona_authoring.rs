@@ -31,17 +31,25 @@ pub(crate) fn handles(method: &str) -> bool {
     )
 }
 
+pub(crate) fn admit(route: Option<&RouteContext>) -> Result<(), HandlerOutcome> {
+    if operator_route(route) {
+        Ok(())
+    } else {
+        Err(error_outcome(
+            "caller_not_admitted",
+            "Only your own apps can create or change personas.",
+        ))
+    }
+}
+
 pub(crate) async fn dispatch(
     manager: &Arc<ManagerRuntime>,
     route: Option<&RouteContext>,
     method: &str,
     params: Value,
 ) -> HandlerOutcome {
-    if !operator_route(route) {
-        return error_outcome(
-            "caller_not_admitted",
-            "Only your own apps can create or change personas.",
-        );
+    if let Err(refusal) = admit(route) {
+        return refusal;
     }
     if method == PREVIEW
         && params.get("agent_id").is_some()

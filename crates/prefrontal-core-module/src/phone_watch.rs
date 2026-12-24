@@ -28,13 +28,12 @@
 //! carries every row, and later notices only the fields that changed. Op 3 sends a
 //! full set of board versions, then hints. Op 7 sends room events, and its first
 //! notice always carries the room's current permissions, pending and hub state.
-//! The graph, content-list and delivery watches send tagged full snapshots, or
-//! SHA-256 hints when the full snapshot would exceed the relay's notice bound.
+//! The graph, content-list, persona-list and delivery watches send tagged full
+//! snapshots, or a digest hint when the snapshot would exceed the relay's notice bound.
 //!
-//! Every watch runs its read's admission (`admit_read_request`) under the
-//! read's method name and params, so it admits exactly the callers the read
-//! admits. Rows, events and replies inside notices come from the read's own
-//! code path, so they are byte-identical to what the read serves.
+//! Every watch uses the admission checks of its read, so it admits exactly the
+//! callers the read admits. Rows, events and replies inside notices come from
+//! the read's own code path, so they are byte-identical to what the read serves.
 //!
 //! Every notice body is at most [`NOTICE_BOUND`] bytes; each op has its own
 //! fallback for a body that would not fit. At most [`MAX_OPEN_WATCHES`] watches
@@ -115,11 +114,12 @@ pub(crate) enum WatchOp {
     WorkGraph,
     ArtifactList,
     ReviewList,
+    PersonaList,
     PresenceDelivery,
 }
 
 impl WatchOp {
-    pub(crate) const ALL: [WatchOp; 13] = [
+    pub(crate) const ALL: [WatchOp; 14] = [
         WatchOp::PendingAsks,
         WatchOp::FleetStatus,
         WatchOp::AwaitedWorkApprovals,
@@ -132,6 +132,7 @@ impl WatchOp {
         WatchOp::WorkGraph,
         WatchOp::ArtifactList,
         WatchOp::ReviewList,
+        WatchOp::PersonaList,
         WatchOp::PresenceDelivery,
     ];
 
@@ -149,6 +150,7 @@ impl WatchOp {
             WatchOp::WorkGraph => "work.graph_watch",
             WatchOp::ArtifactList => "artifact.list_for_user_watch",
             WatchOp::ReviewList => "review.list_for_user_watch",
+            WatchOp::PersonaList => "persona.list_watch",
             WatchOp::PresenceDelivery => "presence.delivery_watch",
         }
     }
@@ -168,6 +170,7 @@ impl WatchOp {
             WatchOp::WorkGraph => "work.graph",
             WatchOp::ArtifactList => prefrontal_core_module::content_lists::OP_ARTIFACT_LIST,
             WatchOp::ReviewList => prefrontal_core_module::content_lists::OP_REVIEW_LIST,
+            WatchOp::PersonaList => prefrontal_core_module::persona_authoring::LIST,
             WatchOp::PresenceDelivery => prefrontal_core_module::presence_delivery::OP,
         }
     }
@@ -192,6 +195,7 @@ impl WatchOp {
             | WatchOp::WorkGraph
             | WatchOp::ArtifactList
             | WatchOp::ReviewList
+            | WatchOp::PersonaList
             | WatchOp::PresenceDelivery => &[],
         }
     }
@@ -317,6 +321,7 @@ pub(crate) async fn serve(
         WatchOp::WorkGraph
         | WatchOp::ArtifactList
         | WatchOp::ReviewList
+        | WatchOp::PersonaList
         | WatchOp::PresenceDelivery => run_read_snapshot(watch).await,
     }
 }
@@ -402,6 +407,18 @@ impl Watch {
                     })
                 })
             }
+            WatchOp::PersonaList => state
+                .manager
+                .dispatch_persona_authoring(op.read_method(), params)
+                .map_err(|error| {
+                    let transient = is_transient_code(&error.code);
+                    let outcome = crate::error_body_outcome(error);
+                    if transient {
+                        ReadFailure::Transient(outcome)
+                    } else {
+                        ReadFailure::Refusal(outcome)
+                    }
+                }),
             _ => unreachable!("only full-answer watches use read_snapshot"),
         })
         .await
@@ -1268,6 +1285,18 @@ fn fleet_notices(
     Ok(notices)
 }
 
+async fn publication_changed<T>(receiver: &mut Option<watch::Receiver<T>>) -> bool {
+    let Some(updates) = receiver else {
+        return std::future::pending().await;
+    };
+    if updates.changed().await.is_ok() {
+        true
+    } else {
+        *receiver = None;
+        false
+    }
+}
+
 /// Full-answer watches compare the exact read bytes, not table generations:
 /// commits to another subject in the same table must stay quiet.
 async fn run_read_snapshot(w: Watch) -> HandlerOutcome {
@@ -1276,29 +1305,39 @@ async fn run_read_snapshot(w: Watch) -> HandlerOutcome {
     let mut gate = graph_gate::GraphGate::new(w.op);
     let mut feed = FeedWake::new(&w.state.store, &tables);
     let notify = Arc::clone(&feed.notify);
+    // The persona list checks both installed package pins and installed flows.
+    let catalog = if w.op == WatchOp::PersonaList {
+        w.state.manager.persona.catalog_consumer()
+    } else {
+        None
+    };
+    let mut installs = catalog
+        .as_ref()
+        .map(|catalog| catalog.install_publications());
+    let mut flows = catalog
+        .as_ref()
+        .map(|catalog| catalog.installed_flow_changes());
+    let mut catalog_dirty = false;
     let mut baseline: Option<String> = None;
     let mut last_evaluation: Option<Instant> = None;
     let mut retry_at: Option<Instant> = None;
     loop {
         if let Some(last) = last_evaluation {
             loop {
-                let feed_due = feed.dirty().then_some(last);
-                let Some(due) = due_at(last + min_interval, &[feed_due, retry_at]) else {
-                    tokio::select! {
-                        biased;
-                        _ = w.stopped() => return HandlerOutcome::Streamed,
-                        _ = notify.notified() => { feed.absorb(); continue; }
-                    }
-                };
+                let change_due = (feed.dirty() || catalog_dirty).then_some(last);
+                let due = due_at(last + min_interval, &[change_due, retry_at]);
                 tokio::select! {
                     biased;
                     _ = w.stopped() => return HandlerOutcome::Streamed,
                     _ = notify.notified() => { feed.absorb(); }
-                    _ = tokio::time::sleep_until(due) => break,
+                    changed = publication_changed(&mut installs) => { catalog_dirty |= changed; }
+                    changed = publication_changed(&mut flows) => { catalog_dirty |= changed; }
+                    _ = tokio::time::sleep_until(due.unwrap_or_else(Instant::now)), if due.is_some() => break,
                 }
             }
         }
         let tables = feed.take_tables();
+        catalog_dirty = false;
         let now = Instant::now();
         last_evaluation = Some(now);
         let retry_due = retry_at.is_some_and(|retry| retry <= now);

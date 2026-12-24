@@ -10,10 +10,12 @@ const APP_READ_WATCHES: [WatchOp; 3] = [
 
 include!("released_here_vectors_tests.rs");
 include!("agent_probe_vectors_tests.rs");
+include!("persona_list_watch_tests.rs");
 
 fn app_watch_params(op: WatchOp) -> Value {
     match op {
         WatchOp::WorkGraph => json!({"id":"ct_watch"}),
+        WatchOp::PersonaList => json!({}),
         _ => {
             json!({"workspaceId":"watch-workspace", "projectId":"watch-project", "agentId":content_fx::AGENT})
         }
@@ -422,7 +424,7 @@ async fn app_read_watches_admit_exactly_the_reads_callers_and_keep_list_cursors(
     for route in [
         phone, desktop, spoofed, agent, head_route, module, unverified,
     ] {
-        for op in APP_READ_WATCHES {
+        for op in APP_READ_WATCHES.into_iter().chain([WatchOp::PersonaList]) {
             let params = app_watch_params(op);
             let read = read_outcome(&mut rig, route, op.read_method(), params.clone()).await;
             let watch = watch_outcome(&mut rig, route, op.method(), params).await;
@@ -557,7 +559,9 @@ fn app_read_watch_vectors_have_exact_coverage_and_checksums() {
     }
     let expected: BTreeSet<String> = APP_READ_WATCHES
         .into_iter()
+        .chain([WatchOp::PersonaList])
         .flat_map(|op| ["snapshot", "hint"].map(move |case| format!("{}-{case}.json", op.method())))
+        .chain([format!("{}-refused.json", WatchOp::PersonaList.method())])
         .collect();
     assert_eq!(listed, expected);
 }

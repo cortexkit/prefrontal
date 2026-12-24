@@ -352,6 +352,10 @@ const LONG_HELD_OPS: &[LongHeldOp] = &[
         bound_ms: open_ended_bound_ms,
     },
     LongHeldOp {
+        method: "persona.list_watch",
+        bound_ms: open_ended_bound_ms,
+    },
+    LongHeldOp {
         method: "rooms.watch_for_user",
         bound_ms: open_ended_bound_ms,
     },
@@ -1033,6 +1037,10 @@ mod tests {
     /// route registers calls as `tool_call.<name>`, which the table reads.
     #[test]
     fn held_ops_declare_their_own_liveness_bounds() {
+        assert_eq!(
+            RequestLiveness::stuck_allowance_ms("persona.list_watch"),
+            open_ended_bound_ms()
+        );
         let ms = |duration: std::time::Duration| duration.as_millis() as i64;
         let tool = |name: &str| RequestLiveness::stuck_allowance_ms(&format!("tool_call.{name}"));
         assert_eq!(

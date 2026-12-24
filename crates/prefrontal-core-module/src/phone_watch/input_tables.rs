@@ -78,6 +78,9 @@ impl WatchOp {
             WatchOp::ReviewList => {
                 Some(prefrontal_core_module::content_lists::REVIEW_LIST_INPUTS.to_vec())
             }
+            WatchOp::PersonaList => {
+                Some(prefrontal_core_store::local_persona::LIST_INPUT_TABLES.to_vec())
+            }
         }
     }
 }
