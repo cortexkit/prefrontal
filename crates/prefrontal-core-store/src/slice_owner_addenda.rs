@@ -37,13 +37,12 @@ const REJECTED_SLICE_IQ_STEP: i64 = 15;
 /// The campaign slice that an execution or a dispatch belongs to. The tasks that
 /// verify a slice aren't slices themselves.
 const SLICE_OF_TASK_SQL: &str = "SELECT wi.id FROM work_items wi
-     WHERE wi.campaign_id IS NOT NULL AND wi.type='task'
+     WHERE wi.id IN (
+             SELECT work_item_id FROM work_item_executions
+              WHERE background_task_id=?1 AND adoption_state IS NULL
+             UNION SELECT item_id FROM work_dispatch_intent WHERE bg_task_id=?1)
+       AND wi.campaign_id IS NOT NULL AND wi.type='task'
        AND wi.campaign_role GLOB 's[0-9]*' AND wi.campaign_role NOT LIKE '%v'
-       AND (EXISTS(SELECT 1 FROM work_item_executions x
-                    WHERE x.work_item_id=wi.id AND x.background_task_id=?1
-                      AND x.adoption_state IS NULL)
-            OR EXISTS(SELECT 1 FROM work_dispatch_intent i
-                       WHERE i.item_id=wi.id AND i.bg_task_id=?1))
      ORDER BY wi.id LIMIT 1";
 
 impl AlfonsoCoreStore {
