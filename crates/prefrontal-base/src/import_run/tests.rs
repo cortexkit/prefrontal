@@ -1248,7 +1248,7 @@ async fn stale_adopt_plan_is_composed_recorded_and_synced_again_under_the_new_at
     use OwnerCall::*;
     let fixture = Fixture::new(
         |req| {
-            if req.call == SessionAdopt && req.row.attempt == 0 {
+            if req.call == SessionAdopt && req.row.attempt <= 3 {
                 return stop("plan_stale", Value::Null);
             }
             None
@@ -1264,7 +1264,7 @@ async fn stale_adopt_plan_is_composed_recorded_and_synced_again_under_the_new_at
     assert_eq!(head.failure.as_ref().unwrap().code, "plan_stale");
     assert!(head.record_committed);
     let persisted = fixture.store.runner_head_binding(agent).unwrap().unwrap();
-    assert_eq!(persisted.plan_identity, "plan-head0-0");
+    assert_eq!(persisted.plan_identity, "plan-head0-3");
     assert!(persisted.host_started_at_ms.is_some());
     assert!(persisted.adopted_at_ms.is_none());
 
@@ -1282,35 +1282,64 @@ async fn stale_adopt_plan_is_composed_recorded_and_synced_again_under_the_new_at
         assert!(!row.calls.contains_key(call.as_str()));
     }
     assert!(row.calls[FirstView.as_str()].reply.is_some());
-    assert_eq!(row.attempt, 1);
+    assert_eq!(row.attempt, 4);
     driver.run(RUN).await.unwrap();
     let after = fixture.run();
     assert_eq!(after.state, ImportRunState::Done);
-    assert_eq!(
-        fixture.calls("head0"),
-        [
-            Check,
-            Prepare,
-            Install,
-            CodeHistory,
-            History,
-            FirstView,
-            Compose,
-            Record,
-            SyncBinding,
-            HostStart,
-            SessionAdopt,
-            Compose,
-            Record,
-            SyncBinding,
-            HostStart,
-            SessionAdopt,
-            RegisterSession
-        ]
-    );
+    let mut expected = vec![Check, Prepare, Install, CodeHistory, History, FirstView];
+    for _ in 0..5 {
+        expected.extend([Compose, Record, SyncBinding, HostStart, SessionAdopt]);
+    }
+    expected.push(RegisterSession);
+    assert_eq!(fixture.calls("head0"), expected);
     let persisted = fixture.store.runner_head_binding(agent).unwrap().unwrap();
-    assert_eq!(persisted.plan_identity, "plan-head0-1");
+    assert_eq!(persisted.plan_identity, "plan-head0-4");
     assert!(persisted.adopted_at_ms.is_some());
+}
+
+#[tokio::test]
+async fn a_plan_that_goes_stale_once_is_composed_again_without_the_person() {
+    let fixture = Fixture::new(
+        |req| {
+            if req.call == OwnerCall::HostStart && req.row.attempt == 0 {
+                return stop("plan_stale", Value::Null);
+            }
+            None
+        },
+        None,
+    );
+    fixture.start(vec![fixture.project(0, "opencode2", false)]);
+    fixture.driver().run(RUN).await.unwrap();
+    let run = fixture.run();
+    assert_eq!(run.state, ImportRunState::Done);
+    let head = find_row(&run, "head0");
+    assert_eq!(head.attempt, 1);
+    assert_eq!(head.binding.as_ref().unwrap().plan_identity, "plan-head0-1");
+}
+
+#[tokio::test]
+async fn a_chat_from_an_unproven_version_says_why_it_cannot_come() {
+    let fixture = Fixture::new(
+        |req| {
+            if req.call == OwnerCall::Prepare {
+                return stop(
+                    "unsupported",
+                    json!({"code": "unproven_version", "entry": null}),
+                );
+            }
+            None
+        },
+        None,
+    );
+    fixture.start(vec![fixture.project(0, "opencode2", false)]);
+    fixture.driver().run(RUN).await.unwrap();
+    let failure = find_row(&fixture.run(), "head0").failure.clone().unwrap();
+    assert_eq!(failure.code, "unsupported");
+    assert!(failure.retryable);
+    assert_eq!(
+        failure.message,
+        "This chat comes from a version of its program that CortexKit can't read yet. Nothing was created for it. After an update of CortexKit, Try again checks it again."
+    );
 }
 
 #[tokio::test]

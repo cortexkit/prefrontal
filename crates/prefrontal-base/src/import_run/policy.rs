@@ -87,6 +87,7 @@ const RETRY_CODE_HISTORY_MESSAGE: &str = "The import stopped while copying this 
 const RETRY_HISTORY_MESSAGE: &str = "The import stopped while copying this chat's summaries. The Fonso stays, and Try again continues from this step without creating another Fonso.";
 
 const RETRY_PERSONA_INSTALL_MESSAGE: &str = "This Fonso's persona couldn't be installed, so nothing was created for this chat yet. Check the internet connection, then use Try again.";
+const UNREADABLE_CHAT_MESSAGE: &str = "This chat comes from a version of its program that CortexKit can't read yet. Nothing was created for it. After an update of CortexKit, Try again checks it again.";
 const RETRY_PERSONA_NOT_READY_MESSAGE: &str = "This Fonso's persona isn't installed on this computer. Install it on the Packages page, then use Try again. The Fonso and the chat stay as they are.";
 
 fn retry_message(call: Option<&str>, code: &str) -> Option<&'static str> {
@@ -136,6 +137,8 @@ pub(super) fn failure(
     let retryable = disposition != Disposition::Final;
     let message = if knowledge_only {
         format!("The project's memories and notes couldn't be brought over ({code}).")
+    } else if before_create && detail["code"] == "unproven_version" {
+        UNREADABLE_CHAT_MESSAGE.to_owned()
     } else if before_create {
         format!("The import stopped ({code}) before a Fonso was created. Nothing was created for this chat, and Try again checks it again.")
     } else if code == "prepare_mismatch" {
@@ -201,6 +204,50 @@ pub(super) fn start_fresh_check(row: &mut ImportRow) -> Result<(), CoreStoreErro
     Ok(())
 }
 
+/// How often a row composes a stale plan again before it stops.
+const MAX_RECOMPOSITIONS: u64 = 3;
+/// Holds that count among the row's calls until the person tries again.
+const RECOMPOSED: &str = "recomposed";
+
+/// A plan can go stale before the chat has started, above all for a Fonso that
+/// was created a moment ago. Returns the row back at composing the plan, or
+/// `None` when it has done so often enough.
+pub(super) fn recompose(row: &ImportRow, now_ms: i64) -> Result<Option<ImportRow>, CoreStoreError> {
+    let count = row
+        .calls
+        .get(RECOMPOSED)
+        .and_then(|mark| mark.reply.as_ref()?.as_u64())
+        .unwrap_or(0);
+    if row.step != ImportStep::Adopt || count >= MAX_RECOMPOSITIONS {
+        return Ok(None);
+    }
+    let mut next = row.clone();
+    bump_attempt(&mut next)?;
+    forget_plan(&mut next);
+    next.calls.insert(
+        RECOMPOSED.into(),
+        prefrontal_core_store::import_run::ImportCall {
+            attempted_at_ms: now_ms,
+            request_key: None,
+            install_claimed: false,
+            reply: Some((count + 1).into()),
+        },
+    );
+    Ok(Some(next))
+}
+
+fn forget_plan(row: &mut ImportRow) {
+    for call in [
+        OwnerCall::Compose,
+        OwnerCall::Record,
+        OwnerCall::SyncBinding,
+        OwnerCall::HostStart,
+        OwnerCall::SessionAdopt,
+    ] {
+        row.calls.remove(call.as_str());
+    }
+}
+
 /// Apply the app's validated retry input. The returned row is the pending
 /// snapshot committed by the retry, even if a running driver has picked it up.
 pub fn retry_row(
@@ -253,6 +300,7 @@ pub fn retry_row(
         let mut next = row.clone();
         next.state = ImportRowState::Pending;
         next.failure = None;
+        next.calls.remove(RECOMPOSED);
         if let Some(name) = name {
             next.name_override = Some(name.into());
         }
@@ -320,15 +368,7 @@ pub fn retry_row(
                     || failed(OwnerCall::Record)
                     || (failed(OwnerCall::SessionAdopt) && stopped.code == "plan_stale"))
             {
-                for call in [
-                    OwnerCall::Compose,
-                    OwnerCall::Record,
-                    OwnerCall::SyncBinding,
-                    OwnerCall::HostStart,
-                    OwnerCall::SessionAdopt,
-                ] {
-                    next.calls.remove(call.as_str());
-                }
+                forget_plan(&mut next);
             }
         }
         match store.retry_import_row(row, &next, now_ms)? {

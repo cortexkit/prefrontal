@@ -505,13 +505,6 @@ async fn stale_adopt_recomposes_and_sends_both_runner_calls_under_new_keys() {
         },
     );
     f.driver().0.run(RUN).await.unwrap();
-    assert_eq!(f.live().plan_identity, "plan-1");
-    assert_eq!(f.live().adopted_at_ms, None);
-    assert_eq!(row(&f.store, "head").failure.unwrap().code, "plan_stale");
-    retry_row(&f.store, RUN, "head", None, None, NOW)
-        .unwrap()
-        .unwrap();
-    f.driver().0.run(RUN).await.unwrap();
     assert_eq!(f.live().plan_identity, "plan-2");
     assert_eq!(f.live().adopted_at_ms, Some(NOW));
     let script = f.script.lock().unwrap();
@@ -574,12 +567,7 @@ async fn a_persona_that_changed_after_the_plan_was_composed_is_composed_again() 
         },
     );
     f.driver().0.run(RUN).await.unwrap();
-    assert_eq!(row(&f.store, "head").failure.unwrap().code, "plan_stale");
-    assert!(f.store.runner_head_binding(AGENT).unwrap().is_none());
-    retry_row(&f.store, RUN, "head", None, None, NOW)
-        .unwrap()
-        .unwrap();
-    f.driver().0.run(RUN).await.unwrap();
+    assert_eq!(f.live().plan_identity, "plan-2");
     assert_eq!(f.live().adopted_at_ms, Some(NOW));
 }
 

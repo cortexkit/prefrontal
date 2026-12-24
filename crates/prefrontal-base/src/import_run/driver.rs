@@ -627,6 +627,11 @@ impl Driver {
         row: &ImportRow,
         failure: prefrontal_core_store::import_run::ImportFailure,
     ) -> Result<(), CoreStoreError> {
+        if failure.code == "plan_stale" {
+            if let Some(next) = policy::recompose(row, self.now())? {
+                return self.apply(row, &next, None).map(drop);
+            }
+        }
         let mut next = row.clone();
         // A claimed install may have written the host session already. Keep
         // that fact through app Retry so we neither release nor replace it.
