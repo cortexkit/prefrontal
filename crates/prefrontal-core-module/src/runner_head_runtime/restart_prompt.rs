@@ -32,13 +32,15 @@ const PROMPT_DELAY_MS: i64 = 10_000;
 /// here. The recovery of background workers matches only the first four, which are
 /// the ones the runner contract (`cortexkit-role-llm-runner`) defines, and
 /// only from a runner that declares them, so its list cannot serve heads.
-const RESTART_REASONS: [&str; 6] = [
+const RESTART_REASONS: [&str; 7] = [
     interrupt_reasons::RUNNER_SHUTDOWN,
     interrupt_reasons::RUNNER_CRASH,
     interrupt_reasons::HOST_EXITED,
     interrupt_reasons::HOST_INTERRUPTED,
     "host_gone_at_start",
     "outcome_unknown",
+    // The runner paused the turn for a restart and came back too late to resume it.
+    "restart_resume_expired",
 ];
 
 /// The error a person sees once core stops prompting the head.
