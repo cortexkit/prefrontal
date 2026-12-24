@@ -209,6 +209,7 @@ impl Driver {
                 plan: Value::Null,
                 plan_identity: String::new(),
                 route_projection: None,
+                catalog_guard: None,
                 host_started_at_ms: None,
                 adopted_at_ms: None,
                 broca_session_name: broca_name,

@@ -102,6 +102,7 @@ impl Fixture {
             plan: plan.value,
             plan_identity: plan.identity,
             route_projection: None,
+            catalog_guard: None,
             host_started_at_ms: None,
             adopted_at_ms: None,
             broca_session_name: None,

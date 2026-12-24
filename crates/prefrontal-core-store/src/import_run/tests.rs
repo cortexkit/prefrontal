@@ -456,6 +456,7 @@ fn add_agent_on(s: &AlfonsoCoreStore, id: &str, harness: &str, address: Value) {
 fn binding(session: Option<&str>) -> ImportBinding {
     ImportBinding {
         route_projection: None,
+        catalog_guard: None,
         runner_module: "thalamus-harness".into(),
         harness: "pi".into(),
         native_session: session.map(str::to_owned),

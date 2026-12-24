@@ -9,6 +9,7 @@ struct RecordPlan {
     binding: RunnerHeadBinding,
     prepared: PreparedPlan,
     model_json: String,
+    catalog_guard: Option<crate::catalog_plan::Guard>,
 }
 
 fn has_reply(row: &ImportRow, call: &str) -> bool {
@@ -24,6 +25,7 @@ fn record_plan_tx(
     tx: &rusqlite::Transaction<'_>,
     row: &ImportRow,
     plan: &RecordPlan,
+    projection: u64,
     now_ms: i64,
 ) -> rusqlite::Result<Result<bool, ImportRefusal>> {
     let b = &plan.binding;
@@ -45,6 +47,16 @@ fn record_plan_tx(
             code: "runner_head_binding_conflict",
             detail: Value::Null,
         }));
+    }
+    if let Some(guard) = &plan.catalog_guard {
+        if !store.check_catalog_plan(tx, &b.agent_id, guard, projection)? {
+            // The persona or its choices changed since the plan was composed.
+            // A retry composes it again.
+            return Ok(Err(ImportRefusal {
+                code: "plan_stale",
+                detail: Value::Null,
+            }));
+        }
     }
     // The head was created with a residence that names only its folder. Apps
     // open a head's chat from its residence, not from its runner binding, so
@@ -88,6 +100,9 @@ fn record_plan_tx(
             code,
             detail: Value::Null,
         }));
+    }
+    if let Some(guard) = &plan.catalog_guard {
+        crate::catalog_plan::apply(tx, &b.agent_id, guard, now_ms)?;
     }
     tx.execute("UPDATE runner_head_binding SET host_started_at_ms=NULL, adopted_at_ms=NULL WHERE agent_id=?1", [&b.agent_id])?;
     Ok(Ok(inbox_changed))
@@ -166,6 +181,10 @@ impl AlfonsoCoreStore {
                 binding,
                 prepared,
                 model_json,
+                catalog_guard: next
+                    .binding
+                    .as_ref()
+                    .and_then(|binding| binding.catalog_guard.clone()),
             })
         } else {
             None
@@ -237,8 +256,10 @@ impl AlfonsoCoreStore {
                 }
             }
             let mut recorded = current.recorded_plan_identity.as_deref();
+            // Held until the commit, so the installed packages can't change in between.
+            let projection = self.read_catalog_projection();
             if let Some(plan) = &plan {
-                match record_plan_tx(self, &tx, current, plan, now_ms)? {
+                match record_plan_tx(self, &tx, current, plan, *projection, now_ms)? {
                     Ok(changed) => inbox_changed = changed,
                     Err(refusal) => return Ok(ImportAdvance::Refused(refusal)),
                 }

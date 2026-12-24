@@ -15,6 +15,7 @@ use super::*;
 
 const RUN: &str = "first-import";
 const AGENT: &str = "agent_import_test";
+const PERSONA: &str = "persona-revision";
 const NOW: i64 = 20;
 
 struct Fixed;
@@ -48,6 +49,8 @@ struct Script {
     composed: usize,
     declares_adopt: bool,
     stale_once: bool,
+    refuse_start_once: bool,
+    change_persona_once: bool,
     lose_adopt_reply: bool,
     pause_register: bool,
 }
@@ -119,6 +122,7 @@ impl Fixture {
             );
             row.binding = Some(ImportBinding {
                 route_projection: None,
+                catalog_guard: None,
                 runner_module: (if harness == "broca" {
                     BROCA
                 } else {
@@ -257,6 +261,18 @@ impl Effects for Owner {
                 protected: true,
                 ..Default::default()
             }),
+            catalog_guard: Some(prefrontal_core_store::catalog_plan::Guard {
+                inputs: self.store.catalog_plan_inputs(AGENT).unwrap(),
+                projection: None,
+                persona: Some(prefrontal_core_store::PersonaRevisionWrite {
+                    source_revision_hash: PERSONA.into(),
+                    role: "swe-head".into(),
+                    payload_json: "{}".into(),
+                    template_bundle_json: "{}".into(),
+                    created_at: NOW,
+                }),
+                signature: Default::default(),
+            }),
             declares_adopt: script.declares_adopt,
         })
     }
@@ -264,7 +280,19 @@ impl Effects for Owner {
     async fn approve(&self, root: &str, project: &str) -> Result<()> {
         assert!(Path::new(root).is_dir());
         assert_eq!(project, "project-1");
-        self.script.lock().unwrap().calls.push("approve".into());
+        let mut script = self.script.lock().unwrap();
+        script.calls.push("approve".into());
+        if std::mem::take(&mut script.change_persona_once) {
+            self.store
+                .with_board_write_for_test(|c| {
+                    c.execute(
+                        "UPDATE agent SET persona_ref='@cortexkit/persona-base' WHERE agent_id=?1",
+                        [AGENT],
+                    )?;
+                    Ok(())
+                })
+                .unwrap();
+        }
         Ok(())
     }
 
@@ -292,6 +320,13 @@ impl Effects for Owner {
                 .is_some()
         );
         assert_eq!(params["plan"], binding.plan);
+        // The runner reads the persona's text while it answers this call.
+        assert_eq!(
+            prefrontal_base::persona::ledger::applied_head_revision(&self.store, AGENT)
+                .unwrap()
+                .as_deref(),
+            Some(PERSONA)
+        );
         let lose = {
             let mut script = self.script.lock().unwrap();
             if let Some((_, previous)) = script
@@ -304,6 +339,9 @@ impl Effects for Owner {
             }
             script.runner_requests.push((op.into(), params));
             script.calls.push(op.into());
+            if op == OP_HOST_START && std::mem::take(&mut script.refuse_start_once) {
+                return Err(WireError::refusal("fetch_unavailable"));
+            }
             if op == OP_SESSION_ADOPT && std::mem::take(&mut script.stale_once) {
                 return Err(WireError::refusal("plan_stale"));
             }
@@ -500,6 +538,49 @@ async fn stale_adopt_recomposes_and_sends_both_runner_calls_under_new_keys() {
         );
         assert_eq!(params["plan"]["revision"], i / 2 + 1);
     }
+}
+
+#[tokio::test]
+async fn a_retry_after_a_refused_start_composes_the_plan_again() {
+    let f = Fixture::new(
+        "pi",
+        Script {
+            declares_adopt: true,
+            refuse_start_once: true,
+            ..Default::default()
+        },
+    );
+    f.driver().0.run(RUN).await.unwrap();
+    assert_eq!(
+        row(&f.store, "head").failure.unwrap().code,
+        "fetch_unavailable"
+    );
+    retry_row(&f.store, RUN, "head", None, None, NOW)
+        .unwrap()
+        .unwrap();
+    f.driver().0.run(RUN).await.unwrap();
+    assert_eq!(f.live().plan_identity, "plan-2");
+    assert_eq!(f.live().adopted_at_ms, Some(NOW));
+}
+
+#[tokio::test]
+async fn a_persona_that_changed_after_the_plan_was_composed_is_composed_again() {
+    let f = Fixture::new(
+        "pi",
+        Script {
+            declares_adopt: true,
+            change_persona_once: true,
+            ..Default::default()
+        },
+    );
+    f.driver().0.run(RUN).await.unwrap();
+    assert_eq!(row(&f.store, "head").failure.unwrap().code, "plan_stale");
+    assert!(f.store.runner_head_binding(AGENT).unwrap().is_none());
+    retry_row(&f.store, RUN, "head", None, None, NOW)
+        .unwrap()
+        .unwrap();
+    f.driver().0.run(RUN).await.unwrap();
+    assert_eq!(f.live().adopted_at_ms, Some(NOW));
 }
 
 #[tokio::test]

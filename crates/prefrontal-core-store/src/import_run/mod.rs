@@ -172,6 +172,10 @@ pub struct ImportBinding {
     pub plan_identity: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub route_projection: Option<crate::runner_head_typed::RouteProjection>,
+    /// The persona that `plan` was composed with. Recording the plan makes it
+    /// the head's applied persona, which the runner reads when it starts the chat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub catalog_guard: Option<crate::catalog_plan::Guard>,
     pub host_started_at_ms: Option<i64>,
     pub adopted_at_ms: Option<i64>,
     pub broca_session_name: Option<String>,

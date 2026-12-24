@@ -306,12 +306,14 @@ pub fn retry_row(
             if row.step == ImportStep::Install {
                 next.calls.remove(OwnerCall::ListSources.as_str());
             }
+            // A refused start or record left no chat behind, so the plan can be
+            // composed again: what it lacked, such as an installed persona, may
+            // be there now.
+            let failed = |call: OwnerCall| stopped.failed_call.as_deref() == Some(call.as_str());
             if row.step == ImportStep::Adopt
-                && stopped.code == "plan_stale"
-                && stopped.failed_call.as_deref().is_some_and(|call| {
-                    call == OwnerCall::HostStart.as_str()
-                        || call == OwnerCall::SessionAdopt.as_str()
-                })
+                && (failed(OwnerCall::HostStart)
+                    || failed(OwnerCall::Record)
+                    || (failed(OwnerCall::SessionAdopt) && stopped.code == "plan_stale"))
             {
                 for call in [
                     OwnerCall::Compose,

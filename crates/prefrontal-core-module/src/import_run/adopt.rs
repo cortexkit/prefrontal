@@ -42,6 +42,7 @@ struct ImportPlan {
     value: Value,
     identity: String,
     routes: Option<prefrontal_core_store::runner_head_typed::RouteProjection>,
+    catalog_guard: Option<prefrontal_core_store::catalog_plan::Guard>,
     declares_adopt: bool,
 }
 
@@ -51,6 +52,7 @@ async fn compose(effects: &dyn Effects, req: &OwnerRequest<'_>) -> Result<(Impor
     binding.plan = plan.value;
     binding.plan_identity = plan.identity;
     binding.route_projection = plan.routes;
+    binding.catalog_guard = plan.catalog_guard;
     Ok((binding, json!({"declares_adopt": plan.declares_adopt})))
 }
 
@@ -185,6 +187,7 @@ impl Effects for Clients {
             value: plan.value,
             identity: plan.identity,
             routes: plan.head_route_projection,
+            catalog_guard: plan.catalog_guard,
             declares_adopt: runner_head::declares_group(&describe, runner_head::ADOPT_GROUP),
         })
     }
