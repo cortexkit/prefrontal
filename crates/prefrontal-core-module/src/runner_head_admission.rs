@@ -65,7 +65,9 @@ pub(super) fn check_runner_head_grant(
     operation: &str,
 ) -> Result<Option<Result<(), ErrorBody>>, ErrorBody> {
     let Some((agent_id, module_id)) = head_runner_candidate(route) else {
-        return Ok(None);
+        return Ok(crate::app_operation::quick_sessions::check_runner_grant(
+            state, route, operation,
+        ));
     };
     if let Some(composition) = state
         .store

@@ -8,6 +8,37 @@ use prefrontal_base::{
 };
 use subc_protocol::scope::ScopeKind;
 
+/// The runner of a quick chat reads the plan's items from core under the chat's
+/// scope, and core serves it no tool, so these two reads are all it may do.
+/// `None` leaves every other caller and scope to the general carrier table,
+/// which knows only sessions with a session row.
+pub(crate) fn check_runner_grant(
+    state: &CoreState,
+    route: &RouteContext,
+    operation: &str,
+) -> Option<Result<(), ErrorBody>> {
+    let stamp = route.scope.as_ref().filter(|stamp| {
+        stamp.kind == ScopeKind::Head
+            && stamp.attributes.agent_id.is_none()
+            && same_principal(&stamp.owner, &reserved(prefrontal_core::MODULE_ID))
+    })?;
+    let row = match state.store.quick_session_for_scope(&stamp.scope_ref) {
+        Ok(row) => row?,
+        Err(error) => return Some(Err(store_error(error))),
+    };
+    let carrier = route.carrier.as_ref()?;
+    if !same_principal(carrier, &reserved(&row.runner)) {
+        return None;
+    }
+    Some(match operation {
+        "role.describe" | "tool.catalog" => Ok(()),
+        _ => Err(ErrorBody::new(
+            prefrontal_base::carrier_ops::NOT_PERMITTED,
+            format!("carrier {carrier:?} may not call {operation:?} under a quick session's scope"),
+        )),
+    })
+}
+
 pub(crate) fn serve_catalog(
     state: &CoreState,
     route: &RouteContext,

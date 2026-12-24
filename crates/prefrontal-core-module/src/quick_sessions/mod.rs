@@ -26,7 +26,7 @@ mod plan;
 mod text;
 mod watch;
 use live::QuickRuntime;
-pub(crate) use text::serve_catalog;
+pub(crate) use text::{check_runner_grant, serve_catalog};
 
 const OPEN: &str = "session.open";
 const LIST: &str = "session.list";

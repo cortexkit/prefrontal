@@ -705,7 +705,49 @@ async fn quick_sessions_vectors_match_serving_handlers() {
     assert_eq!(stamp["kind"], "head");
     assert_eq!(stamp["workdir"], "/Projects/Example");
     assert_eq!(stamp["project_id"], "proj_example");
-    samples.insert("scope-stamp.json", stamp);
+    samples.insert("scope-stamp.json", stamp.clone());
+
+    // The runner fetches the plan's items here before it takes the first
+    // message. It has no session row and names no agent.
+    let runner_bind = |channel: u16, module: &str| {
+        crate::RouteBindRequest::new(
+            RouteHandle::detached(channel, 1),
+            crate::RouteTarget::ToolProvider {
+                module_id: prefrontal_core::MODULE_ID.into(),
+            },
+            BindIdentity::new(&row.harness, &row.session),
+        )
+        .with_principal(Principal::Reserved {
+            module_id: module.into(),
+        })
+        .with_scope(serde_json::from_value(stamp.clone()).unwrap())
+    };
+    let runner_route = module.bind_route(runner_bind(1113, &row.runner)).await;
+    let other_route = module.bind_route(runner_bind(1114, "astrocyte")).await;
+    let text = json!({"system_text":{"preset":"session","params":{}}});
+    let mut ask = async |route, name: &str, arguments: &Value| {
+        let body = json!({"name":name,"arguments":arguments}).to_string();
+        let corr = module.send_request(route, body.into_bytes()).await;
+        let reply = module.read_reply(route, corr).await;
+        (
+            reply.header.ty,
+            serde_json::from_slice::<Value>(&reply.body).unwrap(),
+        )
+    };
+    let (kind, described) = ask(runner_route, "role.describe", &json!({})).await;
+    assert_eq!(kind, FrameType::Response, "{described}");
+    let (kind, answer) = ask(runner_route, "tool.catalog", &text).await;
+    assert_eq!(kind, FrameType::Response, "{answer}");
+    assert!(answer.to_string().contains("Fixture chat."), "{answer}");
+    // Its plan has none of core's tools, and nobody else reads its text.
+    for (route, name, arguments) in [
+        (runner_route, "ask", json!({"question":"Example?"})),
+        (other_route, "tool.catalog", text),
+    ] {
+        let (kind, refused) = ask(route, name, &arguments).await;
+        assert_eq!(kind, FrameType::Error, "{refused}");
+        assert_eq!(refused["code"], "carrier_op_not_permitted", "{refused}");
+    }
 
     let reconnect = module.send_request(paired, watch_body).await;
     let reconnect_baseline = watch_event(&mut module, reconnect).await;
