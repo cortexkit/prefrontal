@@ -1,5 +1,5 @@
 use prefrontal_base::agent_identity_relay::{classify_call_error, IdentityRelay, RelayFailure};
-use serde_json::Value;
+use serde_json::{json, Value};
 use subc_client_rs::CallError;
 
 const PLAIN: &str = include_str!(
@@ -37,7 +37,12 @@ impl RoleShapeRefusal {
 
 #[subc_client_rs::async_trait]
 impl IdentityRelay for RoleShapeRefusal {
-    async fn call(&self, op: &str, _: Value) -> Result<Value, RelayFailure> {
+    async fn call(&self, op: &str, body: Value) -> Result<Value, RelayFailure> {
+        // The persona is installed already, so only the creation is refused.
+        if op == "catalog.hire_prepare" {
+            return Ok(json!({"already": true, "agent_id": "agent_reserved",
+                "persona": {"name": body["package"], "version": "1.0.0"}}));
+        }
         assert_eq!(op, "agent.create");
         Err(self.replay())
     }
