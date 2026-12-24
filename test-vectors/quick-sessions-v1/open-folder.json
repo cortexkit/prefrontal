@@ -21,7 +21,8 @@
         "persona_version": "1.0.0",
         "project_id": "proj_two_roots",
         "runner": "broca",
-        "session": "quick-session-folder"
+        "session": "quick-session-folder",
+        "title": "Hello"
       }
     }
   },

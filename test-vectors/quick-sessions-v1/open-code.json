@@ -21,7 +21,8 @@
         "persona_version": "1.0.0",
         "project_id": "proj_example",
         "runner": "broca",
-        "session": "quick-session-code"
+        "session": "quick-session-code",
+        "title": "Hello"
       }
     }
   },

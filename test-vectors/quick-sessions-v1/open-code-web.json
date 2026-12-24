@@ -21,7 +21,8 @@
         "persona_version": "1.0.0",
         "project_id": "proj_example",
         "runner": "thalamus-harness",
-        "session": "quick-session-code_web"
+        "session": "quick-session-code_web",
+        "title": "Hello"
       }
     }
   },

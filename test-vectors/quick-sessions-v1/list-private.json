@@ -23,7 +23,8 @@
           "persona_version": "5a2415f826c53a0bd2474d05f515444ade545b7e633701b05832d16ba5fc64fb",
           "project_id": "proj_example",
           "runner": "broca",
-          "session": "quick-session-open-private"
+          "session": "quick-session-open-private",
+          "title": "Hello"
         }
       ]
     }
