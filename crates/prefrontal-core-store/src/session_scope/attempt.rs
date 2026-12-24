@@ -113,6 +113,31 @@ impl AlfonsoCoreStore {
             connection.query_row("SELECT json_extract(registry_context_json,'$.repositorySession.plan') FROM llm_attempt WHERE attempt_id=?1", [attempt], |row| row.get(0))
         })
     }
+
+    /// Mark an attempt that hasn't sent anything to get a plan with the hooks of
+    /// allowed modules. Returns its context as it is then, or `None` when it was
+    /// sent or ended meanwhile.
+    pub fn mark_attempt_for_module_hooks(
+        &self,
+        attempt: &str,
+    ) -> Result<Option<String>, CoreStoreError> {
+        self.with_conn(|connection| {
+            connection
+                .query_row(
+                    "UPDATE llm_attempt SET registry_context_json=json_set(COALESCE(registry_context_json,'{}'),
+                       '$.repositorySession',json_patch(
+                         COALESCE(json_extract(registry_context_json,'$.repositorySession'),'{\"version\":1}'),
+                         '{\"moduleHooks\":true}'))
+                     WHERE attempt_id=?1 AND state='prepared' AND sent_at IS NULL
+                       AND json_extract(COALESCE(registry_context_json,'{}'),'$.brocaSend.sendId') IS NULL
+                     RETURNING registry_context_json",
+                    [attempt],
+                    |row| row.get(0),
+                )
+                .optional()
+        })
+    }
+
     /// Register an attempt's session under its owning agent's primary-session
     /// scope, storing its checkout in the same transaction. A missing parent
     /// returns `None`; callers must wait rather than send without a scope.

@@ -291,6 +291,13 @@ impl HookPolicy {
         })
     }
 
+    /// Whether the service lists a module that the person allowed. One that
+    /// they stopped or uninstalled doesn't count.
+    pub fn allows_any(&self) -> bool {
+        let mut modules = self.foreign.keys();
+        modules.any(|module| matches!(self.verdict(module), Verdict::Allowed { .. }))
+    }
+
     /// When the person allowed the module. CortexKit's own come before all.
     pub(in crate::fetch_plan) fn allowed_at(&self, module: &str) -> Option<i64> {
         self.foreign
@@ -408,9 +415,56 @@ pub fn offers_foreign_hooks(entry: &Value) -> bool {
 
 /// The service's whole list, with every member that a policy reads.
 pub async fn read_catalog(connection_file: &Path) -> Result<RawCatalog, ManagerOpError> {
+    #[cfg(any(test, feature = "test-support"))]
+    if let Some(catalog) = test_lists().lock().unwrap().get(connection_file) {
+        return Ok(catalog.clone());
+    }
     let mut catalog = read_daemon_catalog_reply(connection_file).await?;
     keep_started_marks(&mut catalog);
     Ok(catalog)
+}
+
+#[cfg(any(test, feature = "test-support"))]
+fn test_lists() -> &'static Mutex<BTreeMap<std::path::PathBuf, RawCatalog>> {
+    static LISTS: OnceLock<Mutex<BTreeMap<std::path::PathBuf, RawCatalog>>> = OnceLock::new();
+    LISTS.get_or_init(Mutex::default)
+}
+
+/// Answer [`read_catalog`] for `connection_file` with `catalog`, in tests that
+/// have no service.
+#[cfg(any(test, feature = "test-support"))]
+pub fn list_for_tests(connection_file: &Path, catalog: RawCatalog) {
+    let mut lists = test_lists().lock().unwrap();
+    lists.insert(connection_file.to_owned(), catalog);
+}
+
+/// The person's answers, held against the service's list, on a computer where
+/// at least one module is allowed and listed.
+#[derive(Debug, Clone)]
+pub struct AllowedInChats {
+    pub policy: Arc<HookPolicy>,
+    /// The modules of the same list that run or are starting.
+    pub modules: Vec<Value>,
+}
+
+/// Read the allowed modules for a session that gets step hooks from them alone.
+/// Without a yes for any module, the service isn't asked at all.
+pub async fn read_allowed(
+    store: &AlfonsoCoreStore,
+    connection_file: &Path,
+) -> Result<Option<AllowedInChats>, ManagerOpError> {
+    let saved = store
+        .module_hook_permissions()
+        .map_err(ManagerOpError::store)?;
+    if saved.iter().all(|row| row.allowed.is_none()) {
+        return Ok(None);
+    }
+    let catalog = read_catalog(connection_file).await?;
+    let policy = HookPolicy::new(saved, &catalog);
+    Ok(policy.allows_any().then(|| AllowedInChats {
+        policy: Arc::new(policy),
+        modules: catalog.present(),
+    }))
 }
 
 /// Read the person's answers and the service's whole list for one composition.

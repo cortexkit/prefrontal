@@ -1,4 +1,4 @@
-use super::{session_scope::SessionScope, BrocaLanesBackend};
+use super::{provider_preflight_scope, session_scope::SessionScope, BrocaLanesBackend};
 use crate::fetch_plan::production::SubcPreflightPort;
 use prefrontal_core_store::{session_scope::SessionScopeRow, CoreStoreError};
 use tokio::time::Instant;
@@ -44,6 +44,31 @@ impl BrocaLanesBackend {
             return Err("lane_preflight_scope_epoch_changed".into());
         }
         Ok(row)
+    }
+
+    pub(super) async fn lane_preflighter(
+        &self,
+        scope: &SessionScope,
+        startup_deadline: Option<Instant>,
+    ) -> Result<crate::fetch_plan::preflight::Preflighter<SubcPreflightPort>, String> {
+        let machine_id = self
+            .shared
+            .manager
+            .store
+            .get_local_machine_binding()
+            .ok()
+            .flatten()
+            .map(|binding| binding.machine_id)
+            .unwrap_or_default();
+        let row = self
+            .lane_preflight_scope_row(scope, startup_deadline)
+            .await?
+            .ok_or("lane_preflight_scope_unavailable")?;
+        Ok(crate::fetch_plan::production::head_preflighter_with_port(
+            self.lane_preflight_port(startup_deadline),
+            &machine_id,
+            provider_preflight_scope(&row)?,
+        ))
     }
 
     pub(super) fn lane_preflight_port(

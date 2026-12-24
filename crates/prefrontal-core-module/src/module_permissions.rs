@@ -368,6 +368,16 @@ pub(crate) async fn watch<T>(manager: &ManagerRuntime, mut lists: tokio::sync::w
     }
 }
 
+impl ManagerRuntime {
+    /// Whose hooks a plan that is composed from `modules` may hold.
+    pub async fn module_hook_policy(
+        &self,
+        modules: &[Value],
+    ) -> Result<std::sync::Arc<HookPolicy>, crate::op_error::ManagerOpError> {
+        policy::read(&self.store, self.connection_file(), modules).await
+    }
+}
+
 async fn pass(manager: &ManagerRuntime, computer: &str) -> Result<Duration, String> {
     let store = &manager.store;
     let text = |error: CoreStoreError| error.to_string();

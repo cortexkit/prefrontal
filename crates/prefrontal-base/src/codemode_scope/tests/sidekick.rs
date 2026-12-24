@@ -32,6 +32,8 @@ impl FlowCatalogPort for ModuleCatalog {
             true,
             true,
         )
+        .unwrap()
+        .build()
         .unwrap();
         let catalog: Vec<Value> = READ_TOOLS
             .into_iter()

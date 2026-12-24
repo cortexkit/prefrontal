@@ -86,6 +86,9 @@ pub trait CampaignPorts: Send + Sync {
         &self,
         origin_dir: &str,
     ) -> Result<ProjectStampOutcome, ManagerOpError>;
+    /// Whether the service lists a module that isn't CortexKit's own and that the
+    /// person allowed in their chats.
+    async fn allows_modules_in_chats(&self) -> Result<bool, ManagerOpError>;
     async fn repository_session_payload(
         &self,
         root: &Path,

@@ -24,7 +24,7 @@ pub mod policy;
 pub(super) mod wire;
 
 pub use policy::HookPolicy;
-pub use wire::{PRE_USER_REPLACE, USER_GRANTS};
+pub use wire::{HOOK_STRUCTURED, PRE_USER_REPLACE, USER_GRANTS};
 
 /// The tool that runs programs, and with them tools the model isn't shown.
 const PROGRAMS: &str = "codemode";
@@ -55,8 +55,8 @@ pub fn declares_more_than_its_manifest(module: &str) -> bool {
 pub struct PlanHooks {
     /// `None` for a plan that no composition with modules made.
     pub policy: Option<Arc<HookPolicy>>,
-    /// Whether the runner declares [`PRE_USER_REPLACE`].
-    pub(super) new_runner: bool,
+    /// What the runner declares about hooks.
+    pub(super) runner: wire::HookGroups,
     /// Tools that programs can call, whether or not the plan names them.
     pub(super) program_tools: BTreeSet<String>,
     /// A module that the persona needs and the person hasn't allowed. The plan
@@ -86,7 +86,7 @@ impl PlanHooks {
 
     /// Whether the plan may let `module` replace a person's message.
     pub(super) fn grants_pre_user(&self, module: &str) -> bool {
-        self.new_runner && self.allowed(module)
+        self.runner.pre_user_replace && self.allowed(module)
     }
 
     /// Write what the person allowed modules to replace. No other member of a
@@ -157,7 +157,7 @@ impl PlanHooks {
                         .as_array()?
                         .iter()
                         .flat_map(|subscription| yes.keep(manifest, subscription))
-                        .filter(|kept| self.new_runner || !wire::needs_new_runner(kept))
+                        .filter(|kept| self.runner.missing(kept).is_empty())
                         .collect();
                     let mut item = item.clone();
                     item["subscriptions"] = json!(subscriptions);

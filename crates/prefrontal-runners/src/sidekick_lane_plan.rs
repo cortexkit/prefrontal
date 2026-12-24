@@ -23,6 +23,7 @@ use crate::fetch_plan::plan::{
     DIRECT_WEB_SEARCH,
 };
 use crate::fetch_plan::preflight::{manifest_from_answer, PreflightPort, Preflighter};
+use crate::fetch_plan::production::{add_allowed_modules, ComposeError};
 use crate::sidekick::lanes::{Lane, READ_TOOLS};
 
 pub mod catalog;
@@ -51,6 +52,47 @@ pub struct LanePlanFetch {
 pub struct ComposedLane {
     pub plan: FetchPlan,
     pub fetch: LanePlanFetch,
+}
+
+/// A lane plan whose tools and texts are final. It can still get the hooks of
+/// modules before it is built.
+#[derive(Debug, Clone)]
+pub struct LaneDraft {
+    spec: PlanSpec,
+    fetch: LanePlanFetch,
+}
+
+impl LaneDraft {
+    /// Add the hooks of the modules that the person allowed. They treat every
+    /// lane as a worker, whatever preset its tools have. Waits until `deadline`
+    /// for a module that chats wait for, then refuses the plan.
+    pub async fn add_allowed_modules<P: PreflightPort>(
+        &mut self,
+        preflighter: &Preflighter<P>,
+        modules: &[Value],
+        root: &Path,
+        deadline: tokio::time::Instant,
+    ) -> Result<(), ComposeError> {
+        add_allowed_modules(
+            preflighter,
+            modules,
+            root,
+            SessionKind::Worker,
+            &mut self.spec,
+            true,
+            deadline,
+        )
+        .await
+    }
+
+    pub fn build(self) -> Result<ComposedLane, PlanError> {
+        // No facts: the only system-text provider is core, which does not declare system-text-facts/v1.
+        let plan = build_plan(&self.spec)?;
+        Ok(ComposedLane {
+            plan,
+            fetch: self.fetch,
+        })
+    }
 }
 
 /// Repository read tools from a daemon catalog, limited to the names a lane
@@ -293,7 +335,7 @@ pub fn compose(
     runner: RunnerCapabilities,
     relay_web_search: bool,
     legacy_submit: bool,
-) -> Result<ComposedLane, String> {
+) -> Result<LaneDraft, String> {
     if !matches!(lane, Lane::Map | Lane::Explore) {
         return Err("only map and explore sessions send a fetch plan".into());
     }
@@ -353,9 +395,7 @@ pub fn compose(
         // require of such a tool. Coding workers inherit those.
         return Err("a sidekick lane serves no tool that runs commands or changes files".into());
     }
-    // No facts: the only system-text provider is core, which does not declare system-text-facts/v1.
-    let plan = build_plan(&spec).map_err(|error| error.to_string())?;
-    Ok(ComposedLane { plan, fetch })
+    Ok(LaneDraft { spec, fetch })
 }
 
 /// Let the capability-selected app server read the transcript without granting sends.
@@ -366,27 +406,26 @@ fn name_app_reader(spec: &mut PlanSpec, modules: &[Value]) {
     }
 }
 
-/// On a runner that declares `app_readers`, a built-in review stays tool-free;
-/// only the system text moves from the inline send to the frozen catalog answer.
-pub fn compose_review(modules: &[Value]) -> Result<Option<ComposedLane>, PlanError> {
+/// A built-in review stays tool-free; only the system text moves from the inline
+/// send to the frozen catalog answer. `None` when no app server can read it on
+/// this `runner`, unless the review needs a plan for another reason.
+pub fn compose_review(
+    modules: &[Value],
+    runner: RunnerCapabilities,
+    needs_plan: bool,
+) -> Option<LaneDraft> {
     let lane = Lane::Review;
     let mut text = worker_role_item(lane.role());
     text.preset = Some(SessionKind::Reader.role_preset().into());
     let mut spec = PlanSpec {
         non_person: true,
-        runner_capabilities: RunnerCapabilities {
-            declares_app_readers: true,
-            ..Default::default()
-        },
+        runner_capabilities: runner,
         system_text_items: vec![text],
         ..Default::default()
     };
     name_app_reader(&mut spec, modules);
-    if spec.readers.is_empty() {
-        return Ok(None);
-    }
-    Ok(Some(ComposedLane {
-        plan: build_plan(&spec)?,
+    (needs_plan || !spec.readers.is_empty()).then(|| LaneDraft {
+        spec,
         fetch: LanePlanFetch {
             role: lane.role().into(),
             core_params: Map::new(),
@@ -395,7 +434,7 @@ pub fn compose_review(modules: &[Value]) -> Result<Option<ComposedLane>, PlanErr
             role_source: Value::Null,
             program_tools: None,
         },
-    }))
+    })
 }
 
 /// Answer core's `tool.catalog` for a session whose plan was frozen in `fetch`.

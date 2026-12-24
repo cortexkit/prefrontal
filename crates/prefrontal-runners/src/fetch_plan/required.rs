@@ -167,6 +167,16 @@ impl Unserved {
         }
     }
 
+    /// What a person reads when a quick session doesn't start, and a model when
+    /// a sidekick or a review seat doesn't, because of an allowed module.
+    pub fn not_started(&self) -> String {
+        let module = self.module.as_deref().unwrap_or_default();
+        match self.reason {
+            Some(UnservedReason::HookNotRun | UnservedReason::RunnerHasNoHooks) => format!("This session didn't start. The module {module} is allowed in chats, but the program that runs this session is too old for it. Update that program, or turn the module off or remove it on the Permissions page."),
+            _ => format!("This session didn't start. The module {module} is allowed in chats, and it doesn't answer right now. Start the session again when the module runs, or turn the module off or remove it on the Permissions page."),
+        }
+    }
+
     pub fn detail(&self) -> Value {
         let mut detail = json!({"capability": self.capability});
         if let Some(module) = &self.module {

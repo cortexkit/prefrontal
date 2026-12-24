@@ -149,6 +149,14 @@ impl CampaignPorts for ManagerRuntime {
         ManagerRuntime::stamp_provider_identity(self, origin_dir).await
     }
 
+    async fn allows_modules_in_chats(&self) -> Result<bool, ManagerOpError> {
+        let allowed = crate::fetch_plan::module_hooks::policy::read_allowed(
+            &self.store,
+            &self.core_ctx.connection_file,
+        );
+        Ok(allowed.await?.is_some())
+    }
+
     async fn repository_session_payload(
         &self,
         root: &Path,

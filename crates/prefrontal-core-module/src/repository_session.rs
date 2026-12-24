@@ -5,6 +5,10 @@ use crate::fetch_plan::plan::{build_plan, ComposedTool, PlanItem, PlanSpec, Tool
 use crate::fetch_plan::preflight::{Manifest, PreflightPort};
 use crate::sidekick_lane_plan::{self as lane_plan, LanePlanFetch};
 
+/// How long one attempt to send waits for a module. The consult drives its seats
+/// one after another and tries a held send again by itself, so this stays short.
+const MODULE_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
 fn frozen_core(attempt: &LlmAttemptRecord, payload: &Value) -> Result<LanePlanFetch, String> {
     let context = context(attempt);
     let versions = &context[KEY]["coreToolVersions"];
@@ -24,9 +28,7 @@ fn frozen_core(attempt: &LlmAttemptRecord, payload: &Value) -> Result<LanePlanFe
                 tool = tool.with_version(
                     serde_json::from_value(version.clone()).map_err(|error| error.to_string())?,
                 );
-            } else if context[KEY][prefrontal_campaign::consult::repository_session::PICTURE_SEAT]
-                == true
-            {
+            } else if has_only_core_tools(&context) {
                 let version = crate::forwarding_provider::owned_version(&tool.name);
                 tool = tool.with_version(version);
             }
@@ -157,17 +159,17 @@ impl ManagerRuntime {
                 }
                 other => RepositorySessionPayloadError::Failed(format!("{other:?}")),
             })?;
-        self.repository_session_payload_after_admission(root, attempt, frozen)
+        self.repository_session_payload_after_admission(root, consumer, attempt, frozen)
             .await
-            .map_err(RepositorySessionPayloadError::Failed)
     }
 
     async fn repository_session_payload_after_admission(
         &self,
         root: &Path,
+        consumer: &LlmRunnerConsumer,
         attempt: &LlmAttemptRecord,
         frozen: &str,
-    ) -> Result<String, String> {
+    ) -> Result<String, RepositorySessionPayloadError> {
         let current = self
             .store
             .get_llm_attempt_lean(&attempt.attempt_id)
@@ -179,7 +181,7 @@ impl ManagerRuntime {
             plan.clone()
         } else {
             let plan = self
-                .compose_repository_session_plan(root, &current, &payload)
+                .compose_repository_session_plan(root, consumer, &current, &payload)
                 .await?;
             let saved = self
                 .store
@@ -195,9 +197,10 @@ impl ManagerRuntime {
     async fn compose_repository_session_plan(
         &self,
         root: &Path,
+        consumer: &LlmRunnerConsumer,
         attempt: &LlmAttemptRecord,
         payload: &Value,
-    ) -> Result<Value, String> {
+    ) -> Result<Value, RepositorySessionPayloadError> {
         let provider = payload["tools"]
             .as_array()
             .into_iter()
@@ -208,10 +211,8 @@ impl ManagerRuntime {
                     .is_some_and(|name| READS.contains(&name))
             })
             .and_then(|tool| tool["module"].as_str());
-        let picture_seat = context(attempt)[KEY]
-            [prefrontal_campaign::consult::repository_session::PICTURE_SEAT]
-            == true;
-        if picture_seat
+        let core_only = has_only_core_tools(&context(attempt));
+        if core_only
             && payload["tools"]
                 .as_array()
                 .into_iter()
@@ -222,33 +223,11 @@ impl ManagerRuntime {
                         .is_none_or(|module| !prefrontal_core::is_self(module))
                 })
         {
-            return Err("a picture seat must have only Core-owned tool declarations".into());
+            return Err("this seat must have only Core-owned tool declarations".into());
         }
-        let repository = if !picture_seat {
+        let repository = if !core_only {
             let provider = provider.ok_or("repository_provider_unavailable")?;
-            #[cfg(not(test))]
-            let row = self
-                .store
-                .session_scope_for_attempt_session(&attempt.session_id)
-                .map_err(|error| error.to_string())?
-                .ok_or("repository_session_scope_unavailable")?;
-            #[cfg(not(test))]
-            let port = crate::fetch_plan::production::SubcPreflightPort::new(
-                &self.core_ctx.connection_file,
-            )
-            .with_head_scope(crate::flow_relay::HeadScope {
-                agent_id: String::new(),
-                session_id: attempt.session_id.clone(),
-                harness: crate::llm_runner_consumer::BROCA_TOOL_ROUTE_HARNESS.into(),
-                scope_ref: row.scope_ref.clone(),
-                scope_epoch: row.scope_epoch,
-                attributes: crate::scope_owner::scope_record(&row, prefrontal_core::MODULE_ID)
-                    .attributes,
-            });
-            #[cfg(test)]
-            let port = ReaderFixture(include_str!(
-                "../tests/fixtures/repository-reader-catalog.json"
-            ));
+            let port = self.seat_port(attempt)?;
             Some(repository_item(&port, provider, root).await?)
         } else {
             None
@@ -271,14 +250,104 @@ impl ManagerRuntime {
                     .collect(),
             });
         }
-        spec.system_text_items.push(PlanItem::new(
-            prefrontal_core::MODULE_ID,
-            "reader",
-            json!({"role":attempt.session_id}),
-        ));
+        // An inline send can go without a system prompt, and core has no text then.
+        if !core.role_text.is_empty() || !core_only {
+            spec.system_text_items.push(PlanItem::new(
+                prefrontal_core::MODULE_ID,
+                "reader",
+                json!({"role":attempt.session_id}),
+            ));
+        }
+        self.add_seat_hooks(root, consumer, attempt, &mut spec)
+            .await?;
         // No facts: the only system-text provider is core, which does not declare system-text-facts/v1.
         let plan = build_plan(&spec).map_err(|error| error.to_string())?;
         Ok(plan.value)
+    }
+
+    /// Add the hooks of the modules that the person allowed. They treat a seat
+    /// as a worker.
+    async fn add_seat_hooks(
+        &self,
+        root: &Path,
+        consumer: &LlmRunnerConsumer,
+        attempt: &LlmAttemptRecord,
+        spec: &mut PlanSpec,
+    ) -> Result<(), RepositorySessionPayloadError> {
+        use crate::fetch_plan::{module_hooks, plan::SessionKind, preflight, production};
+
+        let allowed =
+            module_hooks::policy::read_allowed(&self.store, &self.core_ctx.connection_file)
+                .await
+                .map_err(|error| RepositorySessionPayloadError::ModuleNotReady(error.message))?;
+        let Some(allowed) = allowed else {
+            return Ok(());
+        };
+        spec.runner_capabilities.step_hooks = consumer.step_hooks_advertised().await;
+        spec.runner_capabilities.declares_pre_user_replace = consumer
+            .mode3_feature_advertised(module_hooks::PRE_USER_REPLACE)
+            .await;
+        spec.runner_capabilities.declares_hook_structured = consumer
+            .mode3_feature_advertised(module_hooks::HOOK_STRUCTURED)
+            .await;
+        let machine = self.store.get_local_machine_binding().ok().flatten();
+        let preflighter = preflight::Preflighter::new(
+            Arc::new(preflight::ManifestCache::new()),
+            self.seat_port(attempt)?,
+            machine
+                .map(|binding| binding.machine_id)
+                .unwrap_or_default(),
+        )
+        .with_hook_policy(allowed.policy);
+        production::add_allowed_modules(
+            &preflighter,
+            &allowed.modules,
+            root,
+            SessionKind::Worker,
+            spec,
+            true,
+            tokio::time::Instant::now() + MODULE_WAIT,
+        )
+        .await
+        .map_err(|error| {
+            let detail = error.not_started();
+            if error.may_start_later() {
+                RepositorySessionPayloadError::ModuleNotReady(detail)
+            } else {
+                RepositorySessionPayloadError::Failed(detail)
+            }
+        })
+    }
+
+    /// Asks providers under the attempt's own scope.
+    #[cfg(not(test))]
+    fn seat_port(
+        &self,
+        attempt: &LlmAttemptRecord,
+    ) -> Result<crate::fetch_plan::production::SubcPreflightPort, String> {
+        let row = self
+            .store
+            .session_scope_for_attempt_session(&attempt.session_id)
+            .map_err(|error| error.to_string())?
+            .ok_or("repository_session_scope_unavailable")?;
+        let port =
+            crate::fetch_plan::production::SubcPreflightPort::new(&self.core_ctx.connection_file);
+        Ok(port.with_head_scope(crate::flow_relay::HeadScope {
+            agent_id: String::new(),
+            session_id: attempt.session_id.clone(),
+            harness: crate::llm_runner_consumer::BROCA_TOOL_ROUTE_HARNESS.into(),
+            scope_ref: row.scope_ref.clone(),
+            scope_epoch: row.scope_epoch,
+            attributes: crate::scope_owner::scope_record(&row, prefrontal_core::MODULE_ID)
+                .attributes,
+        }))
+    }
+
+    #[cfg(test)]
+    fn seat_port(&self, _: &LlmAttemptRecord) -> Result<ReaderFixture, String> {
+        Ok(ReaderFixture(include_str!(
+            "../tests/fixtures/repository-reader-catalog.json"
+        )))
     }
 }
 
@@ -312,6 +381,21 @@ impl PreflightPort for ReaderFixture {
             }
             Ok(answer)
         })
+    }
+    fn transform_declare<'a>(
+        &'a self,
+        module: &'a str,
+        _: &'a Path,
+        _: &'a str,
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<
+                    Output = Result<Value, crate::fetch_plan::preflight::PreflightError>,
+                > + Send
+                + 'a,
+        >,
+    > {
+        Box::pin(async move { crate::module_hook_fixture::declare(module) })
     }
     fn describe<'a>(
         &'a self,
@@ -430,6 +514,8 @@ async fn sidekick_reader_plan_admits_afts_repeat_call_template() {
             false,
             true,
         )
+        .unwrap()
+        .build()
         .unwrap();
         let senders = composed.plan.value["senders"].as_array().unwrap();
         let aft = senders
@@ -474,4 +560,6 @@ async fn aft_catalog_tp2_reader_lane_keeps_all_eight_repository_tools() {
     );
 }
 
-use prefrontal_campaign::consult::repository_session::{context, required, KEY, READS};
+use prefrontal_campaign::consult::repository_session::{
+    context, has_only_core_tools, required, KEY, READS,
+};

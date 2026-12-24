@@ -693,6 +693,10 @@ pub(crate) fn runner_capabilities(describe: &Value) -> RunnerCapabilities {
             describe,
             crate::fetch_plan::module_hooks::PRE_USER_REPLACE,
         ),
+        declares_hook_structured: declares_group(
+            describe,
+            crate::fetch_plan::module_hooks::HOOK_STRUCTURED,
+        ),
         declares_sender_succession:
             crate::fetch_plan::admission::describe_advertises_sender_succession(describe),
         step_hooks: crate::fetch_plan::plan::StepHooks::from_describe(describe),

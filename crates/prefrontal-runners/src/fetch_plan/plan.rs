@@ -383,6 +383,18 @@ pub struct RunnerCapabilities {
     /// The runner takes a grant to replace a person's message, and hooks that
     /// only read ([`super::module_hooks::PRE_USER_REPLACE`]).
     pub declares_pre_user_replace: bool,
+    /// The runner gives a `post_tool` hook a result's structured data
+    /// ([`super::module_hooks::HOOK_STRUCTURED`]).
+    pub declares_hook_structured: bool,
+}
+
+impl RunnerCapabilities {
+    pub(super) fn hook_groups(&self) -> super::module_hooks::wire::HookGroups {
+        super::module_hooks::wire::HookGroups {
+            pre_user_replace: self.declares_pre_user_replace,
+            hook_structured: self.declares_hook_structured,
+        }
+    }
 }
 
 /// The step-transform hooks a runner runs for every session, from its

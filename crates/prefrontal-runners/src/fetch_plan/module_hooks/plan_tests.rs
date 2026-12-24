@@ -5,7 +5,7 @@ use std::{path::Path, sync::Mutex, time::Duration};
 use prefrontal_core_store::module_hook_permission::{HookAnswer, ModuleHookPermission};
 use serde_json::{json, Value};
 
-use super::*;
+use super::{wire::HookGroups, *};
 use crate::catalog_follower::RawCatalog;
 use crate::fetch_plan::{
     plan::{
@@ -13,7 +13,7 @@ use crate::fetch_plan::{
         ToolItem,
     },
     preflight::{ManifestCache, PreflightError, PreflightPort, Preflighter},
-    production::{add_allowed_modules, ComposeError},
+    production::{add_allowed_modules, add_catalog_worker_hooks, ComposeError},
     required::UnservedReason,
     step_transform::STEP_TRANSFORM_PROVIDES,
 };
@@ -34,7 +34,8 @@ impl PreflightPort for Declares {
     fn describe<'a>(&'a self, _: &'a str, _: &'a Path) -> Reply<'a> {
         unreachable!("the tools are final already")
     }
-    fn transform_declare<'a>(&'a self, module: &'a str, _: &'a Path, _: &'a str) -> Reply<'a> {
+    fn transform_declare<'a>(&'a self, module: &'a str, _: &'a Path, preset: &'a str) -> Reply<'a> {
+        assert_eq!(preset, "worker");
         self.asked.lock().unwrap().push(module.to_owned());
         let declared = self.subscriptions.iter().find(|(id, _)| *id == module);
         Box::pin(async move {
@@ -71,15 +72,21 @@ fn declared(hook: &str, ops: &[&str], on_unavailable: &str) -> Value {
     json!({"hook":hook,"ops":ops,"on_unavailable":on_unavailable,"budget_ms":900})
 }
 
+const NEW_RUNNER: HookGroups = HookGroups {
+    pre_user_replace: true,
+    hook_structured: true,
+};
+
 struct Computer {
     entries: Vec<Value>,
     answers: Vec<ModuleHookPermission>,
     declares: Vec<(&'static str, Value)>,
-    new_runner: bool,
+    runner: HookGroups,
 }
 
 impl Computer {
-    async fn compose(&self, new_chat: bool) -> Result<(Value, Vec<String>), ComposeError> {
+    /// Asks this computer's modules under the person's answers.
+    fn preflighter(&self) -> Preflighter<Declares> {
         crate::fetch_plan::step_transform::forget_declarations();
         let catalog = RawCatalog {
             modules: self.entries.clone(),
@@ -90,10 +97,11 @@ impl Computer {
             subscriptions: self.declares.clone(),
             asked: Mutex::default(),
         };
-        let preflighter = Preflighter::new(Arc::new(ManifestCache::new()), port, "machine")
-            .with_hook_policy(policy);
-        let running: Vec<_> = self
-            .entries
+        Preflighter::new(Arc::new(ManifestCache::new()), port, "machine").with_hook_policy(policy)
+    }
+
+    fn running(&self) -> Vec<Value> {
+        self.entries
             .iter()
             .filter(|entry| entry["state"] == "running")
             .cloned()
@@ -104,7 +112,20 @@ impl Computer {
                     {"name":"other","modes":["classic"]},
                 ]}]}),
             ])
-            .collect();
+            .collect()
+    }
+
+    fn runner(&self) -> RunnerCapabilities {
+        RunnerCapabilities {
+            step_hooks: StepHooks::ALL,
+            declares_pre_user_replace: self.runner.pre_user_replace,
+            declares_hook_structured: self.runner.hook_structured,
+            ..Default::default()
+        }
+    }
+
+    async fn compose(&self, new_chat: bool) -> Result<(Value, Vec<String>), ComposeError> {
+        let (preflighter, running) = (self.preflighter(), self.running());
         let mut spec = PlanSpec {
             tool_items: vec![ToolItem {
                 item: PlanItem::new("aft", "worker", json!({})),
@@ -112,11 +133,7 @@ impl Computer {
                     .map(|name| ComposedTool::new(name, &[]))
                     .into(),
             }],
-            runner_capabilities: RunnerCapabilities {
-                step_hooks: StepHooks::ALL,
-                declares_pre_user_replace: self.new_runner,
-                ..Default::default()
-            },
+            runner_capabilities: self.runner(),
             ..Default::default()
         };
         add_allowed_modules(
@@ -132,6 +149,165 @@ impl Computer {
         let plan = build_plan(&spec).unwrap().value;
         let asked = preflighter.port_for_tests().asked.lock().unwrap().clone();
         Ok((plan, asked))
+    }
+
+    /// The plans that hold no step transforms but those of allowed modules: a
+    /// sidekick's map, explore and review, and a Catalog worker's.
+    async fn compose_bare(&self) -> Vec<(&'static str, Result<String, ComposeError>)> {
+        use crate::sidekick::lanes::Lane;
+        use crate::sidekick_lane_plan as lane_plan;
+
+        let running = self.running();
+        // Each start has its own time: a silent module uses all of it.
+        let deadline = || tokio::time::Instant::now() + Duration::from_secs(5);
+        let mut plans = Vec::new();
+        for lane in [Lane::Map, Lane::Explore, Lane::Review] {
+            let mut draft = match lane {
+                Lane::Review => lane_plan::compose_review(&[], self.runner(), true).unwrap(),
+                lane => lane_plan::compose(
+                    lane,
+                    "aft",
+                    vec![ComposedTool::new("read", &["code.read/v1"])],
+                    &[],
+                    &[],
+                    vec![],
+                    None,
+                    self.runner(),
+                    false,
+                    true,
+                )
+                .unwrap(),
+            };
+            let added = draft
+                .add_allowed_modules(
+                    &self.preflighter(),
+                    &running,
+                    Path::new("/project"),
+                    deadline(),
+                )
+                .await;
+            let plan = added.map(|()| draft.build().unwrap().plan.value.to_string());
+            plans.push((lane.as_str(), plan));
+        }
+        let mut spec = PlanSpec {
+            tool_items: vec![ToolItem {
+                item: PlanItem::new("aft", "worker", json!({})),
+                tools: vec![ComposedTool::new("bash", &["shell.exec/v1"])],
+            }],
+            runner_capabilities: self.runner(),
+            ..Default::default()
+        };
+        let added = add_catalog_worker_hooks(
+            &self.preflighter(),
+            &running,
+            Path::new("/project"),
+            &mut spec,
+            false,
+            deadline(),
+        )
+        .await;
+        let plan = added.map(|()| build_plan(&spec).unwrap().value.to_string());
+        plans.push(("catalog worker", plan));
+        plans
+    }
+}
+
+fn key_guard(state: &str) -> Computer {
+    let mut entry = entry(
+        "key-guard",
+        json!([{"hook":"pre_user","ops":["replace"]},{"hook":"post_tool","ops":["replace"]}]),
+    );
+    entry["state"] = json!(state);
+    Computer {
+        answers: vec![yes("key-guard", entry["hooks"].clone(), 10)],
+        entries: vec![entry],
+        declares: vec![(
+            "key-guard",
+            json!([
+                declared("pre_user", &["replace"], "refuse"),
+                declared("post_tool", &["replace"], "refuse"),
+                // The yes doesn't name it.
+                declared("post_assistant", &["append"], "pass"),
+            ]),
+        )],
+        runner: NEW_RUNNER,
+    }
+}
+
+#[tokio::test]
+async fn sidekicks_and_catalog_workers_have_what_was_allowed_and_nothing_else() {
+    for (kind, plan) in key_guard("running").compose_bare().await {
+        let plan: Value = serde_json::from_str(&plan.unwrap()).unwrap();
+        assert_eq!(providers(&plan), ["key-guard"], "{kind}");
+        let kept: Vec<_> = plan["step_transform_items"][0]["subscriptions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|subscription| (&subscription["hook"], &subscription["on_unavailable"]))
+            .collect();
+        let refuse = json!("refuse");
+        assert_eq!(
+            kept,
+            [
+                (&json!("pre_user"), &refuse),
+                (&json!("post_tool"), &refuse)
+            ],
+            "{kind}"
+        );
+        let tools: BTreeSet<_> = plan["composition"]["providers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|provider| provider["tools"].as_array().unwrap())
+            .map(|tool| tool["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            plan[USER_GRANTS],
+            json!([
+                {"module":"key-guard","hook":"pre_user"},
+                {"module":"key-guard","hook":"post_tool","tools":tools},
+            ]),
+            "{kind}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn without_a_yes_sidekicks_and_catalog_workers_keep_their_bytes() {
+    let mut unasked = key_guard("running");
+    unasked.answers.clear();
+    let mut bare = key_guard("running");
+    bare.answers.clear();
+    bare.entries.clear();
+    let (unasked, bare) = (unasked.compose_bare().await, bare.compose_bare().await);
+    for ((kind, unasked), (_, bare)) in unasked.into_iter().zip(bare) {
+        let bare = bare.unwrap();
+        assert_eq!(unasked.unwrap(), bare, "{kind}");
+        assert!(!bare.contains("key-guard") && !bare.contains(USER_GRANTS));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn sidekicks_and_catalog_workers_never_start_without_a_module_that_chats_wait_for() {
+    for state in ["running", "failed"] {
+        let mut silent = key_guard(state);
+        silent.declares.clear();
+        for (kind, plan) in silent.compose_bare().await {
+            let Err(error) = plan else {
+                panic!("{kind} must not start while the module is {state}");
+            };
+            assert!(error.may_start_later(), "{kind} {state}: {error:?}");
+            assert!(
+                error.not_started().contains("key-guard"),
+                "{kind} {state}: {error:?}"
+            );
+        }
+    }
+    // The person stopped it, so everything goes on.
+    let mut stopped = key_guard("disabled");
+    stopped.declares.clear();
+    for (kind, plan) in stopped.compose_bare().await {
+        assert!(!plan.unwrap().contains("key-guard"), "{kind}");
     }
 }
 
@@ -153,7 +329,7 @@ async fn without_a_yes_a_module_is_in_no_plan_and_is_not_even_asked() {
             "no-yes",
             json!([declared("pre_user", &["append"], "refuse")]),
         )],
-        new_runner: true,
+        runner: NEW_RUNNER,
     };
     let (plan, asked) = computer.compose(true).await.unwrap();
     assert_eq!(plan["step_transform_items"], json!([]));
@@ -195,7 +371,7 @@ async fn a_plan_has_what_was_allowed_with_its_grants_and_the_oldest_yes_first() 
                 json!([declared("post_tool", &["replace"], "pass")]),
             ),
         ],
-        new_runner: true,
+        runner: NEW_RUNNER,
     };
     let (plan, _) = computer.compose(true).await.unwrap();
     assert_eq!(providers(&plan), ["z-older", "a-later"]);
@@ -236,7 +412,7 @@ async fn a_new_version_does_what_was_allowed_until_the_new_yes() {
             "grows",
             json!([declared("pre_user", &["append", "replace"], "refuse")]),
         )],
-        new_runner: true,
+        runner: NEW_RUNNER,
     };
     let (plan, _) = computer.compose(true).await.unwrap();
     let ops = |plan: &Value| plan["step_transform_items"][0]["subscriptions"][0]["ops"].clone();
@@ -275,7 +451,7 @@ async fn an_older_runner_gets_no_plan_that_it_would_refuse() {
                 json!([declared("pre_user", &["replace"], "refuse")]),
             ),
         ],
-        new_runner: false,
+        runner: HookGroups::default(),
     };
     let (plan, _) = computer.compose(true).await.unwrap();
     let kept = &plan["step_transform_items"][0]["subscriptions"];
@@ -305,6 +481,92 @@ async fn an_older_runner_gets_no_plan_that_it_would_refuse() {
     assert!(computer.compose(true).await.is_err());
 }
 
+/// Each hook needs its own group of the runner, and one that reads structured
+/// data without changing anything needs both.
+#[tokio::test]
+async fn a_hook_is_left_out_only_when_the_runner_lacks_its_own_group() {
+    let hooks = json!([
+        {"hook":"pre_user","ops":["replace"],"on_unavailable":"pass"},
+        {"hook":"post_tool","ops":["replace","replace_structured"],"tools":["bash"],"on_unavailable":"pass"},
+        {"hook":"post_tool","ops":[],"tools":["read"],"on_unavailable":"pass"},
+        {"hook":"post_assistant","ops":[]},
+        {"hook":"post_tool","ops":["append"],"tools":["codemode"],"on_unavailable":"pass"},
+    ]);
+    // `refuses` names the hook that the chats wait for.
+    let computer = |runner, refuses: Option<&str>| {
+        let on_unavailable = |hook| {
+            if refuses == Some(hook) {
+                "refuse"
+            } else {
+                "pass"
+            }
+        };
+        let mut asked = hooks.clone();
+        asked[0]["on_unavailable"] = json!(on_unavailable("pre_user"));
+        asked[1]["on_unavailable"] = json!(on_unavailable("post_tool"));
+        let mut declares = asked.clone();
+        for subscription in declares.as_array_mut().unwrap() {
+            subscription["budget_ms"] = json!(900);
+        }
+        declares[1]["reads_structured"] = json!(true);
+        declares[2]["reads_structured"] = json!(true);
+        declares[3]["on_unavailable"] = json!("pass");
+        Computer {
+            entries: vec![entry("both", asked.clone())],
+            answers: vec![yes("both", asked, 10)],
+            declares: vec![("both", declares)],
+            runner,
+        }
+    };
+    let message = json!({"module":"both","hook":"pre_user"});
+    let result = json!({"module":"both","hook":"post_tool","tools":["bash"]});
+    for (pre_user_replace, hook_structured, kept, grants) in [
+        (
+            true,
+            true,
+            vec!["pre_user", "bash", "read", "post_assistant", "codemode"],
+            json!([message, result]),
+        ),
+        (
+            true,
+            false,
+            vec!["pre_user", "post_assistant", "codemode"],
+            json!([message]),
+        ),
+        (false, true, vec!["bash", "codemode"], json!([result])),
+        (false, false, vec!["codemode"], Value::Null),
+    ] {
+        let runner = HookGroups {
+            pre_user_replace,
+            hook_structured,
+        };
+        let (plan, _) = computer(runner, None).compose(true).await.unwrap();
+        let planned: Vec<_> = plan["step_transform_items"][0]["subscriptions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|kept| kept["tools"][0].as_str().or(kept["hook"].as_str()).unwrap())
+            .collect();
+        assert_eq!(planned, kept, "{runner:?}");
+        assert_eq!(plan[USER_GRANTS], grants, "{runner:?}");
+
+        for (hook, declared) in [
+            ("pre_user", pre_user_replace),
+            ("post_tool", hook_structured),
+        ] {
+            let composed = computer(runner, Some(hook)).compose(true).await;
+            if declared {
+                assert!(composed.is_ok(), "{hook} {runner:?}");
+                continue;
+            }
+            let Err(ComposeError::RequiredCapabilityUnserved(unserved)) = composed else {
+                panic!("a chat must not go on without {hook}: {runner:?}");
+            };
+            assert_eq!(unserved.reason, Some(UnservedReason::HookNotRun));
+        }
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_chat_waits_for_an_allowed_module_that_refuses() {
     let masks = json!([{"hook":"pre_user","ops":["replace"]}]);
@@ -312,7 +574,7 @@ async fn a_chat_waits_for_an_allowed_module_that_refuses() {
         entries: vec![entry("silent", masks.clone())],
         answers: vec![yes("silent", masks.clone(), 10)],
         declares: vec![],
-        new_runner: true,
+        runner: NEW_RUNNER,
     };
     for new_chat in [true, false] {
         let Err(ComposeError::RequiredCapabilityUnserved(unserved)) =
@@ -350,7 +612,7 @@ async fn a_kept_item_of_the_accepted_plan_stays_inside_the_present_yes() {
             "kept",
             json!([declared("pre_user", &["append", "replace"], "refuse")]),
         )],
-        new_runner: true,
+        runner: NEW_RUNNER,
     };
     let (accepted, _) = computer.compose(true).await.unwrap();
     let under = |answers: Vec<ModuleHookPermission>| {
@@ -360,7 +622,7 @@ async fn a_kept_item_of_the_accepted_plan_stays_inside_the_present_yes() {
         };
         let hooks = PlanHooks {
             policy: Some(Arc::new(HookPolicy::new(answers, &catalog))),
-            new_runner: true,
+            runner: NEW_RUNNER,
             ..Default::default()
         };
         let mut plan = accepted.clone();

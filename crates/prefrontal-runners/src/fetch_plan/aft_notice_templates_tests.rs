@@ -253,6 +253,7 @@ async fn catalog_sidekick_plan_admits_afts_repeat_call_template() {
     )
     .await
     .unwrap();
+    let composed = composed.build().unwrap();
     assert_eq!(composed.plan.value["senders"][0]["module"], "aft");
     assert_eq!(
         composed.plan.value["senders"][0]["templates"],

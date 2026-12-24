@@ -898,30 +898,9 @@ impl PreflightPort for SubcPreflightPort {
         Box<dyn std::future::Future<Output = Result<Value, PreflightError>> + Send + 'a>,
     > {
         Box::pin(async move {
-            let description = self
-                .module_call(module, cwd, "role.describe", json!({}))
-                .await?;
-            cortexkit_role_step_transform_provider::describe::check_describe(&description)
-                .map_err(|problems| PreflightError::Malformed {
-                    module: module.into(),
-                    message: format!("step-transform-provider/v2: {problems:?}"),
-                })?;
-            let request = serde_json::to_value(
-                cortexkit_role_step_transform_provider::subscription::DeclareRequest::new(
-                    Map::new(),
-                )
-                .with_preset(preset),
-            )
-            .map_err(|error| PreflightError::Malformed {
-                module: module.into(),
-                message: format!("step-transform-provider/v2: declaration request: {error}"),
-            })?;
-            self.module_call(
-                module,
-                cwd,
-                super::step_transform::TRANSFORM_DECLARE,
-                request,
-            )
+            super::step_transform::ask(module, preset, |method, params| {
+                self.module_call(module, cwd, method, params)
+            })
             .await
         })
     }
@@ -1233,6 +1212,29 @@ impl std::fmt::Display for ComposeError {
     }
 }
 
+impl ComposeError {
+    /// Why a quick session, a sidekick or a review seat didn't start: its plan
+    /// needs a module that the person allowed and that chats wait for.
+    pub fn not_started(&self) -> String {
+        match self {
+            Self::RequiredCapabilityUnserved(unserved) => unserved.not_started(),
+            other => other.to_string(),
+        }
+    }
+
+    /// Whether the same start can work a little later without a change.
+    pub fn may_start_later(&self) -> bool {
+        match self {
+            Self::RequiredCapabilityUnserved(unserved) => unserved.retryable(),
+            // The time ran out while providers were asked, so none gave a
+            // definite answer.
+            Self::Preflight(PreflightError::RetryExhausted { .. }) => true,
+            Self::Preflight(error) => error.is_retryable(),
+            _ => false,
+        }
+    }
+}
+
 /// Preflight providers by their advertised contracts and compose the session.
 /// Repository reads are required; context and public searches are optional.
 pub async fn compose_session<P: PreflightPort>(
@@ -1411,11 +1413,8 @@ async fn add_step_transforms<P: PreflightPort>(
     use super::required::{acts_on_files, check_inherited, tools_meet};
 
     let policy = &preflighter.hook_policy;
-    let waited_for: std::collections::BTreeSet<&str> = match allowed {
-        AllowedModules::Ignored => Default::default(),
-        AllowedModules::NewChat | AllowedModules::Refresh => policy.waited_for().collect(),
-    };
-    let new_runner = spec.runner_capabilities.declares_pre_user_replace;
+    let waited_for: std::collections::BTreeSet<&str> = policy.waited_for().collect();
+    let runner = spec.runner_capabilities.hook_groups();
     let required = &preflighter.required_capabilities;
     let inherits = kind != SessionKind::Head;
     let tags: Vec<String> = if inherits && !acts_on_files(spec) {
@@ -1431,7 +1430,7 @@ async fn add_step_transforms<P: PreflightPort>(
         cwd,
         kind,
         spec.runner_capabilities.step_hooks,
-        new_runner,
+        runner,
         &super::step_transform::Needs {
             tags: tags.iter().map(String::as_str).collect(),
             wait: required.wait,
@@ -1466,7 +1465,7 @@ async fn add_step_transforms<P: PreflightPort>(
     spec.step_transform_omissions = composed.omissions;
     spec.module_hooks = super::module_hooks::PlanHooks {
         policy: Some(policy.clone()),
-        new_runner,
+        runner,
         program_tools: super::module_hooks::program_tools(modules),
         missing: None,
     };
@@ -1487,8 +1486,6 @@ enum AllowedModules {
     NewChat,
     /// Refuse the plan at once: the running chat keeps the one it has.
     Refresh,
-    /// The plan holds no hooks but the ones it inherits.
-    Ignored,
 }
 
 /// Every plan needs an allowed module that chats wait for, as if each persona
@@ -1512,28 +1509,42 @@ fn check_allowed(spec: &PlanSpec, modules: &[Value], module: &str) -> Result<(),
     Err(ComposeError::RequiredCapabilityUnserved(unserved))
 }
 
-/// Add the hooks that a catalog role's worker inherits from its Fonso. Its plan
-/// holds no other step transforms.
-pub(crate) async fn add_inherited_hooks<P: PreflightPort>(
+/// Add the hooks that a catalog role's worker inherits from its Fonso, and those
+/// of the modules that the person allowed. Its plan holds no other step
+/// transforms.
+pub(crate) async fn add_catalog_worker_hooks<P: PreflightPort>(
     preflighter: &Preflighter<P>,
     modules: &[Value],
     cwd: &Path,
     spec: &mut PlanSpec,
+    refresh: bool,
     deadline: tokio::time::Instant,
 ) -> Result<(), ComposeError> {
     let tags = &preflighter.required_capabilities.tags;
-    if tags.is_empty() {
+    let foreign: std::collections::BTreeSet<_> = preflighter
+        .hook_policy
+        .foreign()
+        .map(|(module, _)| module)
+        .collect();
+    if tags.is_empty() && foreign.is_empty() {
         return Ok(());
     }
     let providers: Vec<_> = modules
         .iter()
         .filter(|entry| {
-            tags.iter().any(|tag| {
-                super::step_transform::offering(std::slice::from_ref(entry), tag).is_some()
-            })
+            let module = entry["module_id"].as_str();
+            module.is_some_and(|module| foreign.contains(module))
+                || tags.iter().any(|tag| {
+                    super::step_transform::offering(std::slice::from_ref(entry), tag).is_some()
+                })
         })
         .cloned()
         .collect();
+    let allowed = if refresh {
+        AllowedModules::Refresh
+    } else {
+        AllowedModules::NewChat
+    };
     let left_out = Default::default();
     let bare = &*spec;
     let composed = retry_preflight_until(deadline, || async {
@@ -1547,7 +1558,7 @@ pub(crate) async fn add_inherited_hooks<P: PreflightPort>(
             SessionKind::Worker,
             &mut spec,
             Default::default(),
-            AllowedModules::Ignored,
+            allowed,
             deadline,
             &left_out,
         )

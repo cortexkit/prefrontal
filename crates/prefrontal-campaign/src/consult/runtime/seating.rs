@@ -3131,6 +3131,12 @@ impl CampaignService {
         let prompt = PreviousSeatPrompt::Found(surface.prompt.clone());
         let session = if previous.subject_key != subject {
             Err("replacement_seat")
+        } else if repository_session::context(previous)[repository_session::KEY]
+            [repository_session::MODULE_HOOKS]
+            == true
+        {
+            // Its scope ended with the round, and with it the plan's hooks.
+            Err("previous_session_had_module_hooks")
         } else if previous.state != LlmAttemptState::Replied {
             Err("previous_round_unanswered")
         } else {

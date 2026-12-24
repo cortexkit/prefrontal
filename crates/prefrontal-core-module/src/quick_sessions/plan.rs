@@ -2,8 +2,14 @@ use cortexkit_role_llm_runner::delivery_order::PlanSender;
 use cortexkit_role_tool_provider::SESSION_NOTICES_V1;
 use prefrontal_base::fetch_plan::{
     app_server, context_provider,
-    plan::{build_plan, context_provider_params, PlanItem, PlanSpec, RunnerCapabilities, ToolItem},
+    module_hooks::{HOOK_STRUCTURED, PRE_USER_REPLACE},
+    plan::{
+        build_plan, context_provider_params, PlanItem, PlanSpec, RunnerCapabilities, SessionKind,
+        StepHooks, ToolItem,
+    },
     preflight::{PreflightPort, Preflighter},
+    production::{add_allowed_modules, launch_preflight_deadline, ComposeError},
+    required::UNSERVED_CODE,
 };
 use prefrontal_base::{
     catalog_install::revision_capabilities, fetch_plan::head_tool_groups::is_prefrontal_tag,
@@ -100,17 +106,42 @@ pub(super) async fn compose<P: PreflightPort>(
         })
         .filter_map(|entry| entry["module_id"].as_str().map(str::to_owned))
         .collect();
-    assemble(session, selected, reminders, &notices, reader, describe)
+    let mut spec = assemble(selected, reminders, &notices, reader, describe);
+    // CortexKit's own modules' hooks don't come into a quick session's plan.
+    add_allowed_modules(
+        preflighter,
+        modules,
+        root,
+        SessionKind::Head,
+        &mut spec,
+        true,
+        launch_preflight_deadline(),
+    )
+    .await
+    .map_err(|error| waits_for_module(&error))?;
+    build(session, &spec)
+}
+
+/// The refusal of a session that an allowed module holds up. Like a Fonso's, it
+/// names the module in its detail.
+fn waits_for_module(error: &ComposeError) -> ErrorBody {
+    tracing::warn!(%error, "a quick session needs an allowed module that it can't have");
+    let refusal = ErrorBody::new(UNSERVED_CODE, error.not_started());
+    match error {
+        ComposeError::RequiredCapabilityUnserved(unserved) => {
+            refusal.with_detail(unserved.detail())
+        }
+        _ => refusal,
+    }
 }
 
 fn assemble(
-    session: &super::StoredSession,
     tool_items: Vec<ToolItem>,
     reminders: PlanSender,
     notices: &BTreeSet<String>,
     app: &str,
     describe: &Value,
-) -> Result<Value, ErrorBody> {
+) -> PlanSpec {
     use cortexkit_role_llm_runner::capabilities;
     let group = |name| {
         describe["capabilities"]
@@ -137,6 +168,9 @@ fn assemble(
             declares_app_readers: group(capabilities::APP_READERS),
             declares_call_yield: group(capabilities::CALL_YIELD),
             declares_template_datetime: group(capabilities::TEMPLATE_DATETIME),
+            step_hooks: StepHooks::from_describe(describe),
+            declares_pre_user_replace: group(PRE_USER_REPLACE),
+            declares_hook_structured: group(HOOK_STRUCTURED),
             ..Default::default()
         },
         ..Default::default()
@@ -145,7 +179,11 @@ fn assemble(
     // these the model never hears that its background command has finished.
     spec.add_session_notice_senders(notices);
     spec.keep_renderable_templates();
-    let mut plan = build_plan(&spec)
+    spec
+}
+
+fn build(session: &super::StoredSession, spec: &PlanSpec) -> Result<Value, ErrorBody> {
+    let mut plan = build_plan(spec)
         .map_err(|error| {
             tracing::warn!(%error, "quick session plan refused by runner capabilities");
             refusal("host_unavailable")

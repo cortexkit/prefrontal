@@ -1089,6 +1089,7 @@ async fn catalog_sidekick_plan_admits_exact_grants_and_lane_sections() {
         )
         .await
         .unwrap();
+        let composed = composed.build().unwrap();
         assert_eq!(composed.plan.value["readers"], json!(["test-chat-views"]));
         assert!(composed.plan.value.get("senders").is_none());
         let expected = if channel == ResultChannel::Tool("submit") {
@@ -1149,6 +1150,8 @@ async fn catalog_sidekick_plan_admits_exact_grants_and_lane_sections() {
     .unwrap();
     assert!(!refused
         .0
+        .build()
+        .unwrap()
         .plan
         .tool_names
         .iter()

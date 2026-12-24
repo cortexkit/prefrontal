@@ -112,7 +112,10 @@ async fn compose(
         cwd,
         kind,
         step_hooks,
-        true,
+        wire::HookGroups {
+            pre_user_replace: true,
+            hook_structured: true,
+        },
         &needs,
         &left_out,
     )
@@ -518,7 +521,7 @@ fn a_declaration_holds_the_accepted_plan_unless_it_does_less() {
 #[tokio::test]
 async fn a_catalog_role_worker_gets_the_hooks_it_inherits_or_no_plan() {
     use crate::fetch_plan::plan::{ComposedTool, PlanSpec, RunnerCapabilities, ToolItem};
-    use crate::fetch_plan::production::{add_inherited_hooks, ComposeError};
+    use crate::fetch_plan::production::{add_catalog_worker_hooks, ComposeError};
     use crate::fetch_plan::required::RequiredCapabilities;
 
     let rules = |module: &str| json!({"module_id":module,"capabilities":{"provides":[STEP_TRANSFORM_PROVIDES,"command-check/v1"]}});
@@ -551,11 +554,12 @@ async fn a_catalog_role_worker_gets_the_hooks_it_inherits_or_no_plan() {
             },
         );
         let deadline = crate::fetch_plan::production::launch_preflight_deadline();
-        add_inherited_hooks(
+        add_catalog_worker_hooks(
             &preflighter,
             &modules,
             Path::new("/tmp"),
             &mut spec,
+            false,
             deadline,
         )
         .await

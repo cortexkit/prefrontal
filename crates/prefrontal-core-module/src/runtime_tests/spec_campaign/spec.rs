@@ -1261,6 +1261,29 @@ pub(crate) mod owner_loop_unit_tests {
         context["prompt_layout"]["session"].clone()
     }
 
+    /// A round that ran with an allowed module's hooks had a scope of its own, which
+    /// ended with it. The next round opens a session with hooks again.
+    #[test]
+    fn seat_round_after_one_with_module_hooks_opens_its_own_session() {
+        let rt = runtime();
+        let id = "ct_seat_session_module_hooks";
+        create_test_campaign(&rt, id, now_ms());
+        let member = PanelMember { route_key: "anthropic/claude-test".to_string(), ..seat_prompt_member(None, None) };
+        seat_prompt_insert_unit(&rt, id, 1, &seat_prompt_signature_unit(1, "load", "fn load() -> Config", &[]));
+        seat_prompt_open_round(&rt, id, 0, 1, &member);
+        let round0 = seat_session_prepare(&rt, id, &member);
+        assert!(rt.store.mark_attempt_for_module_hooks(&round0.attempt_id).unwrap().is_some());
+        seat_session_mark_replied(&rt, &round0.attempt_id);
+        assert!(rt.store.mark_attempt_for_module_hooks(&round0.attempt_id).unwrap().is_none());
+        seat_prompt_insert_unit(&rt, id, 2, &seat_prompt_signature_unit(2, "save", "fn save(config: &Config)", &[]));
+        seat_prompt_open_round(&rt, id, 1, 2, &member);
+        let round1 = seat_session_prepare(&rt, id, &member);
+        assert_ne!(round1.session_id, round0.session_id);
+        assert_eq!(seat_session_layout(&round1)["rule"], "previous_session_had_module_hooks");
+        let context: Value = serde_json::from_str(round1.registry_context_json.as_deref().unwrap()).unwrap();
+        assert!(context.get("repositorySession").is_none(), "{context}");
+    }
+
     /// An Athena seat whose round 0 answered sends round 1 into round 0's Broca
     /// session, under a new send id, as a turn holding only what round 1 adds: the
     /// evidence increment, the round's correction digest and the round block. The

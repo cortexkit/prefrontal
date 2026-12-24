@@ -1,4 +1,5 @@
 use super::{lane_plan, BrocaLanesBackend};
+use crate::fetch_plan::plan::RunnerCapabilities;
 use crate::llm_runner_consumer::{LlmRunnerConsumer, LlmRunnerConsumerError};
 use cortexkit_role_llm_runner::{errors, ops};
 
@@ -11,12 +12,19 @@ impl BrocaLanesBackend {
         if !consumer.app_readers_advertised().await {
             return None;
         }
+        let runner = RunnerCapabilities {
+            declares_app_readers: true,
+            ..Default::default()
+        };
         match self
             .lane_modules()
             .await
             .map_err(|error| error.message)
             .and_then(|modules| {
-                lane_plan::compose_review(&modules).map_err(|error| error.to_string())
+                lane_plan::compose_review(&modules, runner, false)
+                    .map(lane_plan::LaneDraft::build)
+                    .transpose()
+                    .map_err(|error| error.to_string())
             }) {
             Ok(plan) => plan,
             Err(error) => {

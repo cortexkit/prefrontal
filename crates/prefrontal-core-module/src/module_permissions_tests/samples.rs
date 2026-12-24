@@ -80,6 +80,7 @@ async fn plan(computer: &Computer, modules: &[Value]) -> Value {
         runner_capabilities: RunnerCapabilities {
             step_hooks: StepHooks::ALL,
             declares_pre_user_replace: true,
+            declares_hook_structured: true,
             ..Default::default()
         },
         ..Default::default()

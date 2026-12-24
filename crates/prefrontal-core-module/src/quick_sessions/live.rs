@@ -6,7 +6,10 @@ use prefrontal_base::{
     catalog_follower::shared_daemon_catalog_consumer,
     fetch_plan::{
         admission,
-        preflight::{ManifestCache, PreflightError, PreflightPort, Preflighter},
+        preflight::{
+            refusal_retry_class, ManifestCache, PreflightError, PreflightPort, Preflighter,
+        },
+        step_transform,
     },
     inbox::runner_head::{verdict, Verdict},
     llm_runner_consumer::session_retention,
@@ -57,6 +60,64 @@ impl CatalogPort<'_> {
                 message: error.to_string(),
             })
     }
+
+    /// One request about hooks, on the module's own route under the chat's scope.
+    async fn module_request(
+        &self,
+        module: &str,
+        method: &'static str,
+        params: Value,
+    ) -> Result<Value, PreflightError> {
+        let request = json!({"method":method,"params":params});
+        self.runtime
+            .request(
+                self.row,
+                RouteTarget::ManagementSurface {
+                    module_id: module.into(),
+                },
+                module,
+                request,
+                true,
+                hook_options(),
+            )
+            .await
+            .map(|body| body.get("result").cloned().unwrap_or(body))
+            .map_err(|error| hook_request_error(module, method, error))
+    }
+}
+
+/// The step-transform contract has a caller name the version it speaks on the
+/// route itself.
+pub(super) fn hook_options() -> CallOptions {
+    use cortexkit_role_step_transform_provider::{ROLE, VERSION};
+    CallOptions {
+        timeout: Duration::from_secs(8),
+        role_versions: Some([(ROLE.to_owned(), VERSION.to_owned())].into()),
+        ..Default::default()
+    }
+}
+
+/// A module that can't be reached gave no answer yet, so the chat waits for it.
+/// Only a refusal by the module itself is an answer.
+pub(super) fn hook_request_error(
+    module: &str,
+    method: &'static str,
+    error: CallError,
+) -> PreflightError {
+    match error {
+        CallError::Module(error) => PreflightError::Refused {
+            module: module.to_owned(),
+            temporary: refusal_retry_class(error.detail.as_ref()),
+            code: error.code,
+            message: error.message,
+        },
+        error => PreflightError::Transport {
+            module: module.to_owned(),
+            stage: method,
+            code: "preflight_unavailable".into(),
+            message: error.to_string(),
+        },
+    }
 }
 
 impl PreflightPort for CatalogPort<'_> {
@@ -66,6 +127,19 @@ impl PreflightPort for CatalogPort<'_> {
 
     fn describe<'a>(&'a self, module: &'a str, _: &'a Path) -> CatalogReply<'a> {
         Box::pin(self.request(module, "role.describe", json!({})))
+    }
+
+    fn transform_declare<'a>(
+        &'a self,
+        module: &'a str,
+        _: &'a Path,
+        preset: &'a str,
+    ) -> CatalogReply<'a> {
+        Box::pin(step_transform::ask(
+            module,
+            preset,
+            move |method, params| self.module_request(module, method, params),
+        ))
     }
 }
 
@@ -99,10 +173,6 @@ impl QuickRuntime<'_> {
         scope: bool,
         tools: bool,
     ) -> Result<Value, CallError> {
-        let consumer =
-            shared_daemon_catalog_consumer(self.0.connection_file(), &self.0.catalog_consumer())
-                .await
-                .map_err(|error| wire_error(error.message))?;
         let options = CallOptions {
             timeout: Duration::from_secs(if tools { 8 } else { 20 }),
             role_versions: tools.then(|| {
@@ -123,6 +193,23 @@ impl QuickRuntime<'_> {
                 module_id: module.into(),
             }
         };
+        self.request(row, target, module, body, scope, options)
+            .await
+    }
+
+    async fn request(
+        &self,
+        row: &StoredSession,
+        target: RouteTarget,
+        module: &str,
+        body: Value,
+        scope: bool,
+        options: CallOptions,
+    ) -> Result<Value, CallError> {
+        let consumer =
+            shared_daemon_catalog_consumer(self.0.connection_file(), &self.0.catalog_consumer())
+                .await
+                .map_err(|error| wire_error(error.message))?;
         let identity = BindIdentity::new(&row.harness, &row.session);
         let handle = if scope {
             let record = quick_session_scope(row);
@@ -308,13 +395,19 @@ impl SessionPort for QuickRuntime<'_> {
             .0
             .ensure_local_machine_binding()
             .map_err(|_| refusal("session_store_unavailable"))?;
+        let hook_policy = self
+            .0
+            .module_hook_policy(&modules)
+            .await
+            .map_err(|_| refusal("host_unavailable"))?;
         // Catalogs may depend on the chat's scope, so never reuse another
         // session's preflight results for these scoped requests.
         let preflighter = Preflighter::new(
             Arc::new(ManifestCache::new()),
             CatalogPort { runtime: self, row },
             &computer,
-        );
+        )
+        .with_hook_policy(hook_policy);
         plan::compose(&preflighter, row, &modules, describe).await
     }
 

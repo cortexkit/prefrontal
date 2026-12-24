@@ -40,6 +40,8 @@ pub mod persona_selection_test_support;
 // The binary's tests use these fixtures too, through the crate's test-support feature.
 #[cfg(any(test, feature = "test-support"))]
 pub mod identity_test_support;
+#[cfg(test)]
+mod module_hook_fixture;
 #[cfg(any(test, feature = "test-support"))]
 pub mod room_hub_test_support;
 #[cfg(test)]

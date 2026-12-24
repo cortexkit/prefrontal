@@ -1,8 +1,9 @@
 use super::*;
 
 use crate::{bind_identity_tests::initialized_handler_at, desktop_operator_vectors::exchange};
-use prefrontal_base::fetch_plan::preflight::{
-    ManifestCache, PreflightError, PreflightPort, Preflighter,
+use prefrontal_base::fetch_plan::{
+    module_hooks::HookPolicy,
+    preflight::{ManifestCache, PreflightError, PreflightPort, Preflighter},
 };
 use sha2::{Digest, Sha256};
 use std::{
@@ -29,8 +30,49 @@ struct Fixture {
     reject_backup: bool,
     omit_editor: bool,
     omit_keep: bool,
+    /// The one module that isn't CortexKit's own on this computer.
+    hook_module: Option<HookModule>,
     hold_erase: Option<tokio::sync::Notify>,
     scope_release_file: Option<PathBuf>,
+}
+
+/// A module that masks keys in what the model reads.
+struct HookModule {
+    state: &'static str,
+    allowed: bool,
+    answers: bool,
+}
+
+const GUARD: &str = "key-guard";
+
+impl HookModule {
+    fn hooks() -> Value {
+        json!([{"hook":"pre_user","ops":["replace"]},{"hook":"post_tool","ops":["replace"]}])
+    }
+
+    fn entry(&self) -> Value {
+        json!({"module_id":GUARD,"state":self.state,"nonce_verified":true,"hooks":Self::hooks(),
+            "configured_enabled":self.state != "disabled",
+            "capabilities":{"provides":["step-transform-provider/v2"]}})
+    }
+
+    fn policy(&self) -> HookPolicy {
+        use prefrontal_core_store::module_hook_permission::{HookAnswer, ModuleHookPermission};
+        let saved = ModuleHookPermission {
+            module_id: GUARD.into(),
+            allowed: self.allowed.then(|| HookAnswer {
+                hooks: Self::hooks().to_string(),
+                at_ms: 1,
+                card_id: None,
+            }),
+            ..Default::default()
+        };
+        let catalog = prefrontal_base::catalog_follower::RawCatalog {
+            modules: vec![self.entry()],
+            complete: Some(true),
+        };
+        HookPolicy::new(vec![saved], &catalog)
+    }
 }
 
 type CatalogReply<'a> = Pin<Box<dyn Future<Output = Result<Value, PreflightError>> + Send + 'a>>;
@@ -87,6 +129,34 @@ impl PreflightPort for &Fixture {
                 answer["presets"] = json!(["head"]);
             }
             Ok(answer)
+        })
+    }
+
+    fn transform_declare<'a>(
+        &'a self,
+        module: &'a str,
+        _: &'a Path,
+        preset: &'a str,
+    ) -> CatalogReply<'a> {
+        Box::pin(async move {
+            assert_eq!((module, preset), (GUARD, "head"));
+            if self
+                .hook_module
+                .as_ref()
+                .is_some_and(|module| module.answers)
+            {
+                return Ok(json!({"subscriptions":[
+                    {"hook":"pre_user","ops":["replace"],"on_unavailable":"refuse","budget_ms":900},
+                    {"hook":"post_tool","ops":["replace"],"reads_structured":true,
+                        "on_unavailable":"refuse","budget_ms":900},
+                    {"hook":"post_assistant","ops":["append"],"on_unavailable":"pass","budget_ms":900},
+                ]}));
+            }
+            Err(live::hook_request_error(
+                module,
+                "transform.declare",
+                subc_client_rs::CallError::NotSent("route closed".into()),
+            ))
         })
     }
 
@@ -289,13 +359,21 @@ impl SessionPort for Fixture {
                 cortexkit_role_tool_provider::SESSION_NOTICES_V1,
             ));
         }
-        let plan = plan::compose(
-            &Preflighter::new(Arc::new(ManifestCache::new()), self, "test-machine"),
-            row,
-            &modules,
-            &json!({"capabilities":["delivery_order","app_readers","call_yield"]}),
-        )
-        .await?;
+        let mut describe = json!({"capabilities":["delivery_order","app_readers","call_yield"]});
+        let mut preflighter =
+            Preflighter::new(Arc::new(ManifestCache::new()), self, "test-machine");
+        if let Some(module) = &self.hook_module {
+            if module.state == "running" {
+                modules.push(module.entry());
+            }
+            describe["step_hooks"] = json!(["pre_user", "post_tool"]);
+            describe["capabilities"]
+                .as_array_mut()
+                .unwrap()
+                .extend([json!("pre_user_replace"), json!("hook_structured")]);
+            preflighter = preflighter.with_hook_policy(Arc::new(module.policy()));
+        }
+        let plan = plan::compose(&preflighter, row, &modules, &describe).await?;
         let tools: std::collections::BTreeSet<&str> = plan["composition"]["providers"]
             .as_array()
             .unwrap()
@@ -1611,6 +1689,98 @@ async fn quick_sessions_replays_the_backup_fallback_after_an_uncertain_reply() {
     expected["retention_policy"]["backup"] = json!(false);
     assert_eq!(sent[1], expected);
     assert_eq!(sent[2], expected);
+}
+
+/// Open a quick session with files on a computer with `hook_module`, and read
+/// the plan it was sent with.
+async fn plan_with(hook_module: Option<HookModule>) -> Result<Value, ErrorBody> {
+    let (handler, root) = initialized_handler_at();
+    let state = handler.state().unwrap();
+    let catalog = install_session_catalog(&state, &root).await;
+    let fixture = Fixture {
+        hook_module,
+        ..Default::default()
+    };
+    let opened = service(&state)
+        .open(open(SESSION_CODE), &fixture, Some(&catalog))
+        .await;
+    let sent = fixture.sent.lock().unwrap();
+    assert_eq!(sent.len(), usize::from(opened.is_ok()));
+    opened.map(|_| sent[0]["plan"].clone())
+}
+
+#[tokio::test]
+async fn quick_sessions_have_the_hooks_of_an_allowed_module_and_of_no_other() {
+    let module = |allowed| HookModule {
+        state: "running",
+        allowed,
+        answers: true,
+    };
+    let plan = plan_with(Some(module(true))).await.unwrap();
+    let [item] = plan["step_transform_items"].as_array().unwrap().as_slice() else {
+        panic!("only the allowed module works in this chat: {plan}");
+    };
+    assert_eq!(item["provider"], GUARD);
+    assert_eq!(item["preset"], "head");
+    let hooks: Vec<_> = item["subscriptions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|kept| kept["hook"].as_str().unwrap())
+        .collect();
+    assert_eq!(hooks, ["pre_user", "post_tool"]);
+    let tools: std::collections::BTreeSet<_> = plan["composition"]["providers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|provider| provider["tools"].as_array().unwrap())
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect();
+    assert!(tools.contains("bash"));
+    assert_eq!(
+        plan["user_grants"],
+        json!([
+            {"module":GUARD,"hook":"pre_user"},
+            {"module":GUARD,"hook":"post_tool","tools":tools},
+        ])
+    );
+
+    let without_a_yes = plan_with(Some(module(false))).await.unwrap();
+    let without_the_module = plan_with(None).await.unwrap();
+    assert_eq!(without_a_yes.to_string(), without_the_module.to_string());
+}
+
+#[test]
+fn quick_sessions_ask_a_module_about_hooks_in_the_version_they_speak() {
+    let versions = live::hook_options().role_versions.unwrap();
+    assert_eq!(
+        json!(versions),
+        json!({"step-transform-provider": "v2"}),
+        "a module may refuse a route that doesn't name the version"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_quick_session_is_refused_without_an_allowed_module_that_chats_wait_for() {
+    let silent = |state| {
+        Some(HookModule {
+            state,
+            allowed: true,
+            answers: false,
+        })
+    };
+    let refused = plan_with(silent("running")).await.unwrap_err();
+    assert_eq!(refused.code, "persona_capability_unserved");
+    assert!(refused.message.contains(GUARD), "{}", refused.message);
+    let detail = refused.detail.unwrap();
+    assert_eq!(detail["module"], GUARD);
+    // The module may answer later, so this isn't a refusal by the module.
+    assert_eq!(detail["reason"], "not_answering");
+    // It crashed.
+    assert!(plan_with(silent("failed")).await.is_err());
+    // The person stopped it.
+    let plan = plan_with(silent("disabled")).await.unwrap();
+    assert_eq!(plan["step_transform_items"], json!([]));
 }
 
 #[tokio::test]

@@ -122,6 +122,9 @@ pub async fn compose_session_until(
         declares_pre_user_replace: consumer
             .mode3_feature_advertised(crate::fetch_plan::module_hooks::PRE_USER_REPLACE)
             .await,
+        declares_hook_structured: consumer
+            .mode3_feature_advertised(crate::fetch_plan::module_hooks::HOOK_STRUCTURED)
+            .await,
         declares_call_yield: consumer.mode3_feature_advertised("call_yield").await,
         ..Default::default()
     };
@@ -203,11 +206,12 @@ pub async fn compose_session_until(
                     .into(),
         })??;
         crate::heap_future::heap_future(|| {
-            crate::fetch_plan::production::add_inherited_hooks(
+            crate::fetch_plan::production::add_catalog_worker_hooks(
                 &preflighter,
                 &modules,
                 cwd,
                 &mut spec,
+                refresh,
                 deadline,
             )
         })

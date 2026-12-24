@@ -589,6 +589,8 @@ mod session_scope;
 #[path = "sidekick_lane_resume.rs"]
 mod lane_resume;
 
+#[path = "sidekick_lanes_runtime/allowed_modules.rs"]
+mod allowed_modules;
 #[path = "sidekick_lanes_runtime/catalog_role.rs"]
 mod catalog_role;
 
@@ -1246,7 +1248,15 @@ impl BrocaLanesBackend {
             .as_ref()
             .map(|runner| runner.placement())
             .unwrap_or_default();
-        let needs = if kind.slot.lane == Lane::Review && catalog.is_none() {
+        let resumed = allowed_modules::FirstSend::of(&journal);
+        let allowed = if journal.turns.is_empty() {
+            self.allowed_modules().await?
+        } else {
+            None
+        };
+        let allowed = allowed.as_ref();
+        let built_in_review = kind.slot.lane == Lane::Review && catalog.is_none();
+        let needs = if built_in_review && allowed.is_none() {
             crate::llm_runner_consumer::WorkerNeeds::FinalText
         } else {
             crate::llm_runner_consumer::WorkerNeeds::ReaderLane
@@ -1302,23 +1312,37 @@ impl BrocaLanesBackend {
                     &consumer,
                     &role,
                     submit_contract.is_some(),
+                    allowed,
                 )
                 .await?
             }
-            (None, Lane::Review) => (
-                Vec::new(),
-                crate::entorhinal_sessions::Network::No,
-                if placement.module == crate::llm_runner_consumer::MODULE_ID {
-                    None
-                } else {
+            (None, Lane::Review) => {
+                let scoped = placement.module != crate::llm_runner_consumer::MODULE_ID
+                    || allowed.is_some()
+                    || resumed.scoped;
+                let scope = if scoped {
                     Some(
                         self.session_scope(&session_id, kind, &root, &[], &placement)
                             .await?,
                     )
-                },
-                self.review_reader_plan(&consumer, &session_id).await,
-                None,
-            ),
+                } else {
+                    None
+                };
+                let plan = match resumed.needs_plan {
+                    true => Some(allowed_modules::resumed_review_plan()?),
+                    false => {
+                        self.review_plan(&consumer, allowed, scope.as_ref(), &session_id, &root)
+                            .await?
+                    }
+                };
+                (
+                    Vec::new(),
+                    crate::entorhinal_sessions::Network::No,
+                    scope,
+                    plan,
+                    None,
+                )
+            }
             (None, lane) => {
                 let call_tools = self.tools().await?;
                 let mut tools = if lane == Lane::Map {
@@ -1354,7 +1378,7 @@ impl BrocaLanesBackend {
                         deadline,
                     )
                 };
-                let plan = Some(if recovering {
+                let draft = if recovering {
                     shared
                         .wait(
                             "lane_plan_unavailable",
@@ -1365,7 +1389,14 @@ impl BrocaLanesBackend {
                         .await??
                 } else {
                     compose(None).await?
-                });
+                };
+                let (draft, provider, catalog) = draft;
+                let mut plan = self
+                    .build_lane(draft, allowed, scope.as_ref(), &session_id, &root)
+                    .await?;
+                lane_plan::freeze_program_tools(&mut plan, &provider, &catalog)
+                    .map_err(allowed_modules::unavailable)?;
+                let plan = Some(plan);
                 if let (Some(_), Some(codemode)) = (&scope, &call_tools.codemode) {
                     tools.push(codemode.clone());
                 }
@@ -1391,7 +1422,7 @@ impl BrocaLanesBackend {
         }
         let name_refs: Vec<&str> = names.iter().map(String::as_str).collect();
         let review_plan_is_optional =
-            kind.slot.lane == Lane::Review && catalog_material.is_none() && plan.is_some();
+            built_in_review && plan.is_some() && allowed.is_none() && !resumed.needs_plan;
         let model = route.model.clone();
         let material = if let Some(material) = catalog_material {
             material
@@ -1583,9 +1614,9 @@ impl BrocaLanesBackend {
             transient: None, }))
     }
 
-    /// The reader fetch plan for one map or explore session. Repository tools
-    /// come from a preflight when a daemon catalog is available, and from the
-    /// fixed module list in tests.
+    /// The reader fetch plan for one map or explore session, with the repository
+    /// provider and its tool definitions. Those come from a preflight when a daemon
+    /// catalog is available, and from the fixed module list in tests.
     async fn compose_lane_plan(
         &self,
         lane: Lane,
@@ -1595,13 +1626,8 @@ impl BrocaLanesBackend {
         consumer: &crate::llm_runner_consumer::LlmRunnerConsumer,
         legacy_submit: bool,
         startup_deadline: Option<tokio::time::Instant>,
-    ) -> Result<lane_plan::ComposedLane, StageError> {
-        let stage = |message: String| StageError {
-            detail: None,
-            code: "lane_plan_unavailable".into(),
-            message,
-            transient: None,
-        };
+    ) -> Result<(lane_plan::LaneDraft, String, Vec<Value>), StageError> {
+        let stage = allowed_modules::unavailable;
         let modules = self
             .lane_modules()
             .await
@@ -1654,7 +1680,7 @@ impl BrocaLanesBackend {
             declares_rich_ui_stamp: consumer
                 .mode3_feature_advertised(crate::fetch_plan::plan::RICH_UI_STAMP)
                 .await,
-            ..Default::default()
+            ..allowed_modules::hook_capabilities(consumer).await
         };
         let relay_web_search =
             lane == Lane::Explore && lane_plan::modules_serve_web_search(&modules);
@@ -1688,7 +1714,7 @@ impl BrocaLanesBackend {
             }
         }
         .map_err(stage)?;
-        let mut composed = lane_plan::compose(
+        let draft = lane_plan::compose(
             lane,
             &aft_provider,
             aft_tools,
@@ -1701,9 +1727,7 @@ impl BrocaLanesBackend {
             legacy_submit,
         )
         .map_err(stage)?;
-        lane_plan::freeze_program_tools(&mut composed, &aft_provider, &aft_catalog)
-            .map_err(stage)?;
-        Ok(composed)
+        Ok((draft, aft_provider, aft_catalog))
     }
 
     async fn lane_modules(&self) -> Result<Vec<Value>, ManagerOpError> {
@@ -1720,34 +1744,6 @@ impl BrocaLanesBackend {
             #[cfg(test)]
             ToolModules::Fixed(modules) => Ok(modules.clone()),
         }
-    }
-
-    async fn lane_preflighter(
-        &self,
-        scope: &session_scope::SessionScope,
-        startup_deadline: Option<tokio::time::Instant>,
-    ) -> Result<
-        crate::fetch_plan::preflight::Preflighter<crate::fetch_plan::production::SubcPreflightPort>,
-        String,
-    > {
-        let machine_id = self
-            .shared
-            .manager
-            .store
-            .get_local_machine_binding()
-            .ok()
-            .flatten()
-            .map(|binding| binding.machine_id)
-            .unwrap_or_default();
-        let row = self
-            .lane_preflight_scope_row(scope, startup_deadline)
-            .await?
-            .ok_or("lane_preflight_scope_unavailable")?;
-        Ok(crate::fetch_plan::production::head_preflighter_with_port(
-            self.lane_preflight_port(startup_deadline),
-            &machine_id,
-            provider_preflight_scope(&row)?,
-        ))
     }
 
     async fn preflight_repository(

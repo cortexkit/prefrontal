@@ -399,6 +399,8 @@ fn trace_has_one_lane_entry_per_position_including_setup_failures() {
 
 struct LaneRepo(prefrontal_test_support::ScratchDir);
 
+#[path = "sidekick_lanes_tests/allowed_modules.rs"]
+mod allowed_module_tests;
 #[path = "sidekick_lanes_tests/catalog_tests.rs"]
 mod catalog_tests;
 #[path = "sidekick_lanes_tests/module_caller.rs"]
@@ -4475,6 +4477,22 @@ impl crate::fetch_plan::preflight::PreflightPort for LaneCatalogPort {
         })
     }
 
+    fn transform_declare<'a>(
+        &'a self,
+        module: &'a str,
+        _: &'a Path,
+        _: &'a str,
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<
+                    Output = Result<Value, crate::fetch_plan::preflight::PreflightError>,
+                > + Send
+                + 'a,
+        >,
+    > {
+        Box::pin(async move { crate::module_hook_fixture::declare(module) })
+    }
+
     fn describe<'a>(
         &'a self,
         module: &'a str,
@@ -4795,6 +4813,8 @@ async fn lane_plan_catalogs_match_composed_tool_names_for_each_lane_and_relay() 
                 relay_web_search,
                 true,
             )
+            .unwrap()
+            .build()
             .unwrap();
             let plan = &composed.plan.value;
             for item in plan["tool_items"].as_array().unwrap() {
@@ -4894,6 +4914,8 @@ async fn session_notices_cover_all_tool_providers_in_a_fresh_sidekick_plan() {
         true,
         true,
     )
+    .unwrap()
+    .build()
     .unwrap();
     assert_eq!(
         composed.plan.value["senders"],
@@ -4935,6 +4957,8 @@ async fn an_explore_lane_plan_names_reader_tools_submit_search_and_codemode() {
         true,
         true,
     )
+    .unwrap()
+    .build()
     .unwrap();
     let plan = &composed.plan.value;
     assert_eq!(plan["tool_items"].as_array().unwrap().len(), 4, "{plan}");

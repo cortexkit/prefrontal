@@ -25,7 +25,7 @@ pub async fn compose<P: PreflightPort>(
     role: &CatalogRoleLaunch,
     channel: ResultChannel,
     facts: &Value,
-) -> Result<(ComposedLane, RoleMaterial), WireError> {
+) -> Result<(LaneDraft, RoleMaterial), WireError> {
     let tags: Vec<&str> = role.capabilities().iter().map(String::as_str).collect();
     let providers: Vec<_> = discover_for_tags(
         preflighter,
@@ -184,7 +184,6 @@ pub async fn compose<P: PreflightPort>(
     }));
     name_app_reader(&mut spec, modules);
     check_lane_forwarding(&spec).map_err(|_| role.invalid_template("reader_tool_forwarding"))?;
-    let plan = build_plan(&spec).map_err(|_| role.invalid_template("reader_plan_invalid"))?;
     let material = rendered.material;
     let fetch = LanePlanFetch {
         role: lane.role().into(),
@@ -197,5 +196,9 @@ pub async fn compose<P: PreflightPort>(
         }),
         program_tools: None,
     };
-    Ok((ComposedLane { plan, fetch }, material))
+    let draft = LaneDraft { spec, fetch };
+    // Hooks of modules can be added later, and they never make a plan invalid
+    // that is valid without them.
+    build_plan(&draft.spec).map_err(|_| role.invalid_template("reader_plan_invalid"))?;
+    Ok((draft, material))
 }

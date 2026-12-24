@@ -223,7 +223,12 @@ impl CampaignService {
         let context = repository_session::context(attempt);
         let marker = &context[repository_session::KEY];
         let picture_seat = marker[repository_session::PICTURE_SEAT] == true;
-        if marker.is_null() || marker[repository_session::PICTURE_SEAT_ORIGIN].is_string() {
+        let module_hooks = marker[repository_session::MODULE_HOOKS] == true;
+        // A seat that has its plan only for the hooks gets what it got inline.
+        if marker.is_null()
+            || marker[repository_session::PICTURE_SEAT_ORIGIN].is_string()
+            || module_hooks && !picture_seat
+        {
             return Ok(None);
         }
         let recorded = context.get("pictureDelivery");
@@ -323,7 +328,7 @@ impl CampaignService {
         if progress.opened {
             session.remember_opened();
         }
-        if picture_seat && !progress.opened {
+        if picture_seat && !progress.opened && !module_hooks {
             let inline = serde_json::from_str(inline).map_err(LlmRunnerConsumerError::Json)?;
             return Ok(Some(PictureSend {
                 payload: render_pictures(inline, &pictures, None),

@@ -34,6 +34,7 @@ impl BrocaLanesBackend {
         consumer: &crate::llm_runner_consumer::LlmRunnerConsumer,
         role: &CatalogRoleLaunch,
         runner_submit: bool,
+        allowed: Option<&crate::fetch_plan::module_hooks::policy::AllowedInChats>,
     ) -> Result<OpenedRole, StageError> {
         let shared = &self.shared;
         let scope = self
@@ -57,7 +58,7 @@ impl BrocaLanesBackend {
             (_, false) => ResultChannel::Tool("submit"),
         };
         let facts = self.catalog_role_facts(kind, route, &placement.harness);
-        let (plan, material) = shared
+        let (draft, material) = shared
             .wait("tools_timeout", session_id, SETUP_TIMEOUT, async {
                 let modules = self
                     .lane_modules()
@@ -80,7 +81,7 @@ impl BrocaLanesBackend {
                             cortexkit_role_llm_runner::capabilities::TEMPLATE_DATETIME,
                         )
                         .await,
-                    ..Default::default()
+                    ..allowed_modules::hook_capabilities(consumer).await
                 };
                 let lane = kind.slot.lane;
                 match &shared.modules {
@@ -115,6 +116,9 @@ impl BrocaLanesBackend {
                 .map_err(refusal)
             })
             .await??;
+        let plan = self
+            .build_lane(draft, allowed, Some(&scope), session_id, root)
+            .await?;
         let network = crate::entorhinal_sessions::network_for_plan(Some(&plan.plan.value));
         Ok((Vec::new(), network, Some(scope), Some(plan), Some(material)))
     }

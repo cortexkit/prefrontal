@@ -1080,11 +1080,8 @@ async fn read_daemon_catalog_for(
 pub async fn read_daemon_catalog_modules_once(
     connection_file_path: &Path,
 ) -> Result<Vec<Value>, ManagerOpError> {
-    let mut modules = read_daemon_catalog_reply(connection_file_path)
-        .await?
-        .modules;
-    modules.retain(raw_catalog_entry_is_present);
-    Ok(modules)
+    let catalog = read_daemon_catalog_reply(connection_file_path).await?;
+    Ok(catalog.present())
 }
 
 /// One `catalog.list` reply as the daemon wrote it. The typed entries drop the
@@ -1097,6 +1094,15 @@ pub struct RawCatalog {
     /// Whether a module that isn't listed isn't installed. `None` from a daemon
     /// that doesn't say.
     pub complete: Option<bool>,
+}
+
+impl RawCatalog {
+    /// The modules that plans are composed from: those that run or are starting.
+    pub fn present(&self) -> Vec<Value> {
+        let mut modules = self.modules.clone();
+        modules.retain(raw_catalog_entry_is_present);
+        modules
+    }
 }
 
 pub async fn read_daemon_catalog_reply(

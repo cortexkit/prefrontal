@@ -4,6 +4,7 @@ use super::*;
 #[path = "carry_block.rs"]
 pub(super) mod carry_block;
 pub(crate) mod catalog_hold;
+mod module_hooks;
 mod pictures;
 mod prepared_send;
 mod runner_outage;
@@ -2444,6 +2445,19 @@ impl CampaignService {
                             }
                         };
                     }
+                    if !self
+                        .plan_seat_for_allowed_modules(
+                            ports.as_ref(),
+                            &root,
+                            attempt,
+                            &mut attempt_for_send,
+                            &mut scope,
+                            now,
+                        )
+                        .await
+                    {
+                        return;
+                    }
                 } else if let Some(repaired) = consult.as_ref().and_then(|consult| {
                     repaired_prepared_consult_body(&attempt_for_send, consult.kind)
                 }) {
@@ -2569,6 +2583,10 @@ impl CampaignService {
                     Err(crate::consult::repository_session_error::RepositorySessionPayloadError::RunnerUnavailable(_)) => {
                         if self.defer_unsent_runner_outage(ports.as_ref(), attempt, now) { return; }
                         attempt_write_applied(&attempt.attempt_id, "reschedule_llm_attempt", ports.store().reschedule_llm_attempt(&attempt.attempt_id, now.saturating_add(5_000), now));
+                        return;
+                    }
+                    Err(crate::consult::repository_session_error::RepositorySessionPayloadError::ModuleNotReady(detail)) => {
+                        self.defer_blocked_prepared_send(ports.as_ref(), attempt, "module_not_ready", detail, now);
                         return;
                     }
                     Err(error) => {

@@ -17,10 +17,43 @@ const FIRST_PARTY: &str = "first_party";
 /// The plan member with what the person allowed modules to replace.
 pub const USER_GRANTS: &str = "user_grants";
 
-/// A runner with this group takes a grant to replace a person's message, a hook
-/// that only reads, and one that reads a result's structured data. An older one
-/// refuses the whole plan.
+/// A runner with this group takes a grant to replace a person's message, and a
+/// hook that only reads. One without it refuses the whole plan.
 pub const PRE_USER_REPLACE: &str = "pre_user_replace";
+/// A runner with this group gives a `post_tool` hook a result's structured data
+/// and lets it replace that. One without it refuses the whole plan.
+pub const HOOK_STRUCTURED: &str = "hook_structured";
+
+/// Which of the groups that hooks can need a runner declares.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(in crate::fetch_plan) struct HookGroups {
+    pub pre_user_replace: bool,
+    pub hook_structured: bool,
+}
+
+impl HookGroups {
+    /// The groups that this subscription needs and the runner doesn't declare.
+    pub fn missing(self, subscription: &Value) -> Vec<&'static str> {
+        let reads_only = answers_with_ops(subscription)
+            && subscription["ops"].as_array().is_some_and(Vec::is_empty);
+        let replaces_message =
+            subscription["hook"] == "pre_user" && has_op(subscription, "replace");
+        let structured =
+            subscription["reads_structured"] == true || has_op(subscription, "replace_structured");
+        [
+            (
+                PRE_USER_REPLACE,
+                self.pre_user_replace,
+                reads_only || replaces_message,
+            ),
+            (HOOK_STRUCTURED, self.hook_structured, structured),
+        ]
+        .into_iter()
+        .filter(|(_, declared, needed)| *needed && !declared)
+        .map(|(group, ..)| group)
+        .collect()
+    }
+}
 
 /// The module's `hooks` list: `None` when its manifest has none, an error when
 /// the service couldn't read it.
@@ -60,15 +93,6 @@ fn has_op(subscription: &Value, wanted: &str) -> bool {
 
 fn answers_with_ops(subscription: &Value) -> bool {
     subscription["hook"] != "pre_tool"
-}
-
-/// Whether a runner without [`PRE_USER_REPLACE`] refuses this subscription.
-pub(in crate::fetch_plan) fn needs_new_runner(subscription: &Value) -> bool {
-    subscription["hook"] == "pre_user" && has_op(subscription, "replace")
-        || subscription["reads_structured"] == true
-        || has_op(subscription, "replace_structured")
-        || answers_with_ops(subscription)
-            && subscription["ops"].as_array().is_some_and(Vec::is_empty)
 }
 
 /// The published check doesn't know an empty `ops` or `replace_structured`.

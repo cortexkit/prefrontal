@@ -12,7 +12,7 @@ use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 use super::module_hooks::{policy::Verdict, wire, HookPolicy};
 use super::plan::{PlanItem, SessionKind, StepHooks, StepItem};
@@ -148,6 +148,29 @@ pub fn forget_declarations() {
     last_declarations().lock().unwrap().clear();
 }
 
+/// Ask a provider for its declaration at `preset` through `call`, one
+/// `{method, params}` request on the provider's own route. A provider that
+/// doesn't describe itself by the contract isn't asked.
+pub async fn ask<F, Fut>(module: &str, preset: &str, call: F) -> Result<Value, PreflightError>
+where
+    F: Fn(&'static str, Value) -> Fut,
+    Fut: std::future::Future<Output = Result<Value, PreflightError>>,
+{
+    use cortexkit_role_step_transform_provider::{
+        describe::check_describe, subscription::DeclareRequest,
+    };
+
+    let malformed = |problem: String| PreflightError::Malformed {
+        module: module.into(),
+        message: format!("step-transform-provider/v2: {problem}"),
+    };
+    let description = call("role.describe", json!({})).await?;
+    check_describe(&description).map_err(|problems| malformed(format!("{problems:?}")))?;
+    let request = serde_json::to_value(DeclareRequest::new(Map::new()).with_preset(preset))
+        .map_err(|error| malformed(format!("declaration request: {error}")))?;
+    call(TRANSFORM_DECLARE, request).await
+}
+
 /// What a session needs from the step-transform providers.
 #[derive(Default)]
 pub(super) struct Needs<'a> {
@@ -192,7 +215,7 @@ pub(super) async fn compose<P: PreflightPort>(
     cwd: &Path,
     kind: SessionKind,
     step_hooks: StepHooks,
-    new_runner: bool,
+    runner: wire::HookGroups,
     needs: &Needs<'_>,
     left_out: &LeftOut,
 ) -> Composed {
@@ -273,11 +296,7 @@ pub(super) async fn compose<P: PreflightPort>(
             if subscriptions.is_empty() {
                 return Err(UnservedReason::NothingDeclared);
             }
-            let subscriptions = if new_runner {
-                subscriptions
-            } else {
-                for_older_runner(module, preset, subscriptions)?
-            };
+            let subscriptions = for_older_runner(module, preset, runner, subscriptions)?;
             if !step_hooks.covers(&subscriptions) {
                 log_once(
                     module,
@@ -354,18 +373,30 @@ fn permitted(policy: &HookPolicy, module: &str, preset: &str, declared: Vec<Valu
         .collect()
 }
 
-/// Leave out the hooks that a runner without the newer rules refuses a whole
-/// plan for. A module that the chat waits for can't lose one of them.
+/// Leave out the hooks that the runner would refuse the whole plan for, because
+/// it doesn't declare a group they need. A module that the chat waits for can't
+/// lose one of them.
 fn for_older_runner(
     module: &str,
     preset: &str,
+    runner: wire::HookGroups,
     mut subscriptions: Vec<Value>,
 ) -> Result<Vec<Value>, UnservedReason> {
-    let refused = |subscription: &Value| wire::needs_new_runner(subscription);
-    if !subscriptions.iter().any(refused) {
+    let missing: BTreeSet<_> = subscriptions
+        .iter()
+        .flat_map(|subscription| runner.missing(subscription))
+        .collect();
+    if missing.is_empty() {
         return Ok(subscriptions);
     }
-    log_once(module, preset, "skipped rule=runner_lacks_pre_user_replace");
+    for group in missing {
+        log_once(
+            module,
+            preset,
+            &format!("skipped rule=runner_lacks_{group}"),
+        );
+    }
+    let refused = |subscription: &Value| !runner.missing(subscription).is_empty();
     if subscriptions
         .iter()
         .any(|subscription| refused(subscription) && subscription["on_unavailable"] == "refuse")

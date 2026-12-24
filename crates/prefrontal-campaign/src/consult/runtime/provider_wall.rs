@@ -405,6 +405,7 @@ impl CampaignService {
         );
 
         let mut context = crate::consult::repository_session::context(retry);
+        crate::consult::repository_session::forget_module_hooks(&mut context);
         if let Some(context) = context.as_object_mut() {
             for key in [
                 "brocaSend",

@@ -10,6 +10,9 @@ use super::runtime::consult_attempt_is_gather_like;
 pub const KEY: &str = "repositorySession";
 pub const PICTURE_SEAT: &str = "pictureSeat";
 pub const PICTURE_SEAT_ORIGIN: &str = "pictureSeatOrigin";
+/// The attempt has a plan, and goes nowhere without it, because the service
+/// listed a module that the person allowed in their chats when it was first sent.
+pub const MODULE_HOOKS: &str = "moduleHooks";
 
 pub const READS: &[&str] = &[
     "read",
@@ -25,9 +28,10 @@ pub const READS: &[&str] = &[
 pub fn required(attempt: &LlmAttemptRecord) -> bool {
     let context = context(attempt);
     context.get(KEY).is_some()
-        && !(context[KEY][PICTURE_SEAT] == true
-            && context["pictureDelivery"]["abandoned"] == true
-            && context["pictureDelivery"]["opened"] == false)
+        && (context[KEY][MODULE_HOOKS] == true
+            || !(context[KEY][PICTURE_SEAT] == true
+                && context["pictureDelivery"]["abandoned"] == true
+                && context["pictureDelivery"]["opened"] == false))
 }
 
 pub fn setup_pending(attempt: &LlmAttemptRecord) -> bool {
@@ -62,6 +66,25 @@ pub fn stored_selector(
     .transpose()
 }
 
+/// Whether the attempt's tools are all core's own, so that its plan names no
+/// repository provider.
+pub fn has_only_core_tools(context: &Value) -> bool {
+    context[KEY][PICTURE_SEAT] == true || context[KEY][MODULE_HOOKS] == true
+}
+
+/// Let an attempt that opens a session of its own, or moves to another runner,
+/// decide about allowed modules again.
+pub fn forget_module_hooks(context: &mut Value) {
+    if context[KEY][MODULE_HOOKS] != true {
+        return;
+    }
+    if context[KEY][PICTURE_SEAT] == true {
+        context[KEY] = json!({"version":1, (PICTURE_SEAT):true});
+    } else if let Some(context) = context.as_object_mut() {
+        context.remove(KEY);
+    }
+}
+
 pub fn mark_new(
     kind: ConsultKind,
     phase: ConsultPhase,
@@ -69,6 +92,13 @@ pub fn mark_new(
     payload: &Value,
     raw: Option<String>,
 ) -> Result<Option<String>, ManagerOpError> {
+    let raw = raw.map(|raw| match serde_json::from_str::<Value>(&raw) {
+        Ok(mut context) if context[KEY][MODULE_HOOKS] == true => {
+            forget_module_hooks(&mut context);
+            context.to_string()
+        }
+        _ => raw,
+    });
     let eligible =
         consult_attempt_is_gather_like(kind, phase, subject) || phase == ConsultPhase::Merge;
     let repository = payload["tools"]

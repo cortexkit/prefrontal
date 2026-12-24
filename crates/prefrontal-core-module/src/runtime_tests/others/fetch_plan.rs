@@ -383,6 +383,7 @@ pub(crate) fn spec_of(plan: &Value) -> PlanSpec {
             declares_sender_succession: false,
             declares_turn_end_word: plan["turn_end_word"].is_string(),
             declares_pre_user_replace: false,
+            declares_hook_structured: false,
         },
         // Not part of the plan: it comes from the preflight catalog's schemas.
         shell_takes_runon: false,
