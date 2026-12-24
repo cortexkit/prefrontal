@@ -530,6 +530,49 @@ async fn broca_history_routes_never_reuse_an_earlier_scope_epoch() {
     assert_eq!(factory.calls.lock().unwrap().iter().map(|call| call.0).collect::<Vec<_>>(), vec![1, 2, 2]);
 }
 
+/// A session that came from another computer keeps the scope it was opened under
+/// there. The runner names it when it refuses the first send from here.
+#[tokio::test]
+async fn a_refused_send_takes_over_the_scope_the_runner_kept_for_a_moved_session() {
+    let (runtime, backend, params, _dir) = broca_fixture();
+    let store = &backend.store;
+    store.reconcile_session_scopes(2, 60_000).unwrap();
+    runtime.runner_head_start_using(params.clone(), &backend).await.unwrap();
+    let agent = params["agent_id"].as_str().unwrap();
+    let binding = store.runner_head_binding(agent).unwrap().unwrap();
+    let scope = || store.session_scope_for_agent(agent).unwrap().unwrap();
+    let refusal = |code: &str, owner: &str, scope_ref: &str| {
+        ErrorBody::new(code, "this session is scoped to another owner or ref").with_detail(json!({
+            "kind": "scoped", "owner": owner, "ref": scope_ref, "scope_epoch": 40,
+        }))
+    };
+    let core = prefrontal_core::module_name!("reserved:", "");
+    let moved = "f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0";
+    let before = scope();
+    for other in [
+        refusal("scope_owner_mismatch", "reserved:basal", moved),
+        refusal("plan_stale", core, moved),
+    ] {
+        assert!(!runtime.take_scope_frozen_by_runner(&binding, &other).unwrap());
+    }
+    assert_eq!((scope().scope_ref, scope().scope_epoch), (before.scope_ref, before.scope_epoch));
+
+    let named = refusal("scope_owner_mismatch", core, moved);
+    assert!(runtime.take_scope_frozen_by_runner(&binding, &named).unwrap());
+    assert_eq!(scope().scope_ref, moved);
+    assert!(scope().scope_epoch > 40, "the runner refuses the epoch it already saw");
+    assert_eq!(store.resolve_head_scope(&binding.native_session).unwrap().scope_ref, moved);
+    // A second refusal under the newer epoch has another cause, so nothing repeats.
+    assert!(!runtime.take_scope_frozen_by_runner(&binding, &named).unwrap());
+
+    // Back from another computer, the same scope can name a later epoch.
+    let mut returned = named.clone();
+    returned.detail.as_mut().unwrap()["scope_epoch"] = json!(90);
+    assert!(runtime.take_scope_frozen_by_runner(&binding, &returned).unwrap());
+    assert_eq!(scope().scope_ref, moved);
+    assert!(scope().scope_epoch > 90);
+}
+
 #[tokio::test]
 async fn broca_history_routes_recheck_head_role_on_hits() {
     let (mut runtime, backend, params, dir) = broca_fixture();

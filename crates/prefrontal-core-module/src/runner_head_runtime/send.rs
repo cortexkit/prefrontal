@@ -107,6 +107,36 @@ impl ManagerRuntime {
                 same_id_repeat,
             )
             .await;
+        if let Err(refusal) = &reply {
+            if self.take_scope_frozen_by_runner(&binding, refusal)? {
+                RunnerHeadStartBackend::sync_binding(self).await?;
+                *refused_plan = None;
+                let binding = self.send_binding(agent_id)?;
+                self.admit_hire_send(&binding, hire_binding)?;
+                let (port, _) = self
+                    .runner_head_port(
+                        agent_id,
+                        &binding.harness,
+                        &binding.native_session,
+                        Path::new(&binding.project_root),
+                        &binding.runner_module,
+                    )
+                    .await?;
+                return self
+                    .runner_head_send_locked(
+                        binding,
+                        request,
+                        &port,
+                        &describe,
+                        guard.is_some(),
+                        refused_plan,
+                        hire_binding.is_some(),
+                        catalog_send_error,
+                        same_id_repeat,
+                    )
+                    .await;
+            }
+        }
         // The describe answer can come from the shared connection's cache. A
         // runner that restarted on another build without breaking that
         // connection refuses a member its old answer allowed: ask it again and
@@ -139,6 +169,54 @@ impl ManagerRuntime {
             }
         }
         reply
+    }
+
+    /// A runner keeps the scope a session was opened under and refuses sends
+    /// under any other, or under an epoch it has already seen pass. A head that
+    /// moved here from another computer can bring a session that names that
+    /// computer's scope, or a later epoch of this one's. The runner says so only
+    /// at the first send: it takes the plan that the move hands it from any
+    /// scope of this module. When the refusal proves that this module opened the
+    /// session, make that scope the head's here at a newer epoch, so that the
+    /// refused send, which reached nothing, can go out again. Returns whether
+    /// the scope changed.
+    pub(crate) fn take_scope_frozen_by_runner(
+        &self,
+        binding: &RunnerHeadBinding,
+        refusal: &ErrorBody,
+    ) -> Result<bool, ErrorBody> {
+        let store = |error: prefrontal_core_store::CoreStoreError| {
+            refuse("runner_head_store", error.to_string())
+        };
+        let Some(frozen) = crate::agent_move::incoming::frozen_core_scope(refusal) else {
+            return Ok(false);
+        };
+        let held = self
+            .store
+            .session_scope_for_agent(&binding.agent_id)
+            .map_err(store)?;
+        // With this ref and a newer epoch already presented, the refusal has
+        // another cause.
+        if held.is_none_or(|held| {
+            held.scope_ref == frozen.scope_ref && held.scope_epoch > frozen.scope_epoch
+        }) {
+            return Ok(false);
+        }
+        let taken = self
+            .store
+            .adopt_frozen_head_scope(
+                &binding.agent_id,
+                &frozen.scope_ref,
+                frozen.scope_epoch,
+                crate::clock::now_ms(),
+            )
+            .map_err(store)?;
+        if taken {
+            tracing::warn!(agent_id = %binding.agent_id, scope_ref = %frozen.scope_ref,
+                "took over the scope the runner keeps for this session");
+            crate::scope_owner::scope_set_changed();
+        }
+        Ok(taken)
     }
 
     fn admit_hire_send(
