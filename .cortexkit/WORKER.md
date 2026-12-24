@@ -29,7 +29,7 @@ A command you run on a remote Linux build server can't write, delete or rename a
 Build servers give a job 2 GiB of memory per vCPU unless it asks for more. Size each job by what it builds:
 
 - A job that builds the tests of `prefrontal-core-module` needs up to 20 GiB, because its compilers run side by side. Use `runon: "linux,6c,22gb"` and filter to the tests you need. With 12 GiB such a build runs out of memory, stands still, and is stopped by its time limit before the first test.
-- Tests of only `prefrontal-base`, `prefrontal-core-store` or `prefrontal-campaign`: `runon: "linux,6c,16gb"`, one crate per job. Don't add them to a `prefrontal-core-module` job, which waits longer in line.
+- Tests of only `prefrontal-core-store`, `prefrontal-ground`, `prefrontal-runners`, `prefrontal-base` or `prefrontal-campaign`: `runon: "linux,6c,16gb"`, one crate per job. Don't add them to a `prefrontal-core-module` job, which waits longer in line.
 - Give every job that compiles Rust `timeout: 7200000`. A job with 12 GiB or less and a limit of an hour or less may be sent to a small overflow machine, where our builds hit the memory limit and crawl for hours.
 - Everything else (scripts, TypeScript, the small crates) fits in `runon: "linux,4c,12gb"`.
 - `cargo check` and `cargo clippy` don't generate code. Checking the whole `ck-prefrontal` binary peaks at about 3.6 GiB, and clippy on `prefrontal-core-module` with `--all-targets` at about 6.2 GiB, so use `runon: "linux,4c"` with no memory size.
