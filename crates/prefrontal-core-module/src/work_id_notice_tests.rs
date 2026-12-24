@@ -170,7 +170,7 @@ fn failed_store_read_changes_no_reply_text() {
 fn ask_notice_checks_create_update_append_text_only_for_those_actions() {
     let (store, _path) = test_store("ask-fields");
 
-    let create = json!({"action": "create", "question": format!("Use {MISSING_WI}?"), "context": format!("Link https://x/{MISSING_BG}")});
+    let create = json!({"action": "create", "question": format!("Use {MISSING_WI}?"), "context": format!("Link https://example.com/{MISSING_BG}")});
     let mut text = "ask_1 · parked".to_owned();
     append_ask_notice(&store, &create, &mut text);
     assert_eq!(
@@ -206,7 +206,7 @@ fn ask_notice_checks_create_update_append_text_only_for_those_actions() {
     assert_eq!(text, "entries");
 
     // Attachments are paths/URLs metadata, not message prose.
-    let with_attachment = json!({"action": "create", "question": "Proceed?", "attachments": [format!("https://x/{MISSING_WI}")]});
+    let with_attachment = json!({"action": "create", "question": "Proceed?", "attachments": [format!("https://example.com/{MISSING_WI}")]});
     let mut text = "ask_1 · parked".to_owned();
     append_ask_notice(&store, &with_attachment, &mut text);
     assert_eq!(text, "ask_1 · parked");
