@@ -419,3 +419,246 @@ fn recipient_pages_walk_the_row_id_and_seek_the_seats() {
         );
     }
 }
+
+fn fold_post_rows(store: &AlfonsoCoreStore) -> Vec<(String, i64)> {
+    store
+        .with_read(|c| {
+            c.prepare(
+                "SELECT agent_id, post_seq FROM inbox_fold_post ORDER BY room_id, agent_id, post_seq",
+            )?
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect()
+        })
+        .unwrap()
+}
+
+/// A settled attempt and one `delivered` fold post row for each post in `seqs`.
+fn fold_posts(store: &AlfonsoCoreStore, agent: &str, attempt: &str, seqs: [i64; 2]) {
+    store
+        .with_conn(|c| {
+            c.execute(
+                "INSERT INTO inbox_attempt(attempt_id,send_id,target_kind,target_id,trigger,adapter,
+                    address_json,residence_epoch,delivery_mode,phase,created_at_ms,settled_at_ms)
+                 VALUES(?1,?1,'head',?2,'wake','pi','{}',1,'idle','settled',1,1)",
+                [attempt, agent],
+            )?;
+            c.execute(
+                "INSERT INTO inbox_fold_post(room_id,agent_id,post_seq,attempt_id,state)
+                 SELECT 'room',?1,seq,?2,'delivered' FROM room_events
+                 WHERE room_id='room' AND seq BETWEEN ?3 AND ?4 ORDER BY seq",
+                params![agent, attempt, seqs[0], seqs[1]],
+            )
+        })
+        .unwrap();
+}
+
+#[test]
+fn fold_posts_behind_the_cursor_go_and_release_their_attempt() {
+    let (_dir, store) = fixture("spent-fold-posts");
+    shared_room(&store, 4, &[("head", 2, 4, 1), ("late", 0, 4, 0)]);
+    fold_posts(&store, "head", "inbox-past", [1, 2]);
+    fold_posts(&store, "head", "inbox-served", [3, 4]);
+    fold_posts(&store, "late", "inbox-late", [1, 1]);
+    fold_posts(&store, "gone", "inbox-gone", [1, 1]);
+    assert_eq!(
+        store.prune_spent_inbox_fold_posts(NOW).unwrap(),
+        0,
+        "waits for the background indexes"
+    );
+    store.prepare_inbox_delivery_retention_indexes().unwrap();
+    assert_eq!(store.prune_spent_inbox_fold_posts(NOW).unwrap(), 3);
+    // Served isn't delivered: posts 3 and 4 may still be told.
+    assert_eq!(
+        fold_post_rows(&store),
+        [("head".into(), 3), ("head".into(), 4), ("late".into(), 1)]
+    );
+    let attempts: Vec<String> = store
+        .with_read(|c| {
+            c.prepare("SELECT attempt_id FROM inbox_attempt ORDER BY attempt_id")?
+                .query_map([], |row| row.get(0))?
+                .collect()
+        })
+        .unwrap();
+    assert_eq!(attempts, ["inbox-late", "inbox-served"]);
+}
+
+#[test]
+fn fold_posts_stay_while_their_notice_travels_or_their_room_is_rebuilt() {
+    let (_dir, store) = fixture("spent-fold-posts-open");
+    store.prepare_inbox_delivery_retention_indexes().unwrap();
+    shared_room(&store, 2, &[("head", 2, 2, 2)]);
+    fold_posts(&store, "head", "inbox-open", [1, 1]);
+    fold_posts(&store, "away", "inbox-away", [2, 2]);
+    store
+        .with_conn(|c| {
+            c.execute_batch(
+                "INSERT INTO inbox_item(item_id,principal,delegated_source,target_kind,target_id,family,
+                    idempotency_key,notice_json,attention,deliver_after_ms,state,created_at_ms,attempt_id)
+                 VALUES('open','core','room_post','head','head','room_post','open','{}','wake',0,
+                    'unconfirmed',1,'inbox-open');
+                 INSERT INTO room_hub_subject(room_id,subject) VALUES('room','subject');
+                 INSERT INTO room_hub_repair(room_id,title,origin_box,generation,active)
+                 VALUES('room','room','box',1,1);",
+            )
+        })
+        .unwrap();
+    assert_eq!(store.prune_spent_inbox_fold_posts(NOW).unwrap(), 0);
+    store
+        .with_conn(|c| c.execute("UPDATE room_hub_repair SET active=0", []))
+        .unwrap();
+    let next = NOW + SWEEP_INTERVAL_MS;
+    assert_eq!(store.prune_spent_inbox_fold_posts(next).unwrap(), 1);
+    assert_eq!(fold_post_rows(&store), [("head".into(), 1)]);
+}
+
+#[test]
+fn fold_post_pages_seek_every_table_they_read() {
+    let (_dir, store) = fixture("spent-fold-post-plan");
+    for (sql, args) in [
+        (FOLD_POST_PAGE_SQL, vec!["", "", "0", "1"]),
+        (FOLD_POST_DELETE_SQL, vec!["", "", "0"]),
+    ] {
+        let plan: Vec<String> = store
+            .with_read(|c| {
+                c.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?
+                    .query_map(rusqlite::params_from_iter(args), |row| row.get(3))?
+                    .collect()
+            })
+            .unwrap();
+        for table in ["p", "m", "r", "i"] {
+            assert!(
+                plan.iter()
+                    .any(|step| step.starts_with(&format!("SEARCH {table} USING "))),
+                "{table}: {plan:?}"
+            );
+        }
+        assert!(
+            plan.iter()
+                .all(|step| !step.starts_with("SCAN") && !step.contains("TEMP B-TREE")),
+            "{plan:?}"
+        );
+    }
+}
+
+#[test]
+fn a_run_link_goes_with_the_last_fact_of_its_run() {
+    let (_dir, store) = fixture("spent-run-links");
+    store
+        .with_conn(|c| {
+            c.execute_batch(
+                "INSERT INTO attribution_fact(seq,fact_id,subject_key,body_json) VALUES(1,'attr:1','run-kept','{}');
+                 INSERT INTO attribution_run_session(session_key,run_key) VALUES
+                   ('session','run-kept'),('session','run-gone'),('other','run-gone');",
+            )
+        })
+        .unwrap();
+    assert_eq!(store.prune_spent_attribution_run_links(NOW).unwrap(), 2);
+    let links: Vec<(String, String)> = store
+        .with_read(|c| {
+            c.prepare("SELECT session_key,run_key FROM attribution_run_session")?
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+                .collect()
+        })
+        .unwrap();
+    assert_eq!(links, [("session".into(), "run-kept".into())]);
+}
+
+#[test]
+fn settled_deliveries_go_after_thirty_days_but_each_agents_newest_stays() {
+    let (_dir, store) = fixture("spent-deliveries");
+    let old = NOW - DELIVERY_RETENTION_MS - 1;
+    store
+        .with_conn(|c| {
+            let mut add = c.prepare(
+                "INSERT INTO agent_delivery(agent_id,delivery_id,canonical_request_hash,canonical_body_bytes,
+                    urgency,state,accepted_disposition,committed_order,queued_at_ms,expires_at_ms,
+                    bounced_at_ms,failure_reason)
+                 VALUES(?1,?2,?3,x'','normal','accepted_'||?4,?4,?5,?6,?6+1,?7,
+                    CASE WHEN ?7 IS NULL THEN NULL ELSE 'delivery_ttl_expired' END)",
+            )?;
+            let hash = "a".repeat(64);
+            for (agent, id, state, order, queued, bounced) in [
+                ("busy", "delivered", "delivered", 0, Some(old), None),
+                ("busy", "dropped", "queued", 1, Some(old), Some(old)),
+                ("busy", "dropped-lately", "queued", 2, Some(old), Some(NOW)),
+                ("busy", "waiting", "queued", 3, Some(old), None),
+                ("busy", "copy-kept", "delivered", 4, Some(old), None),
+                ("busy", "unannounced", "delivered", 5, Some(old), None),
+                ("busy", "no-time", "delivered", 6, None, None),
+                ("busy", "recent", "delivered", 7, Some(old + 1), None),
+                ("quiet", "newest", "delivered", 0, Some(old), None),
+            ] {
+                add.execute(params![agent, id, hash, state, order, queued, bounced])?;
+            }
+            c.execute_batch(
+                "INSERT INTO peer_messages(id,from_name,to_name,body,created_at,recipient_agent_id,delivered_at)
+                 VALUES('copy-kept','sender','busy','text',1,'busy',1);
+                 UPDATE bus_outbox SET published_at=1,stream_seq=outbox_seq,subject='subject';
+                 INSERT INTO bus_outbox(msg_id,family,object_kind,object_key,object_key2,created_at)
+                 VALUES(ck_peer_msg_id('busy','unannounced'),'peer','agent_delivery','busy','unannounced',1);",
+            )
+        })
+        .unwrap();
+    assert_eq!(store.prune_settled_agent_deliveries(NOW).unwrap(), 2);
+    let kept: Vec<String> = store
+        .with_read(|c| {
+            c.prepare("SELECT delivery_id FROM agent_delivery ORDER BY agent_id, committed_order")?
+                .query_map([], |row| row.get(0))?
+                .collect()
+        })
+        .unwrap();
+    assert_eq!(
+        kept,
+        [
+            "dropped-lately",
+            "waiting",
+            "copy-kept",
+            "unannounced",
+            "no-time",
+            "recent",
+            "newest"
+        ]
+    );
+    let next: i64 = store
+        .with_read(|c| {
+            c.query_row(
+                crate::agent_registry::NEXT_DELIVERY_ORDER_SQL,
+                ["quiet"],
+                |row| row.get(0),
+            )
+        })
+        .unwrap();
+    assert_eq!(next, 1, "the next message goes on from the newest row");
+}
+
+#[test]
+fn run_link_and_delivery_pages_walk_their_keys_and_seek_the_rest() {
+    let (_dir, store) = fixture("spent-link-delivery-plans");
+    for (sql, args, tables) in [
+        (RUN_LINK_PAGE_SQL, vec!["", "", "1"], &["p", "f"][..]),
+        (RUN_LINK_DELETE_SQL, vec!["", ""], &["p", "f"]),
+        (DELIVERY_PAGE_SQL, vec!["0", "0", "1"], &["d", "n", "p"]),
+        (DELIVERY_DELETE_SQL, vec!["0", "0"], &["d", "n", "p", "b"]),
+    ] {
+        let plan: Vec<String> = store
+            .with_conn(|c| {
+                c.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?
+                    .query_map(rusqlite::params_from_iter(args), |row| row.get(3))?
+                    .collect()
+            })
+            .unwrap();
+        for table in tables {
+            assert!(
+                plan.iter()
+                    .any(|step| step.starts_with(&format!("SEARCH {table} USING "))),
+                "{table}: {plan:?}"
+            );
+        }
+        // Moves are few, and a sweep's row check may read them all.
+        assert!(
+            plan.iter().all(|step| !step.contains("TEMP B-TREE")
+                && (!step.starts_with("SCAN") || step.starts_with("SCAN i"))),
+            "{plan:?}"
+        );
+    }
+}

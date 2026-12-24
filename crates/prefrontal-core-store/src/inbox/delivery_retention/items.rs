@@ -1,18 +1,13 @@
 use rusqlite::{params, Connection, Transaction};
 
-// Hub repair replays notices under their original keys. The receipts that
-// prevent duplicate wakes reference their inbox items.
-const FINISHED_NON_ROOM: &str = "state IN ('landed','retired','delivered_remote')
-    AND family NOT IN ('room_post','room_lifecycle')";
+// Room posts and lifecycle notices end here like every other family, and their
+// receipts with them. Rebuilding a shared room can't bring them back: an event
+// old enough to have lost its receipt makes no notice (`hub_apply::told_before`).
+const FINISHED: &str = "state IN ('landed','retired','delivered_remote')";
 
-pub(super) const CANDIDATE_INDEX: &str = "inbox_item_finished_non_room";
-
-pub(super) fn create_candidate_index_sql() -> String {
-    format!(
-        "CREATE INDEX IF NOT EXISTS {CANDIDATE_INDEX} ON inbox_item(terminal_at_ms)
-         WHERE terminal_at_ms IS NOT NULL AND {FINISHED_NON_ROOM}"
-    )
-}
+/// An index that held only the finished items outside rooms, from before rooms
+/// aged out too. Every ended item is in `inbox_item_terminal`.
+pub(super) const RETIRED_INDEX: &str = "inbox_item_finished_non_room";
 
 const ITEM_UNPINNED: &str = include_str!("item_unpinned.sql");
 
@@ -33,28 +28,23 @@ fn unpinned() -> String {
     )
 }
 
-pub(crate) fn candidate_sql(indexed: bool) -> String {
-    // Until the partial index is built, filter in the projection so even a
-    // page of room history takes at most PAGE visits to the old index.
-    let (index, filter) = if indexed {
-        (CANDIDATE_INDEX, format!(" AND {FINISHED_NON_ROOM}"))
-    } else {
-        ("inbox_item_terminal", String::new())
-    };
+pub(crate) fn candidate_sql() -> String {
+    // The state is judged in the projection: an item with an end stamp that
+    // isn't finished is rare, and a page never visits more than PAGE entries.
     // The equal-clock branch seeks both the index key and its implicit rowid.
     // A tuple comparison alone seeks only the clock and rereads the skipped ties.
     let unpinned = unpinned();
     format!(
         "WITH page AS MATERIALIZED (
-           SELECT terminal_at_ms,insert_seq FROM inbox_item INDEXED BY {index}
-           WHERE terminal_at_ms=+?2 AND terminal_at_ms<?1 AND insert_seq>?3{filter}
+           SELECT terminal_at_ms,insert_seq FROM inbox_item INDEXED BY inbox_item_terminal
+           WHERE terminal_at_ms=+?2 AND terminal_at_ms<?1 AND insert_seq>?3
            UNION ALL
-           SELECT terminal_at_ms,insert_seq FROM inbox_item INDEXED BY {index}
-           WHERE terminal_at_ms>?2 AND terminal_at_ms<?1{filter}
+           SELECT terminal_at_ms,insert_seq FROM inbox_item INDEXED BY inbox_item_terminal
+           WHERE terminal_at_ms>?2 AND terminal_at_ms<?1
            ORDER BY terminal_at_ms,insert_seq LIMIT +?4
          )
          SELECT page.terminal_at_ms,page.insert_seq,i.item_id,
-           CASE WHEN {FINISHED_NON_ROOM} THEN ({unpinned}) ELSE 0 END
+           CASE WHEN {FINISHED} THEN ({unpinned}) ELSE 0 END
          FROM page CROSS JOIN inbox_item i ON i.insert_seq=page.insert_seq
          ORDER BY page.terminal_at_ms,page.insert_seq"
     )
@@ -70,6 +60,12 @@ const DELETE_ORPHAN_ATTEMPT: &str = "DELETE FROM inbox_attempt AS a
       AND NOT EXISTS (SELECT 1 FROM inbox_release WHERE attempt_id=a.attempt_id)
       AND NOT EXISTS (SELECT 1 FROM effect_intent e WHERE e.effect_id IN (a.attempt_id,a.effect_id)
           AND e.status NOT IN ('completed','terminal','superseded','not_sent'))";
+
+/// Delete an ended attempt once nothing names it.
+pub(crate) fn delete_orphan_attempt(conn: &Connection, attempt: &str) -> rusqlite::Result<usize> {
+    conn.prepare_cached(DELETE_ORPHAN_ATTEMPT)?
+        .execute([attempt])
+}
 
 fn linked_attempts(conn: &Connection, id: &str) -> rusqlite::Result<Vec<String>> {
     conn.prepare_cached(&format!(
@@ -155,7 +151,7 @@ pub(super) fn delete(tx: &Transaction<'_>, id: &str, cutoff: i64) -> rusqlite::R
     let eligible: bool = tx
         .prepare_cached(&format!(
             "SELECT EXISTS (SELECT 1 FROM inbox_item i
-             WHERE i.item_id=?1 AND i.terminal_at_ms<?2 AND {FINISHED_NON_ROOM} AND {unpinned})"
+             WHERE i.item_id=?1 AND i.terminal_at_ms<?2 AND {FINISHED} AND {unpinned})"
         ))?
         .query_row(params![id, cutoff], |row| row.get(0))?;
     if !eligible {
@@ -198,9 +194,8 @@ pub(super) fn delete(tx: &Transaction<'_>, id: &str, cutoff: i64) -> rusqlite::R
         attempts.sort_unstable();
         attempts.dedup();
     }
-    let mut delete_attempt = tx.prepare_cached(DELETE_ORPHAN_ATTEMPT)?;
     for attempt in attempts {
-        delete_attempt.execute([attempt])?;
+        delete_orphan_attempt(tx, &attempt)?;
     }
     Ok(removed)
 }

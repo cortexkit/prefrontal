@@ -6,8 +6,10 @@
 //! sessions and executions that nothing reads any more, finished runner
 //! cleanup rows, settled Entorhinal session-end rows past thirty days,
 //! mandatory room post rows behind their member's delivery cursor, approved
-//! shared-room recipient rows that no seat still waits for, and the
-//! self-diagnosis's excerpts of tool results past seven days.
+//! shared-room recipient rows that no seat still waits for, the per-post
+//! records of room notices behind the same cursor, the session links of runs
+//! whose attribution facts are gone, the receipts of messages settled thirty
+//! days ago, and the self-diagnosis's excerpts of tool results past seven days.
 
 use super::ManagerRuntime;
 use prefrontal_core::MODULE_ID as PREFRONTAL_MODULE_ID;
@@ -86,6 +88,18 @@ impl ManagerRuntime {
             (
                 "room_hub_recipient",
                 self.store.prune_spent_room_hub_recipients(now),
+            ),
+            (
+                "inbox_fold_post",
+                self.store.prune_spent_inbox_fold_posts(now),
+            ),
+            (
+                "attribution_run_session",
+                self.store.prune_spent_attribution_run_links(now),
+            ),
+            (
+                "agent_delivery",
+                self.store.prune_settled_agent_deliveries(now),
             ),
             (
                 "diagnostics_tool_dump",

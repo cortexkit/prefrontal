@@ -6,7 +6,7 @@ mod link;
 mod notices;
 pub(crate) mod outbox;
 pub(crate) mod pending;
-mod repair;
+pub(crate) mod repair;
 pub(crate) mod request_retention;
 pub(crate) mod reseed;
 pub(crate) mod wakes;

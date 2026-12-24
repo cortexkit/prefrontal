@@ -755,7 +755,7 @@ pub(crate) fn variants(conn: &Connection, file: &Path, sql: &str) -> Vec<String>
         "inbox/adopt_b.rs" if sql == "INDEXED BY ask_requests_inbox_open" => one(inbox::adopt_b::retire_answer_update_sql(false)),
         "inbox/claim.rs" if sql.contains("{RUNNER_HEAD_ADAPTER}") => one(inbox::claim::HEAD_RESIDENCE_SQL.clone()),
         "inbox/delivery_retention.rs" if sql.contains("{SENT_UNPINNED}") => one(inbox::delivery_retention::sent_copy_candidate_sql()),
-        "inbox/delivery_retention/items.rs" if sql.contains("{FINISHED_NON_ROOM}") && sql.contains("{unpinned}") => [false, true].map(inbox::delivery_retention::finished_item_candidate_sql).to_vec(),
+        "inbox/delivery_retention/items.rs" if sql.contains("{FINISHED}") && sql.contains("{unpinned}") => one(inbox::delivery_retention::finished_item_candidate_sql()),
         "inbox/fold.rs" if sql.starts_with("FROM ") => vec![], // free_post_query supplies the FROM clause for the SELECT templates.
         "inbox/fold.rs" if sql.contains(" {}") => {
             let rendered = sql.replacen("{}", &inbox::fold::free_post_query(), 1).replace("{{}}", "{}");

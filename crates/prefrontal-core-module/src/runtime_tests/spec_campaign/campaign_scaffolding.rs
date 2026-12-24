@@ -4618,9 +4618,9 @@ mod athena_v2_driver_tests {
     /// An inbox receipt is kept seven days after its item ends
     /// (`INBOX_RECEIPT_RETENTION_MS`), and a phone message's replay row is kept
     /// only while its item's receipt exists. One retention pass deletes both once
-    /// that window has passed. A room-post receipt stays: rebuilding a shared
-    /// room replays its old posts, and the receipt is what keeps them from
-    /// arriving again.
+    /// that window has passed. A room-post receipt stays as long as its item,
+    /// thirty days after its end: rebuilding a shared room replays its old
+    /// posts, and the receipt is what keeps them from arriving again.
     #[test]
     fn retention_cadence_prunes_old_inbox_receipts_and_their_phone_messages() {
         const DAY_MS: i64 = 24 * 60 * 60 * 1000;
@@ -4664,7 +4664,13 @@ mod athena_v2_driver_tests {
         assert_eq!(
             count("SELECT count(*) FROM inbox_receipt WHERE item_id='r7-room-item'"),
             1,
-            "a room-post receipt is kept"
+            "a room-post receipt is kept for its item's thirty days"
+        );
+        rt.run_retention_maintenance(101 + 30 * DAY_MS);
+        assert_eq!(
+            count("SELECT count(*) FROM inbox_receipt") + count("SELECT count(*) FROM inbox_item"),
+            0,
+            "then both go"
         );
     }
 

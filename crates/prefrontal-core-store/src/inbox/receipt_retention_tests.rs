@@ -464,20 +464,20 @@ fn cold_candidate_scan_covers_retained_history() {
         "{plan:?}"
     );
 
-    let fallback = crate::inbox::delivery_retention::finished_item_candidate_sql(false);
-    let fallback_plan = conn
-        .prepare(&format!("EXPLAIN QUERY PLAN {fallback}"))
+    let finished = crate::inbox::delivery_retention::finished_item_candidate_sql();
+    let finished_plan = conn
+        .prepare(&format!("EXPLAIN QUERY PLAN {finished}"))
         .unwrap()
         .query_map(params![DUE + 1, DUE, 0, 128], |row| row.get::<_, String>(3))
         .unwrap()
         .collect::<rusqlite::Result<Vec<_>>>()
         .unwrap();
     assert!(
-        fallback_plan
+        finished_plan
             .iter()
             .any(|line| line.contains("terminal_at_ms=?")
                 && (line.contains("insert_seq>?") || line.contains("rowid>?"))),
-        "{fallback_plan:?}"
+        "{finished_plan:?}"
     );
 
     conn.execute_batch("PRAGMA mmap_size=0; PRAGMA cache_size=-2048; PRAGMA shrink_memory")

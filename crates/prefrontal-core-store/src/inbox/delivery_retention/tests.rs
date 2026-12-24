@@ -86,7 +86,6 @@ fn prune_until(expected: usize, mut pass: impl FnMut() -> usize) -> usize {
 fn delivery_retention_skips_work_until_indexes_commit() {
     let (dir, store) = unprepared_fixture();
     assert!(existing_indexes(&store).is_empty());
-    assert!(!store.finished_item_index_ready().unwrap());
     store
         .with_conn(|conn| {
             attempt(conn, "inbox-old", "settled", OLD)?;
@@ -117,7 +116,6 @@ fn delivery_retention_skips_work_until_indexes_commit() {
     ))
     .unwrap();
     assert!(reopened.inbox_delivery_retention_indexes_ready().unwrap());
-    assert!(reopened.finished_item_index_ready().unwrap());
     let writers = reopened.writer_access_call_count();
     assert_eq!(
         reopened.prepare_inbox_delivery_retention_indexes().unwrap(),
@@ -167,26 +165,32 @@ fn failed_delivery_retention_index_build_resumes_without_enabling_retention_earl
 }
 
 #[test]
-fn failed_finished_item_index_build_keeps_fallback_available() {
+fn the_index_of_items_outside_rooms_is_dropped_and_retention_does_not_wait_for_it() {
     let (_dir, store) = unprepared_fixture();
     store
         .with_conn_mut(|conn| {
             item(conn, "old", "regular", "landed", OLD)?;
             item(conn, "room", "room_post", "retired", OLD)?;
+            conn.execute_batch(
+                "CREATE INDEX inbox_item_finished_non_room ON inbox_item(terminal_at_ms)
+                 WHERE terminal_at_ms IS NOT NULL AND family NOT IN ('room_post','room_lifecycle')",
+            )?;
             conn.authorizer(Some(|ctx: AuthContext<'_>| match ctx.action {
-                AuthAction::CreateIndex {
-                    index_name: items::CANDIDATE_INDEX,
-                    ..
-                } => Authorization::Deny,
+                AuthAction::DropIndex { .. } => Authorization::Deny,
                 _ => Authorization::Allow,
             }))?;
             Ok(())
         })
         .unwrap();
+    let present = || {
+        store
+            .with_read(|conn| index_present(conn, items::RETIRED_INDEX))
+            .unwrap()
+    };
     assert!(store.prepare_inbox_delivery_retention_indexes().is_err());
+    assert!(present());
     assert!(store.inbox_delivery_retention_indexes_ready().unwrap());
-    assert!(!store.finished_item_index_ready().unwrap());
-    assert_eq!(prune_finished_items_until(&store, 1), 1);
+    assert_eq!(prune_finished_items_until(&store, 2), 2);
 
     store
         .with_conn_mut(|conn| {
@@ -195,16 +199,7 @@ fn failed_finished_item_index_build_keeps_fallback_available() {
         })
         .unwrap();
     store.prepare_inbox_delivery_retention_indexes().unwrap();
-    assert!(store.finished_item_index_ready().unwrap());
-    assert_eq!(store.prune_inbox_finished_items(NOW).unwrap(), 0);
-    store
-        .with_read(|conn| {
-            let remaining: String =
-                conn.query_row("SELECT item_id FROM inbox_receipt", [], |row| row.get(0))?;
-            assert_eq!(remaining, "room");
-            Ok(())
-        })
-        .unwrap();
+    assert!(!present());
 }
 
 #[test]
@@ -255,7 +250,7 @@ fn delivery_cursors_resume_across_partial_writer_batches() {
                 "prune_finished_items",
                 NOW - ITEM_RETENTION_MS,
                 &store.inbox_delivery_retention.items,
-                &store.finished_item_scan_sql().unwrap(),
+                &finished_item_candidate_sql(),
                 DELETE_ITEM,
                 one_change_per_write(),
             )
@@ -470,7 +465,7 @@ fn finished_items_delete_exclusive_children_but_keep_shared_attempts_and_pins() 
             INSERT INTO phone_message(session,client_message_id,content_digest,effect_id,outcome_json,created_at)
                 VALUES('session','client','hash','phone-effect','{}',1);")
     }).unwrap();
-    assert_eq!(prune_finished_items_until(&store, 1), 1);
+    assert_eq!(prune_finished_items_until(&store, 3), 3);
     store
         .with_read(|conn| {
             for table in [
@@ -496,7 +491,7 @@ fn finished_items_delete_exclusive_children_but_keep_shared_attempts_and_pins() 
             assert_eq!(
                 conn.query_row("SELECT count(*) FROM inbox_item", [], |r| r
                     .get::<_, i64>(0))?,
-                8
+                6
             );
             assert!(!conn.query_row(
                 "SELECT EXISTS(SELECT 1 FROM pragma_foreign_key_check)",
@@ -553,113 +548,81 @@ fn remote_custody_terminal_item_ages_out_with_local_terminal_items() {
 
 #[test]
 fn finished_item_retention_seeks_both_ranges_through_the_terminal_index() {
-    let (_dir, store) = fixture();
-    store
-        .with_read(|conn| {
-            for (indexed, index) in [
-                (false, "inbox_item_terminal"),
-                (true, items::CANDIDATE_INDEX),
-            ] {
+    // The narrow index of a store whose covering index isn't built yet, too.
+    for (_dir, store) in [unprepared_fixture(), fixture()] {
+        store
+            .with_read(|conn| {
                 let plan = conn
                     .prepare(&format!(
                         "EXPLAIN QUERY PLAN {}",
-                        finished_item_candidate_sql(indexed)
+                        finished_item_candidate_sql()
                     ))?
                     .query_map(
                         params![NOW - ITEM_RETENTION_MS, OLD, 1, PAGE as i64],
                         |row| row.get::<_, String>(3),
                     )?
                     .collect::<rusqlite::Result<Vec<_>>>()?;
-                let seeks = plan
-                    .iter()
-                    .filter(|step| step.starts_with("SEARCH inbox_item ") && step.contains(index));
+                let seeks = plan.iter().filter(|step| {
+                    step.starts_with("SEARCH inbox_item ") && step.contains("inbox_item_terminal")
+                });
                 assert_eq!(seeks.count(), 2, "{plan:#?}");
-            }
-            Ok(())
-        })
-        .unwrap();
+                assert!(
+                    plan.iter().all(|step| !step.contains("SCAN inbox_item")),
+                    "{plan:#?}"
+                );
+                Ok(())
+            })
+            .unwrap();
+    }
 }
 
+/// Room notices leave thirty days after they ended, and their receipts with
+/// them. The earlier receipt prune leaves those receipts alone: until the item
+/// goes, a room rebuilt from the hub's records needs them.
 #[test]
-fn finished_item_traversal_skips_retained_room_history() {
-    let (_dir, store) = unprepared_fixture();
+fn room_items_keep_their_receipt_for_as_long_as_they_live_and_leave_with_it() {
+    let (_dir, store) = fixture();
     let cutoff = NOW - ITEM_RETENTION_MS;
-    let regular = PAGE + 4;
-    let rooms = regular * 8;
-    let pinned = "regular-0000";
     store
         .with_conn(|conn| {
             let tx = conn.unchecked_transaction()?;
-            // Share a terminal clock across pages so the rowid tie-breaker
-            // must resume correctly even with gaps for excluded room rows.
-            for i in 0..rooms {
-                let (family, state) = if i % 2 == 0 {
-                    ("room_post", "retired")
-                } else {
-                    ("room_lifecycle", "landed")
-                };
-                item(&tx, &format!("room-{i:04}"), family, state, OLD)?;
-                if i % 8 == 0 {
-                    item(
-                        &tx,
-                        &format!("regular-{:04}", i / 8),
-                        "regular",
-                        "delivered_remote",
-                        OLD,
-                    )?;
-                }
+            // One end stamp across pages: the row id must break the tie.
+            for i in 0..=PAGE {
+                item(&tx, &format!("post-{i:03}"), "room_post", "retired", OLD)?;
             }
-            item(&tx, "boundary", "regular", "landed", cutoff)?;
-            item(&tx, "pending", "regular", "pending", OLD)?;
+            item(&tx, "lifecycle", "room_lifecycle", "landed", OLD)?;
+            item(&tx, "at-cutoff", "room_post", "landed", cutoff)?;
+            item(&tx, "waiting", "room_post", "pending", OLD)?;
+            item(&tx, "worker", "regular", "landed", cutoff)?;
+            attempt(&tx, "inbox-room", "settled", OLD)?;
             tx.execute(
-                "UPDATE inbox_receipt SET delegated_source='room_post' WHERE item_id=?1",
-                [pinned],
+                "INSERT INTO inbox_attempt_member(attempt_id,item_id,ordinal)
+                 VALUES('inbox-room','lifecycle',0)",
+                [],
             )?;
             tx.commit()
         })
         .unwrap();
-
-    let discover = || {
-        let sql = store.finished_item_scan_sql().unwrap();
+    let receipts = || {
         store
             .with_read(|conn| {
-                let mut key = (i64::MIN, 0_i64);
-                let mut visited = Vec::new();
-                let mut eligible = Vec::new();
-                for _ in 0..=(rooms + regular + 1) / PAGE {
-                    let page = read_page(conn, &sql, cutoff, &key)?;
-                    if let Some(last) = page.last() {
-                        key = last.key;
-                    }
-                    let drained = page.len() < PAGE;
-                    for row in page {
-                        if row.eligible {
-                            eligible.push(row.id.clone());
-                        }
-                        visited.push(row.id);
-                    }
-                    if drained {
-                        return Ok((visited, eligible));
-                    }
-                }
-                panic!("candidate scan did not reach the cutoff");
+                conn.prepare("SELECT item_id FROM inbox_receipt ORDER BY item_id")?
+                    .query_map([], |row| row.get::<_, String>(0))?
+                    .collect::<rusqlite::Result<Vec<_>>>()
             })
             .unwrap()
     };
-    let (fallback_visits, fallback_eligible) = discover();
-    assert_eq!(fallback_visits.len(), rooms + regular + 1);
+    assert_eq!(store.prune_inbox_receipts(NOW).unwrap(), 1);
+    assert_eq!(receipts().len(), PAGE + 4, "only the worker's receipt went");
 
-    store.prepare_inbox_delivery_retention_indexes().unwrap();
-    let (visits, eligible) = discover();
-    let expected: Vec<_> = (0..regular).map(|i| format!("regular-{i:04}")).collect();
-    assert_eq!(
-        visits.len(),
-        regular,
-        "only the partial index's rows are visited"
-    );
-    assert_eq!(visits, expected);
-    assert_eq!(eligible, expected[1..]);
-    assert_eq!(eligible, fallback_eligible);
+    let due = PAGE + 2;
+    assert_eq!(prune_finished_items_until(&store, due), due);
+    assert_eq!(remaining_items(&store), ["at-cutoff", "waiting", "worker"]);
+    assert_eq!(receipts(), ["at-cutoff", "waiting"]);
+    let attempts: i64 = store
+        .with_read(|conn| conn.query_row("SELECT count(*) FROM inbox_attempt", [], |r| r.get(0)))
+        .unwrap();
+    assert_eq!(attempts, 0);
 }
 
 #[test]
@@ -705,14 +668,7 @@ fn a_reader_candidate_is_rechecked_after_a_writer_changes_its_visibility() {
         .unwrap();
     let cutoff = NOW - 30 * DAY;
     let page = store
-        .with_read(|conn| {
-            read_page(
-                conn,
-                &items::candidate_sql(true),
-                cutoff,
-                &(i64::MIN, 0_i64),
-            )
-        })
+        .with_read(|conn| read_page(conn, &items::candidate_sql(), cutoff, &(i64::MIN, 0_i64)))
         .unwrap();
     assert_eq!(page.len(), 1);
     assert!(page[0].eligible);
@@ -885,9 +841,14 @@ fn equal_clock_backlog_drains_past_whole_pages_of_pinned_rows() {
             for n in 0..(PAGE * PAGES_PER_PASS + 1) {
                 item(&tx, &format!("pinned-{n}"), "regular", "retired", OLD)?;
             }
-            // A room receipt keeps its item even when the item is in the
-            // non-room index; these pins must consume the first pass's pages.
-            tx.execute("UPDATE inbox_receipt SET delegated_source='room_post'", [])?;
+            // An open attempt keeps its members; these pins must consume the
+            // first pass's pages.
+            attempt(&tx, "inbox-open", "sending", OLD)?;
+            tx.execute(
+                "INSERT INTO inbox_attempt_member(attempt_id,item_id,ordinal)
+                 SELECT 'inbox-open',item_id,insert_seq FROM inbox_item",
+                [],
+            )?;
             for n in 0..backlog {
                 item(&tx, &format!("old-{n}"), "regular", "retired", OLD)?;
                 attempt(&tx, &format!("inbox-old-{n}"), "settled", OLD)?;

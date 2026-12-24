@@ -1,6 +1,9 @@
 //! Hub-replay-aware lifecycle wakes and raised-hand obligation holder checks. On a
 //! shared hub only the holder of the local inbox or chair seat creates these
-//! rows, so replaying a replicated event never duplicates them.
+//! rows, so replaying a replicated event never duplicates them. Rebuilding a
+//! damaged room replays its old events too: the inbox receipt stops a second
+//! notice, and an event older than the receipts are kept makes none
+//! (`hub_apply::told_before`).
 
 use super::*;
 
@@ -13,7 +16,8 @@ pub(super) fn insert_lifecycle_wake_intents(
     if !matches!(
         event.kind,
         RoomEventKind::Starting | RoomEventKind::Adjourn | RoomEventKind::Cancelled
-    ) {
+    ) || hub_apply::told_before()
+    {
         return Ok(());
     }
 
@@ -58,7 +62,11 @@ fn holds_room_head(conn: &Connection, agent_id: &str) -> rusqlite::Result<bool> 
         .map(|residence| residence.is_some())
 }
 
-pub(super) fn holds_room_chair(conn: &Connection, room_id: &str) -> rusqlite::Result<bool> {
+/// Whether the hand in the hub record being applied is news for a chair held here.
+pub(super) fn tells_room_chair(conn: &Connection, room_id: &str) -> rusqlite::Result<bool> {
+    if hub_apply::told_before() {
+        return Ok(false);
+    }
     let chair: Option<String> = conn.query_row(
         "SELECT agent_id FROM room_members WHERE room_id=?1 AND role='chair' AND agent_id IS NOT NULL",
         [room_id], |row| row.get(0),

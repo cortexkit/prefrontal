@@ -32,6 +32,7 @@ macro_rules! delivery_unreferenced {
          AND NOT EXISTS (SELECT 1 FROM agent_move_incoming i WHERE i.agent_id = d.agent_id AND i.phase <> 'done')"
     };
 }
+pub(crate) use delivery_unreferenced;
 
 macro_rules! delivery_page {
     ($seek:literal, $($order:expr),+) => {
@@ -59,7 +60,8 @@ pub(crate) const DELIVERY_PAGE: [&str; 2] = [
     delivery_page!(" > ?1", delivery_time!(), ", d.rowid"),
 ];
 
-// Keep the receipt and request hash for dedupe and agent-move export.
+// Keep the receipt and request hash for dedupe and agent-move export until the
+// whole row goes (`spent_row_retention`).
 const CLEAR_BODY: &str = concat!(
     "UPDATE agent_delivery AS d SET canonical_body_bytes = x''
      WHERE d.agent_id = ?1 AND d.delivery_id = ?2 AND ",

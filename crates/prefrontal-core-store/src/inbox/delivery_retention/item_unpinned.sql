@@ -3,8 +3,6 @@
 -- held: this pass sees only items 30 days past landing, which no head acts on.
 NOT EXISTS (SELECT 1 FROM agent_move_member m JOIN agent_move_freeze f USING(cut_id)
     WHERE m.table_name='inbox_item' AND m.row_key=json_array(i.item_id))
-AND NOT EXISTS (SELECT 1 FROM inbox_receipt r WHERE r.item_id=i.item_id
-    AND r.delegated_source IN ('room_post','room_lifecycle'))
 AND NOT EXISTS (SELECT 1 FROM inbox_release_member m JOIN inbox_release r USING(release_id)
     WHERE m.item_id=i.item_id AND r.state IN ('pending','in_flight','unconfirmed'))
 AND NOT EXISTS (SELECT 1 FROM fed_handoff h WHERE h.item_id=i.item_id AND h.state='sent')

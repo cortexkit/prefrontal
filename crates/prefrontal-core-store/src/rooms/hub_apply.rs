@@ -14,12 +14,33 @@ mod tests;
 /// published to the hub and applied from there, so every computer sees the same order.
 pub(super) const HUB_ONLY: &str = "this room is shared across computers, so this change has to go through the hub; it can't be written here directly";
 
+/// A replayed event at least this old may have been told already: the receipt
+/// that would stop a second notice can be gone. The day less than the receipts'
+/// life allows for computers whose clocks differ, and for a recipient that is
+/// decided only some time after the replay.
+const TOLD_BEFORE_MS: i64 =
+    crate::inbox::delivery_retention::ITEM_RETENTION_MS - 24 * 60 * 60 * 1000;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Replay {
+    No,
+    Tell,
+    /// The event goes into the room, but nobody gets a notice of it.
+    ToldBefore,
+}
+
 thread_local! {
-    static REPLAYING: Cell<bool> = const { Cell::new(false) };
+    static REPLAYING: Cell<Replay> = const { Cell::new(Replay::No) };
 }
 
 pub(super) fn is_replaying() -> bool {
-    REPLAYING.with(Cell::get)
+    REPLAYING.with(Cell::get) != Replay::No
+}
+
+/// Whether the event being applied is an old one of a room under repair. Its
+/// notice was sent when it first arrived.
+pub(super) fn told_before() -> bool {
+    REPLAYING.with(Cell::get) == Replay::ToldBefore
 }
 
 pub(super) fn channel_post_retry_after(
@@ -76,12 +97,28 @@ pub(super) fn refuse_local_append(
     sql_bail(RoomStoreErrorCode::InvalidState, HUB_ONLY)
 }
 
-struct ReplayScope(bool);
+struct ReplayScope(Replay);
 
 impl ReplayScope {
-    fn enter() -> Self {
-        Self(REPLAYING.with(|slot| slot.replace(true)))
+    fn enter(replay: Replay) -> Self {
+        Self(REPLAYING.with(|slot| slot.replace(replay)))
     }
+}
+
+/// Outside a repair every event is new to this computer, however old it is.
+fn replay_of(
+    tx: &Connection,
+    record: &HubRoomRecord,
+    received_at: i64,
+) -> rusqlite::Result<Replay> {
+    let old = record.created_at < received_at.saturating_sub(TOLD_BEFORE_MS);
+    Ok(
+        if old && crate::room_hub::repair::active(tx, &record.room_id)? {
+            Replay::ToldBefore
+        } else {
+            Replay::Tell
+        },
+    )
 }
 
 impl Drop for ReplayScope {
@@ -606,10 +643,11 @@ pub(crate) fn apply(
         return Ok(HubIntake::Gapped);
     }
 
+    let replay = replay_of(tx, record, received_at)?;
     tx.execute_batch("SAVEPOINT hub_room_mutation")?;
     let changes_before = tx.total_changes();
     let result = {
-        let _scope = ReplayScope::enter();
+        let _scope = ReplayScope::enter(replay);
         let _announcement = crate::bus_outbox::RoomAnnounceScope::system("hub");
         apply_mutation(
             tx,
@@ -989,7 +1027,7 @@ fn apply_mutation(
                 );
             }
             let events = post.history.as_ref().expect("hub post history prepared");
-            if let Some(commit) = snapshot {
+            if let Some(commit) = snapshot.filter(|_| !told_before()) {
                 crate::slow_room_write::step(crate::slow_room_write::Step::HubFanout);
                 let mut snapshot = commit.snapshot;
                 // Wake fanout is local to the residence holder. It can use the

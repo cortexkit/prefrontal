@@ -105,8 +105,6 @@ fn board_move_covers_agent_tables_and_copies_all_columns() {
         "board_generation_dirty_owner", // Queues local owner invalidations.
         "board_generation_pending", // Queues invalidations from local dependency writes.
         "board_generation_state", // The validator incarnation belongs to this store.
-        "board_history_ledger", // Resumes conversion by legacy room and source sequence.
-        "board_history_occurrence", // Resolves old item identities during room conversion.
         "board_history_plan", // Resumes per-block planning against source rooms.
         "board_history_room", // Records verification for source-room cleanup.
         "board_live_set_cleanup_state", // Tracks cleanup of legacy room projections.

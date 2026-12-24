@@ -6,6 +6,8 @@ use crate::agent_registry::LocalMachineIdSource;
 use crate::{AlfonsoCoreStore, CoreStoreError};
 
 #[cfg(test)]
+mod old_notice_tests;
+#[cfg(test)]
 mod tests;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -490,7 +492,7 @@ pub(super) fn skip_live(tx: &Connection, subject: &str, seq: u64) -> rusqlite::R
     )
 }
 
-pub(super) fn active(tx: &Connection, room: &str) -> rusqlite::Result<bool> {
+pub(crate) fn active(tx: &Connection, room: &str) -> rusqlite::Result<bool> {
     tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM room_hub_repair WHERE room_id=?1 AND active=1)",
         [room],

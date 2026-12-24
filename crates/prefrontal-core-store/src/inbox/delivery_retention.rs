@@ -10,10 +10,11 @@ use super::receipt_retention::ReceiptIndex;
 use crate::{AlfonsoCoreStore, CoreStoreError};
 
 mod items;
-pub(crate) use items::candidate_sql as finished_item_candidate_sql;
+pub(crate) use items::{candidate_sql as finished_item_candidate_sql, delete_orphan_attempt};
 
 const SENT_COPY_RETENTION_MS: i64 = 7 * 24 * 60 * 60 * 1_000;
-const ITEM_RETENTION_MS: i64 = 30 * 24 * 60 * 60 * 1_000;
+/// How long a finished item is kept, and with it the receipts it still has.
+pub(crate) const ITEM_RETENTION_MS: i64 = 30 * 24 * 60 * 60 * 1_000;
 const PAGE: usize = 128;
 const PAGES_PER_PASS: usize = 4;
 const CHANGES_PER_PASS: usize = 128;
@@ -64,7 +65,7 @@ type ScanKey<K> = (i64, K);
 #[derive(Default)]
 pub(crate) struct State {
     indexes_ready: Mutex<Option<bool>>,
-    finished_item_index_ready: AtomicBool,
+    retired_index_gone: AtomicBool,
     pub(super) receipt_index: ReceiptIndex,
     sent: Mutex<Option<ScanKey<String>>>,
     items: Mutex<Option<ScanKey<i64>>>,
@@ -175,7 +176,7 @@ pub(crate) fn sent_copy_candidate_sql() -> String {
 }
 
 impl AlfonsoCoreStore {
-    fn inbox_delivery_retention_indexes_ready(&self) -> Result<bool, CoreStoreError> {
+    pub(crate) fn inbox_delivery_retention_indexes_ready(&self) -> Result<bool, CoreStoreError> {
         let retention = &self.inbox_delivery_retention;
         let ready = *retention
             .indexes_ready
@@ -187,21 +188,26 @@ impl AlfonsoCoreStore {
         self.with_read(|conn| retention.indexes_ready_conn(conn))
     }
 
-    fn finished_item_index_ready(&self) -> Result<bool, CoreStoreError> {
-        let ready = &self.inbox_delivery_retention.finished_item_index_ready;
-        if ready.load(Ordering::Acquire) {
-            return Ok(true);
+    /// Drop the index that only served finished items outside rooms, so writes
+    /// no longer keep it up.
+    fn drop_retired_item_index(&self) -> Result<Duration, CoreStoreError> {
+        let gone = &self.inbox_delivery_retention.retired_index_gone;
+        let mut elapsed = Duration::ZERO;
+        if !gone.load(Ordering::Acquire) {
+            if self.with_read(|conn| index_present(conn, items::RETIRED_INDEX))? {
+                elapsed = self.prepare_delivery_retention_index(
+                    items::RETIRED_INDEX,
+                    &format!("DROP INDEX IF EXISTS {}", items::RETIRED_INDEX),
+                    |conn, name| Ok(!index_present(conn, name)?),
+                )?;
+            }
+            gone.store(true, Ordering::Release);
         }
-        let present = self.with_read(|conn| index_present(conn, items::CANDIDATE_INDEX))?;
-        if present {
-            ready.store(true, Ordering::Release);
-        }
-        Ok(present)
+        Ok(elapsed)
     }
 
     /// Run this on a background blocking worker. Return the longest build
-    /// transaction. The narrower finished-item scan is optional: once the
-    /// required indexes commit, retention can run even if its build fails.
+    /// transaction.
     pub fn prepare_inbox_delivery_retention_indexes(&self) -> Result<Duration, CoreStoreError> {
         // A failed receipt index replacement must not block sent-copy or finished-item retention.
         let receipt = self.prepare_inbox_receipt_indexes();
@@ -219,16 +225,7 @@ impl AlfonsoCoreStore {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner()) = Some(true);
         }
-        if !self.finished_item_index_ready()? {
-            longest = longest.max(self.prepare_delivery_retention_index(
-                items::CANDIDATE_INDEX,
-                &items::create_candidate_index_sql(),
-                index_present,
-            )?);
-            self.inbox_delivery_retention
-                .finished_item_index_ready
-                .store(true, Ordering::Release);
-        }
+        longest = longest.max(self.drop_retired_item_index()?);
         Ok(longest.max(receipt?))
     }
 
@@ -269,22 +266,18 @@ impl AlfonsoCoreStore {
         )
     }
 
-    /// Remove aged terminal items and their exclusive delivery records.
+    /// Remove aged terminal items, their receipts and their exclusive delivery
+    /// records. Sender receipts mostly go earlier; those of room posts and room
+    /// lifecycle notices stay until here (`receipt_retention`).
     pub fn prune_inbox_finished_items(&self, now: i64) -> Result<usize, CoreStoreError> {
         self.prune_inbox_delivery_page(
             "prune_finished_items",
             now.saturating_sub(ITEM_RETENTION_MS),
             &self.inbox_delivery_retention.items,
-            &self.finished_item_scan_sql()?,
+            &finished_item_candidate_sql(),
             DELETE_ITEM,
             REAL_BUDGET,
         )
-    }
-
-    fn finished_item_scan_sql(&self) -> Result<String, CoreStoreError> {
-        Ok(finished_item_candidate_sql(
-            self.finished_item_index_ready()?,
-        ))
     }
 
     fn prune_inbox_delivery_page<

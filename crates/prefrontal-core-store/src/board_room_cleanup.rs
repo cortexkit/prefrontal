@@ -1,4 +1,15 @@
 //! Remove board rooms once their native history no longer depends on the source rows.
+//!
+//! A room of an agent goes once its history is verified, including the events
+//! the import set aside as `held` because no board record exists for their kind
+//! (the texts of the retired chat lane). Nothing shows those events. A room of
+//! no agent goes too. A board room the import never recorded stays, because
+//! nothing has converted it; the clean-up then rests in the phase `held`.
+//!
+//! When no board room is left, the tables that only board rooms used go, and
+//! after them the conversion's own progress records.
+
+use std::time::{Duration, Instant};
 
 use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 
@@ -7,6 +18,28 @@ use crate::{board_history, AlfonsoCoreStore, CoreStoreError};
 type Result<T> = std::result::Result<T, CoreStoreError>;
 
 const CLEANUP_BATCH_ROWS: usize = 128;
+
+/// The longest pause after a write.
+const WRITE_PAUSE_MAX: Duration = Duration::from_millis(500);
+
+/// What only the conversion of a board room reads: where it had got to, and the
+/// ids it gave to old items. The converted history is in `board_change_log`, and
+/// `board_history_room` says which rooms are verified.
+const CONVERSION_TABLES: [(&str, &str); 2] = [
+    ("board_history_ledger", "room_id, seq"),
+    (
+        "board_history_occurrence",
+        "room_id, block_id, legacy_key, start_ordinal, start_seq",
+    ),
+];
+
+/// The next board room that can go.
+const NEXT_ROOM_SQL: &str =
+    "SELECT m.room_id FROM board_cutover_room m JOIN rooms r USING (room_id)
+     WHERE r.mode = 'board' AND (m.agent IS NULL OR EXISTS (
+        SELECT 1 FROM board_history_room h
+        WHERE h.room_id = m.room_id AND h.status = 'verified'
+     )) ORDER BY m.room_id LIMIT 1";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Phase {
@@ -57,7 +90,7 @@ fn drive(
 ) -> Result<()> {
     let mut phase = store.with_read(phase)?;
     if phase == Some(Phase::Complete) {
-        return Ok(());
+        return drop_conversion_tables(store, &mut after_delete);
     }
     if phase.is_none() {
         let may_delete = write(store, |tx| {
@@ -77,16 +110,8 @@ fn drive(
 
     loop {
         let room = store.with_read(|conn| {
-            conn.query_row(
-                "SELECT m.room_id FROM board_cutover_room m JOIN rooms r USING (room_id)
-                 WHERE r.mode = 'board' AND (m.agent IS NULL OR NOT EXISTS (
-                    SELECT 1 FROM board_cutover_inventory i
-                    WHERE i.room_id = m.room_id AND i.disposition = 'held'
-                 )) ORDER BY m.room_id LIMIT 1",
-                [],
-                |row| row.get::<_, String>(0),
-            )
-            .optional()
+            conn.query_row(NEXT_ROOM_SQL, [], |row| row.get::<_, String>(0))
+                .optional()
         })?;
         let Some(room) = room else { break };
         if phase == Some(Phase::Held) {
@@ -128,21 +153,10 @@ fn drive(
         ("board_send_ids", "room_id, send_id"),
         ("board_projection_rooms", "room_id"),
     ] {
-        if table == "board_projection_rooms" && !projection_rooms_exists(store)? {
+        if table == "board_projection_rooms" && !table_exists(store, table)? {
             continue;
         }
-        let sql = format!(
-            "DELETE FROM {table} WHERE ({columns}) IN (
-            SELECT {columns} FROM {table} LIMIT ?1
-        )"
-        );
-        run_delete_batches(
-            store,
-            CLEANUP_BATCH_ROWS,
-            1,
-            |tx| tx.execute(&sql, [crate::sql_int::bind(CLEANUP_BATCH_ROWS)?]),
-            &mut after_delete,
-        )?;
+        empty_table(store, table, columns, &mut after_delete)?;
     }
     write(store, |tx| {
         tx.execute_batch(
@@ -151,26 +165,71 @@ fn drive(
              DROP TABLE board_send_ids;
              UPDATE board_room_cleanup SET phase = 'complete';",
         )
+    })?;
+    drop_conversion_tables(store, &mut after_delete)
+}
+
+/// Runs once the clean-up is complete, also on a store that completed it before
+/// these tables were part of it.
+fn drop_conversion_tables(
+    store: &AlfonsoCoreStore,
+    after_delete: &mut impl FnMut(usize) -> Result<()>,
+) -> Result<()> {
+    for (table, columns) in CONVERSION_TABLES {
+        if !table_exists(store, table)? {
+            continue;
+        }
+        empty_table(store, table, columns, after_delete)?;
+        write(store, |tx| tx.execute_batch(&format!("DROP TABLE {table}")))?;
+    }
+    Ok(())
+}
+
+fn table_exists(store: &AlfonsoCoreStore, table: &str) -> Result<bool> {
+    store.with_read(|conn| {
+        conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE name = ?1 AND type = 'table')",
+            [table],
+            |row| row.get(0),
+        )
     })
 }
 
-fn projection_rooms_exists(store: &AlfonsoCoreStore) -> Result<bool> {
-    store.with_read(|conn| conn.query_row(
-        "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE name='board_projection_rooms' AND type='table')",
-        [], |row| row.get(0),
-    ))
+fn empty_table(
+    store: &AlfonsoCoreStore,
+    table: &str,
+    columns: &str,
+    after_delete: &mut impl FnMut(usize) -> Result<()>,
+) -> Result<()> {
+    let sql = format!(
+        "DELETE FROM {table} WHERE ({columns}) IN (
+            SELECT {columns} FROM {table} LIMIT ?1
+        )"
+    );
+    run_delete_batches(
+        store,
+        CLEANUP_BATCH_ROWS,
+        1,
+        |tx| tx.execute(&sql, [crate::sql_int::bind(CLEANUP_BATCH_ROWS)?]),
+        after_delete,
+    )
 }
 
 fn write<T>(
     store: &AlfonsoCoreStore,
     f: impl FnOnce(&Connection) -> rusqlite::Result<T>,
 ) -> Result<T> {
-    store.with_conn(|conn| {
+    let (result, held) = store.with_conn(|conn| {
+        let started = Instant::now();
         let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
         let result = f(&tx)?;
         tx.commit()?;
-        Ok(result)
-    })
+        Ok((result, started.elapsed()))
+    })?;
+    // The writer lock isn't fair: without a pause, the next of several thousand
+    // batches would take it again before a message that waits for it.
+    std::thread::sleep(held.min(WRITE_PAUSE_MAX));
+    Ok(result)
 }
 
 fn delete_room(
@@ -203,7 +262,7 @@ fn delete_room(
     }
     // Migration 317 retired `board_projection_rooms`; drain its rows only if
     // the store still has that table.
-    if projection_rooms_exists(store)? {
+    if table_exists(store, "board_projection_rooms")? {
         drain(
             store,
             room,
@@ -302,3 +361,7 @@ fn drain_pending_wakes(
         }
     }
 }
+
+#[cfg(test)]
+#[path = "board_room_cleanup/tests.rs"]
+mod tests;

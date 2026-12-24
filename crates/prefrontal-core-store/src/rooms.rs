@@ -357,7 +357,7 @@ mod post_mutation;
 mod seat_lookup;
 mod state_mutations;
 use errors::*;
-use lifecycle_wakes::{holds_room_chair, insert_lifecycle_wake_intents};
+use lifecycle_wakes::{insert_lifecycle_wake_intents, tells_room_chair};
 pub use operator_calls::OperatorRoomMutationAction;
 use snapshot_assembly::{
     project_pending_seats, same_snapshot_identities, snapshot, snapshot_from_records,
@@ -2457,7 +2457,7 @@ fn append_event_with_lane(
         None
     };
     if let Some(raiser) = raiser {
-        if !hub_apply::is_replaying() || holds_room_chair(conn, room_id)? {
+        if !hub_apply::is_replaying() || tells_room_chair(conn, room_id)? {
             conn.execute(
             "INSERT INTO room_hand_obligation(room_id,seq,agent_id,harness,session_id,created_at)
             SELECT m.room_id,?2,m.agent_id,m.harness,m.session_id,?3 FROM room_members m

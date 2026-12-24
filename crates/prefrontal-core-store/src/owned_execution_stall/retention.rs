@@ -9,6 +9,14 @@
 //! nothing reads the session's rows again. This prune deletes them once the
 //! session has also been quiet for [`ORPHAN_QUIET_MS`].
 //!
+//! A task's row is never deleted, so its session would keep these rows for
+//! ever. They go [`ENDED_TASK_MS`] after the task ended and its last run
+//! moved. A task that is started again is not ended, and its next end counts
+//! anew. After that time no late event of an earlier run can still arrive. The
+//! only other reader is the pass that deletes the stored texts of old tasks
+//! (`payload_archive::expiry`). It keeps the texts of a task whose session ran
+//! recently, and reads a missing row as no recent run.
+//!
 //! `owned_execution_tool_wait` holds the watchdog's observed in-flight tool for
 //! a session. A finished task no longer needs it, even if a follow-up can start
 //! a new run. Other session owners still keep the row.
@@ -49,6 +57,9 @@ use crate::{AlfonsoCoreStore, CoreStoreError};
 /// session whose owner row has not been committed yet is never taken for an
 /// orphan.
 const ORPHAN_QUIET_MS: i64 = 24 * 60 * 60 * 1000;
+
+/// How long an ended task's session keeps its runner rows.
+const ENDED_TASK_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 
 /// Rows one candidate read looks at, in key order after the cursor.
 const SCAN_ROWS: i64 = 2048;
@@ -97,22 +108,40 @@ macro_rules! session_unowned {
     };
 }
 
-/// True for a runner row `r` that no owner row names and whose last movement
-/// is before `?2`.
+/// True for a task `t` that ended. A paused task has not.
+macro_rules! task_finished {
+    () => {
+        "(t.finalized_at IS NOT NULL OR t.recovery_state IS 'terminal'
+           OR COALESCE(t.task_state, t.status_snapshot) IN ('completed','error','cancelled','timeout','interrupt'))"
+    };
+}
+
+/// True for a runner row `r` whose last movement is before `?2` and that no
+/// owner row names, or only tasks that ended before `?3`; then its last
+/// movement must be before `?3` too.
 macro_rules! unowned_and_quiet {
     () => {
         concat!(
-            "max(r.moved_at_ms, COALESCE(r.ended_at_ms, r.moved_at_ms)) < ?2 AND ",
-            session_unowned!("r.session_id")
+            "max(r.moved_at_ms, COALESCE(r.ended_at_ms, r.moved_at_ms))
+                 < CASE WHEN EXISTS (SELECT 1 FROM manager_task t WHERE t.session_id = r.session_id)
+                        THEN ?3 ELSE ?2 END AND ",
+            session_unowned!(
+                "r.session_id",
+                concat!(
+                    " AND NOT (",
+                    task_finished!(),
+                    " AND COALESCE(t.completed_at, t.finalized_at, t.time_updated) < ?3)"
+                )
+            )
         )
     };
 }
 
-/// Up to `?3` runner rows after session `?1`, each with whether it can go.
+/// Up to `?4` runner rows after session `?1`, each with whether it can go.
 const RUNNER_PAGE_SQL: &str = concat!(
     "SELECT r.session_id, ",
     unowned_and_quiet!(),
-    " FROM owned_execution_runner r WHERE r.session_id > ?1 ORDER BY r.session_id LIMIT +?3"
+    " FROM owned_execution_runner r WHERE r.session_id > ?1 ORDER BY r.session_id LIMIT +?4"
 );
 
 /// Delete one candidate's runner row, checking again inside the writer.
@@ -124,14 +153,7 @@ const RUNNER_DELETE_SQL: &str = concat!(
 const SEEN_RUN_DELETE_SQL: &str = "DELETE FROM owned_execution_seen_run WHERE session_id = ?1";
 
 // Unlike the session's run history, a tool marker is not needed by a task once
-// its run has finished. A paused task is not finished and keeps its marker.
-macro_rules! task_finished {
-    () => {
-        "(t.finalized_at IS NOT NULL OR t.recovery_state IS 'terminal'
-           OR COALESCE(t.task_state, t.status_snapshot) IN ('completed','error','cancelled','timeout','interrupt'))"
-    };
-}
-
+// its run has finished.
 macro_rules! tool_wait_unread {
     () => {
         session_unowned!("tw.session_id", concat!(" AND NOT ", task_finished!()))
@@ -385,7 +407,8 @@ fn release_sweep(state: &mut SweepState) -> &mut Sweep<i64> {
 }
 
 impl AlfonsoCoreStore {
-    /// Delete the stall rows of runner sessions nothing owns any more, the
+    /// Delete the stall rows of runner sessions nothing owns any more or whose
+    /// task ended long ago, the
     /// movement rows the stall monitor can no longer read, finished cleanup
     /// rows nothing reads, unread tool waits, and the `wait:task` rows of finalized tasks. At most
     /// [`WRITES_PER_PASS`] writer transactions per call over all of them, each
@@ -405,6 +428,7 @@ impl AlfonsoCoreStore {
     ) -> Result<StallRowPrune, CoreStoreError> {
         let mut writes_left = WRITES_PER_PASS;
         let quiet_before = now.saturating_sub(ORPHAN_QUIET_MS);
+        let task_ended_before = now.saturating_sub(ENDED_TASK_MS);
         let (runners, seen_runs) = self.sweep_table(
             now,
             &mut writes_left,
@@ -413,15 +437,22 @@ impl AlfonsoCoreStore {
             |conn, after: Option<&String>| {
                 conn.prepare_cached(RUNNER_PAGE_SQL)?
                     .query_map(
-                        params![after.map_or("", String::as_str), quiet_before, SCAN_ROWS],
+                        params![
+                            after.map_or("", String::as_str),
+                            quiet_before,
+                            task_ended_before,
+                            SCAN_ROWS
+                        ],
                         |row| Ok((row.get(0)?, row.get(1)?)),
                     )?
                     .collect()
             },
             |conn, session| {
-                let deleted = conn
-                    .prepare_cached(RUNNER_DELETE_SQL)?
-                    .execute(params![session, quiet_before])?;
+                let deleted = conn.prepare_cached(RUNNER_DELETE_SQL)?.execute(params![
+                    session,
+                    quiet_before,
+                    task_ended_before
+                ])?;
                 let runs = if deleted > 0 {
                     conn.prepare_cached(SEEN_RUN_DELETE_SQL)?
                         .execute([session])?

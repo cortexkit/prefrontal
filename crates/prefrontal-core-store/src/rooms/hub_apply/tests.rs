@@ -14,7 +14,7 @@ fn seat(name: &str) -> RoomIdentity {
 #[test]
 fn hub_enter_presence_matches_the_full_replay_fold() {
     let (_dir, store, _, _) = fixture();
-    let _scope = ReplayScope::enter();
+    let _scope = ReplayScope::enter(Replay::Tell);
     let watcher = seat("watcher");
     let chair = seat("chair");
     let old = RoomIdentity::new("codex", "watcher");
@@ -664,7 +664,7 @@ fn channel_reply_addresses_only_the_immediate_parent() {
     store
         .with_conn(|c| {
             c.execute("UPDATE rooms SET mode='channel' WHERE room_id=?1", [ROOM])?;
-            let replay = ReplayScope::enter();
+            let replay = ReplayScope::enter(Replay::Tell);
             append_event(
                 c,
                 ROOM,
@@ -997,7 +997,7 @@ fn a_shared_room_takes_events_only_from_the_hub() {
     assert_eq!(store.with_conn(head).unwrap(), before);
 
     {
-        let _replay = ReplayScope::enter();
+        let _replay = ReplayScope::enter(Replay::Tell);
         assert_eq!(store.with_conn(append).unwrap().seq, before + 1);
     }
 
@@ -1008,4 +1008,41 @@ fn a_shared_room_takes_events_only_from_the_hub() {
         })
         .unwrap();
     assert_eq!(store.with_conn(append).unwrap().seq, before + 2);
+}
+
+/// Replaying a hand that was raised long ago creates no obligation for the
+/// chair, whose notice is the same kind as a room post's.
+#[test]
+fn an_old_raised_hand_of_a_repaired_room_is_not_told_again() {
+    let (_dir, store, _, _) = fixture();
+    store
+        .register_inbox_test_head("agent-parent", "opencode", "parent")
+        .unwrap();
+    let hands = |replay: Replay, at: i64| -> i64 {
+        store
+            .with_conn(|c| {
+                c.execute(
+                    "UPDATE room_members SET role=CASE agent_id WHEN 'agent-parent' THEN 'chair' ELSE 'member' END
+                     WHERE room_id=?1",
+                    [ROOM],
+                )?;
+                let _scope = ReplayScope::enter(replay);
+                append_event(
+                    c,
+                    ROOM,
+                    RoomEventKind::Signal,
+                    RoomEventAuthor::member(&seat("watcher")),
+                    json!({"kind":"REQUEST_STAGE"}),
+                    at,
+                )?;
+                c.query_row(
+                    "SELECT count(*) FROM room_hand_obligation WHERE agent_id='agent-parent'",
+                    [],
+                    |r| r.get(0),
+                )
+            })
+            .unwrap()
+    };
+    assert_eq!(hands(Replay::ToldBefore, 2_000), 0);
+    assert_eq!(hands(Replay::Tell, 3_000), 1);
 }

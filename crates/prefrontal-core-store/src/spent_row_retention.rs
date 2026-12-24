@@ -20,6 +20,23 @@
 //! seat of the recipient in that room still waits for, so its row is spent.
 //! Rows with another status still wait for a decision and stay.
 //!
+//! `inbox_fold_post` keeps what became of single posts of a room notice. The
+//! next notice reads it only above the seat's cursor (`inbox::fold`), so a row
+//! at or below that cursor is spent, unless the notice that holds the post is
+//! still on its way. A room under repair has no seats until its replay adds
+//! them, so its rows wait for the end of the repair. A row also keeps its
+//! delivery attempt, which goes with the last thing that names it.
+//!
+//! `attribution_run_session` finds the runs of a session when a task's project
+//! is confirmed late. A run whose facts retention has deleted is skipped there,
+//! so its row is spent.
+//!
+//! `agent_delivery` keeps the receipt of each message to an agent, so that a
+//! message sent again under its id isn't delivered twice. A delivered or dropped
+//! message's row goes thirty days later, once its `peer_messages` row is gone
+//! too. The newest row of each agent stays, because the next message takes its
+//! number from it. A row without a time, from before queues had one, stays.
+//!
 //! `runner_head_provider_absence` can still have rows from before core's
 //! identity changed. The old spelling is not an unavailable provider, even
 //! on bindings the refresh watcher no longer visits.
@@ -33,7 +50,7 @@
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::retention_writer_budget::{apply_prefix_until, WRITE_BUDGET};
 use crate::startup_indexes::SETTLED_EPHEMERAL_SESSIONS;
@@ -41,6 +58,9 @@ use crate::{AlfonsoCoreStore, CoreStoreError};
 
 /// How long a settled ephemeral session row is kept after its registration.
 const EPHEMERAL_RETENTION_MS: i64 = 30 * 24 * 60 * 60 * 1000;
+
+/// How long the receipt of a delivered or dropped message is kept.
+const DELIVERY_RETENTION_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 
 /// Rows one candidate read looks at, in key order after the cursor.
 const SCAN_ROWS: i64 = 2048;
@@ -125,8 +145,102 @@ const RECIPIENT_DELETE_SQL: &str = concat!(
     recipient_spent!()
 );
 
+/// True for a fold post row `p` that every seat of its agent has passed, or
+/// whose agent has no seat in the room.
+macro_rules! fold_post_spent {
+    () => {
+        "NOT EXISTS (
+             SELECT 1 FROM room_members m
+             WHERE m.room_id = p.room_id AND m.agent_id = p.agent_id
+               AND p.post_seq > max(m.ack_cursor, m.inbox_delivered_seq))
+         AND NOT EXISTS (
+             SELECT 1 FROM room_hub_repair r WHERE r.room_id = p.room_id AND r.active = 1)
+         AND NOT EXISTS (
+             SELECT 1 FROM inbox_item i
+             WHERE i.attempt_id = p.attempt_id AND i.state IN ('in_flight', 'unconfirmed'))"
+    };
+}
+
+/// Up to `?4` fold post rows after key (`?1`, `?2`, `?3`), each with whether it
+/// can go.
+const FOLD_POST_PAGE_SQL: &str = concat!(
+    "SELECT p.room_id, p.agent_id, p.post_seq, ",
+    fold_post_spent!(),
+    " FROM inbox_fold_post p
+     WHERE (p.room_id, p.agent_id, p.post_seq) > (?1, ?2, ?3)
+     ORDER BY p.room_id, p.agent_id, p.post_seq LIMIT +?4"
+);
+
+const FOLD_POST_DELETE_SQL: &str = concat!(
+    "DELETE FROM inbox_fold_post AS p
+     WHERE p.room_id = ?1 AND p.agent_id = ?2 AND p.post_seq = ?3 AND ",
+    fold_post_spent!(),
+    " RETURNING attempt_id"
+);
+
+/// True for a run link `p` whose run has no fact left.
+macro_rules! run_link_spent {
+    () => {
+        "NOT EXISTS (SELECT 1 FROM attribution_fact f WHERE f.subject_key = p.run_key)"
+    };
+}
+
+/// Up to `?3` run links after key (`?1`, `?2`), each with whether it can go.
+const RUN_LINK_PAGE_SQL: &str = concat!(
+    "SELECT p.session_key, p.run_key, ",
+    run_link_spent!(),
+    " FROM attribution_run_session p WHERE (p.session_key, p.run_key) > (?1, ?2)
+     ORDER BY p.session_key, p.run_key LIMIT +?3"
+);
+
+const RUN_LINK_DELETE_SQL: &str = concat!(
+    "DELETE FROM attribution_run_session AS p
+     WHERE p.session_key = ?1 AND p.run_key = ?2 AND ",
+    run_link_spent!()
+);
+
+/// True for the row `d` of a message that was delivered or dropped before `?2`,
+/// that isn't its agent's newest and that nothing else still needs. Until its
+/// `peer_messages` row goes, that row's own delivery time counts.
+macro_rules! delivery_spent {
+    () => {
+        concat!(
+            "(d.state = 'accepted_delivered' OR d.bounced_at_ms IS NOT NULL)
+             AND COALESCE(COALESCE(d.bounced_at_ms, d.queued_at_ms) < ?2, 0)
+             AND (d.committed_order IS NULL OR EXISTS (
+                 SELECT 1 FROM agent_delivery n
+                 WHERE n.agent_id = d.agent_id AND n.committed_order > d.committed_order))
+             AND ",
+            crate::delivery_scope_retention::delivery_unreferenced!()
+        )
+    };
+}
+
+/// Up to `?3` deliveries after row `?1`, each with whether it can go.
+const DELIVERY_PAGE_SQL: &str = concat!(
+    "SELECT d.rowid, ",
+    delivery_spent!(),
+    " FROM agent_delivery d WHERE d.rowid > ?1 ORDER BY d.rowid LIMIT +?3"
+);
+
+/// An announcement that was never published still reads its delivery's hash.
+/// Only the writer connection has the function that gives an announcement's id.
+const DELIVERY_DELETE_SQL: &str = concat!(
+    "DELETE FROM agent_delivery AS d WHERE d.rowid = ?1 AND ",
+    delivery_spent!(),
+    " AND NOT EXISTS (SELECT 1 FROM bus_outbox b
+          WHERE b.msg_id = ck_peer_msg_id(d.agent_id, d.delivery_id)
+            AND b.published_at IS NULL AND b.quarantined_at IS NULL)"
+);
+
 #[cfg(test)]
-pub(crate) const CONCATENATED_PAGE_SQL: [&str; 2] = [MANDATORY_PAGE_SQL, RECIPIENT_PAGE_SQL];
+pub(crate) const CONCATENATED_PAGE_SQL: [&str; 5] = [
+    MANDATORY_PAGE_SQL,
+    RECIPIENT_PAGE_SQL,
+    FOLD_POST_PAGE_SQL,
+    RUN_LINK_PAGE_SQL,
+    DELIVERY_PAGE_SQL,
+];
 
 struct Sweep<K> {
     /// The last key read; `None` means the next sweep starts at the first row
@@ -154,6 +268,9 @@ pub(crate) struct SpentRowCursors {
     ephemeral: Mutex<Sweep<EphemeralKey>>,
     mandatory_posts: Mutex<Sweep<PostKey>>,
     room_recipients: Mutex<Sweep<i64>>,
+    fold_posts: Mutex<Sweep<PostKey>>,
+    run_links: Mutex<Sweep<(String, String)>>,
+    deliveries: Mutex<Sweep<i64>>,
     legacy_core_absences: Mutex<Sweep<(String, String)>>,
 }
 
@@ -247,6 +364,97 @@ impl AlfonsoCoreStore {
                     .collect()
             },
             |conn, id| conn.prepare_cached(RECIPIENT_DELETE_SQL)?.execute([id]),
+        )
+    }
+
+    /// Delete fold post rows at or below their seat's delivery cursor, and each
+    /// ended attempt nothing names any more. Returns the rows deleted.
+    pub fn prune_spent_inbox_fold_posts(&self, now: i64) -> Result<usize, CoreStoreError> {
+        self.prune_spent_inbox_fold_posts_with_budget(now, WRITE_BUDGET)
+    }
+
+    fn prune_spent_inbox_fold_posts_with_budget(
+        &self,
+        now: i64,
+        write_budget: Duration,
+    ) -> Result<usize, CoreStoreError> {
+        // Without the background indexes, asking what still names an attempt
+        // would scan the inbox under the writer.
+        if !self.inbox_delivery_retention_indexes_ready()? {
+            return Ok(0);
+        }
+        sweep(
+            self,
+            &self.spent_row_retention.fold_posts,
+            now,
+            write_budget,
+            |conn, after: Option<&PostKey>| {
+                let (room, agent, seq) = after.map_or(("", "", i64::MIN), |(room, agent, seq)| {
+                    (room.as_str(), agent.as_str(), *seq)
+                });
+                conn.prepare_cached(FOLD_POST_PAGE_SQL)?
+                    .query_map(params![room, agent, seq, SCAN_ROWS], |row| {
+                        Ok(((row.get(0)?, row.get(1)?, row.get(2)?), row.get(3)?))
+                    })?
+                    .collect()
+            },
+            |conn, (room, agent, seq)| {
+                let attempt: Option<Option<String>> = conn
+                    .prepare_cached(FOLD_POST_DELETE_SQL)?
+                    .query_row(params![room, agent, seq], |row| row.get(0))
+                    .optional()?;
+                if let Some(Some(attempt)) = &attempt {
+                    crate::inbox::delivery_retention::delete_orphan_attempt(conn, attempt)?;
+                }
+                Ok(usize::from(attempt.is_some()))
+            },
+        )
+    }
+
+    /// Delete the links of runs whose facts are gone. Returns the rows deleted.
+    pub fn prune_spent_attribution_run_links(&self, now: i64) -> Result<usize, CoreStoreError> {
+        sweep(
+            self,
+            &self.spent_row_retention.run_links,
+            now,
+            WRITE_BUDGET,
+            |conn, after: Option<&(String, String)>| {
+                let (session, run) =
+                    after.map_or(("", ""), |(session, run)| (session.as_str(), run.as_str()));
+                conn.prepare_cached(RUN_LINK_PAGE_SQL)?
+                    .query_map(params![session, run, SCAN_ROWS], |row| {
+                        Ok(((row.get(0)?, row.get(1)?), row.get(2)?))
+                    })?
+                    .collect()
+            },
+            |conn, (session, run)| {
+                conn.prepare_cached(RUN_LINK_DELETE_SQL)?
+                    .execute(params![session, run])
+            },
+        )
+    }
+
+    /// Delete the receipts of messages delivered or dropped more than thirty
+    /// days before `now`, except each agent's newest. Returns the rows deleted.
+    pub fn prune_settled_agent_deliveries(&self, now: i64) -> Result<usize, CoreStoreError> {
+        let cutoff = now.saturating_sub(DELIVERY_RETENTION_MS);
+        sweep(
+            self,
+            &self.spent_row_retention.deliveries,
+            now,
+            WRITE_BUDGET,
+            |conn, after: Option<&i64>| {
+                conn.prepare_cached(DELIVERY_PAGE_SQL)?
+                    .query_map(
+                        params![after.copied().unwrap_or(i64::MIN), cutoff, SCAN_ROWS],
+                        |row| Ok((row.get(0)?, row.get(1)?)),
+                    )?
+                    .collect()
+            },
+            |conn, row| {
+                conn.prepare_cached(DELIVERY_DELETE_SQL)?
+                    .execute(params![row, cutoff])
+            },
         )
     }
 

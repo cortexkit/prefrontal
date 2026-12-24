@@ -141,6 +141,60 @@ fn unowned_quiet_sessions_and_finalized_task_waits_go_while_owned_rows_stay() {
     );
 }
 
+/// A task's row is never deleted. Its session's runner rows go thirty days after
+/// the task's last end; a task that was started again counts from its new end.
+#[test]
+fn an_ended_tasks_runner_rows_go_thirty_days_after_its_last_end() {
+    let (_scratch, store) = store("stall-row-retention-ended-task");
+    let ended = NOW - 31 * DAY_MS;
+    let recent = NOW - 29 * DAY_MS;
+    store
+        .with_conn(|conn| {
+            conn.execute_batch(&format!(
+                "INSERT INTO manager_task(background_task_id,status_snapshot,task_state,time_created,
+                    time_updated,started_at,completed_at,session_id) VALUES
+                   ('bg_old','completed','completed',1,{ended},1,{ended},'old'),
+                   ('bg_recent','completed','completed',1,{recent},1,{recent},'recent'),
+                   ('bg_late_run','error','error',1,{ended},1,{ended},'late-run'),
+                   ('bg_paused','paused','paused',1,{ended},1,{ended},'paused'),
+                   ('bg_revived','running','running',1,{NOW},{NOW},{ended},'revived');
+                 INSERT INTO owned_execution_runner(session_id,run_id,state,ended_at_ms,moved_at_ms,movement) VALUES
+                   ('old','run-2','completed',{ended},{ended},'run_ended'),
+                   ('recent','run-1','completed',{ended},{ended},'run_ended'),
+                   ('late-run','run-1','cancelled',{recent},{ended},'run_ended'),
+                   ('paused','run-1','paused',NULL,{ended},'run_started'),
+                   ('revived','run-1','completed',{ended},{ended},'run_ended');
+                 INSERT INTO owned_execution_seen_run(session_id,run_id)
+                   SELECT session_id,'run-1' FROM owned_execution_runner;
+                 INSERT INTO owned_execution_seen_run(session_id,run_id) VALUES('old','run-2');",
+            ))
+        })
+        .unwrap();
+    let pruned = store.prune_unowned_stall_rows(NOW).unwrap();
+    assert_eq!((pruned.runners, pruned.seen_runs), (1, 2));
+    let kept = ["late-run", "paused", "recent", "revived"];
+    assert_eq!(sessions(&store, "owned_execution_runner"), kept);
+    assert_eq!(sessions(&store, "owned_execution_seen_run"), kept);
+
+    // The revived task ends again; its new end starts a new thirty days.
+    store
+        .with_conn(|conn| {
+            conn.execute(
+                "UPDATE manager_task SET task_state='completed',status_snapshot='completed',
+                    completed_at=?1,time_updated=?1 WHERE background_task_id='bg_revived'",
+                [NOW],
+            )
+        })
+        .unwrap();
+    store.prune_unowned_stall_rows(NOW + 29 * DAY_MS).unwrap();
+    assert_eq!(
+        sessions(&store, "owned_execution_runner"),
+        ["paused", "revived"]
+    );
+    store.prune_unowned_stall_rows(NOW + 31 * DAY_MS).unwrap();
+    assert_eq!(sessions(&store, "owned_execution_runner"), ["paused"]);
+}
+
 #[test]
 fn finishing_a_task_clears_its_tool_wait_and_fences_old_watchdog_samples() {
     use prefrontal_core::manager::store::{ManagerTaskStore, TaskCasOutcome, TaskStateUpdate};

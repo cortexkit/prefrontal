@@ -9,15 +9,17 @@
 //! A phone message's replay row is kept while its item's receipt exists
 //! (`prune_phone_messages`), so it can go once this prune has removed the receipt.
 //!
-//! Room-post and room-lifecycle receipts are never deleted here. Rebuilding a
-//! damaged shared room (`hub_room_repair` with a foreign origin) deletes the
-//! room's copy, its events and its hub receipts, then replays the hub's records
-//! from the start, and the hub keeps a room's records with no age limit (up to
-//! 100,000 per room). Each
-//! replayed post and lifecycle event reaches the inbox again under its original
-//! idempotency key (`room_fold:<room>:<agent>:<seq>`,
-//! `room_lifecycle:<room>:<seq>:<agent>`), and that key's receipt is the only
-//! thing that stops an old post from arriving again as a new unread wake.
+//! Room-post and room-lifecycle receipts are not deleted here. They live as
+//! long as their item, thirty days after its end, and go with it
+//! (`delivery_retention`). Rebuilding a damaged shared room (`hub_room_repair`
+//! with a foreign origin, or the end of a move to a new hub) deletes the room's
+//! copy, its events and its hub receipts, then replays the hub's records from
+//! the start, and the hub keeps a room's records with no age limit (up to
+//! 100,000 per room). Each replayed post and lifecycle event reaches the inbox
+//! again under its original idempotency key (`room_fold:<room>:<agent>:<seq>`,
+//! `room_lifecycle:<room>:<seq>:<agent>`), and that key's receipt stops it from
+//! arriving as a new unread wake. A replayed event too old to still have its
+//! receipt makes no notice at all (`hub_apply::told_before`).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Once, OnceLock};
@@ -188,8 +190,8 @@ impl AlfonsoCoreStore {
     }
 
     /// Delete the receipts of inbox items that ended more than
-    /// [`INBOX_RECEIPT_RETENTION_MS`] ago, except room-post and room-lifecycle
-    /// receipts (see the module comment). At most `BATCHES_PER_PASS` batches of
+    /// [`INBOX_RECEIPT_RETENTION_MS`] ago. Room-post and room-lifecycle receipts
+    /// stay until their item goes (see the module comment). At most `BATCHES_PER_PASS` batches of
     /// `BATCH` items per call, each in its own writer transaction. Candidates are
     /// read first, so a pass with nothing due takes a writer only to record a
     /// floor that moved. Returns the receipts deleted.
