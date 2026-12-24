@@ -638,7 +638,8 @@ fn outcome(c: &Connection, target: &InboxTarget, revives: bool) -> rusqlite::Res
     let task = c
         .query_row(
             "SELECT COALESCE(task_state,status_snapshot),terminal_reason,session_id,finalized_at,
-                worktree_reclaimed_at IS NOT NULL AND substrate IN ('broca','thalamus-opencode')
+                worktree_reclaimed_at IS NOT NULL
+                  AND COALESCE(substrate,'') IN ('broca','thalamus-opencode')
         FROM manager_task WHERE background_task_id=?1",
             [id],
             |r| {

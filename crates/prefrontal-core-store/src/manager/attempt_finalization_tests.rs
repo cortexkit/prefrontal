@@ -74,6 +74,24 @@ fn attempt_queries_use_indexes_without_analyze() {
 }
 
 #[test]
+fn an_old_worker_without_a_recorded_substrate_finishes_after_its_checkout_went() {
+    let store = store();
+    store
+        .with_conn(|c| {
+            c.execute_batch(
+                "INSERT INTO manager_task(background_task_id,task_state,status_snapshot,
+                   worktree_reclaimed_at,time_created,time_updated)
+                 VALUES('bg_old','completed','completed',1,1,1)",
+            )
+        })
+        .unwrap();
+    assert_eq!(
+        store.finish_old_attempts_page("", 40 * DAY_MS).unwrap(),
+        (1, None)
+    );
+}
+
+#[test]
 fn backfill_resumes_after_bounded_writes() {
     let store = store();
     let total = PAGE_KEYS + PAGE_WRITES;
