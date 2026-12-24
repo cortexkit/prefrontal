@@ -12,8 +12,10 @@ fn end_event(run: &Value) -> crate::llm_runner_consumer::LlmRunnerSubscriptionEv
         "../../../../../test-vectors/host-unavailable-runner-v1/04-session-run-finished-event.json"
     ))
     .unwrap();
-    event["run_id"] = run["run_id"].clone();
-    event["event"]["run_id"] = run["run_id"].clone();
+    // A run's status answer may leave out the run it was asked about.
+    let id = run["run_id"].as_str().unwrap_or(vault::RUN);
+    event["run_id"] = json!(id);
+    event["event"]["run_id"] = json!(id);
     crate::llm_runner_consumer::parse_subscription_event(
         "worker",
         &serde_json::to_vec(&event).unwrap(),
@@ -179,7 +181,7 @@ async fn vault_wait_worker_prompt_retries_once(first: bool) {
         assert_eq!(task.task_state.as_deref(), Some("running"));
         assert_eq!(
             kept.recorded.send_id,
-            format!("{effect}-account-after-run-vault-1")
+            format!("{effect}-account-after-{}", vault::RUN)
         );
         if first {
             let item = store
@@ -328,8 +330,8 @@ async fn vault_wait_run_error_ends_a_worker_that_has_no_message_left_to_send() {
     state.pending_steers.clear();
     // The run that failed is the worker's current one. The error of any other run
     // says nothing about the worker.
-    state.active_run_id = Some("run-vault-1".into());
-    state.latest_run_id = Some("run-vault-1".into());
+    state.active_run_id = Some(vault::RUN.into());
+    state.latest_run_id = Some(vault::RUN.into());
     rt.store
         .set_task_substrate_run_json(
             "bg_scope_refusal",

@@ -120,7 +120,7 @@ async fn vault_wait_first_prompt_keeps_the_plan_and_pauses_both_retry_cycles() {
         .remove(0);
     assert_eq!(
         kept.recorded.send_id,
-        format!("{effect}-account-after-run-vault-1")
+        format!("{effect}-account-after-{}", vault::RUN)
     );
     let mut expected = recorded.request.as_ref().clone();
     expected["send_id"] = json!(kept.recorded.send_id);
@@ -146,7 +146,7 @@ async fn vault_wait_first_prompt_keeps_the_plan_and_pauses_both_retry_cycles() {
                 &live,
                 "worker",
                 effect,
-                run["run_id"].as_str().unwrap(),
+                vault::RUN,
                 &recorded,
                 &mut state,
                 &run["error"],
