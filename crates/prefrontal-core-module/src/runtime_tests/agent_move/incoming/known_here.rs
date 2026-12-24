@@ -3,6 +3,7 @@
 use super::*;
 use prefrontal_core_store::fed_handoff::{Custody, CustodyOutcome, Frame, Receive};
 
+const THIRD_CUT: &str = "33333333333333333333333333333333";
 const MESSAGE: &str = "pm_from_the_first_computer";
 const BODY: &str = "Written after the Fonso left";
 
@@ -80,7 +81,7 @@ async fn a_fonso_keeps_its_scope_there_and_back_at_ever_later_epochs() {
     for (from, to, cut, to_box, epoch) in [
         (&a, &b, CUT, BOX_B, 42),
         (&b, &a, OTHER_CUT, BOX_A, 43),
-        (&a, &b, "cut-there-again", BOX_B, 44),
+        (&a, &b, THIRD_CUT, BOX_B, 44),
     ] {
         move_over(from, to, cut, to_box, || lives(&a, &b, to_box, epoch)).await;
         let arrived = scope(to);
