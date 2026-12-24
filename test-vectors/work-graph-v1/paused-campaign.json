@@ -225,7 +225,7 @@
       ],
       "state": "running",
       "title": "Split the routing config loader into a reusable crate",
-      "version": "3fd1ee4b919d390daea4a706"
+      "version": "df93bf6a39af5b4acde66a2e"
     }
   },
   "request": {

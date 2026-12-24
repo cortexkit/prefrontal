@@ -4793,7 +4793,12 @@ macro_rules! worktree_runtime_manager_tests_items {
                 assert!(patch.contains("?? large scratch.bin"), "{patch}");
                 assert!(patch.contains("?? live.db"), "{patch}");
             } else {
-                assert_eq!(preservation_git(&parent, &["show", &format!("alfonso/task/{task_id}:uncommitted.txt")]), "tracked edit survives release");
+                // Closing the item finished the worker, so its branch is gone
+                // and the edit is kept at the reclaimed ref.
+                let kept = crate::worktree::repository_ref_sha(
+                    &parent.to_string_lossy(), &crate::worktree::reclaimed_delivery_ref(task_id),
+                ).unwrap();
+                assert_eq!(preservation_git(&parent, &["show", &format!("{kept}:uncommitted.txt")]), "tracked edit survives release");
             }
             let logs = WORKTREE_REMOVED_CHECKOUT_FILES_LOGS.lock().unwrap().iter().filter(|line| line.contains(task_id)).cloned().collect::<Vec<_>>();
             assert!(logs.iter().any(|line| line.contains("(checkout root) (3 paths)")), "released tracked edits and scratch must be logged: {logs:?}");

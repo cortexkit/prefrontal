@@ -231,7 +231,7 @@
       "pausedReason": "Waiting for the routing fix",
       "state": "paused",
       "title": "Split the routing config loader into a reusable crate",
-      "version": "26e80d290eedc3f9cbee4acf"
+      "version": "02831179c8dc8fd5f567dde1"
     }
   },
   "request": {

@@ -4729,7 +4729,7 @@ caller_identity: Some(prefrontal_core_store::ProjectIdentitySnapshot {
                 assert_eq!(second_row["blockedOn"], json!([first]));
                 assert_eq!(
                     second_row["newestExecution"],
-                    json!({ "id": "bg_view_second", "state": "completed", "finalized": false })
+                    json!({ "id": "bg_view_second", "state": "completed", "finalized": true })
                 );
                 assert!(
                     second_row["title"]

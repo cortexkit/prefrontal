@@ -20141,7 +20141,8 @@ Read the following references.
             idempotency_key:"owner-resumes-quota-cancelled-slice".into(),..automatic
         };
         let receipt = rt.store.rearm_slice_continuing(&owner,&continuation).unwrap();
-        assert_eq!(receipt.attempts_superseded,1);
+        // Cancelling the slice had superseded its ended attempt already.
+        assert_eq!(receipt.attempts_superseded,0);
         assert_ne!(rt.store.get_item(slice).unwrap().unwrap().status,WorkItemStatus::Cancelled);
         rt.store.cancel_campaign_item(slice).unwrap();
         assert_eq!(rt.store.rearm_slice_continuing(&owner,&continuation).unwrap(),receipt);

@@ -100,7 +100,8 @@ async fn discarded_slice_dispatch_does_not_restore_an_owner_cancelled_slice() {
     let reply = rt.work.task_lifecycle_discard_op(rt.work_context().ports, json!({
         "backgroundTaskId": first.bg_task_id, "outcome": "discarded"
     })).await.unwrap();
-    assert_eq!(reply["ok"], true, "{reply}");
+    // Cancelling the slice finished its ended worker already.
+    assert_eq!(reply["code"], "already_finalized", "{reply}");
     assert!(reply.get("sliceReopened").is_none(), "{reply}");
     assert!(reply.get("next").is_none(), "{reply}");
 
