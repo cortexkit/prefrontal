@@ -183,20 +183,27 @@ pub(super) fn fuse<'a>(
     let used_vectors = !title_vectors.is_empty() || !whole_vectors.is_empty();
 
     let weights = shape.weights();
-    let [title_words_weight, _, title_vectors_weight, _] = weights;
     let (order, top_score) = reciprocal_rank_fusion(
         candidates.len(),
         [&title_words, &body_words, &title_vectors, &whole_vectors],
         weights,
-        // A plugin's skill is known by its title and summary alone, so it can never be in
-        // the two lists over the text. Without this, even the exact answer would rank
-        // behind every skill that is somewhere in all four.
+        // Some skills can't be in every list: a plugin's skill is known by its title and
+        // summary alone, and a skill that was just installed has no vectors until the
+        // first search has started to compute them. Without this, even the exact answer
+        // would rank behind every skill that is somewhere in all four.
         |i| {
-            if candidates[i].body.is_empty() {
-                title_words_weight + title_vectors_weight
-            } else {
-                1.0
-            }
+            let skill = candidates[i];
+            let has_vector = |kind| similarities.contains_key(&(skill.id.as_str(), kind));
+            [
+                true,
+                !skill.body.is_empty(),
+                has_vector(PieceKind::TitleAndSummary),
+                has_vector(PieceKind::WholeSkill),
+            ]
+            .into_iter()
+            .zip(weights)
+            .filter_map(|(listed, weight)| listed.then_some(weight))
+            .sum()
         },
     );
     (

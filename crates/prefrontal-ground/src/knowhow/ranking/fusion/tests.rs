@@ -83,9 +83,9 @@ fn fusion_uses_each_piece_and_leaves_pins_and_missing_vectors_out_of_the_lists()
     assert_eq!(
         rank(QueryShape::NaturalLanguage),
         [
+            "title",
             "semantic-title",
             "semantic-whole",
-            "title",
             "body",
             "neutral"
         ]
@@ -158,6 +158,45 @@ fn a_skill_known_by_its_summary_alone_wins_when_it_is_the_answer() {
             .collect();
         assert_eq!(order[0], "plugin", "{shape:?}: {order:?}");
         assert_eq!(order[9], "plugin-other", "{shape:?}: {order:?}");
+    }
+}
+
+/// The first search after an installation runs before the new skill has vectors. All
+/// other skills have them, and one of those is about email as well.
+#[test]
+fn a_skill_without_vectors_yet_wins_when_it_is_the_answer() {
+    let query = "send an email with Gmail, drafts and threads";
+    let vectors: Vec<_> = (0..8)
+        .flat_map(|i| {
+            [PieceKind::TitleAndSummary, PieceKind::WholeSkill].map(|kind| CurrentVector {
+                skill_id: format!("file-{i}"),
+                kind,
+                values: vec![1.0, 1.0 + i as f32],
+            })
+        })
+        .collect();
+    let first = |summary: &str, body: &str, shape| {
+        let mut entries = vec![skill("new", "New", summary, body)];
+        for i in 0..8 {
+            entries.push(skill(
+                &format!("file-{i}"),
+                "Email service",
+                "Send an email from a Worker",
+                "Send email with a binding",
+            ));
+        }
+        let plan = SearchPlan::from_entries(entries, query);
+        assert!(plan.pinned_ids.is_empty());
+        fuse(&plan, query, shape, &[1.0, 0.0], &vectors).0[0]
+            .id
+            .clone()
+    };
+    for shape in [QueryShape::NaturalLanguage, QueryShape::Identifier] {
+        let answer = "Read threads, write drafts and send an email with Gmail";
+        assert_eq!(first(answer, "", shape), "new", "{shape:?}");
+        assert_eq!(first(answer, "Gmail drafts and threads", shape), "new");
+        // Being new is no advantage for a skill that only shares a common word.
+        assert_eq!(first("Work with calendars", "", shape), "file-0");
     }
 }
 
