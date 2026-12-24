@@ -53,7 +53,7 @@ impl CatalogFake {
     }
 
     fn refuse(left: &AtomicUsize) -> Result<(), RelayFailure> {
-        match left.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)) {
+        match left.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)) {
             Ok(_) => Err(RelayFailure::Refused(ErrorBody::new(
                 "consumer_refused",
                 "A module refused to install this persona's packages.",
