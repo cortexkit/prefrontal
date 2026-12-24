@@ -318,6 +318,7 @@ mod work_graph;
 #[cfg(feature = "test-support")]
 pub mod work_graph_fixtures;
 pub mod work_graph_read;
+mod work_id_presence;
 pub mod work_list;
 mod work_policy_refusal;
 pub mod work_score_report;

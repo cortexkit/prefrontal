@@ -2977,6 +2977,7 @@ mod tool_call_order;
 use owned_tool_admission::ToolCallEnvelope;
 
 mod tool_call_dispatch;
+mod work_id_notice;
 use tool_call_dispatch::{handle_tool_call, log_tool_error};
 
 /// A head's inbox and DND tools.
@@ -2988,28 +2989,7 @@ async fn handle_say_tool_call(
     runner: Option<&str>,
     display: Option<cortexkit_role_tool_display::DisplayWrite>,
 ) -> HandlerOutcome {
-    let project = route.caller_project_from_stamp_or_unstamped_route();
-    let caller = prefrontal_core_module::say::Caller {
-        scope: route.scope.as_ref(),
-        call_key,
-        session: &route.session,
-        harness: &route.harness,
-        runner,
-        project_id: project.project_id,
-        folder: project.folder,
-        display,
-    };
-    json_response(
-        state
-            .manager
-            .say_call(
-                caller,
-                arguments,
-                now_ms() as i64,
-                &state.manager.core_display_port(),
-            )
-            .await,
-    )
+    work_id_notice::say_tool_call(state, route, arguments, call_key, runner, display).await
 }
 
 /// A head's `review` tool. A worker route cannot call it, and the bound

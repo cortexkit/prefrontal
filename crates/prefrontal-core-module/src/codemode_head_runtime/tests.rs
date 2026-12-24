@@ -2679,6 +2679,51 @@ async fn program_work_prompt_lands_as_the_direct_head_call() {
 }
 
 #[tokio::test]
+async fn program_peer_send_reply_also_names_unknown_work_ids() {
+    let f = Fixture::new().await;
+    let missing = "wi_00000000000000fe";
+    let mut module = ModuleHarness::start(|_| f.handler.clone(), std::iter::empty()).await;
+    let route = f.bind(&mut module).await;
+    let message = format!("Program reply mentioning {missing}");
+    let corr = module
+        .send_request(
+            route,
+            serde_json::to_vec(&json!({
+                "name": "peer_send",
+                "tool_call_id": "program-wid-peer",
+                "call_key": "program-wid-peer",
+                "arguments": {"agent": "Caller", "message": message},
+            }))
+            .unwrap(),
+        )
+        .await;
+    let reply = module.read_reply(route, corr).await;
+    assert_eq!(
+        reply.header.ty,
+        subc_client_rs::test_support::FrameType::Response,
+        "{:?}",
+        reply.header
+    );
+    let body: Value = serde_json::from_slice(&reply.body).unwrap();
+    assert_eq!(body["isError"], false, "{body}");
+    assert!(
+        result_text(&body).ends_with(&format!(
+        "\nThis computer has no {missing}. If you wrote it from memory, look it up and correct it."
+    )),
+        "{body}"
+    );
+    let inbox = op(
+        &f.state,
+        &f.head,
+        "peer.list_inbox",
+        json!({"toSessionID": "ses_caller", "callerHarness": "pi", "callerDirectory": f.head.route_origin_path, "state": "all", "limit": 100, "offset": 0}),
+    )
+    .await
+    .unwrap();
+    assert!(inbox.to_string().contains(&message), "{inbox}");
+}
+
+#[tokio::test]
 async fn program_calls_use_recorded_head_not_request_identity() {
     use sha2::{Digest, Sha256};
 

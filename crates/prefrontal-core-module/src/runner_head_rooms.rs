@@ -27,16 +27,29 @@ pub(super) async fn room_tool_routed(
     now: i64,
     verified: &[prefrontal_core::attestation::VerifiedWords],
 ) -> Result<ProgramReply, ErrorBody> {
-    if tool == "room" {
+    let is_external = tool == "room" && external::external_room(args).is_some();
+    let mut result = if tool == "room" {
         if let Some(room) = external::external_room(args) {
-            return external::room_action(state, route, room, args, key).await;
-        }
-        if args["action"] == "list" {
+            external::room_action(state, route, room, args, key).await
+        } else if args["action"] == "list" {
             let fleet = room_tool(state, route, tool, args, key, now, verified)?;
             return Ok(external::with_external_rooms(state, route, fleet).await);
+        } else {
+            room_tool(state, route, tool, args, key, now, verified)
         }
+    } else {
+        room_tool(state, route, tool, args, key, now, verified)
+    };
+    if let Ok(reply) = &mut result {
+        crate::work_id_notice::append_room_post_notice(
+            state.store.as_ref(),
+            tool,
+            args,
+            is_external,
+            reply,
+        );
     }
-    room_tool(state, route, tool, args, key, now, verified)
+    result
 }
 
 /// Meeting actions are open to a head whose persona selected the meetings

@@ -997,6 +997,20 @@ async fn ask(
     now: i64,
     program: bool,
 ) -> Result<ProgramReply, ErrorBody> {
+    let mut reply = ask_inner(state, route, args, now, program).await?;
+    if reply.error_code().is_none() {
+        crate::work_id_notice::append_ask_notice(state.store.as_ref(), args, &mut reply.text);
+    }
+    Ok(reply)
+}
+
+async fn ask_inner(
+    state: &Arc<CoreState>,
+    route: &RouteContext,
+    args: &Value,
+    now: i64,
+    program: bool,
+) -> Result<ProgramReply, ErrorBody> {
     let session = route.session.clone();
     validate_ask_arguments(args)?;
     let id = trimmed(&args["id"]);

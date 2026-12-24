@@ -18,6 +18,8 @@ mod fork_calls;
 mod live_catalog;
 #[path = "runner_head_search_relay_tests.rs"]
 mod search_relays;
+#[path = "work_id_tool_tests.rs"]
+mod work_id_tools;
 #[path = "workspace_tool_tests.rs"]
 mod workspace;
 use prefrontal_core::peer_messages::PeerMessageStore;

@@ -1266,7 +1266,14 @@ async fn peer_send(
     if let Some(reply) =
         crate::runner_head_rooms::external::dm_reply(state, route, &args, key, now).await
     {
-        return reply;
+        return reply.map(|mut reply| {
+            crate::work_id_notice::append_peer_send_notice(
+                state.store.as_ref(),
+                &args,
+                &mut reply.text,
+            );
+            reply
+        });
     }
     let mut render = json!({"operation":"peer_send","args":args,"sender_session_id":route.session,"created_at_ms":now,"directory":route.caller_project_from_stamp_or_unstamped_route().folder});
     let prepared = op(state, route, "peer.render", render.clone()).await?;
@@ -1293,12 +1300,18 @@ async fn peer_send(
     }
     render["outcome"] =
         op_with_attestation(state, route, "peer.enqueue_message", send, verified, None).await?;
+    let sent = matches!(
+        render["outcome"]["outcome"].as_str(),
+        Some("delivered" | "queued")
+    );
     if render["outcome"]["outcome"] == "refused" {
         prefrontal_core_module::forwarding_provider::tool_display::note_error("refused");
     }
-    Ok(ProgramReply::text(text(
-        op(state, route, "peer.render", render).await?,
-    )?))
+    let mut rendered = text(op(state, route, "peer.render", render).await?)?;
+    if sent {
+        crate::work_id_notice::append_peer_send_notice(state.store.as_ref(), &args, &mut rendered);
+    }
+    Ok(ProgramReply::text(rendered))
 }
 
 pub(super) fn peer_argument_failure(args: &Value) -> Option<(&'static str, Value)> {
