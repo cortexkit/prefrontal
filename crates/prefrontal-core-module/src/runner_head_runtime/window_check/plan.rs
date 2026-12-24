@@ -41,6 +41,7 @@ pub(in super::super) async fn confine_plan<P: PreflightPort>(
     }];
     spec.tool_upfront.clear();
     spec.readers.clear();
+    spec.closed_to_readers = true;
     spec.fork_callers.clear();
     spec.system_text_items
         .retain(|item| prefrontal_core::is_self(&item.provider));

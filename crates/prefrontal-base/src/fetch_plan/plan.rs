@@ -185,6 +185,10 @@ pub struct PlanSpec {
     /// Modules the runner must let read this session (`app_readers`). Empty
     /// means the plan names none and the runner keeps its own read admission.
     pub readers: Vec<String>,
+    /// No module but the owner may read this session. The plan then carries an
+    /// empty `readers` list, because runners let every module read a session
+    /// whose plan has none.
+    pub closed_to_readers: bool,
     /// Bare module principals admitted to prepare isolated answer forks.
     pub fork_callers: Vec<String>,
     pub step_transform_items: Vec<StepItem>,
@@ -829,7 +833,8 @@ pub fn build_plan(spec: &PlanSpec) -> Result<FetchPlan, PlanError> {
     if !spec.senders.is_empty() {
         value["senders"] = json!(spec.senders);
     }
-    if !spec.readers.is_empty() {
+    let closed = spec.closed_to_readers && spec.runner_capabilities.declares_app_readers;
+    if closed || !spec.readers.is_empty() {
         value["readers"] = json!(spec.readers);
     }
     if let Some(word) = &spec.turn_end_word {

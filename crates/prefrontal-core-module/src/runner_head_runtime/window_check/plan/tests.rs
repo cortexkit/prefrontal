@@ -1,5 +1,8 @@
 use super::*;
-use crate::fetch_plan::preflight::{ManifestCache, PreflightError};
+use crate::fetch_plan::{
+    plan::{build_plan, RunnerCapabilities},
+    preflight::{ManifestCache, PreflightError},
+};
 use serde_json::json;
 use std::{future::Future, pin::Pin, sync::Arc};
 
@@ -38,7 +41,14 @@ async fn window_check_plan_is_aft_reader_and_needs_its_read_tool() {
     for serves_read in [true, false] {
         let preflight =
             Preflighter::new(Arc::new(ManifestCache::new()), Aft { serves_read }, "test");
-        let mut spec = PlanSpec::default();
+        let mut spec = PlanSpec {
+            readers: vec!["test-chat-views".into()],
+            runner_capabilities: RunnerCapabilities {
+                declares_app_readers: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
         let outcome = confine_plan(&mut spec, &preflight, Path::new("/project")).await;
         if serves_read {
             outcome.unwrap();
@@ -49,6 +59,7 @@ async fn window_check_plan_is_aft_reader_and_needs_its_read_tool() {
                 .iter()
                 .any(|tool| tool.name == "read"));
             assert!(spec.non_person);
+            assert_eq!(build_plan(&spec).unwrap().value["readers"], json!([]));
         } else {
             assert_eq!(outcome.unwrap_err().code, "window_canary_read_unavailable");
             assert!(spec.tool_items.is_empty());

@@ -350,6 +350,7 @@ pub(crate) fn spec_of(plan: &Value) -> PlanSpec {
             .collect(),
         senders: vec![],
         readers: vec![],
+        closed_to_readers: false,
         fork_callers: vec![],
         compaction_item: None,
         runner_capabilities: RunnerCapabilities {
