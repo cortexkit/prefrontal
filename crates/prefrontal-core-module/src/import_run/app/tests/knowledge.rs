@@ -380,8 +380,8 @@ async fn old_projects_refusals() {
         json!(too_many),
         json!([""]),
         json!([" \t\n "]),
-        json!(["a".repeat(201)]),
-        json!(["é".repeat(101)]),
+        json!(["a".repeat(513)]),
+        json!(["é".repeat(257)]),
         json!(["dup", "dup"]),
     ] {
         let mut p = base.clone();
@@ -445,7 +445,7 @@ async fn old_projects_limits_empty_list_and_unchanged_storage() {
 
     let f = Fixture::new();
     let mut ids: Vec<String> = (0..199).map(|i| format!("mc-old-{i}")).collect();
-    ids.push("é".repeat(100));
+    ids.push("é".repeat(256));
     assert_eq!(ids.len(), 200);
     let mut start = f.params();
     start["projects"][0]["oldProjects"] = json!(ids);

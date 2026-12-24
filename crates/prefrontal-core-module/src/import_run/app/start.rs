@@ -181,7 +181,7 @@ fn validate(input: Start, sources: &dyn Sources) -> Reply<Vec<ValidProject>> {
         }
         if project.old_projects.len() > 200
             || project.old_projects.iter().any(|id| {
-                id.trim().is_empty() || id.len() > 200 || !old_projects.insert(id.as_str())
+                id.trim().is_empty() || id.len() > 512 || !old_projects.insert(id.as_str())
             })
         {
             return Err(Refusal(
