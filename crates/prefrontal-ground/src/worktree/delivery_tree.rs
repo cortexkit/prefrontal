@@ -94,19 +94,12 @@ pub(super) fn compare_delivery_tree_with_paths(
         _ => &fork,
     };
     let objects = git_commands::MergeObjects::for_raw(repo_path)?;
-    let output = objects.git_raw(
+    let output = virtual_merge(
+        &objects,
         repo_path,
-        &[
-            "merge-tree",
-            "--write-tree",
-            "--name-only",
-            "--messages",
-            "-z",
-            "--merge-base",
-            merge_base,
-            merged,
-            delivery_tip,
-        ],
+        merge_base,
+        [merged, delivery_tip],
+        prefrontal_process::git_at_least(2, 40),
     )?;
     let stdout = String::from_utf8_lossy(&output.stdout);
     let mut fields = stdout.split_terminator('\0');
@@ -167,6 +160,33 @@ pub(super) fn compare_delivery_tree_with_paths(
         remaining: remaining.into_iter().collect(),
         conflicts,
     })
+}
+
+/// Merge two commits from `base` into a tree, without touching a checkout.
+/// `takes_base` says whether Git has the option that names the base. An older
+/// one takes it from the history, so there both sides get one of their own.
+pub(super) fn virtual_merge(
+    objects: &git_commands::MergeObjects,
+    repo_path: &str,
+    base: &str,
+    sides: [&str; 2],
+    takes_base: bool,
+) -> Result<std::process::Output, Refusal> {
+    let mut args = vec![
+        "merge-tree",
+        "--write-tree",
+        "--name-only",
+        "--messages",
+        "-z",
+    ];
+    if takes_base {
+        args.extend(["--merge-base", base, sides[0], sides[1]]);
+        return objects.git_raw(repo_path, &args);
+    }
+    let ours = objects.commit_on(repo_path, sides[0], base)?;
+    let theirs = objects.commit_on(repo_path, sides[1], base)?;
+    args.extend([ours.as_str(), theirs.as_str()]);
+    objects.git_raw(repo_path, &args)
 }
 
 pub(super) fn merge_tree_conflict_paths<'a>(

@@ -103,14 +103,14 @@ fn git_batch_drains_output_while_sending_many_requests() {
     let repo = budget_fixture_repo("batch-pipes");
     std::fs::write(Path::new(&repo).join("blob.rs"), "x".repeat(4096)).unwrap();
     let candidate = budget_fixture_commit(&repo, "blob");
-    let request = format!("{candidate}:blob.rs\0");
+    let request = format!("{candidate}:blob.rs\n");
     let output = git_bytes_with_input(
         &repo,
-        &["cat-file", "--batch", "-Z"],
+        &["cat-file", "--batch"],
         request.repeat(4096).as_bytes(),
     )
     .unwrap();
-    assert_eq!(output.iter().filter(|byte| **byte == 0).count(), 8192);
+    assert_eq!(output.iter().filter(|byte| **byte == b'\n').count(), 8192);
     assert_eq!(
         output.iter().filter(|byte| **byte == b'x').count(),
         4096 * 4096

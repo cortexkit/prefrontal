@@ -16,24 +16,26 @@ pub(super) fn test_regions(
     // the count over every changed file truthful without a second filter.
     let eligible = stats
         .iter()
-        .filter(|stat| stat.path.ends_with(".rs"))
+        // Requests and answers are separated by line ends, because the option for
+        // NULs in both is newer than the Git on many computers. A file with a
+        // line end in its name is only tiered less precisely.
+        .filter(|stat| stat.path.ends_with(".rs") && !stat.path.contains('\n'))
         .collect::<Vec<_>>();
     if eligible.is_empty() {
         return Ok(HashMap::new());
     }
-    // NUL framing preserves paths containing newlines in both requests and missing responses.
     let mut input = Vec::new();
     for stat in &eligible {
         input.extend_from_slice(format!("{candidate}:{}", stat.path).as_bytes());
-        input.push(0);
+        input.push(b'\n');
     }
-    let output = git(repo, &["cat-file", "--batch", "-Z"], &input)?;
+    let output = git(repo, &["cat-file", "--batch"], &input)?;
     let mut remaining = output.as_slice();
     let mut regions = HashMap::new();
     for stat in eligible {
         let end = remaining
             .iter()
-            .position(|byte| *byte == 0)
+            .position(|byte| *byte == b'\n')
             .ok_or("git cat-file batch header is unterminated")?;
         let header = &remaining[..end];
         remaining = &remaining[end + 1..];
@@ -49,7 +51,7 @@ pub(super) fn test_regions(
             .next()
             .and_then(|size| size.parse::<usize>().ok())
             .ok_or("invalid git batch object size")?;
-        if fields.next().is_some() || remaining.get(size) != Some(&0) {
+        if fields.next().is_some() || remaining.get(size) != Some(&b'\n') {
             return Err("malformed git batch object framing".to_string());
         }
         if kind == "blob" {

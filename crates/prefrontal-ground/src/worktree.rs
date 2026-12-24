@@ -5898,13 +5898,7 @@ fn freeze_checkout_onto_branch(
             })
         } else {
             // Modified files are disjoint: attempt to carry the preserved changes onto the newer branch tip using Git's merge-tree.
-            let merge_args = [
-                "merge-tree",
-                "--write-tree",
-                &format!("--merge-base={merge_base}"),
-                &branch_tip,
-                &preserve_commit,
-            ];
+            let merge_args = ["merge-tree", "--write-tree", &branch_tip, &preserve_commit];
             let merge_clean = runner
                 .run(
                     &previous.path,

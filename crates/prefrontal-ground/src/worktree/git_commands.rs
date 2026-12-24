@@ -285,6 +285,19 @@ impl MergeObjects {
         )
     }
 
+    /// A throwaway commit with the tree of `commit` and `base` as its only parent.
+    pub(super) fn commit_on(&self, cwd: &str, commit: &str, base: &str) -> Result<String, Refusal> {
+        let tree = format!("{commit}^{{tree}}");
+        let output = self.git_raw(cwd, &["commit-tree", &tree, "-p", base, "-m", "side"])?;
+        if !output.status.success() {
+            return Err(Refusal::new(
+                "containment_check_failed",
+                super::git_failure(&output),
+            ));
+        }
+        Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+    }
+
     fn new(source: &[u8]) -> Result<Self, String> {
         let path = super::platform::git_path(source).map_err(|error| error.to_string())?;
         if !Path::new(path).is_absolute() {
@@ -319,6 +332,12 @@ impl MergeObjects {
                 prefrontal_process::git_path(self.scratch.path()).as_os_str(),
             )
             .env("GIT_ALTERNATE_OBJECT_DIRECTORIES", &self.alternate);
+        // `commit_on` needs an identity, also where Git has none.
+        for role in ["AUTHOR", "COMMITTER"] {
+            command
+                .env(format!("GIT_{role}_NAME"), "Prefrontal")
+                .env(format!("GIT_{role}_EMAIL"), "prefrontal@localhost");
+        }
     }
 }
 
