@@ -1,0 +1,328 @@
+{
+  "reads": [],
+  "record_schema": {
+    "fields": {
+      "action": "code",
+      "answered": "integer",
+      "askId": "id",
+      "formQuestions": "integer",
+      "listed": "integer",
+      "option": "integer",
+      "state": "code"
+    },
+    "name": "core.ask",
+    "revision": 2
+  },
+  "template": {
+    "page": {
+      "catalog": {
+        "digest": "sha256:91c70fc8da7937f8c1acfa4d7b41c0ac4a716fde3a224d14124b65bcaaedc0e1",
+        "version": "1.1"
+      },
+      "executionDialect": "1.0",
+      "profile": "tool_page",
+      "reads": [],
+      "schema": "occipital.template/1",
+      "source": "<AppPage id={view.record.askId ?? \"\"} />\n"
+    },
+    "row": {
+      "catalog": {
+        "digest": "sha256:91c70fc8da7937f8c1acfa4d7b41c0ac4a716fde3a224d14124b65bcaaedc0e1",
+        "version": "1.1"
+      },
+      "executionDialect": "1.0",
+      "profile": "tool_row",
+      "reads": [],
+      "schema": "occipital.template/1",
+      "source": "<ToolHeader icon=\"question\" title={input.action == \"update\" ? \"Updated the ask\" : input.action == \"append\" ? \"Answered your note on the ask\" : input.action == \"dismiss\" ? \"Closed the ask\" : input.action == \"list\" ? \"Listed asks\" : input.action == \"read\" ? \"Read an ask\" : \"Asked you\"}>\n<Slot width=\"long\" needs={view.record}>\n{view.record.outcome == \"error\" ? <ToolText tone=\"danger\" text=\"Not sent\" /> : input.action != null && input.action != \"create\" ? null : view.completion == null ? <ToolText tone=\"warning\" text=\"Waiting for you\" /> : view.completion.state == \"answered\" ? <ToolText tone=\"success\" text={view.completion.option != null ? \"You answered: \" + (input.options ?? [])[view.completion.option] : view.completion.answered != null ? \"You answered \" + Text(view.completion.answered) + \" of \" + Text(Count(input.questions ?? [])) : \"You answered in your own words\"} /> : view.completion.state == \"default\" ? <ToolText tone=\"muted\" text={view.completion.option != null ? \"No answer · went ahead with \" + (input.options ?? [])[view.completion.option] : \"No answer · the default applied\"} /> : view.completion.state == \"cancelled\" ? <ToolText tone=\"muted\" text=\"Cancelled · the work it was for ended\" /> : <ToolText tone=\"muted\" text=\"Dismissed\" />}\n</Slot>\n</ToolHeader>\n\n{input.action == null || input.action == \"create\" ? <ToolText font=\"serif\" maxLines={3} text={input.title ?? input.question ?? \"\"} /> : null}\n"
+    }
+  },
+  "template_revision": 7,
+  "tool": {
+    "input_schema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "description": "create (default), list, read, update, dismiss, append, answer or escalate",
+          "enum": [
+            "create",
+            "list",
+            "read",
+            "update",
+            "dismiss",
+            "append",
+            "answer",
+            "escalate"
+          ],
+          "type": "string"
+        },
+        "after": {
+          "description": "list: copy the cursor from next to get older questions. Keep the same state.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "answer": {
+          "description": "answer: your answer to a question routed to you, one of its options or your own words",
+          "type": "string"
+        },
+        "answers": {
+          "description": "answer: your answers to a form routed to you, by question id",
+          "type": "object"
+        },
+        "attachment": {
+          "description": "read: the art_ id of one attached file, to get its content (text or an image)",
+          "type": "string"
+        },
+        "attachments": {
+          "description": "what the user would open to decide; attach it, never paste it into the text: file paths, URLs or artifact ids, as strings or {path}/{url}/{artifact_id} objects. Issue and pull request links in the text are added automatically; files are not. A file is a copy, refreshed when you write on the ask again.",
+          "items": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "mime": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "path"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "mime": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "url": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "url"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "artifact_id": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "artifact_id"
+                ],
+                "type": "object"
+              }
+            ]
+          },
+          "type": "array"
+        },
+        "context": {
+          "description": "at most five short sentences: the problem this ask solves, what is true now, what each option does, and why the default",
+          "type": "string"
+        },
+        "default_decision": {
+          "description": "the option used if no answer arrives, copied word for word; with material damage, the option that changes nothing",
+          "type": "string"
+        },
+        "entries": {
+          "description": "read: entries to show in full: \"all\", or numbers and ranges such as \"12,30-34\"",
+          "type": "string"
+        },
+        "follow_up": {
+          "description": "update: reopen an answered form with 1-3 new questions",
+          "type": "boolean"
+        },
+        "id": {
+          "description": "the ask id, for read, update, dismiss, append, answer and escalate",
+          "type": "string"
+        },
+        "material_damage": {
+          "description": "true for credentials, money, deletion or production changes; these never proceed on silence",
+          "type": "boolean"
+        },
+        "note": {
+          "description": "escalate: what the user should know from you, in plain text",
+          "maxLength": 600,
+          "minLength": 1,
+          "type": "string"
+        },
+        "offset": {
+          "description": "Byte offset to continue from, copied from the previous page's continuation.",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "options": {
+          "description": "two to four short, complete answers to tap; a form's option labels follow the same rules. Start each with a verb, and name who acts when it is unclear (\"Post the reply\", \"The Fonso restarts the database now\"). No I, me, we or you: a button can't say who they are. The user can't type into an option, so never \"other\" or \"talk it through\"; when no option fits, they answer in chat",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "query": {
+          "description": "read: words to find in the clarification thread",
+          "type": "string"
+        },
+        "question": {
+          "description": "one sentence with no reasons in it, at most 240 characters, answerable with no prior context",
+          "type": "string"
+        },
+        "questions": {
+          "description": "form questions with stable ids and recommended answers; on update, replaces the open round",
+          "items": {
+            "additionalProperties": true,
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "integer": {
+                "type": "boolean"
+              },
+              "kind": {
+                "enum": [
+                  "single",
+                  "multi",
+                  "text",
+                  "long_text",
+                  "number"
+                ],
+                "type": "string"
+              },
+              "max": {
+                "type": "number"
+              },
+              "min": {
+                "type": "number"
+              },
+              "options": {
+                "items": {
+                  "additionalProperties": true,
+                  "properties": {
+                    "detail": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "label"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "recommended": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                ]
+              },
+              "step": {
+                "type": "number"
+              },
+              "subtitle": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "unit": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "kind",
+              "title",
+              "recommended"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "recommended": {
+          "description": "the option you prefer, copied word for word",
+          "type": "string"
+        },
+        "resolution": {
+          "description": "dismiss: what was decided",
+          "type": "string"
+        },
+        "reversibility": {
+          "description": "0..1: rename a variable 0.95, delete an uncommitted file or post a public comment 0.3, force-push 0.05, charge a card 0",
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "scope": {
+          "description": "what the answer affects",
+          "type": "string"
+        },
+        "state": {
+          "description": "list: open (default), answered or all",
+          "enum": [
+            "open",
+            "answered",
+            "all"
+          ],
+          "type": "string"
+        },
+        "text": {
+          "description": "append: your answer to the clarification",
+          "type": "string"
+        },
+        "title": {
+          "description": "form headline, 1-200 characters",
+          "type": "string"
+        },
+        "urgency": {
+          "description": "how urgently to notify the user",
+          "enum": [
+            "low",
+            "normal",
+            "high"
+          ],
+          "type": "string"
+        },
+        "why_it_matters": {
+          "description": "what changes depending on the answer",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "name": "ask",
+    "semantics": 1
+  }
+}

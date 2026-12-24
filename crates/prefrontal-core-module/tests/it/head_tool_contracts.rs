@@ -55,7 +55,7 @@ fn committed_head_tool_contracts_bytes_are_pinned() {
     // requires an intentional review of the tool descriptions and schemas.
     assert_eq!(
         format!("{:x}", Sha256::digest(HEAD_TOOL_CONTRACTS)),
-        "9205ceb0721fc0319f88da42c18b25208876f2e215e3a5329053701723e4b8b8"
+        "d3addbfe085b302a8aba8530bac61dcb25e4061e1fb0ded464b825a69f309d27"
     );
 }
 
@@ -71,6 +71,25 @@ fn ask_keeps_byte_offsets_separate_from_list_continuations() {
         assert!(!schema["required"]
             .as_array()
             .is_some_and(|fields| fields.contains(&json!("after"))));
+    }
+}
+
+#[test]
+fn ask_attachment_is_an_optional_string_in_both_tool_schemas() {
+    for schema in [
+        prefrontal_core_module::codemode_head::input_schema("ask").unwrap(),
+        prefrontal_core_module::runner_head_tools::input_schema("ask").unwrap(),
+    ] {
+        assert_eq!(
+            schema["properties"]["attachment"],
+            json!({
+                "type": "string",
+                "description": "read: the art_ id of one attached file, to get its content (text or an image)"
+            })
+        );
+        assert!(!schema["required"]
+            .as_array()
+            .is_some_and(|fields| fields.contains(&json!("attachment"))));
     }
 }
 

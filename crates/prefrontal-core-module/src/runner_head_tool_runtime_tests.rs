@@ -2,6 +2,8 @@ use super::*;
 
 #[path = "ask_append_vectors_tests.rs"]
 mod ask_append_vectors;
+#[path = "runner_head_ask_attachment_tests.rs"]
+mod ask_attachment_reads;
 #[path = "runner_head_attestation_tests.rs"]
 pub(super) mod attestation;
 #[path = "runner_head_tool_runtime_config_tests.rs"]

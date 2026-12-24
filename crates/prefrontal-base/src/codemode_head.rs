@@ -519,7 +519,7 @@ mod tests {
         assert_eq!(ask["description"], json!(direct_ask.description));
         assert_eq!(ask["input_schema"], direct_ask.input_schema);
         assert_eq!(ask["result_format"], "tool-result/v1");
-        assert_eq!(ask["version"], "1.5.1");
+        assert_eq!(ask["version"], "1.6.0");
         let workers =
             crate::forwarding_provider::answer_catalog(&json!({"preset":"worker"}), &served)
                 .unwrap();

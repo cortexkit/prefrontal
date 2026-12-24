@@ -13,8 +13,9 @@ use prefrontal_core_module::runner_head_tools;
 use std::sync::atomic::{AtomicBool, Ordering};
 use subc_protocol::ErrorBody;
 
-use crate::codemode_head_runtime::{program_result, refusal, ProgramReply};
+use crate::codemode_head_runtime::{program_result, refusal, AttachmentBody, ProgramReply};
 
+mod ask_attachment;
 pub(crate) mod hire_tool;
 
 pub(super) async fn handle_call(
@@ -481,6 +482,15 @@ fn probe_receipt_text(name: &str, args: &Value, seq: i64) -> String {
 }
 
 fn validate_ask_arguments(args: &Value) -> Result<(), ErrorBody> {
+    if args.get("attachment").is_some()
+        && (args["action"] != "read"
+            || args.get("entries").is_some()
+            || args.get("query").is_some())
+    {
+        return Err(invalid_argument(
+            "attachment works only with ask read, and not together with entries or query.",
+        ));
+    }
     if args.get("after").is_some() && args["action"] != "list" {
         return Err(invalid_argument("after works only with ask list."));
     }
@@ -532,7 +542,7 @@ async fn wait_until_cancelled(
                 session_tool_control::Signal::Yield => ("This wait ended because the user sent a message. What it was waiting on is unaffected: its result or new posts still arrive as notices, or you can wait again.", "yielded"),
                 _ => ("This wait ended because the user stopped this agent's work.", "stopped"),
             };
-            reply(Ok(ProgramReply { text: text.into(), structured: Some(json!({"outcome":outcome})) }))
+            reply(Ok(ProgramReply::structured(text.into(), json!({"outcome":outcome}))))
         },
         () = ctx.cancelled() => refusal(ErrorBody::new(
             "turn_stopped",
@@ -571,6 +581,18 @@ async fn wait_signal(
 
 fn reply(outcome: Result<ProgramReply, ErrorBody>) -> HandlerOutcome {
     match outcome {
+        Ok(reply) if reply.attachment.is_some() => {
+            let mut result =
+                prefrontal_core_module::tool_result_pages::result(reply.text, None, None);
+            if let Some(AttachmentBody::Image { mime, bytes }) = reply.attachment {
+                result["content"].as_array_mut().unwrap().push(json!({
+                    "type": "image",
+                    "mimeType": mime,
+                    "data": base64::engine::general_purpose::STANDARD.encode(bytes),
+                }));
+            }
+            program_result(json_response(result))
+        }
         Ok(reply) => {
             let error_code = reply.error_code();
             program_result(tool_result(reply.text, error_code, reply.structured))
@@ -1035,6 +1057,17 @@ async fn ask(
             .await?;
             if request.is_null() {
                 return Err(ErrorBody::new("not_found", "ask not found."));
+            }
+            if let Some(attachment) = args.get("attachment") {
+                let attachment = attachment.as_str().ok_or_else(|| {
+                    invalid_argument(
+                        "attachment takes the art_ id of one file attached to the question.",
+                    )
+                })?;
+                prefrontal_core_module::forwarding_provider::tool_display::note_ask(
+                    &json!({"request": request}),
+                );
+                return ask_attachment::read(&state.store, id, attachment, args).await;
             }
             let mut view =
                 json!({"operation": "read", "request": request, "include_structured": program});
@@ -1916,10 +1949,7 @@ pub(crate) mod athena;
 
 /// A refusal whose text the model reads verbatim, with a matching structured error.
 fn tool_refusal(text: &str, code: &str) -> ProgramReply {
-    ProgramReply {
-        text: text.to_owned(),
-        structured: Some(json!({"code": code, "message": text})),
-    }
+    ProgramReply::structured(text.to_owned(), json!({"code": code, "message": text}))
 }
 
 #[cfg(test)]

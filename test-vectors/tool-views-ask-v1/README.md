@@ -13,6 +13,7 @@ vectors let it compare without a live prefrontal.
 | `tp1-9de1cd9f.json` | `tp1:ask:9de1cd9fe6983522685b17060de8ec70f227eafd3cbdb4237191f498f3a673fc:1` | semantics 1, head schema with the optional `entries` and `query` read inputs |
 | `tp1-a7196294.json` | `tp1:ask:a7196294faa662ecca5ed170ab5645ac11a1d6c4ff1da24b00c75daaa72ea7c6:1` | semantics 1, worker schema |
 | `tp1-b7730c6c.json` | `tp1:ask:b7730c6ca14ebce88fb13624c3c4f71e327a47aa29838c1ddb4aef7152fd1e1b:1` | semantics 1, head schema with the optional list cursor `after` |
+| `tp1-95fbf787.json` | `tp1:ask:95fbf787b28a290b7244d6b17f37b5c30ba45b401a2f604f57c589417ab2b2eb:1` | semantics 1; optional `attachment` |
 | `tp1-e3ab43b4.json` | `tp1:ask:e3ab43b4e51860203db2688a813d6bbf4d5a8b590b011c16aeb7117ecdaad087:1` | semantics 1, older head schema |
 | `tp2-030bdd05.json` | `tp2:ask:030bdd05068eadd2413204dcfc5498dd5ce6350a4bd6098cb2cda7a20bbbdd39:1` | version 1.0.0 (frozen) |
 | `tp2-59f71404.json` | `tp2:ask:59f71404a7805c902437657336bf911f29c4be7efff0deff9e182bb45788a29d:1` | version 1.4.0 |
@@ -20,6 +21,7 @@ vectors let it compare without a live prefrontal.
 | `tp2-9de1cd9f.json` | `tp2:ask:9de1cd9fe6983522685b17060de8ec70f227eafd3cbdb4237191f498f3a673fc:1` | version 1.2.0 |
 | `tp2-a7196294.json` | `tp2:ask:a7196294faa662ecca5ed170ab5645ac11a1d6c4ff1da24b00c75daaa72ea7c6:1` | version 1.0.0 |
 | `tp2-b7730c6c.json` | `tp2:ask:b7730c6ca14ebce88fb13624c3c4f71e327a47aa29838c1ddb4aef7152fd1e1b:1` | version 1.5.1 |
+| `tp2-95fbf787.json` | `tp2:ask:95fbf787b28a290b7244d6b17f37b5c30ba45b401a2f604f57c589417ab2b2eb:1` | version 1.6.0 |
 
 The file name qualifies the 8-char schema-digest short with the pin family
 because the same digest ships under both `tp1:` and `tp2:` encodings. Every

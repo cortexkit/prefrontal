@@ -129,7 +129,7 @@ pub const TOOL_SEMANTICS: u64 = 1;
 /// or a changed type or meaning.
 pub fn owned_version(name: &str) -> ToolVersion {
     match name {
-        ASK_TOOL_NAME => ToolVersion::new(1, 5, 1),
+        ASK_TOOL_NAME => ToolVersion::new(1, 6, 0),
         "athena" => ToolVersion::new(1, 2, 0),
         "board" => ToolVersion::new(1, 2, 1),
         "hire" => ToolVersion::new(3, 0, 1),

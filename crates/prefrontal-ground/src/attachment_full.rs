@@ -1,4 +1,4 @@
-use std::io::Cursor;
+use std::io::{BufRead, Cursor, Seek};
 use std::path::{Path, PathBuf};
 
 use image::{codecs::jpeg::JpegEncoder, imageops::FilterType, ImageFormat, ImageReader};
@@ -100,8 +100,37 @@ pub fn encode_full(
     source_mime: Option<&str>,
     source_name: Option<&str>,
 ) -> Result<EncodedAttachmentFull, String> {
+    encode(
+        Cursor::new(bytes),
+        bytes.len(),
+        source_mime,
+        source_name,
+        MAX_OUTPUT_BYTES,
+        false,
+    )
+    .map(|(encoded, _)| encoded)
+}
+
+/// Keep a fitting original at its original dimensions, or encode a smaller copy.
+/// Return the source dimensions too so the caller can disclose any resizing.
+pub fn encode_with_byte_budget(
+    input: impl BufRead + Seek,
+    size: usize,
+    max_bytes: usize,
+) -> Result<(EncodedAttachmentFull, (u32, u32)), String> {
+    encode(input, size, None, None, max_bytes, true)
+}
+
+fn encode(
+    mut input: impl BufRead + Seek,
+    size: usize,
+    source_mime: Option<&str>,
+    source_name: Option<&str>,
+    max_bytes: usize,
+    keep_large_dimensions: bool,
+) -> Result<(EncodedAttachmentFull, (u32, u32)), String> {
     let hint = format_hint(source_mime, source_name);
-    let reader = ImageReader::new(Cursor::new(bytes))
+    let reader = ImageReader::new(&mut input)
         .with_guessed_format()
         .map_err(|error| format!("unsupported image format {hint}: {error}"))?;
     let detected_format = reader.format();
@@ -113,20 +142,38 @@ pub fn encode_full(
     let detected_format =
         detected_format.ok_or_else(|| format!("unsupported image format {hint}"))?;
     let (source_width, source_height) = (decoded.width(), decoded.height());
-    if source_width <= MAX_LONG_EDGE
-        && source_height <= MAX_LONG_EDGE
-        && bytes.len() <= MAX_OUTPUT_BYTES
+    if size <= max_bytes
+        && (keep_large_dimensions
+            || (source_width <= MAX_LONG_EDGE && source_height <= MAX_LONG_EDGE))
     {
-        return Ok(EncodedAttachmentFull {
-            bytes: bytes.to_vec(),
-            mime: detected_format.to_mime_type().to_string(),
-            width: source_width,
-            height: source_height,
-            bounded: false,
-        });
+        let mut bytes = vec![0; size];
+        input
+            .rewind()
+            .and_then(|()| input.read_exact(&mut bytes))
+            .map_err(|err| err.to_string())?;
+        return Ok((
+            EncodedAttachmentFull {
+                bytes,
+                mime: detected_format.to_mime_type().to_string(),
+                width: source_width,
+                height: source_height,
+                bounded: false,
+            },
+            (source_width, source_height),
+        ));
     }
 
-    let bounded = decoded.thumbnail(MAX_LONG_EDGE, MAX_LONG_EDGE);
+    let bounded = if keep_large_dimensions {
+        // A byte-heavy original might already be below the app's long-edge cap.
+        // Do not enlarge it before trying to fit the smaller reply budget.
+        let shrink = |edge: u32| {
+            edge.saturating_sub((edge / 10).max(1))
+                .clamp(1, MAX_LONG_EDGE)
+        };
+        decoded.thumbnail(shrink(source_width), shrink(source_height))
+    } else {
+        decoded.thumbnail(MAX_LONG_EDGE, MAX_LONG_EDGE)
+    };
     let preserve_png = detected_format == ImageFormat::Png;
     // Every retry resamples the long-edge-bounded image once, so quality does not degrade
     // through a chain of repeated Lanczos passes.
@@ -146,23 +193,26 @@ pub fn encode_full(
                 .map_err(|error| format!("could not encode bounded JPEG: {error}"))?;
             (encoded, "image/jpeg")
         };
-        if encoded.len() <= MAX_OUTPUT_BYTES {
-            return Ok(EncodedAttachmentFull {
-                bytes: encoded,
-                mime: mime.to_string(),
-                width: candidate.width(),
-                height: candidate.height(),
-                bounded: true,
-            });
+        if encoded.len() <= max_bytes {
+            return Ok((
+                EncodedAttachmentFull {
+                    bytes: encoded,
+                    mime: mime.to_string(),
+                    width: candidate.width(),
+                    height: candidate.height(),
+                    bounded: true,
+                },
+                (source_width, source_height),
+            ));
         }
         let Some((width, height)) = next_bounded_dimensions(
             candidate.width(),
             candidate.height(),
             encoded.len(),
-            MAX_OUTPUT_BYTES,
+            max_bytes,
         ) else {
             return Err(format!(
-                "bounded image remains larger than {MAX_OUTPUT_BYTES} bytes"
+                "bounded image remains larger than {max_bytes} bytes"
             ));
         };
         resized = Some(bounded.resize_exact(width, height, FilterType::Lanczos3));

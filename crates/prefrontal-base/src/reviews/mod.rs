@@ -1131,24 +1131,7 @@ fn check_artifact_version(
 ) -> Result<(), ReviewError> {
     use sha2::{Digest, Sha256};
     let mime = record.mime.as_str();
-    let media = mime
-        .split(';')
-        .next()
-        .unwrap_or(mime)
-        .trim()
-        .to_ascii_lowercase();
-    let text = media.starts_with("text/")
-        || matches!(
-            media.as_str(),
-            "application/json"
-                | "application/xml"
-                | "application/yaml"
-                | "application/x-yaml"
-                | "application/toml"
-                | "application/javascript"
-        )
-        || media.ends_with("+json")
-        || media.ends_with("+xml");
+    let text = crate::artifacts_v2::is_text_media_type(&crate::artifacts_v2::media_type(mime));
     if record.kind != ArtifactKind::File || !text {
         return Err(ReviewError {
             code: "invalid_subject",

@@ -1361,17 +1361,25 @@ pub fn read_authorized_range(
     if available <= 0 {
         return Ok(Vec::new());
     }
+    read_open_range(open_authorized_file(record)?, offset, length.min(available))
+}
+
+/// Open the bytes of a record whose read authority has already been checked.
+pub fn open_authorized_file(record: &ArtifactRecord) -> Result<File, ArtifactOpError> {
+    if record.kind != ArtifactKind::File {
+        return Err(not_byte_backed(&record.artifact_id));
+    }
     let root = artifact_store_location();
-    let limit = length.min(available);
-    if record.sealed {
+    let path = if record.sealed {
         let digest = record
             .digest
             .as_deref()
             .ok_or_else(|| ArtifactOpError::store("sealed file artifact has no digest"))?;
-        read_file_range(&cas_path(&root, digest), offset, limit)
+        cas_path(&root, digest)
     } else {
-        read_staging_range(&root, &record.artifact_id, offset, limit)
-    }
+        staging_path(&root, &record.artifact_id)
+    };
+    File::open(path).map_err(ArtifactOpError::store)
 }
 
 /// Content-addressed storage uses BLAKE3, not the phone's SHA-256 integrity checksum.
@@ -1814,6 +1822,30 @@ fn refined_agent_file_mime(
     }
 }
 
+/// Normalize a MIME type for classification, keeping the original for display.
+pub fn media_type(mime: &str) -> String {
+    mime.split(';')
+        .next()
+        .unwrap_or(mime)
+        .trim()
+        .to_ascii_lowercase()
+}
+
+pub fn is_text_media_type(media: &str) -> bool {
+    media.starts_with("text/")
+        || matches!(
+            media,
+            "application/json"
+                | "application/xml"
+                | "application/yaml"
+                | "application/x-yaml"
+                | "application/toml"
+                | "application/javascript"
+        )
+        || media.ends_with("+json")
+        || media.ends_with("+xml")
+}
+
 /// Text extension overrides shared by agent artifact storage and runner-hosted attachment tools.
 pub fn text_mime_for_path(path: &Path) -> Option<&'static str> {
     let extension = path.extension()?.to_str()?.to_ascii_lowercase();
@@ -2176,7 +2208,18 @@ fn read_staging_range(
 }
 
 fn read_file_range(path: &Path, offset: i64, byte_count: i64) -> Result<Vec<u8>, ArtifactOpError> {
-    let mut file = File::open(path).map_err(ArtifactOpError::store)?;
+    read_open_range(
+        File::open(path).map_err(ArtifactOpError::store)?,
+        offset,
+        byte_count,
+    )
+}
+
+fn read_open_range(
+    mut file: File,
+    offset: i64,
+    byte_count: i64,
+) -> Result<Vec<u8>, ArtifactOpError> {
     file.seek(SeekFrom::Start(offset as u64))
         .map_err(ArtifactOpError::store)?;
     let mut bytes = vec![0_u8; byte_count as usize];

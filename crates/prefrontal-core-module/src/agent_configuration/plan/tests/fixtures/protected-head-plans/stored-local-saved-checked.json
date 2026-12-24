@@ -1569,7 +1569,7 @@
       "capabilities": [
         "prefrontal:runner_head_tools/v1"
       ],
-      "description": "Ask your task-giver a question, or manage your asks. action defaults to create. From a worker, create blocks until the parent answers; from a head it parks for the user (for a hired Fonso, for the Fonso it reports to) and returns at once.\n- A question: question, plus options when the likely answers are known.\n- A decision also takes default_decision, why_it_matters, scope, context and reversibility. Use it when silence should act, when the action can't be undone, and to get a proposal, plan or design approved. The proposal goes in context or an attached file, never only in chat. Example: question \"Post the drafted reply to the review on the login pull request?\", options [\"Post the reply\", \"Hold the reply\"], default_decision \"Hold the reply\", why_it_matters \"The reply is public and appears under the project's GitHub account.\", scope \"One public pull request\", reversibility 0.3, attachments: the draft. Edits are asked for in chat, not with a third option.\n- A form: title and questions (1-6 across rounds), each with an id, a kind (single, multi, text, long_text or number) and a recommended answer, which silence uses. A form holds several questions about one decision or subject; separate concerns are separate asks. To get a document approved, attach it as Markdown, put the verdict (Approve or Request changes) first and one question per open question (the user can't answer a question that sits inside the document), and leave reversibility out so the ask waits for the user.\n- list {state?}; read {id} (entries or query show older clarification entries in full); update changes only the fields it sends (follow_up: true reopens an answered form with 1-3 new questions); dismiss {id, resolution}; append {id, text} answers a clarification.\n- answer {id, answer or answers} and escalate {id, note}: an ask that a Fonso reporting to you routed to you. Answer it yourself when you can decide; escalate passes it to the user with your note, and a copy of the user's answer comes back to you.",
+      "description": "Ask your task-giver a question, or manage your asks. action defaults to create. From a worker, create blocks until the parent answers; from a head it parks for the user (for a hired Fonso, for the Fonso it reports to) and returns at once.\n- A question: question, plus options when the likely answers are known.\n- A decision also takes default_decision, why_it_matters, scope, context and reversibility. Use it when silence should act, when the action can't be undone, and to get a proposal, plan or design approved. The proposal goes in context or an attached file, never only in chat. Example: question \"Post the drafted reply to the review on the login pull request?\", options [\"Post the reply\", \"Hold the reply\"], default_decision \"Hold the reply\", why_it_matters \"The reply is public and appears under the project's GitHub account.\", scope \"One public pull request\", reversibility 0.3, attachments: the draft. Edits are asked for in chat, not with a third option.\n- A form: title and questions (1-6 across rounds), each with an id, a kind (single, multi, text, long_text or number) and a recommended answer, which silence uses. A form holds several questions about one decision or subject; separate concerns are separate asks. To get a document approved, attach it as Markdown, put the verdict (Approve or Request changes) first and one question per open question (the user can't answer a question that sits inside the document), and leave reversibility out so the ask waits for the user.\n- list {state?}; read {id} (entries or query show older clarification entries in full, attachment opens one attached file); update changes only the fields it sends (follow_up: true reopens an answered form with 1-3 new questions); dismiss {id, resolution}; append {id, text} answers a clarification.\n- answer {id, answer or answers} and escalate {id, note}: an ask that a Fonso reporting to you routed to you. Answer it yourself when you can decide; escalate passes it to the user with your note, and a copy of the user's answer comes back to you.",
       "input_schema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "additionalProperties": false,
@@ -1600,6 +1600,10 @@
           "answers": {
             "description": "answer: your answers to a form routed to you, by question id",
             "type": "object"
+          },
+          "attachment": {
+            "description": "read: the art_ id of one attached file, to get its content (text or an image)",
+            "type": "string"
           },
           "attachments": {
             "description": "what the user would open to decide; attach it, never paste it into the text: file paths, URLs or artifact ids, as strings or {path}/{url}/{artifact_id} objects. Issue and pull request links in the text are added automatically; files are not. A file is a copy, refreshed when you write on the ask again.",
@@ -1852,9 +1856,9 @@
       "module": "prefrontal",
       "name": "ask",
       "result_format": "tool-result/v1",
-      "schema_digest": "b7730c6ca14ebce88fb13624c3c4f71e327a47aa29838c1ddb4aef7152fd1e1b",
+      "schema_digest": "95fbf787b28a290b7244d6b17f37b5c30ba45b401a2f604f57c589417ab2b2eb",
       "semantics": 1,
-      "version": "1.5.1"
+      "version": "1.6.0"
     },
     "ast_grep_replace": {
       "capabilities": [

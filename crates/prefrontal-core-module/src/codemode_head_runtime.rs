@@ -223,6 +223,13 @@ pub(super) fn text(reply: Value) -> Result<String, ErrorBody> {
 pub(super) struct ProgramReply {
     pub text: String,
     pub structured: Option<Value>,
+    pub attachment: Option<AttachmentBody>,
+}
+
+#[derive(Debug)]
+pub(super) enum AttachmentBody {
+    Text,
+    Image { mime: String, bytes: Vec<u8> },
 }
 
 impl ProgramReply {
@@ -236,6 +243,7 @@ impl ProgramReply {
         Self {
             text,
             structured: None,
+            attachment: None,
         }
     }
 
@@ -243,6 +251,7 @@ impl ProgramReply {
         Self {
             text,
             structured: Some(structured),
+            attachment: None,
         }
     }
 
