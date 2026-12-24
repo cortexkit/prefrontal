@@ -42,12 +42,37 @@ warm-commands = [
 
 # Test/dev binaries carry line-tables only: full debuginfo dominated macOS link
 # time across ~60 test binaries, and backtraces keep file:line either way.
-# The normal release profile is untouched.
 [profile.dev]
 debug = "line-tables-only"
 
 [profile.test]
 debug = "line-tables-only"
+
+# Our large crates are built for size. Measured on Linux x64 on 24 December 2026
+# against the default settings: the program shrinks from 222 to 130 MB and its
+# ZIP from 83 to 48 MB, for about 5% more processor time in pure JSON work and
+# none under load. One codegen unit keeps a single copy of each generic function;
+# without it, size-optimized code is a quarter slower at JSON.
+[profile.release]
+codegen-units = 1
+
+[profile.release.package.prefrontal-core-module]
+opt-level = "s"
+
+[profile.release.package.prefrontal-base]
+opt-level = "s"
+
+[profile.release.package.prefrontal-campaign]
+opt-level = "s"
+
+[profile.release.package.prefrontal-runners]
+opt-level = "s"
+
+[profile.release.package.prefrontal-ground]
+opt-level = "s"
+
+[profile.release.package.prefrontal-core-store]
+opt-level = "s"
 
 # Heap profiles need function names without increasing normal release artifacts.
 [profile.release-heapprof]
