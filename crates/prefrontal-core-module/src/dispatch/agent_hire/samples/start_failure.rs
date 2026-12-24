@@ -189,6 +189,123 @@ async fn a_failed_direct_start_shows_in_the_fleet_and_in_the_details() {
     assert!(deferred_details_status(&f, agent).await.is_null());
 }
 
+/// A running Fonso whose persona needs a module that the person hasn't allowed
+/// says so on the home page and on its own page, until the hold ends.
+#[tokio::test]
+async fn a_fonso_held_for_a_module_shows_it_in_the_fleet_and_in_the_details() {
+    use prefrontal_base::fetch_plan::required::{Unserved, UnservedReason};
+    use prefrontal_core_store::user_notice::UserNoticeContent;
+
+    let _persona =
+        prefrontal_core_module::agent_configuration::test_support::use_configuration_fixture(true);
+    let f = Fixture::new();
+    let hired = hire_cases::capture(
+        &f,
+        &mut Samples::new(),
+        "hired",
+        &hire_cases::route("ck-desktop", true, false),
+        hire_cases::params("needs-key-guard", json!({"project_id":PROJECT})),
+        RunnerReply::Accept,
+    )
+    .await;
+    assert_eq!(hired["state"], "started");
+    let agent = hired["agent_id"].as_str().unwrap();
+    let mut module = ModuleHarness::start(|_| f.handler.clone(), std::iter::empty()).await;
+    let phone = module
+        .bind_route(
+            RouteBindRequest::new(
+                RouteHandle::detached(12, 1),
+                RouteTarget::ManagementSurface {
+                    module_id: prefrontal_core::MODULE_ID.into(),
+                },
+                BindIdentity::new("fed-phone:details", "held-for-module"),
+            )
+            .with_principal(callosum()),
+        )
+        .await;
+    let notice = UserNoticeContent {
+        severity: "attention".into(),
+        key: None,
+        title: "{name} waits for a module that you haven't allowed.".into(),
+        body: None,
+        attachments: None,
+    };
+    let view = f.manager().fleet_view();
+    let mut samples = Samples::new();
+    for (fleet, details, reason, card) in [
+        (
+            "fleet-waiting-for-permission",
+            "details-waiting-for-permission",
+            Some(UnservedReason::WaitingForPermission),
+            Some("el_00000000000000000001"),
+        ),
+        (
+            "fleet-not-allowed",
+            "details-not-allowed",
+            Some(UnservedReason::NotAllowed),
+            None,
+        ),
+        ("fleet-runs-again", "details-runs-again", None, None),
+    ] {
+        view.refresh_now().await;
+        let before = view.snapshot().version();
+        let expected = match reason {
+            Some(reason) => {
+                let missing = Unserved::new("key-guard:step_transform_provider/v2")
+                    .by("key-guard")
+                    .because(reason)
+                    .with_card(card);
+                f.store()
+                    .hold_head_for_module(agent, &missing.detail(), &notice, AT)
+                    .unwrap();
+                let mut expected =
+                    json!({"state":"waiting","code":reason.as_str(),"text":missing.message()});
+                if let Some(card) = card {
+                    expected["card_id"] = json!(card);
+                }
+                expected
+            }
+            None => {
+                f.store().release_head_module_hold(agent, AT).unwrap();
+                Value::Null
+            }
+        };
+        view.refresh_now().await;
+        // A watch of the fleet hears of each change.
+        let changes = view.snapshot().changes_since(before).unwrap();
+        assert_eq!(changes[0]["agentId"], agent);
+        assert_eq!(changes[0].get("status"), Some(&expected));
+        for (name, method, params) in [
+            (fleet, "fleet.status", json!({})),
+            (details, "agent.details", json!({"agentId":agent})),
+        ] {
+            let reply =
+                app_reads::capture(&mut module, phone, &mut samples, name, method, params).await;
+            let row = match method {
+                "fleet.status" => &reply["result"]["agents"][0],
+                _ => &reply["result"],
+            };
+            assert_eq!(row["status"], expected, "{name}");
+        }
+    }
+    module.shutdown().await;
+
+    let mut samples = serde_json::to_value(samples).unwrap();
+    normalize(&f, &mut samples);
+    for (name, sample) in samples.as_object_mut().unwrap() {
+        if name.starts_with("fleet-") {
+            sample["reply"]["result"]["token"] = json!("opaque-view-token");
+        }
+    }
+    let text = format!("{}\n", serde_json::to_string_pretty(&samples).unwrap());
+    let file = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-vectors/held-for-module-v1/samples.json");
+    if std::env::var_os("UPDATE_HELD_FOR_MODULE_VECTORS").is_some() {
+        std::fs::write(&file, &text).unwrap();
+    }
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+}
+
 /// `agent.details` of a hired Fonso whose start waits for a module.
 pub(crate) async fn capture_agent_details() -> Value {
     let (f, agent, publish) = deferred_operator_hire("claude-opus-4-7").await;

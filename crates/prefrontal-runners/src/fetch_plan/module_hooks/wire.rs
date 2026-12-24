@@ -17,8 +17,9 @@ const FIRST_PARTY: &str = "first_party";
 /// The plan member with what the person allowed modules to replace.
 pub const USER_GRANTS: &str = "user_grants";
 
-/// A runner with this group takes a grant to replace a person's message, and a
-/// hook that only reads. An older one refuses the whole plan.
+/// A runner with this group takes a grant to replace a person's message, a hook
+/// that only reads, and one that reads a result's structured data. An older one
+/// refuses the whole plan.
 pub const PRE_USER_REPLACE: &str = "pre_user_replace";
 
 /// The module's `hooks` list: `None` when its manifest has none, an error when
@@ -64,6 +65,7 @@ fn answers_with_ops(subscription: &Value) -> bool {
 /// Whether a runner without [`PRE_USER_REPLACE`] refuses this subscription.
 pub(in crate::fetch_plan) fn needs_new_runner(subscription: &Value) -> bool {
     subscription["hook"] == "pre_user" && has_op(subscription, "replace")
+        || subscription["reads_structured"] == true
         || has_op(subscription, "replace_structured")
         || answers_with_ops(subscription)
             && subscription["ops"].as_array().is_some_and(Vec::is_empty)

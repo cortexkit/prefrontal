@@ -680,6 +680,7 @@ fn normalize(fixture: &Fixture, value: &mut Value) {
         "fleet-hired-agents",
         "fleet-reporting-tree",
         "fleet-start-failed",
+        "fleet-waiting-for-permission",
     ]
     .iter()
     .filter_map(|name| value[*name]["reply"]["result"]["agents"].as_array())

@@ -291,6 +291,18 @@ async fn an_older_runner_gets_no_plan_that_it_would_refuse() {
     assert_eq!(unserved.module.as_deref(), Some("masks"));
     assert_eq!(unserved.reason, Some(UnservedReason::HookNotRun));
     assert!(!unserved.retryable());
+
+    // Its results would reach the model unchecked if the hook went without
+    // their structured data.
+    let results = json!([{"hook":"post_tool","ops":["replace"]}]);
+    computer.answers[1] = yes("masks", results.clone(), 20);
+    computer.entries[1] = entry("masks", results);
+    let mut structured = declared("post_tool", &["replace"], "refuse");
+    computer.declares[1].1 = json!([structured]);
+    assert!(computer.compose(true).await.is_ok());
+    structured["reads_structured"] = json!(true);
+    computer.declares[1].1 = json!([structured]);
+    assert!(computer.compose(true).await.is_err());
 }
 
 #[tokio::test(start_paused = true)]
