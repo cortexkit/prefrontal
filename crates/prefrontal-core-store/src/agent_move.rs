@@ -115,6 +115,21 @@ pub struct MoveHeader {
     /// the head then hears only what is posted after it arrives.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rooms_told: Option<RoomsTold>,
+    /// The scope that the head's session was last run under. Older sources
+    /// omit it; the head then gets a scope of the destination's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head_scope: Option<HeadScope>,
+}
+
+/// A runner keeps a chat under the scope that opened it, follows only later
+/// epochs of that scope, and runs the person's own messages under it as well.
+/// So the scope keeps its ref for as long as the chat lives, on whatever
+/// computer that is.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+pub struct HeadScope {
+    #[serde(rename = "ref")]
+    pub scope_ref: String,
+    pub epoch: u64,
 }
 
 /// Every computer has its own copy of a shared room, so the cut carries no room
@@ -503,9 +518,11 @@ fn begin(
         inbox_hold_started_at_ms: None,
         counts: Default::default(),
         rooms_told: None,
+        head_scope: None,
     };
     if header.carries_configuration() {
         header.rooms_told = Some(rooms::told(tx, agent)?);
+        header.head_scope = crate::session_scope::live_head_scope(tx, agent)?;
     }
     let members = match membership::select(tx, &header)? {
         Ok(members) => members,

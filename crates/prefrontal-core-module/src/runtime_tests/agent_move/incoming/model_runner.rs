@@ -165,6 +165,36 @@ async fn model_runner_move_takes_the_frozen_scope_and_sends_the_plan_as_pending(
     assert!(!b.store.agent_move_reserved(AGENT).unwrap());
 }
 
+/// The runner keeps the chat under the scope that opened it and runs the
+/// person's own messages under it too, before core has sent anything. So the
+/// scope has to be the chat's from its first publishing here on.
+#[tokio::test]
+async fn a_moved_head_arrives_with_the_scope_its_chat_was_opened_under() {
+    let (a, b) = two_stores();
+    a.store.register_head_session_scope(AGENT, 10).unwrap();
+    a.sql(&format!(
+        "UPDATE session_scope SET scope_ref='{FROZEN_REF}',scope_epoch={FROZEN_EPOCH},epoch_floor={FROZEN_EPOCH}
+          WHERE agent_id='{AGENT}'"
+    ));
+    let (_, door) = export(&a, CUT).await;
+    let receiver = Receiver::new(&b);
+    let runner = ModelRunner::new(&b, core_owner());
+    *receiver.model_runner.lock().unwrap() = Some(runner.clone());
+    for op in ["agent_data.import", "agent_data.activate"] {
+        receive(&b, &door, &receiver, op, CUT).await.unwrap();
+    }
+
+    let scope = b.store.session_scope_for_agent(AGENT).unwrap().unwrap();
+    assert_eq!(scope.scope_ref, FROZEN_REF);
+    assert!(scope.scope_epoch > FROZEN_EPOCH);
+    assert_eq!(
+        *runner.calls.lock().unwrap(),
+        ["session.baseline", "session.refresh"],
+        "the runner had nothing to refuse"
+    );
+    assert_eq!(receiver.scope_changes.load(SeqCst), 0);
+}
+
 #[tokio::test]
 async fn model_runner_gets_a_new_plan_after_it_refused_a_stale_one() {
     let (a, b) = two_stores();

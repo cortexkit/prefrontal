@@ -27,6 +27,7 @@ pub(super) fn header() -> MoveHeader {
         inbox_hold_started_at_ms: None,
         counts: BTreeMap::from([("runner_head_binding".into(), 1)]),
         rooms_told: None,
+        head_scope: None,
     }
 }
 

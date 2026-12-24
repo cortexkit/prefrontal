@@ -33,6 +33,13 @@ the head every later post from its own copy of the room. A computer that doesn't
 know the member ignores it. When it is missing, because the source is older, the
 head hears only the posts from its takeover on.
 
+The header member `head_scope` comes with `/3` and `/4`, too:
+`{"ref": …, "epoch": …}`, the scope that the head's chat runs under on the
+source. A runner keeps a chat under the scope that opened it and follows only
+later epochs, so the destination publishes the same `ref` at an epoch above
+every one that either computer used. When it is missing, the destination uses a
+scope of its own.
+
 Prefrontal is a required participant: `describe` omits `optional` because
 Prefrontal runs on every computer an agent can move to. If Prefrontal has data
 to carry and is missing on the destination, the move aborts. Do not mark

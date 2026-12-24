@@ -476,6 +476,9 @@ impl AlfonsoCoreStore {
             tx.execute("DELETE FROM agent_move_incoming_blob WHERE cut_id=?1", [cut])?;
             queue_stage_removal(&tx, &stage.staged_name)?;
             crate::session_scope::refresh_agent_scope_tx(&tx, agent, now)?;
+            if let Some(scope) = &header.head_scope {
+                crate::session_scope::continue_head_scope(&tx, agent, scope, now)?;
+            }
             tx.commit_at(now)?;
             Ok(Ok(rooms_told))
         })

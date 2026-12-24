@@ -734,6 +734,91 @@ pub(crate) fn refresh_agent_scope_tx(
     }
 }
 
+/// The scope a head's session runs under now, as a move carries it.
+pub(crate) fn live_head_scope(
+    connection: &Connection,
+    agent_id: &str,
+) -> rusqlite::Result<Option<crate::agent_move::HeadScope>> {
+    Ok(load_by(connection, "agent_id", agent_id)?
+        .filter(|row| row.kind == SessionScopeKind::Head && row.removed_at.is_none())
+        .map(|row| crate::agent_move::HeadScope {
+            scope_ref: row.scope_ref,
+            epoch: row.scope_epoch,
+        }))
+}
+
+/// Give a head that arrives here the scope its session came with. The head
+/// keeps this computer's own scope when the ref has another shape than the
+/// ones core mints, because the daemon would refuse every scope published
+/// beside it, or when another scope here already holds it.
+pub(crate) fn continue_head_scope(
+    connection: &Connection,
+    agent_id: &str,
+    scope: &crate::agent_move::HeadScope,
+    now: i64,
+) -> rusqlite::Result<bool> {
+    let minted_shape = scope.scope_ref.len() == 32
+        && scope
+            .scope_ref
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'));
+    Ok(minted_shape && rekey_head_scope(connection, agent_id, &scope.scope_ref, scope.epoch, now)?)
+}
+
+/// See [`AlfonsoCoreStore::adopt_frozen_head_scope`]. Call it inside a
+/// transaction: the ref changes under rows that reference it, so foreign keys
+/// are checked at commit.
+fn rekey_head_scope(
+    connection: &Connection,
+    agent_id: &str,
+    frozen_ref: &str,
+    frozen_epoch: u64,
+    now: i64,
+) -> rusqlite::Result<bool> {
+    let frozen_epoch = crate::sql_int::bind(frozen_epoch)?;
+    let Some(row) = load_by(connection, "agent_id", agent_id)?
+        .filter(|row| row.kind == SessionScopeKind::Head && row.removed_at.is_none())
+    else {
+        return Ok(false);
+    };
+    if row.scope_ref != frozen_ref
+        && connection
+            .query_row(
+                "SELECT 1 FROM session_scope WHERE scope_ref=?1",
+                [frozen_ref],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some()
+    {
+        return Ok(false);
+    }
+    connection.pragma_update(None, "defer_foreign_keys", "ON")?;
+    connection.execute(
+        "UPDATE session_scope
+            SET scope_epoch = MAX(scope_epoch, epoch_floor, ?3, COALESCE((SELECT scope_epoch FROM head_scope_registration WHERE scope_ref = ?1), 0)) + 1,
+                epoch_floor = MAX(scope_epoch, epoch_floor, ?3, COALESCE((SELECT scope_epoch FROM head_scope_registration WHERE scope_ref = ?1), 0)) + 1,
+                bind_proof_sha256 = NULL, updated_at = ?4
+          WHERE scope_ref = ?1",
+        params![row.scope_ref, frozen_ref, frozen_epoch, now],
+    )?;
+    connection.execute(
+        "DELETE FROM head_scope_registration WHERE scope_ref = ?1",
+        [&row.scope_ref],
+    )?;
+    if row.scope_ref != frozen_ref {
+        connection.execute(
+            "UPDATE session_scope SET scope_ref = ?2 WHERE scope_ref = ?1",
+            params![row.scope_ref, frozen_ref],
+        )?;
+        connection.execute(
+            "UPDATE session_scope SET parent_ref = ?2, updated_at = ?3 WHERE parent_ref = ?1",
+            params![row.scope_ref, frozen_ref, now],
+        )?;
+    }
+    Ok(true)
+}
+
 pub(crate) fn bound_session_conflicts(
     c: &Connection,
     agent_id: &str,
@@ -1125,54 +1210,15 @@ impl AlfonsoCoreStore {
         now: i64,
     ) -> Result<bool, CoreStoreError> {
         self.with_conn(|connection| {
-            let frozen_epoch = crate::sql_int::bind(frozen_epoch)?;
             let tx = rusqlite::Transaction::new_unchecked(
                 connection,
                 rusqlite::TransactionBehavior::Immediate,
             )?;
-            let Some(row) = load_by(&tx, "agent_id", agent_id)?.filter(|row| {
-                row.kind == SessionScopeKind::Head && row.removed_at.is_none()
-            }) else {
-                return Ok(false);
-            };
-            if row.scope_ref != frozen_ref
-                && tx
-                    .query_row(
-                        "SELECT 1 FROM session_scope WHERE scope_ref=?1",
-                        [frozen_ref],
-                        |_| Ok(()),
-                    )
-                    .optional()?
-                    .is_some()
-            {
-                return Ok(false);
+            let taken = rekey_head_scope(&tx, agent_id, frozen_ref, frozen_epoch, now)?;
+            if taken {
+                tx.commit()?;
             }
-            // The ref changes under rows that reference it; check them at commit.
-            tx.pragma_update(None, "defer_foreign_keys", "ON")?;
-            tx.execute(
-                "UPDATE session_scope
-                    SET scope_epoch = MAX(scope_epoch, epoch_floor, ?3, COALESCE((SELECT scope_epoch FROM head_scope_registration WHERE scope_ref = ?1), 0)) + 1,
-                        epoch_floor = MAX(scope_epoch, epoch_floor, ?3, COALESCE((SELECT scope_epoch FROM head_scope_registration WHERE scope_ref = ?1), 0)) + 1,
-                        bind_proof_sha256 = NULL, updated_at = ?4
-                  WHERE scope_ref = ?1",
-                params![row.scope_ref, frozen_ref, frozen_epoch, now],
-            )?;
-            tx.execute(
-                "DELETE FROM head_scope_registration WHERE scope_ref = ?1",
-                [&row.scope_ref],
-            )?;
-            if row.scope_ref != frozen_ref {
-                tx.execute(
-                    "UPDATE session_scope SET scope_ref = ?2 WHERE scope_ref = ?1",
-                    params![row.scope_ref, frozen_ref],
-                )?;
-                tx.execute(
-                    "UPDATE session_scope SET parent_ref = ?2, updated_at = ?3 WHERE parent_ref = ?1",
-                    params![row.scope_ref, frozen_ref, now],
-                )?;
-            }
-            tx.commit()?;
-            Ok(true)
+            Ok(taken)
         })
     }
 
@@ -3173,5 +3219,32 @@ mod tests {
             .store()
             .adopt_frozen_head_scope("no_such_agent", "e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0", 1, 22)
             .unwrap());
+    }
+
+    #[test]
+    fn an_arriving_head_takes_only_a_ref_of_the_shape_core_mints() {
+        const CARRIED: &str = "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0";
+        let fixture = Fixture::new("carried");
+        fixture.add_head("agent_head", "pj-a", "ses_head");
+        fixture.store().reconcile_session_scopes(5, WINDOW).unwrap();
+        let minted = fixture.head("agent_head").scope_ref;
+        let arrive = |scope_ref: &str| {
+            let scope = crate::agent_move::HeadScope {
+                scope_ref: scope_ref.into(),
+                epoch: 9,
+            };
+            fixture
+                .store()
+                .with_conn(|connection| continue_head_scope(connection, "agent_head", &scope, 20))
+                .unwrap()
+        };
+        for other in ["", "f0f0", &CARRIED.to_uppercase(), &format!("{CARRIED}0")] {
+            assert!(!arrive(other), "{other}");
+            assert_eq!(fixture.head("agent_head").scope_ref, minted, "{other}");
+        }
+        assert!(arrive(CARRIED));
+        let head = fixture.head("agent_head");
+        assert_eq!(head.scope_ref, CARRIED);
+        assert_eq!(head.scope_epoch, 10);
     }
 }

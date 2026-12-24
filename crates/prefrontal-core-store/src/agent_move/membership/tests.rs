@@ -163,6 +163,7 @@ fn a_message_that_continues_the_last_turn_does_not_move_with_its_head() {
         inbox_hold_started_at_ms: None,
         counts: BTreeMap::new(),
         rooms_told: None,
+        head_scope: None,
     };
     let moved = store
         .with_conn(|c| select(c, &header))
