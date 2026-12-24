@@ -264,7 +264,7 @@ impl WorkService {
             }
         }
         if !partial && (!left_out.is_empty() || !merged_with_changes.is_empty()) {
-            return Err(ManagerOpError::invalid("left_out and merged_with_changes select partial integration and require merged_ref and notes"));
+            return Err(ManagerOpError::invalid("left_out and merged_with_changes belong to a partial settlement: send them with git_effect_policy=\"partial\" and merged_ref, and with notes when files are left out"));
         }
         if accept_unintegrated && !has_notes {
             return Err(ManagerOpError {

@@ -19089,6 +19089,7 @@ async fn review_parent_answer_never_aborts_the_replacement_session() {
         let (item, mut request) =
             settle_automatic_partial_fixture(&rt, "bg_named_changes", None, true);
         request.as_object_mut().unwrap().remove("notes");
+        request["git_effect_policy"] = json!("partial");
         request["merged_with_changes"] = json!(["edit-a.txt", "edit-b.txt"]);
         rt.work_settle_op(request).await.unwrap();
         let record = rt.store.latest_settlement(&item).unwrap().unwrap();
