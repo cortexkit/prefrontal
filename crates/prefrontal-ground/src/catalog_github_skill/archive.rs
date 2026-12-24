@@ -70,7 +70,8 @@ impl Archives {
         let local = |error: io::Error| SourceError::because(Unavailable::Local, &error);
         // The client reads the usual proxy variables by default. A redirect could
         // lead to another host, so none is followed.
-        let client = reqwest::Client::builder()
+        let client = crate::internet_http::client_builder()
+            .map_err(|error| SourceError::because(Unavailable::Unreachable, &error))?
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(unreachable)?;

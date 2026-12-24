@@ -1,0 +1,8 @@
+[
+  {
+    "path": "crates/prefrontal-ground/src/internet_http/fixtures/loopback-key.pem",
+    "category": "pem-key",
+    "sha256": "b2369285810a2247959675fc116cdc54612761f80fc16af0a7a9b10808a1fd5f",
+    "reason": "The key of a server that a test starts on this computer. It was made for the test and signs for nothing else."
+  }
+]

@@ -121,6 +121,7 @@ pub mod heap_future;
 pub mod host_boot;
 pub mod host_scope;
 pub mod internal_docs;
+mod internet_http;
 pub mod jsonc;
 pub mod knowhow;
 pub mod launch_nonce;
