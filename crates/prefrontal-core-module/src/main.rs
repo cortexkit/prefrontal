@@ -193,7 +193,7 @@ use prefrontal_core_store::agent_registry::LocalMachineAdoption;
 #[cfg(test)]
 use prefrontal_core_store::dev_descriptor;
 use prefrontal_core_store::{AlfonsoCoreStore, AskAttachment};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::{json, Value};
 use subc_client_rs::{
     async_trait, config::ConfigView, BindDecision, HandlerOutcome, ModuleHandle, ModuleHandler,
