@@ -313,6 +313,7 @@ pub mod tests {
                 "--exact",
                 test.strip_prefix("prefrontal_core_module::")
                     .or_else(|| test.strip_prefix("prefrontal_base::"))
+                    .or_else(|| test.strip_prefix("prefrontal_runners::"))
                     .or_else(|| test.strip_prefix("prefrontal_ground::"))
                     .unwrap_or(test),
                 "--nocapture",

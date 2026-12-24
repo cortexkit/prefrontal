@@ -20,9 +20,9 @@ fn crates_root() -> &'static Path {
 // The persona consumer's own code. Other features' unwritten texts don't block
 // this declaration; the repository's release checks catch those.
 const PERSONA_CONSUMER_PATHS: &[&str] = &[
-    "prefrontal-base/src/catalog_package_persona",
-    "prefrontal-base/src/persona",
-    "prefrontal-base/src/fetch_plan/persona_tools.rs",
+    "prefrontal-runners/src/catalog_package_persona",
+    "prefrontal-runners/src/persona",
+    "prefrontal-runners/src/fetch_plan/persona_tools.rs",
 ];
 
 fn find_placeholder(path: &Path) -> io::Result<Option<PathBuf>> {
@@ -105,7 +105,7 @@ fn persona_declaration_refuses_placeholder_in_persona_ops() {
     let manifest = manifest(DEFAULT_MODULE_ID, &ProjectsRegistryConfig::default());
     let scratch = ScratchDir::new("persona-declaration");
     let crates = scratch.path().join("crates");
-    let relative = Path::new("prefrontal-base/src/persona").join("ops.rs");
+    let relative = Path::new("prefrontal-runners/src/persona").join("ops.rs");
     let ops = crates.join(&relative);
     let mut source = fs::read(crates_root().join(&relative)).unwrap();
     source.extend_from_slice(format!("\n// {ALF_PLACEHOLDER}: finish this message\n").as_bytes());

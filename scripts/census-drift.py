@@ -38,6 +38,7 @@ SCAN_GLOBS = [
     "crates/prefrontal-core-store/migrations/**/*.sql",
     "crates/prefrontal-core-module/src/**/*.rs",
     "crates/prefrontal-ground/src/**/*.rs",
+    "crates/prefrontal-runners/src/**/*.rs",
     "crates/prefrontal-base/src/**/*.rs",
     "crates/prefrontal-campaign/src/**/*.rs",
     "scripts/rust-test-gate.sh",

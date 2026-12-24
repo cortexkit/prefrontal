@@ -143,12 +143,12 @@ fn core_manifest_declares_routing_consumers_for_every_census_site() {
         ),
         (
             "mason",
-            "crates/prefrontal-base/src/llm_runner_consumer/service_items.rs:routing_select_input",
+            "crates/prefrontal-runners/src/llm_runner_consumer/service_items.rs:routing_select_input",
             prefrontal_core::module_name!(".mason"),
         ),
         (
             "sidekick",
-            "crates/prefrontal-base/src/llm_runner_consumer/service_items.rs:routing_select_input",
+            "crates/prefrontal-runners/src/llm_runner_consumer/service_items.rs:routing_select_input",
             prefrontal_core::module_name!(".sidekick"),
         ),
         (
@@ -178,17 +178,17 @@ fn core_manifest_declares_routing_consumers_for_every_census_site() {
         ),
         (
             "athena",
-            "crates/prefrontal-base/src/routing_cooldown.rs:model_reasoning_variants",
+            "crates/prefrontal-runners/src/routing_cooldown.rs:model_reasoning_variants",
             prefrontal_core::module_name!(".athena"),
         ),
         (
             "core",
-            "crates/prefrontal-base/src/routing_cooldown.rs:catalog_model_keys",
+            "crates/prefrontal-runners/src/routing_cooldown.rs:catalog_model_keys",
             prefrontal_core::module_name!(".wake"),
         ),
         (
             "core",
-            "crates/prefrontal-base/src/routing_cooldown.rs:available_models_text",
+            "crates/prefrontal-runners/src/routing_cooldown.rs:available_models_text",
             prefrontal_core::module_name!(".wake"),
         ),
     ]
@@ -199,17 +199,17 @@ fn core_manifest_declares_routing_consumers_for_every_census_site() {
     // Keep the list explicit so new forwarding paths still need review.
     let forwarding_sites = [
         "crates/prefrontal-core-module/src/scenario_routing.rs:select_scenario_route",
-        "crates/prefrontal-base/src/llm_runner_consumer/service_items.rs:routing_select_input",
-        "crates/prefrontal-base/src/llm_runner_consumer/continuation_account.rs:revalidate_worker_account",
+        "crates/prefrontal-runners/src/llm_runner_consumer/service_items.rs:routing_select_input",
+        "crates/prefrontal-runners/src/llm_runner_consumer/continuation_account.rs:revalidate_worker_account",
         "crates/prefrontal-core-module/src/manager_runtime.rs:core_oneshot_route_input",
-        "crates/prefrontal-base/src/routing_cooldown.rs:select_pinned_route",
-        "crates/prefrontal-base/src/routing_cooldown.rs:select_route_pin_only",
-        "crates/prefrontal-base/src/routing_cooldown.rs:select_route_reporting_pin",
-        "crates/prefrontal-base/src/routing_cooldown.rs:select_route_preferred",
-        "crates/prefrontal-base/src/routing_cooldown.rs:select_route_waiting",
-        "crates/prefrontal-base/src/sidekick/lanes/retry.rs:failover_route",
-        "crates/prefrontal-base/src/sidekick/lanes/retry.rs:next",
-        "crates/prefrontal-base/src/sidekick/lanes/retry.rs:reroute_tool_loop",
+        "crates/prefrontal-runners/src/routing_cooldown.rs:select_pinned_route",
+        "crates/prefrontal-runners/src/routing_cooldown.rs:select_route_pin_only",
+        "crates/prefrontal-runners/src/routing_cooldown.rs:select_route_reporting_pin",
+        "crates/prefrontal-runners/src/routing_cooldown.rs:select_route_preferred",
+        "crates/prefrontal-runners/src/routing_cooldown.rs:select_route_waiting",
+        "crates/prefrontal-runners/src/sidekick/lanes/retry.rs:failover_route",
+        "crates/prefrontal-runners/src/sidekick/lanes/retry.rs:next",
+        "crates/prefrontal-runners/src/sidekick/lanes/retry.rs:reroute_tool_loop",
         "crates/prefrontal-core-module/src/sidekick_lanes_runtime/silent_run.rs:reserve_and_move_silent_run",
         "crates/prefrontal-core-module/src/sidekick_lanes_runtime.rs:route",
         "crates/prefrontal-campaign/src/spec/runtime/rounds.rs:prepare_spec_evidence_regather_attempt",

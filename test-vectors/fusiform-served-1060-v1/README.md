@@ -14,7 +14,7 @@ Only these six cases carry the key, so the rest of the golden is not vendored:
 - the five `catalog.status` cases, which list the key in `served_facts`.
 
 Prefrontal does not read `rate.standby.per_second`. `catalog.get` pages are
-decoded by `get` in `crates/prefrontal-base/src/fusiform_catalog.rs`, which
+decoded by `get` in `crates/prefrontal-runners/src/fusiform_catalog.rs`, which
 keeps `catalog_version`, `resolved_at_ms`, and each model row. `catalog.status`
 goes through the shared envelope check and the `catalog_version` read. The
 compat test checks that every vendored case decodes to the same result as that

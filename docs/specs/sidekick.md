@@ -4,7 +4,7 @@ Status: shipped. Source of truth is the code; the paths below name where each be
 
 ## Purpose
 
-Sidekick runs one to six independent read-only tasks from a head or a worker and returns the answers in task order. It cannot edit files, run commands, builds or tests, or inspect live state. (`crates/prefrontal-base/src/worker_tools.rs`, `crates/prefrontal-base/src/sidekick/lanes/`)
+Sidekick runs one to six independent read-only tasks from a head or a worker and returns the answers in task order. It cannot edit files, run commands, builds or tests, or inspect live state. (`crates/prefrontal-runners/src/worker_tools.rs`, `crates/prefrontal-runners/src/sidekick/lanes/`)
 
 ## Call contract
 
@@ -15,7 +15,7 @@ Sidekick runs one to six independent read-only tasks from a head or a worker and
 
 ## Module-owned sessions
 
-- Under a module-owned worker scope, `tool.catalog` serves only `sidekick`. If the request includes a `system_text` item, the catalog includes `system_text` with the Sidekick instructions in `text` and `tool_names: ["sidekick"]`; otherwise it omits that field. The module session waits for the answer in the same call and cannot request background delivery. (`crates/prefrontal-base/src/forwarding_provider/mod.rs`, `crates/prefrontal-core-module/src/sidekick_module_call.rs`)
+- Under a module-owned worker scope, `tool.catalog` serves only `sidekick`. If the request includes a `system_text` item, the catalog includes `system_text` with the Sidekick instructions in `text` and `tool_names: ["sidekick"]`; otherwise it omits that field. The module session waits for the answer in the same call and cannot request background delivery. (`crates/prefrontal-runners/src/forwarding_provider/mod.rs`, `crates/prefrontal-core-module/src/sidekick_module_call.rs`)
 - The module can set `params.default_root` on the `sidekick` preset in its plan. The catalog refuses it unless it is an absolute path to an approved registered checkout of the project assigned to the session scope, or a linked worktree of one. For that scope, a task with no `root` uses the configured checkout; an explicit `root` takes precedence and must pass the same checks. If no default is configured, a root-less task still resolves the session folder to a checkout. Prefrontal head and worker sessions cannot set `default_root`. (`crates/prefrontal-core-module/src/sidekick_route.rs`, `crates/prefrontal-core-module/src/sidekick_lanes_runtime/roots.rs`)
 
 ## Lanes
@@ -28,7 +28,7 @@ Every lane runs its own session with read-only tools, a step guard, and up to th
 
 ## Binding
 
-- Each task binds to exactly one root. By default that is the caller checkout. A `root` is admitted only when it names a registered checkout of the caller workspace or a linked worktree of one, or the task worktree of the calling worker. Anything else is refused before the task runs and no session starts for it. A checkout named in task prose rebinds nothing. A review task resolves its revisions (`HEAD`, branch names, `staged`, `uncommitted`) and reads its diff in its root. (`crates/prefrontal-base/src/sidekick/lanes/`)
+- Each task binds to exactly one root. By default that is the caller checkout. A `root` is admitted only when it names a registered checkout of the caller workspace or a linked worktree of one, or the task worktree of the calling worker. Anything else is refused before the task runs and no session starts for it. A checkout named in task prose rebinds nothing. A review task resolves its revisions (`HEAD`, branch names, `staged`, `uncommitted`) and reads its diff in its root. (`crates/prefrontal-runners/src/sidekick/lanes/`)
 - Inside a session, history reads stay in the bound root. A read that names another checkout is refused.
 
 ## Answers file

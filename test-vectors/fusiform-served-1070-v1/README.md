@@ -17,7 +17,7 @@ Vendored cases:
   `served_facts`.
 
 `catalog.get` pages are decoded by `get` in
-`crates/prefrontal-base/src/fusiform_catalog.rs`, which keeps the rows and
+`crates/prefrontal-runners/src/fusiform_catalog.rs`, which keeps the rows and
 the window list. Campaign spend prices a call with the rates in force when the
 route is admitted (`Snapshot::rate_at`): inside a window that is the row's
 `rate.<role>.window.<name>`, never the plain rate, which is the rate outside

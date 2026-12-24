@@ -171,6 +171,10 @@ fn base_has_no_upward_campaign_edges() {
     let workspace: toml::Value = toml::from_str(include_str!("../../../Cargo.toml")).unwrap();
     for (name, manifest) in [
         ("ground", include_str!("../../prefrontal-ground/Cargo.toml")),
+        (
+            "runners",
+            include_str!("../../prefrontal-runners/Cargo.toml"),
+        ),
         ("base", include_str!("../../prefrontal-base/Cargo.toml")),
     ] {
         assert!(
@@ -203,7 +207,7 @@ fn base_has_no_upward_campaign_edges() {
     .is_empty());
 
     let mut violations = Vec::new();
-    for name in ["prefrontal-ground", "prefrontal-base"] {
+    for name in ["prefrontal-ground", "prefrontal-runners", "prefrontal-base"] {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("..")
             .join(name)

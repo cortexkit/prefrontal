@@ -19,6 +19,7 @@
 //! and one that closed is opened again under the run's parent epoch.
 
 use super::{error, HeadTools, Port, RouteLease};
+pub use crate::run_catalog::RunParentRoutes;
 use futures_util::future::FutureExt;
 use prefrontal_core_store::relay_record::RelayContext;
 use prefrontal_core_store::run_scope::RunScopeLifecycle;
@@ -34,26 +35,6 @@ use subc_protocol::ErrorBody;
 pub const ENSURE_WAIT: Duration = Duration::from_secs(5);
 /// How often a live run re-ensures its parent routes.
 pub const REFRESH_EVERY: Duration = Duration::from_secs(15);
-
-/// The head routes one codemode run depends on.
-pub struct RunParentRoutes {
-    pub run_id: String,
-    /// The head's relay context at the run's parent scope ref and epoch, never
-    /// a newer epoch: a provider refuses a parent route whose stamp differs
-    /// from the run's parent pointer.
-    pub context: RelayContext,
-    /// Providers whose tools the run's catalog lists.
-    pub providers: Vec<String>,
-    /// Time left until the run scope expires.
-    pub expires_in: Duration,
-}
-
-impl RunParentRoutes {
-    fn parent(&self) -> Option<(&str, u64)> {
-        let scope = self.context.scope.as_ref()?;
-        Some((scope["ref"].as_str()?, scope["scope_epoch"].as_u64()?))
-    }
-}
 
 /// Where the run's parent routes are ensured. A provider keys what a head
 /// holds (a claimed browser tab, for one) by the route the head's call arrived

@@ -7,8 +7,6 @@ use crate::llm_runner_consumer::service_items::route_identity_for_task;
 use crate::llm_runner_consumer::SESSION_SEND_FRAME_KEY;
 use crate::op_error::ManagerOpError;
 use crate::system_reminder::system_reminder;
-#[cfg(any(test, feature = "test-support"))]
-use crate::task_lifecycle::work_launch_items::INITIAL_PROMPT_UNDELIVERED;
 use crate::task_lifecycle::work_params::opt_str;
 use crate::task_lifecycle::work_prompt_items::is_terminal_state_token;
 use crate::task_lifecycle::work_prompt_items::resolve_model_key;
@@ -19,6 +17,8 @@ use crate::task_lifecycle::work_session_items::sanitize_broca_text;
 use crate::work_run_state::parse_llm_runner_run_state;
 use crate::work_run_state::worker_substrate;
 use crate::work_run_state::BROCA_CONTEXT_REVIVAL_KEY;
+#[cfg(any(test, feature = "test-support"))]
+use crate::worker_run_limits::INITIAL_PROMPT_UNDELIVERED;
 use crate::worktree::task_checkout::parse_worktree;
 use prefrontal_core::ask::types::AskRequest;
 use prefrontal_core::ask::types::SilencePolicyMode;

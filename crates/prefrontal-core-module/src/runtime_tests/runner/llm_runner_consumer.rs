@@ -3222,7 +3222,7 @@ macro_rules! llm_runner_consumer_manager_tests_items {
         assert_eq!(exact["messages"][0]["text"], "kept summary");
         assert_eq!(exact["fullContentUnavailable"], "source no longer contains message [17]");
         assert_eq!(*calls.lock().unwrap(), [None, Some(17), Some(17)]);
-        crate::llm_runner_consumer::full_message::tests::assert_unavailable_rendered(exact, 17).await;
+        prefrontal_base::test_support::full_message::assert_unavailable_rendered(exact, 17).await;
     }
 
 

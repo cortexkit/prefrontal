@@ -167,7 +167,7 @@ const TEST_DIRECTORIES: [&str; 4] = ["tests", "test", "__tests__", "runtime_test
 
 /// The manifest spells every site's token as a string literal; it is the
 /// table of call sites, not one of them.
-const MANIFEST_DIRECTORY: &str = "crates/prefrontal-base/src/inbox/manifest/";
+const MANIFEST_DIRECTORY: &str = "crates/prefrontal-runners/src/inbox/manifest/";
 
 fn in_test_directory(path: &str) -> bool {
     let mut components: Vec<&str> = path.split('/').collect();

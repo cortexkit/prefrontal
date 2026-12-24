@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use cortexkit_role_llm_runner::tool_routes::ToolRoutes;
 use prefrontal_core::manager::store::ManagerTaskStore;
-use prefrontal_core_store::agent_registry::{AgentRow, ResidenceState};
+use prefrontal_core_store::agent_registry::AgentRow;
 use prefrontal_core_store::run_scope::{
     NewOwnedRunScope, OwnedRunScope, RunScopeLifecycle, RunScopeOwner as StoredOwner,
 };
@@ -21,10 +21,14 @@ use serde_json::{json, Value};
 use subc_protocol::scope::{ScopeEnd, ScopeEndOutcome, ScopeRecordOutcome};
 use subc_protocol::{ErrorBody, Principal};
 
+pub use crate::agent_project::project_key;
+#[cfg(test)]
+use crate::agent_project::project_location;
 use crate::core_config::AppliedSettings;
 use crate::fetch_plan::{head_selection::HeadSelection, plan::SessionKind, tool_definitions};
 use crate::flow_relay::HeadScope;
 use crate::head_tools::{ObservedRunCatalog, ProviderAnswer};
+pub use crate::run_catalog::CatalogTool;
 use crate::runner_head_tools::{
     is_cerebellum_head_tool, is_plexus_head_search, is_plexus_head_search_capability,
     CEREBELLUM_HEAD_PROVIDER, PLEXUS_HEAD_PROVIDER,
@@ -119,19 +123,6 @@ struct CloseRequest {
     run_id: String,
     epoch: u64,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CatalogTool {
-    pub tool: String,
-    pub module: String,
-    pub op: String,
-    /// The tool's capability tags as its provider's catalog states them. They
-    /// are kept in the stored run catalog so the run's scope can list the
-    /// rich-UI carrier for tools with an interface view, and are never sent
-    /// to Basal ([`answer`] leaves them out).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub capabilities: Vec<String>,
-}
-
 /// A run catalog entry as Basal receives it: tool, module and op only.
 #[derive(Serialize)]
 struct AnsweredTool<'a> {
@@ -762,53 +753,6 @@ fn sidekick_owner(
         .map_err(store_error)?
         .filter(|row| row.removed_at.is_none() && row.scope_epoch == parent.scope_epoch)
         .filter(|row| row.agent_id.is_some() || row.task_id.is_some()))
-}
-
-pub fn project_key(
-    store: &AlfonsoCoreStore,
-    agent: &AgentRow,
-    scope: &SessionScopeRow,
-) -> Option<String> {
-    project_location(store, agent, scope).map(|(path, _)| path)
-}
-
-/// A private workspace carries the registered project ID instead of resolving
-/// that ID from the directory. Registered checkouts still use path resolution.
-pub(crate) fn project_location(
-    store: &AlfonsoCoreStore,
-    agent: &AgentRow,
-    scope: &SessionScopeRow,
-) -> Option<(String, Option<String>)> {
-    let residence = agent.residence.as_ref()?;
-    if residence.state != ResidenceState::Live {
-        return None;
-    }
-    // The residence is Live (checked above); the session is read through the
-    // shared Live-required extractor so the rule cannot drift.
-    let (harness, session) = crate::agent_registry_ops::live_residence_owner(agent)?;
-    if scope.bound_session.as_deref() != Some(format!("{harness}:{session}").as_str()) {
-        return None;
-    }
-    let address: Value = serde_json::from_str(&residence.address_json).ok()?;
-    let project_id = agent.project_id.as_deref()?;
-    if address["project_id"]
-        .as_str()
-        .is_some_and(|id| id != project_id)
-    {
-        return None;
-    }
-    if let Some(workspace) = crate::head_workspace::for_rootless_head(store, agent)
-        .inspect_err(|error| tracing::warn!(%error, agent_id = %agent.agent_id, "could not open private head workspace"))
-        .ok()?
-    {
-        return Some((workspace.path, Some(workspace.project_id)));
-    }
-    let (id, _, roots, working_root) = store.agent_project_information(&agent.agent_id).ok()??;
-    if id != project_id {
-        return None;
-    }
-    crate::project_information::working_or_single_root(&roots, working_root.as_deref())
-        .map(|path| (path.to_owned(), None))
 }
 
 fn answer(

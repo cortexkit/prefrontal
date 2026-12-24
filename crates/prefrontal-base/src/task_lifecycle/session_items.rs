@@ -3,18 +3,16 @@ use crate::llm_runner_consumer::LlmRunnerLineageRunState;
 use crate::llm_runner_consumer::LlmRunnerRunState;
 use crate::llm_runner_consumer::LlmRunnerStatusSnapshot;
 use crate::op_error::ManagerOpError;
-use crate::task_lifecycle::broca_resume::BrocaResumeCause;
 use crate::task_lifecycle::work_delivery_items::SUBSTRATE_TRANSFORM_UNAVAILABLE_BOUND_MS;
 use crate::work_run_state::parse_llm_runner_run_state;
 use crate::work_run_state::BROCA_CONTEXT_REVIVAL_KEY;
+pub use crate::work_run_state::{broca_context_revival, BrocaContextRevival};
 use crate::worktree::task_checkout::worktree_git_output;
 use prefrontal_core::manager::canonical::CanonicalMessage;
 use prefrontal_core::manager::canonical::CanonicalPart;
 use prefrontal_core::manager::session_status::CanonicalStatus;
 use prefrontal_core::manager::session_status::WaitingOn;
 use prefrontal_core::manager::task_record::ManagerTaskRecord;
-use serde::Deserialize;
-use serde::Serialize;
 use serde_json::json;
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -747,27 +745,6 @@ pub fn broca_policy_refusal(
 /// durable record (one fresh-session replacement can be pending at a time) and, like it, is
 /// not counted against the worker's three-resume budget.
 pub const BROCA_SCOPE_EPOCH_REVIVAL_KIND: &str = "scope_identity_changed";
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BrocaContextRevival {
-    pub run_id: String,
-    pub old_session: String,
-    pub new_session: String,
-    pub effect_id: String,
-    pub handoff: String,
-    pub cause: BrocaResumeCause,
-    pub delivery_pending: bool,
-    /// Gitignored paths the revival's preservation could not read and skipped, each with the
-    /// chmod command that restores access. Kept outside the handoff so work show lists them.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub unreadable_ignored_skipped: Vec<String>,
-}
-
-pub fn broca_context_revival(progress_json: Option<&str>) -> Option<BrocaContextRevival> {
-    let progress: Value = serde_json::from_str(progress_json?).ok()?;
-    serde_json::from_value(progress.get(BROCA_CONTEXT_REVIVAL_KEY)?.clone()).ok()
-}
 
 /// The recovery cause of a fresh session opened for an owner prompt to a mason core had
 /// stopped because its Broca session overflowed the model context. It shares the

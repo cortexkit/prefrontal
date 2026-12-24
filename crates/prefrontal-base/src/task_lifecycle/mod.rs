@@ -13,13 +13,14 @@ pub mod comparison_argument;
 pub mod deleted_texts;
 pub mod execution_facts;
 mod first_send_plan;
-pub(crate) mod inherited_capabilities;
+pub(crate) use crate::inherited_capabilities;
 pub mod launch_admission;
 pub(crate) mod mason_role;
 mod pinned_quota;
 mod recovery;
 pub mod retry_queue;
 mod run_overlay;
+pub mod runner_calls;
 mod runner_control_overlays;
 pub mod runner_wait;
 mod runtime;
@@ -38,9 +39,9 @@ mod worktree_include_notice;
 
 pub use recovery::{DeliveryBackfillScope, TaskLifecycle, TaskLifecycleRecoverySeam};
 mod diagnostics_task;
-pub(crate) use diagnostics_task::decode_run_state;
+pub(crate) use crate::work_run_state::decode_run_state;
 #[cfg(any(test, feature = "test-support"))]
-pub use diagnostics_task::RUN_STATE_PARSES;
+pub use crate::work_run_state::RUN_STATE_PARSES;
 pub use diagnostics_task::{diagnostics_task_record, parse_llm_runner_run_state};
 pub use runtime::task_lifecycle_methods;
 

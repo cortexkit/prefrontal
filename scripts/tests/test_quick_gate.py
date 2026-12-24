@@ -21,7 +21,7 @@ spec.loader.exec_module(gate)
 
 
 def metadata():
-    names = ("prefrontal-core-module", "prefrontal-ground", "prefrontal-base", "prefrontal-campaign", "prefrontal-core-store", "prefrontal-build-slot")
+    names = ("prefrontal-core-module", "prefrontal-ground", "prefrontal-runners", "prefrontal-base", "prefrontal-campaign", "prefrontal-core-store", "prefrontal-build-slot")
     return {"workspace_members": list(names), "packages": [
         {"id": name, "name": name, "manifest_path": str(ROOT / "crates" / name / "Cargo.toml"),
          "targets": [{"kind": ["bin" if name == "prefrontal-build-slot" else "lib"]}]}
@@ -119,7 +119,7 @@ class QuickGate(unittest.TestCase):
 
     def test_global_rust_diff_and_binary_only_crate(self):
         selection = gate.plan(metadata(), ["Cargo.lock"])
-        self.assertEqual(len(selection["targets"]), 6)
+        self.assertEqual(len(selection["targets"]), 7)
         self.assertIn({"package": "prefrontal-build-slot", "target": "--bins"}, selection["targets"])
         self.assertTrue(all("filter" not in target for target in selection["targets"]))
 

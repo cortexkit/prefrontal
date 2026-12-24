@@ -2671,7 +2671,7 @@ mod catalog_withdrawn {
     /// The recorded error of a stopped run, with the given progress and cause.
     fn stopped(steps: Option<u64>, cause: Option<&str>) -> Value {
         let wire: Value = serde_json::from_str(include_str!(
-            "../../../../prefrontal-base/test-vectors/runner-catalog-withdrawn.json"
+            "../../../../prefrontal-runners/test-vectors/runner-catalog-withdrawn.json"
         ))
         .unwrap();
         let mut status = wire["runs"][1]["status"].clone();

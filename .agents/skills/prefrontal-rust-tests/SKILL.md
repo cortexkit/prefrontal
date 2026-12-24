@@ -1,7 +1,7 @@
 ---
 name: Running prefrontal Rust tests
 description: How to run the right Rust tests in the prefrontal workspace from a mason worktree (targeted filters, serialized module lib, the consolidated e2e binary, fmt and census gates) and what never to run locally.
-keywords: rust test gate, cargo test, nextest, test-threads, e2e, census-drift, fmt, prefrontal-ground, prefrontal-base, prefrontal-campaign, prefrontal-core-module, prefrontal-core-store
+keywords: rust test gate, cargo test, nextest, test-threads, e2e, census-drift, fmt, prefrontal-ground, prefrontal-runners, prefrontal-base, prefrontal-campaign, prefrontal-core-module, prefrontal-core-store
 ---
 
 # Running prefrontal Rust tests
@@ -21,6 +21,7 @@ cargo test -q -p prefrontal-core-module --lib <filter> -- --test-threads=1
 cargo test -q -p prefrontal-core-store --lib <filter>
 cargo test -q -p prefrontal-core --lib <filter>
 cargo test -q -p prefrontal-ground --lib <filter>
+cargo test -q -p prefrontal-runners --lib <filter>
 cargo test -q -p prefrontal-base --lib <filter>
 cargo test -q -p prefrontal-campaign --lib <filter>
 ```

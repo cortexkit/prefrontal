@@ -21,4 +21,4 @@ Run `shasum -a 256 -c SHA256SUMS` inside each folder to verify its samples.
 
 Run `shasum -a 256 -c SHA256SUMS` inside each folder to verify its samples.
 
-`reply-method-v1` captures a single run across `say`, `text`, and explicit clearing, from live controls to persisted transcript reads. Replay tests are in `crates/prefrontal-base/src/llm_runner_consumer/broca_reply_method_tests.rs`.
+`reply-method-v1` captures a single run across `say`, `text`, and explicit clearing, from live controls to persisted transcript reads. Replay tests are in `crates/prefrontal-runners/src/llm_runner_consumer/broca_reply_method_tests.rs`.

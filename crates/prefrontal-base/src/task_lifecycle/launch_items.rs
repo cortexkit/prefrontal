@@ -1,4 +1,7 @@
 use crate::task_lifecycle::work_delivery_items::format_notice_time;
+pub use crate::worker_run_limits::{
+    INITIAL_PROMPT_RECONCILE_DEADLINE_MS, INITIAL_PROMPT_UNDELIVERED, WORKTREE_PREPARATION_STUCK,
+};
 use crate::worktree_runtime::service_items::WorktreePreparation;
 use prefrontal_core::effects::store::EffectStore;
 use prefrontal_core::effects::types::EffectIntent;
@@ -65,29 +68,12 @@ pub const FINALIZE_RECONCILE_DEADLINE_MS: i64 = 10 * 60_000;
 
 /// Keep the parent tool-metadata patch durable for a full day. Unlike the old in-process
 
-/// Wall-clock window the durable INITIAL-PROMPT effect (the worker's first task message) reconciles
-/// before giving up. Bounded (not never-give-up): a `running` task whose first prompt never lands has
-/// an escape: the zombie-start backstop fails it `zombie_start` (resumeAllowed) + aborts the bound
-/// session, so the parent/router can re-dispatch. (A finalization wake, by contrast, redrives forever
-/// because a terminal task has NO later path to re-emit it.) The zombie-start path is exempted while
-/// THIS intent is still unsettled, so a worker waiting for its first prompt is never killed early.
-pub const INITIAL_PROMPT_RECONCILE_DEADLINE_MS: i64 = 5 * 60_000;
-
 /// How long preparing a task's worktree (re-creating the directory and the copy-on-write
 /// cache hydration) may run before the task is failed as `worktree_preparation_stuck`.
 /// An explicit limit rather than a progress measure: hydration clones each cache
 /// directory with one copy-on-write call (minutes for a large `target/`), so there is no intermediate progress to observe. Six times the prompt-delivery
 /// deadline leaves room for a large tree on a heavily loaded host.
 pub const WORKTREE_PREPARATION_LIMIT_MS: i64 = 30 * 60_000;
-
-/// Terminal reason for a launch whose worktree preparation never finished (see
-/// `WORKTREE_PREPARATION_LIMIT_MS`). The worker session exists but was never prompted.
-pub const WORKTREE_PREPARATION_STUCK: &str = "worktree_preparation_stuck";
-
-/// Terminal reason for a running task whose first prompt was never delivered to its session:
-/// the initial-prompt effect settled terminal without delivery and the session produced no
-/// output. The host or its transport failed, not the model, so no route outcome is recorded.
-pub const INITIAL_PROMPT_UNDELIVERED: &str = "initial_prompt_undelivered";
 
 /// The launch path's decision for a bound task still `starting` after a non-durable
 /// initial-prompt attempt.

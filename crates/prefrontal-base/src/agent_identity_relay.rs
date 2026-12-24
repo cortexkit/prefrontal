@@ -24,7 +24,7 @@ mod create_recovery;
 pub use create_recovery::recover_local_creates;
 use create_recovery::{saved_create_refusal, CreateHeadError, CreateRefusalCode};
 
-pub const RELAY_TIMEOUT_MS: u64 = 4_000;
+pub use crate::catalog_install::RELAY_TIMEOUT_MS;
 pub const RELAY_LOCAL_WAIT_MS: u64 = 5_000;
 const CREATE_CLAIM_WAIT_MS: u64 = 7_000;
 const CREATE_CLAIM_RETRY_MS: u64 = 2_000;

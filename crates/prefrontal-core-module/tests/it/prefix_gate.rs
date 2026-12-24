@@ -358,7 +358,7 @@ fn sidekick_tool_reaches_the_module_lanes_engine() {
     assert!(runtime.contains("impl SidekickEngine for LanesEngine"));
     assert!(runtime.contains("run_lanes(&backend"));
     let engine = std::fs::read_to_string(
-        manifest_dir().join("../prefrontal-base/src/sidekick/lanes/run.rs"),
+        manifest_dir().join("../prefrontal-runners/src/sidekick/lanes/run.rs"),
     )
     .unwrap();
     assert!(engine.contains("pub async fn run_lanes<"));

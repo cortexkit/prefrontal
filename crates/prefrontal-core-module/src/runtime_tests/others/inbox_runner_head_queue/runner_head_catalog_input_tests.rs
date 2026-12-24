@@ -61,7 +61,7 @@ impl RunnerHeadSender for Runner {
 
 fn sample() -> Value {
     serde_json::from_str(include_str!(
-        "../../../../../prefrontal-base/test-vectors/runner-catalog-withdrawn.json"
+        "../../../../../prefrontal-runners/test-vectors/runner-catalog-withdrawn.json"
     ))
     .unwrap()
 }

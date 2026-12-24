@@ -160,7 +160,7 @@ fn sample(index: usize, member: &str) -> Value {
     // The pinned runner fragments omit the reply envelope. The port provides
     // that envelope; individual tests add only correlation or a synthetic control.
     let wire: Value = serde_json::from_str(include_str!(
-        "../../../../prefrontal-base/test-vectors/runner-catalog-withdrawn.json"
+        "../../../../prefrontal-runners/test-vectors/runner-catalog-withdrawn.json"
     ))
     .unwrap();
     wire["runs"][index][member].clone()

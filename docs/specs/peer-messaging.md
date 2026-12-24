@@ -1,9 +1,9 @@
 # Peer messaging
 
-Status: shipped. (`crates/prefrontal-base/src/runner_head_tools.rs`, `catalog_tools`)
+Status: shipped. (`crates/prefrontal-runners/src/runner_head_tools.rs`, `catalog_tools`)
 
 ## Purpose
-Peer messaging lets a head find registry peers, send asynchronous cross-project messages, and inspect a session-authorized inbox. Core serves the tools and resolves peers from the live registry. (`crates/prefrontal-base/src/runner_head_tools.rs`, `crates/prefrontal-core-module/src/dispatch.rs`)
+Peer messaging lets a head find registry peers, send asynchronous cross-project messages, and inspect a session-authorized inbox. Core serves the tools and resolves peers from the live registry. (`crates/prefrontal-runners/src/runner_head_tools.rs`, `crates/prefrontal-core-module/src/dispatch.rs`)
 
 ## Vocabulary
 Registry address: `agent` or `agent_id`, resolved to stable identity before residence is considered. (`crates/prefrontal-core-module/src/dispatch.rs`)
@@ -15,7 +15,7 @@ Dormant agent: a live registry row without a contactable residence; stable addre
 Delivery urgency: `low`, `medium`, or `high`; unknown or absent values normalize to medium. (`crates/prefrontal-core/src/peer_messages/types.rs`)
 
 ## Surfaces
-- `peer_list` lists live registry agents. Optional `scope` is `workspace` (default: the caller's workspace), `outside` (registry agents in other workspaces), or `all`; an unknown scope is refused by name. Optional `query` keeps agents whose name or tag contains it, case-insensitively. Rows for agents outside the caller's workspace show their workspace. Non-registry sessions never appear. (`crates/prefrontal-core-module/src/dispatch.rs`, `crates/prefrontal-base/src/agent_registry_ops.rs`, `peer_list_roster_for_project`)
+- `peer_list` lists live registry agents. Optional `scope` is `workspace` (default: the caller's workspace), `outside` (registry agents in other workspaces), or `all`; an unknown scope is refused by name. Optional `query` keeps agents whose name or tag contains it, case-insensitively. Rows for agents outside the caller's workspace show their workspace. Non-registry sessions never appear. (`crates/prefrontal-core-module/src/dispatch.rs`, `crates/prefrontal-runners/src/agent_registry_ops.rs`, `peer_list_roster_for_project`)
 - `peer_send` accepts an address or `reply_to_pmid`, message, urgency, and optional stable `send_id`. An explicit address alongside a reply must resolve to the same recipient. The tool supplies the route-bound sender session, harness, and project to enqueue. (`crates/prefrontal-core-module/src/codemode_head_runtime.rs`, `crates/prefrontal-core-module/src/dispatch.rs`)
 - `peer_inbox` supports `list`, `read`, and `discard`; reading marks the message. All operations use the route-bound recipient session and project. (`crates/prefrontal-core-module/src/codemode_head_runtime.rs`, `crates/prefrontal-core-module/src/runner_head_rooms.rs`)
 - The runner-head tools act as the authenticated head selected by the route, not an identity supplied in arguments. (`crates/prefrontal-core-module/src/codemode_head_runtime.rs`, `route_as_head`)
@@ -33,10 +33,10 @@ Delivery urgency: `low`, `medium`, or `high`; unknown or absent values normalize
 ## Lifecycle
 1. Address decoding rejects conflicting registry and external modes, requires matching `agent` and `agent_id` when both are supplied, and treats residence absence as dormant transport state. (`crates/prefrontal-core-module/src/dispatch.rs`)
 2. `reply_to_pmid` resolves the stored sender first. A matching explicit address is accepted; a different recipient is refused. A missing PMID is reported before resolving a supplied address. (`crates/prefrontal-core-module/src/dispatch.rs`)
-3. A stamped envelope replies by `sender_agent_id`; a historical unstamped envelope tries current sender-session resolution and otherwise remains external. (`crates/prefrontal-base/src/agent_registry_ops.rs`)
-4. Registry sends mint or replay a PMID and enter `agent_delivery` regardless of current residence liveness. (`crates/prefrontal-core-module/src/dispatch.rs`, `crates/prefrontal-base/src/agent_registry_ops.rs`)
+3. A stamped envelope replies by `sender_agent_id`; a historical unstamped envelope tries current sender-session resolution and otherwise remains external. (`crates/prefrontal-runners/src/agent_registry_ops.rs`)
+4. Registry sends mint or replay a PMID and enter `agent_delivery` regardless of current residence liveness. (`crates/prefrontal-core-module/src/dispatch.rs`, `crates/prefrontal-runners/src/agent_registry_ops.rs`)
 5. Queue acceptance uses a request hash and sender identity as idempotency fences and writes the inbox row before commit. (`crates/prefrontal-core-store/src/agent_registry.rs`)
-6. Deliveries to dormant agents stay queued until the agent has a live residence again. An inbox item for a live agent may be injected immediately unless a residence flip or delivery hold is in effect. (`crates/prefrontal-core-store/src/agent_registry.rs`, `crates/prefrontal-base/src/inbox/family_c.rs`)
+6. Deliveries to dormant agents stay queued until the agent has a live residence again. An inbox item for a live agent may be injected immediately unless a residence flip or delivery hold is in effect. (`crates/prefrontal-core-store/src/agent_registry.rs`, `crates/prefrontal-runners/src/inbox/family_c.rs`)
 7. The daemon's stamp on the route decides the project scope, never the caller's directory. A request without a valid stamp is refused with `legacy_scope_unstamped`. (`crates/prefrontal-core-module/src/dispatch.rs`)
 8. Pure-external sends derive recipient scope from the recipient session directory (agent residence, host session registry, or primary-session registry), never from the sender directory; a session none of them knows is refused with `external_session_unknown` instead of being queued. (`crates/prefrontal-core-module/src/dispatch.rs`)
 9. Both registry and external queues use a 48-hour peer delivery TTL, and external tracking stores the expiry beside the message. A registry delivery's TTL, like its inbox item's, does not run while the recipient's do-not-disturb or a move hold (Sleep, a restart window, a move) holds it; the hold's end adds the held time back. (`crates/prefrontal-core-store/src/agent_registry.rs`, `crates/prefrontal-core-store/src/inbox/dnd.rs`, `crates/prefrontal-core-module/src/dispatch.rs`)
@@ -55,4 +55,4 @@ Delivery urgency: `low`, `medium`, or `high`; unknown or absent values normalize
 - Address decoding and registry lookup return typed refusals rather than guessing a target. Conflicting reply recipients are refused, and the compatibility session form is admitted only when its retirement switch permits it. (`crates/prefrontal-core-module/src/dispatch.rs`)
 - Registry delivery TTL expiry creates a durable sender bounce with `delivery_ttl_expired`. (`crates/prefrontal-core-store/src/agent_registry.rs`)
 - When the recipient's inbox retires the item carrying a registry delivery as `undeliverable`, the sender gets its bounce at once, with `delivery_attempts_exhausted`, instead of at the TTL. (`crates/prefrontal-core-store/src/agent_registry.rs`, `crates/prefrontal-core-store/src/inbox/attempt.rs`)
-- Recovery skips sleeping, flipping, or still-dormant targets and retries later without dropping their queue. (`crates/prefrontal-base/src/agent_registry_ops.rs`)
+- Recovery skips sleeping, flipping, or still-dormant targets and retries later without dropping their queue. (`crates/prefrontal-runners/src/agent_registry_ops.rs`)

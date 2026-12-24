@@ -2,6 +2,7 @@ use crate::system_reminder::system_reminder;
 use crate::task_lifecycle::work_delivery_items::HostStatusProbe;
 use crate::task_lifecycle::work_recovery_items::session_error_auto_resume_state;
 use crate::work_run_state::parse_llm_runner_run_state;
+pub use crate::worker_run_limits::SILENT_HANG_MIN_DURATION_MS;
 use crate::worktree::task_checkout::parse_worktree;
 use crate::worktree::task_checkout::worktree_commits_ahead;
 use crate::worktree::task_checkout::worktree_git_output;
@@ -1534,8 +1535,6 @@ pub const MAX_STALL_NUDGE_ATTEMPTS: u32 = 2;
 /// STALL_NUDGE_AFTER_MS + N*interval (5 min, then 10 min), and the task is terminalized only at
 /// STALL_TERMINALIZE_AFTER_MS (20 min) if still stalled.
 pub const STALL_NUDGE_INTERVAL_MS: i64 = 5 * 60_000;
-
-pub const SILENT_HANG_MIN_DURATION_MS: i64 = 5 * 60_000;
 
 pub const SILENT_HANG_ROUTE_COOLDOWN_MS: i64 = 15 * 60_000;
 

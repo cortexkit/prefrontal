@@ -413,6 +413,7 @@ fn route_select_consumer_census_matches_constraints() {
     for source in [
         "crates/prefrontal-core-module/src",
         "crates/prefrontal-ground/src",
+        "crates/prefrontal-runners/src",
         "crates/prefrontal-base/src",
         "crates/prefrontal-campaign/src",
     ] {
@@ -470,31 +471,31 @@ fn route_select_consumer_census_matches_constraints() {
         "crates/prefrontal-campaign/src/gather_evidence/runtime.rs:prepare_gather_attempt:send:select_route",
         "crates/prefrontal-campaign/src/gather_evidence/runtime.rs:prepare_merge_gather_attempt:input:Some(\"prefrontal-core.athena.gather\".to_string())",
         "crates/prefrontal-campaign/src/gather_evidence/runtime.rs:prepare_merge_gather_attempt:send:select_route",
-        "crates/prefrontal-base/src/llm_runner_consumer/service_items.rs:routing_select_input:input:$stored",
+        "crates/prefrontal-runners/src/llm_runner_consumer/service_items.rs:routing_select_input:input:$stored",
         "crates/prefrontal-core-module/src/manager_runtime.rs:author_wake_plan:oneshot:\"prefrontal-core.wake\"",
         "crates/prefrontal-core-module/src/manager_runtime.rs:author_wake_plan:send:select_route_waiting",
         "crates/prefrontal-core-module/src/manager_runtime.rs:core_oneshot_route_input:input:Some(consumer.to_string())",
-        "crates/prefrontal-base/src/routing_cooldown.rs::wire:route.select",
+        "crates/prefrontal-runners/src/routing_cooldown.rs::wire:route.select",
         // A group-less runner's continuation reads its existing account limit
         // with the stored consumer; it does not select a model again.
-        "crates/prefrontal-base/src/llm_runner_consumer/continuation_account.rs:revalidate_worker_account:input:routing[\"consumer\"].as_str().map(str::to_owned)",
+        "crates/prefrontal-runners/src/llm_runner_consumer/continuation_account.rs:revalidate_worker_account:input:routing[\"consumer\"].as_str().map(str::to_owned)",
         // Every launch path uses the public select. Both the trait default and
         // the wire implementation preserve the reporting-pin caller's consumer.
         // Exact pins delegate once with fallback disabled, not to another model.
-        "crates/prefrontal-base/src/routing_cooldown.rs:select_pinned_route:send:select_route",
-        "crates/prefrontal-base/src/routing_cooldown.rs:select_route_pin_only:send:select_route",
-        "crates/prefrontal-base/src/routing_cooldown.rs:select_route_reporting_pin:send:select_route",
-        "crates/prefrontal-base/src/routing_cooldown.rs:select_route_reporting_pin:send:select_route",
+        "crates/prefrontal-runners/src/routing_cooldown.rs:select_pinned_route:send:select_route",
+        "crates/prefrontal-runners/src/routing_cooldown.rs:select_route_pin_only:send:select_route",
+        "crates/prefrontal-runners/src/routing_cooldown.rs:select_route_reporting_pin:send:select_route",
+        "crates/prefrontal-runners/src/routing_cooldown.rs:select_route_reporting_pin:send:select_route",
         // The trait's default for a capacity preference is an ordinary select
         // on the caller's input; the wire client sends the preference itself.
-        "crates/prefrontal-base/src/routing_cooldown.rs:select_route_preferred:send:select_route",
-        "crates/prefrontal-base/src/routing_cooldown.rs:select_route_waiting:send:select_route",
+        "crates/prefrontal-runners/src/routing_cooldown.rs:select_route_preferred:send:select_route",
+        "crates/prefrontal-runners/src/routing_cooldown.rs:select_route_waiting:send:select_route",
         // Lane sessions select under their own consumer and retain it on retry
         // and on the one failover after a runner interruption.
-        "crates/prefrontal-base/src/sidekick/lanes/retry.rs:failover_route:send:select_route",
-        "crates/prefrontal-base/src/sidekick/lanes/retry.rs:next:send:select_route",
+        "crates/prefrontal-runners/src/sidekick/lanes/retry.rs:failover_route:send:select_route",
+        "crates/prefrontal-runners/src/sidekick/lanes/retry.rs:next:send:select_route",
         // The one rerun after the runner stopped a slot for repeating a call.
-        "crates/prefrontal-base/src/sidekick/lanes/retry.rs:reroute_tool_loop:send:select_route",
+        "crates/prefrontal-runners/src/sidekick/lanes/retry.rs:reroute_tool_loop:send:select_route",
         "crates/prefrontal-core-module/src/sidekick_lanes_runtime.rs:route_input:input:Some(matchlane{Lane::Explore=>\"prefrontal-core.sidekick.explore\",Lane::Map=>\"prefrontal-core.sidekick.map\",Lane::Review=>\"prefrontal-core.sidekick.review\",}.to_string(),)",
         "crates/prefrontal-core-module/src/sidekick_lanes_runtime.rs:route:send:select_route",
         // Reserve a distinct route before stopping an otherwise live silent attempt.
@@ -551,12 +552,12 @@ fn route_select_consumer_census_matches_constraints() {
         "crates/prefrontal-base/src/task_lifecycle/service.rs:WorkService::complete_frozen_launch_decision:consumer:prefrontal-core.athena",
         "crates/prefrontal-base/src/task_lifecycle/service.rs:WorkService::complete_frozen_launch_decision:consumer:prefrontal-core.lab",
         "crates/prefrontal-base/src/task_lifecycle/service.rs:WorkService::complete_frozen_launch_decision:consumer:prefrontal-core.wake",
-        "crates/prefrontal-base/src/llm_runner_consumer/service_items.rs:routing_select_input:consumer:prefrontal-core.mason",
-        "crates/prefrontal-base/src/llm_runner_consumer/service_items.rs:routing_select_input:consumer:prefrontal-core.sidekick",
+        "crates/prefrontal-runners/src/llm_runner_consumer/service_items.rs:routing_select_input:consumer:prefrontal-core.mason",
+        "crates/prefrontal-runners/src/llm_runner_consumer/service_items.rs:routing_select_input:consumer:prefrontal-core.sidekick",
         "crates/prefrontal-core-module/src/work_tool_runtime/run.rs:run:consumer:prefrontal-core.mason",
-        "crates/prefrontal-base/src/routing_cooldown.rs:model_reasoning_variants:consumer:prefrontal-core.athena",
-        "crates/prefrontal-base/src/routing_cooldown.rs:catalog_model_keys:consumer:prefrontal-core.wake",
-        "crates/prefrontal-base/src/routing_cooldown.rs:available_models_text:consumer:prefrontal-core.wake",
+        "crates/prefrontal-runners/src/routing_cooldown.rs:model_reasoning_variants:consumer:prefrontal-core.athena",
+        "crates/prefrontal-runners/src/routing_cooldown.rs:catalog_model_keys:consumer:prefrontal-core.wake",
+        "crates/prefrontal-runners/src/routing_cooldown.rs:available_models_text:consumer:prefrontal-core.wake",
     ].into_iter().map(|site| {
             let (path, call) = site.split_once(':').expect("routing site has a source path");
             format!("{path}:{}", call.replace(prefrontal_core::LEGACY_MODULE_ID, prefrontal_core::MODULE_ID))
@@ -575,6 +576,7 @@ fn report_operation_census_pins_the_remaining_legacy_allowlist() {
     for source in [
         "crates/prefrontal-core-module/src",
         "crates/prefrontal-ground/src",
+        "crates/prefrontal-runners/src",
         "crates/prefrontal-base/src",
         "crates/prefrontal-campaign/src",
     ] {
@@ -610,10 +612,10 @@ fn report_operation_census_pins_the_remaining_legacy_allowlist() {
     let mut expected: Vec<String> = [
         // Only stored core-owned admissions use these pool lifecycle senders.
         // The only routing usage sender is generation timing, guarded by speed_sample.
-        "crates/prefrontal-base/src/llm_runner_consumer/routing_usage.rs:report_broca_generation_sample:operation:record_usage",
+        "crates/prefrontal-runners/src/llm_runner_consumer/routing_usage.rs:report_broca_generation_sample:operation:record_usage",
         // Provider-wide, capacity-wide, long-lived, unbound and runner-owned local cooldowns.
         "crates/prefrontal-campaign/src/consult/runtime/recovery.rs:record_consult_cooldown_signal:operation:record_cooldown",
-        "crates/prefrontal-base/src/llm_runner_consumer/quota.rs:record_short_call_terminal_wall:operation:record_cooldown",
+        "crates/prefrontal-runners/src/llm_runner_consumer/quota.rs:record_short_call_terminal_wall:operation:record_cooldown",
         "crates/prefrontal-base/src/task_lifecycle/service_prompt_recovery.rs:WorkService::record_broca_billing_wall:operation:record_cooldown",
         "crates/prefrontal-base/src/task_lifecycle/service_session_recovery.rs:WorkService::record_capacity_route_cooldown:operation:record_cooldown",
         "crates/prefrontal-base/src/task_lifecycle/service_session_events.rs:WorkService::record_rate_limit_signal_for_task_with_recorder:operation:record_cooldown",
@@ -636,14 +638,14 @@ fn report_operation_census_pins_the_remaining_legacy_allowlist() {
         "crates/prefrontal-base/src/task_lifecycle/service.rs:WorkService::report_credential_refusal:operation:set_decision_outcome_with_provider",
         "crates/prefrontal-base/src/task_lifecycle/service_prompts.rs:WorkService::switch_launch_route_and_prompt:operation:set_decision_outcome",
         // Shared wire constants, fallback adapters and the durable report boundary.
-        "crates/prefrontal-base/src/routing_cooldown.rs::wire:route.record_cooldown",
-        "crates/prefrontal-base/src/routing_cooldown.rs::wire:route.record_usage",
-        "crates/prefrontal-base/src/routing_cooldown.rs::wire:route.set_decision_outcome",
-        "crates/prefrontal-base/src/routing_cooldown.rs:cancel_route_decision:operation:set_decision_outcome",
-        "crates/prefrontal-base/src/routing_cooldown.rs:cancel_selection:operation:report",
-        "crates/prefrontal-base/src/routing_cooldown.rs:set_decision_outcome_with_provider:operation:set_decision_outcome",
-        "crates/prefrontal-base/src/routing_cooldown.rs:set_seat_decision_outcome_with_provider:operation:set_decision_outcome_with_provider",
-        "crates/prefrontal-base/src/routing_report.rs:sweep:operation:report",
+        "crates/prefrontal-runners/src/routing_cooldown.rs::wire:route.record_cooldown",
+        "crates/prefrontal-runners/src/routing_cooldown.rs::wire:route.record_usage",
+        "crates/prefrontal-runners/src/routing_cooldown.rs::wire:route.set_decision_outcome",
+        "crates/prefrontal-runners/src/routing_cooldown.rs:cancel_route_decision:operation:set_decision_outcome",
+        "crates/prefrontal-runners/src/routing_cooldown.rs:cancel_selection:operation:report",
+        "crates/prefrontal-runners/src/routing_cooldown.rs:set_decision_outcome_with_provider:operation:set_decision_outcome",
+        "crates/prefrontal-runners/src/routing_cooldown.rs:set_seat_decision_outcome_with_provider:operation:set_decision_outcome_with_provider",
+        "crates/prefrontal-runners/src/routing_report.rs:sweep:operation:report",
         // Non-routing counters and traces share the method names; keeping them in
         // the census prevents a new sender bypassing the inventory by changing receiver.
         "crates/prefrontal-ground/src/runtime_lag.rs:report_outbound_call:operation:report",

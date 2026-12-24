@@ -42,11 +42,11 @@ Occipital kept, because Occipital replaces a kept view only at a higher
 revision.
 
 Producer: `answer_views` in
-`crates/prefrontal-base/src/forwarding_provider/tool_display.rs`, over the
+`crates/prefrontal-runners/src/forwarding_provider/tool_display.rs`, over the
 view index in `tool_display/history.rs` built from
 `crates/prefrontal-core-module/views/history.json` (per-pin schemas and view overrides),
 `crates/prefrontal-core-module/views/ask.json` (the shared manifest), and
-`crates/prefrontal-base/src/forwarding_provider/shipped_pins.json` (which
+`crates/prefrontal-runners/src/forwarding_provider/shipped_pins.json` (which
 tp2 pins ship and the default version served for each). The pinning test is
 `ask_tool_view_vectors_pin_every_published_ask_pin` in
 `tool_display/history/tests.rs`: it rebuilds each body through that path,

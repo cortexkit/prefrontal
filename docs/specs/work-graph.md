@@ -1,6 +1,6 @@
 # Work graph and delivery plane
 
-Status: shipped. (`crates/prefrontal-base/src/runner_head_tools.rs`, `catalog_tools`)
+Status: shipped. (`crates/prefrontal-runners/src/runner_head_tools.rs`, `catalog_tools`)
 
 ## Purpose
 
@@ -27,7 +27,7 @@ The work plane gives a head one durable surface for graph planning, worker contr
 
 ### Agent-facing `work` tool
 
-The module owns the served schema and validates action-specific parameters before dispatch. The table below describes the graph and lifecycle actions. (`crates/prefrontal-base/src/runner_head_tools.rs`, `input_schema`; `crates/prefrontal-core-module/src/work_tool_runtime/mod.rs`, `action_parameters`, `validate`)
+The module owns the served schema and validates action-specific parameters before dispatch. The table below describes the graph and lifecycle actions. (`crates/prefrontal-runners/src/runner_head_tools.rs`, `input_schema`; `crates/prefrontal-core-module/src/work_tool_runtime/mod.rs`, `action_parameters`, `validate`)
 
 | Action | Request, result, and refusal behavior |
 |---|---|
@@ -297,7 +297,7 @@ Accepting a captured delivery also copies its frozen ignored files from `.cortex
 
 ### Test pins
 
-- `work_is_served_in_full` compares the runner-head schema to core's contract and validates representative actions. (`crates/prefrontal-base/src/runner_head_tools_tests.rs`)
+- `work_is_served_in_full` compares the runner-head schema to core's contract and validates representative actions. (`crates/prefrontal-runners/src/runner_head_tools_tests.rs`)
 - `a_runner_heads_work_runs_in_core` checks tool-side mint/launch wiring and brief retention plus discard after a refused launch. (`crates/prefrontal-core-module/src/runner_head_tool_runtime_tests.rs`)
 - `continue_from_retry_forwards_raw_value_and_changes_only_launch_identity` checks forwarding and launch-key separation for a chosen prior execution. (`crates/prefrontal-core-module/src/work_tool_runtime/run_tests.rs`)
 - `core_head_tool_errors_match_provider_contract` checks typed tool errors, including missing work arguments and unknown targets. (`crates/prefrontal-core-module/src/runner_head_tool_runtime_tests.rs`)

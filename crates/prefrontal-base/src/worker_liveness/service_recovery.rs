@@ -1967,7 +1967,7 @@ impl WorkService {
                     transport: Some("in_process".into()),
                     payload,
                     reconcile_deadline: Some(now_ms().saturating_add(
-                        crate::task_lifecycle::work_launch_items::INITIAL_PROMPT_RECONCILE_DEADLINE_MS,
+                        crate::worker_run_limits::INITIAL_PROMPT_RECONCILE_DEADLINE_MS,
                     )),
                 },
             )

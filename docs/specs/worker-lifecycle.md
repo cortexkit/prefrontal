@@ -94,13 +94,13 @@ Runner events enter through the runner consumer and become canonical manager obs
 
 ### Completion arms
 
-1. **Declared:** a contract-bearing worker must emit a final `<alfonso_background_result>` JSON object; a completed Mason with changed files must report a commit matching worktree HEAD and committed declared paths. (`crates/prefrontal-base/src/finalization_contract.rs`)
-2. **`commitless_report`:** a completed declaration with no commit SHA is accepted only when no authored source changes remain; the persisted delivery is annotated with `completion_arm=commitless_report`. (`crates/prefrontal-base/src/finalization_contract.rs`, `crates/prefrontal-base/src/task_lifecycle/runtime.rs`)
-3. **`declared-uncommitted`:** an empty commit SHA with real authored dirt terminalizes with reason `declared_uncommitted` instead of being accepted as a report-only task. (`crates/prefrontal-base/src/finalization_contract.rs`)
-4. **`completed-undeclared`:** committed but undeclared work follows the finalization-contract ladder; contract nudges do not themselves prove a valid delivery. (`crates/prefrontal-base/src/finalization_contract.rs`, `crates/prefrontal-base/src/worker_liveness/runtime.rs`)
+1. **Declared:** a contract-bearing worker must emit a final `<alfonso_background_result>` JSON object; a completed Mason with changed files must report a commit matching worktree HEAD and committed declared paths. (`crates/prefrontal-runners/src/finalization_contract.rs`)
+2. **`commitless_report`:** a completed declaration with no commit SHA is accepted only when no authored source changes remain; the persisted delivery is annotated with `completion_arm=commitless_report`. (`crates/prefrontal-runners/src/finalization_contract.rs`, `crates/prefrontal-base/src/task_lifecycle/runtime.rs`)
+3. **`declared-uncommitted`:** an empty commit SHA with real authored dirt terminalizes with reason `declared_uncommitted` instead of being accepted as a report-only task. (`crates/prefrontal-runners/src/finalization_contract.rs`)
+4. **`completed-undeclared`:** committed but undeclared work follows the finalization-contract ladder; contract nudges do not themselves prove a valid delivery. (`crates/prefrontal-runners/src/finalization_contract.rs`, `crates/prefrontal-base/src/worker_liveness/runtime.rs`)
 5. **`terminal-output`:** plain workers complete from valid terminal assistant output, while tasks requiring a delivery contract are re-harvested from transcript or synthesized commit evidence before their snapshot can become terminal. (`crates/prefrontal-base/src/task_lifecycle/runtime.rs`)
 6. The completion claim atomically checks candidacy epoch and row version, transitions to `completing`, writes the current run's result once, then finalizes only after the result exists. (`crates/prefrontal-base/src/task_lifecycle/runtime.rs`)
-7. Contract failures soft-gate the task and send at most three contract nudges no faster than once per minute. An open blocking parent ask or an in-flight/queued prompt defers the ladder; a newer parent prompt resets the old reminder budget. Exhaustion parks a blocking ask to the parent naming the stall, preserving the worker session and uncommitted work instead of cancelling as `output_contract_missing`. Workers waiting on parent approval must file or keep an ask open, including a follow-up ask after a hold answer. (`crates/prefrontal-base/src/finalization_contract.rs`, `crates/prefrontal-base/src/worker_liveness/runtime.rs`)
+7. Contract failures soft-gate the task and send at most three contract nudges no faster than once per minute. An open blocking parent ask or an in-flight/queued prompt defers the ladder; a newer parent prompt resets the old reminder budget. Exhaustion parks a blocking ask to the parent naming the stall, preserving the worker session and uncommitted work instead of cancelling as `output_contract_missing`. Workers waiting on parent approval must file or keep an ask open, including a follow-up ask after a hold answer. (`crates/prefrontal-runners/src/finalization_contract.rs`, `crates/prefrontal-base/src/worker_liveness/runtime.rs`)
 
 ### Liveness ladder
 
@@ -115,7 +115,7 @@ Runner events enter through the runner consumer and become canonical manager obs
 
 ### Nudges and quiet rules
 
-1. Finalize nudges are contract-specific and use durable intent delivery rather than direct unrecorded prompting. (`crates/prefrontal-base/src/finalization_contract.rs`, `crates/prefrontal-base/src/worker_liveness/runtime.rs`)
+1. Finalize nudges are contract-specific and use durable intent delivery rather than direct unrecorded prompting. (`crates/prefrontal-runners/src/finalization_contract.rs`, `crates/prefrontal-base/src/worker_liveness/runtime.rs`)
 2. Pending parent questions are grouped by parent, dead-child asks are canceled, detached children are left untouched, and live children are reminded subject to age and attempt caps. (`crates/prefrontal-base/src/task_lifecycle/runtime.rs`)
 3. A question reminder can fire early only after a busy-to-idle parent transition, and a continuously busy parent does not receive stacked unread reminders. (`crates/prefrontal-base/src/task_lifecycle/runtime.rs`)
 4. An unsettled prior reminder suppresses creation of another reminder intent for the same target. (`crates/prefrontal-base/src/task_lifecycle/runtime.rs`)
@@ -170,8 +170,8 @@ without an owner hold refuses `task_not_paused`.
 
 ### Effect intents and reconcile
 
-1. Every host-side mutation is recorded in `effect_intent` before dispatch, with effect ID, type, target session, owner provider, epoch, transport, payload, and optional reconcile deadline. (`crates/prefrontal-base/src/effect_dispatch.rs`)
-2. Dispatch outcomes distinguish completed, not-sent, outcome-unknown, and terminal refusal; only completed or explicit terminal outcomes settle the intent immediately. (`crates/prefrontal-base/src/effect_dispatch.rs`)
+1. Every host-side mutation is recorded in `effect_intent` before dispatch, with effect ID, type, target session, owner provider, epoch, transport, payload, and optional reconcile deadline. (`crates/prefrontal-runners/src/effect_dispatch.rs`)
+2. Dispatch outcomes distinguish completed, not-sent, outcome-unknown, and terminal refusal; only completed or explicit terminal outcomes settle the intent immediately. (`crates/prefrontal-runners/src/effect_dispatch.rs`)
 3. The reconcile loop claims due intents, checks provider epoch and liveness, redrives safe not-sent effects, and preserves ambiguous outcome semantics. (`crates/prefrontal-core-module/src/manager_runtime.rs`)
 4. Terminal state and its abort and notify intents are committed together, so a crash after the task transition leaves effects available for reconcile. (`crates/prefrontal-core/src/manager/task_record.rs`, `crates/prefrontal-base/src/task_lifecycle/runtime.rs`)
 5. Prompt, resume, and follow-up claims insert their prompt intent in the same transaction as the lifecycle transition. (`crates/prefrontal-core-store/src/manager.rs`)
@@ -197,7 +197,7 @@ without an owner hold refuses `task_not_paused`.
 - `bg_fa4e0005_completed_undeclared_shape_gets_finalize_nudge_mutation_proof` checks the committed but undeclared nudge arm. (`crates/prefrontal-core-module/src/runtime_tests/runner/worker_liveness.rs`)
 - `committed_undeclared_holds_the_nudge_while_the_declaration_streams` checks sustained quiet before finalization nudging. (`crates/prefrontal-core-module/src/runtime_tests/runner/worker_liveness.rs`)
 - `specimen_a_carried_artifacts_complete_commitless_report_mutation_proof` checks commitless completion for changes under settlement-carried roots. (`crates/prefrontal-core-module/src/runtime_tests/runner/worker_liveness.rs`)
-- `carried_artifacts_with_tracked_dirt_still_require_a_commit` checks that carried artifacts combined with tracked source dirt still require a commit. (`crates/prefrontal-base/src/finalization_contract.rs`)
+- `carried_artifacts_with_tracked_dirt_still_require_a_commit` checks that carried artifacts combined with tracked source dirt still require a commit. (`crates/prefrontal-runners/src/finalization_contract.rs`)
 - `specimen_b_explore_terminal_output_observed_completes_with_final_text_mutation_proof` checks terminal-output completion for an explore worker. (`crates/prefrontal-core-module/src/runtime_tests/runner/worker_liveness.rs`)
 - `renudge_groups_by_parent_and_debounces` checks parent-question reminder grouping. `renudge_keeps_the_stored_parent_worker_pending_until_receipt` checks durable delivery tracking until receipt. (`crates/prefrontal-core-module/src/runtime_tests/lifecycle/task_lifecycle.rs`, named tests)
 - `websocket_1006_session_error_auto_resumes_in_place` and `transport_errors_exhaust_after_two_resumes_and_wake_honestly` check transport auto-resume and its bound. (`crates/prefrontal-core-module/src/runtime_tests/lifecycle/task_lifecycle.rs`)
@@ -209,12 +209,12 @@ without an owner hold refuses `task_not_paused`.
 - A start failure leaves durable task and intent state for the start-recovery sweep instead of losing launch ownership. (`crates/prefrontal-base/src/task_lifecycle/runtime.rs`)
 - A result snapshot store error leaves the task in `completing`, and another recovery pass can retry without overwriting a successful snapshot. (`crates/prefrontal-base/src/task_lifecycle/runtime.rs`)
 - A provider outage does not by itself prove a worker dead; the liveness ladder requires bounded host and transcript evidence before terminal action. (`crates/prefrontal-base/src/worker_liveness/runtime.rs`)
-- Effect intents with safe not-sent outcomes redrive, ambiguous sent outcomes remain explicit, and deadline-exhausted best-effort reminders can be terminalized without weakening finalization effects. (`crates/prefrontal-base/src/effect_dispatch.rs`, `crates/prefrontal-base/src/task_lifecycle/runtime.rs`)
+- Effect intents with safe not-sent outcomes redrive, ambiguous sent outcomes remain explicit, and deadline-exhausted best-effort reminders can be terminalized without weakening finalization effects. (`crates/prefrontal-runners/src/effect_dispatch.rs`, `crates/prefrontal-base/src/task_lifecycle/runtime.rs`)
 - Detached pending work can requeue, detached running work can resume its verified session, and an absent session is never assumed recoverable without a host check. (`crates/prefrontal-base/src/task_lifecycle/runtime.rs`)
 - Completed undeclared work is preserved and either nudged toward declaration or synthesized from a clean committed candidate after the bounded ladder. (`crates/prefrontal-base/src/worker_liveness/runtime.rs`)
 
 ## Out of scope
 
 - Work-item settlement and graph acceptance are specified in [work-graph.md](work-graph.md); manager completion creates a reviewable delivery but does not accept it. (`crates/prefrontal-base/src/task_lifecycle/runtime.rs`, `crates/prefrontal-core-store/src/work_graph.rs`)
-- Sidekick research and its handles are specified in [sidekick.md](sidekick.md). (`crates/prefrontal-base/src/worker_tools.rs`, `sidekick_declaration`)
+- Sidekick research and its handles are specified in [sidekick.md](sidekick.md). (`crates/prefrontal-runners/src/worker_tools.rs`, `sidekick_declaration`)
 - Athena campaign round state is not a manager task state. (`crates/prefrontal-core/src/manager/task_state.rs`, `crates/prefrontal-core-module/src/dispatch.rs`)

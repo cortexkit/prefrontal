@@ -267,6 +267,7 @@ fn runtime_process_constructors_use_disclaimed_helper() {
     for package in [
         "prefrontal-core-module",
         "prefrontal-ground",
+        "prefrontal-runners",
         "prefrontal-base",
         "prefrontal-campaign",
         "prefrontal-core",

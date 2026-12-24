@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 use subc_protocol::ErrorBody;
 
 use super::plugin_programs;
-use super::run_catalog_cache::{CatalogAnswer, RunCatalogRead};
+use super::run_catalog_cache::RunCatalogRead;
 use super::run_catalog_observations::{
     reply_admission_cause, RunCatalogObservations, RunProviderFailure, RunProviderObservation,
 };
@@ -24,32 +24,12 @@ use crate::fetch_plan::preflight::{
     omitted_tool_names, presets_from_answer, remove_tools_param, Manifest, TOOLS_MISSING_PARAM,
 };
 use crate::flow_relay::HeadScope;
+pub(super) use crate::run_catalog::RunCatalog;
+pub(crate) use crate::run_catalog::{CatalogAnswer, CatalogReads, ProviderAnswer};
 use crate::runner_head_tools::{
     is_cerebellum_head_tool, is_plexus_head_search, is_plexus_head_search_capability,
     plexus_search_names, CEREBELLUM_HEAD_PROVIDER, PLEXUS_HEAD_PROVIDER, PLEXUS_HEAD_SEARCH,
 };
-
-/// A provider's own `tool.catalog` answer, as the program's list was made from
-/// it, fit to stand in for the read the program's executor would make itself.
-pub(crate) struct ProviderAnswer {
-    /// The preset the read named, and which the provider served.
-    pub(crate) preset: Option<String>,
-    pub(crate) answer: Arc<CatalogAnswer>,
-}
-
-pub(super) struct RunCatalog {
-    pub(super) modules: Vec<Value>,
-    pub(super) live_plugin_tools: BTreeSet<String>,
-    pub(super) answers: BTreeMap<String, ProviderAnswer>,
-}
-
-/// How many catalog answers a program's list needed, and how many of them were
-/// kept from an earlier program.
-#[derive(Clone, Copy, Default)]
-pub(crate) struct CatalogReads {
-    pub(crate) total: usize,
-    pub(crate) cached: usize,
-}
 
 /// What all modules of one program's catalog have in common.
 struct Run<'a> {

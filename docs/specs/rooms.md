@@ -1,6 +1,6 @@
 # Rooms
 
-Status: shipped. (`crates/prefrontal-base/src/runner_head_tools.rs`, `catalog_tools`)
+Status: shipped. (`crates/prefrontal-runners/src/runner_head_tools.rs`, `catalog_tools`)
 
 ## Purpose
 Rooms provide durable meetings and channels with membership, transcript, stage, polls, agenda, minutes, and wake-aware cadence. Core serves the room tools and renders their replies. (`crates/prefrontal-core/src/rooms/types.rs`, `crates/prefrontal-core-module/src/runner_head_rooms.rs`)
@@ -20,10 +20,10 @@ Fold generation: one member and room digest represented by persisted member fold
 ### Agent-facing tools
 - The `room` tool creates invite-only channels and supports create, invite, join, leave, adjourn, post, and list. Use `room({action: "create", title: "Coordination", invitees: [{agent: "Robin Example"}]})` to start one. (`crates/prefrontal-core-module/src/dispatch.rs`, `tool_dispatch`)
 - A channel `room` post with `@all` and `urgent: true` wakes addressed members; without urgency an @all post folds into their next wake. (`crates/prefrontal-core/src/rooms/cadence.rs`, `ladder_step`)
-- The separate `meeting` tool supports create, signal, poll_open, poll_vote, poll_close, grant_stage, release_stage, agenda_advance, and adjourn. An agent gets the meeting tools when the `meetings` parameter in its plan is `true`. Its persona's meetings tool group or its configuration switches that on. (`crates/prefrontal-base/src/runner_head_tools.rs`, `MEETINGS_PARAM`; `crates/prefrontal-base/src/codemode_head.rs`, `meetings_admitted`; `crates/prefrontal-core-module/src/runner_head_rooms.rs`, `meetings_enabled`)
+- The separate `meeting` tool supports create, signal, poll_open, poll_vote, poll_close, grant_stage, release_stage, agenda_advance, and adjourn. An agent gets the meeting tools when the `meetings` parameter in its plan is `true`. Its persona's meetings tool group or its configuration switches that on. (`crates/prefrontal-runners/src/runner_head_tools.rs`, `MEETINGS_PARAM`; `crates/prefrontal-runners/src/codemode_head.rs`, `meetings_admitted`; `crates/prefrontal-core-module/src/runner_head_rooms.rs`, `meetings_enabled`)
 - Invitees are registry `{agent}` or `{agent_id}` objects, with optional display_name and role. Meeting stage targets use target_agent, target_agent_id or target_external. Core supplies the stage generation to reject stale mutations and derives tokens for safe retries. (`crates/prefrontal-core-module/src/dispatch.rs`, `tool_dispatch`)
 - `room_wait` reads immediately with `budget_ms=0` or waits for an actionable update. It uses the route-bound member identity and returns the module-rendered room snapshot. (`crates/prefrontal-core-module/src/runner_head_tool_runtime.rs`)
-- A runner head's `room_wait` or `meeting_wait` call defaults to and waits at most 100000 ms. Call again to keep waiting. The advertised reply bound is 120000 ms. (`crates/prefrontal-base/src/runner_head_tools.rs`)
+- A runner head's `room_wait` or `meeting_wait` call defaults to and waits at most 100000 ms. Call again to keep waiting. The advertised reply bound is 120000 ms. (`crates/prefrontal-runners/src/runner_head_tools.rs`)
 - `meeting_wait` reads a meeting and adds live meeting action hints; it refuses channels. `room_wait` still reads historical meetings, including polls, board state and stored minutes, when meetings are off. With meetings off, meeting-room mutations are refused. Meeting adjournment uses `meeting` with structured minutes; a channel adjourns with `room({action: "adjourn", room_id: "r"})`. (`crates/prefrontal-core-module/src/dispatch.rs`, `crates/prefrontal-core-module/src/runner_head_tool_runtime.rs`)
 - Runner room tools act as the authenticated head on the route, never a session named in the arguments. (`crates/prefrontal-core-module/src/runner_head_rooms.rs`)
 

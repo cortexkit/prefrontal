@@ -20,11 +20,13 @@ GUARDS = (
 )
 CORE = "crates/prefrontal-core-module/"
 GROUND = "crates/prefrontal-ground/"
+RUNNERS = "crates/prefrontal-runners/"
 BASE = "crates/prefrontal-base/"
 CAMPAIGN = "crates/prefrontal-campaign/"
 SOURCE_PACKAGES = {
     "prefrontal-core-module": CORE,
     "prefrontal-ground": GROUND,
+    "prefrontal-runners": RUNNERS,
     "prefrontal-base": BASE,
     "prefrontal-campaign": CAMPAIGN,
 }

@@ -17,21 +17,6 @@ fn read_physical_identity(
     crate::task_lifecycle::launch_admission::read_checkout_identity(root)
 }
 
-pub(crate) fn same_identity(left: &ExecutionBinding, right: &ExecutionBinding) -> bool {
-    let ExecutionBinding {
-        project_id,
-        root,
-        incarnation,
-        registration_epoch,
-        common_dir,
-    } = left;
-    project_id == &right.project_id
-        && root_paths_equal(root, &right.root)
-        && incarnation == &right.incarnation
-        && registration_epoch == &right.registration_epoch
-        && root_paths_equal(common_dir, &right.common_dir)
-}
-
 pub fn verify_local(worktree: &TaskWorktree) -> Result<&ExecutionBinding, BindingRefusal> {
     let binding = worktree
         .recorded_execution_binding()

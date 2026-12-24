@@ -51,4 +51,4 @@ cargo nextest run -p prefrontal-core-module --lib -E 'test(/rich_ui_carrier_vect
 (cd test-vectors/rich-ui-carrier-v1 && sha256sum -c SHA256SUMS)
 ```
 
-Without the update variable, the test rebuilds every sample through the scope sync and compares the files byte for byte, including `SHA256SUMS`. `PRINT_RICH_UI_CARRIER_VECTORS=1` instead prints the generated map as base64 JSON, for carrying captures off a remote runner. The generator is `crates/prefrontal-base/src/scope_owner/tests/rich_ui_vectors.rs`.
+Without the update variable, the test rebuilds every sample through the scope sync and compares the files byte for byte, including `SHA256SUMS`. `PRINT_RICH_UI_CARRIER_VECTORS=1` instead prints the generated map as base64 JSON, for carrying captures off a remote runner. The generator is `crates/prefrontal-runners/src/scope_owner/tests/rich_ui_vectors.rs`.

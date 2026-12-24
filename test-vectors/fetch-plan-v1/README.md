@@ -2,7 +2,7 @@
 
 These synthetic vectors pin fetch plans sent to the runner, the canonical
 composition passed to tool providers, and call correlation keys. See the
-[plan producer](../../crates/prefrontal-base/src/fetch_plan/mod.rs) and the
+[plan producer](../../crates/prefrontal-runners/src/fetch_plan/mod.rs) and the
 [independent vector checks](../../crates/prefrontal-core/tests/it/fetch_plan_v1_vectors.rs).
 
 ## Contract summary

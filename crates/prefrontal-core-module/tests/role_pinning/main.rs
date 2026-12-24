@@ -1213,7 +1213,7 @@ fn no_fabricated_context_literals_in_dispatch_sites_or_builder() {
 
     let check_targets: [(PathBuf, Option<(&str, &str)>); 2] = [
         (
-            repo_root.join("crates/prefrontal-base/src/persona/context/dispatch.rs"),
+            repo_root.join("crates/prefrontal-runners/src/persona/context/dispatch.rs"),
             None,
         ),
         (

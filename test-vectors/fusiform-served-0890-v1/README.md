@@ -39,7 +39,7 @@ The rest:
 
 ## What prefrontal reads
 
-- `catalog.get` rows: `crates/prefrontal-base/src/fusiform_catalog.rs`
+- `catalog.get` rows: `crates/prefrontal-runners/src/fusiform_catalog.rs`
   (`get` decodes the envelope with `payload`, keeps only `catalog_version`,
   `resolved_at_ms` and `models`, and reads each row as an untyped `Value`
   through `entry` / `fact` / `rate` / `vision` / `variants`). The new

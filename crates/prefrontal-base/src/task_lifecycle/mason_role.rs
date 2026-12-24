@@ -1,28 +1,28 @@
 use prefrontal_core::manager::task_record::ManagerTaskRecord;
 use prefrontal_core::manager::ManagerTaskStore;
 use prefrontal_core::work_graph::WorkGraphStore;
-use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::time::{timeout_at, Instant};
 
 use super::work_service::WorkService;
 use crate::catalog_consumer::{install_roles_unread, LOAD_BUDGET};
-use crate::fetch_plan::plan::{PlanModel, PlanSpec};
+#[cfg(any(test, feature = "test-support"))]
+use crate::fetch_plan::plan::PlanSpec;
+#[cfg(any(test, feature = "test-support"))]
+use crate::mason_text::preflight_catalog_mason_text;
+pub(crate) use crate::mason_text::{catalog_mason_launch, mason_contract, TEXT_PARAM};
+use crate::mason_text::{render_text, CatalogMasonText};
 use crate::op_error::ManagerOpError;
-use crate::persona::role::contract::workers::{worker_contract, ResultChannel, WorkerContract};
-use crate::persona::role::launch::{CatalogRoleLaunch, WorkerRoleChoice, WorkerRoleSource};
+use crate::persona::role::launch::WorkerRoleChoice;
+#[cfg(any(test, feature = "test-support"))]
+use crate::persona::role::launch::WorkerRoleSource;
 use crate::persona::role::RoleMaterial;
 use crate::persona::wire::WireError;
-use crate::persona_service::PersonaService;
 
 #[derive(Clone)]
 pub(super) struct MasonRoleAdmission {
     pub choice: WorkerRoleChoice,
     pub reselected: bool,
-}
-
-pub(crate) fn mason_contract() -> &'static WorkerContract {
-    worker_contract("prefrontal/worker.swe@1").expect("Mason is a registered worker contract")
 }
 
 impl WorkService {
@@ -110,111 +110,6 @@ impl WorkService {
             reselected: selection.reselected,
         })
     }
-}
-
-pub(crate) fn catalog_mason_launch(
-    persona: &PersonaService,
-    task: &ManagerTaskRecord,
-) -> Result<Option<CatalogRoleLaunch>, WireError> {
-    let Some(role) = &task.worker_role else {
-        return Ok(None);
-    };
-    if role.source == WorkerRoleSource::Builtin {
-        return Ok(None);
-    }
-    let catalog = persona
-        .catalog_consumer()
-        .ok_or_else(install_roles_unread)?;
-    catalog
-        .admitted_catalog_role(mason_contract(), role)
-        .map(Some)
-}
-
-/// Plan-scoped facts the system-text fetch cannot infer from tool names. No
-/// prompt bytes travel in the plan; core renders from the task's recorded role.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CatalogMasonText {
-    model: Value,
-    submit_tool: bool,
-    remote_runs: bool,
-}
-
-pub(crate) const TEXT_PARAM: &str = "catalog_mason";
-
-fn render_text<'a>(
-    task: &ManagerTaskRecord,
-    role: &CatalogRoleLaunch,
-    text: &CatalogMasonText,
-    tools: impl Iterator<Item = &'a str>,
-) -> Result<RoleMaterial, WireError> {
-    let routing = task
-        .routing_json
-        .as_deref()
-        .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
-        .unwrap_or_default();
-    let demand = |key: &str, default| {
-        routing["requirements"][key]
-            .as_u64()
-            .unwrap_or(default)
-            .min(100)
-    };
-    let channel = if text.submit_tool {
-        ResultChannel::Tool("submit_result")
-    } else {
-        ResultChannel::Text
-    };
-    let facts = json!({
-        "model": text.model,
-        "agent": {"role": "mason"},
-        "harness": {"id": task.worker_placement().harness, "capabilities": {"remote_runs": text.remote_runs}},
-        "demand": {"iq": demand("iq", 70), "eq": demand("eq", 30)},
-        "env": {"os": std::env::consts::OS},
-    });
-    role.render_granted(
-        "mason",
-        channel,
-        &facts,
-        None,
-        tools
-            .filter(|name| !matches!(*name, "submit" | "submit_result"))
-            .chain(text.submit_tool.then_some("submit_result")),
-    )
-    .map(|(material, _)| material)
-}
-
-pub(crate) fn preflight_catalog_mason_text(
-    task: &ManagerTaskRecord,
-    role: &CatalogRoleLaunch,
-    model: Option<&PlanModel>,
-    submit_tool: bool,
-    spec: &mut PlanSpec,
-) -> Result<RoleMaterial, WireError> {
-    let mut model = model.map(PlanModel::to_value).unwrap_or_default();
-    if model.is_object() && model["variant"].is_null() {
-        if let Some(variant) = task
-            .model_json
-            .as_deref()
-            .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
-            .and_then(|model| model["variant"].as_str().map(str::to_owned))
-        {
-            model["variant"] = json!(variant);
-        }
-    }
-    let text = CatalogMasonText {
-        model,
-        submit_tool,
-        remote_runs: spec.shell_takes_runon,
-    };
-    let tools = spec
-        .tool_items
-        .iter()
-        .flat_map(|item| item.tools.iter().map(|tool| tool.name.as_str()));
-    let material = render_text(task, role, &text, tools)?;
-    spec.system_text_items[0]
-        .params
-        .insert(TEXT_PARAM.into(), json!(text));
-    Ok(material)
 }
 
 impl WorkService {

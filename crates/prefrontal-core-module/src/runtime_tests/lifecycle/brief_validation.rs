@@ -1852,7 +1852,7 @@ fn dispatch_brief_versioned_paths_keep_location_notes() {
 #[test]
 fn dispatch_brief_crate_relative_paths_resolve_to_full_repository_paths() {
     let root = repo();
-    let fixture = "crates/prefrontal-base/src/persona/role/inventory/fixture_test.rs";
+    let fixture = "crates/prefrontal-runners/src/persona/role/inventory/fixture_test.rs";
     let contract = "crates/prefrontal-core-module/tests/persona_material_contract.rs";
     let fixtures = [
             "crates/prefrontal-core-module/tests/it/role_migration_host_prompts/fixtures/main.rs",
@@ -2316,7 +2316,7 @@ fn dispatch_brief_unrelated_new_text_does_not_hide_missing_identifiers() {
 #[test]
 fn dispatch_ledger_mod_rs_unique_suffix_still_resolves() {
     let root = repo();
-    let source = "crates/prefrontal-base/src/persona/ledger/mod.rs";
+    let source = "crates/prefrontal-runners/src/persona/ledger/mod.rs";
     std::fs::create_dir_all(root.join(source).parent().unwrap()).unwrap();
     std::fs::write(root.join(source), "// ledger\n").unwrap();
     commit_fixture(&root);

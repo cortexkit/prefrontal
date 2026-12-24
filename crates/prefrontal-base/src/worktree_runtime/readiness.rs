@@ -1,9 +1,4 @@
-/// Whether readiness prepares a new start or continues an admitted execution.
-#[derive(Clone, Copy)]
-pub enum WorktreeReadinessMode {
-    NewStart,
-    ExistingWorker,
-}
+pub use prefrontal_ground::launch_admission::WorktreeReadinessMode;
 
 pub const CHECKOUT_REMOVED: &str = "worktree_checkout_removed";
 

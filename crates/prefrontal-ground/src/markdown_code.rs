@@ -189,7 +189,7 @@ mod tests {
             ("status_line.rs", include_str!("status_line.rs")),
             (
                 "finalization_contract.rs",
-                include_str!("../../prefrontal-base/src/finalization_contract.rs"),
+                include_str!("../../prefrontal-runners/src/finalization_contract.rs"),
             ),
         ] {
             assert!(

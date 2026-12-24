@@ -33,13 +33,13 @@ A spec cancellation uses campaign phase vocabulary and the spec failure publicat
 ### Drive ladder and recovery
 
 1. A drive pass first handles a due attempt in `canceling`; other due `prepared` or `sent` work is processed before phase-specific logic, except campaign and spec classify or clarify phases that own their own attempt policy. (`crates/prefrontal-campaign/src/consult/runtime.rs`)
-2. Prepared Broca attempts persist frozen send payloads and recover with `send_frozen`, so restart recovery does not repeat routing, model selection, or tool reconstruction. (`crates/prefrontal-base/src/llm_runner_consumer/mod.rs`)
+2. Prepared Broca attempts persist frozen send payloads and recover with `send_frozen`, so restart recovery does not repeat routing, model selection, or tool reconstruction. (`crates/prefrontal-runners/src/llm_runner_consumer/mod.rs`)
 3. A drive that waits on its surroundings, because no tool catalog has arrived yet or another process still holds the campaign lease, adds no strike. (`crates/prefrontal-campaign/src/consult/runtime/drive.rs`, `drive_failure_is_environment_wait`)
 4. A failure that the same input always produces, such as a changed draft or a store rule violation, ends the consult at once. An unreadable aggregator reply ends it when the same message comes twice in a row. Any other failure ends it after 20 failed passes in a row. (`crates/prefrontal-campaign/src/consult/runtime/drive.rs`, `escalate_repeated_drive_failure`, `classify_drive_failure`)
 5. A drive makes at most 32 steps in one pass, then schedules the next pass. (`crates/prefrontal-campaign/src/consult/runtime/attempts.rs`, `CONSULT_DRIVE_ITERATION_CAP`)
 6. Recovery skips consults whose `next_action_at` lies in the future and drives each due one the same way. (`crates/prefrontal-campaign/src/consult/recovery.rs`)
 
-Cancellation is a durable two-step ladder: the driver requests `session.retract` for a queued Broca submission or `run.cancel` for an active run, then marks the attempt dead only after the 60-second cancel grace (`CONSULT_CANCEL_GRACE_MS`) expires without proof of completion. (`crates/prefrontal-campaign/src/consult/runtime.rs`, `crates/prefrontal-base/src/llm_runner_consumer/mod.rs`)
+Cancellation is a durable two-step ladder: the driver requests `session.retract` for a queued Broca submission or `run.cancel` for an active run, then marks the attempt dead only after the 60-second cancel grace (`CONSULT_CANCEL_GRACE_MS`) expires without proof of completion. (`crates/prefrontal-campaign/src/consult/runtime.rs`, `crates/prefrontal-runners/src/llm_runner_consumer/mod.rs`)
 
 A canceling attempt whose parent terminalizes is recorded as `canceled`, which is intentionally distinct from `dead` so later harvest and reroute scans cannot treat it as a failed worker generation. (`crates/prefrontal-core/src/consult/types.rs`)
 

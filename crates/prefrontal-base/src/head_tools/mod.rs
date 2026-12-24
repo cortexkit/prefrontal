@@ -172,7 +172,6 @@ pub struct CatalogState {
     pub providers: BTreeMap<DiscoveryKey, BTreeMap<String, Arc<Value>>>,
     provider_capabilities: BTreeMap<DiscoveryKey, BTreeMap<String, BTreeSet<String>>>,
     empty_catalog_logged: BTreeSet<String>,
-    empty_run_catalog_logged: BTreeSet<(String, u64, String, &'static str)>,
     pub snapshots: BTreeMap<String, Snapshot>,
     refreshing: std::collections::BTreeSet<DiscoveryKey>,
     /// When each discovery key's last refresh finished, and the provider spawn
@@ -240,6 +239,8 @@ pub struct HeadTools {
     store: Arc<AlfonsoCoreStore>,
     port: Arc<dyn Port>,
     pub catalogs: Mutex<CatalogState>,
+    /// Never locked while `catalogs` is held.
+    empty_run_catalog_logged: Arc<crate::run_catalog::EmptyRunCatalogWarnings>,
     /// Per discovery key, held while that key is discovered in place (see
     /// [`Self::discovery_lock`]).
     initial_refresh: Mutex<BTreeMap<DiscoveryKey, Arc<tokio::sync::Mutex<()>>>>,
@@ -609,7 +610,7 @@ impl HeadTools {
         Ok(ObservedRunCatalog::with_observations(
             catalog,
             observations,
-            Arc::clone(self),
+            Arc::clone(&self.empty_run_catalog_logged),
         ))
     }
 
@@ -690,6 +691,7 @@ impl HeadTools {
             store,
             port,
             catalogs: Mutex::new(CatalogState::default()),
+            empty_run_catalog_logged: Default::default(),
             initial_refresh: Mutex::new(BTreeMap::new()),
             late_pull: tokio::sync::Mutex::new(tokio::time::Instant::now()),
             in_flight: Arc::default(),
@@ -780,12 +782,8 @@ impl HeadTools {
         state.providers.retain(|key, _| keep(key));
         state.provider_capabilities.retain(|key, _| keep(key));
         state.refreshed.retain(|key, _| keep(key));
-        state
-            .empty_run_catalog_logged
-            .retain(|(scope_ref, epoch, _, _)| {
-                live.get(scope_ref.as_str())
-                    .is_some_and(|live| epoch.saturating_add(1) >= *live)
-            });
+        drop(state);
+        self.empty_run_catalog_logged.retain_live(live);
     }
 
     /// The lock a discovery key's in-place discovery holds, so concurrent cold

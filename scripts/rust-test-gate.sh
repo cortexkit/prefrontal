@@ -1984,6 +1984,7 @@ lib_lane_packages=(
   prefrontal-core
   prefrontal-core-store
   prefrontal-ground
+  prefrontal-runners
   prefrontal-base
   prefrontal-campaign
   prefrontal-core-module

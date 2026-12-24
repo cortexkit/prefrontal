@@ -12,9 +12,9 @@ use std::collections::{BTreeSet, VecDeque};
 use std::sync::Mutex;
 use subc_protocol::ErrorBody;
 
-#[path = "../../../prefrontal-base/src/runner_head_provider_refresh_tests.rs"]
+#[path = "../../../prefrontal-runners/src/runner_head_provider_refresh_tests.rs"]
 mod provider_flaps;
-#[path = "../../../prefrontal-base/src/runner_head_tools_tests.rs"]
+#[path = "../../../prefrontal-runners/src/runner_head_tools_tests.rs"]
 mod runner_tools;
 
 #[test]

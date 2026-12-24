@@ -1,16 +1,15 @@
-use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use subc_protocol::manifest::{ExecutionMode, Tool};
 use subc_protocol::scope::{ScopeKind, ScopeStamp};
 use subc_protocol::{ErrorBody, Principal};
 
+pub use crate::run_catalog::FrozenTool;
+use crate::run_catalog::RELAY_PREFIX;
 use crate::sidekick::lanes::READ_TOOLS;
 
-use super::{CatalogTool, CORE_MODULE};
+use super::CORE_MODULE;
 
 pub(crate) const RUN_SCOPE_PREFIX: &str = "run:";
-
-const RELAY_PREFIX: &str = "sidekick.reader.";
 
 pub fn is_relay_op(op: &str) -> bool {
     op.strip_prefix(RELAY_PREFIX)
@@ -35,39 +34,6 @@ pub fn manifest_tools() -> impl Iterator<Item = Tool> {
             schema: crate::forwarding_provider::reader_tools::descriptor(name)["schema"].clone(),
         });
     repository.chain(owned)
-}
-
-/// Keeps the ordinary run-catalog entry flat so existing scope consumers can
-/// read it without needing to know about the sidekick relay.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct FrozenTool {
-    #[serde(flatten)]
-    pub entry: CatalogTool,
-    pub provider: String,
-    pub definition: Value,
-}
-
-impl FrozenTool {
-    pub fn new(name: &str, provider: &str, mut definition: Value) -> Self {
-        let op = if READ_TOOLS.contains(&name) {
-            format!("{RELAY_PREFIX}{name}")
-        } else {
-            name.to_owned()
-        };
-        let entry = CatalogTool {
-            tool: name.into(),
-            module: CORE_MODULE.into(),
-            op,
-            capabilities: Vec::new(),
-        };
-        definition["name"] = json!(entry.op);
-        definition["modes"] = json!(["codemode"]);
-        Self {
-            entry,
-            provider: provider.into(),
-            definition,
-        }
-    }
 }
 
 pub struct Route<'a> {

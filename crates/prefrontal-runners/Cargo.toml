@@ -1,0 +1,105 @@
+[package]
+name = "prefrontal-runners"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "Runner client, plans, persona, inbox and scope modules that the work service builds on."
+
+[features]
+fault-seams = ["prefrontal-core-store/fault-seams"]
+test-support = ["prefrontal-ground/test-support", "cortexkit-role-llm-runner/test-vectors", "dep:rusqlite", "dep:tempfile", "dep:subc-daemon", "dep:subc-transport", "dep:prefrontal-test-support", "prefrontal-core-store/test-support"]
+
+[dependencies]
+rusqlite = { workspace = true, optional = true }
+tempfile = { workspace = true, optional = true }
+subc-daemon = { workspace = true, optional = true }
+subc-transport = { workspace = true, optional = true }
+prefrontal-test-support = { path = "../prefrontal-test-support", optional = true }
+cortexkit-role-agent-inbox = { workspace = true }
+async-trait = { workspace = true }
+prefrontal-ground = { path = "../prefrontal-ground" }
+prefrontal-core = { path = "../prefrontal-core" }
+prefrontal-process = { path = "../prefrontal-process" }
+prefrontal-core-store = { path = "../prefrontal-core-store" }
+libc = { workspace = true }
+futures-util = { workspace = true }
+fusiform-protocol = { workspace = true }
+cortexkit-paths = { workspace = true }
+image = { workspace = true }
+cortexkit-persona = "=0.2.1"
+minijinja = { workspace = true }
+semver = { workspace = true }
+base64 = { workspace = true }
+blake3 = { workspace = true }
+chrono = { workspace = true }
+chrono-tz = { workspace = true }
+iana-time-zone = { workspace = true }
+# socks: people behind a proxy may name a SOCKS one in the usual variables.
+reqwest = { workspace = true, features = ["socks"] }
+regex = "1"
+rand_core = { workspace = true }
+subc-protocol = { workspace = true }
+subc-client-rs = { workspace = true }
+subc-control = { workspace = true }
+cortexkit-role-tool-provider = { workspace = true }
+cortexkit-role-tool-display = { workspace = true }
+cortexkit-role-budget = { workspace = true }
+cortexkit-role-llm-runner = { workspace = true }
+cortexkit-role-compaction = { workspace = true }
+cortexkit-role-step-transform-provider = { workspace = true }
+# The routing/v1 contract: core declares its routing consumers in its manifest's
+# role_declarations slot with this crate's typed, validated ConsumerDeclarations.
+cortexkit-role-routing = { workspace = true }
+serde = { workspace = true }
+# raw_value: the Pi transcript index probes records without building a JSON tree.
+serde_json = { workspace = true, features = ["raw_value"] }
+serde_jcs = "0.2"
+# One-shot JSON contracts send a JSON Schema generated from the type their reply decodes into.
+schemars = { workspace = true }
+# Program calls validate the same JSON Schemas the head host publishes.
+jsonschema = { version = "=0.58.6", default-features = false }
+sha2 = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = [
+    "Wdk_Foundation",
+    "Wdk_Storage_FileSystem",
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Console",
+    "Win32_System_IO",
+    "Win32_System_Ioctl",
+    "Win32_System_Pipes",
+    "Win32_System_SystemServices",
+    "Win32_System_Threading",
+    "Win32_System_Time",
+] }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+cortexkit-agent-identity = { workspace = true }
+cortexkit-bus-naming = { workspace = true }
+cortexkit-bus-trait = { workspace = true }
+subc-config = { workspace = true }
+subc-transport = { workspace = true }
+prefrontal-ground = { path = "../prefrontal-ground", features = ["test-support"] }
+cortexkit-role-routing = { workspace = true, features = ["test-vectors"] }
+cortexkit-role-tool-display = { workspace = true, features = ["test-vectors"] }
+cortexkit-role-llm-runner = { workspace = true, features = ["test-vectors"] }
+cortexkit-role-llm-runner-conformance = { workspace = true }
+cortexkit-role-step-transform-provider = { workspace = true, features = ["test-vectors"] }
+subc-daemon = { workspace = true }
+subc-client-rs = { workspace = true, features = ["test-support"] }
+prefrontal-test-support = { path = "../prefrontal-test-support" }
+prefrontal-core-store = { path = "../prefrontal-core-store", features = ["fault-seams", "test-support"] }
+tokio = { workspace = true, features = ["macros", "rt", "time", "test-util"] }
+rusqlite = { workspace = true }
+cortexkit-role-tool-provider-conformance = { workspace = true }
+# The shared held-reply/v1 vector bytes pin core's held-reply recognition.
+cortexkit-role-tool-provider = { workspace = true, features = ["test-vectors"] }
+cortexkit-role-harness = { workspace = true }

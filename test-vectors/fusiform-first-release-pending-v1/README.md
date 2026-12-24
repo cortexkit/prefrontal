@@ -17,7 +17,7 @@ release is applied (Fusiform build `d78be34c`).
 - Producer: Fusiform.
 
 Prefrontal reads only the shared envelope and `catalog_version`
-(`crates/prefrontal-base/src/fusiform_catalog.rs`): the pending reply must
+(`crates/prefrontal-runners/src/fusiform_catalog.rs`): the pending reply must
 decode, version `0` must be accepted as a present version, and a later real
 version must replace it without tripping any version, rewind or monotonic
 guard. The compat tests feed this pin through the real `payload` decoder and

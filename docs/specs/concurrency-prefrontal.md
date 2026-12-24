@@ -25,9 +25,9 @@ The limits on checkout removal and compilers count for the whole computer, so on
 
 | Call | Limit | Code |
 |---|---|---|
-| An agent's `work` wait, `room_wait` or `meeting_wait` | 100 seconds; the agent calls again to keep waiting | `crates/prefrontal-base/src/runner_head_tools.rs`, `WORK_WAIT_MAX_MS`, `ROOM_WAIT_MAX_MS` |
+| An agent's `work` wait, `room_wait` or `meeting_wait` | 100 seconds; the agent calls again to keep waiting | `crates/prefrontal-runners/src/runner_head_tools.rs`, `WORK_WAIT_MAX_MS`, `ROOM_WAIT_MAX_MS` |
 | A worker's `ask` | 110 seconds; the ask stays open afterwards | `crates/prefrontal-base/src/broca_ask.rs`, `TOOL_WAIT_LIMIT` |
-| An ordinary call to a runner | 10 seconds | `crates/prefrontal-base/src/llm_runner_consumer/mod.rs`, `CALL_TIMEOUT` |
+| An ordinary call to a runner | 10 seconds | `crates/prefrontal-runners/src/llm_runner_consumer/mod.rs`, `CALL_TIMEOUT` |
 | A tool call passed on to its provider | The provider's `reply.max_ms` plus 30 seconds; 31 minutes when it names none, because the call may wait for the person's consent | `crates/prefrontal-base/src/head_tools/mod.rs`, `reply_wait` |
 | Blocking work at shutdown | 1 second | `crates/prefrontal-ground/src/shutdown.rs`, `BLOCKING_WORK_GRACE` |
 | Health | Answered from memory; the snapshot counts as stale after 10 minutes | `crates/prefrontal-core-module/src/manager_runtime.rs`, `HEALTH_SNAPSHOT_STALE_MS` |

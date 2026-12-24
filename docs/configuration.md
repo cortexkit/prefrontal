@@ -171,8 +171,8 @@ Prefrontal reads these at startup or when it needs them. Set them for the `ck-pr
 | `PREFRONTAL_WORKTREE_ROOT` | none | Folder for worker checkouts when `worktrees.root` isn't set. | `crates/prefrontal-ground/src/worktree.rs`, `WorktreesConfig` |
 | `PREFRONTAL_REVIEW_PACKAGE_TOKEN_BUDGET` | `30000` | How many tokens of changed code a delivery review shows in full. A value that isn't a positive whole number is ignored. | `crates/prefrontal-ground/src/delivery_review.rs`, `DEFAULT_REVIEW_PACKAGE_TOKEN_BUDGET` |
 | `PREFRONTAL_CORE_PROJECTS_REGISTRY` | enabled | `disabled` turns off project and workspace lookup in Entorhinal. | `crates/prefrontal-ground/src/projects_consumer.rs`, `ProjectsRegistryConfig` |
-| `TZ` | the system's time zone, else `GMT` | Time zone named in an agent's instructions. | `crates/prefrontal-base/src/persona/context/dispatch.rs` |
-| `LANG`, then `LC_ALL` | `en-US` | Language named in an agent's instructions. | `crates/prefrontal-base/src/persona/context/dispatch.rs` |
+| `TZ` | the system's time zone, else `GMT` | Time zone named in an agent's instructions. | `crates/prefrontal-runners/src/persona/context/dispatch.rs` |
+| `LANG`, then `LC_ALL` | `en-US` | Language named in an agent's instructions. | `crates/prefrontal-runners/src/persona/context/dispatch.rs` |
 
 The daemon passes the launch credentials in variables that start with `SUBC_`. Prefrontal removes them from every process it starts for an agent (`crates/ck-prefrontal-harness/src/executor.rs`, `DAEMON_CREDENTIAL_ENV`).
 
@@ -204,7 +204,7 @@ These values are stored per agent and changed with operations, not in a file:
 | Picture | `agent.set_avatar` |
 | GitHub identity: a GitHub App or a user token, each with a reference to the credential in the vault | `agent.set_github_identity` |
 
-See [agent registry](specs/agent-registry.md) for the rules. (`crates/prefrontal-base/src/agent_registry_ops.rs`)
+See [agent registry](specs/agent-registry.md) for the rules. (`crates/prefrontal-runners/src/agent_registry_ops.rs`)
 
 ## Persona files
 
@@ -241,9 +241,9 @@ The front matter of `PERSONA.md`:
 | `extends.role`, `extends.tier` | The same persona at another level to build on. |
 | `release` | Semantic version. |
 
-(`crates/prefrontal-base/src/persona/manifest.rs`, `crates/prefrontal-base/src/persona/catalog/loader.rs`)
+(`crates/prefrontal-runners/src/persona/manifest.rs`, `crates/prefrontal-runners/src/persona/catalog/loader.rs`)
 
-Worker roles have no such files. They come from the installed catalog, or from `role_base/` in the program. (`crates/prefrontal-base/src/persona/role/roots.rs`)
+Worker roles have no such files. They come from the installed catalog, or from `role_base/` in the program. (`crates/prefrontal-runners/src/persona/role/roots.rs`)
 
 ## Skill folders
 

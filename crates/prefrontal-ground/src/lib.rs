@@ -124,6 +124,7 @@ pub mod internal_docs;
 mod internet_http;
 pub mod jsonc;
 pub mod knowhow;
+pub mod launch_admission;
 pub mod launch_nonce;
 pub mod lock_recovery;
 #[cfg(any(test, feature = "test-support"))]

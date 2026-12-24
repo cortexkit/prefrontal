@@ -31,7 +31,7 @@ rather than synthesizing an account identity, run ID on status, or retry timesta
 
 ## How the tests use them
 
-`crates/prefrontal-base/src/broca_account_continue_samples_tests.rs` pins the
+`crates/prefrontal-runners/src/broca_account_continue_samples_tests.rs` pins the
 bytes. The tests named `account_continue_*` read all four cases through core's
 status, result, worker, consult, Sidekick and runner-head readers. They check that
 the new member never hides or changes the error around it. Core does not act on

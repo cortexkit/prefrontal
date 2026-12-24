@@ -2,7 +2,7 @@
 
 Vectors for prefrontal-core's `tool-provider/v1` catalog of the tools it
 forwards (`browser_use`, `computer_use`, `web_search`, `flow`). The code is
-`crates/prefrontal-base/src/forwarding_provider/`; its unit tests read
+`crates/prefrontal-runners/src/forwarding_provider/`; its unit tests read
 these files.
 
 | File | What it pins |

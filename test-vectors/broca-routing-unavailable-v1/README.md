@@ -15,8 +15,8 @@ Core matches these on `code == "routing_unavailable"` and
 `detail.class == "transient"`, never on `message`: a future BROCA release may
 reword the text without changing the verdict. Both send paths treat them as
 retryable — launch admission's retry (`retry_send_routed` in
-`crates/prefrontal-base/src/routing_wait.rs`) and the worker durable
+`crates/prefrontal-runners/src/routing_wait.rs`) and the worker durable
 resend check (`retryable_send_refusal` in
-`crates/prefrontal-base/src/llm_runner_consumer/refused_send.rs`).
+`crates/prefrontal-runners/src/llm_runner_consumer/refused_send.rs`).
 The `routing_wait.rs` tests pin the bytes against `SHA256SUMS` and prove both
 paths agree on the real bytes, including with the message rewritten.

@@ -9,12 +9,13 @@ crates/
   prefrontal-core/           pure domain types and store traits (no SQL, no wire)
   prefrontal-core-store/     core's SQLite store and its migrations
   prefrontal-ground/         worktrees, bus, settings, knowhow
-  prefrontal-base/           work service, plans, inbox, routing, persona
+  prefrontal-runners/        runner client, plans, inbox, routing
+  prefrontal-base/           work service, head tools
   prefrontal-campaign/       Athena consults, spec campaigns, evidence gathering
   prefrontal-core-module/    ManagerRuntime and the ck-prefrontal binary with its wire ops
   prefrontal-test-support/   shared test scratch and helpers
   prefrontal-bus-rig/        NATS acceptance rig
-  ...                        small helpers: process builders, build slots, copy-on-write
+  ...                        small helpers
 test-vectors/                published wire samples, pinned by tests
 docs/                        specifications and configuration reference
 assets/, licenses/           example settings; licences of copied code
@@ -34,7 +35,7 @@ tests/{bus,docker,grants}/   bus tests, CI tool versions, bus grants
 
 - **Wire op:** a dispatch arm in `ManagerRuntime::dispatch()`, its name in `ManagerRuntime::handles()`, and a manifest entry in `manager_manifest_operations()` in `main.rs`. An op the apps call also gets real-handler samples in `test-vectors/`.
 - **Head tool:** in Rust, listed in `runner_head_tools.rs`.
-- **Prompt text:** heads use personas installed from the catalog. Worker roles are in `crates/prefrontal-core-module/role_base` with a row in `crates/prefrontal-base/src/persona/role/inventory/rows`, and code-owned worker contract sections are in `contract/sections` beside `inventory`.
+- **Prompt text:** heads use personas installed from the catalog. Worker roles are in `crates/prefrontal-core-module/role_base` with a row in `crates/prefrontal-runners/src/persona/role/inventory/rows`, and code-owned worker contract sections are in `contract/sections` beside `inventory`.
 - **Migration:** the next free number in `crates/prefrontal-core-store/migrations`, tested with a representative fixture database first.
 - **New code:** in the lowest crate that can hold it, from `prefrontal-ground` up: campaign code in `prefrontal-campaign`, and only runtime wiring in `prefrontal-core-module`.
 - **A test that needs the whole runtime** (the `runtime()` fixture): `crates/prefrontal-core-module/src/runtime_tests/`, under its area's group. Every other unit test stays beside its code.

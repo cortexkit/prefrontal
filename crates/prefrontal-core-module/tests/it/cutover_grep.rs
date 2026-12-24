@@ -206,7 +206,7 @@ const ALLOWANCES: &[Allowance] = &[
         reason: GATHERER_LABEL,
     },
     Allowance {
-        path: "crates/prefrontal-base/src/persona/role/inventory/rows/spec_gather.rs",
+        path: "crates/prefrontal-runners/src/persona/role/inventory/rows/spec_gather.rs",
         hits: &[("gather.context", 1)],
         reason: "names the `spec.gather` role's fixture file `spec.gather.context.json`",
     },

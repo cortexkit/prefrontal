@@ -156,7 +156,7 @@ fn pre_split_mason_capture_preserves_pin_and_last_good_bytes() {
         .persona_md_bytes
         .extend_from_slice(include_bytes!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../prefrontal-base/src/persona/role/contract/sections/mason.md"
+            "/../prefrontal-runners/src/persona/role/contract/sections/mason.md"
         )));
 
     let (pin, version) = prepare_pin(&inputs, &legacy, &context);
@@ -298,7 +298,7 @@ fn panel_capture_tracks_decoder_schema_independently_of_delivery_mode() {
         snapshot.section_source_hash,
         Some(sha256_hex_bytes(include_bytes!(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../prefrontal-base/src/persona/role/contract/sections/athena.panel_member.md"
+            "/../prefrontal-runners/src/persona/role/contract/sections/athena.panel_member.md"
         ))))
     );
 

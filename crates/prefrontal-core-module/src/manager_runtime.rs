@@ -2765,7 +2765,7 @@ impl ManagerRuntime {
             flow_templates,
         ));
         let persona = Arc::new(crate::persona_service::PersonaService::new(
-            Arc::clone(&core_ctx),
+            Arc::clone(&core_ctx.store),
             Arc::new(crate::campaign::role_pin_map::CampaignPinResume),
         ));
         let work = Arc::new(WorkService::new(core_ctx.clone(), persona.clone()));
@@ -8594,7 +8594,7 @@ impl ManagerRuntime {
             "ask_silence",
             heap_future(|| self.run_ask_silence_pass(now)).await
         );
-        crate::forwarding_provider::tool_display::drain_ask_completions(&self.core_ctx);
+        self.core_ctx.drain_ask_completions();
         self.spawn_phone_push_redispatch(now);
         step!(
             "parent_renudge",

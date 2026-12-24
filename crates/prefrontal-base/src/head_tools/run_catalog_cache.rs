@@ -19,6 +19,7 @@ use super::Port;
 use crate::fetch_plan::preflight::{is_digest_only_answer, presets_from_answer};
 use crate::flow_relay::HeadScope;
 use crate::forwarding_provider::{answer_program_scope_catalog, ServedTools};
+pub(crate) use crate::run_catalog::CatalogAnswer;
 
 /// An answer older than this is still used, and one background read replaces
 /// it for the next program.
@@ -34,29 +35,6 @@ const MAX_ANSWERS: usize = 512;
 type ReadResult = Result<Arc<CatalogAnswer>, ErrorBody>;
 type SharedRead = Shared<BoxFuture<'static, ReadResult>>;
 type EntryDigest = [u8; 32];
-
-/// A `tool.catalog` answer as the provider sent it, shared by every program
-/// that uses it.
-pub(crate) struct CatalogAnswer {
-    pub(crate) value: Value,
-    /// Bytes of the JSON encoding, so a reply that carries answers can be
-    /// sized without encoding them once more.
-    pub(crate) encoded_len: usize,
-}
-
-impl From<Value> for CatalogAnswer {
-    fn from(value: Value) -> Self {
-        let encoded_len = value.to_string().len();
-        Self { value, encoded_len }
-    }
-}
-
-impl std::ops::Deref for CatalogAnswer {
-    type Target = Value;
-    fn deref(&self) -> &Value {
-        &self.value
-    }
-}
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct Key {

@@ -6,7 +6,7 @@ Prefrontal coordinates Fonsos, CortexKit's long-lived agents, under the [Subcons
 
 Core runs no model and hosts no session: runners do. Tools come from tool providers, which core picks by declared capability, never by module name.
 
-The code is in four crates, each depending only on those below it. `prefrontal-ground` holds worktrees, bus, settings, knowhow; `prefrontal-base` the work service, plans, inbox, routing, personas and sidekick. `prefrontal-campaign` holds Athena consults, spec campaigns and evidence gathering. `prefrontal-core-module` holds `ManagerRuntime`, which wires the areas together and implements their ports, and the `ck-prefrontal` binary. Base reaches campaign code only through hooks the top crate installs.
+The code is in five crates, each depending only on those below it. `prefrontal-ground` holds worktrees, bus, settings; `prefrontal-runners` the runner client, plans, inbox, personas; `prefrontal-base` the work service; `prefrontal-campaign` Athena consults, spec campaigns and evidence gathering. `prefrontal-core-module` holds `ManagerRuntime`, which wires the areas together and implements their ports, and the `ck-prefrontal` binary. Base reaches campaign code only through hooks the top crate installs.
 
 ## Terms
 
@@ -28,7 +28,7 @@ The code is in four crates, each depending only on those below it. `prefrontal-g
 
 ## Delivery
 
-Everything for an agent goes through the inbox (`crates/prefrontal-base/src/inbox`, state in `crates/prefrontal-core-store/src/inbox`).
+Everything for an agent goes through the inbox (`crates/prefrontal-runners/src/inbox`, state in `crates/prefrontal-core-store/src/inbox`).
 - Producers write items.
 - The scheduler decides when a target takes a delivery, renders it and sends it to the target's residence.
 - For a head on another computer, core hands peer and wake items over the NATS bus (`bus/handoff.rs`), and admits handoffs for heads held here.

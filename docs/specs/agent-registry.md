@@ -13,10 +13,10 @@ Machine binding: a local or remote trust row with pairing state and a separate r
 GitHub identity: either an App identity with credential reference and coauthor line or a user token identity with login and credential reference. (`crates/prefrontal-core-store/src/agent_registry.rs`)
 
 ## Surfaces
-- Registry queries are `agent.resolve`, `agent.resolve_name`, `agent.list`, `agent.avatar_read`, `agent.peer_roster`, `agent.flip_status`, and `agent.github_identity`. (`crates/prefrontal-base/src/agent_registry_ops.rs`)
-- Registry mutations are `agent.create`, `agent.deliver`, `agent.rename`, `agent.update_tag`, `agent.set_labels`, `agent.set_avatar`, `agent.set_github_identity`, `agent.wake`, `agent.update_wake_policy`, `agent.dispose`, `agent.merge`, `agent.materialize`, `agent.flip_residence`, `agent.rebind_machine`, `agent.import`, and `agent.adopt_cutover`. (`crates/prefrontal-base/src/agent_registry_ops.rs`)
+- Registry queries are `agent.resolve`, `agent.resolve_name`, `agent.list`, `agent.avatar_read`, `agent.peer_roster`, `agent.flip_status`, and `agent.github_identity`. (`crates/prefrontal-runners/src/agent_registry_ops.rs`)
+- Registry mutations are `agent.create`, `agent.deliver`, `agent.rename`, `agent.update_tag`, `agent.set_labels`, `agent.set_avatar`, `agent.set_github_identity`, `agent.wake`, `agent.update_wake_policy`, `agent.dispose`, `agent.merge`, `agent.materialize`, `agent.flip_residence`, `agent.rebind_machine`, `agent.import`, and `agent.adopt_cutover`. (`crates/prefrontal-runners/src/agent_registry_ops.rs`)
 - `fleet.status` is a separate manager query, with `fleet.status_watch` for per-field patches. It returns core-owned residence, board, running `work` counts (including campaigns) and pending-user-ask projections, plus each resident session's in-memory `activity` (`busy`/`idle`/`unknown`) and `activityAtMs` from its turn events, with an opaque unchanged token; clients join it to Entorhinal `agent.fleet_identity`. (`crates/prefrontal-base/src/fleet_status.rs`)
-- Machine rebinding requires positive primary-board session evidence. (`crates/prefrontal-base/src/agent_registry_ops.rs`)
+- Machine rebinding requires positive primary-board session evidence. (`crates/prefrontal-runners/src/agent_registry_ops.rs`)
 - The daemon supplies caller identity on bound routes. Prefrontal does not mint signed agent assertions or expose an assertion public-key query.
 
 ## State
@@ -31,8 +31,8 @@ GitHub identity: either an App identity with credential reference and coauthor l
 1. Creation normalizes the name, validates role and residence shape, inserts the agent and active claim atomically, and starts generation at the stored row version. (`crates/prefrontal-core-store/src/agent_registry.rs`)
 2. Rename writes a new claim and releases the old claim in one transaction; disposal and merge preserve terminal rows and release active names. (`crates/prefrontal-core-store/src/agent_claims.rs`)
 3. Labels trim Unicode whitespace, enforce count and scalar limits, and reject case-insensitive duplicates. (`crates/prefrontal-core-store/src/agent_registry.rs`)
-4. A residence flip advances through prepared, source drained, source revoked, destination minted, destination materialized, and terminal phases. (`crates/prefrontal-base/src/agent_registry_ops.rs`)
-5. Restart recovery expires bounded deliveries, resumes nonterminal flips, then retries queued deliveries in committed order while blocking later deliveries behind a failed target. (`crates/prefrontal-base/src/agent_registry_ops.rs`)
+4. A residence flip advances through prepared, source drained, source revoked, destination minted, destination materialized, and terminal phases. (`crates/prefrontal-runners/src/agent_registry_ops.rs`)
+5. Restart recovery expires bounded deliveries, resumes nonterminal flips, then retries queued deliveries in committed order while blocking later deliveries behind a failed target. (`crates/prefrontal-runners/src/agent_registry_ops.rs`)
 6. An agent's GitHub identity is recorded with `agent.set_github_identity`, from an operator session or the agent's own session. The vault creates GitHub Apps, not Prefrontal.
 
 ## Invariants
@@ -44,8 +44,8 @@ GitHub identity: either an App identity with credential reference and coauthor l
 
 ## Failure modes and recovery
 - Invalid names produce typed empty, too-long, or disallowed-codepoint errors and are never truncated. (`crates/prefrontal-core-store/src/agent_registry.rs`)
-- Graceful flip refuses an active source, transient probes remain recoverable, and divergent source tails quarantine before the residence pointer moves. (`crates/prefrontal-base/src/agent_registry_ops.rs`)
-- Dormant and sleeping deliveries remain queued until recovery can contact a live residence or TTL expiry creates a bounce. (`crates/prefrontal-core-store/src/agent_registry.rs`, `crates/prefrontal-base/src/agent_registry_ops.rs`)
+- Graceful flip refuses an active source, transient probes remain recoverable, and divergent source tails quarantine before the residence pointer moves. (`crates/prefrontal-runners/src/agent_registry_ops.rs`)
+- Dormant and sleeping deliveries remain queued until recovery can contact a live residence or TTL expiry creates a bounce. (`crates/prefrontal-core-store/src/agent_registry.rs`, `crates/prefrontal-runners/src/agent_registry_ops.rs`)
 
 Dormancy and sleep are projections, not extra persisted residence states. See the
 [configuration reference](../configuration.md) for the registry and wake settings.

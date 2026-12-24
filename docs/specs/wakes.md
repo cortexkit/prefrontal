@@ -23,7 +23,7 @@ Delivery plan: the selected fires, digest, deterministic effect id, and SHA-256 
 Wake plan: a closed authoring object containing intent prose, policy, an optional schedule, and an explanation. Its kinds are `schedule` and `existing_watch`; condition sources, scripts, registrations, and schedule condition references are not accepted. (`crates/prefrontal-core/src/wake_plan.rs`)
 
 ## Surfaces
-- Tools (agent-facing): sidekick does not author or commit wakes; its sessions have no wake tools. Existing wake records and schedules are unchanged. (`crates/prefrontal-base/src/sidekick/lanes/`)
+- Tools (agent-facing): sidekick does not author or commit wakes; its sessions have no wake tools. Existing wake records and schedules are unchanged. (`crates/prefrontal-runners/src/sidekick/lanes/`)
 - Internal authoring operation: `wake.author` is a Query advertised by the manager and returns an authored plan without committing it. (`crates/prefrontal-core-module/src/main.rs`, `crates/prefrontal-core-module/src/manager_runtime.rs`)
 - Operations: `wake.policy_set`, `wake.policy_delete`, `wake.schedule_set`, `wake.schedule_delete`, `wake.fire_ack`, and `wake.create` are Mutate; `wake.policy_list` and `wake.effective` are Query. (`crates/prefrontal-base/src/wake_ops.rs`)
 - Dispatch: all eight operations remove transport-stamped caller identity before closed request decoding and route through one match. Unknown operations refuse `unknown_method`. (`crates/prefrontal-base/src/wake_ops.rs`)

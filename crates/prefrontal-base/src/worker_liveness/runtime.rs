@@ -45,7 +45,6 @@ fn template_datetime_notice_does_not_hide_finalizing_prompt() {
 }
 
 pub const MODEL_OUTPUT_TRUNCATED: &str = "model_output_truncated";
-pub const PROVIDER_QUOTA_EXHAUSTED: &str = "provider_quota_exhausted";
 /// Attempt error recorded when Broca reports a consult run `interrupted`: Broca
 /// itself stopped the run (its restart seal ends every in-flight run this way),
 /// neither the model nor this module. Like a dropped transport, it says nothing

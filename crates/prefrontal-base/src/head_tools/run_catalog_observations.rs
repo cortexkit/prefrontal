@@ -1,170 +1,16 @@
-use super::run_catalog::{CatalogReads, ProviderAnswer, RunCatalog};
+pub use crate::run_catalog::ObservedRunCatalog;
+pub(crate) use crate::run_catalog::RunProviderFailure;
+pub(super) use crate::run_catalog::{
+    reply_admission_cause, RunCatalogObservations, RunProviderObservation,
+};
+
 use super::HeadTools;
-use crate::codemode_scope::CatalogTool;
 use crate::flow_relay::HeadScope;
-use serde::Serialize;
-use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
-use subc_protocol::ErrorBody;
-
-/// Discovery results and admission evidence for one program list.
-pub struct ObservedRunCatalog {
-    pub(crate) modules: Vec<Value>,
-    pub(crate) live_plugin_tools: BTreeSet<String>,
-    /// Each admitted provider's own answer, by module id.
-    answers: BTreeMap<String, ProviderAnswer>,
-    observations: RunCatalogObservations,
-    head_tools: Option<Arc<HeadTools>>,
-}
-
-impl From<Vec<Value>> for ObservedRunCatalog {
-    fn from(modules: Vec<Value>) -> Self {
-        Self {
-            modules,
-            live_plugin_tools: BTreeSet::new(),
-            answers: BTreeMap::new(),
-            observations: RunCatalogObservations::default(),
-            head_tools: None,
-        }
-    }
-}
-
-#[derive(Default)]
-pub(super) struct RunCatalogObservations {
-    pub(super) providers: Vec<RunProviderObservation>,
-    pub(super) failures: Vec<RunProviderFailure>,
-    pub(super) reads: CatalogReads,
-}
-
-#[derive(Serialize)]
-pub(crate) struct RunProviderFailure {
-    pub(crate) module: String,
-    pub(crate) code: String,
-    pub(crate) message: String,
-}
-
-impl RunProviderFailure {
-    pub(super) fn new(module: &str, error: &ErrorBody) -> Self {
-        Self {
-            module: module.to_owned(),
-            code: error.code.clone(),
-            message: error.message.clone(),
-        }
-    }
-
-    pub(crate) fn is_transient(&self) -> bool {
-        // A program catalog read is read-only, so transport loss and provider
-        // availability can leave the provider out without hiding executed work.
-        // Authority refusals, malformed replies, encoding failures, and unknown
-        // codes stay fatal: none of them establishes that the provider is down.
-        matches!(
-            self.code.as_str(),
-            "preflight_admission_retry_exhausted"
-                | "preflight_not_sent"
-                | "preflight_unavailable"
-                | "preflight_unreachable"
-                | "preflight_retry_exhausted"
-                | "preflight_queue_timeout"
-                | "preflight_transport"
-                | "preflight_timeout"
-                | "preflight_scope_unavailable"
-                | "module_warming"
-                | "module_reloading"
-                | "module_restarting"
-                | "target_unavailable"
-        )
-    }
-}
-
-pub(super) struct RunProviderObservation {
-    pub(super) provider: String,
-    pub(super) preset: Option<String>,
-    pub(super) reply_tool_count: Option<usize>,
-    pub(super) refusal_code: Option<String>,
-    pub(super) cause: &'static str,
-}
-
-impl RunProviderObservation {
-    pub(super) fn new(
-        provider: &str,
-        preset: Option<&str>,
-        reply_tool_count: Option<usize>,
-        refusal_code: Option<String>,
-        cause: &'static str,
-    ) -> Self {
-        Self {
-            provider: provider.to_owned(),
-            preset: preset.map(str::to_owned),
-            reply_tool_count,
-            refusal_code,
-            cause,
-        }
-    }
-}
-
-pub(super) fn reply_admission_cause(count: Option<usize>) -> &'static str {
-    if count == Some(0) {
-        "empty_reply"
-    } else {
-        "no_admitted_program_tools"
-    }
-}
-
-impl ObservedRunCatalog {
-    pub(super) fn with_observations(
-        catalog: RunCatalog,
-        observations: RunCatalogObservations,
-        head_tools: Arc<HeadTools>,
-    ) -> Self {
-        Self {
-            modules: catalog.modules,
-            live_plugin_tools: catalog.live_plugin_tools,
-            answers: catalog.answers,
-            observations,
-            head_tools: Some(head_tools),
-        }
-    }
-
-    pub(crate) fn take_failures(&mut self) -> Vec<RunProviderFailure> {
-        std::mem::take(&mut self.observations.failures)
-    }
-
-    pub(crate) fn take_answers(&mut self) -> BTreeMap<String, ProviderAnswer> {
-        std::mem::take(&mut self.answers)
-    }
-
-    pub(crate) fn reads(&self) -> CatalogReads {
-        self.observations.reads
-    }
-
-    pub(crate) fn warn_empty(
-        self,
-        scope: &HeadScope,
-        before_config: &BTreeSet<String>,
-        tools: &[CatalogTool],
-    ) {
-        let Some(head_tools) = self.head_tools else {
-            return;
-        };
-        for mut observation in self.observations.providers {
-            if tools.iter().any(|tool| tool.module == observation.provider) {
-                continue;
-            }
-            // These modules offer programs nothing by design.
-            if matches!(
-                observation.cause,
-                "no_tool_provider_claim" | "no_run_capability"
-            ) {
-                continue;
-            }
-            if before_config.contains(&observation.provider) {
-                observation.cause = "filtered_by_live_config";
-            }
-            head_tools.warn_empty_run_catalog(scope, &observation);
-        }
-    }
-}
+#[cfg(test)]
+use {
+    super::run_catalog::RunCatalog, crate::codemode_scope::CatalogTool, std::collections::BTreeMap,
+    std::collections::BTreeSet, std::sync::Arc, subc_protocol::ErrorBody,
+};
 
 impl HeadTools {
     pub(super) fn warn_empty_run_catalog(
@@ -172,30 +18,7 @@ impl HeadTools {
         scope: &HeadScope,
         observation: &RunProviderObservation,
     ) {
-        let first = self
-            .catalogs
-            .lock()
-            .unwrap()
-            .empty_run_catalog_logged
-            .insert((
-                scope.scope_ref.clone(),
-                scope.scope_epoch,
-                observation.provider.clone(),
-                observation.cause,
-            ));
-        if first {
-            tracing::warn!(
-                scope_ref = %scope.scope_ref,
-                scope_epoch = scope.scope_epoch,
-                harness = %scope.harness,
-                provider = %observation.provider,
-                cause = observation.cause,
-                preset = ?observation.preset,
-                reply_tool_count = ?observation.reply_tool_count,
-                refusal_code = ?observation.refusal_code,
-                "codemode_head_catalog_no_routes"
-            );
-        }
+        self.empty_run_catalog_logged.warn(scope, observation);
     }
 }
 
@@ -267,7 +90,7 @@ fn head_program_catalog_remembers_only_empty_provider_warnings() {
                 ],
                 ..Default::default()
             },
-            Arc::clone(&head_tools),
+            Arc::clone(&head_tools.empty_run_catalog_logged),
         )
         .warn_empty(
             &scope,
@@ -281,7 +104,7 @@ fn head_program_catalog_remembers_only_empty_provider_warnings() {
         );
     }
     assert_eq!(
-        head_tools.catalogs.lock().unwrap().empty_run_catalog_logged,
+        *head_tools.empty_run_catalog_logged.0.lock().unwrap(),
         BTreeSet::from([
             ("head-scope".into(), 3, "omitted".into(), "catalog_refused"),
             ("head-scope".into(), 3, "omitted".into(), "empty_reply"),
@@ -289,9 +112,9 @@ fn head_program_catalog_remembers_only_empty_provider_warnings() {
     );
     head_tools.retain_live_discovery(&Default::default());
     assert!(head_tools
-        .catalogs
+        .empty_run_catalog_logged
+        .0
         .lock()
         .unwrap()
-        .empty_run_catalog_logged
         .is_empty());
 }

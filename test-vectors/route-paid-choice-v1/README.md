@@ -8,4 +8,4 @@ invented plan and invented models.
 
 `detail.paid_choice.plans` names the keys. Their models also stand under `blockingCauses` as
 `excluded_by_operator`; the texts for people and models leave those out and name the key instead.
-The test is in `crates/prefrontal-base/src/routing_refusal_summary.rs`.
+The test is in `crates/prefrontal-runners/src/routing_refusal_summary.rs`.

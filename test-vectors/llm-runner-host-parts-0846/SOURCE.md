@@ -25,7 +25,7 @@ result, a Sidekick answer, a submitted value or a citation.
 - `crates/prefrontal-core-module/src/runtime_tests/runner/llm_runner_consumer_host_parts_0846.rs`
   holds most of them. Others sit with the transcript, work view, Sidekick turn and
   attestation tests.
-- `crates/prefrontal-base/src/test_support/host_parts.rs` holds the shared
+- `crates/prefrontal-runners/src/test_support/host_parts.rs` holds the shared
   helpers. `page` puts a published entry in a read page. `reasoning_page` replaces
   only the message content with the sample's own projected row parts, so the
   `reasoning` reader is tested as well.

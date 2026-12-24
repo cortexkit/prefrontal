@@ -19,7 +19,7 @@ marker, and a system row must refuse host facts. The sample uses the code
 
 Every test name contains `synthetic_host_codes_0848`:
 
-- `crates/prefrontal-base/src/llm_runner_consumer/synthetic_host_codes_0848_tests.rs`
+- `crates/prefrontal-runners/src/llm_runner_consumer/synthetic_host_codes_0848_tests.rs`
   checks that reading keeps the host text and its code, and skips only the row
   that carries host facts on another role.
 - `crates/prefrontal-base/src/attestation.rs` checks that host text can't be

@@ -127,7 +127,7 @@ impl Census {
         }
     }
     fn routing_adapter_receiver(&self, name: &str) -> Option<&'static str> {
-        if self.path != "crates/prefrontal-base/src/routing_cooldown.rs" {
+        if self.path != "crates/prefrontal-runners/src/routing_cooldown.rs" {
             return None;
         }
         match (self.function.as_str(), name) {
@@ -322,7 +322,7 @@ impl<'ast> Visit<'ast> for Census {
         // before scope.sync. It does not create outbound selectors: flow-stamped
         // provider opens still have to pass the unchanged outbound_scope guard.
         if name == "subc_protocol::scope::ScopeRecord"
-            && !(self.path == "crates/prefrontal-base/src/scope_owner.rs"
+            && !(self.path == "crates/prefrontal-runners/src/scope_owner.rs"
                 && ["scope_record", "flow_scope_record"].contains(&self.function.as_str()))
         {
             self.refuse("new scope-record builders require outbound scope review");
@@ -499,13 +499,13 @@ fn census_ignores_test_only_transport_branches_but_checks_production_branches() 
     )
     .unwrap();
     let mut census = Census {
-        path: "crates/prefrontal-base/src/llm_runner_consumer/mod.rs".into(),
+        path: "crates/prefrontal-runners/src/llm_runner_consumer/mod.rs".into(),
         ..Census::default()
     };
     census.visit_file(&source);
     assert_eq!(
         census.violations,
-        ["crates/prefrontal-base/src/llm_runner_consumer/mod.rs::scoped_raw_call: scoped transport call bypasses outbound_scope"]
+        ["crates/prefrontal-runners/src/llm_runner_consumer/mod.rs::scoped_raw_call: scoped transport call bypasses outbound_scope"]
     );
 }
 
@@ -523,7 +523,7 @@ fn routing_deadline_adapters_must_forward_the_original_scope() {
                 ))
                 .unwrap();
                 let mut census = Census {
-                    path: "crates/prefrontal-base/src/routing_cooldown.rs".into(),
+                    path: "crates/prefrontal-runners/src/routing_cooldown.rs".into(),
                     ..Census::default()
                 };
                 census.visit_file(&source);
@@ -630,6 +630,7 @@ fn outbound_scoped_route_census_requires_the_guard_and_original_stamp() {
     let mut census = Census::default();
     for source in [
         "crates/prefrontal-ground/src",
+        "crates/prefrontal-runners/src",
         "crates/prefrontal-base/src",
         "crates/prefrontal-campaign/src",
         "crates/prefrontal-core-module/src",

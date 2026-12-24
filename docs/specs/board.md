@@ -146,7 +146,7 @@ live replies and verifies their SHA-256 hashes.
 
 ## Item notices
 
-- Existing prompt notices for work delivery, failure or cancellation, ask answers or dismissal, consult completion, and peer replies look up waits on the recipient's own live board at notice-render time. Each matching item gains `Board: lane "<title>", item "<text>" waits on this. Update it: done, active, or a new wait.` Unreferenced targets do not change the notice. No item state changes automatically. (`crates/prefrontal-base/src/board_notices.rs`)
+- Existing prompt notices for work delivery, failure or cancellation, ask answers or dismissal, consult completion, and peer replies look up waits on the recipient's own live board at notice-render time. Each matching item gains `Board: lane "<title>", item "<text>" waits on this. Update it: done, active, or a new wait.` Unreferenced targets do not change the notice. No item state changes automatically. (`crates/prefrontal-runners/src/board_notices.rs`)
 - Artifact publication remains a public projection event, not a new prompt notice. Artifact waits still render terminal when published. (`crates/prefrontal-ground/src/attachments/runtime.rs`, `crates/prefrontal-core-store/src/rooms.rs::resolve_lane_ref`)
 - On the wire, `lanes` holds the lane summaries and `laneBlocks[].items` a typed array. A board has at most 20 live lanes and a lane at most 25 items; clients display all of them. (`crates/prefrontal-core/src/rooms/types.rs`, `crates/prefrontal-core-module/tests/it/board_wire_v3.rs`)
 

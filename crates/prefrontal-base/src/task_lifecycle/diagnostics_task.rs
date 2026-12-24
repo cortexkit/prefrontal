@@ -9,6 +9,7 @@ use prefrontal_core::manager::task_record::ManagerTaskRecord;
 use prefrontal_core_store::diagnostics::DiagnosticsTaskRow;
 
 use crate::llm_runner_consumer::LlmRunnerRunState;
+use crate::work_run_state::decode_run_state;
 
 /// Rebuild the task record a self-diagnosis check projects.
 ///
@@ -36,18 +37,4 @@ pub fn diagnostics_task_record(row: &DiagnosticsTaskRow) -> ManagerTaskRecord {
 /// the default: a task that never recorded a run has no active run to report.
 pub fn parse_llm_runner_run_state(task: &ManagerTaskRecord) -> LlmRunnerRunState {
     decode_run_state(task.substrate_run_json.as_deref()).unwrap_or_default()
-}
-
-pub(crate) fn decode_run_state(raw: Option<&str>) -> Option<LlmRunnerRunState> {
-    let raw = raw?;
-    #[cfg(any(test, feature = "test-support"))]
-    RUN_STATE_PARSES.with(|count| count.set(count.get() + 1));
-    serde_json::from_str(raw).ok()
-}
-
-#[cfg(any(test, feature = "test-support"))]
-thread_local! {
-    /// Full typed run decodes on this thread, so tests can bound how often
-    /// a hot path decodes a whole run document.
-    pub static RUN_STATE_PARSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }

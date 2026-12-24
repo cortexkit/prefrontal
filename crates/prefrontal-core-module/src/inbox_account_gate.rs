@@ -30,7 +30,10 @@ impl ManagerRuntime {
     pub fn check_routing_before_inbox_retries(&self) {
         self.inbox.activity_recovery().configure_account_gate(
             &self.store,
-            Some(Arc::new(RoutingPoolReader::new(Arc::clone(&self.core_ctx)))),
+            Some(Arc::new(RoutingPoolReader::new(
+                self.core_ctx.connection_file.clone(),
+                Arc::clone(&self.core_ctx.catalog_consumer),
+            ))),
             Arc::new(now_ms),
         );
     }
@@ -596,7 +599,7 @@ mod tests {
         f.pass().await;
         let refused = f.send().await;
         let wire: Value = serde_json::from_str(include_str!(
-            "../../prefrontal-base/test-vectors/runner-catalog-withdrawn.json"
+            "../../prefrontal-runners/test-vectors/runner-catalog-withdrawn.json"
         ))
         .unwrap();
         let policy = |revision: i64, state: HeadCatalogState| HeadCatalogPolicyRecord {

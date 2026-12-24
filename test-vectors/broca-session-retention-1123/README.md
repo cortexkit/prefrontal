@@ -18,13 +18,13 @@ same-width synthetic run IDs. `README.upstream.md` describes the producer cases;
 
 ## Reader locations
 
-- **C — Run consumer:** [`LlmRunnerConsumer::session_head`](../../crates/prefrontal-base/src/llm_runner_consumer/mod.rs)
-  checks [`HeadMeta`](../../crates/prefrontal-base/src/llm_runner_consumer/mod.rs)
-  and returns the original result. [`read_page`](../../crates/prefrontal-base/src/llm_runner_consumer/mod.rs)
+- **C — Run consumer:** [`LlmRunnerConsumer::session_head`](../../crates/prefrontal-runners/src/llm_runner_consumer/mod.rs)
+  checks [`HeadMeta`](../../crates/prefrontal-runners/src/llm_runner_consumer/mod.rs)
+  and returns the original result. [`read_page`](../../crates/prefrontal-runners/src/llm_runner_consumer/mod.rs)
   is the separate `session.read` consumer.
-- **E — Worker liveness for Entorhinal:** [`SubcSessionService::worker_session_finished`](../../crates/prefrontal-base/src/entorhinal_sessions.rs),
-  its [head/error decision](../../crates/prefrontal-base/src/entorhinal_sessions.rs),
-  and the [optional release record](../../crates/prefrontal-base/src/entorhinal_sessions.rs).
+- **E — Worker liveness for Entorhinal:** [`SubcSessionService::worker_session_finished`](../../crates/prefrontal-runners/src/entorhinal_sessions.rs),
+  its [head/error decision](../../crates/prefrontal-runners/src/entorhinal_sessions.rs),
+  and the [optional release record](../../crates/prefrontal-runners/src/entorhinal_sessions.rs).
 - **H — Runner-head observation:** [Scoped reply reader](../../crates/prefrontal-core-module/src/runner_head_runtime/observation_port.rs)
   and [activity reconciliation](../../crates/prefrontal-core-module/src/runner_head_runtime/activity_reconcile.rs).
 - **D — Diagnostics cursor:** [`RunnerSource::scan`](../../crates/prefrontal-base/src/tool_result_diagnostics.rs)
@@ -32,21 +32,21 @@ same-width synthetic run IDs. `README.upstream.md` describes the producer cases;
 - **W — Sidekick history-window cache:** [Head fetch and cache](../../crates/prefrontal-core-module/src/sidekick_lanes_runtime.rs)
   and [completeness check](../../crates/prefrontal-core-module/src/sidekick_lanes_runtime.rs).
   Worker plan composition and runner-head send-cache projection do not read
-  `session.head`; see the [worker composer](../../crates/prefrontal-base/src/llm_runner_consumer/worker_plan_refresh.rs)
+  `session.head`; see the [worker composer](../../crates/prefrontal-runners/src/llm_runner_consumer/worker_plan_refresh.rs)
   and [send-cache projection](../../crates/prefrontal-core-module/src/runner_head_cache.rs).
-- **S — Send refusals:** [Frozen send](../../crates/prefrontal-base/src/llm_runner_consumer/mod.rs),
-  [receipt follow](../../crates/prefrontal-base/src/llm_runner_consumer/mod.rs),
-  [defect logging](../../crates/prefrontal-base/src/llm_runner_consumer/mod.rs),
-  [worker retry queue](../../crates/prefrontal-base/src/llm_runner_consumer/refused_send.rs),
+- **S — Send refusals:** [Frozen send](../../crates/prefrontal-runners/src/llm_runner_consumer/mod.rs),
+  [receipt follow](../../crates/prefrontal-runners/src/llm_runner_consumer/mod.rs),
+  [defect logging](../../crates/prefrontal-runners/src/llm_runner_consumer/mod.rs),
+  [worker retry queue](../../crates/prefrontal-runners/src/llm_runner_consumer/refused_send.rs),
   and [runner-head inbox refusal tests](../../crates/prefrontal-core-module/src/runtime_tests/others/inbox_runner_head_queue/runner_head_final_refusal_tests.rs).
-- **R — Release client:** [`LlmRunnerConsumer::release_session`](../../crates/prefrontal-base/src/llm_runner_consumer/mod.rs).
-  The [release pass](../../crates/prefrontal-base/src/runner_session_release.rs)
+- **R — Release client:** [`LlmRunnerConsumer::release_session`](../../crates/prefrontal-runners/src/llm_runner_consumer/mod.rs).
+  The [release pass](../../crates/prefrontal-runners/src/runner_session_release.rs)
   treats all three answers as settled.
 
-Entorhinal's [end path](../../crates/prefrontal-base/src/entorhinal_session_sync.rs)
+Entorhinal's [end path](../../crates/prefrontal-runners/src/entorhinal_session_sync.rs)
 only checks sessions already eligible for cleanup, not active worker runs. A
 missing session does not keep that binding open. An `unknown_session`
 refusal does not identify why the data is gone, and it does not change how
 [active-worker recovery or unreadable deadlines](../../crates/prefrontal-base/src/task_lifecycle/service_status_poll.rs)
 handle it. Prefrontal's own release pass does not release `bg_` worker sessions,
-whose retention policy [keeps them for 30 days](../../crates/prefrontal-base/src/llm_runner_consumer/session_retention.rs).
+whose retention policy [keeps them for 30 days](../../crates/prefrontal-runners/src/llm_runner_consumer/session_retention.rs).

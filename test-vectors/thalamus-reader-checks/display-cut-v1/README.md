@@ -13,7 +13,7 @@ The error cases have `is_error: true` in both settings.
 
 SHA-256 of `SHA256SUMS`: `0523a73713c3c0030be504435762903e855f384bd78d783507ddb26f32936a04`.
 Run `shasum -a 256 -c SHA256SUMS` from this directory. The replay in
-`crates/prefrontal-base/src/llm_runner_consumer/thalamus_display_cut_v1_tests.rs`
+`crates/prefrontal-runners/src/llm_runner_consumer/thalamus_display_cut_v1_tests.rs`
 checks the manifest, unary reply decoding, the shared `DisplayPage` type, and
 Prefrontal's tool-result diagnostics scanner. The unary reply envelope is
 added in the test, not to the captured files.

@@ -71,3 +71,14 @@ pub struct CoreContext {
     /// worktree under it; non-mason tasks ignore it.
     pub worktrees: Arc<Mutex<crate::worktree::WorktreesConfig>>,
 }
+
+impl CoreContext {
+    /// Send the display records of asks that closed since the last pass.
+    pub fn drain_ask_completions(&self) {
+        crate::forwarding_provider::tool_display::drain_ask_completions(
+            &self.store,
+            &self.connection_file,
+            &self.catalog_consumer,
+        );
+    }
+}
