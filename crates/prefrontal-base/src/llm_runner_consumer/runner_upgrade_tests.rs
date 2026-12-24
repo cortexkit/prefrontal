@@ -30,25 +30,36 @@ fn runner_052_synthetic_legacy_display_frames_fall_through_to_delta() {
     }
 }
 
+/// A version range would let a dependency update change what crosses the wire
+/// without a change to this repository.
 #[test]
-fn mode3_release_pins_preserve_strict_reply_envelopes() {
+fn wire_libraries_are_pinned_to_exact_versions() {
     let manifest = include_str!("../../../../Cargo.toml");
-    assert!(manifest
-        .lines()
-        .any(|line| line == "cortexkit-role-llm-runner = \"=0.10.66\""));
-    let module_manifest = include_str!("../../../prefrontal-core-module/Cargo.toml");
-    for pin in [
-        "subc-client-rs = \"=0.49.2\"",
-        "subc-protocol = \"=0.40.0\"",
-        "cortexkit-role-compaction = \"=0.5.6\"",
-        "cortexkit-role-llm-runner-conformance = \"=0.19.70\"",
-        "cortexkit-role-step-transform-provider = \"=0.5.2\"",
+    for library in [
+        "cortexkit-role-llm-runner",
+        "cortexkit-role-llm-runner-conformance",
+        "cortexkit-role-compaction",
+        "cortexkit-role-step-transform-provider",
+        "subc-client-rs",
+        "subc-protocol",
     ] {
-        assert!(manifest.lines().any(|line| line == pin), "missing {pin}");
+        let version = manifest
+            .lines()
+            .find_map(|line| line.strip_prefix(library)?.strip_prefix(" = \"="))
+            .and_then(|rest| rest.strip_suffix('"'))
+            .unwrap_or_else(|| panic!("{library} is not pinned with \"=<version>\""));
+        assert!(
+            version.split('.').count() == 3
+                && version.split('.').all(|part| part.parse::<u32>().is_ok()),
+            "{library} is pinned to {version}, not to one released version"
+        );
     }
-    assert!(
-        module_manifest.contains("cortexkit-role-llm-runner-conformance = { workspace = true }")
-    );
+    assert!(include_str!("../../../prefrontal-core-module/Cargo.toml")
+        .contains("cortexkit-role-llm-runner-conformance = { workspace = true }"));
+}
+
+#[test]
+fn reply_envelopes_are_read_strictly() {
     let bytes = br#"{"result":{"state":"active"}}"#;
     let status: cortexkit_role_llm_runner::run::RunStatus =
         parse_envelope(OP_RUN_STATUS, bytes).unwrap();
