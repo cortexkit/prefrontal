@@ -739,7 +739,7 @@ async fn quick_sessions_vectors_match_serving_handlers() {
     let (kind, answer) = ask(runner_route, "tool.catalog", &text).await;
     assert_eq!(kind, FrameType::Response, "{answer}");
     assert!(answer.to_string().contains("Fixture chat."), "{answer}");
-    // Its plan has none of core's tools, and nobody else reads its text.
+    // The runner gets no tool of core for this chat, and another runner doesn't get the text.
     for (route, name, arguments) in [
         (runner_route, "ask", json!({"question":"Example?"})),
         (other_route, "tool.catalog", text),
