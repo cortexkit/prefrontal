@@ -545,6 +545,23 @@ async fn real_handler_samples() {
 }
 
 #[tokio::test]
+async fn an_imported_chat_starts_on_the_service_tier_the_person_picked() {
+    let f = Fixture::new();
+    let mut params = f.params();
+    params["projects"][0]["head"]["model"]["service_tier"] = json!("priority");
+    let id = text(&f.start(params.clone()).await.unwrap(), "importId");
+    f.driver(false).run(&id).await.unwrap();
+    let row = f.store.import_row(&id, &f.head_id(&id)).unwrap().unwrap();
+    assert_eq!(
+        row.binding.unwrap().model,
+        json!({"provider": "anthropic", "model": "claude", "variant": "fast", "service_tier": "priority"})
+    );
+    params["requestKey"] = json!("another-start");
+    params["projects"][0]["head"]["model"]["service_tier"] = json!("no-such-tier");
+    assert_eq!(f.start(params).await.unwrap_err().0, "invalid_params");
+}
+
+#[tokio::test]
 async fn import_without_avatar_version_preserves_the_seeded_avatar() {
     let f = Fixture::new();
     let mut params = f.params();

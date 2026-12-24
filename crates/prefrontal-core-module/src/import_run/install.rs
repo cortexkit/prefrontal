@@ -195,6 +195,11 @@ fn omp_import_params(
     floor: &Value,
     model: &Value,
 ) -> Value {
+    // The list is laid out for the model; its service tier plays no part in that.
+    let mut model = model.clone();
+    if let Some(members) = model.as_object_mut() {
+        members.remove("service_tier");
+    }
     json!({
         "import_id": import_id,
         "source": source,
@@ -385,7 +390,7 @@ mod tests {
                 &source,
                 "old-id",
                 &json!(17),
-                &json!({"provider":"p", "model":"m", "variant":"v"}),
+                &json!({"provider":"p", "model":"m", "variant":"v", "service_tier":"priority"}),
             ),
             json!({
                 "import_id": "import:run:row:install:2",

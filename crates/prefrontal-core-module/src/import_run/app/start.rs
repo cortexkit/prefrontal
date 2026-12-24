@@ -79,6 +79,8 @@ struct Model {
     model: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     variant: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    service_tier: Option<cortexkit_role_llm_runner::service_tier::ServiceTier>,
 }
 
 fn canonical_folder(path: &str) -> Option<PathBuf> {

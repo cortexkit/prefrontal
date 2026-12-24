@@ -20,6 +20,10 @@ into this project. A project takes at most 200, and each id may stand in one
 project only; anything else is refused with `field: "oldProjects"`. Send the
 member only to a version that declares `import-old-projects/v1`.
 
+A chat's `model` takes `provider`, `model` and `variant`, and its `service_tier`
+from a version on that declares `import-model-service-tier/v1`. An older one
+refuses the whole import when that member is there.
+
 The finished row of every project, with chats or without, has `brought`: how many
 memories and notes of the project are here now. A second import counts those that
 were here already, too. The member is missing while the row runs, after a stop,
