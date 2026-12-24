@@ -307,9 +307,8 @@ impl HeadTools {
             &self.catalogs,
             |catalogs, meter| {
                 (
-                    catalogs.empty_catalog_logged.len() + catalogs.empty_run_catalog_logged.len(),
+                    catalogs.empty_catalog_logged.len(),
                     catalogs.empty_catalog_logged.held_bytes(meter)
-                        + catalogs.empty_run_catalog_logged.held_bytes(meter)
                         + catalogs.late_discovery_errors_logged.held_bytes(meter),
                 )
             },

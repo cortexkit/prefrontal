@@ -55,7 +55,7 @@ impl LlmRunnerConsumer {
 
 impl LlmRunnerRunState {
     /// Every request the state records, including the ones it holds several times.
-    pub(crate) fn recorded_sends(&self) -> impl Iterator<Item = &RecordedSend> {
+    pub fn recorded_sends(&self) -> impl Iterator<Item = &RecordedSend> {
         self.send_requests
             .values()
             .chain(self.run_sends.values())
