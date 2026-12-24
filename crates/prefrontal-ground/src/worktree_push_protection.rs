@@ -1118,6 +1118,25 @@ fn install_with_hooks_root(
     // A path below a regular file is unconditionally not a Git repository and
     // cannot invoke a remote transport helper or the operator's credentials.
     let refused = format!("{}/{REFUSED_PATH}", git_hooks.to_string_lossy());
+    let rewrites_push_urls = !prefrontal_process::git_at_least(2, 46);
+    if rewrites_push_urls {
+        // An earlier installation named another hook directory, and Git would
+        // have two rewrites of the same length to choose from.
+        let names = git.config_value(
+            worktree,
+            &[
+                "config",
+                "--worktree",
+                "--name-only",
+                "--get-regexp",
+                r"^url\..*\.insteadof$",
+            ],
+        )?;
+        let names: std::collections::BTreeSet<_> = names.iter().flat_map(|n| n.lines()).collect();
+        for name in names.into_iter().filter(|name| push_protection_key(name)) {
+            git.run(worktree, &["config", "--worktree", "--unset-all", name])?;
+        }
+    }
     let mut kept_push_urls = std::collections::BTreeSet::new();
     let remotes = git.run(worktree, &["remote"])?;
     for remote in remotes.lines() {
@@ -1127,7 +1146,7 @@ fn install_with_hooks_root(
             &["config", "--worktree", "--replace-all", &key, ""],
         )?;
         git.run(worktree, &["config", "--worktree", "--add", &key, &refused])?;
-        if !prefrontal_process::git_at_least(2, 46) {
+        if rewrites_push_urls {
             let urls = git.config_value(worktree, &["config", "--get-all", &key])?;
             kept_push_urls.extend(
                 urls.unwrap_or_default()
