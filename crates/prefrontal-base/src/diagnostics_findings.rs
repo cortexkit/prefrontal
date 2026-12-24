@@ -178,7 +178,7 @@ pub fn hint_for(check: &str) -> &'static str {
         "operator_harness_switch_stalled" => "Each sample names the agent and switch. Finish it with switch-harness commit once the new session is staged, or abort it if nothing has moved yet. Don't abort after Magic Context moved the memory: the move can't be undone, so finish it instead.",
         "overdue_runner_inbox_sends" => "Check the runner's send status for each send ID. A returned call does not prove the items reached a turn.",
         "seat_failures" => {
-            "Open the failing attempt's consult with athena.get_consult (the id is in each sample) \
+            "Open the failing attempt's consult with athena(action=\"show\") (the id is in each sample) \
              to see each seat's model and error. A seat that keeps reaching \
              output_exhausted_without_answer needs a larger output budget or a shorter brief; a \
              content_filter or policy refusal needs a prompt change, not a retry."

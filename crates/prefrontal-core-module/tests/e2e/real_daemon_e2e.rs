@@ -358,22 +358,7 @@ async fn real_subc_core_supervises_work_graph_and_round_trips() {
     )
     .await;
 
-    // B is not ready until A is done; list_ready returns only A.
-    let ready = work_op(
-        &mut consumer,
-        route_channel,
-        5,
-        "work.list_ready",
-        json!({}),
-    )
-    .await;
-    let ready_ids: Vec<&str> = ready
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|i| i["id"].as_str().unwrap())
-        .collect();
-    assert_eq!(ready_ids, vec![a_id.as_str()], "only A is ready");
+    // B is not ready until A is done.
     let b_ready = work_op(
         &mut consumer,
         route_channel,
@@ -423,17 +408,6 @@ async fn real_subc_core_supervises_work_graph_and_round_trips() {
     assert_eq!(first["ok"], json!(true), "first claim wins");
     assert_eq!(second["ok"], json!(false), "second claim loses");
     assert_eq!(second["reason"], "conflict");
-
-    let got = work_op(
-        &mut consumer,
-        route_channel,
-        11,
-        "work.get",
-        json!({ "id": b_id }),
-    )
-    .await;
-    assert_eq!(got["claimedBy"], "w1");
-    assert_eq!(got["status"], "in_progress");
 
     // STORE MILESTONE: the round-trip above already proves the store served its
     // writes; this asserts the db physically opened at the daemon-DELIVERED path
@@ -1103,11 +1077,7 @@ async fn real_daemon_serves_observability_read_ops() {
         .flat_map(|role| role["operations"].as_array().into_iter().flatten())
         .filter_map(|operation| operation["name"].as_str())
         .collect::<Vec<_>>();
-    for operation in [
-        "athena.list_consults",
-        "athena.get_consult",
-        "observe.recent_runs",
-    ] {
+    for operation in ["athena.list_consults", "observe.recent_runs"] {
         assert!(
             operations.contains(&operation),
             "catalog omitted {operation}"
@@ -1322,40 +1292,6 @@ async fn real_daemon_serves_observability_read_ops() {
     .await;
     assert_eq!(second["consults"][0]["consultId"], "ct_wire");
     assert!(second["nextCursor"].is_null());
-    let detail = work_op(
-        &mut consumer,
-        route,
-        703,
-        "athena.get_consult",
-        json!({ "consultId": "ct_wire" }),
-    )
-    .await;
-    assert_eq!(
-        detail["attempts"][0]["projectRoot"],
-        project_root.to_string_lossy().as_ref()
-    );
-    // The op serves the WIRE session form (bind-identity wrapped) so transcript
-    // readers bind with the row verbatim.
-    assert_eq!(
-        detail["attempts"][0]["sessionId"],
-        "alfonso:session:member/opaque"
-    );
-    assert_eq!(
-        detail["verdicts"][0]["verdictPreview"]
-            .as_str()
-            .unwrap()
-            .len(),
-        500
-    );
-    assert_eq!(
-        detail["synthesis"]["resultPreview"]
-            .as_str()
-            .unwrap()
-            .chars()
-            .count(),
-        500
-    );
-
     let recent = work_op(
         &mut consumer,
         route,
@@ -1400,10 +1336,6 @@ async fn real_daemon_serves_observability_read_ops() {
     eprintln!(
         "ATHENA_LIST_CAPTURE={}",
         serde_json::to_string(&first).unwrap()
-    );
-    eprintln!(
-        "ATHENA_DETAIL_CAPTURE={}",
-        serde_json::to_string(&detail).unwrap()
     );
     eprintln!(
         "OBSERVE_RUNS_CAPTURE={}",

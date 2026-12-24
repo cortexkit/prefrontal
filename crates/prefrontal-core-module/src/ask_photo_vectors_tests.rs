@@ -110,8 +110,7 @@ async fn ask_answer_photos_reads_match_the_answer_gate() {
             .store
             .with_board_write_for_test(|conn| {
                 conn.execute(
-                    "UPDATE ask_requests SET task_id=request_id, parent_session_id=?1,
-             owner_instance_id='photo-reader-owner' WHERE request_id=?2",
+                    "UPDATE ask_requests SET task_id=request_id, parent_session_id=?1 WHERE request_id=?2",
                     [&route.session, id],
                 )
             })
@@ -146,42 +145,20 @@ async fn ask_answer_photos_reads_match_the_answer_gate() {
             assert_eq!(row["answerPhotos"], supported, "{method}: {read}");
         }
     };
-    for (method, params) in [
-        (
-            "ask.list_pending_for_parent",
-            json!({"parentSessionID":route.session}),
-        ),
-        (
-            "ask.list_pending_user_asks_for_proceed",
-            json!({"ownerInstanceID":"photo-reader-owner"}),
-        ),
-        (
-            "ask.list_reclaimable_user_asks",
-            json!({"currentOwner":"other-owner"}),
-        ),
-        (
-            "ask.list_pending_for_user",
-            json!({"callerSession":route.session,"callerIsHead":true}),
-        ),
-    ] {
-        assert_list(method, params);
-    }
-    for (id, supported) in expected {
-        let params = json!({"taskID":id});
-        let read = crate::dispatch::dispatch(
-            "ask.get_current_for_task",
-            params.clone(),
-            &state.store,
-            None,
-        )
-        .unwrap();
-        assert_eq!(read["answerPhotos"], supported, "{read}");
+    assert_list(
+        "ask.list_pending_for_user",
+        json!({"callerSession":route.session,"callerIsHead":true}),
+    );
+    for (id, _) in expected {
         // Active-for-task intentionally selects only blocking parent asks, not user asks.
-        assert!(
-            crate::dispatch::dispatch("ask.get_active_for_task", params, &state.store, None)
-                .unwrap()
-                .is_null()
-        );
+        assert!(crate::dispatch::dispatch(
+            "ask.get_active_for_task",
+            json!({"taskID":id}),
+            &state.store,
+            None
+        )
+        .unwrap()
+        .is_null());
     }
     for (id, _) in expected {
         state
@@ -194,10 +171,6 @@ async fn ask_answer_photos_reads_match_the_answer_gate() {
             })
             .unwrap();
     }
-    assert_list(
-        "ask.list_answered_unconsumed",
-        json!({"ownerInstanceID":"photo-reader-owner"}),
-    );
     assert_list(
         "ask.list_pending_for_user",
         json!({"callerSession":route.session,"callerIsHead":true,"state":"answered"}),

@@ -35,6 +35,12 @@ const FULL_WAKE_BATCH: &str = concat!(
         AND (t.agent_id IS NULL OR e.epoch>t.generation)
         AND NOT EXISTS (SELECT 1 FROM agent a
                         WHERE a.agent_id=m.agent_id AND a.terminal_reason IS NOT NULL)
+      UNION
+      SELECT c.agent_id FROM room_hub_told c JOIN rooms r USING(room_id)
+      JOIN room_hub_residence t ON t.agent_id=c.agent_id
+      JOIN room_hub_store h ON t.holder_box=h.box_id
+      WHERE c.catch_up=1 AND r.hub_mode='hub' AND c.agent_id>?1
+        AND c.agent_id NOT IN (SELECT value FROM json_each(?4))
       ORDER BY agent_id LIMIT +?2"
 );
 
@@ -119,6 +125,17 @@ fn tenure(tx: &Connection, agent: &str) -> rusqlite::Result<Option<Tenure>> {
         "SELECT holder_box,generation,hold_from_hub_seq FROM room_hub_residence WHERE agent_id=?1",
         [agent],
         |r| Ok((r.get(0)?, r.get(1)?, crate::sql_int::get(r, 2)?)),
+    )
+    .optional()
+}
+
+/// The claim generation under which the head left the computer its cut came
+/// from, until this computer first sees a newer claim.
+fn takeover(c: &Connection, agent: &str) -> rusqlite::Result<Option<i64>> {
+    c.query_row(
+        "SELECT left_generation FROM room_hub_takeover WHERE agent_id=?1",
+        [agent],
+        |r| r.get(0),
     )
     .optional()
 }
@@ -250,6 +267,7 @@ impl AlfonsoCoreStore {
                 {
                     if holder_box.eq_ignore_ascii_case(&local)
                         && tenure(c, agent)?.is_some_and(|old| *generation > old.1)
+                        && takeover(c, agent)?.is_none_or(|left| *generation <= left)
                     {
                         return Ok(true);
                     }
@@ -413,12 +431,35 @@ fn resolve(
         return set_deferred_status(tx, agent, through, status);
     };
     let here = holder.eq_ignore_ascii_case(local);
-    let acquisition = here && old.as_ref().is_some_and(|old| generation > old.1);
+    if here
+        && old.as_ref().is_none_or(|old| generation > old.1)
+        && tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM agent_move_incoming WHERE agent_id=?1 AND phase='staged')",
+            [agent],
+            |r| r.get(0),
+        )?
+    {
+        // The cut that says what the head has been told is not installed yet.
+        return set_deferred_status(tx, agent, through, "unknown");
+    }
+    let left = takeover(tx, agent)?;
+    let arrives = here && left.is_some_and(|left| generation > left);
+    let acquisition = here && !arrives && old.as_ref().is_some_and(|old| generation > old.1);
+    if arrives {
+        begin_after_move(tx, agent, now)?;
+    } else if (acquisition || !here) && left.is_none_or(|left| generation > left) {
+        // Another computer has told the head more since these numbers were taken.
+        tx.execute("DELETE FROM room_hub_told WHERE agent_id=?1", [agent])?;
+        tx.execute("DELETE FROM room_hub_takeover WHERE agent_id=?1", [agent])?;
+    }
     let floor = if acquisition {
         let Some(floor) = stream_head else {
             return set_deferred_status(tx, agent, through, "unknown");
         };
         floor
+    } else if arrives {
+        // `room_hub_told` decides per room instead.
+        0
     } else {
         old.as_ref().map_or(start, |old| old.2)
     };
@@ -448,6 +489,7 @@ fn resolve(
     if acquisition {
         return Ok(());
     }
+    crate::rooms::hub_apply::moved_head::catch_up(tx, agent, now)?;
     let live_here: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM agent WHERE agent_id=?1 AND terminal_reason IS NULL)",
         [agent],
@@ -457,6 +499,30 @@ fn resolve(
         return set_deferred_status(tx, agent, through, "waiting_registry");
     }
     approve(tx, agent, through)
+}
+
+/// Start a stay whose cut says how far the head has got in each shared room.
+/// What an earlier stay left behind here is no longer true.
+fn begin_after_move(tx: &Connection, agent: &str, now: i64) -> rusqlite::Result<()> {
+    tx.execute("DELETE FROM room_hub_residence WHERE agent_id=?1", [agent])?;
+    tx.execute("DELETE FROM room_hub_takeover WHERE agent_id=?1", [agent])?;
+    tx.execute("DELETE FROM room_hub_recipient WHERE agent_id=?1", [agent])?;
+    discard_live_fanout(tx, agent, now)?;
+    tx.execute(
+        "UPDATE room_members SET inbox_claimed_attempt_id=NULL,inbox_claimed_through_seq=0
+         WHERE agent_id=?1 AND inbox_claimed_attempt_id IS NOT NULL",
+        [agent],
+    )?;
+    // The head may have joined a room after the cut. Its seat here then starts
+    // at the invitation, which is where it must go on.
+    tx.execute(
+        "INSERT INTO room_hub_told(agent_id,room_id,hub_seq,catch_up)
+         SELECT DISTINCT ?1,m.room_id,0,1 FROM room_members m JOIN rooms r USING(room_id)
+         WHERE m.agent_id=?1 AND r.hub_mode<>'local'
+         ON CONFLICT(agent_id,room_id) DO NOTHING",
+        [agent],
+    )?;
+    Ok(())
 }
 
 fn set_deferred_status(
@@ -502,7 +568,8 @@ fn approve(tx: &Connection, agent: &str, through: i64) -> rusqlite::Result<()> {
     Ok(())
 }
 
-const ADVANCE: &str = "ack_cursor=max(ack_cursor,n),signal_watermark=max(signal_watermark,n),
+pub(crate) const ADVANCE: &str =
+    "ack_cursor=max(ack_cursor,n),signal_watermark=max(signal_watermark,n),
     served_seq=max(served_seq,n),folded_through_seq=max(coalesce(folded_through_seq,0),n),
     inbox_delivered_seq=max(inbox_delivered_seq,n),inbox_backfill_seq=max(inbox_backfill_seq,n),
     inbox_backfill_through_seq=max(inbox_backfill_through_seq,n)";
@@ -544,10 +611,13 @@ pub(crate) fn advance_below_floor(
 ) -> rusqlite::Result<()> {
     tx.prepare_cached(&format!(
         "WITH head(n) AS (VALUES (?2)) UPDATE room_members AS m SET {ADVANCE}
-          FROM head WHERE m.room_id=?1 AND EXISTS (
+          FROM head WHERE m.room_id=?1 AND (EXISTS (
             SELECT 1 FROM room_hub_residence t JOIN room_hub_store h ON t.holder_box=h.box_id
             WHERE t.agent_id=m.agent_id AND t.hold_from_hub_seq>=?3
-          )",
+          ) OR EXISTS (
+            SELECT 1 FROM room_hub_told c
+            WHERE c.agent_id=m.agent_id AND c.room_id=m.room_id AND c.hub_seq>=?3
+          ))",
     ))?
     .execute(params![room, n, crate::sql_int::bind(hub_seq)?])?;
     Ok(())
@@ -575,7 +645,9 @@ pub(crate) fn defer(
          SELECT ?1,?2,?3,?4,?5,?6,?7,0,?8,?9,'unknown' WHERE NOT EXISTS (
            SELECT 1 FROM room_hub_residence t JOIN room_hub_store h ON t.holder_box=h.box_id
            WHERE t.agent_id=?3 AND t.hold_from_hub_seq>=?4
-         )",
+         ) AND NOT EXISTS (
+           SELECT 1 FROM room_hub_told c WHERE c.agent_id=?3 AND c.room_id=?1 AND c.hub_seq>=?4
+         ) ON CONFLICT(room_id,seq,agent_id) DO NOTHING",
     )?
     .execute(params![
         target.room,

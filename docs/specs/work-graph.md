@@ -155,14 +155,10 @@ The agent-facing tool supplies the route-bound head's identity before these call
 | Operation | Kind | Parameters and reply |
 |---|---|---|
 | `work.create` | Mutate | Decodes `CreateWorkItemInput`, validates an optional parent, and returns the created item. (`crates/prefrontal-core-module/src/dispatch.rs`) |
-| `work.get` | Query | Requires `id` and returns the item or `null`. (`crates/prefrontal-core-module/src/dispatch.rs`) |
-| `work.list` | Query | Accepts optional `status` and returns matching items. (`crates/prefrontal-core-module/src/dispatch.rs`) |
-| `work.children` | Query | Requires `parentID` and returns direct children. (`crates/prefrontal-core-module/src/dispatch.rs`) |
 | `work.add_dep` | Mutate | Requires `fromID`, `toID`, and dependency `type`; it refuses self-edges, missing endpoints, and cycles. (`crates/prefrontal-core-module/src/dispatch.rs`) |
 | `work.deps` | Query | Requires `toID` and returns incoming dependencies. (`crates/prefrontal-core-module/src/dispatch.rs`) |
 | `work.deps_from` | Query | Requires `fromID` and returns outgoing dependencies. (`crates/prefrontal-core-module/src/dispatch.rs`) |
 | `work.child_rollup` | Query | Requires `parentID` and returns `total` plus `byStatus`. (`crates/prefrontal-core-module/src/dispatch.rs`) |
-| `work.list_ready` | Query | Returns all ready items. (`crates/prefrontal-core-module/src/dispatch.rs`) |
 | `work.is_ready` | Query | Requires `id` and returns a boolean. (`crates/prefrontal-core-module/src/dispatch.rs`) |
 | `work.claim` | Mutate | Requires `id` and `worker`, accepts `leafClaimer`, and returns either the item or `not_found|not_leaf|conflict`. (`crates/prefrontal-core-module/src/dispatch.rs`) |
 | `work.set_status` | Mutate | Requires `id` and a valid status token and returns `{ok:true}`. (`crates/prefrontal-core-module/src/dispatch.rs`) |
@@ -172,14 +168,12 @@ The agent-facing tool supplies the route-bound head's identity before these call
 | `work.rearm_slice` | Mutate | Resolves an item or alias, requires `idempotencyKey`, and returns the durable rearm response or a typed rearm refusal. (`crates/prefrontal-core-module/src/dispatch.rs`) |
 | `work.stamp_merged` | Mutate | Decodes `StampMergedInput`, stores the first merge stamp, and returns `{ok:true}`. (`crates/prefrontal-core-module/src/dispatch.rs`) |
 | `work.claim_dispatch` | Mutate | Decodes `ClaimDispatchInput` and returns the claimed dispatch result. (`crates/prefrontal-core-module/src/dispatch.rs`) |
-| `work.dispatch_intent` | Query | Requires `intentID` and returns the dispatch intent or `null`. (`crates/prefrontal-core-module/src/dispatch.rs`) |
 | `work.mark_dispatch_launched` | Mutate | Requires `intentID`, marks it launched, and returns `{ok:true}`. (`crates/prefrontal-core-module/src/dispatch.rs`) |
 | `work.link_execution` | Mutate | Requires `workItemID` and `backgroundTaskID` and returns `{ok:true}`. (`crates/prefrontal-core-module/src/dispatch.rs`) |
 | `work.executions` | Query | Requires `workItemID` and returns linked background task IDs. (`crates/prefrontal-core-module/src/dispatch.rs`) |
 | `work.resolve_alias` | Query | Accepts canonical IDs or campaign aliases and returns one resolved item, `not_found`, or `ambiguous_alias` with candidates. (`crates/prefrontal-core-module/src/dispatch.rs`) |
 | `work.list_scoped` | Query | Accepts caller scope and `all|campaignID|readyOnly|blocked`; it returns active sections and waiting actions. (`crates/prefrontal-core-module/src/dispatch.rs`) |
 | `work.show_composite` | Query | Accepts item or alias plus delivery selectors and returns the composite review projection. (`crates/prefrontal-core-module/src/dispatch.rs`) |
-| `work.delivery_snapshot` | Query | Requires work item and generation, returns the frozen snapshot, and refuses with `delivery_snapshot_absent` when missing. (`crates/prefrontal-core-module/src/dispatch.rs`) |
 | `work.settle` | Mutate | Accepts ID, quality, refs, policy, optional CAS, and notes; the asynchronous manager returns saga state or typed refusal. (`crates/prefrontal-core-module/src/dispatch.rs`, `crates/prefrontal-core-module/src/manager_runtime.rs`) |
 | `work.restamp` | Mutate | Accepts ID, expected old stamp, new ref, integration head, reason, and CAS values; the asynchronous manager returns the correction result. (`crates/prefrontal-core-module/src/dispatch.rs`, `crates/prefrontal-core-module/src/manager_runtime.rs`) |
 | `work.rescore` | Mutate | Requires item ID, score (0-100), nonblank notes, caller session, and idempotency key. Only the session that evaluated the original settlement (or the campaign's owning session for a slice) may correct a scored settlement. Updates the single execution evaluation and appends an audit row; `work show` retains the original review notes and displays every correction. (`crates/prefrontal-core-module/src/manager_runtime.rs`, `crates/prefrontal-core-store/migrations/000_baseline.sql`, `work_score_correction`) |

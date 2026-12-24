@@ -5,9 +5,9 @@
 crates/prefrontal-base/src/llm_runner_consumer/mod.rs 11799 connects worker sessions to the Broca runner
 crates/prefrontal-ground/src/worktree.rs 12804 manages task worktree creation, hydration, and reclamation
 crates/prefrontal-base/src/worktree_runtime/runtime.rs 7245 coordinates task worktree preparation and operation slots
-crates/prefrontal-core-module/src/dispatch.rs 9803 routes wire operations to their domain handlers
-crates/prefrontal-core-module/src/main.rs 8752 wires the core module and admits requests before dispatch
-crates/prefrontal-core-module/src/manager_runtime.rs 15848 holds ManagerRuntime's fields, constructors and manager-op dispatch
+crates/prefrontal-core-module/src/dispatch.rs 9705 routes wire operations to their domain handlers
+crates/prefrontal-core-module/src/main.rs 8703 wires the core module and admits requests before dispatch
+crates/prefrontal-core-module/src/manager_runtime.rs 15845 holds ManagerRuntime's fields, constructors and manager-op dispatch
 crates/prefrontal-core-store/src/consult.rs 6396 stores consult attempts, validation runs, and snapshots
 crates/prefrontal-core-store/src/rooms.rs 9866 persists room mutations, deadlines, and flow boards
 crates/prefrontal-core-store/src/work_graph.rs 7610 stores work dependencies, execution state, and campaign dispatch

@@ -31,6 +31,7 @@ pub use pending::{
     RoomPostAdmission,
 };
 pub use repair::{HubRepairDisposition, HubRepairError, HubRoomRepairJob, HubUnknownWrite};
+pub(crate) use reseed::current_hub_id;
 pub use reseed::publish::HubReseedProgress;
 pub use wakes::{HubWakeMemberships, HubWakeResidence, HubWakeScan};
 

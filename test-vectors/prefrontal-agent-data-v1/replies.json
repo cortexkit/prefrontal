@@ -170,8 +170,8 @@
         "external": [],
         "items": [
           {
-            "digest": "b0836f49ea53f2e4be149c06f2f179d49645bfd9de28116c58249dd7537ddb97",
-            "endOffset": 2219,
+            "digest": "db015ffc08996a8c1ca52296b4aa78a1872e77fb890930d0e93a3be540dae761",
+            "endOffset": 2261,
             "format": "prefrontal-agent/3",
             "frozen": true,
             "ref": "head",
@@ -243,8 +243,8 @@
         "external": [],
         "items": [
           {
-            "digest": "b955ddb9b1eadfcd399c31cab353992e4090fd5c8e1dd2513fe39bb2df9f5743",
-            "endOffset": 2219,
+            "digest": "94f380a27bf8dbb17fb82bcf9fa344b75b16b6440912eeb9ecb8b87b31598424",
+            "endOffset": 2261,
             "format": "prefrontal-agent/3",
             "frozen": true,
             "ref": "head",
@@ -321,7 +321,7 @@
       "result": {
         "items": [
           {
-            "endOffset": 2219,
+            "endOffset": 2261,
             "sessionRef": "f76687d84c4d615535ad3848e9e9754b"
           }
         ]
@@ -347,8 +347,8 @@
       "result": {
         "items": [
           {
-            "digest": "b955ddb9b1eadfcd399c31cab353992e4090fd5c8e1dd2513fe39bb2df9f5743",
-            "endOffset": 2219,
+            "digest": "94f380a27bf8dbb17fb82bcf9fa344b75b16b6440912eeb9ecb8b87b31598424",
+            "endOffset": 2261,
             "sessionRef": "f76687d84c4d615535ad3848e9e9754b"
           }
         ]

@@ -1,0 +1,42 @@
+[
+  {
+    "row": {
+      "prefix": null,
+      "scope": "sender",
+      "sender_id": "head",
+      "sender_kind": "agent",
+      "until": 5000
+    },
+    "table": "user_notice_mute"
+  },
+  {
+    "row": {
+      "prefix": "",
+      "scope": "prefix",
+      "sender_id": "head",
+      "sender_kind": "agent",
+      "until": 7000
+    },
+    "table": "user_notice_mute"
+  },
+  {
+    "row": {
+      "prefix": "build",
+      "scope": "prefix",
+      "sender_id": "head",
+      "sender_kind": "agent",
+      "until": null
+    },
+    "table": "user_notice_mute"
+  },
+  {
+    "row": {
+      "prefix": null,
+      "scope": "sender",
+      "sender_id": "nightly-watch_1d33e625dc63b737",
+      "sender_kind": "flow",
+      "until": null
+    },
+    "table": "user_notice_mute"
+  }
+]

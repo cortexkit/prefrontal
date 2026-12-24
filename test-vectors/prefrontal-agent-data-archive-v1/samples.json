@@ -7,8 +7,8 @@
         "external": [],
         "items": [
           {
-            "digest": "6882663d8790ffcc1a6bf7eaaaace8e556333a0b4f7593e8042da3daf3f030c2",
-            "endOffset": 2736,
+            "digest": "57b4af4dfd5482111580ab91802c8bd93f8e2f650ec5a45af3faff960ad7ec17",
+            "endOffset": 2778,
             "format": "prefrontal-agent/3",
             "frozen": true,
             "ref": "head",
@@ -39,7 +39,7 @@
       "result": {
         "items": [
           {
-            "endOffset": 2736,
+            "endOffset": 2778,
             "sessionRef": "f76687d84c4d615535ad3848e9e9754b"
           }
         ]
@@ -112,8 +112,8 @@
       "result": {
         "items": [
           {
-            "digest": "6882663d8790ffcc1a6bf7eaaaace8e556333a0b4f7593e8042da3daf3f030c2",
-            "endOffset": 2736,
+            "digest": "57b4af4dfd5482111580ab91802c8bd93f8e2f650ec5a45af3faff960ad7ec17",
+            "endOffset": 2778,
             "sessionRef": "f76687d84c4d615535ad3848e9e9754b"
           }
         ]
@@ -185,8 +185,8 @@
       "result": {
         "items": [
           {
-            "digest": "6882663d8790ffcc1a6bf7eaaaace8e556333a0b4f7593e8042da3daf3f030c2",
-            "endOffset": 2736,
+            "digest": "57b4af4dfd5482111580ab91802c8bd93f8e2f650ec5a45af3faff960ad7ec17",
+            "endOffset": 2778,
             "sessionRef": "f76687d84c4d615535ad3848e9e9754b"
           }
         ]

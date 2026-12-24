@@ -15,11 +15,8 @@ use serde_json::Value;
 use subc_protocol::manifest::{ManagementOperation, ManagementOperationKind};
 
 pub const OP_CAPABILITIES: &str = "harness.capabilities";
-pub const OP_SUBSCRIBE: &str = "session.subscribe";
-pub const OPERATIONS: [(&str, ManagementOperationKind); 2] = [
-    (OP_CAPABILITIES, ManagementOperationKind::Query),
-    (OP_SUBSCRIBE, ManagementOperationKind::Query),
-];
+pub const OPERATIONS: [(&str, ManagementOperationKind); 1] =
+    [(OP_CAPABILITIES, ManagementOperationKind::Query)];
 
 /// Harness spellings follow the worker-substrate vocabulary stored by the manager.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

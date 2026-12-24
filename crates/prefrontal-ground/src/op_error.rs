@@ -31,6 +31,23 @@ impl ManagerOpError {
         }
     }
 
+    /// The refusal behind a rendered store error, when the store refused a write
+    /// because the agent is moving to another computer or has already left this one.
+    pub fn agent_move(rendered: &str) -> Option<Self> {
+        use prefrontal_core_store::{agent_move, CoreStoreError};
+        if CoreStoreError::is_move_frozen_message(rendered) {
+            return Some(Self {
+                code: "agent_move_frozen",
+                message: agent_move::FROZEN_REFUSAL.into(),
+            });
+        }
+        let holder = CoreStoreError::move_released_detail(rendered)?;
+        Some(Self {
+            code: "agent_move_released",
+            message: agent_move::released_refusal(holder),
+        })
+    }
+
     pub fn delegated_launch_store(error: impl std::fmt::Display + std::any::Any) -> Self {
         if prefrontal_core_store::CoreStoreError::is_move_frozen_message(&error.to_string()) {
             Self::delegated_launch_frozen()

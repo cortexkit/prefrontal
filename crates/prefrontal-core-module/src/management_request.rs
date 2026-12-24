@@ -29,6 +29,11 @@ impl CoreHandler {
             }
         };
 
+        if dispatch::TOOL_OPERATIONS.contains(&envelope.method.as_str()) {
+            let unknown = op_error::ManagerOpError::unknown(&envelope.method);
+            return error_outcome(unknown.code, unknown.message);
+        }
+
         if let Some(outcome) = entorhinal_routes::agent_data(
             &state,
             route_context.as_ref(),
@@ -764,11 +769,6 @@ impl CoreHandler {
             }
         }
 
-        if envelope.method == prefrontal_core_module::harness_controls::OP_SUBSCRIBE {
-            // The route identifies the caller; parameters identify the target session.
-            return handle_harness_v1_subscribe(ctx, envelope.params, Arc::clone(&state.manager))
-                .await;
-        }
         if envelope.method == OP_LLM_ONESHOT {
             let project = route_context.as_ref().and_then(oneshot_caller_project);
             return handle_llm_oneshot(ctx, envelope.params, Arc::clone(&state.manager), project)
@@ -833,7 +833,13 @@ impl CoreHandler {
                     .dispatch_persona_with_project_async(
                         &envelope.method,
                         envelope.params,
-                        bound_session(route_context.as_ref()),
+                        if confirmed {
+                            // The person confirmed this very request, so it needs no
+                            // scope behind its session. The ledger records that session.
+                            route_context.as_ref().map(|route| route.session.as_str())
+                        } else {
+                            bound_session(route_context.as_ref())
+                        },
                         route_context.as_ref().and_then(|route| {
                             route.caller_project_from_stamp_or_unstamped_route().folder
                         }),

@@ -102,12 +102,33 @@ const ASK_KEEP_TABLES: &[Table] = &[
     Table::all("ask_stale_nudge", "request_id"),
 ];
 
+/// The person's mutes of what the head and its own flows send. The row id is
+/// local, so the wire row names the sender instead.
+pub(super) const NOTICE_MUTE: Table = Table {
+    name: "user_notice_mute",
+    key: "id",
+    columns: "sender_kind,sender_id,scope,prefix,until",
+    order: "id",
+};
+
+const OWN_MUTES: &str = "(sender_kind='agent' AND sender_id=?1) OR (sender_kind='flow'
+    AND sender_id IN (SELECT flow_id FROM flow_instance WHERE agent_id=?1))";
+
+pub(super) fn has_notice_mutes(c: &Connection, agent: &str) -> rusqlite::Result<bool> {
+    c.query_row(
+        &format!("SELECT EXISTS(SELECT 1 FROM user_notice_mute WHERE {OWN_MUTES})"),
+        [agent],
+        |r| r.get(0),
+    )
+}
+
 pub(super) fn table(name: &str) -> rusqlite::Result<&'static Table> {
     TABLES
         .iter()
         .chain(CONFIGURATION_TABLES)
         .chain([&LOCAL_PERSONA, &PURPOSE])
         .chain(ASK_KEEP_TABLES)
+        .chain(std::iter::once(&NOTICE_MUTE))
         .chain(board::TABLES)
         .find(|table| table.name == name)
         .ok_or(rusqlite::Error::InvalidQuery)
@@ -335,6 +356,7 @@ fn select_members(
         keys(c, &mut out, table, "agent_id=?1", agent)?;
     }
     if header.format == FORMAT_V4 {
+        keys(c, &mut out, NOTICE_MUTE.name, OWN_MUTES, agent)?;
         let predicate = "agent_id=?1 AND purpose IS NOT NULL";
         keys(c, &mut out, PURPOSE.name, predicate, agent)?;
     }
@@ -424,14 +446,24 @@ fn select_members(
     for table in board::TABLES {
         keys(c, &mut out, table.name, "agent=?1", agent)?;
     }
-    let not_room = super::rooms::predicate("i");
+    let room = super::rooms::predicate("i");
+    // Room posts stay: `MoveHeader::rooms_told` says which ones the head must
+    // still be told from the other computer's own copy of the room.
+    let stays = if header.format == FORMAT_V4 {
+        format!(
+            "({room} AND NOT {})",
+            super::rooms::meeting_notice_predicate("i")
+        )
+    } else {
+        room
+    };
     let mut stmt = c.prepare_cached(&format!("SELECT i.item_id, i.source_json,
         CASE WHEN i.family IN ('ask_wake','parent_question_reminder') THEN (
             SELECT json_array(a.request_id) FROM ask_requests a WHERE a.request_id=json_extract(i.source_json,'$.key')
         ) END
         FROM inbox_item i WHERE i.target_kind='head' AND i.target_id=?1 AND i.state='pending' AND i.insert_seq<=?2
          AND NOT (i.principal='core' AND i.family IN (?3,?4))
-         AND NOT {not_room} ORDER BY i.insert_seq"))?;
+         AND NOT {stays} ORDER BY i.insert_seq"))?;
     for item in stmt.query_map(
         params![
             agent,

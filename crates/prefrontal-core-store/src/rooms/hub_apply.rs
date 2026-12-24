@@ -6,6 +6,7 @@ use crate::room_hub::{
 use crate::room_residence_identity::EventProjection;
 use std::cell::Cell;
 
+pub(crate) mod moved_head;
 #[cfg(test)]
 mod tests;
 

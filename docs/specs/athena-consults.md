@@ -64,9 +64,9 @@ Gathered evidence is pinned to `evidence_head_sha`, and the consult record separ
 
 ## Tool and operation surface
 
-The core management manifest exposes `athena.consult`, `athena.cancel`, `athena.pause`, `athena.resume`, `athena.list_consults`, `athena.get_consult`, and `athena.spec_status`. (`crates/prefrontal-core-module/src/main.rs`)
+The core management manifest exposes `athena.consult`, `athena.cancel`, `athena.pause`, `athena.resume`, and `athena.list_consults`. (`crates/prefrontal-core-module/src/main.rs`)
 
-`athena.consult` starts or refires work, `athena.cancel` records cancellation, the list and get operations render durable progress, and `athena.spec_status` projects spec rounds plus minted work and dispatch state. (`crates/prefrontal-core-module/src/manager_runtime.rs`, `crates/prefrontal-core-module/src/runner_head_tool_runtime.rs`; the text is rendered in `crates/prefrontal-base/src/render/athena/mod.rs`)
+`athena.consult` starts or refires work, `athena.cancel` records cancellation, the list operation returns durable progress, and a Fonso's own `athena` tool renders one consult in full. (`crates/prefrontal-core-module/src/manager_runtime.rs`, `crates/prefrontal-core-module/src/runner_head_tool_runtime.rs`; the text is rendered in `crates/prefrontal-base/src/render/athena/mod.rs`)
 
 ### Agent-facing tools
 
@@ -97,4 +97,4 @@ Consult retention maintenance runs no more than once per ten minutes and execute
 
 The module defaults raw attempt payload retention to seven days and consult child-row retention to fourteen days; invalid retention configuration skips new pruning rather than guessing. (`crates/prefrontal-campaign/src/consult/runtime.rs`, `crates/prefrontal-campaign/src/consult/state.rs`)
 
-Operators should use `athena.list_consults` for a bounded overview, `athena.get_consult` for attempt, evidence, verdict, usage, and synthesis detail, and `athena.spec_status` for spec work-graph progress. (`crates/prefrontal-core-module/src/manager_runtime.rs`)
+`athena.list_consults` gives the apps a bounded overview. Attempt, evidence, verdict, usage, and synthesis detail of one consult reach only a Fonso, through its `athena` tool with `action="show"`. (`crates/prefrontal-core-module/src/manager_runtime.rs`, `crates/prefrontal-core-module/src/runner_head_athena.rs`)

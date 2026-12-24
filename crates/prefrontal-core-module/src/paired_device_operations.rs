@@ -38,9 +38,7 @@ const OPERATIONS: &[(&str, &[&str])] = &[
     ("ask.resolve_user_ask", APP_AND_PHONE),
     ("ask.resolve_user_ask_checked", APP_AND_PHONE),
     ("ask.watch_pending_for_user", APP_AND_PHONE),
-    ("athena.get_consult", APP_AND_PHONE),
     ("athena.list_consults", APP_AND_PHONE),
-    ("athena.spec_status", APP_AND_PHONE),
     ("attachment.append", APP_AND_PHONE),
     ("attachment.begin", APP_AND_PHONE),
     ("attachment.commit", APP_AND_PHONE),
@@ -170,7 +168,7 @@ mod tests {
         // the operation table used to build it.
         assert_eq!(
             canonical_digest(&fragment).unwrap(),
-            "6f46467af9b6c74675a59222120732badf7f132d1b564c096f361ecd6aae440e",
+            "fbbe763eff341775ee603eca2e51e35b87354dc2fb4581ac03e78a16c49a10d0",
             "Callosum declaration fragment differs from the published JSON"
         );
     }

@@ -51,9 +51,7 @@ const OPERATION_TITLES: &[(&str, &str)] = &[
         "ask.watch_pending_for_user",
         "Watch questions waiting for you",
     ), // phone, phone-secrets, app
-    ("athena.get_consult", "Show an expert panel's progress"),    // phone, phone-secrets
     ("athena.list_consults", "List expert panel reviews"),        // phone, phone-secrets
-    ("athena.spec_status", "Show a build plan's progress"),       // phone, phone-secrets
     ("attachment.append", "Upload part of a photo"),              // phone, phone-secrets
     ("attachment.begin", "Start a photo upload"),                 // phone, phone-secrets
     ("attachment.commit", "Finish a photo upload"),               // phone, phone-secrets
@@ -250,9 +248,7 @@ const OPERATION_GROUPS: &[(&str, &str, &str, &[&str])] = &[
             "work.graph_watch",
             "work.row",
             "work.score_report",
-            "athena.get_consult",
             "athena.list_consults",
-            "athena.spec_status",
         ],
     ),
     (

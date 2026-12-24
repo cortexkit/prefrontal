@@ -2,8 +2,8 @@ use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBe
 use serde_json::Value;
 
 use super::{
-    active_cut, json_error, leftover, load_cut, membership, record_reply, MoveBindingPlan,
-    MoveCollision, MoveContent, MoveHeader, MoveIdentity,
+    active_cut, json_error, leftover, load_cut, membership, record_reply, rooms, MoveBindingPlan,
+    MoveCollision, MoveContent, MoveHeader, MoveIdentity, RoomsToldUse,
 };
 use crate::runner_head_typed::{
     conversion::clear_legacy_history_on_release, discard_candidates_conn,
@@ -401,7 +401,7 @@ impl AlfonsoCoreStore {
         incoming: &MoveImport<'_>,
         prepared_file: impl FnOnce() -> std::io::Result<Option<String>>,
         now: i64,
-    ) -> Result<Result<(), IncomingRefusal>, CoreStoreError> {
+    ) -> Result<Result<RoomsToldUse, IncomingRefusal>, CoreStoreError> {
         let cut = incoming.cut;
         let agent = &header.agent_id;
         self.with_conn(|c| {
@@ -444,6 +444,10 @@ impl AlfonsoCoreStore {
             if let Err(collision) = content.apply_import(&tx, &MoveBindingPlan {
                 project_root: &stage.plan.project_root, plan_json: &plan, plan_identity: &stage.plan.identity,
             }, now, archive.as_deref())? { return Ok(Err(IncomingRefusal::Collision(collision))); }
+            let rooms_told = rooms::remember_told(&tx, header, cut)?;
+            if rooms_told == RoomsToldUse::Archive && archive.is_none() {
+                rooms::retire_meeting_notices(&tx, agent, now)?;
+            }
             if let Some(candidates) = discarded {
                 candidates.collect_unreferenced(&tx)?;
             }
@@ -468,7 +472,7 @@ impl AlfonsoCoreStore {
             queue_stage_removal(&tx, &stage.staged_name)?;
             crate::session_scope::refresh_agent_scope_tx(&tx, agent, now)?;
             tx.commit_at(now)?;
-            Ok(Ok(()))
+            Ok(Ok(rooms_told))
         })
     }
 

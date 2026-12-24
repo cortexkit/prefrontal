@@ -27,7 +27,6 @@ These are management-surface operations rather than direct agent verbs. The Rust
 | `manager.status` | Query | Returns manager health, counts, provider facts, cadence state, and recovery projections. (`crates/prefrontal-core-module/src/main.rs`, `crates/prefrontal-core-module/src/manager_runtime.rs`) |
 | `manager.run_sweep` | Mutate | Runs one status sweep, worktree pool maintenance, room deadlines, and lifecycle drains. (`crates/prefrontal-core-module/src/main.rs`, `crates/prefrontal-base/src/task_lifecycle/runtime.rs`) |
 | `manager.get_task` | Query | Reads one task by `backgroundTaskId`; returns `found=false` when absent. (`crates/prefrontal-core-module/src/manager_runtime.rs`, `get_task_op`) |
-| `manager.list_tasks_for_parent` | Query | Lists parent-owned tasks with active or terminal filtering. (`crates/prefrontal-core-module/src/manager_runtime.rs`, `list_tasks_for_parent_op`) |
 | `manager.get_result` | Query | Reads the current-run result snapshot. (`crates/prefrontal-core-module/src/main.rs`, `crates/prefrontal-core/src/manager/task_record.rs`) |
 | `manager.prompt` | Mutate | Steers, resumes, requeues, or follows up according to durable task state; returns action and state or a typed refusal. (`crates/prefrontal-core-module/src/main.rs`, `crates/prefrontal-base/src/task_lifecycle/runtime.rs`) |
 | `manager.pause` | Mutate | Records the owning head's hold before stopping a Broca mason, retaining its session and worktree. |

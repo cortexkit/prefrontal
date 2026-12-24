@@ -316,10 +316,6 @@ const LONG_HELD_OPS: &[LongHeldOp] = &[
     // These subscriptions hold their request until an event or cancellation,
     // without a fixed lifetime. A refresh interval is not a handler deadline.
     LongHeldOp {
-        method: crate::harness_controls::OP_SUBSCRIBE,
-        bound_ms: open_ended_bound_ms,
-    },
-    LongHeldOp {
         method: "ask.watch_pending_for_user",
         bound_ms: open_ended_bound_ms,
     },

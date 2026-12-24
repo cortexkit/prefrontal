@@ -414,7 +414,7 @@ fn stamp_transport_caller_identity(
     for field in fields {
         object.remove(*field);
     }
-    if let Some(route) = route {
+    if let Some(route) = route_with_session(route) {
         object.insert("callerHarness".to_string(), json!(route.harness));
         object.insert("callerSession".to_string(), json!(route.session));
         if fields.contains(&"callerDirectory") {
@@ -1001,9 +1001,16 @@ fn scope_rendering_carriers(
     carriers
 }
 
+/// The route, unless it is a plain local program's. Such a program chooses the
+/// session it binds under, and no scope or attested carrier confirms the choice,
+/// so it speaks for no session.
+fn route_with_session(route: Option<&RouteContext>) -> Option<&RouteContext> {
+    route.filter(|route| !runner_head_maintenance::terminal_route(route))
+}
+
 /// Session used for actor lookup, never taken from request parameters.
 fn bound_session(route: Option<&RouteContext>) -> Option<&str> {
-    route.map(|route| route.session.as_str())
+    route_with_session(route).map(|route| route.session.as_str())
 }
 
 fn stamp_ask_answer_caller_identity(params: &mut Value, route: Option<&RouteContext>) {
@@ -1081,7 +1088,7 @@ fn stamp_agent_registry_caller_identity(
 /// is on the operator route.
 async fn dispatch_agent_registry_for_route(
     manager: &Arc<ManagerRuntime>,
-    _store: &AlfonsoCoreStore,
+    store: &AlfonsoCoreStore,
     method: &str,
     mut params: Value,
     route: Option<&RouteContext>,
@@ -1099,7 +1106,7 @@ async fn dispatch_agent_registry_for_route(
         })
         .flatten();
     #[cfg(any(test, feature = "fault-seams"))]
-    let historical_fixture = !_store.is_agent_identity_cut();
+    let historical_fixture = !store.is_agent_identity_cut();
     #[cfg(not(any(test, feature = "fault-seams")))]
     let historical_fixture = false;
     if !historical_fixture && prefrontal_core_module::agent_identity_relay::handles(method) {
@@ -1109,6 +1116,9 @@ async fn dispatch_agent_registry_for_route(
     }
     if method == agent_registry_ops::OP_CREATE {
         agent_registry_ops::authorize_create_caller(&caller, &mut params)?;
+    }
+    if method == agent_registry_ops::OP_DELIVER {
+        agent_registry_ops::stamp_delivery_sender(store, &caller, &mut params)?;
     }
     let agent_id = params.get("agent_id").cloned();
     manager
@@ -2153,31 +2163,6 @@ fn policy_write_committed(state: &CoreState) {
     state
         .manager
         .rearm_recovery(RecoveryRearmSite::WakePolicyChange);
-}
-
-/// Emit one event per held request. The client re-subscribes after every frame,
-/// while the bounded session ring retains events that arrive between holds.
-async fn handle_harness_v1_subscribe(
-    ctx: RequestCtx,
-    params: Value,
-    manager: Arc<ManagerRuntime>,
-) -> HandlerOutcome {
-    let session_id = match manager.prepare_harness_subscription(&params) {
-        Ok(session_id) => session_id,
-        Err(error) => return error_outcome(error.code, error.message),
-    };
-    tokio::select! {
-        frame = manager.next_harness_v1_frame(&session_id) => match frame {
-            Ok(frame) => {
-                if let Err(error) = ctx.emit(frame).await {
-                    eprintln!("[harness] harness_v1 emit failed for {session_id}: {error}");
-                }
-                HandlerOutcome::Streamed
-            }
-            Err(error) => error_outcome(error.code, error.message),
-        },
-        _ = ctx.cancelled() => HandlerOutcome::Streamed,
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -5230,10 +5215,6 @@ fn manager_manifest_operations() -> Vec<subc_protocol::manifest::ManagementOpera
         op("work.render_value", ManagementOperationKind::Query),
         op("manager.task_state", ManagementOperationKind::Query),
         op("manager.get_task", ManagementOperationKind::Query),
-        op(
-            "manager.list_tasks_for_parent",
-            ManagementOperationKind::Query,
-        ),
         op("manager.get_result", ManagementOperationKind::Query),
         op("manager.finalize", ManagementOperationKind::Mutate),
         op("manager.discard", ManagementOperationKind::Mutate),
@@ -5255,8 +5236,6 @@ fn manager_manifest_operations() -> Vec<subc_protocol::manifest::ManagementOpera
         op("wake.author", ManagementOperationKind::Query),
         op("athena.consult", ManagementOperationKind::Mutate),
         op("athena.list_consults", ManagementOperationKind::Query),
-        op("athena.get_consult", ManagementOperationKind::Query),
-        op("athena.spec_status", ManagementOperationKind::Query),
         op(
             prefrontal_core_module::work_delegations::OP_DELEGATIONS,
             ManagementOperationKind::Query,
@@ -5980,7 +5959,7 @@ mod caller_identity_stamp_tests {
             // The route's own session replaces the forged operator. Create and
             // the self-service writes then refuse a caller that is neither the
             // named residence nor the target agent with identity_conflict; the
-            // primary-only writes refuse it unauthorized.
+            // writes for the person's apps refuse it unauthorized.
             let expected = match op {
                 agent_registry_ops::OP_CREATE
                 | agent_registry_ops::OP_SET_LABELS
@@ -5989,11 +5968,16 @@ mod caller_identity_stamp_tests {
                 | agent_registry_ops::OP_SET_GITHUB_IDENTITY => "identity_conflict",
                 _ => "unauthorized",
             };
-            for caller in [
+            let mut refused = vec![
                 None,
                 Some(route("opencode", "ses_foreign")),
                 Some(route("pi", "ses_pi_head")),
-            ] {
+            ];
+            if expected == "unauthorized" && op != agent_registry_ops::OP_ADOPT_CUTOVER {
+                // A primary board doesn't make a session the person.
+                refused.push(Some(route("opencode", "ses_operator")));
+            }
+            for caller in refused {
                 let e = dispatch_agent_registry_for_route(
                     &manager,
                     &store,
@@ -6014,10 +5998,10 @@ mod caller_identity_stamp_tests {
             if prefrontal_core_module::agent_identity_relay::handles(op)
                 && op != agent_registry_ops::OP_IMPORT
             {
-                let caller = if expected == "identity_conflict" {
-                    fed_route("operator-device")
-                } else {
+                let caller = if op == agent_registry_ops::OP_ADOPT_CUTOVER {
                     route("opencode", "ses_operator")
+                } else {
+                    fed_route("operator-device")
                 };
                 let e = dispatch_agent_registry_for_route(&manager, &store, op, p, Some(&caller))
                     .await
@@ -6073,7 +6057,7 @@ mod caller_identity_stamp_tests {
             &store,
             agent_registry_ops::OP_RENAME,
             p,
-            Some(&route("opencode", "ses_operator")),
+            Some(&fed_route("operator-device")),
         )
         .await
         .unwrap_err();
@@ -6118,49 +6102,6 @@ mod caller_identity_stamp_tests {
             plugin.get("callerDirectory"),
             Some(&json!("/tmp/route-origin"))
         );
-    }
-}
-
-#[cfg(test)]
-mod harness_subscription_tests {
-    use super::*;
-    use std::sync::atomic::{AtomicU64, Ordering};
-
-    static NEXT_DB: AtomicU64 = AtomicU64::new(0);
-
-    #[test]
-    fn mutation_proof_session_subscribe_uses_params_not_bound_envelope_session() {
-        // nanos: cross-run uniqueness under pid reuse
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .subsec_nanos();
-        let root = prefrontal_test_support::scratch_root().join(format!(
-            "session-subscribe-param-proof-{}-{nanos}-{}",
-            std::process::id(),
-            NEXT_DB.fetch_add(1, Ordering::Relaxed),
-        ));
-        std::fs::create_dir_all(&root).expect("test directory exists");
-        let store = open_store(&dev_descriptor(
-            "session-subscribe-param-proof",
-            root.join("store.db").to_string_lossy(),
-        ))
-        .expect("test store opens");
-        let manager =
-            ManagerRuntime::new(store, root.join("connection.json"), root).fenced_for_tests();
-        let bound_envelope_session = "ses_envelope_plugin";
-        let envelope = MethodEnvelope {
-            method: prefrontal_core_module::harness_controls::OP_SUBSCRIBE.to_string(),
-            params: json!({ "session_id": "ses_params_plugin" }),
-            payload: None,
-        };
-
-        let subscribed_session = manager
-            .prepare_harness_subscription(&envelope.params)
-            .expect("plugin display lane uses the existing harness stream");
-
-        assert_eq!(subscribed_session, "ses_params_plugin");
-        assert_ne!(subscribed_session, bound_envelope_session);
     }
 }
 
@@ -6349,12 +6290,15 @@ mod boot_breaker_serving_tests {
         assert!(
             matches!(refusal, HandlerOutcome::Error { code, message } if code == "breaker_active" && message.contains(&evidence.boot_error))
         );
-        assert!(breaker_method_gate(state.breaker.as_ref(), "work.list").is_none());
-        assert!(
-            served_dispatch("work.list", json!({}), &state.store, scratch.path())
-                .unwrap()
-                .is_array()
-        );
+        assert!(breaker_method_gate(state.breaker.as_ref(), "work.deps").is_none());
+        assert!(served_dispatch(
+            "work.deps",
+            json!({"toID": "wi_absent"}),
+            &state.store,
+            scratch.path()
+        )
+        .unwrap()
+        .is_array());
         let handler = CoreHandler::new(
             prefrontal_core::MODULE_ID.into(),
             scratch.path().join("subc.json"),
@@ -6664,9 +6608,14 @@ mod boot_breaker_serving_tests {
             .unwrap(),
             Value::Null
         );
-        assert!(served_dispatch("work.list", json!({}), &store, &directory)
-            .unwrap()
-            .is_array());
+        assert!(served_dispatch(
+            "work.deps",
+            json!({"toID": "wi_absent"}),
+            &store,
+            &directory
+        )
+        .unwrap()
+        .is_array());
 
         let manager = Arc::new(ManagerRuntime::new_for_tests(
             Arc::clone(&store),
@@ -6752,6 +6701,8 @@ mod authority_tests;
 mod awaited_work_route_tests;
 #[cfg(test)]
 mod inbox_module_post_tests;
+#[cfg(test)]
+mod plain_caller_tests;
 #[cfg(test)]
 mod worker_escape_route_tests;
 

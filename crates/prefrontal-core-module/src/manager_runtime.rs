@@ -4258,7 +4258,6 @@ impl ManagerRuntime {
                 | "athena.consult"
                 | "athena.list_consults"
                 | "athena.get_consult"
-                | "athena.spec_status"
                 | "athena.cancel"
                 | "athena.pause"
                 | "athena.resume"
@@ -5003,7 +5002,6 @@ impl ManagerRuntime {
             }
             "athena.list_consults" => self.campaign.consult.list_query(self.as_ref(), params),
             "athena.get_consult" => self.campaign.consult.get_query(self.as_ref(), params),
-            "athena.spec_status" => self.campaign.spec.status(self.as_ref(), params),
             athena_render::OP_RENDER_VIEW => self.athena_render_view_op(params).await,
             athena_render::OP_CANCEL_VIEW => {
                 heap_future(|| self.athena_cancel_view_op(params)).await
@@ -13231,7 +13229,6 @@ pub(crate) mod tests {
         assert!(!ManagerRuntime::handles("athena.campaign_raw"));
         assert!(!ManagerRuntime::handles("athena.resolve_campaign_decision"));
         assert!(!ManagerRuntime::handles("campaign.evidence_query"));
-        assert!(ManagerRuntime::handles("athena.spec_status"));
         assert!(ManagerRuntime::handles("work.settle"));
         assert!(ManagerRuntime::handles("work.restamp"));
         assert!(ManagerRuntime::handles("work.rescore"));

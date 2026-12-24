@@ -2259,27 +2259,6 @@ pub(super) fn dispatch_with_evidence_root(
                     .map_err(|e| store_err(e.to_string()))?,
             )
         }
-        "get_current_for_task" => {
-            let task_id = string_param(&params, "taskID")?;
-            maybe_ask_wire_value(
-                store,
-                store
-                    .get_current_for_task(&task_id)
-                    .map_err(|e| store_err(e.to_string()))?,
-            )
-        }
-        "list_pending_for_parent" => ask_wire_values(
-            store,
-            store
-                .list_pending_for_parent(opt_string(&params, "parentSessionID").as_deref())
-                .map_err(|e| store_err(e.to_string()))?,
-        ),
-        "list_answered_unconsumed" => ask_wire_values(
-            store,
-            store
-                .list_answered_unconsumed(opt_string(&params, "ownerInstanceID").as_deref())
-                .map_err(|e| store_err(e.to_string()))?,
-        ),
         "list_pending_for_user" => {
             let scope = app_ask_scope(&params)?;
             let Some(wire_cursor) = params.get("cursor") else {
@@ -2307,23 +2286,6 @@ pub(super) fn dispatch_with_evidence_root(
                 page["more"] = to_value(more)?;
             }
             Ok(page)
-        }
-        "list_pending_user_asks_for_proceed" => ask_wire_values(
-            store,
-            store
-                .list_pending_user_asks_for_proceed(
-                    opt_string(&params, "ownerInstanceID").as_deref(),
-                )
-                .map_err(|e| store_err(e.to_string()))?,
-        ),
-        "list_reclaimable_user_asks" => {
-            let owner = string_param(&params, "currentOwner")?;
-            ask_wire_values(
-                store,
-                store
-                    .list_reclaimable_user_asks(&owner)
-                    .map_err(|e| store_err(e.to_string()))?,
-            )
         }
         "persist_answer" => {
             let id = string_param(&params, "requestID")?;

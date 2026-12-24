@@ -23,12 +23,24 @@ const DRIVER_CAPTURES: [&str; 3] = [
     "requests/with-holder-box.json",
 ];
 const ARCHIVE_CONTRACT: &str = "agent-data-0.4.0-archive.json";
+pub(super) const ROOMS_TOLD: &str = "rooms-told.json";
+pub(super) const NOTICE_MUTES: &str = "notice-mutes.json";
 
 fn vector_root() -> PathBuf {
     if let Some(output) = std::env::var_os("PREFRONTAL_AGENT_DATA_VECTORS_OUTPUT") {
         return PathBuf::from(output);
     }
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../test-vectors/prefrontal-agent-data-v1")
+}
+
+/// Check a part of an exported package against its sample.
+pub(super) fn check_package_sample(name: &str, part: &Value) {
+    let path = vector_root().join(name);
+    let actual = format!("{}\n", serde_json::to_string_pretty(part).unwrap());
+    if std::env::var_os("UPDATE_PREFRONTAL_AGENT_DATA_VECTORS").is_some() {
+        fs::write(&path, &actual).unwrap();
+    }
+    assert_eq!(fs::read_to_string(path).unwrap(), actual, "{name}");
 }
 
 #[derive(Default)]
@@ -158,7 +170,10 @@ async fn participant_replies_match_agent_data_v1_vectors() {
     let path = root.join("replies.json");
     let actual = format!("{}\n", serde_json::to_string_pretty(&samples.0).unwrap());
     let mut sums = format!("{:x}  replies.json\n", Sha256::digest(actual.as_bytes()));
-    for name in DRIVER_CAPTURES.into_iter().chain([ARCHIVE_CONTRACT]) {
+    for name in DRIVER_CAPTURES
+        .into_iter()
+        .chain([ARCHIVE_CONTRACT, ROOMS_TOLD, NOTICE_MUTES])
+    {
         let bytes = fs::read(root.join(name)).unwrap();
         sums.push_str(&format!("{:x}  {name}\n", Sha256::digest(bytes)));
     }

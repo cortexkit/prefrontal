@@ -312,7 +312,13 @@ pub(crate) fn insert_lifecycle_conn(
         Content::template(ROOM_LIFECYCLE_TEMPLATE, slots),
         Attention::Wake,
     );
-    notice.replace_key = Some(format!("room_lifecycle:{room_id}:{agent_id}"));
+    // While the head's data is frozen for a move, the waiting notice belongs to
+    // the cut and can't be replaced. An error here would stop every shared room.
+    notice.replace_key = Some(if crate::agent_move::frozen(conn, agent_id)? {
+        format!("room_lifecycle:{room_id}:{agent_id}:{event_seq}")
+    } else {
+        format!("room_lifecycle:{room_id}:{agent_id}")
+    });
     let catalog = [InboxTemplate {
         id: ROOM_LIFECYCLE_TEMPLATE,
         principals: &["core"],

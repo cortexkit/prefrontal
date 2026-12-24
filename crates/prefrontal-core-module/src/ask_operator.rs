@@ -1,6 +1,7 @@
 use prefrontal_core_store::{AlfonsoCoreStore, KeepForLaterChange};
 use serde_json::{json, Value};
 
+use crate::op_error::ManagerOpError;
 use crate::{
     error_outcome, now_ms, operator_app_authority, result_outcome, stamp_transport_caller_identity,
     HandlerOutcome, RouteContext,
@@ -45,6 +46,9 @@ pub(super) fn keep_for_later(
         Err(error) => match error.refusal() {
             Some(refusal) => error_outcome(refusal.code, refusal.message.as_str()),
             None => {
+                if let Some(moving) = ManagerOpError::agent_move(&error.to_string()) {
+                    return error_outcome(moving.code, moving.message);
+                }
                 tracing::warn!(%error, "ask keep-for-later write failed");
                 error_outcome(
                     "internal_error",

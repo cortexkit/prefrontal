@@ -73,17 +73,18 @@ enum TargetAuthority {
 }
 
 fn subject(store: &AlfonsoCoreStore, caller: Caller<'_>) -> Result<TargetAuthority, ErrorBody> {
+    // A caller without a session gets the same refusal as one whose session
+    // belongs to no Fonso.
     let subject = match caller {
         Caller::AttestedOperator => return Ok(TargetAuthority::Operator),
-        Caller::Session(actor) => {
-            let actor = actor
-                .ok_or_else(|| ErrorBody::new("unauthenticated", "route identity required"))?;
-            classify_subject(actor, store).map_err(|e| ErrorBody::new(e.code, e.message))?
-        }
+        Caller::Session(actor) => actor
+            .map(|actor| classify_subject(actor, store))
+            .transpose()
+            .map_err(|e| ErrorBody::new(e.code, e.message))?,
     };
     match subject {
-        PersonaSubject::Operator { .. } => Ok(TargetAuthority::Operator),
-        PersonaSubject::AgentSelf { agent_id } => Ok(TargetAuthority::Owner(agent_id)),
+        Some(PersonaSubject::Operator { .. }) => Ok(TargetAuthority::Operator),
+        Some(PersonaSubject::AgentSelf { agent_id }) => Ok(TargetAuthority::Owner(agent_id)),
         _ => Err(ErrorBody::new(
             "unauthorized",
             "an operator or owning agent is required",
@@ -883,11 +884,6 @@ mod tests {
         assert_eq!(f.row(&b), before);
         assert!(f.calls("flow.instance.remove").is_empty());
         for session in [None, Some("foreign")] {
-            let code = if session.is_none() {
-                "unauthenticated"
-            } else {
-                "unauthorized"
-            };
             assert_eq!(
                 f.call(
                     session,
@@ -896,7 +892,7 @@ mod tests {
                 )
                 .unwrap_err()
                 .code,
-                code
+                "unauthorized"
             );
         }
         f.override_as("alpha", "alpha", json!({"disabled":true}))

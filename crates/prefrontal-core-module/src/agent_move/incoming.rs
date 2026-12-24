@@ -13,7 +13,7 @@ use cortexkit_role_agent_data::{
 use prefrontal_core_store::{
     agent_move::{
         IncomingRefusal, IncomingStage, IncomingStep, MoveCheckoutPlan, MoveContent, MoveHeader,
-        MoveImport,
+        MoveImport, RoomsToldUse,
     },
     runner_head::RunnerHeadBinding,
     AlfonsoCoreStore,
@@ -392,7 +392,8 @@ impl ReceiverOp<'_> {
         for (digest, data) in staged.blobs {
             publish(self.artifact_root, digest, data).map_err(unavailable)?;
         }
-        self.store
+        let rooms_told = self
+            .store
             .install_move_incoming(
                 &staged.header,
                 &staged.content,
@@ -405,7 +406,21 @@ impl ReceiverOp<'_> {
                 self.now,
             )
             .map_err(unavailable)?
-            .map_err(|err| refused(self.agent, err))
+            .map_err(|err| refused(self.agent, err))?;
+        let reason = match rooms_told {
+            RoomsToldUse::Continues | RoomsToldUse::Archive => None,
+            RoomsToldUse::Missing => Some("its old computer runs a version that doesn't say"),
+            RoomsToldUse::OtherHub => Some("the hub was replaced since"),
+        };
+        if let Some(reason) = reason {
+            tracing::warn!(
+                agent_id = self.agent,
+                cut_id = self.cut,
+                "The moved head hears only new posts of its shared rooms: \
+                 what it had been told of them isn't known, because {reason}"
+            );
+        }
+        Ok(())
     }
 
     fn binding(&self) -> Result<RunnerHeadBinding, ErrorBody> {

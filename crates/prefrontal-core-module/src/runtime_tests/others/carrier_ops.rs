@@ -262,14 +262,10 @@ fn scoped_host_management_operations_reach_their_data_authorization_gates() {
     // Keep the expected operation names separate from the grant predicates.
     for operation in [
         "agent.create",
-        "agent.rename",
         "agent.update_tag",
         "agent.set_labels",
         "agent.set_avatar",
         "agent.set_github_identity",
-        "agent.dispose",
-        "agent.merge",
-        "agent.import",
         "agent.adopt_cutover",
         "agent.flip_residence",
         "ask.record",
@@ -314,6 +310,10 @@ fn scoped_host_management_operations_reach_their_data_authorization_gates() {
         assert!(result.is_ok(), "{operation}: {result:?}");
     }
     for operation in [
+        "agent.rename",
+        "agent.dispose",
+        "agent.merge",
+        "agent.import",
         "board.read",
         "board.waits_on_me",
         "session.model_changed",
@@ -384,7 +384,7 @@ macro_rules! rows {
             row!(board_state, "board.state", false, $text);
             row!(board_versions, "board.versions", false, $text);
             row!(rooms_list, "rooms.list", false, $text);
-            row!(work_list_refused, "work.list", false, false);
+            row!(work_deps_refused, "work.deps", false, false);
             row!(
                 ask_list_head_authority,
                 "ask.list_pending_for_user",
@@ -534,7 +534,7 @@ fn scoped_missing_principal_cannot_claim_a_carrier_in_params() {
 
 #[test]
 fn unscoped_plugin_board_work_and_asks_are_admitted() {
-    for op in ["board.state", "work.list", "ask.list_pending_for_user"] {
+    for op in ["board.state", "work.deps", "ask.list_pending_for_user"] {
         assert!(check(
             Some(&Principal::Direct),
             None,

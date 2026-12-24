@@ -656,7 +656,7 @@ impl prefrontal_core_module::projects_consumer::ProjectsConsumer for FakeBindAut
 fn agent_project_ids_bypass_route_scope_and_reach_registry_authority() {
     assert!(!route_project_scope_applies("agent.create"));
     assert!(!route_project_scope_applies("agent.list"));
-    assert!(route_project_scope_applies("work.list"));
+    assert!(route_project_scope_applies("work.deps"));
 }
 
 #[test]
@@ -668,7 +668,7 @@ fn policy_project_ids_are_domain_data_never_route_scope_claims() {
     assert!(!route_project_scope_applies("policy.resolve"));
     assert!(!route_project_scope_applies("policy.park"));
     assert!(!route_project_scope_applies("policy.set"));
-    assert!(route_project_scope_applies("work.list"));
+    assert!(route_project_scope_applies("work.deps"));
 }
 
 #[test]
@@ -781,7 +781,7 @@ async fn retired_elicitation_ops_are_absent_from_manifest_handles_and_dispatch()
 }
 
 #[tokio::test]
-async fn operator_import_scoped_session_passes_primary_gate_without_importing() {
+async fn import_reaches_its_source_for_the_app_and_is_refused_to_a_fonso() {
     use subc_client_rs::test_support::{FrameType, ModuleHarness};
     let (handler, scoped) = session_state_fixture("opencode", true).await;
     let root = scoped.route_origin_path.clone();
@@ -800,34 +800,39 @@ async fn operator_import_scoped_session_passes_primary_gate_without_importing() 
         "actor": "ALF"
     });
     let mut module = ModuleHarness::start(|_| handler.clone(), std::iter::empty()).await;
-    for (channel, harness, bound_session, forged_caller, expected_code) in [
-        (
-            121,
+    let fonso = |channel, bound_session| {
+        full_request_route_bind(
+            channel,
             "opencode",
+            bound_session,
+            subc_protocol::Principal::Direct,
+        )
+        .with_scope(scoped.scope.clone().unwrap())
+    };
+    let app = operator_app_authority::desktop_bind_request(124, "opencode", "desktop");
+    // The Fonso's own session has a primary board, which doesn't make it the person.
+    for (bind, bound_session, forged_caller, expected_code) in [
+        (
+            fonso(121, "ses_foreign"),
             "ses_foreign",
             Some(session),
-            "session_scope_mismatch",
+            "carrier_op_not_permitted",
         ),
-        (122, "opencode", session, None, "invalid_request"),
         (
-            123,
-            "opencode",
+            fonso(122, session),
+            session,
+            None,
+            "carrier_op_not_permitted",
+        ),
+        (
+            fonso(123, session),
             session,
             Some("ses_foreign"),
-            "session_scope_mismatch",
+            "carrier_op_not_permitted",
         ),
+        (app, "desktop", None, "invalid_request"),
     ] {
-        let route = module
-            .bind_route(
-                full_request_route_bind(
-                    channel,
-                    harness,
-                    bound_session,
-                    subc_protocol::Principal::Direct,
-                )
-                .with_scope(scoped.scope.clone().unwrap()),
-            )
-            .await;
+        let route = module.bind_route(bind).await;
         let mut request_params = params.clone();
         if let Some(caller) = forged_caller {
             request_params["callerHarness"] = json!("opencode");
@@ -843,10 +848,7 @@ async fn operator_import_scoped_session_passes_primary_gate_without_importing() 
         let reply = module.read_reply(route, corr).await;
         assert_eq!(reply.header.ty, FrameType::Error);
         let reply: Value = serde_json::from_slice(&reply.body).unwrap();
-        assert_eq!(
-            reply["code"], expected_code,
-            "{harness}/{bound_session}: {reply}"
-        );
+        assert_eq!(reply["code"], expected_code, "{bound_session}: {reply}");
         if expected_code == "invalid_request" {
             assert_eq!(reply["message"], "import source failed source_unreadable");
             assert_eq!(reply["detail"]["check"], "source_unreadable");
@@ -1413,10 +1415,6 @@ async fn session_management_full_request_vectors_reach_the_route_handler() {
             2,
         )
         .unwrap();
-    state
-        .manager
-        .prepare_harness_subscription(&json!({"session_id":"session-vector"}))
-        .unwrap();
     let mut module = ModuleHarness::start(|_| handler.clone(), std::iter::empty()).await;
     let route = module
         .bind_route(full_request_route_bind(
@@ -1428,10 +1426,7 @@ async fn session_management_full_request_vectors_reach_the_route_handler() {
         .await;
 
     let vectors = core_request_vectors("session-management-requests-v1");
-    for (name, request) in vectors
-        .iter()
-        .filter(|(name, _)| name != "request.session-subscribe.json")
-    {
+    for (name, request) in &vectors {
         let corr = module.send_request(route, request.clone()).await;
         let reply = module.read_reply(route, corr).await;
         let body: Value = serde_json::from_slice(&reply.body).unwrap();
@@ -1452,35 +1447,6 @@ async fn session_management_full_request_vectors_reach_the_route_handler() {
         }
     }
 
-    let (name, request) = vectors
-        .iter()
-        .find(|(name, _)| name == "request.session-subscribe.json")
-        .expect("the session stream request is pinned");
-    let corr = module.send_request(route, request.clone()).await;
-    tokio::time::timeout(std::time::Duration::from_secs(2), async {
-        loop {
-            if handler
-                .inner
-                .requests
-                .unfinished()
-                .iter()
-                .any(|label| label.contains("session.subscribe"))
-            {
-                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-                assert!(handler
-                    .inner
-                    .requests
-                    .unfinished()
-                    .iter()
-                    .any(|label| label.contains("session.subscribe")));
-                return;
-            }
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .unwrap_or_else(|_| panic!("{name} did not remain open as a harness stream"));
-    let _ = corr;
     module.shutdown().await;
 }
 
@@ -2960,9 +2926,9 @@ fn unstamped_ask_get_does_not_trust_request_identity() {
             assert!(error.starts_with(code), "{error}");
         }
     }
-    for operation in ["work.list", "ask.list_pending_for_parent"] {
+    for operation in ["work.deps", "ask.list_pending_for_user"] {
         let params = json!({
-            "harness": "opencode", "session": "ses_host", "callerSession": "ses_host",
+            "toID": "wi_absent", "harness": "opencode", "session": "ses_host", "callerSession": "ses_host",
             "callerIsPrimary": true, "args": {"verb": "show"}, "nowMs": 4_102_444_800_000_i64,
         });
         check_scoped_carrier_operation(&state, Some(&plugin), operation, &params).unwrap();
@@ -3871,18 +3837,12 @@ async fn ask_append_to_answered_ask_leaves_its_staged_upload_unadopted() {
 
 #[tokio::test]
 async fn identity_dispatch_requires_session_scope() {
-    for (method, params) in [
-        (
-            "agent.rename",
-            json!({"callerHarness":"opencode","callerSession":"ses_caller","name":"Scoped Name"}),
-        ),
-        (
-            "agent.update_tag",
-            json!({"callerHarness":"opencode","callerSession":"ses_caller","tag":"scoped-tag"}),
-        ),
-    ] {
-        dispatch_session_scope_case(method, params, false).await;
-    }
+    dispatch_session_scope_case(
+        "agent.update_tag",
+        json!({"callerHarness":"opencode","callerSession":"ses_caller","tag":"scoped-tag"}),
+        false,
+    )
+    .await;
 }
 
 /// Launching a worker needs the caller's registered head route, like an

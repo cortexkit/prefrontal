@@ -68,13 +68,33 @@ fn next_frame<'a>(bytes: &mut &'a [u8]) -> &'a [u8] {
     frame
 }
 
-fn apply(destination: &Rig, door: &Door) {
+fn stream(door: &Door) -> Vec<u8> {
     let hex = door.0.lock().unwrap();
-    let stream: Vec<u8> = hex
-        .as_bytes()
+    hex.as_bytes()
         .chunks_exact(2)
         .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
+        .collect()
+}
+
+/// The exported header and its carried rows, as they stand in the package.
+pub(super) fn package(door: &Door) -> (Value, Vec<Value>) {
+    let stream = stream(door);
+    let mut bytes = stream.as_slice();
+    let header: Value = serde_json::from_slice(next_frame(&mut bytes)).unwrap();
+    let rows: u64 = header["counts"]
+        .as_object()
+        .unwrap()
+        .values()
+        .map(|n| n.as_u64().unwrap())
+        .sum();
+    let rows = (0..rows)
+        .map(|_| serde_json::from_slice(next_frame(&mut bytes)).unwrap())
         .collect();
+    (header, rows)
+}
+
+fn apply(destination: &Rig, door: &Door) {
+    let stream = stream(door);
     let mut bytes = stream.as_slice();
     let header: MoveHeader = serde_json::from_slice(next_frame(&mut bytes)).unwrap();
     let content = MoveContent::decode(

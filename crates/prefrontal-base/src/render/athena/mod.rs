@@ -2,14 +2,9 @@
 
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
-use subc_protocol::manifest::{ManagementOperation, ManagementOperationKind};
 
 pub const OP_RENDER_VIEW: &str = "athena.render_view";
 pub const OP_CANCEL_VIEW: &str = "athena.cancel_view";
-pub const OPERATIONS: [(&str, ManagementOperationKind); 2] = [
-    (OP_RENDER_VIEW, ManagementOperationKind::Query),
-    (OP_CANCEL_VIEW, ManagementOperationKind::Mutate),
-];
 
 /// How many `evidence.include` files the detail view lists by path. Beyond
 /// this the consult view writes the full manifest to a file and the line
@@ -21,21 +16,6 @@ pub const EVIDENCE_INCLUDES_LISTED: usize = 20;
 /// otherwise read the document as having no sections. The parser's error follows it.
 pub const SPEC_DOCUMENT_UNREADABLE_LINE: &str =
     "Spec document unreadable, so its sections and mint policy are unknown:";
-
-pub fn handles(method: &str) -> bool {
-    OPERATIONS.iter().any(|(name, _)| *name == method)
-}
-
-pub fn operations() -> Vec<ManagementOperation> {
-    OPERATIONS
-        .iter()
-        .map(|(name, kind)| ManagementOperation {
-            name: (*name).to_string(),
-            kind: kind.clone(),
-            description: None,
-        })
-        .collect()
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AthenaRenderError {

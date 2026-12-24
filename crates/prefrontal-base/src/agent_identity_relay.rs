@@ -368,6 +368,16 @@ fn admit(
                 params.get("callerSession").and_then(Value::as_str),
             )
         }
+        // A Fonso retires another one with the `hire` tool, which asks the person
+        // first and comes back here as an approved hire. Its own scope never does
+        // any of these, whatever board it has.
+        ops::OP_RENAME | ops::OP_DISPOSE | ops::OP_MERGE | ops::OP_IMPORT => match caller {
+            ops::RegistryCaller::Operator => Ok(()),
+            _ => Err(RegistryOpError::new(
+                "unauthorized",
+                format!("{op} is served only to the user's own devices"),
+            )),
+        },
         _ => ops::require_primary_operator_for(
             store,
             params.get("callerSession").and_then(Value::as_str),
@@ -1719,6 +1729,23 @@ mod tests {
         }
         (dir, s)
     }
+    /// Send each operation as a caller that may make it: the four that only the
+    /// person's apps may make as an app, the rest as an in-process session.
+    async fn dispatch(
+        store: &AlfonsoCoreStore,
+        relay: &dyn IdentityRelay,
+        op: &str,
+        params: Value,
+    ) -> Result<Value, RegistryOpError> {
+        let caller = match op {
+            ops::OP_RENAME | ops::OP_DISPOSE | ops::OP_MERGE | ops::OP_IMPORT => {
+                ops::RegistryCaller::Operator
+            }
+            _ => ops::RegistryCaller::LocalResidence,
+        };
+        dispatch_completing_create_as(store, relay, op, params, &Ok, None, &caller).await
+    }
+
     fn admitted(mut p: Value) -> Value {
         p["callerHarness"] = json!("opencode");
         p["callerSession"] = json!("operator");
@@ -1821,19 +1848,32 @@ mod tests {
                 "invalid_name",
                 "upstream validates first",
             )))]);
-            let (code, caller) = match op {
-                ops::OP_CREATE
-                | ops::OP_SET_LABELS
-                | ops::OP_SET_AVATAR
-                | ops::OP_SET_GITHUB_IDENTITY
-                | ops::OP_UPDATE_TAG => ("identity_conflict", ops::RegistryCaller::Operator),
-                _ => ("unauthorized", ops::RegistryCaller::LocalResidence),
+            let person_only = matches!(op, ops::OP_RENAME | ops::OP_DISPOSE | ops::OP_MERGE);
+            let code = if person_only {
+                "unauthorized"
+            } else {
+                "identity_conflict"
             };
-            for caller in [None, Some("unregistered-session"), Some("foreign-session")] {
+            let caller = ops::RegistryCaller::Operator;
+            let in_process = ops::RegistryCaller::LocalResidence;
+            let fonso = ops::RegistryCaller::ScopedAgent("agent_00000002".into());
+            let mut refused = vec![
+                (&in_process, None),
+                (&in_process, Some("unregistered-session")),
+                (&in_process, Some("foreign-session")),
+                (&fonso, Some("foreign-session")),
+            ];
+            if person_only {
+                // The session `operator` has a primary board, which is not enough.
+                refused.extend([(&in_process, Some("operator")), (&fonso, Some("operator"))]);
+            }
+            for (caller, session) in refused {
                 let mut denied = p.clone();
-                denied["callerSession"] = json!(caller);
-                let error = dispatch(&s, &link, op, denied).await.unwrap_err();
-                assert_eq!(error.code, code, "{op} {caller:?}");
+                denied["callerSession"] = json!(session);
+                let error = dispatch_completing_create_as(&s, &link, op, denied, &Ok, None, caller)
+                    .await
+                    .unwrap_err();
+                assert_eq!(error.code, code, "{op} {caller:?} {session:?}");
                 assert!(
                     !error.message.contains("machine rebinding"),
                     "{op}: {}",
@@ -2424,22 +2464,23 @@ mod tests {
             assert_eq!(error.upstream_code.as_deref(), Some("invalid_name"), "{op}");
             assert_eq!(link.calls.lock().unwrap().len(), 1, "{op}");
         }
+        // A Fonso may not even rename itself.
         let link = Script::new(vec![]);
-        let error = dispatch(
+        let error = dispatch_completing_create_as(
             &s,
             &link,
             ops::OP_RENAME,
             own(json!({"agent_id":"agent_00000001","name":"Renamed","request_key":"rename"})),
+            &Ok,
+            None,
+            &ops::RegistryCaller::ScopedAgent("agent_00000001".into()),
         )
         .await
         .unwrap_err();
         assert_eq!(error.code, "unauthorized");
-        assert!(
-            error
-                .message
-                .contains("agent.rename requires the primary operator session"),
-            "{}",
-            error.message
+        assert_eq!(
+            error.message,
+            "agent.rename is served only to the user's own devices"
         );
         assert!(link.calls.lock().unwrap().is_empty());
     }

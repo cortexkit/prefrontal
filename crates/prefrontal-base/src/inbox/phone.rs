@@ -121,6 +121,11 @@ fn error(code: &'static str, message: impl ToString) -> ManagerOpError {
     }
 }
 
+fn store_error(failed: prefrontal_core_store::CoreStoreError) -> ManagerOpError {
+    ManagerOpError::agent_move(&failed.to_string())
+        .unwrap_or_else(|| error("storage_error", failed))
+}
+
 pub fn user_dnd_person_route_required() -> ManagerOpError {
     error(
         "person_route_required",
@@ -181,7 +186,7 @@ pub fn dispatch_operator(
             let (key, until_ms) = set_target(&params)?;
             let reply = store
                 .inbox_dnd_set_for(&key, until_ms, now, claim_owner(&key)?)
-                .map_err(|e| error("storage_error", e))?
+                .map_err(store_error)?
                 .map_err(|refusal| match refusal {
                     DndRefusal::MissingDeadline if matches!(key, DndLayerKey::MoveHold(_)) => {
                         move_hold_deadline_required()
@@ -207,7 +212,7 @@ pub fn dispatch_operator(
             let key = clear_target(&params)?;
             let reply = store
                 .inbox_dnd_clear_for(&key, now, claim_owner(&key)?)
-                .map_err(|e| error("storage_error", e))?;
+                .map_err(store_error)?;
             let mut result = json!({"ok":true, "cleared":reply.cleared});
             if matches!(key, DndLayerKey::MoveHold(_)) {
                 result["held"] = json!(!reply.held_by.is_empty());

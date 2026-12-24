@@ -24,11 +24,14 @@ mod delegated_work;
 mod every_fonso;
 mod harness_switch;
 mod incoming;
+mod notice_mutes;
 mod release;
 mod results;
 mod retire;
 mod reviews;
 mod sealed_history;
+mod shared_rooms;
+mod sleep_refusals;
 mod source_scope;
 mod vectors;
 

@@ -178,11 +178,12 @@ impl MoveContent {
                         && matches(&row, "notice_state", "unnamed")
                         && null(&row, "attempt_id")
                         && null(&row, "notice_attempt_id")
-                        && !rooms::is_room(
-                            text(&row, "family")?,
-                            &serde_json::from_str(text(&row, "source_json")?)
-                                .map_err(json_error)?,
-                        )
+                        && (header.format == FORMAT_V4 && matches(&row, "family", "room_lifecycle")
+                            || !rooms::is_room(
+                                text(&row, "family")?,
+                                &serde_json::from_str(text(&row, "source_json")?)
+                                    .map_err(json_error)?,
+                            ))
                 }
                 "inbox_receipt" => {
                     matches(&row, "target_kind", "head") && matches(&row, "target_id", agent)
@@ -201,6 +202,7 @@ impl MoveContent {
                     header.carries_configuration() && matches(&row, "agent_id", agent)
                 }
                 "agent_purpose" => header.format == FORMAT_V4 && matches(&row, "agent_id", agent),
+                "user_notice_mute" => header.format == FORMAT_V4 && mutes_own(&row, agent)?,
                 "agent_local_persona" => {
                     header.carries_configuration()
                         && matches(&row, "agent_id", agent)
@@ -298,14 +300,24 @@ impl MoveContent {
             }
             // The open interval is scoped by agent on the wire. Events have no
             // wire identity: even identical frames are distinct stream entries.
-            let key = key(
-                &row,
-                match table.name {
-                    "inbox_dnd_interval" => "agent_id",
-                    "review_event" => "review_id",
-                    _ => table.key,
-                },
-            )?;
+            let key = if table.name == "user_notice_mute" {
+                serde_json::json!([
+                    row["sender_kind"],
+                    row["sender_id"],
+                    row.get("scope"),
+                    row.get("prefix")
+                ])
+                .to_string()
+            } else {
+                key(
+                    &row,
+                    match table.name {
+                        "inbox_dnd_interval" => "agent_id",
+                        "review_event" => "review_id",
+                        _ => table.key,
+                    },
+                )?
+            };
             if table.name != "review_event" && !identities.insert((table.name, key.clone())) {
                 return Err(invalid(format!("duplicate {} row", table.name)));
             }
@@ -719,6 +731,19 @@ impl MoveContent {
     }
 }
 
+/// Whether the muted sender is the head itself or a flow of its own. A flow's id
+/// is computed from its package and its head, so it is the same on every computer.
+fn mutes_own(row: &Row, agent: &str) -> rusqlite::Result<bool> {
+    let sender = text(row, "sender_id")?;
+    Ok(match text(row, "sender_kind")? {
+        "agent" => sender == agent,
+        "flow" => sender.rsplit_once('_').is_some_and(|(package, _)| {
+            crate::flow_instance::instance_flow_id(package, agent) == sender
+        }),
+        _ => false,
+    })
+}
+
 fn local_persona_bytes(row: &Row) -> rusqlite::Result<LocalPersonaBytes> {
     Ok(LocalPersonaBytes {
         digest: text(row, "digest")?.into(),
@@ -769,9 +794,13 @@ impl CarriedRow {
             //
             // A purpose here is one the Fonso left behind when it moved away. The
             // carried one is newer and replaces it.
-            "agent_runtime" | "review_event" | "agent_legacy_flow_rewrite" | "agent_purpose" => {
-                return Ok(false)
-            }
+            //
+            // A mute here is the same person's. `insert` keeps the longer one.
+            "agent_runtime"
+            | "review_event"
+            | "agent_legacy_flow_rewrite"
+            | "agent_purpose"
+            | "user_notice_mute" => return Ok(false),
             // `known_here` makes room for these.
             "inbox_receipt"
             | "inbox_dnd_interval"
@@ -913,6 +942,11 @@ impl CarriedRow {
                 .collect::<Vec<_>>()
                 .join(",");
             format!(" ON CONFLICT(agent_id) DO UPDATE SET {assignments}")
+        } else if self.table.name == "user_notice_mute" {
+            " ON CONFLICT DO UPDATE SET until=CASE
+                WHEN user_notice_mute.until IS NULL OR excluded.until IS NULL THEN NULL
+                ELSE max(user_notice_mute.until,excluded.until) END"
+                .into()
         } else {
             String::new()
         };

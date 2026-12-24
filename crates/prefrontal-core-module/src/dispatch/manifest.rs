@@ -37,7 +37,6 @@ pub fn manifest_operations() -> Vec<ManagementOperation> {
         ops.push(op(name, ManagementOperationKind::Mutate));
     }
     ops.extend(ask_render::operations());
-    ops.extend(prefrontal_core_module::athena_render::operations());
     ops.extend(board::operations());
     ops.extend(board_render::operations());
     ops.extend(peer_render::operations());

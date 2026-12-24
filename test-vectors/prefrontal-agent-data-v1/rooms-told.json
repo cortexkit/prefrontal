@@ -1,0 +1,9 @@
+{
+  "rooms_told": {
+    "hub_id": "abababababababababababababababababababababababababababababababab",
+    "through": {
+      "rm_other": 2,
+      "rm_shared": 3
+    }
+  }
+}

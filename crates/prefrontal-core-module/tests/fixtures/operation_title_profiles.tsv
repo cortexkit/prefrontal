@@ -19,9 +19,7 @@ ask.persist_answer	phone, phone-secrets, app
 ask.request_clarification	phone, phone-secrets, app
 ask.resolve_user_ask	phone, phone-secrets
 ask.watch_pending_for_user	phone, phone-secrets, app
-athena.get_consult	phone, phone-secrets
 athena.list_consults	phone, phone-secrets
-athena.spec_status	phone, phone-secrets
 attachment.append	phone, phone-secrets
 attachment.begin	phone, phone-secrets
 attachment.commit	phone, phone-secrets

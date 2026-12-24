@@ -18,17 +18,17 @@ use crate::clock::age_since;
 pub const OP_RENDER_WAIT: &str = "work.render_wait";
 pub const OP_RENDER_PROMPT: &str = "work.render_prompt";
 
-pub const OPERATIONS: [(&str, ManagementOperationKind); 2] = [
-    (OP_RENDER_WAIT, ManagementOperationKind::Query),
-    (OP_RENDER_PROMPT, ManagementOperationKind::Query),
-];
+/// The prompt view reads stored answers, so only a Fonso's own tools may ask
+/// for it. It isn't one of the module's served operations.
+pub const OPERATIONS: [(&str, ManagementOperationKind); 1] =
+    [(OP_RENDER_WAIT, ManagementOperationKind::Query)];
 
 const DEFAULT_WAIT_TIMEOUT_MS: i64 = 120_000;
 const MAX_WAIT_TIMEOUT_MS: i64 = 600_000;
 const WAIT_POLL_INTERVAL_MS: i64 = 1_000;
 
 pub fn handles(method: &str) -> bool {
-    OPERATIONS.iter().any(|(name, _)| *name == method)
+    matches!(method, OP_RENDER_WAIT | OP_RENDER_PROMPT)
 }
 
 pub fn operations() -> Vec<ManagementOperation> {

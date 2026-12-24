@@ -5,7 +5,7 @@ use sha2::{Digest, Sha256};
 
 use super::{
     board,
-    membership::{self, Row, Table},
+    membership::{self, Row, Table, NOTICE_MUTE},
     rooms, MoveHeader,
 };
 
@@ -96,6 +96,12 @@ pub(super) fn remove_members(
             removed.kept_changed += 1;
             continue;
         };
+        if table.name == NOTICE_MUTE.name {
+            // The person can change a mute while the head is frozen. A kept row
+            // would refuse the head's return, and the mute means nothing here.
+            delete(tx, table, &key)?;
+            continue;
+        }
         let exported = digest.is_some();
         if let Some(digest) = digest {
             let actual = Sha256::digest(membership::encode_row(table.name, row.clone())?);

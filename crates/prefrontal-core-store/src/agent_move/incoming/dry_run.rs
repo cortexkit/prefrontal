@@ -267,7 +267,7 @@ fn trial_import(
         }
     }
     match store.install_move_incoming(header, content, &incoming, || Ok(None), now) {
-        Ok(Ok(())) => report
+        Ok(Ok(_)) => report
             .notes
             .push("trial: stage and install committed on the throwaway copy".into()),
         Ok(Err(refusal)) => report.refused(agent, "trial install", refusal),

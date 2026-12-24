@@ -756,6 +756,7 @@ fn a_store_at_890_runs_only_the_later_migrations_and_matches_a_fresh_open() {
             ("payload_archive", 9),
             ("plugin_access_notice", 1),
             ("private_persona", 1),
+            ("room_hub", 20),
             ("runner_head", 28),
             ("runner_head_restart_prompt", 1),
             ("runner_session_release", 6),

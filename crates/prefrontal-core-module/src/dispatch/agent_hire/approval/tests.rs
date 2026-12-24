@@ -303,22 +303,17 @@ fn decline_reply_survives_reopen_and_is_quoted_for_the_head() {
         read("get", json!({"requestID":ask.request_id}))["hireDecision"]["reply"],
         reply
     );
-    for (op, params) in [
-        ("list_answered_unconsumed", json!({})),
-        (
-            "list_pending_for_user",
-            json!({"callerSession":ask.asker_session_id,"state":"answered"}),
-        ),
-    ] {
-        let rows = read(op, params);
-        let row = rows
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|row| row["requestID"] == ask.request_id)
-            .unwrap();
-        assert_eq!(row["hireDecision"]["reply"], reply);
-    }
+    let rows = read(
+        "list_pending_for_user",
+        json!({"callerSession":ask.asker_session_id,"state":"answered"}),
+    );
+    let row = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["requestID"] == ask.request_id)
+        .unwrap();
+    assert_eq!(row["hireDecision"]["reply"], reply);
 
     assert!(store
         .finish_hire_decision(&due(&store, AT), "declined", None, false, AT + 1)

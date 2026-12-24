@@ -1,0 +1,327 @@
+//! Every operation this module serves, called by a plain local program: a
+//! process of the same user with no scope, no attested app and no module
+//! identity. Such a program must not act as the person or as a Fonso, and it
+//! must not read their private text. Each operation therefore refuses it, asks
+//! the person to confirm, or is named in [`OPEN`] with the reason it may answer.
+
+use super::*;
+use subc_client_rs::test_support::{ModuleHarness, OperatorAnswer, OperatorRefusal};
+use subc_protocol::Principal;
+
+/// The operations a plain local program may use, by reason. Before adding one,
+/// check that its reply holds no text of a person, a Fonso or a worker, and that
+/// it changes nothing for them.
+const OPEN: &[(&str, &[&str])] = &[
+    (
+        "names, ids, labels, avatars and folders of Fonsos and projects, no text",
+        &[
+            "agent.avatar_read",
+            "agent.for_host_session",
+            "agent.github_identity",
+            "agent.list",
+            "agent.peer_roster",
+            "agent.resolve",
+            "agent.resolve_name",
+            "project.resolve",
+            "projects.overview",
+        ],
+    ),
+    (
+        "a state, a count or a list of ids for something the caller already has the id of",
+        &[
+            "agent.flip_status",
+            "attachment.status",
+            "gather.wait_status",
+            "manager.adopt_operator_launch",
+            "manager.task_state",
+            "session.user_command_status",
+            "work.child_rollup",
+            "work.deps",
+            "work.deps_from",
+            "work.executions",
+            "work.is_ready",
+        ],
+    ),
+    (
+        "checks that a Fonso can be reached and changes nothing",
+        &["agent.wake"],
+    ),
+    (
+        "for the terminal: the module's own health and what a restart would interrupt",
+        &[
+            "diagnostics.findings",
+            "diagnostics.writes_census",
+            "fleet.status",
+            "fleet.status_watch",
+            "manager.status",
+            "observe.recent_runs",
+            "runner_head.pending_changes",
+            "window.check",
+        ],
+    ),
+    (
+        "rules for approvals and wakes, which other modules ask for; they hold no conversation text",
+        &[
+            "policy.list",
+            "policy.resolve",
+            "wake.effective",
+            "wake.policy_list",
+        ],
+    ),
+    (
+        "what the module or a harness can do, no data",
+        &["harness.capabilities", "role.describe"],
+    ),
+    (
+        "the person's own skills, never a project's",
+        &["knowhow.get", "knowhow.search"],
+    ),
+    (
+        "turns what the caller sends into text and reads nothing stored",
+        &[
+            "ask.render",
+            "peer.render",
+            "work.render_scoped_list",
+            "work.render_show",
+            "work.render_value",
+            "work.render_wait",
+        ],
+    ),
+    (
+        "test seams, which refuse every caller unless the module is started for a test",
+        &[
+            "evidence.close_gather",
+            "evidence.get_gather",
+            "evidence.open_gather",
+            "manager.force_state",
+            "manager.gate_eval",
+            "manager.get_intent",
+            "manager.run_inbox_pass",
+            "manager.run_sweep",
+        ],
+    ),
+];
+
+/// Every code that says who may call, not what is wrong with the parameters.
+const REFUSALS: &[&str] = &[
+    "artifact_identity_required",
+    "caller_not_admitted",
+    "caller_not_module",
+    "caller_not_permitted",
+    "caller_not_phone",
+    "caller_scope_required",
+    "carrier_op_not_permitted",
+    "events_get_carrier_refused",
+    "facts_caller_refused",
+    "head_not_registered",
+    "head_reader_board_principal_required",
+    "legacy_scope_unstamped",
+    "model_change_scope_required",
+    "not_permitted",
+    "not_work_owner",
+    "notice.module_principal_refused",
+    "occipital_required",
+    "operator_carrier_required",
+    "operator_declined",
+    "operator_required",
+    "operator_route_required",
+    "paired_prefrontal_required",
+    "persona_unauthorized",
+    "plain_connection_refused",
+    "residence_delivery_retired",
+    "scope_register_not_permitted",
+    "session_scope_required",
+    "sink_principal_refused",
+    "unauthenticated",
+    "unauthorized",
+    "unauthorized_caller",
+];
+
+/// Parameters for the operations that read them before they look at the caller.
+fn params_before_the_gate(operation: &str) -> Value {
+    match operation {
+        "agent.materialize" => json!({"agent_id": "agent_aaaaaaaa"}),
+        "artifact.read_range" => {
+            json!({"artifactId": "art_0000000000000001", "offset": 0, "length": 16})
+        }
+        "artifact.stat" => json!({"artifactId": "art_0000000000000001"}),
+        "ask.attachment_content" => {
+            json!({"requestID": "ask_private", "index": 0})
+        }
+        "manager.cancel" | "manager.discard" | "manager.get_result" | "manager.get_task"
+        | "manager.pause" | "manager.prompt" => json!({"backgroundTaskId": "bg_broca"}),
+        "peer.enqueue_message" => json!({"fromHarness": "opencode"}),
+        "session.scope_register" => json!({"harness": "opencode", "session": "ses_caller"}),
+        "wake.author" => json!({"prose": "every day at nine, say hello"}),
+        _ => json!({}),
+    }
+}
+
+/// The reply's refusal code, wherever the operation puts it.
+fn refusal_code(reply: &Value) -> Option<&str> {
+    reply["code"]
+        .as_str()
+        .or_else(|| reply["result"]["error"]["code"].as_str())
+        .or_else(|| {
+            (reply["result"]["state"] == "refused")
+                .then(|| reply["result"]["code"].as_str())
+                .flatten()
+        })
+}
+
+async fn call(
+    module: &mut ModuleHarness,
+    route: RouteHandle,
+    method: &str,
+    params: &Value,
+) -> Value {
+    let request = serde_json::to_vec(&json!({"method": method, "params": params})).unwrap();
+    let corr = module.send_request(route, request).await;
+    let read = module.read_reply(route, corr);
+    match tokio::time::timeout(std::time::Duration::from_secs(5), read).await {
+        Ok(frame) => serde_json::from_slice(&frame.body).unwrap(),
+        Err(_) => {
+            module.cancel_request(route, corr).await;
+            json!({"error": "no reply in 5 seconds"})
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_plain_program_gets_only_the_operations_that_are_open_to_it() {
+    let (handler, _) = bind_identity_tests::session_state_fixture("opencode", true).await;
+    let state = handler.state().unwrap();
+    prefrontal_core_store::agent_details_fixtures::seed(&state.store).unwrap();
+    state
+        .store
+        .record_with_attachments_and_artifacts(
+            &serde_json::from_value(json!({"requestID": "ask_private", "recipientKind": "user",
+                "askerSessionID": "ses_caller", "question": "Proceed?", "askedAt": 1000}))
+            .unwrap(),
+            &[prefrontal_core_store::AskAttachment {
+                title: "design.txt".into(),
+                mime: "text/plain".into(),
+                content_b64: "ZGVzaWdu".into(),
+                byte_count: 6,
+            }],
+            &[],
+            1_000,
+        )
+        .unwrap();
+
+    let mut module = ModuleHarness::start(
+        |handle| {
+            assert!(handler.inner.confirm_handle.set(handle).is_ok());
+            handler.clone()
+        },
+        std::iter::repeat_with(|| OperatorAnswer::Refused {
+            refusal: OperatorRefusal::Declined,
+            reason: "declined".into(),
+        })
+        .take(1000),
+    )
+    .await;
+    let mut routes = Vec::new();
+    // A program can also claim a Fonso's session: nothing checks the name.
+    for (channel, harness, session) in [
+        (901, "script", "script-session"),
+        (902, "opencode", "ses_caller"),
+    ] {
+        let bind = RouteBindRequest::new(
+            RouteHandle::detached(channel, 1),
+            RouteTarget::ManagementSurface {
+                module_id: prefrontal_core::MODULE_ID.into(),
+            },
+            subc_protocol::BindIdentity::new(harness, session),
+        )
+        .with_principal(Principal::Direct);
+        routes.push((session, module.bind_route(bind).await));
+    }
+
+    let served: std::collections::BTreeSet<_> =
+        served_operations().into_iter().map(|op| op.name).collect();
+    let open: std::collections::BTreeSet<_> = OPEN
+        .iter()
+        .flat_map(|(_, operations)| operations.iter().map(|name| (*name).to_owned()))
+        .collect();
+    let unknown: Vec<_> = open.difference(&served).collect();
+    assert!(unknown.is_empty(), "not served any more: {unknown:?}");
+
+    let mut answered = Vec::new();
+    let mut closed = Vec::new();
+    for operation in &served {
+        for (session, route) in &routes {
+            let reply = call(
+                &mut module,
+                *route,
+                operation,
+                &params_before_the_gate(operation),
+            )
+            .await;
+            let refused = refusal_code(&reply).is_some_and(|code| REFUSALS.contains(&code));
+            match (open.contains(operation), refused) {
+                (false, false) => answered.push(format!("{operation} as {session}: {reply}")),
+                (true, true) => closed.push(format!("{operation} as {session}: {reply}")),
+                _ => {}
+            }
+        }
+    }
+    assert!(
+        answered.is_empty(),
+        "a plain local program isn't refused by these operations; refuse it, or add the \
+         operation to OPEN with the reason it may answer:\n{}",
+        answered.join("\n")
+    );
+    assert!(
+        closed.is_empty(),
+        "these refuse a plain local program, so they don't belong in OPEN:\n{}",
+        closed.join("\n")
+    );
+
+    // What a Fonso's own tools use by name doesn't exist on the wire.
+    for operation in crate::dispatch::TOOL_OPERATIONS {
+        assert!(!served.contains(operation), "{operation} is served");
+        for (session, route) in &routes {
+            let reply = call(&mut module, *route, operation, &json!({})).await;
+            assert_eq!(
+                reply["code"], "unknown_method",
+                "{operation} as {session}: {reply}"
+            );
+        }
+    }
+    module.shutdown().await;
+}
+
+/// Naming a Fonso's session gives a plain program the reply it gets without one.
+#[tokio::test]
+async fn a_claimed_session_gives_a_plain_program_nothing() {
+    let (handler, head) = bind_identity_tests::session_state_fixture("opencode", true).await;
+    let state = handler.state().unwrap();
+    let agent = head
+        .scope
+        .as_ref()
+        .unwrap()
+        .attributes
+        .agent_id
+        .clone()
+        .unwrap();
+    let mut claimed = head.clone();
+    claimed.scope = None;
+    claimed.carrier = Some(Principal::Direct);
+    assert_eq!(bound_session(Some(&claimed)), None);
+    assert_eq!(bound_session(Some(&head)), Some(head.session.as_str()));
+
+    let list = |route: &RouteContext| {
+        state.manager.flows.dispatch_persona_flows(
+            "persona.flows.list",
+            json!({"agent": agent}),
+            bound_session(Some(route)),
+            operator_app_authority::operator_route(Some(route)),
+            |agent| state.manager.configured_mandatory_flows(agent),
+        )
+    };
+    let refused = list(&claimed).unwrap_err();
+    assert_eq!(refused.code, "unauthorized");
+    assert_eq!(refused.message, "an operator or owning agent is required");
+    assert_eq!(list(&head).unwrap()["agent_id"], agent);
+}

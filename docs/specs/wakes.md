@@ -6,7 +6,7 @@ Status: shipped. (`crates/prefrontal-ground/src/schedule_driver.rs`)
 The wake plane turns flow digests, schedules, room posts, and room lifecycle transitions into recoverable prompts for registered agents. It resolves policy immediately before delivery, composes one bounded system reminder, and claims durable fires with the effect intent in one transaction. (`crates/prefrontal-core-module/src/manager_runtime.rs`, `crates/prefrontal-base/src/flow_sinks.rs`, `crates/prefrontal-core-store/src/wake_delivery.rs`)
 
 ## Vocabulary
-Wake sources are `schedule`, `external_event`, `flow`, `peer_message`, and internal `room_post`. Older fire records can still carry `condition` or `idleness`: they stay readable in `wake.fires_list`, but Prefrontal creates no wakes of either kind. Prefrontal does not poll GitHub for `external_event` wakes. (`crates/prefrontal-core-store/src/wake_policy.rs`, `crates/prefrontal-base/src/wake_ops.rs`)
+Wake sources are `schedule`, `external_event`, `flow`, `peer_message`, and internal `room_post`. Older fire records can still carry `condition` or `idleness`, but Prefrontal creates no wakes of either kind. Prefrontal does not poll GitHub for `external_event` wakes. (`crates/prefrontal-core-store/src/wake_policy.rs`, `crates/prefrontal-base/src/wake_ops.rs`)
 
 Policy scope: `global`, `workspace`, `project`, or `agent`; the resolution chain is ordered agent, project, workspace, global. (`crates/prefrontal-core-store/src/wake_policy.rs`, `crates/prefrontal-base/src/wake_ops.rs`)
 
@@ -25,13 +25,13 @@ Wake plan: a closed authoring object containing intent prose, policy, an optiona
 ## Surfaces
 - Tools (agent-facing): sidekick does not author or commit wakes; its sessions have no wake tools. Existing wake records and schedules are unchanged. (`crates/prefrontal-base/src/sidekick/lanes/`)
 - Internal authoring operation: `wake.author` is a Query advertised by the manager and returns an authored plan without committing it. (`crates/prefrontal-core-module/src/main.rs`, `crates/prefrontal-core-module/src/manager_runtime.rs`)
-- Operations: `wake.policy_set`, `wake.policy_delete`, `wake.schedule_set`, `wake.schedule_delete`, `wake.fire_ack`, and `wake.create` are Mutate; `wake.policy_list`, `wake.effective`, `wake.schedule_list`, and `wake.fires_list` are Query. (`crates/prefrontal-base/src/wake_ops.rs`)
-- Dispatch: all ten operations remove transport-stamped caller identity before closed request decoding and route through one match. Unknown operations refuse `unknown_method`. (`crates/prefrontal-base/src/wake_ops.rs`)
+- Operations: `wake.policy_set`, `wake.policy_delete`, `wake.schedule_set`, `wake.schedule_delete`, `wake.fire_ack`, and `wake.create` are Mutate; `wake.policy_list` and `wake.effective` are Query. (`crates/prefrontal-base/src/wake_ops.rs`)
+- Dispatch: all eight operations remove transport-stamped caller identity before closed request decoding and route through one match. Unknown operations refuse `unknown_method`. (`crates/prefrontal-base/src/wake_ops.rs`)
 - Authority: a primary session may write every scope; a live agent may write only its own `agent` scope; unauthenticated writers are refused `unauthorized`. Reads have no scope-write gate. (`crates/prefrontal-base/src/wake_ops.rs`)
 - `wake.policy_set`: accepts scope, source, optional action, minimum interval, coalesce, debounce, quiet window, and `break_through`; it returns `{policy}`. (`crates/prefrontal-base/src/wake_ops.rs`)
 - `wake.effective`: accepts `agent_id`, `source_kind`, and optional `source_key`; it returns the scope chain and every field as `{value, winning_scope, resolution}`. (`crates/prefrontal-base/src/wake_ops.rs`)
 - `wake.schedule_set`: accepts scope, `when_kind`, expression, payload, and authoring flags. A `condition_ref` is refused; agents are limited to non-cron one-shots without self-granted `mint_work_allowed`. (`crates/prefrontal-base/src/wake_ops.rs`)
-- `wake.fires_list` accepts camel-case `agentId` and optional `sinceMs`; `wake.fire_ack` accepts `fireId` and reports first or repeated acknowledgement. (`crates/prefrontal-base/src/wake_ops.rs`)
+- `wake.fire_ack` accepts `fireId` and reports first or repeated acknowledgement. (`crates/prefrontal-base/src/wake_ops.rs`)
 - `wake.create`: accepts `{plan}` and commits policy plus an optional schedule in one transaction. An existing-watch plan only upserts its policy. (`crates/prefrontal-base/src/wake_ops.rs`)
 - Main dispatch stamps caller identity, invokes `wake_ops::dispatch`, and rearms policy or schedule recovery after successful mutations. (`crates/prefrontal-core-module/src/main.rs`)
 - Flow digests: an authorized flow sink commits a `flow` wake fire with its receipt; the ordinary delivery pass applies policy and dispatches it. (`crates/prefrontal-base/src/flow_sinks.rs`)

@@ -232,3 +232,55 @@ fn record_samples(samples: BTreeMap<&str, Value>, from: i64, to: i64) {
         );
     }
 }
+
+/// The head that asked can be moving, or have left this computer while its
+/// question stayed. The reply says so, instead of a failed save to try again.
+#[tokio::test]
+async fn keeping_a_moving_heads_question_says_that_it_moves() {
+    use prefrontal_core_store::agent_move::{released_refusal, FROZEN_REFUSAL};
+
+    let (handler, _root) = crate::bind_identity_tests::initialized_handler_at();
+    let store = &handler.state().unwrap().store;
+    store
+        .record(
+            &serde_json::from_value(json!({"requestID": ASK, "recipientKind": "user",
+                "askerSessionID": "ses_head", "question": "Which name?", "askedAt": 1000}))
+            .unwrap(),
+        )
+        .unwrap();
+    let sql = |sql: &str| {
+        store
+            .with_board_write_for_test(|conn| conn.execute_batch(sql))
+            .unwrap();
+    };
+    let mut module = ModuleHarness::start(|_| handler.clone(), []).await;
+    let route = bind(&mut module, 121, Principal::Direct).await;
+    let label = json!({"harness":"ck-desktop", "principal":"direct", "session":"ckdesk-install", "scope":null});
+
+    sql(&format!(
+        "INSERT INTO agent_move_cut(cut_id,agent_id,refs_json,step,last_request_at_ms)
+           VALUES('cut','head','[]','prepared',1);
+         INSERT INTO agent_move_freeze(agent_id,cut_id,inbox_cutoff,entorhinal_epoch)
+           VALUES('head','cut',0,1);
+         INSERT INTO agent_move_member(cut_id,table_name,row_key,ordinal)
+           VALUES('cut','ask_requests',json_array('{ASK}'),0);"
+    ));
+    let keep = json!({"id": ASK, "note": "later"});
+    let moving = exchange(&mut module, route, &label, KEEP_FOR_LATER, keep.clone()).await;
+    assert_eq!(moving["reply"]["code"], "agent_move_frozen", "{moving}");
+    assert_eq!(moving["reply"]["message"], FROZEN_REFUSAL);
+
+    sql(&format!(
+        "DELETE FROM agent_move_freeze;
+         INSERT INTO agent_move_tombstone(agent_id,cut_id,destination_machine_id)
+           VALUES('head','cut','other-computer');
+         INSERT INTO agent_move_kept VALUES('cut','ask_requests',json_array('{ASK}'));"
+    ));
+    let moved = exchange(&mut module, route, &label, KEEP_FOR_LATER, keep).await;
+    assert_eq!(moved["reply"]["code"], "agent_move_released", "{moved}");
+    assert_eq!(
+        moved["reply"]["message"],
+        released_refusal("other-computer")
+    );
+    module.shutdown().await;
+}

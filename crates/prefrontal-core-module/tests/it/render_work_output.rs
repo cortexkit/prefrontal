@@ -31,7 +31,7 @@ fn work_wait_and_prompt_examples_render_byte_for_byte() {
 }
 
 #[test]
-fn renderer_owns_and_advertises_both_query_operations() {
+fn renderer_owns_both_operations_and_advertises_only_the_wait() {
     assert!(work_output_render::handles(
         work_output_render::OP_RENDER_WAIT
     ));
@@ -40,8 +40,7 @@ fn renderer_owns_and_advertises_both_query_operations() {
     ));
     assert!(!work_output_render::handles("work.show"));
     let operations = work_output_render::operations();
-    assert_eq!(operations.len(), 2);
-    assert!(operations
-        .iter()
-        .all(|operation| operation.kind == ManagementOperationKind::Query));
+    assert_eq!(operations.len(), 1);
+    assert_eq!(operations[0].name, work_output_render::OP_RENDER_WAIT);
+    assert_eq!(operations[0].kind, ManagementOperationKind::Query);
 }

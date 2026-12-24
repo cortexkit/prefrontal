@@ -33,12 +33,7 @@ impl AlfonsoCoreStore {
         }
         self.with_conn(|conn| {
             let tx = crate::board_generations::transaction(conn)?;
-            let prior: Option<String> = tx.query_row(
-                "SELECT coalesce(reseeding_hub_id,seeded_hub_id) FROM room_hub_store",
-                [],
-                |r| r.get(0),
-            )?;
-            match prior {
+            match current_hub_id(&tx)? {
                 None => {
                     tx.execute("UPDATE room_hub_store SET seeded_hub_id=?1", [hub_id])?;
                 }
@@ -131,6 +126,15 @@ pub(super) fn valid_metadata(record: &HubRoomRecord) -> bool {
     }
 }
 
+/// The hub whose sequence numbers this store holds.
+pub(crate) fn current_hub_id(c: &Connection) -> rusqlite::Result<Option<String>> {
+    c.query_row(
+        "SELECT coalesce(reseeding_hub_id,seeded_hub_id) FROM room_hub_store",
+        [],
+        |r| r.get(0),
+    )
+}
+
 fn begin(tx: &Connection, previous_hub_id: &str, hub_id: &str, now: i64) -> rusqlite::Result<()> {
     // A partly replayed copy is not a source for a fresh seed. An interrupted
     // local re-seed still has its source copy unless repair already discarded it.
@@ -179,6 +183,8 @@ fn begin(tx: &Connection, previous_hub_id: &str, hub_id: &str, now: i64) -> rusq
             WHERE room_id NOT IN (SELECT room_id FROM rooms WHERE hub_mode='local');
          DELETE FROM room_hub_recipient;
          DELETE FROM room_hub_residence;
+         DELETE FROM room_hub_told;
+         DELETE FROM room_hub_takeover;
          UPDATE room_hub_subject SET received_through=0,history_seen=0,
             repair_from_current_hub=(fault IS NOT NULL);
          UPDATE room_events SET hub_seq=NULL WHERE hub_seq IS NOT NULL;

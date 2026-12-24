@@ -79,6 +79,7 @@ Fold generation: one member and room digest represented by persisted member fold
 - Quiet delivery is pinned by `quiet_deadlines_are_not_paused_inside_the_window` and `deliverable_deadline_crosses_adjacent_quiet_windows`. (`crates/prefrontal-core/src/rooms/cadence.rs`)
 - Urgent delivery during quiet hours and fold representation are pinned by `urgent_channel_post_wakes_through_quiet` and `urgent_channel_post_shares_one_fold_with_ordinary_posts`. (`crates/prefrontal-ground/src/wake_external_events/room_posts.rs`)
 - Replay recovery is pinned by `audit_committed_post_retry_must_recover_missing_wake_production`. (`crates/prefrontal-ground/src/wake_external_events/room_posts.rs`)
+- An agent that moves to another computer is told each post of a shared room once. Its cut says, per room, up to which hub sequence number it was told, and the new computer queues every later post from its own copy of the room. Posts of a room that exists on one computer only stay there. Pinned by `a_moved_head_is_told_every_shared_room_post_once`, `a_head_that_comes_back_goes_on_where_it_stopped_elsewhere`, and `an_aborted_move_leaves_every_shared_room_post_to_the_old_computer`. (`crates/prefrontal-core-store/src/agent_move/rooms.rs`, `crates/prefrontal-core-store/src/rooms/hub_apply/moved_head.rs`)
 
 ## Failure modes and recovery
 - Stale stage generations return `stale_lease`, and an occupied stage returns `invalid_state`. (`crates/prefrontal-core-store/src/rooms.rs`)

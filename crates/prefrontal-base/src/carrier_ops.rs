@@ -196,14 +196,10 @@ pub fn is_session_authority_operation(operation: &str) -> bool {
         || matches!(
             operation,
             "agent.create"
-                | "agent.rename"
                 | "agent.update_tag"
                 | "agent.set_labels"
                 | "agent.set_avatar"
                 | "agent.set_github_identity"
-                | "agent.dispose"
-                | "agent.merge"
-                | "agent.import"
                 | "agent.adopt_cutover"
                 | "agent.flip_residence"
                 | "ask.record"

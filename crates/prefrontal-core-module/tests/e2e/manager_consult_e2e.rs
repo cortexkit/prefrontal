@@ -587,11 +587,10 @@ async fn classifier_verdict_has_no_experiment_hint() {
     let ack = rig.op("athena.consult", consult_params(&rig)).await;
     let consult_id = ack["consultId"].as_str().unwrap();
     await_consult_done(&rig, consult_id).await;
-    let detail = rig
-        .op("athena.get_consult", json!({"consultId": consult_id}))
-        .await;
-    assert!(detail["routeDisposition"].is_null());
-    let report = std::fs::read_to_string(detail["outputPath"].as_str().unwrap()).unwrap();
+    let report = std::fs::read_to_string(rig.project_root.join(format!(
+        ".cortexkit/prefrontal/task-outputs/consult-{consult_id}.md"
+    )))
+    .unwrap();
     assert!(!report.contains("mode: \"experiment\""), "{report}");
 }
 

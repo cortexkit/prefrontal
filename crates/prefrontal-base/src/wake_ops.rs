@@ -24,12 +24,12 @@ use prefrontal_core::wake_plan::{
     WakePlanWhenKind,
 };
 use prefrontal_core_store::agent_registry::ResolveAgent;
-use prefrontal_core_store::wake_delivery::{WakeFireAckOutcome, WakeFireRow};
+use prefrontal_core_store::wake_delivery::WakeFireAckOutcome;
 use prefrontal_core_store::wake_policy::{
     parse_named_zone, resolve_effective_policy, CommitWakePlanInput, CreateWakeScheduleInput,
     QuietWindow, ScopeStamp, UpsertWakePolicyInput, UrgencyAction, WakePayloadKind,
-    WakePolicyFilter, WakePolicyRow, WakePolicyStoreError, WakeScheduleCreator, WakeScheduleFilter,
-    WakeScheduleRow, WakeScopeKind, WakeSourceKind, WakeWhenKind,
+    WakePolicyFilter, WakePolicyRow, WakePolicyStoreError, WakeScheduleCreator, WakeScheduleRow,
+    WakeScopeKind, WakeSourceKind, WakeWhenKind,
 };
 use prefrontal_core_store::AlfonsoCoreStore;
 
@@ -41,20 +41,16 @@ pub const OP_POLICY_LIST: &str = "wake.policy_list";
 pub const OP_EFFECTIVE: &str = "wake.effective";
 pub const OP_SCHEDULE_SET: &str = "wake.schedule_set";
 pub const OP_SCHEDULE_DELETE: &str = "wake.schedule_delete";
-pub const OP_SCHEDULE_LIST: &str = "wake.schedule_list";
-pub const OP_FIRES_LIST: &str = "wake.fires_list";
 pub const OP_FIRE_ACK: &str = "wake.fire_ack";
 pub const OP_CREATE: &str = "wake.create";
 
-pub const OPERATIONS: [(&str, ManagementOperationKind); 10] = [
+pub const OPERATIONS: [(&str, ManagementOperationKind); 8] = [
     (OP_POLICY_SET, ManagementOperationKind::Mutate),
     (OP_POLICY_DELETE, ManagementOperationKind::Mutate),
     (OP_POLICY_LIST, ManagementOperationKind::Query),
     (OP_EFFECTIVE, ManagementOperationKind::Query),
     (OP_SCHEDULE_SET, ManagementOperationKind::Mutate),
     (OP_SCHEDULE_DELETE, ManagementOperationKind::Mutate),
-    (OP_SCHEDULE_LIST, ManagementOperationKind::Query),
-    (OP_FIRES_LIST, ManagementOperationKind::Query),
     (OP_FIRE_ACK, ManagementOperationKind::Mutate),
     (OP_CREATE, ManagementOperationKind::Mutate),
 ];
@@ -310,22 +306,6 @@ impl WirePayloadKind {
     }
 }
 
-#[derive(Debug, Clone, Copy, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum WireScheduleCreator {
-    User,
-    Agent,
-}
-
-impl WireScheduleCreator {
-    fn into_store(self) -> WakeScheduleCreator {
-        match self {
-            Self::User => WakeScheduleCreator::User,
-            Self::Agent => WakeScheduleCreator::Agent,
-        }
-    }
-}
-
 fn decode<T: DeserializeOwned>(params: Value, op: &str) -> Result<T, WakeOpError> {
     serde_json::from_value(params)
         .map_err(|error| WakeOpError::invalid(format!("{op} params: {error}")))
@@ -376,19 +356,6 @@ fn encode_policy_row(row: &WakePolicyRow) -> Value {
         "created_by": row.created_by,
         "created_at": row.created_at,
         "updated_at": row.updated_at,
-    })
-}
-
-fn encode_fire_row(row: &WakeFireRow) -> Value {
-    json!({
-        "fireId": row.fire_id,
-        "sourceKind": row.source_kind.as_str(),
-        "sourceKey": row.source_key,
-        "status": if row.delivered_at.is_some() { "delivered" } else { "pending" },
-        "lastDeliverySkipReason": row.last_delivery_skip_reason,
-        "lastDeliverySkipAt": row.last_delivery_skip_at,
-        "deliveredAt": row.delivered_at,
-        "ackedAt": row.acked_at,
     })
 }
 
@@ -495,21 +462,6 @@ struct ScheduleSetRequest {
 #[serde(deny_unknown_fields)]
 struct ScheduleDeleteRequest {
     schedule_id: String,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ScheduleListRequest {
-    scope_kind: Option<WireScopeKind>,
-    scope_key: Option<String>,
-    created_by_kind: Option<WireScheduleCreator>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct FiresListRequest {
-    agent_id: String,
-    since_ms: Option<i64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -867,44 +819,6 @@ fn schedule_delete(
     Ok(json!({ "deleted": true, "schedule_id": request.schedule_id }))
 }
 
-fn schedule_list(
-    store: &AlfonsoCoreStore,
-    request: ScheduleListRequest,
-) -> Result<Value, WakeOpError> {
-    let filter = WakeScheduleFilter {
-        scope_kind: request.scope_kind.map(WireScopeKind::into_store),
-        scope_key: request.scope_key,
-        created_by_kind: request.created_by_kind.map(WireScheduleCreator::into_store),
-    };
-    let rows = store.list_wake_schedules(&filter).map_err(store_error)?;
-    Ok(json!({ "schedules": rows.iter().map(encode_schedule_row).collect::<Vec<_>>() }))
-}
-
-fn fires_list(store: &AlfonsoCoreStore, request: FiresListRequest) -> Result<Value, WakeOpError> {
-    if request.agent_id.is_empty() || request.since_ms.is_some_and(|since| since < 0) {
-        return Err(WakeOpError::invalid(
-            "wake.fires_list: agentId is required and sinceMs must be non-negative",
-        ));
-    }
-    match store
-        .resolve_agent(&request.agent_id)
-        .map_err(storage_failure)?
-    {
-        ResolveAgent::Live(_) => {}
-        ResolveAgent::Gone(_) => return Err(WakeOpError::new("gone", "agent is gone")),
-        ResolveAgent::NotFound => {
-            return Err(WakeOpError::new(
-                "unknown_agent",
-                format!("unknown agent '{}'", request.agent_id),
-            ))
-        }
-    }
-    let rows = store
-        .list_wake_fires(&request.agent_id, request.since_ms)
-        .map_err(storage_failure)?;
-    Ok(json!({ "fires": rows.iter().map(encode_fire_row).collect::<Vec<_>>() }))
-}
-
 fn fire_ack(store: &AlfonsoCoreStore, request: FireAckRequest) -> Result<Value, WakeOpError> {
     if request.fire_id.is_empty() {
         return Err(WakeOpError::invalid("wake.fire_ack: fireId is required"));
@@ -1163,8 +1077,6 @@ pub fn dispatch(
         OP_EFFECTIVE => effective(store, decode(params, OP_EFFECTIVE)?),
         OP_SCHEDULE_SET => schedule_set(store, &caller, decode(params, OP_SCHEDULE_SET)?),
         OP_SCHEDULE_DELETE => schedule_delete(store, &caller, decode(params, OP_SCHEDULE_DELETE)?),
-        OP_SCHEDULE_LIST => schedule_list(store, decode(params, OP_SCHEDULE_LIST)?),
-        OP_FIRES_LIST => fires_list(store, decode(params, OP_FIRES_LIST)?),
         OP_FIRE_ACK => fire_ack(store, decode(params, OP_FIRE_ACK)?),
         OP_CREATE => create(store, &caller, decode(params, OP_CREATE)?),
         _ => Err(WakeOpError::new(
@@ -1183,12 +1095,20 @@ pub mod tests {
     };
     use prefrontal_core_store::dev_descriptor;
     use prefrontal_core_store::wake_delivery::CreateWakeFireInput;
-    use prefrontal_core_store::wake_policy::RESOLUTION_MOST_SPECIFIC_WINS;
+    use prefrontal_core_store::wake_policy::{WakeScheduleFilter, RESOLUTION_MOST_SPECIFIC_WINS};
     use rusqlite::Connection;
 
     use super::*;
 
     static NEXT_DATABASE: AtomicU64 = AtomicU64::new(0);
+
+    /// Every stored schedule, in the shape the write operations reply with.
+    fn stored_schedules(store: &AlfonsoCoreStore) -> Value {
+        let rows = store
+            .list_wake_schedules(&WakeScheduleFilter::default())
+            .unwrap();
+        json!({ "schedules": rows.iter().map(encode_schedule_row).collect::<Vec<_>>() })
+    }
 
     fn fresh_store() -> (AlfonsoCoreStore, std::path::PathBuf) {
         let serial = NEXT_DATABASE.fetch_add(1, Ordering::Relaxed);
@@ -2048,12 +1968,7 @@ pub mod tests {
             message.contains("cannot be armed"),
             "refusal must name the reason, said {message}"
         );
-        let listed = dispatch(
-            OP_SCHEDULE_LIST,
-            caller_params("opencode", "operator", json!({ "scope_kind": "global" })),
-            &store,
-        )
-        .expect("list");
+        let listed = stored_schedules(&store);
         assert_eq!(
             listed
                 .pointer("/schedules")
@@ -2221,7 +2136,7 @@ pub mod tests {
             created.pointer("/schedule/tz").and_then(Value::as_str),
             Some("Europe/Madrid")
         );
-        let listed = dispatch(OP_SCHEDULE_LIST, json!({}), &store).unwrap();
+        let listed = stored_schedules(&store);
         assert_eq!(
             listed.pointer("/schedules/0/tz").and_then(Value::as_str),
             Some("Europe/Madrid")
@@ -2256,12 +2171,7 @@ pub mod tests {
         );
 
         // Nothing was stored: a refused schedule must not fire on its cron.
-        let listed = dispatch(
-            OP_SCHEDULE_LIST,
-            caller_params("opencode", "operator", json!({ "scope_kind": "global" })),
-            &store,
-        )
-        .expect("list accepted");
+        let listed = stored_schedules(&store);
         let rows = listed
             .pointer("/schedules")
             .and_then(Value::as_array)
@@ -2331,12 +2241,7 @@ pub mod tests {
             Some(true)
         );
 
-        let list = dispatch(
-            OP_SCHEDULE_LIST,
-            json!({ "created_by_kind": "user" }),
-            &store,
-        )
-        .unwrap();
+        let list = stored_schedules(&store);
         assert_eq!(
             list.get("schedules")
                 .and_then(Value::as_array)
@@ -2368,7 +2273,7 @@ pub mod tests {
             &store,
         )
         .expect("primary deletes the schedule");
-        let list = dispatch(OP_SCHEDULE_LIST, json!({}), &store).unwrap();
+        let list = stored_schedules(&store);
         assert!(list
             .get("schedules")
             .and_then(Value::as_array)
@@ -2414,7 +2319,7 @@ pub mod tests {
     }
 
     #[test]
-    fn fires_list_and_ack_round_trip_with_camel_case_wire() {
+    fn fire_ack_round_trips_with_camel_case_wire() {
         let (store, _) = fresh_store();
         let agent_id = create_agent(&store, "Head", "head-session", Some("project-1"), None);
         let fire = store
@@ -2425,7 +2330,7 @@ pub mod tests {
                 claimed_kind: None,
                 requested_action: None,
                 action_cap: None,
-                agent_id: agent_id.clone(),
+                agent_id,
                 source_kind: WakeSourceKind::ExternalEvent,
                 source_key: "subscription-1".to_owned(),
                 input_key: "event-1".to_owned(),
@@ -2437,72 +2342,11 @@ pub mod tests {
                 created_at: 10,
             })
             .unwrap();
-        store
-            .record_wake_delivery_skips(
-                &[
-                    prefrontal_core_store::wake_delivery::RecordWakeDeliverySkipInput {
-                        fire_id: fire.fire_id.clone(),
-                        reason: "no-provider".to_owned(),
-                    },
-                ],
-                20,
-            )
-            .unwrap();
-        let reply = dispatch(
-            OP_FIRES_LIST,
-            json!({"agentId": agent_id, "sinceMs": 100}),
-            &store,
-        )
-        .unwrap();
-        assert_eq!(reply["fires"][0]["fireId"], fire.fire_id);
-        assert_eq!(reply["fires"][0]["status"], "pending");
-        assert_eq!(reply["fires"][0]["lastDeliverySkipReason"], "no-provider");
-        assert_eq!(reply["fires"][0]["lastDeliverySkipAt"], 20);
-
         let first = dispatch(OP_FIRE_ACK, json!({"fireId": fire.fire_id.clone()}), &store).unwrap();
         assert_eq!(first["acked"], true);
         assert_eq!(first["alreadyAcked"], false);
         let second = dispatch(OP_FIRE_ACK, json!({"fireId": fire.fire_id}), &store).unwrap();
         assert_eq!(second["alreadyAcked"], true);
-    }
-
-    #[test]
-    fn fires_list_renders_delivery_auto_ack_timestamps() {
-        let (store, _) = fresh_store();
-        let agent_id = create_agent(&store, "Head", "head-session", Some("project-1"), None);
-        let fire = store
-            .enqueue_wake_fire(&CreateWakeFireInput {
-                episode_key: None,
-                origin_flow_id: None,
-                origin_flow_version: None,
-                claimed_kind: None,
-                requested_action: None,
-                action_cap: None,
-                agent_id: agent_id.clone(),
-                source_kind: WakeSourceKind::ExternalEvent,
-                source_key: "subscription-1".to_owned(),
-                input_key: "event-1".to_owned(),
-                user_prose: "A project event is ready.".to_owned(),
-                machine_value: json!({"title": "Release"}),
-                delivery_directory: None,
-                delivery_action: UrgencyAction::Piggyback,
-                due_at: 10,
-                created_at: 10,
-            })
-            .unwrap();
-        let hash = "c".repeat(64);
-        store
-            .mark_wake_fires_delivered(
-                std::slice::from_ref(&fire.fire_id),
-                "wake-effect-list",
-                &hash,
-                25,
-            )
-            .unwrap();
-        let reply = dispatch(OP_FIRES_LIST, json!({"agentId": agent_id}), &store).unwrap();
-        assert_eq!(reply["fires"][0]["status"], "delivered");
-        assert_eq!(reply["fires"][0]["deliveredAt"], 25);
-        assert_eq!(reply["fires"][0]["ackedAt"], 25);
     }
 
     #[test]
@@ -2581,12 +2425,10 @@ pub mod tests {
             assert!(error.message.contains(reason), "{}", error.message);
             // In particular, no impossible cron reaches the driver's repeated
             // recovery scan, and the paired policy is not left behind either.
-            assert!(
-                dispatch(OP_SCHEDULE_LIST, json!({}), &store).unwrap()["schedules"]
-                    .as_array()
-                    .unwrap()
-                    .is_empty()
-            );
+            assert!(stored_schedules(&store)["schedules"]
+                .as_array()
+                .unwrap()
+                .is_empty());
             assert_eq!(
                 dispatch(OP_POLICY_LIST, json!({}), &store).unwrap(),
                 original_policies
@@ -2599,7 +2441,7 @@ pub mod tests {
         )
         .expect("valid user-authored cron still commits");
         assert_eq!(reply["committed"], true);
-        let schedules = dispatch(OP_SCHEDULE_LIST, json!({}), &store).unwrap();
+        let schedules = stored_schedules(&store);
         assert_eq!(schedules["schedules"].as_array().unwrap().len(), 1);
         assert_eq!(schedules["schedules"][0]["tz"], "Europe/Madrid");
         let policies = dispatch(OP_POLICY_LIST, json!({}), &store).unwrap();
@@ -2692,12 +2534,7 @@ pub mod tests {
             json!(format!("agent:{agent_id}"))
         );
 
-        let schedules = dispatch(
-            OP_SCHEDULE_LIST,
-            json!({ "scope_kind": "agent", "scope_key": agent_id }),
-            &store,
-        )
-        .unwrap();
+        let schedules = stored_schedules(&store);
         let schedules = schedules["schedules"].as_array().unwrap();
         assert_eq!(schedules.len(), 1);
         assert_eq!(schedules[0]["schedule_id"], json!(schedule_id));

@@ -192,7 +192,7 @@ pub fn expected_schema_versions() -> BTreeMap<&'static str, i64> {
         ("retired_campaign_tables", 1),
         ("reviews", 5),
         ("room_cadence_recovery", 3),
-        ("room_hub", 19),
+        ("room_hub", 20),
         ("room_inbox_adoption", 1),
         ("room_residence_identity", 5),
         ("room_wake_reads", 2),

@@ -7,7 +7,7 @@ use prefrontal_base::op_error::ManagerOpError;
 use super::{Spec, SpecQuerySeam};
 
 impl Spec {
-    /// Preserve the established `athena.spec_status` response through the
+    /// Preserve the established spec status view through the
     /// specification query boundary.
     pub fn status<C>(&self, context: &C, params: Value) -> Result<Value, ManagerOpError>
     where

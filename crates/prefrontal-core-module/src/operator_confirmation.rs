@@ -321,6 +321,7 @@ mod tests {
             "work.rescore",
             "work.integrate",
             "work.unblock",
+            "work.delegations",
             "manager.retry_queued_launch",
             "athena.consult",
             "athena.cancel",
@@ -344,6 +345,7 @@ mod tests {
             "artifact.create",
             "artifact.append",
             "artifact.seal",
+            "agent.deliver",
             "agent.rebind_machine",
             "persona.flows.override",
             "wake.policy_set",
@@ -1670,7 +1672,13 @@ mod tests {
         let direct = bind(&mut module, 912, subc_protocol::Principal::Direct, None).await;
         let reply = call(&mut module, direct, "store.vacuum", json!({})).await;
         assert_eq!(reply["code"], "operator_presence_unavailable", "{reply}");
-        let read = call(&mut module, direct, "work.get", json!({"id":"wi_absent"})).await;
+        let read = call(
+            &mut module,
+            direct,
+            "work.is_ready",
+            json!({"id":"wi_absent"}),
+        )
+        .await;
         assert!(read.get("result").is_some(), "{read}");
         assert!(state.store.cadence_silence_loops_enabled().unwrap());
         let cancel = call(

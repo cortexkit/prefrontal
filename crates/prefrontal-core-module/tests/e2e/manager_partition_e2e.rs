@@ -181,10 +181,6 @@ struct ReviewRange {
 }
 
 impl ReviewRange {
-    fn short(sha: &str) -> &str {
-        &sha[..7]
-    }
-
     /// Name the range by the head commit and its base.
     fn prompt(&self) -> String {
         // Full IDs: a seven-character abbreviation can be all digits, and prose reads that as a number, not a revision.
@@ -192,10 +188,6 @@ impl ReviewRange {
             "Audit the HEAD commit {} of this repository (base {}) for partition feasibility.",
             self.head, self.base
         )
-    }
-
-    fn label(&self) -> String {
-        format!("{}..{}", Self::short(&self.base), Self::short(&self.head))
     }
 }
 
@@ -423,36 +415,26 @@ async fn oversized_audit_partitions_and_parent_notifies_once() {
     assert_eq!(notify_count(&rig, &parent_id), 1);
     assert_no_legacy_parent_notice(&mut rig, &parent_id).await;
 
-    let view = rig
-        .op("athena.get_consult", json!({ "consultId": parent_id }))
-        .await;
-    assert_eq!(view["role"], "partition_parent");
-    assert!(view["partitionPlan"]["partitionCount"].as_u64().unwrap() >= 2);
-    assert_eq!(
-        view["partitionChildren"].as_array().unwrap().len(),
-        children.len()
-    );
     // The partitions cover exactly the files the named range changed, not the
     // README and manifests that were already in the base commit.
-    let fenced = view["partitionPlan"]["partitions"]
-        .as_array()
+    let connection = Connection::open(rig.core_store_path()).unwrap();
+    let fences = connection
+        .prepare("SELECT fence_json FROM consult_partition WHERE parent_consult_id=?1")
         .unwrap()
-        .iter()
-        .flat_map(|partition| partition["fileFence"].as_array().unwrap().clone())
-        .map(|path| path.as_str().unwrap().to_string())
+        .query_map([&parent_id], |row| row.get::<_, String>(0))
+        .unwrap()
+        .map(|fence| serde_json::from_str::<Vec<String>>(&fence.unwrap()).unwrap())
+        .collect::<Vec<_>>();
+    assert!(fences.len() >= 2, "{fences:?}");
+    assert_eq!(fences.len(), children.len());
+    let fenced = fences
+        .into_iter()
+        .flatten()
         .collect::<std::collections::BTreeSet<_>>();
     let changed = (0..12)
         .map(|index| format!("pkg{index}/mod.rs"))
         .collect::<std::collections::BTreeSet<_>>();
     assert_eq!(fenced, changed);
-    let scope = view["partitionScope"].as_str().unwrap();
-    assert!(
-        scope.starts_with(&format!(
-            "partitioned over {}, 12 files, into ",
-            range.label()
-        )),
-        "{scope}"
-    );
     assert!(rig
         .project_root
         .join(format!(
@@ -483,14 +465,6 @@ async fn small_and_unscoped_audits_stay_standalone() {
         planning_decision(&rig, &consult_id),
         Some(("monolithic".to_string(), "below_threshold".to_string()))
     );
-    let view = rig
-        .op("athena.get_consult", json!({ "consultId": consult_id }))
-        .await;
-    let scope = view["partitionScope"].as_str().unwrap();
-    assert!(
-        scope.starts_with(&format!("not partitioned: {}, 1 file fits", range.label())),
-        "{scope}"
-    );
 
     // The same repository with no range or files named.
     let ack = rig
@@ -506,13 +480,6 @@ async fn small_and_unscoped_audits_stay_standalone() {
     assert_eq!(
         planning_decision(&rig, &consult_id),
         Some(("monolithic".to_string(), "no_scope_named".to_string()))
-    );
-    let view = rig
-        .op("athena.get_consult", json!({ "consultId": consult_id }))
-        .await;
-    assert_eq!(
-        view["partitionScope"],
-        "not partitioned: no scope named; the gatherer selects evidence"
     );
 }
 

@@ -273,7 +273,7 @@ pub fn spec_epic_title(campaign: &CampaignRecord) -> String {
     format!("Spec campaign {}", campaign.campaign_id)
 }
 
-/// Map a consult lifecycle phase to the `athena.spec_status` wire token.
+/// Map a consult lifecycle phase to its token in the spec status view.
 /// `SpecRoundsPending` uses the app-facing token `spec_rounds`; every other
 /// phase uses its own token.
 pub fn spec_status_phase_token(phase: LifecyclePhase) -> &'static str {

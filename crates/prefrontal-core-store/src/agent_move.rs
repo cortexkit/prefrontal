@@ -32,8 +32,9 @@ pub const FORMAT_V4: &str = "prefrontal-agent/4";
 pub const READ_FORMATS: [&str; 4] = [FORMAT_V1, FORMAT_V2, FORMAT_V3, FORMAT_V4];
 // Format 3 carries the agent's saved configuration and local persona packages.
 // Format 4 adds what only some Fonsos have: a home in a workspace instead of a
-// project, and a purpose. A move is written in format 3 whenever that can say
-// everything about the Fonso, so an older computer can still receive it.
+// project, a purpose, notices that the person muted, and a waiting notice about
+// a meeting in a shared room. A move is written in format 3 whenever that can
+// say everything about the Fonso, so an older computer can still receive it.
 pub const WRITE_FORMAT: &str = FORMAT_V3;
 
 /// Refusal for a write to an agent whose data is frozen while it moves to another computer.
@@ -81,6 +82,7 @@ pub use release::{MoveRelease, MoveReleaseTarget};
 pub use remove::{remove_carried_content, RemovedMoveContent};
 pub(crate) use rooms::is_room;
 pub use rooms::record_move_tombstone;
+pub use rooms::RoomsToldUse;
 pub(crate) use writers::{
     agent_write, artifact_write, ask_write, destination, frozen, kept_item, protected_item,
     refuse_kept_item, refuse_new_released_ask, refuse_released, review_write,
@@ -109,6 +111,21 @@ pub struct MoveHeader {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inbox_hold_started_at_ms: Option<i64>,
     pub counts: std::collections::BTreeMap<String, usize>,
+    /// What the head has been told of its shared rooms. Older sources omit it;
+    /// the head then hears only what is posted after it arrives.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rooms_told: Option<RoomsTold>,
+}
+
+/// Every computer has its own copy of a shared room, so the cut carries no room
+/// posts, only how far the head has got in each room.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+pub struct RoomsTold {
+    /// The hub that gave out the numbers. A replaced hub starts again at 1.
+    pub hub_id: Option<String>,
+    /// By room id, the highest hub sequence number up to which every post was
+    /// delivered to the head or read by it.
+    pub through: std::collections::BTreeMap<String, u64>,
 }
 
 /// What the moving Fonso belongs to, and so where the other computer looks for
@@ -383,7 +400,10 @@ fn begin(
         return Ok(NotExportable("no_live_project_identity"));
     };
     let format = if options.format == WRITE_FORMAT
-        && (matches!(home, MoveHome::Workspace(_)) || membership::has_purpose(tx, agent)?)
+        && (matches!(home, MoveHome::Workspace(_))
+            || membership::has_purpose(tx, agent)?
+            || membership::has_notice_mutes(tx, agent)?
+            || rooms::meeting_notice_waits(tx, agent)?)
     {
         FORMAT_V4
     } else {
@@ -482,7 +502,11 @@ fn begin(
         inbox_cutoff,
         inbox_hold_started_at_ms: None,
         counts: Default::default(),
+        rooms_told: None,
     };
+    if header.carries_configuration() {
+        header.rooms_told = Some(rooms::told(tx, agent)?);
+    }
     let members = match membership::select(tx, &header)? {
         Ok(members) => members,
         Err(reason) => return Ok(Busy(reason)),

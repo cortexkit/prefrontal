@@ -253,7 +253,7 @@ A draft's front matter may set `model` (`provider/model` or `provider/model:vari
 
 ## Tool and operation surface
 
-`athena.consult` starts a spec fire, `athena.spec_status` projects campaign and work-graph progress, and `athena.cancel` records cancellation through the spec publication path. (`crates/prefrontal-core-module/src/main.rs`, `crates/prefrontal-campaign/src/spec/runtime.rs`)
+`athena.consult` starts a spec fire, and `athena.cancel` records cancellation through the spec publication path. (`crates/prefrontal-core-module/src/main.rs`, `crates/prefrontal-campaign/src/spec/runtime.rs`)
 
 ### Agent-facing tools
 
@@ -290,7 +290,7 @@ The module's self-diagnosis operation, `diagnostics.findings`, reports failed co
 
 ## Operational notes
 
-Use `athena.spec_status` to distinguish engine phase, owner holding reason, graph state, panel seating, pending ask, slice order, verification leaf, dispatch generation, and failure reason. (`crates/prefrontal-campaign/src/spec/runtime.rs`)
+Use `work(action="show")` with the campaign id to see its phase, holding reason, pending ask, slices and failure reason. (`crates/prefrontal-core-module/src/dispatch.rs`, `campaign_view_op`)
 
 Use `bun run script/export-campaign-html.ts --consult <id> [--out PATH]` for a self-contained audit artifact; the default output path is under `.cortexkit/prefrontal/audit`. (`script/export-campaign-html.ts`)
 

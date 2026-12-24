@@ -26,6 +26,7 @@ pub(super) fn header() -> MoveHeader {
         inbox_cutoff: 0,
         inbox_hold_started_at_ms: None,
         counts: BTreeMap::from([("runner_head_binding".into(), 1)]),
+        rooms_told: None,
     }
 }
 
@@ -352,4 +353,26 @@ fn a_mark_the_destination_set_for_itself_gives_way_to_the_carried_state() {
             })
             .unwrap();
     }
+}
+
+#[test]
+fn a_cut_carries_only_mutes_of_the_head_and_its_own_flows() {
+    use crate::{agent_move::FORMAT_V4, flow_instance::instance_flow_id};
+    let decode = |format: &str, kind: &str, sender: &str| {
+        let mut header = header();
+        header.format = format.into();
+        header.counts.insert("user_notice_mute".into(), 1);
+        let mute = json!({"table": "user_notice_mute", "row": {"sender_kind": kind,
+            "sender_id": sender, "scope": "sender", "prefix": null, "until": null}})
+        .to_string();
+        MoveContent::decode(&header, [BINDING_FRAME, mute.as_bytes()]).is_ok()
+    };
+    let own_flow = instance_flow_id("nightly_watch", "head");
+    assert!(decode(FORMAT_V4, "agent", "head"));
+    assert!(decode(FORMAT_V4, "flow", &own_flow));
+    assert!(!decode(FORMAT_V3, "agent", "head"));
+    assert!(!decode(FORMAT_V4, "agent", "other"));
+    assert!(!decode(FORMAT_V4, "system", "system"));
+    let foreign_flow = instance_flow_id("nightly_watch", "other");
+    assert!(!decode(FORMAT_V4, "flow", &foreign_flow));
 }

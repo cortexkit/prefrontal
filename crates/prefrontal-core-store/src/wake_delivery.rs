@@ -280,8 +280,50 @@ pub(crate) fn enqueue_hub_room_post_conn(
         events,
         event,
         true,
-        Some((hub_seq, received_at)),
+        Some(HubDelivery {
+            hub_seq,
+            received_at,
+            only: None,
+        }),
     )
+}
+
+/// Queue a post of a shared room for one head that moved here after this
+/// computer had received the post.
+pub(crate) fn enqueue_hub_room_post_for_conn(
+    connection: &rusqlite::Connection,
+    snapshot: &prefrontal_core::rooms::RoomSnapshot,
+    departed: &BTreeSet<String>,
+    events: &[prefrontal_core::rooms::RoomEventRecord],
+    event: &prefrontal_core::rooms::RoomEventRecord,
+    agent: &str,
+    hub_seq: u64,
+    now: i64,
+) -> rusqlite::Result<()> {
+    room_post_delivery_conn(
+        connection,
+        snapshot,
+        departed,
+        events,
+        event,
+        true,
+        Some(HubDelivery {
+            hub_seq,
+            received_at: now,
+            only: Some(agent),
+        }),
+    )
+}
+
+/// A post that came through the hub. Its recipients wait until this computer
+/// knows which of them it holds.
+#[derive(Clone, Copy)]
+struct HubDelivery<'a> {
+    hub_seq: u64,
+    received_at: i64,
+    /// The one member to queue it for. The others, and everything else that
+    /// follows from a post, were dealt with when it arrived.
+    only: Option<&'a str>,
 }
 
 fn room_post_delivery_conn(
@@ -291,7 +333,7 @@ fn room_post_delivery_conn(
     events: &[prefrontal_core::rooms::RoomEventRecord],
     event: &prefrontal_core::rooms::RoomEventRecord,
     defer_folds: bool,
-    hub_delivery: Option<(u64, i64)>,
+    hub_delivery: Option<HubDelivery<'_>>,
 ) -> rusqlite::Result<()> {
     use crate::slow_room_write::{step, Step};
     use prefrontal_core::rooms::*;
@@ -299,7 +341,10 @@ fn room_post_delivery_conn(
     let Some(author) = event.author.as_member_key() else {
         return Ok(());
     };
-    crate::room_board_proposals::queue(connection, snapshot, departed, event)?;
+    let only = hub_delivery.and_then(|hub| hub.only);
+    if only.is_none() {
+        crate::room_board_proposals::queue(connection, snapshot, departed, event)?;
+    }
     let reply_to = event.body.get("replyToSeq").and_then(Value::as_i64);
     let (thread_root, participants) = if let Some(reply_to) = reply_to {
         // Index parent links and remember resolved roots so the meeting-wide
@@ -394,7 +439,8 @@ fn room_post_delivery_conn(
         crate::room_residence_identity::event_author_agent(connection, &event.room_id, event.seq)?;
     let mut addressed_while_away = Vec::new();
     for member in eligible {
-        if member.agent_id == author_agent {
+        if member.agent_id == author_agent || (only.is_some() && member.agent_id.as_deref() != only)
+        {
             continue;
         }
         let agent_id = member
@@ -442,7 +488,12 @@ fn room_post_delivery_conn(
             && event.body.get("via_flow").is_none()
             && post.urgent
             && (mentioned || broadcast);
-        if let Some((hub_seq, received_at)) = hub_delivery {
+        if let Some(HubDelivery {
+            hub_seq,
+            received_at,
+            ..
+        }) = hub_delivery
+        {
             use crate::room_hub::wakes::{defer, PostRecipient};
             defer(
                 connection,

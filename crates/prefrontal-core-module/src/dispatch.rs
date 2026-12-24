@@ -66,7 +66,7 @@ pub(crate) mod agent_supervisor;
 mod codemode;
 mod manifest;
 pub(crate) mod persona_authoring;
-pub(crate) use codemode::{core_op, core_op_with_observed_ask};
+pub(crate) use codemode::{core_op, core_op_with_observed_ask, TOOL_OPERATIONS};
 pub use manifest::manifest_operations;
 #[path = "artifact_range.rs"]
 pub(crate) mod artifact_range;
@@ -87,9 +87,8 @@ use crate::SharedStore;
 #[cfg(test)]
 use prefrontal_core_store::ProjectIdentitySnapshot;
 use prefrontal_core_store::{
-    delivery_snapshot::DeliverySnapshotRow, policy_domain::PolicyParkAnswerResult,
-    AskAnswerAuthority, AskAttachment, PeerInboxRecipient, UpdateUserAskInput, UpdateUserAskResult,
-    WorkGraphRefusal,
+    policy_domain::PolicyParkAnswerResult, AskAnswerAuthority, AskAttachment, PeerInboxRecipient,
+    UpdateUserAskInput, UpdateUserAskResult, WorkGraphRefusal,
 };
 
 fn require_resolved_attestation(
@@ -2708,14 +2707,10 @@ mod work_graph {
         use ManagementOperationKind::{Mutate, Query};
         vec![
             op("work.create", Mutate),
-            op("work.get", Query),
-            op("work.list", Query),
-            op("work.children", Query),
             op("work.add_dep", Mutate),
             op("work.deps", Query),
             op("work.deps_from", Query),
             op("work.child_rollup", Query),
-            op("work.list_ready", Query),
             op("work.is_ready", Query),
             op("work.claim", Mutate),
             op("work.set_status", Mutate),
@@ -2725,30 +2720,18 @@ mod work_graph {
             op("work.rearm_slice", Mutate),
             op("work.stamp_merged", Mutate),
             op("work.claim_dispatch", Mutate),
-            op("work.dispatch_intent", Query),
             op("work.mark_dispatch_launched", Mutate),
             op("work.link_execution", Mutate),
             op("work.executions", Query),
             op("work.resolve_alias", Query),
             op("work.list_scoped", Query),
             op("work.show_composite", Query),
-            op("work.campaign_view", Query),
-            op("work.delivery_snapshot", Query),
         ]
     }
 
     fn status_param(params: &Value, key: &str) -> Result<WorkItemStatus, OpError> {
         let s = string_param(params, key)?;
         WorkItemStatus::parse(&s).ok_or_else(|| invalid(format!("bad status '{s}'")))
-    }
-
-    fn optional_status_param(params: &Value, key: &str) -> Result<Option<WorkItemStatus>, OpError> {
-        match params.get(key).and_then(Value::as_str) {
-            None => Ok(None),
-            Some(s) => WorkItemStatus::parse(s)
-                .map(Some)
-                .ok_or_else(|| invalid(format!("bad status '{s}'"))),
-        }
     }
 
     fn dep_type_param(params: &Value, key: &str) -> Result<WorkItemDepType, OpError> {
@@ -2764,35 +2747,6 @@ mod work_graph {
             .get_item(id)
             .map(|item| item.is_some())
             .map_err(|e| store_err(e.to_string()))
-    }
-
-    fn delivery_snapshot_to_json(snapshot: DeliverySnapshotRow) -> Result<Value, OpError> {
-        let parse = |name: &str, value: &str| {
-            serde_json::from_str::<Value>(value)
-                .map_err(|error| store_err(format!("delivery snapshot {name} is corrupt: {error}")))
-        };
-        Ok(json!({
-            "workItemId": snapshot.work_item_id,
-            "executionGeneration": snapshot.execution_generation,
-            "baseSha": snapshot.base_sha,
-            "headSha": snapshot.head_sha,
-            "changedPaths": parse("changed_paths_json", &snapshot.changed_paths_json)?,
-            "gateEntries": parse("gate_entries_json", &snapshot.gate_entries_json)?,
-            "skipReasons": parse("skip_reasons_json", &snapshot.skip_reasons_json)?,
-            "internalDocs": parse("internal_docs_json", &snapshot.internal_docs_json)?,
-            "hydrationManifest": snapshot.hydration_manifest_json
-                .as_deref()
-                .map(|value| parse("hydration_manifest_json", value))
-                .transpose()?,
-            "fileFence": parse("file_fence_json", &snapshot.file_fence_json)?,
-            "acceptanceCriteria": snapshot.acceptance_criteria_text,
-            "symbolOutline": snapshot.symbol_outline_json
-                .as_deref()
-                .map(|value| parse("symbol_outline_json", value))
-                .transpose()?,
-            "policyDigest": snapshot.policy_digest,
-            "builtAtMs": snapshot.built_at_ms,
-        }))
     }
 
     fn claim_result_to_json(result: ClaimResult) -> Result<Value, OpError> {
@@ -3623,22 +3577,6 @@ mod work_graph {
                 }
                 Ok(value)
             }
-            "list" => {
-                let status = optional_status_param(&params, "status")?;
-                to_value(
-                    store
-                        .list_items(status)
-                        .map_err(|e| store_err(e.to_string()))?,
-                )
-            }
-            "children" => {
-                let parent_id = string_param(&params, "parentID")?;
-                to_value(
-                    store
-                        .children(&parent_id)
-                        .map_err(|e| store_err(e.to_string()))?,
-                )
-            }
             "add_dep" => {
                 let from_id = string_param(&params, "fromID")?;
                 let to_id = string_param(&params, "toID")?;
@@ -3679,7 +3617,6 @@ mod work_graph {
                     .map_err(|e| store_err(e.to_string()))?;
                 Ok(json!({ "total": rollup.total, "byStatus": rollup.by_status }))
             }
-            "list_ready" => to_value(store.list_ready().map_err(|e| store_err(e.to_string()))?),
             "is_ready" => {
                 let id = string_param(&params, "id")?;
                 Ok(Value::Bool(
@@ -3776,14 +3713,6 @@ mod work_graph {
                     decode(params, "work.claim_dispatch")?;
                 to_value(store.claim_dispatch(&input).map_err(mutate_err)?)
             }
-            "dispatch_intent" => {
-                let intent_id = string_param(&params, "intentID")?;
-                to_value(
-                    store
-                        .get_dispatch_intent(&intent_id)
-                        .map_err(|error| store_err(error.to_string()))?,
-                )
-            }
             "mark_dispatch_launched" => {
                 let intent_id = string_param(&params, "intentID")?;
                 store
@@ -3809,29 +3738,6 @@ mod work_graph {
             }
             "resolve_alias" => resolve_alias_op(&params, store, route_project_root),
             "campaign_view" => campaign_view_op(&params, store, route_project_root),
-            "delivery_snapshot" => {
-                let work_item_id = ["work_item_id", "workItemId"]
-                    .iter()
-                    .find_map(|key| opt_string_param(&params, key))
-                    .ok_or_else(|| invalid("missing string param 'work_item_id'"))?;
-                let generation = params
-                    .get("generation")
-                    .or_else(|| params.get("executionGeneration"))
-                    .and_then(Value::as_i64)
-                    .ok_or_else(|| invalid("missing integer param 'generation'"))?;
-                let snapshot = store
-                    .get_delivery_snapshot(&work_item_id, generation)
-                    .map_err(|error| store_err(error.to_string()))?
-                    .ok_or_else(|| OpError {
-                        detail: None,
-                        code: "delivery_snapshot_absent",
-                        message: format!(
-                        "delivery snapshot is absent for {work_item_id} generation {generation}"
-                    ),
-                        retry_after_ms: None,
-                    })?;
-                delivery_snapshot_to_json(snapshot)
-            }
             other => Err(OpError {
                 detail: None,
                 code: "unknown_method",
@@ -4790,10 +4696,6 @@ caller_identity: Some(prefrontal_core_store::ProjectIdentitySnapshot {
 
         #[test]
         fn campaign_view_reports_the_campaign_line_and_one_row_per_item() {
-            assert!(operations()
-                .iter()
-                .any(|operation| operation.name == "work.campaign_view"
-                    && operation.kind == ManagementOperationKind::Query));
             let (store, path) = fresh_store_with_path("work-campaign-view.db");
             let campaign_id = "ct_00000000-0000-4000-8000-000000000103";
             let minted = mint_two_slice_campaign(&store, campaign_id);

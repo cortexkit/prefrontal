@@ -50,7 +50,7 @@ pub(super) fn printed_operation_kinds() -> Vec<PrintedManifestOperation> {
         .into_iter()
         .map(|operation| {
             // These handlers emit frames instead of a unary response body.
-            let kind = if matches!(operation.name.as_str(), "session.subscribe" | "llm.oneshot")
+            let kind = if operation.name == "llm.oneshot"
                 || phone_watch::WatchOp::from_method(&operation.name).is_some()
                 || operation.name == crate::app_operation::quick_sessions::WATCH
             {

@@ -1368,16 +1368,15 @@ fn late_due_wall_clock(due_at_ms: i64) -> String {
 fn render_capped_items(items: &[&WakeFireRow], output: &mut String) {
     // A first delivery after a backlog can carry hundreds of items; a wall
     // of lines trains the reader to skip the digest. Newest items render in
-    // full; the tail folds to one count that names where the full list lives.
+    // full; the tail folds to one count.
     const SECTION_ITEM_CAP: usize = 12;
     let overflow = items.len().saturating_sub(SECTION_ITEM_CAP);
     let newest_first = items.iter().rev().take(SECTION_ITEM_CAP);
     for item in newest_first {
         render_item(item, output);
     }
-    // No pointer to wake.fires_list here: that is a management-plane op with
-    // no tool on the reading agent's surface, so naming it invites a doomed
-    // tool hunt. The item numbers above are the actionable content.
+    // The older items have no tool that lists them, so the line only counts
+    // them. The item numbers above are the actionable content.
     if overflow > 0 {
         output.push_str(&format!(
             "- and {overflow} older item{} not shown.\n",
@@ -2599,7 +2598,6 @@ mod tests {
         let lines = digest.lines().filter(|l| l.starts_with("- ")).count();
         assert_eq!(lines, 13, "12 rendered items plus one fold line");
         assert!(digest.contains("and 18 older items not shown."));
-        assert!(!digest.contains("wake.fires_list"));
         // Newest wins the rendered set: f00 (newest due) present, f29 folded.
         assert!(digest.contains("f00") || digest.contains("A project event"));
     }

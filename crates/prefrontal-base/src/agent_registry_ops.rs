@@ -163,8 +163,10 @@ impl RegistryOpError {
     }
 }
 
-/// A live head or workspace head with a primary board can act as a primary
-/// operator. A hiree owns a board but does not inherit operator authority.
+/// Whether the session is the current one of a live head or workspace head
+/// whose own board is primary. A hiree owns a board too, but it never counts.
+/// This is not the person's authority: renaming, retiring, merging and
+/// importing Fonsos stay with the person's apps.
 pub(crate) fn is_primary_board_session(
     store: &AlfonsoCoreStore,
     caller_session: Option<&str>,
@@ -2401,6 +2403,27 @@ pub fn queue_peer_delivery_with_attestation(
             "queue operation returned an unaccepted delivery",
         )),
     }
+}
+
+/// Name the sender of an `agent.deliver` request from its route. The names in
+/// the body are the caller's own claim, so they are removed: a Fonso's scope
+/// puts its registered name there, and any other caller names no sender. A
+/// peer message without a sender is then refused when it is stored.
+pub fn stamp_delivery_sender(
+    store: &AlfonsoCoreStore,
+    caller: &RegistryCaller,
+    params: &mut Value,
+) -> Result<(), RegistryOpError> {
+    let Some(body) = params.get_mut("body").and_then(Value::as_object_mut) else {
+        return Ok(());
+    };
+    for field in ["from_agent", "from_session_id", "from_harness"] {
+        body.remove(field);
+    }
+    if let RegistryCaller::ScopedAgent(agent) = caller {
+        body.insert("from_agent".into(), json!(live_agent(store, agent)?.name));
+    }
+    Ok(())
 }
 
 fn peer_delivery_sender_agent_id(

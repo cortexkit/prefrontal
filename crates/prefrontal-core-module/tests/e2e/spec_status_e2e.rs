@@ -1,12 +1,6 @@
 #![forbid(unsafe_code)]
 
-//! Real-daemon e2e for `athena.spec_status`: only a real daemon
-//! exercises the wire envelope. Seeds a spec consult + campaign + minted
-//! graph directly into the daemon's SQLite store, then calls
-//! `athena.spec_status` over the wire and asserts:
-//!   - the envelope decodes (Response frame, not Error),
-//!   - one consult round-trips with the fixture field names (camelCase),
-//!   - the not_found arm returns an Error frame with code `not_found`.
+//! Real-daemon e2e for cancelling a spec campaign before it has minted work.
 //!
 //! `#[ignore]` by default (builds subc-core in ../subconscious and binds
 //! loopback ports):
@@ -18,196 +12,8 @@ use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 
 use common::host_rig::{HostState, Rig};
-use common::wait_for_catalog;
 
-pub(super) const CONSULT_ID: &str = "ct_00000000-0000-4000-98c4-spec-status-e2e";
-
-/// Atomically seed rows read by athena.spec_status. Core's background spec
-/// campaign driver also parses their SpecDocument, even in a query-only test;
-/// an incomplete or malformed seed can be terminalized before the first query.
-pub(super) fn seed_spec_status_store(store_db: &std::path::Path) {
-    seed_spec_status_store_with(store_db, |_| {});
-}
-
-pub(super) fn seed_spec_status_store_with(
-    store_db: &std::path::Path,
-    customize: impl FnOnce(&rusqlite::Transaction<'_>),
-) {
-    let mut conn = Connection::open(store_db).unwrap();
-    let tx = conn.transaction().unwrap();
-    let now: i64 = 1784800000000;
-    tx.execute(
-        // Fresh rig stores are born post-cutover, so raw consult inserts must
-        // satisfy the identity trigger exactly as production writers do.
-        "INSERT INTO consult
-         (consult_id,consult_kind,consult_role,caller_kind,caller_session,caller_directory,
-          prompt_json,panel_context,resolved_scope_json,roster_json,selection_mode,
-          effective_config_json,available_models_json,exclude_route_keys_json,
-          subscription_keys_json,caller_provider_id,caller_harness,
-          phase,phase_epoch,round,created_at,updated_at,
-          caller_origin_dir,caller_project_id,caller_project_id_provisional,
-          caller_project_id_provisional_since)
-         VALUES (?1,'spec','standalone','primary','ses-e2e','/tmp',
-          '{}',NULL,'{}','[]','roster',NULL,'[]','[]','[]','provider-e2e',NULL,
-          'dispatch',0,1,?2,?2,
-          '/tmp','pj-test-spec-status',0,NULL)",
-        params![CONSULT_ID, now],
-    )
-    .unwrap();
-    tx.execute(
-        "INSERT INTO campaign
-         (campaign_id,phase,phase_epoch,spec_draft_path,spec_rounds_used,spec_round_cap,
-          spec_document_json,clarifications_json,workspace_profile_json,gate_schema_json,
-          objective_json,panel_policy_json,budget_json,frozen_base_sha,current_best_sha,
-          authority_revision,authority_plan_hash,authority_decision,round_cursor,epoch_counter,
-          created_at,updated_at)
-          VALUES (?1,'dispatch',0,'/tmp/spec-draft.md',1,1,?3,'[]','{}','{}','{}','{}','{}','','',
-           1,'hash','operator_raw',1,0,?2,?2)",
-        params![
-            CONSULT_ID,
-            now,
-            serde_json::to_string(&prefrontal_core::campaign::spec::SpecDocument::new()).unwrap()
-        ],
-    )
-    .unwrap();
-    // Mint a 1-slice R2 graph via raw SQL (the op only reads; we don't need the
-    // mint_graph store method's validation, just the rows the projection joins).
-    let epic_id = format!("wi:{CONSULT_ID}:1:e");
-    let slice_id = format!("wi:{CONSULT_ID}:1:s1");
-    let verify_id = format!("wi:{CONSULT_ID}:1:s1v");
-    tx.execute(
-        "INSERT INTO work_items
-         (id,type,title,description,acceptance_criteria,status,parent_id,created_by,
-          created_at,updated_at,campaign_id,campaign_revision,campaign_role,
-          mint_payload_hash,requires_merged_ref)
-         VALUES (?1,'epic','Spec epic',NULL,NULL,'open',NULL,'spec_campaign',?2,?2,
-          ?3,1,'e','hash',0)",
-        params![epic_id, now, CONSULT_ID],
-    )
-    .unwrap();
-    tx.execute(
-        "INSERT INTO work_items
-         (id,type,title,description,acceptance_criteria,status,parent_id,created_by,
-          created_at,updated_at,campaign_id,campaign_revision,campaign_role,
-          mint_payload_hash,requires_merged_ref)
-         VALUES (?1,'task','S1-slice','{}','criterion','open',?2,'spec_campaign',?3,?3,
-          ?4,1,'s1','hash',0)",
-        params![slice_id, epic_id, now, CONSULT_ID],
-    )
-    .unwrap();
-    tx.execute(
-        "INSERT INTO work_items
-         (id,type,title,description,acceptance_criteria,status,parent_id,created_by,
-          created_at,updated_at,campaign_id,campaign_revision,campaign_role,
-          mint_payload_hash,requires_merged_ref)
-         VALUES (?1,'task','Verify slice 1',NULL,NULL,'open',?2,'spec_campaign',?3,?3,
-          ?4,1,'s1v','hash',1)",
-        params![verify_id, epic_id, now, CONSULT_ID],
-    )
-    .unwrap();
-    tx.execute(
-        "INSERT INTO work_graph_mint
-         (campaign_id,revision,epic_id,payload_hash,payload_json,rigor,verifier_inventory,created_at)
-         VALUES (?1,1,?2,'hash','{}','R2',1,?3)",
-        params![CONSULT_ID, epic_id, now],
-    )
-    .unwrap();
-    customize(&tx);
-    tx.commit().unwrap();
-}
-
-/// The full wire proof: the catalog lists the op; seed a spec consult, call `athena.spec_status` over the
-/// wire, assert the envelope decodes and one consult round-trips with the
-/// fixture field names. Then assert the not_found arm for an unknown consult.
-#[tokio::test]
-#[ignore = "builds subc-core in ../subconscious and binds loopback ports"]
-async fn real_daemon_spec_status_round_trips() {
-    let mut rig = Rig::start("spec-status-e2e", "provider-e2e", HostState::default()).await;
-    let entry = wait_for_catalog(&mut rig.consumer, common::MODULE_ID, common::SETUP_TIMEOUT).await;
-    // The catalog advertises `athena.spec_status` (the entry the Swift app discovers).
-    let exposes_spec_status = entry["roles"].as_array().is_some_and(|roles| {
-        roles.iter().any(|role| {
-            role["operations"]
-                .as_array()
-                .is_some_and(|ops| ops.iter().any(|op| op["name"] == "athena.spec_status"))
-        })
-    });
-    assert!(
-        exposes_spec_status,
-        "module must expose athena.spec_status in its catalog: {entry}"
-    );
-
-    // Seed the store DB directly (the op is read-only; no driver needed).
-    let store_db = rig.core_store_path();
-    seed_spec_status_store(&store_db);
-
-    // params {} -> all spec consults (the one we seeded).
-    let result = rig.op("athena.spec_status", json!({})).await;
-    let consults = result["consults"].as_array().expect("consults is an array");
-    assert_eq!(consults.len(), 1, "one seeded spec consult");
-    let consult = &consults[0];
-    // Fixture field names (camelCase).
-    assert_eq!(consult["consultId"], json!(CONSULT_ID));
-    assert_eq!(consult["phase"], json!("dispatch"));
-    assert_eq!(consult["graphState"], json!("dispatch_pending"));
-    assert_eq!(consult["round"], json!(1));
-    assert!(
-        consult["updatedAtMs"].as_i64().is_some(),
-        "updatedAtMs present"
-    );
-    assert_eq!(consult["draftPath"], json!("/tmp/spec-draft.md"));
-    // epic is present (graph was minted).
-    let epic = &consult["epic"];
-    assert_eq!(epic["id"], json!(format!("wi:{CONSULT_ID}:1:e")));
-    assert_eq!(epic["title"], json!("Spec epic"));
-    assert_eq!(epic["status"], json!("open"));
-    // slices in ladder order (one slice).
-    let slices = consult["slices"].as_array().expect("slices is an array");
-    assert_eq!(slices.len(), 1, "one slice");
-    let slice = &slices[0];
-    assert_eq!(slice["id"], json!(format!("wi:{CONSULT_ID}:1:s1")));
-    assert_eq!(slice["title"], json!("S1-slice"));
-    assert_eq!(slice["status"], json!("open"));
-    assert!(
-        slice["updatedAtMs"].as_i64().is_some(),
-        "slice updatedAtMs present"
-    );
-    // verifyLeaf present (R2 rigor mints s1v).
-    assert_eq!(
-        slice["verifyLeaf"]["id"],
-        json!(format!("wi:{CONSULT_ID}:1:s1v"))
-    );
-    assert_eq!(slice["verifyLeaf"]["status"], json!("open"));
-    // dispatch is null (no manager_task row for this slice).
-    assert_eq!(
-        slice["dispatch"],
-        Value::Null,
-        "undispatched slice has null dispatch"
-    );
-
-    // params {consultId} -> the one consult.
-    let one = rig
-        .op("athena.spec_status", json!({ "consultId": CONSULT_ID }))
-        .await;
-    let one_consults = one["consults"]
-        .as_array()
-        .expect("single consult is an array");
-    assert_eq!(one_consults.len(), 1, "single consult by id");
-    assert_eq!(one_consults[0]["consultId"], json!(CONSULT_ID));
-
-    // not_found arm: an unknown consult id returns an Error frame with code not_found.
-    let not_found = rig
-        .try_op(
-            "athena.spec_status",
-            json!({ "consultId": "ct_does-not-exist" }),
-        )
-        .await;
-    let error_body = not_found.expect_err("unknown consult must error");
-    assert_eq!(
-        error_body["code"], "not_found",
-        "not_found code for unknown consult: {error_body}"
-    );
-}
+const CONSULT_ID: &str = "ct_00000000-0000-4000-98c4-spec-status-e2e";
 
 fn seed_held_spec_fanout(store_db: &std::path::Path, directory: &std::path::Path) {
     std::fs::create_dir_all(store_db.parent().unwrap()).unwrap();
@@ -351,12 +157,14 @@ async fn work_cancel_pre_mint_spec_fanout_terminalizes_without_new_attempts() {
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
 
-    let view = rig
-        .op("work.campaign_view", json!({"id": CONSULT_ID}))
-        .await;
-    assert_eq!(view["campaign"]["phase"], "fanout");
-    assert!(view["campaign"]["epicId"].is_null());
-    assert_eq!(view["rows"], json!([]));
+    let minted: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM work_items WHERE campaign_id=?1",
+            [CONSULT_ID],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(minted, 0);
     assert_eq!(
         rig.op("manager.get_task", json!({"backgroundTaskId": CONSULT_ID}))
             .await["found"],
