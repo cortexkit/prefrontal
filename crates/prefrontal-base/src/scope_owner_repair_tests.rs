@@ -579,3 +579,40 @@ fn hook_acceptance_seeds_carrier_fallback_from_the_exact_wire_records() {
     assert_eq!(state.pending_sync_cause, Some(FullSyncCause::Reconnect));
     assert_eq!(owner.coordinator.connections.load(Ordering::Acquire), 2);
 }
+
+/// After an update of the daemon in place, each scoped request is checked
+/// against the scopes known to be live. Quick chats were missing there, so
+/// every chat opened after such an update was refused as ended.
+#[tokio::test]
+async fn a_quick_chat_opened_after_a_daemon_update_is_live_until_it_is_deleted() {
+    let fixture = Fixture::new("quick-chat-after-update");
+    let port = Arc::new(Port::default());
+    let mut owner = owner(&fixture, &port);
+    Arc::get_mut(&mut owner).unwrap().scope_workdir_supported = true;
+    seed(&owner, 1, vec![]);
+    owner.mark_scope_reconnect_ready(1);
+    assert!(matches!(
+        owner.sync_once(5_000).await,
+        SyncOutcome::Sent { .. }
+    ));
+
+    crate::scope_owner::tests::quick_sessions::reserve(&fixture, "one", "broca", "broca");
+    let publication = |epoch| {
+        let selector = subc_client_rs::ScopeSelector::new(
+            reserved(PREFRONTAL_MODULE_ID),
+            "scope-one".to_owned(),
+            Some(epoch),
+        );
+        owner.publication(&selector)
+    };
+    assert_eq!(publication(1), Publication::Pending);
+    assert!(matches!(
+        owner.sync_once(5_000).await,
+        SyncOutcome::Sent { .. }
+    ));
+    assert_eq!(publication(1), Publication::Current);
+    assert_eq!(publication(2), Publication::Ended);
+
+    fixture.store().retire_quick_session_scope("one").unwrap();
+    assert_eq!(publication(1), Publication::Ended);
+}

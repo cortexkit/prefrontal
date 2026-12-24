@@ -3,7 +3,7 @@ use prefrontal_core_store::quick_sessions::StoredSession;
 
 const FOLDER: &str = prefrontal_test_support::test_absolute_path!("/Projects/Example");
 
-fn reserve(fixture: &Fixture, id: &str, runner: &str, harness: &str) {
+pub(crate) fn reserve(fixture: &Fixture, id: &str, runner: &str, harness: &str) {
     let row = StoredSession {
         id: id.into(),
         project_id: "proj_example".into(),
