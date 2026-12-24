@@ -283,6 +283,7 @@ fn an_owned_tool_major_refusal_refetches_cores_catalog_once() {
                 2,
                 plan.catalog_guard.as_ref(),
                 plan.head_route_projection,
+                None,
             )
             .await
             .unwrap();
