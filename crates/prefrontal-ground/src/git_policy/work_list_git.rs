@@ -16,7 +16,7 @@ thread_local! {
 
 /// The scope is thread-local because list enrichment is synchronous on a blocking
 /// worker. Other lifecycle Git operations keep their existing execution policy.
-fn with_deadline<T>(deadline: Instant, probe: impl FnOnce() -> T) -> (T, bool) {
+pub(crate) fn with_deadline<T>(deadline: Instant, probe: impl FnOnce() -> T) -> (T, bool) {
     struct Restore(Option<Instant>, bool);
     impl Drop for Restore {
         fn drop(&mut self) {
@@ -65,6 +65,33 @@ pub fn command_output(
             TIMED_OUT.set(true);
             error
         })
+}
+
+/// Like [`command_output`], for a command that reads `input`. `answers` says which
+/// exit codes are an answer; any other makes the listing's facts unknown.
+pub(crate) fn output_with_input(
+    command: prefrontal_process::Command,
+    input: Option<&[u8]>,
+    stdout_cap: usize,
+    answers: impl Fn(i32) -> bool,
+) -> Result<std::process::Output, String> {
+    let deadline = DEADLINE.get().ok_or("no delivery Git budget")?;
+    let output =
+        crate::bounded_process::run_bounded_output(command, input, deadline, stdout_cap, 64 * 1024)
+            .inspect_err(|_| TIMED_OUT.set(true))?;
+    let code = output.status.and_then(|status| status.code());
+    if !code.is_some_and(answers) {
+        TIMED_OUT.set(true);
+    }
+    match output.status {
+        Some(status) => Ok(std::process::Output {
+            status,
+            stdout: output.stdout,
+            stderr: output.stderr,
+        }),
+        None if output.timed_out => Err("delivery Git budget exhausted".into()),
+        None => Err("delivery Git output exceeded its budget".into()),
+    }
 }
 
 fn exit_status(code: i32) -> std::process::ExitStatus {

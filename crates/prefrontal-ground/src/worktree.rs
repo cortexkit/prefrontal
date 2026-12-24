@@ -50,6 +50,7 @@ pub use evidence_overlay::{
 mod evidence_backup;
 mod repository_ref;
 mod settlement_ref;
+mod virtual_merge;
 use branch_slug::slugify;
 use campaign_branch::local_branch_ref_exists;
 pub use campaign_branch::{
@@ -153,6 +154,7 @@ pub use git_commands::{
     read_worktree_dirty_status,
 };
 use git_commands::{git_probe_merge, git_raw_until};
+pub use virtual_merge::{DeliveryConflict, VirtualMerge};
 pub(crate) mod checkout_lock;
 pub use checkout_lock::is_operator_lock_refusal;
 mod linked_registration;
@@ -3818,23 +3820,19 @@ impl RetryGit<'_> {
             identity.apply(&mut command);
         }
         command.args(["-c", "gc.auto=0"]);
+        if custom_index.is_some() {
+            command.args(virtual_merge::WHOLE_INDEX);
+        }
         crate::git_policy::add_internal_args(&mut command, args.iter().copied());
         if let (Some(scratch), Some(objects)) = (&self.scratch, &self.objects) {
             command.env(
                 "GIT_OBJECT_DIRECTORY",
                 prefrontal_process::git_path(&scratch.join("objects")).as_os_str(),
             );
-            if let Some(index) = custom_index {
-                command.env(
-                    "GIT_INDEX_FILE",
-                    prefrontal_process::git_path(index).as_os_str(),
-                );
-            } else {
-                command.env(
-                    "GIT_INDEX_FILE",
-                    prefrontal_process::git_path(&scratch.join("index")).as_os_str(),
-                );
-            }
+            command.env(
+                "GIT_INDEX_FILE",
+                prefrontal_process::git_path(&scratch.join("index")).as_os_str(),
+            );
             // Git's alternate-path list uses C quoting, not Rust's Debug escaping. Quoting
             // bytes also handles a repository name containing a colon or non-UTF8 bytes.
             let mut alternates = String::from("\"");
@@ -3856,6 +3854,12 @@ impl RetryGit<'_> {
                 alternates.push(existing);
             }
             command.env("GIT_ALTERNATE_OBJECT_DIRECTORIES", alternates);
+        }
+        if let Some(index) = custom_index {
+            command.env(
+                "GIT_INDEX_FILE",
+                prefrontal_process::git_path(index).as_os_str(),
+            );
         }
         Ok(command)
     }
@@ -3906,23 +3910,19 @@ impl RetryGit<'_> {
         ))
     }
 
-    fn merge_tree(&self, cwd: &str, target: &str, saved: &str) -> Result<Option<String>, String> {
-        let args = ["merge-tree", "--write-tree", target, saved].map(OsStr::new);
-        let output = self.capture(self.command(cwd, None, &args)?)?;
-        match output.exit_code {
-            // A conflict remains a conflict even when the diagnostic was truncated.
-            Some(1) => Ok(None),
-            Some(0) if !output.truncated => String::from_utf8_lossy(&output.output)
-                .lines()
-                .next()
-                .map(|tree| Some(tree.to_owned()))
-                .ok_or_else(|| "retry merge returned no tree".into()),
-            _ => Err(format!(
-                "git {}: {}",
-                self.control.busy_detail(),
-                String::from_utf8_lossy(&output.output)
-            )),
-        }
+    fn virtual_merge(&self, cwd: &str, ours: &str, theirs: &str) -> Result<VirtualMerge, String> {
+        let mut step = |step: &virtual_merge::GitStep<'_>| {
+            let args: Vec<_> = step.args.iter().map(OsStr::new).collect();
+            self.command(cwd, step.index, &args)
+                .and_then(|command| run_core_git(command, step.input, self.control.deadline))
+                .map_err(|error| Refusal::new("git_unavailable", error))
+        };
+        virtual_merge::virtual_merge(&mut step, None, [ours, theirs]).map_err(|error| {
+            self.control
+                .check_deadline()
+                .err()
+                .unwrap_or_else(|| format!("git {}: {}", self.control.busy_detail(), error.message))
+        })
     }
 
     fn text(&self, cwd: &str, args: &[&str]) -> Result<String, String> {
@@ -4186,7 +4186,8 @@ pub fn carry_retry_to_base(
             &with_worker_coauthors("Retry target base\n".into(), &coauthors),
         ],
     )?;
-    let Some(merged) = runner.merge_tree(repo, &target, &saved)? else {
+    let merge = runner.virtual_merge(repo, &target, &saved)?;
+    if !merge.clean {
         return Ok(RetryPreservation {
             tip: tip.into(),
             dispatch_base: old_base.into(),
@@ -4198,10 +4199,10 @@ pub fn carry_retry_to_base(
                 reason: format!("preserved diff conflicts with moved base {new_base}"),
             },
         });
-    };
-    if !is_full_sha(&merged) {
-        return Err("retry merge returned an invalid tree; previous attempt retained".into());
     }
+    let merged = merge
+        .tree
+        .ok_or("retry merge returned an invalid tree; previous attempt retained")?;
     let tip = runner.text(
         repo,
         &[
@@ -5903,33 +5904,13 @@ fn freeze_checkout_onto_branch(
                 carried,
             })
         } else {
-            // Modified files are disjoint: attempt to carry the preserved changes onto the newer branch tip using Git's merge-tree.
-            let merge_args = ["merge-tree", "--write-tree", &branch_tip, &preserve_commit];
-            let merge_clean = runner
-                .run(
-                    &previous.path,
-                    &merge_args
-                        .iter()
-                        .map(std::ffi::OsStr::new)
-                        .collect::<Vec<_>>(),
-                    false,
-                )
+            // Modified files are disjoint: attempt to carry the preserved changes onto the newer branch tip with a virtual merge.
+            let merged_tree = runner
+                .virtual_merge(&previous.path, &branch_tip, &preserve_commit)
                 .ok()
-                .and_then(|output| {
-                    let first_line = String::from_utf8_lossy(&output)
-                        .lines()
-                        .next()
-                        .unwrap_or("")
-                        .trim()
-                        .to_string();
-                    if is_full_sha(&first_line) {
-                        Some(first_line)
-                    } else {
-                        None
-                    }
-                });
+                .and_then(VirtualMerge::clean_tree);
 
-            if let Some(merged_tree) = merge_clean {
+            if let Some(merged_tree) = merged_tree {
                 let details = format!(
                     "Preserved uncommitted changes carried onto moved branch tip {branch_tip}\nSkipped files (left on disk in {}):\n{}",
                     previous.path,
@@ -9318,33 +9299,26 @@ fn commit_integration_evidence(
         return Ok(Some(Vec::new()));
     }
 
-    let merge = git_probe_merge(
-        repo_root,
-        &["merge-tree", "--write-tree", integration_ref, commit_sha],
-    )?;
-    match merge.status.code() {
-        // A clean merge: integrated exactly when it leaves HEAD's tree unchanged.
-        Some(0) => {
-            let merged_tree = String::from_utf8_lossy(&merge.stdout)
-                .lines()
-                .next()
-                .map(|line| line.trim().to_string())
-                .unwrap_or_default();
-            let parent_tree = git(
-                repo_root,
-                &["rev-parse", &format!("{integration_ref}^{{tree}}")],
-            )
-            .map_err(|error| Refusal::new("integration_check_failed", error))?;
-            Ok((!merged_tree.is_empty() && merged_tree == parent_tree.trim()).then(Vec::new))
+    let merge = git_probe_merge(repo_root, integration_ref, commit_sha).map_err(|error| {
+        if error.code == virtual_merge::MERGE_FAILED {
+            Refusal::new("integration_check_failed", error.message)
+        } else {
+            error
         }
+    })?;
+    if merge.clean {
+        // A clean merge: integrated exactly when it leaves HEAD's tree unchanged.
+        let parent_tree = git(
+            repo_root,
+            &["rev-parse", &format!("{integration_ref}^{{tree}}")],
+        )
+        .map_err(|error| Refusal::new("integration_check_failed", error))?;
+        Ok((merge.tree.as_deref() == Some(parent_tree.trim())).then(Vec::new))
+    } else {
         // Conflicts: HEAD changed the task's lines after it. When `git cherry` finds a
         // patch-identical commit on HEAD for every task commit, the delivery landed by
         // cherry-pick and later work built on it.
-        Some(1) => patch_integration_evidence(repo_root, commit_sha, integration_ref, None),
-        _ => Err(Refusal::new(
-            "integration_check_failed",
-            git_failure(&merge),
-        )),
+        patch_integration_evidence(repo_root, commit_sha, integration_ref, None)
     }
 }
 

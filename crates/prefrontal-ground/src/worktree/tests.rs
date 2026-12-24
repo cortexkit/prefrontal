@@ -2,6 +2,7 @@ mod checkout_locks;
 mod retry_carry;
 mod retry_ignored;
 mod settlement_ref;
+mod virtual_merge;
 use super::fixture::*;
 use super::*;
 
@@ -7600,6 +7601,8 @@ fn settle_300_changed_files_uses_bounded_git_invocations() {
 /// throwaway commits. The tests run with a newer Git, so both ways are compared.
 #[test]
 fn a_virtual_merge_is_the_same_when_git_cannot_be_told_the_base() {
+    use super::virtual_merge::MergeWay;
+
     let repo = unique_tmp("wt-virtual-merge-base");
     let base = init_repo(&repo);
     fixture_git(&repo, &["checkout", "-qb", "delivery"]);
@@ -7625,25 +7628,31 @@ fn a_virtual_merge_is_the_same_when_git_cannot_be_told_the_base() {
     let path = repo.to_string_lossy();
     let objects = git_commands::MergeObjects::for_raw(&path).unwrap();
     for (merged, clean) in [(&other, true), (&dropped, true), (&conflicting, false)] {
-        let read = |takes_base| {
-            let output =
-                delivery_tree::virtual_merge(&objects, &path, &base, [merged, &tip], takes_base)
-                    .unwrap();
-            assert_eq!(output.status.success(), clean, "{output:?}");
-            let text = String::from_utf8(output.stdout).unwrap();
-            let mut fields = text.split_terminator('\0');
-            let tree = fields.next().unwrap().to_owned();
-            let conflicts = delivery_tree::merge_tree_conflict_paths(fields)
+        let read = |way| {
+            let merge = super::virtual_merge::virtual_merge_by(
+                way,
+                &mut |step| objects.step(&path, step),
+                Some(&base),
+                [merged, &tip],
+            )
+            .unwrap();
+            assert_eq!(merge.clean, clean, "{merge:?}");
+            let conflicts = merge
+                .conflicts
                 .map(|paths| paths.into_keys().collect::<Vec<_>>());
-            (tree, conflicts)
+            (merge.tree.unwrap(), conflicts)
         };
-        let without = read(false);
+        let without = read(if prefrontal_process::git_at_least(2, 38) {
+            MergeWay::MergeTreeFindsBase
+        } else {
+            MergeWay::Index
+        });
         assert!(clean || without.1.as_deref() == Some(&["delivered.txt".to_owned()][..]));
         if prefrontal_process::git_at_least(2, 40) {
-            assert_eq!(read(true).1, without.1);
+            assert_eq!(read(MergeWay::MergeTree).1, without.1);
             // The markers inside a conflicting file name the two commits.
             if clean {
-                assert_eq!(read(true).0, without.0);
+                assert_eq!(read(MergeWay::MergeTree).0, without.0);
             }
         }
     }

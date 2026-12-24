@@ -43,9 +43,15 @@ fn retry_carry_distinguishes_translated_conflicts_from_git_errors_by_status() {
     let (root, base, tip, moved) = conflict_fixture();
     let repo = root.path().to_str().unwrap();
     let bin = prefrontal_test_support::ScratchDir::new("retry-merge-tree-shim");
+    // The command whose exit code tells a conflict from a failure.
+    let merge = if prefrontal_process::git_at_least(2, 38) {
+        "merge-tree"
+    } else {
+        "merge-file"
+    };
     let carry = |name, exit_code, diagnostic| {
         let script = format!(
-            "#!/bin/sh\ncase \" $* \" in\n  *' merge-tree '*) printf '%s\\n' '{diagnostic}'; exit {exit_code};;\nesac\nexec git \"$@\"\n"
+            "#!/bin/sh\ncase \" $* \" in\n  *' {merge} '*) printf '%s\\n' '{diagnostic}'; exit {exit_code};;\nesac\nexec git \"$@\"\n"
         );
         let git = prefrontal_test_support::write_fake_tool(bin.path(), name, script).unwrap();
         let control = RetryPreservationControl::with_git_for_test(git, Duration::from_secs(30));

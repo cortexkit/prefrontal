@@ -1,4 +1,7 @@
-use super::{git_failure, run_core_git, Refusal, WorktreeError, CORE_GIT_TIMEOUT};
+use super::virtual_merge::{virtual_merge, GitStep, VirtualMerge, WHOLE_INDEX};
+use super::{
+    git_failure, run_core_git, Refusal, WorktreeError, CORE_GIT_STDOUT_CAP, CORE_GIT_TIMEOUT,
+};
 use crate::git_policy::work_list_git;
 use prefrontal_process::{git_path_str, Command};
 use std::collections::BTreeSet;
@@ -156,7 +159,11 @@ pub(super) fn git_raw_until(
     args: &[&str],
     deadline: Instant,
 ) -> Result<Output, Refusal> {
-    raw_with_objects(cwd, args, None, deadline, None)
+    let step = GitStep {
+        args,
+        ..Default::default()
+    };
+    raw_with_objects(cwd, &step, deadline, None)
 }
 
 pub(super) fn git_raw_with_input_until(
@@ -165,16 +172,21 @@ pub(super) fn git_raw_with_input_until(
     input: &[u8],
     deadline: Instant,
 ) -> Result<Output, Refusal> {
-    raw_with_objects(cwd, args, Some(input), deadline, None)
+    let step = GitStep {
+        args,
+        input: Some(input),
+        ..Default::default()
+    };
+    raw_with_objects(cwd, &step, deadline, None)
 }
 
 fn raw_with_objects(
     cwd: &str,
-    args: &[&str],
-    input: Option<&[u8]>,
+    step: &GitStep<'_>,
     deadline: Instant,
     objects: Option<&MergeObjects>,
 ) -> Result<Output, Refusal> {
+    let GitStep { args, index, input } = *step;
     let translated = prefrontal_core::stored_path::resolve_stored_path(cwd);
     let cwd = translated
         .to_str()
@@ -184,7 +196,7 @@ fn raw_with_objects(
 
     let root = Path::new(cwd);
     let bounded = work_list_git::in_delivery_scope();
-    if bounded && input.is_some() {
+    if bounded && input.is_some() && objects.is_none() {
         return Err(Refusal::new(
             "git_unavailable",
             "batch Git input is not supported in a delivery scope",
@@ -200,11 +212,20 @@ fn raw_with_objects(
         }
     }
     .map_err(|error| Refusal::new("git_unavailable", error))?;
-    crate::git_policy::add_internal_args(&mut command, args.iter().map(OsStr::new));
+    add_step(&mut command, step);
     if let Some(objects) = objects {
         objects.apply(&mut command);
     }
-    if bounded {
+    // `merge-file` exits with the number of conflicts, so more than one is no
+    // failure. The cap is higher here than for a listing, because `merge-file`
+    // and `cat-file` answer with whole files.
+    let counts_conflicts = args[0] == "merge-file";
+    if bounded && (index.is_some() || input.is_some() || counts_conflicts) {
+        work_list_git::output_with_input(command, input, CORE_GIT_STDOUT_CAP, |code| {
+            code <= 1 || counts_conflicts && code < 128
+        })
+        .map_err(|error| Refusal::new("git_unavailable", error))
+    } else if bounded {
         work_list_git::command_output(command)
             .map_err(|error| Refusal::new("git_unavailable", error))
     } else {
@@ -217,11 +238,29 @@ fn raw_with_objects(
     }
 }
 
-pub(super) fn git_probe_merge(cwd: &str, args: &[&str]) -> Result<Output, Refusal> {
-    MergeObjects::for_raw(cwd)?.git_raw(cwd, args)
+/// Add the arguments of `step` to a command that its caller's policy started, and
+/// the index it uses. Any policy that removes an inherited index has done so by now.
+pub(super) fn add_step(command: &mut Command, step: &GitStep<'_>) {
+    if let Some(index) = step.index {
+        command.args(WHOLE_INDEX).env(
+            "GIT_INDEX_FILE",
+            prefrontal_process::git_path(index).as_os_str(),
+        );
+    }
+    crate::git_policy::add_internal_args(command, step.args.iter().map(OsStr::new));
 }
 
-pub fn core_git_probe_merge(cwd: &str, args: &[&str]) -> Result<Output, String> {
+/// Merge `theirs` into `ours` without keeping the objects that takes.
+pub(super) fn git_probe_merge(
+    cwd: &str,
+    ours: &str,
+    theirs: &str,
+) -> Result<VirtualMerge, Refusal> {
+    MergeObjects::for_raw(cwd)?.virtual_merge(cwd, None, [ours, theirs])
+}
+
+/// [`git_probe_merge`] under core's own Git policy, also in a worker's checkout.
+pub fn core_git_probe_merge(cwd: &str, ours: &str, theirs: &str) -> Result<VirtualMerge, String> {
     let deadline = Instant::now() + CORE_GIT_TIMEOUT;
     let objects = resolve_merge_objects(
         |args| {
@@ -231,10 +270,28 @@ pub fn core_git_probe_merge(cwd: &str, args: &[&str]) -> Result<Output, String> 
         },
         |error| error,
     )?;
-    let mut command = core_git_command(cwd);
-    command.args(args);
-    objects.apply(&mut command);
-    run_core_git(command, None, deadline)
+    virtual_merge(
+        &mut |step| {
+            let mut command = core_git_command(cwd);
+            add_step(&mut command, step);
+            objects.apply(&mut command);
+            run_core_git(command, step.input, deadline)
+                .map_err(|error| Refusal::new("git_unavailable", error))
+        },
+        None,
+        [ours, theirs],
+    )
+    .map_err(|refusal| refusal.message)
+}
+
+/// A folder of our own for the files of one merge, deleted with the value.
+pub(super) fn merge_scratch(prefix: &str) -> std::io::Result<tempfile::TempDir> {
+    let mut builder = tempfile::Builder::new();
+    builder.prefix(prefix);
+    #[cfg(any(test, feature = "test-support"))]
+    return builder.tempdir_in(prefrontal_test_support::scratch_root());
+    #[cfg(not(any(test, feature = "test-support")))]
+    builder.tempdir_in(std::env::temp_dir())
 }
 
 fn resolve_merge_objects<E>(
@@ -275,27 +332,27 @@ impl MergeObjects {
     }
 
     pub(super) fn git_raw(&self, cwd: &str, args: &[&str]) -> Result<Output, Refusal> {
-        // The supervised process exits before the caller can drop the scratch store.
-        raw_with_objects(
+        self.step(
             cwd,
-            args,
-            None,
-            Instant::now() + CORE_GIT_TIMEOUT,
-            Some(self),
+            &GitStep {
+                args,
+                ..Default::default()
+            },
         )
     }
 
-    /// A throwaway commit with the tree of `commit` and `base` as its only parent.
-    pub(super) fn commit_on(&self, cwd: &str, commit: &str, base: &str) -> Result<String, Refusal> {
-        let tree = format!("{commit}^{{tree}}");
-        let output = self.git_raw(cwd, &["commit-tree", &tree, "-p", base, "-m", "side"])?;
-        if !output.status.success() {
-            return Err(Refusal::new(
-                "containment_check_failed",
-                super::git_failure(&output),
-            ));
-        }
-        Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+    pub(super) fn step(&self, cwd: &str, step: &GitStep<'_>) -> Result<Output, Refusal> {
+        // The supervised process exits before the caller can drop the scratch store.
+        raw_with_objects(cwd, step, Instant::now() + CORE_GIT_TIMEOUT, Some(self))
+    }
+
+    pub(super) fn virtual_merge(
+        &self,
+        cwd: &str,
+        base: Option<&str>,
+        sides: [&str; 2],
+    ) -> Result<VirtualMerge, Refusal> {
+        virtual_merge(&mut |step| self.step(cwd, step), base, sides)
     }
 
     fn new(source: &[u8]) -> Result<Self, String> {
@@ -311,14 +368,8 @@ impl MergeObjects {
             write!(alternate, "\\{byte:03o}").unwrap();
         }
         alternate.push('"');
-        let mut builder = tempfile::Builder::new();
-        builder.prefix("prefrontal-merge-");
-        #[cfg(any(test, feature = "test-support"))]
-        let scratch = builder.tempdir_in(prefrontal_test_support::scratch_root());
-        #[cfg(not(any(test, feature = "test-support")))]
-        let scratch = builder.tempdir_in(std::env::temp_dir());
         Ok(Self {
-            scratch: scratch.map_err(|error| {
+            scratch: merge_scratch("prefrontal-merge-").map_err(|error| {
                 format!("could not create a scratch Git object directory: {error}")
             })?,
             alternate: alternate.into(),
@@ -332,7 +383,7 @@ impl MergeObjects {
                 prefrontal_process::git_path(self.scratch.path()).as_os_str(),
             )
             .env("GIT_ALTERNATE_OBJECT_DIRECTORIES", &self.alternate);
-        // `commit_on` needs an identity, also where Git has none.
+        // A merge can need throwaway commits, also where Git has no identity.
         for role in ["AUTHOR", "COMMITTER"] {
             command
                 .env(format!("GIT_{role}_NAME"), "Prefrontal")

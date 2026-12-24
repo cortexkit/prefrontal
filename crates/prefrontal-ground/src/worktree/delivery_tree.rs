@@ -49,12 +49,6 @@ pub(super) struct DeliveryTreeComparison {
     pub(super) conflicts: BTreeMap<String, DeliveryConflict>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum DeliveryConflict {
-    Contents,
-    Other,
-}
-
 pub(super) fn compare_delivery_tree(
     repo_path: &str,
     delivery_tip: &str,
@@ -94,28 +88,25 @@ pub(super) fn compare_delivery_tree_with_paths(
         _ => &fork,
     };
     let objects = git_commands::MergeObjects::for_raw(repo_path)?;
-    let output = virtual_merge(
-        &objects,
-        repo_path,
-        merge_base,
-        [merged, delivery_tip],
-        prefrontal_process::git_at_least(2, 40),
-    )?;
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let mut fields = stdout.split_terminator('\0');
-    let Some(tree) = fields.next().filter(|tree| is_full_sha(tree)) else {
-        return Err(Refusal::new(
+    let no_tree = || {
+        Refusal::new(
             "containment_tree_unavailable",
-            if prefrontal_process::git_at_least(2, 38) {
-                "git merge-tree did not produce a tree"
-            } else {
-                "comparing a delivery with a branch needs Git 2.38 or newer, and this computer has an older one; update Git"
-            },
-        ));
+            "git merge-tree did not produce a tree",
+        )
     };
+    let merge = objects
+        .virtual_merge(repo_path, Some(merge_base), [merged, delivery_tip])
+        .map_err(|error| {
+            if error.code == virtual_merge::MERGE_FAILED {
+                no_tree()
+            } else {
+                error
+            }
+        })?;
+    let tree = merge.tree.ok_or_else(no_tree)?;
     let target = git(repo_path, &["rev-parse", &format!("{merged}^{{tree}}")])
         .map_err(|error| Refusal::new("containment_check_failed", error))?;
-    if output.status.success() && tree == target {
+    if merge.clean && tree == target {
         return Ok(DeliveryTreeComparison::default());
     }
     // A virtual merge can also expose drift in inherited starting content. Only
@@ -123,10 +114,10 @@ pub(super) fn compare_delivery_tree_with_paths(
     let delivery_base = base.as_deref().unwrap_or(&fork);
     let branch_paths = branch_paths(delivery_base)?;
     let delivered: BTreeSet<_> = branch_paths.iter().map(String::as_str).collect();
-    let conflicts = if output.status.success() {
+    let conflicts = if merge.clean {
         BTreeMap::new()
     } else {
-        match merge_tree_conflict_paths(fields) {
+        match merge.conflicts {
             Some(paths) if !paths.is_empty() => delivered
                 .iter()
                 .filter_map(|path| {
@@ -155,7 +146,7 @@ pub(super) fn compare_delivery_tree_with_paths(
         }
     };
     let remaining: BTreeSet<_> =
-        changed_paths_with(&target, tree, |args| objects.git_raw(repo_path, args))?
+        changed_paths_with(&target, &tree, |args| objects.git_raw(repo_path, args))?
             .into_iter()
             .filter(|path| delivered.contains(path.as_str()))
             .chain(conflicts.keys().cloned())
@@ -164,71 +155,6 @@ pub(super) fn compare_delivery_tree_with_paths(
         remaining: remaining.into_iter().collect(),
         conflicts,
     })
-}
-
-/// Merge two commits from `base` into a tree, without touching a checkout.
-/// `takes_base` says whether Git has the option that names the base. An older
-/// one takes it from the history, so there both sides get one of their own.
-pub(super) fn virtual_merge(
-    objects: &git_commands::MergeObjects,
-    repo_path: &str,
-    base: &str,
-    sides: [&str; 2],
-    takes_base: bool,
-) -> Result<std::process::Output, Refusal> {
-    let mut args = vec![
-        "merge-tree",
-        "--write-tree",
-        "--name-only",
-        "--messages",
-        "-z",
-    ];
-    if takes_base {
-        args.extend(["--merge-base", base, sides[0], sides[1]]);
-        return objects.git_raw(repo_path, &args);
-    }
-    let ours = objects.commit_on(repo_path, sides[0], base)?;
-    let theirs = objects.commit_on(repo_path, sides[1], base)?;
-    args.extend([ours.as_str(), theirs.as_str()]);
-    objects.git_raw(repo_path, &args)
-}
-
-pub(super) fn merge_tree_conflict_paths<'a>(
-    mut fields: impl Iterator<Item = &'a str>,
-) -> Option<BTreeMap<String, DeliveryConflict>> {
-    // The conflicted-files list names only staged paths, so it can name the
-    // relocated file instead of the original. Git's structured conflict records
-    // carry both names; use those rather than parsing the human-readable message.
-    let staged: Vec<_> = fields
-        .by_ref()
-        .take_while(|field| !field.is_empty())
-        .collect();
-    let mut paths = BTreeMap::new();
-    while let Some(count) = fields.next() {
-        let count = count.parse::<usize>().ok()?;
-        let conflict_paths: Vec<_> = fields.by_ref().take(count).collect();
-        let kind = fields.next()?;
-        let _message = fields.next()?;
-        if kind.starts_with("CONFLICT (") {
-            let conflict = if kind == "CONFLICT (contents)" {
-                DeliveryConflict::Contents
-            } else {
-                DeliveryConflict::Other
-            };
-            for path in conflict_paths {
-                let entry = paths.entry(path.to_owned()).or_insert(conflict);
-                if conflict == DeliveryConflict::Other {
-                    *entry = conflict;
-                }
-            }
-        }
-    }
-    for path in staged {
-        paths
-            .entry(path.to_owned())
-            .or_insert(DeliveryConflict::Other);
-    }
-    Some(paths)
 }
 
 /// Exit 1 without stderr means there is no common ancestor, not a Git failure.

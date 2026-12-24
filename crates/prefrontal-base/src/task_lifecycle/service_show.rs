@@ -653,50 +653,19 @@ impl WorkService {
             }
         }
 
-        let merge = crate::worktree::core_git_probe_merge(
-            repo_path,
-            &[
-                "merge-tree",
-                "--write-tree",
-                "--name-only",
-                integration_head,
-                delivery_ref,
-            ],
-        )
-        .map_err(|error| format!("could not inspect campaign integration merge: {error}"))?;
-        if merge.status.success() {
+        let merge =
+            crate::worktree::core_git_probe_merge(repo_path, integration_head, delivery_ref)
+                .map_err(|error| {
+                    format!("could not inspect campaign integration merge: {error}")
+                })?;
+        if merge.clean {
             return Ok(Vec::new());
         }
-        if merge.status.code() != Some(1) {
-            return Err(format!(
-                "could not inspect campaign integration merge: {}",
-                String::from_utf8_lossy(&merge.stderr).trim()
-            ));
-        }
-
-        let stdout = String::from_utf8_lossy(&merge.stdout);
-        let mut lines = stdout.lines();
-        let _tree = lines.next();
-        let mut paths = lines
-            .by_ref()
-            .take_while(|line| !line.trim().is_empty())
-            .map(str::trim)
-            .filter(|line| !line.is_empty())
-            .map(str::to_string)
-            .collect::<std::collections::BTreeSet<_>>();
+        let paths = merge.conflicts.unwrap_or_default();
         if paths.is_empty() {
-            paths.extend(stdout.lines().filter_map(|line| {
-                line.split_once("Merge conflict in ")
-                    .map(|(_, path)| path.trim().to_string())
-            }));
+            return Err("campaign integration merge conflicted without naming a path".into());
         }
-        if paths.is_empty() {
-            return Err(format!(
-                "campaign integration merge conflicted without naming a path: {}",
-                stdout.trim()
-            ));
-        }
-        Ok(paths.into_iter().collect())
+        Ok(paths.into_keys().collect())
     }
 
     pub fn capture_cancelled_delivery_branch_tip(
