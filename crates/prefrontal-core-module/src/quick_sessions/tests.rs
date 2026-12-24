@@ -740,13 +740,23 @@ async fn quick_sessions_vectors_match_serving_handlers() {
     assert_eq!(kind, FrameType::Response, "{answer}");
     assert!(answer.to_string().contains("Fixture chat."), "{answer}");
     // The runner gets no tool of core for this chat, and another runner doesn't get the text.
-    for (route, name, arguments) in [
-        (runner_route, "ask", json!({"question":"Example?"})),
-        (other_route, "tool.catalog", text),
+    for (route, name, arguments, code) in [
+        (
+            runner_route,
+            "ask",
+            json!({"question":"Example?"}),
+            "session_scope_not_owned",
+        ),
+        (
+            other_route,
+            "tool.catalog",
+            text,
+            "carrier_op_not_permitted",
+        ),
     ] {
         let (kind, refused) = ask(route, name, &arguments).await;
         assert_eq!(kind, FrameType::Error, "{refused}");
-        assert_eq!(refused["code"], "carrier_op_not_permitted", "{refused}");
+        assert_eq!(refused["code"], code, "{refused}");
     }
 
     let reconnect = module.send_request(paired, watch_body).await;
