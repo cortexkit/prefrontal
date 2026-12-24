@@ -421,6 +421,16 @@ impl SubcPreflightPort {
             ),
             ..CallOptions::default()
         };
+        let options = match route {
+            PreflightRoute::Tool(_) => options,
+            PreflightRoute::RunCatalog(_) => run_catalog_options(options).map_err(|error| {
+                transport(
+                    "request encoding",
+                    "preflight_encode",
+                    format!("request not sent: {error}"),
+                )
+            })?,
+        };
 
         // A second attempt covers the one race the user count leaves open: a
         // preflight that received the shared route just before its last user
@@ -606,6 +616,22 @@ pub const CONFIG_DIVERGENCE: &str = "config_divergence";
 enum PreflightRoute<'a> {
     Tool(Option<&'a crate::flow_relay::HeadScope>),
     RunCatalog(&'a crate::flow_relay::HeadScope),
+}
+
+/// A provider names the reply format in its catalog by what the asking
+/// connection declared. The program's executor gets these answers in place of
+/// its own read, so they have to name the format its calls will come back in:
+/// this declares what the executor declares on its own routes.
+fn run_catalog_options(
+    options: CallOptions,
+) -> Result<CallOptions, subc_client_rs::ConsumerCapabilityError> {
+    [
+        cortexkit_role_tool_provider::HELD_REPLY_V1,
+        cortexkit_role_tool_provider::HELD_UPDATE_CAPABILITY,
+        cortexkit_role_tool_provider::TOOL_RESULT_V1_CAPABILITY,
+    ]
+    .into_iter()
+    .try_fold(options, CallOptions::with_consumer_capability)
 }
 
 /// The preflight error for a route.open refusal that repeating the same open

@@ -2090,6 +2090,73 @@ async fn respond(stream: &mut TcpStream, request: &Frame, body: Value) {
     write_frame(stream, &frame).await.unwrap();
 }
 
+/// Model Runner names `tool-result/v1` in its catalog only to a connection that
+/// declared it. A program's list goes to the executor in place of its own read,
+/// so it has to be asked for as the executor would; a plan's list isn't.
+#[tokio::test]
+async fn only_a_programs_catalog_is_read_with_the_executors_reply_formats() {
+    let (_temp, path, listener) = fixture().await;
+    let server = tokio::spawn(async move {
+        let mut stream = authenticated(&listener).await;
+        let mut formats = std::collections::HashMap::new();
+        while let Ok(Some(frame)) = read_frame(&mut stream).await {
+            if frame.header.ty != FrameType::Request {
+                continue;
+            }
+            let body: Value = serde_json::from_slice(&frame.body).unwrap();
+            if frame.header.channel == 0 && body["op"] == "route.open" {
+                let channel = 6 + u16::try_from(formats.len()).unwrap();
+                let declared = body["consumer_capabilities"].clone();
+                let format =
+                    if declared == json!(["held-reply/v1", "held-update/v1", "tool-result/v1"]) {
+                        "tool-result/v1"
+                    } else {
+                        assert!(declared.is_null(), "{declared}");
+                        "content/v1"
+                    };
+                formats.insert(channel, format);
+                respond(
+                    &mut stream,
+                    &frame,
+                    json!({"op":"route.open", "route_channel":channel, "route_epoch":3}),
+                )
+                .await;
+            } else if frame.header.channel == 0 {
+                respond(&mut stream, &frame, json!({"op": body["op"]})).await;
+            } else {
+                assert_eq!(body["name"], "tool.catalog");
+                let tool =
+                    json!({"name":"llm_complete", "result_format": formats[&frame.header.channel]});
+                respond(&mut stream, &frame, json!({ "tools": [tool] })).await;
+            }
+        }
+    });
+    let scope = crate::flow_relay::HeadScope {
+        agent_id: "agent".into(),
+        session_id: "session".into(),
+        harness: "runner".into(),
+        scope_ref: "0123456789abcdef0123456789abcdef".into(),
+        scope_epoch: 7,
+        attributes: subc_protocol::scope::ScopeAttributes::default(),
+    };
+    let mut port = SubcPreflightPort::new(path).with_head_scope(scope.clone());
+    port.launch_nonce_override = Some("nonce-core".into());
+    let root = Path::new(prefrontal_test_support::test_absolute_path!("/project"));
+    let format = |answer: Value| answer["tools"][0]["result_format"].clone();
+    let (program, plan) = tokio::time::timeout(Duration::from_secs(5), async {
+        (
+            port.scoped_run_catalog("broca", root, json!({}), &scope)
+                .await,
+            port.catalog("broca", root, json!({})).await,
+        )
+    })
+    .await
+    .unwrap();
+    assert_eq!(format(program.unwrap()), "tool-result/v1");
+    assert_eq!(format(plan.unwrap()), "content/v1");
+    server.abort();
+}
+
 #[tokio::test]
 async fn shared_preflight_route_keeps_reversed_describe_and_catalog_replies_separate() {
     for scoped in [false, true] {
