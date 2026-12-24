@@ -1,0 +1,15 @@
+{
+  "now_ms": 1800086400000,
+  "outcome": "error",
+  "reply": {
+    "code": "invalid_request",
+    "message": "Send bytes_b64 in a JSON request or raw bytes in a framed request, not both."
+  },
+  "request": {
+    "method": "attachment.append",
+    "params": {
+      "attachment_id": "att_0000000000000005",
+      "offset": 0
+    }
+  }
+}

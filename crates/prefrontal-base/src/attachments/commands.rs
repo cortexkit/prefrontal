@@ -1,10 +1,8 @@
 //! Chunked attachment staging for management callers.
 //!
-//! These operations live beside the peer/rooms dispatch modules rather than in
-//! the runtime: they write upload records and stage bytes synchronously without
-//! awaiting host effects. The 48 KiB raw chunk size keeps one base64 JSON request
-//! below Noise's fixed 65,535-byte record ceiling.
+//! Offsets are measured in raw bytes for both JSON and framed requests.
 
+use std::borrow::Cow;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -17,14 +15,10 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use subc_protocol::manifest::{ManagementOperation, ManagementOperationKind};
 
-/// Raw chunk size sized against the Noise transport's u16 record ceiling (65,535
-/// bytes per management call, protocol-fixed). Chunks travel base64-encoded inside
-/// JSON params, so the framed cost is ceil(raw/3)*4 plus the call envelope:
-/// base64(47,613) = 63,484, leaving ~2 KB of envelope headroom (observed envelope
-/// ~740 bytes) so later param additions do not silently re-break framing. The value
-/// is a multiple of 3, so encoding wastes no padding. 48 KiB raw (49,152) does NOT
-/// fit: base64 alone is 65,536, one byte over the ceiling before any envelope.
+/// Keep the default for callers that have not opted into larger chunks.
 pub const ATTACHMENT_CHUNK_BYTES: i64 = 47_613;
+pub const ATTACHMENT_MAX_CHUNK_BYTES: usize = 1024 * 1024;
+pub const APPEND: &str = "attachment.append";
 pub const DEFAULT_ATTACHMENT_MAX_BYTES: i64 = 20 * 1024 * 1024;
 pub const STAGING_TTL_MS: i64 = 24 * 60 * 60 * 1000;
 pub const EXPIRED_ROW_RETENTION_MS: i64 = 7 * 24 * 60 * 60 * 1000;
@@ -90,7 +84,7 @@ impl AttachmentOpError {
 pub fn handles(method: &str) -> bool {
     matches!(
         method,
-        "attachment.begin" | "attachment.append" | "attachment.status" | "attachment.commit"
+        "attachment.begin" | APPEND | "attachment.status" | "attachment.commit"
     )
 }
 
@@ -102,7 +96,7 @@ pub fn advertised_operations() -> Vec<ManagementOperation> {
     };
     vec![
         op("attachment.begin", ManagementOperationKind::Mutate),
-        op("attachment.append", ManagementOperationKind::Mutate),
+        op(APPEND, ManagementOperationKind::Mutate),
         op("attachment.status", ManagementOperationKind::Query),
         op("attachment.commit", ManagementOperationKind::Mutate),
     ]
@@ -114,6 +108,21 @@ pub fn dispatch(
     store: &AlfonsoCoreStore,
 ) -> Result<Value, AttachmentOpError> {
     super::shared_attachments().dispatch(method, params, store)
+}
+
+pub fn dispatch_append(
+    params: Value,
+    payload: Option<&[u8]>,
+    store: &AlfonsoCoreStore,
+) -> Result<Value, AttachmentOpError> {
+    append(
+        &super::shared_attachments(),
+        params,
+        payload,
+        store,
+        &super::queries::attachment_spool_location(),
+        now_ms(),
+    )
 }
 
 impl super::Attachments {
@@ -147,7 +156,7 @@ impl super::Attachments {
                 };
                 begin(self, params, store, spool, now, max_bytes)
             }
-            "attachment.append" => append(self, params, store, spool, now),
+            APPEND => append(self, params, None, store, spool, now),
             "attachment.status" => status(self, params, store, spool, now),
             "attachment.commit" => commit(self, params, store, spool, now),
             _ => Err(AttachmentOpError {
@@ -168,6 +177,24 @@ pub fn dispatch_at(
     max_bytes_override: Option<i64>,
 ) -> Result<Value, AttachmentOpError> {
     super::shared_attachments().dispatch_at(method, params, store, spool, now, max_bytes_override)
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub fn dispatch_framed_append_at(
+    params: Value,
+    payload: &[u8],
+    store: &dyn AttachmentsStore,
+    spool: &Path,
+    now: i64,
+) -> Result<Value, AttachmentOpError> {
+    append(
+        &super::shared_attachments(),
+        params,
+        Some(payload),
+        store,
+        spool,
+        now,
+    )
 }
 
 pub fn load_max_bytes(store: &dyn AttachmentsStore) -> Result<i64, AttachmentOpError> {
@@ -220,29 +247,26 @@ fn begin(
         });
     }
 
-    // Resume: a live staging row for the same digest is the SAME upload retried,
-    // so return it with its landed map intact instead of minting a fresh id -
-    // otherwise client resume logic can never fire (each retry would see an empty
-    // map under a new id, re-send every chunk, and orphan the prior spool until
-    // GC). Digest AND size must both match: the same digest under a different
-    // declared size is a client defect or an attack, and adopting the row would
-    // commit one declaration's bytes under another's. Committed rows never
-    // resume (sealed bytes belong to the message that committed them). The
-    // original expires_at is kept, NOT extended: retries cannot keep an
-    // abandoned upload alive forever, and an expired digest starts fresh.
-    //
-    // Adopt-or-mint is ONE store call because it must be one transaction: as a
-    // lookup followed by a create it released the connection in between, and two
-    // concurrent begins for the same bytes both saw absence and both minted. The
-    // newer row then won every later lookup, so a retry resumed an empty spool
-    // while the acknowledged chunks sat under the older id.
+    let chunk_bytes = match params.get("max_chunk_bytes") {
+        None => ATTACHMENT_CHUNK_BYTES,
+        Some(value) => value
+            .as_u64()
+            .filter(|&value| value >= ATTACHMENT_CHUNK_BYTES as u64)
+            .map(|value| value.min(ATTACHMENT_MAX_CHUNK_BYTES as u64) as i64)
+            .ok_or_else(|| {
+                AttachmentOpError::invalid(format!(
+                    "Set max_chunk_bytes to an integer of at least {ATTACHMENT_CHUNK_BYTES}, or omit it to use {ATTACHMENT_CHUNK_BYTES}."
+                ))
+            })?,
+    };
+
     let expires_at = now.saturating_add(STAGING_TTL_MS);
     let (upload, adopted) = store
         .begin_attachment_upload(&CreateAttachmentUpload {
             sha256,
             size,
             mime,
-            chunk_bytes: ATTACHMENT_CHUNK_BYTES,
+            chunk_bytes,
             created_at: now,
             expires_at,
         })
@@ -325,13 +349,26 @@ fn create_spool_file(spool: &Path, upload: &AttachmentUploadRecord) -> std::io::
 fn append(
     component: &super::Attachments,
     params: Value,
+    payload: Option<&[u8]>,
     store: &dyn AttachmentsStore,
     spool: &Path,
     now: i64,
 ) -> Result<Value, AttachmentOpError> {
     let attachment_id = required_upload_id(&params)?;
     let offset = required_nonnegative_i64(&params, "offset")?;
-    let bytes_b64 = required_string(&params, "bytes_b64")?;
+    enum Chunk<'a> {
+        Raw(&'a [u8]),
+        Base64(String),
+    }
+    let chunk = match (payload, params.get("bytes_b64")) {
+        (Some(bytes), None) => Chunk::Raw(bytes),
+        (None, Some(_)) => Chunk::Base64(required_string(&params, "bytes_b64")?),
+        _ => {
+            return Err(AttachmentOpError::invalid(
+                "Send bytes_b64 in a JSON request or raw bytes in a framed request, not both.",
+            ))
+        }
+    };
     component.with_upload_mutation(&attachment_id, || {
         let upload = live_upload(store, spool, &attachment_id, now)?;
         if upload.state == "committed" {
@@ -346,7 +383,10 @@ fn append(
             )));
         }
 
-        let bytes = decode_chunk(&bytes_b64)?;
+        let bytes = match chunk {
+            Chunk::Raw(bytes) => Cow::Borrowed(bytes),
+            Chunk::Base64(encoded) => Cow::Owned(decode_chunk(&encoded)?),
+        };
         let expected = expected_chunk_len(&upload, offset)?;
         if bytes.len() as i64 != expected {
             return Err(AttachmentOpError::invalid(format!(
@@ -465,6 +505,11 @@ fn commit(
 
         let actual = sha256_file(&spool_file(spool, &attachment_id))?;
         if actual != upload.sha256 {
+            // Nobody can tell which chunk is wrong, and a chunk that has landed is
+            // never written twice. So the client sends all of them again.
+            store
+                .forget_attachment_offsets(&attachment_id)
+                .map_err(AttachmentOpError::store)?;
             return Err(AttachmentOpError {
                 code: "attachment_digest_mismatch",
                 message: format!(

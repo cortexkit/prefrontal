@@ -1,6 +1,8 @@
 //! Deterministic request/reply samples from the attachment method dispatcher.
 
-use crate::attachments::commands::dispatch_at;
+use crate::attachments::commands::{
+    dispatch_at, dispatch_framed_append_at, AttachmentOpError, APPEND,
+};
 use crate::runtime_tests::others::attachments::{digest, rig};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -51,32 +53,49 @@ impl Capture {
     }
 
     fn call(&mut self, name: &str, method: &str, params: Value) -> Value {
-        let (outcome, reply) = match dispatch_at(
+        let response = dispatch_at(
             method,
             params.clone(),
             &self.store,
             &self.spool,
             self.now,
             None,
-        ) {
+        );
+        self.record(name, method, params, None, response)
+    }
+
+    fn framed_append(&mut self, name: &str, params: Value, payload: &[u8]) -> Value {
+        let response =
+            dispatch_framed_append_at(params.clone(), payload, &self.store, &self.spool, self.now);
+        self.record(name, APPEND, params, Some(payload), response)
+    }
+
+    fn record(
+        &mut self,
+        name: &str,
+        method: &str,
+        params: Value,
+        payload: Option<&[u8]>,
+        response: Result<Value, AttachmentOpError>,
+    ) -> Value {
+        let (outcome, reply) = match response {
             Ok(reply) => ("result", reply),
             Err(error) => (
                 "error",
                 json!({"code": error.code, "message": error.message}),
             ),
         };
-        assert!(self
-            .samples
-            .insert(
-                name.to_string(),
-                json!({
-                    "now_ms": self.now,
-                    "request": {"method": method, "params": params},
-                    "outcome": outcome,
-                    "reply": reply,
-                }),
-            )
-            .is_none());
+        let mut sample = json!({
+            "now_ms": self.now,
+            "request": {"method": method, "params": params},
+            "outcome": outcome,
+            "reply": reply,
+        });
+        if let Some(payload) = payload {
+            sample["payload_base64"] =
+                json!(base64::engine::general_purpose::STANDARD.encode(payload));
+        }
+        assert!(self.samples.insert(name.to_string(), sample).is_none());
         reply
     }
 
@@ -162,6 +181,24 @@ fn attachment_upload_vectors_match_real_dispatch() {
         "attachment.commit",
         json!({"attachment_id": mismatch["attachment_id"]}),
     );
+    let resumed = capture.begin("digest-mismatch-begin-again.json", hello);
+    let params = json!({"attachment_id": resumed["attachment_id"]});
+    capture.call(
+        "digest-mismatch-status.json",
+        "attachment.status",
+        params.clone(),
+    );
+    capture.append(
+        "digest-mismatch-append-again.json",
+        &resumed["attachment_id"],
+        0,
+        hello,
+    );
+    capture.call(
+        "digest-mismatch-commit-again.json",
+        "attachment.commit",
+        params,
+    );
 
     capture.call(
         "refused-status-unknown.json",
@@ -183,8 +220,36 @@ fn attachment_upload_vectors_match_real_dispatch() {
         json!({"attachment_id": expired["attachment_id"]}),
     );
 
-    let dir =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../test-vectors/attachment-upload-v1");
+    let bytes = b"\x00\xff\x80\x7f";
+    let mut begin = json!({
+        "sha256": digest(bytes), "size": bytes.len(), "mime": "image/jpeg", "max_chunk_bytes": 47_612,
+    });
+    capture.call(
+        "refused-begin-small-chunk.json",
+        "attachment.begin",
+        begin.clone(),
+    );
+    begin["max_chunk_bytes"] = json!(1_048_576);
+    let framed = capture.call("framed-begin.json", "attachment.begin", begin);
+    let params = json!({"attachment_id": framed["attachment_id"], "offset": 0});
+    capture.call("refused-append-no-bytes.json", APPEND, params.clone());
+    let mut both = params.clone();
+    both["bytes_b64"] = json!(base64::engine::general_purpose::STANDARD.encode(bytes));
+    capture.framed_append("refused-framed-append-both-forms.json", both, bytes);
+    capture.framed_append(
+        "refused-framed-append-wrong-length.json",
+        params.clone(),
+        &bytes[..3],
+    );
+    capture.framed_append("framed-append.json", params, bytes);
+
+    let dir = std::env::var_os("ATTACHMENT_UPLOAD_VECTOR_DIR").map_or_else(
+        || {
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../test-vectors/attachment-upload-v1")
+        },
+        PathBuf::from,
+    );
     let update = std::env::var_os("UPDATE_ATTACHMENT_UPLOAD_VECTORS").is_some();
     if update {
         std::fs::create_dir_all(&dir).unwrap();

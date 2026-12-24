@@ -1371,7 +1371,11 @@ impl CoreHandler {
                 ),
             };
         }
-        let push_params = envelope.params.clone();
+        let push_params = if envelope.method == prefrontal_base::attachments::commands::APPEND {
+            Value::Null
+        } else {
+            envelope.params.clone()
+        };
         let mut artifact_principal = bound_session(route_context.as_ref()).map(str::to_owned);
         if dispatch::artifact_range::handles(&envelope.method) {
             // Module and operator grants read the daemon-stamped route context, not the agent principal.
@@ -1415,7 +1419,31 @@ impl CoreHandler {
         {
             return error_outcome(refusal.token(), refusal.message());
         }
-        let dispatched = if let Some(session) = head_ask_session {
+        let dispatched = if envelope.method == prefrontal_base::attachments::commands::APPEND {
+            use prefrontal_base::attachments::commands::{dispatch_append, APPEND};
+
+            let store = Arc::clone(&state.store);
+            // Keep the entire mutation on the blocking pool: its upload lock spans
+            // both the durable spool write and the landed-offset update.
+            match tokio::task::spawn_blocking(move || {
+                prefrontal_core::write_ledger::with_store_label(APPEND, || {
+                    dispatch_append(envelope.params, envelope.payload.as_deref(), &store)
+                })
+            })
+            .await
+            {
+                Ok(result) => result.map_err(|error| dispatch::OpError {
+                    detail: None,
+                    code: error.code,
+                    message: error.message,
+                    retry_after_ms: None,
+                }),
+                Err(error) => return error_outcome(
+                    "executor_error",
+                    format!("attachment.append did not finish: {error}. Check attachment.status before retrying."),
+                ),
+            }
+        } else if let Some(session) = head_ask_session {
             dispatch::list_head_asks(
                 &state.store,
                 prefrontal_core_store::AskListScope::Session {

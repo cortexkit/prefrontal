@@ -74,8 +74,8 @@ pub(crate) fn attachment_upload_in_connection(
 }
 
 impl AlfonsoCoreStore {
-    /// Adopt a live staging row for this digest, or mint one, in a SINGLE
-    /// transaction on the store's one writer connection.
+    /// Adopt a live staging row for this digest whose chunks fit the caller's
+    /// limit (`input.chunk_bytes`), or mint one using that limit.
     ///
     /// The resume rule above is only expressible atomically. Looking up and
     /// creating as two calls released the connection between them, so two
@@ -95,9 +95,9 @@ impl AlfonsoCoreStore {
                     "SELECT attachment_id,sha256,size,mime,chunk_bytes,landed_map,state,
                             created_at,expires_at,committed_at
                      FROM attachment_upload
-                     WHERE sha256=?1 AND state='staging' AND expires_at>?2
+                     WHERE sha256=?1 AND state='staging' AND expires_at>?2 AND chunk_bytes<=?3
                      ORDER BY created_at DESC LIMIT 1",
-                    params![input.sha256, input.created_at],
+                    params![input.sha256, input.created_at, input.chunk_bytes],
                     row_to_record,
                 )
                 .optional()?;
@@ -196,6 +196,19 @@ impl AlfonsoCoreStore {
                 )?;
             }
             Ok(offsets)
+        })
+        .map_err(|error| CoreStoreError::new(error.to_string()))
+    }
+
+    /// Forget what has landed, so that every byte of the upload is sent again.
+    pub fn forget_attachment_offsets(&self, attachment_id: &str) -> Result<(), CoreStoreError> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "UPDATE attachment_upload SET landed_map='[]'
+                 WHERE attachment_id=?1 AND state='staging'",
+                params![attachment_id],
+            )?;
+            Ok(())
         })
         .map_err(|error| CoreStoreError::new(error.to_string()))
     }

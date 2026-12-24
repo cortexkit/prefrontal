@@ -1,9 +1,35 @@
+use std::collections::BTreeMap;
+
+use prefrontal_base::attachments::commands::{APPEND, ATTACHMENT_MAX_CHUNK_BYTES};
 use prefrontal_core_module::request_liveness::{tool_call_label, MAX_CONTROL_REQUEST_BYTES};
 use serde::Deserialize;
 use serde_json::value::RawValue;
-use subc_client_rs::HandlerOutcome;
+use serde_json::Value;
+use subc_client_rs::{HandlerOutcome, RequestCtx};
+use subc_protocol::framed_body::MAX_FRAMED_HEAD_BYTES;
+use subc_protocol::manifest::OperationPayload;
 
-use super::{error_outcome, MethodEnvelope, ToolCallEnvelope};
+use super::{error_outcome, RouteSurface, ToolCallEnvelope};
+
+/// The method envelope, decoded first so an unknown method reports `unknown_method`
+/// regardless of whether the (method-specific) params are present/valid.
+#[derive(Debug, Deserialize)]
+pub(crate) struct MethodEnvelope {
+    pub(crate) method: String,
+    #[serde(default)]
+    pub(crate) params: Value,
+    /// The raw bytes that a framed request carries after its JSON head.
+    #[serde(skip)]
+    pub(crate) payload: Option<Vec<u8>>,
+}
+
+/// The operations that take raw bytes after their JSON head, for the manifest.
+pub(super) fn operation_payloads() -> BTreeMap<String, OperationPayload> {
+    BTreeMap::from([(
+        APPEND.into(),
+        OperationPayload::new(ATTACHMENT_MAX_CHUNK_BYTES),
+    )])
+}
 
 /// Hash the original params bytes so a retry must match even when two inputs
 /// would render the same text. The surrounding management envelope isn't content.
@@ -22,6 +48,9 @@ pub(super) fn chat_params_hash(body: &[u8]) -> [u8; 32] {
 }
 
 const APPEND_WIRE_BYTES: usize = 64 * 1024;
+// JSON clients may send the same chunk as a framed client, plus base64 and JSON overhead.
+const ATTACHMENT_APPEND_JSON_BYTES: usize =
+    ATTACHMENT_MAX_CHUNK_BYTES.div_ceil(3) * 4 + MAX_FRAMED_HEAD_BYTES;
 const ARTIFACT_CREATE_WIRE_BYTES: usize = 8 * 1024 * 1024;
 const IMPORT_HISTORY_WIRE_BYTES: usize = 32 * 1024 * 1024;
 const INSTALL_VIEW_WIRE_BYTES: usize = 8 * 1024 * 1024;
@@ -40,7 +69,8 @@ fn management_budget(body: &[u8]) -> usize {
         .filter(|raw| raw.len() <= 256)
         .and_then(|raw| serde_json::from_str::<String>(raw).ok());
     match method.as_deref() {
-        Some("attachment.append" | "artifact.append") => APPEND_WIRE_BYTES,
+        Some(APPEND) => ATTACHMENT_APPEND_JSON_BYTES,
+        Some("artifact.append") => APPEND_WIRE_BYTES,
         Some("artifact.create") => ARTIFACT_CREATE_WIRE_BYTES,
         Some("runner_head.import_history") => IMPORT_HISTORY_WIRE_BYTES,
         Some("runner_head.install_view") => INSTALL_VIEW_WIRE_BYTES,
@@ -72,6 +102,52 @@ pub(super) enum DecodedRequest {
 }
 
 impl DecodedRequest {
+    pub(super) fn decode_wire(
+        ctx: &RequestCtx,
+        body: &[u8],
+        surface: Option<RouteSurface>,
+    ) -> Result<Self, HandlerOutcome> {
+        let tool_provider = surface == Some(RouteSurface::ToolProvider);
+        let (head, payload) = match ctx.request_payload() {
+            Ok(None) => return Self::decode(body, tool_provider),
+            Ok(Some(framed)) => framed,
+            Err(error) => {
+                return Err(error_outcome(
+                    "invalid_framed_body",
+                    format!("Invalid request frame ({error}). Send a JSON object head followed by raw bytes."),
+                ));
+            }
+        };
+        let operation = head[if tool_provider { "name" } else { "method" }]
+            .as_str()
+            .ok_or_else(|| {
+                error_outcome(
+                    "invalid_request",
+                    "Include the operation name in the framed request head.",
+                )
+            })?;
+        if surface != Some(RouteSurface::Management) || operation != APPEND {
+            return Err(error_outcome(
+                "request_payload_not_supported",
+                format!("{operation} does not accept a framed payload on this route. Send an ordinary JSON request."),
+            ));
+        }
+        if payload.len() > ATTACHMENT_MAX_CHUNK_BYTES {
+            return Err(error_outcome(
+                "request_body_too_large",
+                format!("attachment.append accepts at most {ATTACHMENT_MAX_CHUNK_BYTES} raw bytes. Split the file at the chunk_bytes returned by attachment.begin."),
+            ));
+        }
+        let mut envelope: MethodEnvelope = serde_json::from_value(head).map_err(|error| {
+            error_outcome(
+                "invalid_request",
+                format!("Invalid attachment.append head: {error}. Send the method and its params in the head."),
+            )
+        })?;
+        envelope.payload = Some(payload.to_vec());
+        Ok(Self::Management(Ok(envelope)))
+    }
+
     pub(super) fn decode(body: &[u8], tool_provider: bool) -> Result<Self, HandlerOutcome> {
         decode_with_budget(body, tool_provider, |body| {
             if tool_provider {
@@ -107,6 +183,7 @@ mod tests {
     fn oversized_control_and_append_never_decode_the_parameter_tree() {
         let controls = "x".repeat(MAX_CONTROL_REQUEST_BYTES);
         let chunk = "A".repeat(APPEND_WIRE_BYTES);
+        let attachment_chunk = "A".repeat(ATTACHMENT_APPEND_JSON_BYTES);
         let requests = [
             (
                 false,
@@ -120,7 +197,9 @@ mod tests {
             ),
             (
                 false,
-                format!(r#"{{"params":{{"bytes_b64":"{chunk}"}},"method":"attachment.append"}}"#),
+                format!(
+                    r#"{{"params":{{"bytes_b64":"{attachment_chunk}"}},"method":"attachment.append"}}"#
+                ),
             ),
             (
                 false,

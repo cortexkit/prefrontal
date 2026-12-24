@@ -29,6 +29,8 @@ pub trait AttachmentsStore: Send + Sync {
         attachment_id: &str,
         offset: i64,
     ) -> Result<Vec<i64>, String>;
+    /// Forget what has landed, so that every byte of the upload is sent again.
+    fn forget_attachment_offsets(&self, attachment_id: &str) -> Result<(), String>;
     fn mark_attachment_committed(
         &self,
         attachment_id: &str,
@@ -99,6 +101,11 @@ impl AttachmentsStore for AlfonsoCoreStore {
         offset: i64,
     ) -> Result<Vec<i64>, String> {
         AlfonsoCoreStore::record_attachment_offset(self, attachment_id, offset)
+            .map_err(|error| error.to_string())
+    }
+
+    fn forget_attachment_offsets(&self, attachment_id: &str) -> Result<(), String> {
+        AlfonsoCoreStore::forget_attachment_offsets(self, attachment_id)
             .map_err(|error| error.to_string())
     }
 

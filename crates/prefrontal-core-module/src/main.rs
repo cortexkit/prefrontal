@@ -95,8 +95,10 @@ use inbox_tool_call::handle_inbox_tool_call;
 use module_route_ops::{breaker_method_gate, breaker_refusal, serve_confirmation_push};
 mod reply_size;
 use reply_size::guard_response_size;
+#[cfg(test)]
+mod attachment_upload_wire_tests;
 mod request_body;
-use request_body::DecodedRequest;
+use request_body::{DecodedRequest, MethodEnvelope};
 mod fleet_share;
 #[cfg(test)]
 mod fleet_share_test_support;
@@ -2632,10 +2634,8 @@ impl ModuleHandler for CoreHandler {
             .as_ref()
             .map(|state| state.dispatch_route(&ctx.route_handle()))
             .unwrap_or_default();
-        let tool_provider = route
-            .as_ref()
-            .is_some_and(|route| route.surface == RouteSurface::ToolProvider);
-        let request = match DecodedRequest::decode(&body, tool_provider) {
+        let surface = route.as_ref().map(|route| route.surface);
+        let request = match DecodedRequest::decode_wire(&ctx, &body, surface) {
             Ok(request) => request,
             Err(refusal) => return refusal,
         };
@@ -4805,15 +4805,6 @@ fn tool_result(
     }
 }
 
-/// The method envelope, decoded first so an unknown method reports `unknown_method`
-/// regardless of whether the (method-specific) params are present/valid.
-#[derive(Debug, Deserialize)]
-struct MethodEnvelope {
-    method: String,
-    #[serde(default)]
-    params: Value,
-}
-
 async fn handle_llm_oneshot(
     ctx: RequestCtx,
     params: Value,
@@ -5329,6 +5320,7 @@ fn manifest(module_id: &str, projects_registry: &ProjectsRegistryConfig) -> Modu
         // The phone watch queries are subscribable: Callosum relays each frame a
         // watch emits to the phone as one notice.
         .operation_delivery(import_run_app::operation_delivery())
+        .operation_payload(request_body::operation_payloads())
         // The same allowlist the flow-scope gate enforces. Basal reads this from
         // catalog.list and refuses a flow's call to any other op at install, so the
         // op a flow may call is named once, in flow_scope_gate, and read from there.
@@ -6181,6 +6173,7 @@ mod harness_subscription_tests {
         let envelope = MethodEnvelope {
             method: prefrontal_core_module::harness_controls::OP_SUBSCRIBE.to_string(),
             params: json!({ "session_id": "ses_params_plugin" }),
+            payload: None,
         };
 
         let subscribed_session = manager

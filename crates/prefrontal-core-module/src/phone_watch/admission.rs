@@ -26,6 +26,7 @@ pub(super) fn admit(
     let mut envelope = MethodEnvelope {
         method: op.read_method().to_string(),
         params: read_params,
+        payload: None,
     };
     // `board.versions_watch` admits each resolved board owner under `board.state`.
     let stamp = if op == WatchOp::BoardVersions {

@@ -1,7 +1,9 @@
 use super::*;
 use prefrontal_core_module::request_liveness::LONG_HELD_REQUEST_LIMIT;
 use std::time::Duration;
-use subc_client_rs::{HealthReport, HealthStatus, ModuleHandle, RequestPool, RequestPools};
+use subc_client_rs::{
+    HealthReport, HealthStatus, ModuleHandle, ModuleServeFuture, RequestPool, RequestPools,
+};
 use subc_protocol::{Flags, Frame, FrameType, Priority, PROTOCOL_VERSION};
 use subc_transport::{authenticate_server, read_frame, write_frame};
 use tokio::net::TcpStream;
@@ -48,31 +50,81 @@ struct WireRig {
     _scratch: prefrontal_test_support::ScratchDir,
 }
 
+pub(super) async fn connect_test_module<H: ModuleHandler>(
+    connection: &Path,
+    handler: H,
+) -> (TcpStream, ModuleHandle, ModuleServeFuture) {
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let key = [0x5au8; 32];
+    let daemon_id = [0x2cu8; 16];
+    std::fs::write(
+        connection,
+        serde_json::to_vec(&json!({
+            "schema": 1,
+            "endpoints": [{"host": "127.0.0.1", "port": listener.local_addr().unwrap().port()}],
+            "key": key.to_vec(), "daemon_id": daemon_id.to_vec(),
+            "pid": std::process::id(), "daemon_ver": "0.46.0",
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(connection, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    let accept = async {
+        let (mut daemon, _) = listener.accept().await.unwrap();
+        daemon.set_nodelay(true).unwrap();
+        authenticate_server(
+            &mut daemon,
+            &key,
+            &daemon_id,
+            "test",
+            Duration::from_secs(5),
+        )
+        .await
+        .unwrap();
+        let hello = read_frame(&mut daemon).await.unwrap().unwrap();
+        assert_eq!(hello.header.ty, FrameType::Hello);
+        let ack = Frame::build(
+            FrameType::HelloAck,
+            Flags::new(false, Priority::Passive, false),
+            0,
+            0,
+            hello.header.corr,
+            serde_json::to_vec(&ModuleHelloAckBody {
+                resume_token: None,
+                negotiated_ver: PROTOCOL_VERSION,
+                subc_ops: vec![],
+                subc_capabilities: vec![],
+                storage: None,
+                machine_id: None,
+            })
+            .unwrap(),
+        )
+        .unwrap();
+        write_frame(&mut daemon, &ack).await.unwrap();
+        daemon
+    };
+    let (connected, daemon) = tokio::join!(
+        subc_client_rs::serve_with_handle(
+            connection,
+            manifest(DEFAULT_MODULE_ID, &ProjectsRegistryConfig::default()),
+            handler
+        ),
+        accept,
+    );
+    let (handle, serving) = connected.unwrap();
+    (daemon, handle, serving)
+}
+
 impl WireRig {
     async fn start() -> Self {
         let scratch = prefrontal_test_support::ScratchDir::new("request-pools");
         let connection = scratch.path().join("subc.json");
-        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
-            .await
-            .unwrap();
-        let key = [0x5au8; 32];
-        let daemon_id = [0x2cu8; 16];
-        std::fs::write(
-            &connection,
-            serde_json::to_vec(&json!({
-                "schema": 1,
-                "endpoints": [{"host": "127.0.0.1", "port": listener.local_addr().unwrap().port()}],
-                "key": key.to_vec(), "daemon_id": daemon_id.to_vec(),
-                "pid": std::process::id(), "daemon_ver": "0.46.0",
-            }))
-            .unwrap(),
-        )
-        .unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&connection, std::fs::Permissions::from_mode(0o600)).unwrap();
-        }
         let core = CoreHandler::new(
             DEFAULT_MODULE_ID.into(),
             connection.clone(),
@@ -84,49 +136,7 @@ impl WireRig {
             core,
             release: release.clone(),
         };
-        let accept = async {
-            let (mut daemon, _) = listener.accept().await.unwrap();
-            daemon.set_nodelay(true).unwrap();
-            authenticate_server(
-                &mut daemon,
-                &key,
-                &daemon_id,
-                "test",
-                Duration::from_secs(5),
-            )
-            .await
-            .unwrap();
-            let hello = read_frame(&mut daemon).await.unwrap().unwrap();
-            assert_eq!(hello.header.ty, FrameType::Hello);
-            let ack = Frame::build(
-                FrameType::HelloAck,
-                Flags::new(false, Priority::Passive, false),
-                0,
-                0,
-                hello.header.corr,
-                serde_json::to_vec(&ModuleHelloAckBody {
-                    resume_token: None,
-                    negotiated_ver: PROTOCOL_VERSION,
-                    subc_ops: vec![],
-                    subc_capabilities: vec![],
-                    storage: None,
-                    machine_id: None,
-                })
-                .unwrap(),
-            )
-            .unwrap();
-            write_frame(&mut daemon, &ack).await.unwrap();
-            daemon
-        };
-        let (connected, daemon) = tokio::join!(
-            subc_client_rs::serve_with_handle(
-                &connection,
-                manifest(DEFAULT_MODULE_ID, &ProjectsRegistryConfig::default()),
-                handler
-            ),
-            accept,
-        );
-        let (handle, serving) = connected.unwrap();
+        let (daemon, handle, serving) = connect_test_module(&connection, handler).await;
         let mut rig = Self {
             daemon,
             handle,

@@ -1729,6 +1729,7 @@ async fn attribution_read_admits_only_operator_and_unscoped_astrocyte_and_valida
     let mut envelope = MethodEnvelope {
         method: "attribution.read".into(),
         params: json!({}),
+        payload: None,
     };
     assert!(admit_read_request(
         &handler.state().unwrap(),
@@ -4553,6 +4554,7 @@ async fn interactive_read_admission_does_not_wait_for_retention() {
         let mut envelope = MethodEnvelope {
             method: (*method).into(),
             params: params.clone(),
+            payload: None,
         };
         admit_read_request(
             &state,
@@ -4578,6 +4580,7 @@ async fn interactive_read_admission_does_not_wait_for_retention() {
             let mut envelope = MethodEnvelope {
                 method: method.into(),
                 params,
+                payload: None,
             };
             admit_read_request(
                 &state,

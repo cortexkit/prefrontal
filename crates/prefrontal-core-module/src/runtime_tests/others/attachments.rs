@@ -357,6 +357,9 @@ fn begin_reaches_the_store_once_so_no_window_exists_between_lookup_and_mint() {
         ) -> Result<Vec<i64>, String> {
             AttachmentsStore::record_attachment_offset(&self.store, attachment_id, offset)
         }
+        fn forget_attachment_offsets(&self, attachment_id: &str) -> Result<(), String> {
+            AttachmentsStore::forget_attachment_offsets(&self.store, attachment_id)
+        }
         fn mark_attachment_committed(
             &self,
             attachment_id: &str,
@@ -579,6 +582,9 @@ fn gc_rechecks_eligibility_under_the_lock_so_a_won_commit_keeps_its_bytes() {
         ) -> Result<Vec<i64>, String> {
             AttachmentsStore::record_attachment_offset(&self.store, attachment_id, offset)
         }
+        fn forget_attachment_offsets(&self, attachment_id: &str) -> Result<(), String> {
+            AttachmentsStore::forget_attachment_offsets(&self.store, attachment_id)
+        }
         fn mark_attachment_committed(
             &self,
             attachment_id: &str,
@@ -781,6 +787,25 @@ fn digest_mismatch_red_case_refuses_commit() {
     )
     .unwrap_err();
     assert_eq!(error.code, "attachment_digest_mismatch");
+
+    // The same declaration goes on with the same upload, now without the wrong bytes.
+    assert_eq!(begin_fixture(&store, &spool, &bytes, 103), id);
+    let call = |method| {
+        dispatch_at(
+            method,
+            json!({ "attachment_id": id }),
+            &store,
+            &spool,
+            104,
+            None,
+        )
+        .unwrap()
+    };
+    assert_eq!(call("attachment.status")["landed_offsets"], json!([]));
+    for offset in (0..bytes.len()).step_by(ATTACHMENT_CHUNK_BYTES as usize) {
+        append_chunk(&store, &spool, &id, &bytes, offset, 104);
+    }
+    assert_eq!(call("attachment.commit")["committed"], true);
 }
 
 #[test]
@@ -1124,6 +1149,9 @@ fn gc_rechecks_delivery_pins_once_under_all_locks_and_keeps_a_new_reference() {
             unreachable!()
         }
         fn record_attachment_offset(&self, _: &str, _: i64) -> Result<Vec<i64>, String> {
+            unreachable!()
+        }
+        fn forget_attachment_offsets(&self, _: &str) -> Result<(), String> {
             unreachable!()
         }
         fn mark_attachment_committed(&self, _: &str, _: i64) -> Result<(), String> {

@@ -1,0 +1,16 @@
+{
+  "now_ms": 1800086400000,
+  "outcome": "error",
+  "payload_base64": "AP+A",
+  "reply": {
+    "code": "invalid_request",
+    "message": "chunk at offset 0 must contain exactly 4 bytes, got 3"
+  },
+  "request": {
+    "method": "attachment.append",
+    "params": {
+      "attachment_id": "att_0000000000000005",
+      "offset": 0
+    }
+  }
+}

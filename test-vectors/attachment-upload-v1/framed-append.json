@@ -1,0 +1,16 @@
+{
+  "now_ms": 1800086400000,
+  "outcome": "result",
+  "payload_base64": "AP+Afw==",
+  "reply": {
+    "landed_count": 1,
+    "landed_offset": 0
+  },
+  "request": {
+    "method": "attachment.append",
+    "params": {
+      "attachment_id": "att_0000000000000005",
+      "offset": 0
+    }
+  }
+}
