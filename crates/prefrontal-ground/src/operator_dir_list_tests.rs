@@ -35,7 +35,9 @@ fn operator_file_dir_list_filters_sorts_and_reports_metadata() {
     assert_eq!(
         reply,
         json!({
-            "path": fs::canonicalize(&folder).unwrap(),
+            "path": prefrontal_process::strip_windows_verbatim_prefix(
+                &fs::canonicalize(&folder).unwrap()
+            ),
             "entries": [
                 {"name": "B-folder", "kind": "folder", "modifiedMs": 1_700_000_000_123_i64},
                 {"name": "z-folder", "kind": "folder", "modifiedMs": 1_700_000_000_123_i64},
