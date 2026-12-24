@@ -9,6 +9,9 @@ pub(super) struct CatalogFake {
     installed: AtomicBool,
     prepared: AtomicUsize,
     pub(super) offline_once: AtomicBool,
+    /// How many reviews, or else creations, a module still refuses.
+    pub(super) refused_reviews: AtomicUsize,
+    pub(super) refused_creations: AtomicUsize,
 }
 
 impl CatalogFake {
@@ -21,6 +24,7 @@ impl CatalogFake {
                 "private owner text",
             )));
         }
+        Self::refuse(&self.refused_reviews)?;
         // Another row could overtake this one here.
         tokio::task::yield_now().await;
         let n = self.prepared.fetch_add(1, Ordering::SeqCst);
@@ -42,6 +46,20 @@ impl CatalogFake {
         }
         review["agent_id"] = json!(agent_id);
         Ok(review)
+    }
+
+    pub(super) fn refuse_creation(&self) -> Result<(), RelayFailure> {
+        Self::refuse(&self.refused_creations)
+    }
+
+    fn refuse(left: &AtomicUsize) -> Result<(), RelayFailure> {
+        match left.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)) {
+            Ok(_) => Err(RelayFailure::Refused(ErrorBody::new(
+                "consumer_refused",
+                "A module refused to install this persona's packages.",
+            ))),
+            Err(_) => Ok(()),
+        }
     }
 
     pub(super) fn install(&self, body: &Value, reply: &mut Value) {
@@ -117,6 +135,39 @@ async fn a_failed_install_creates_nothing_and_try_again_repeats_it() {
     let head = find_row(&fixture.run(), "head0").clone();
     assert_eq!(head.state, ImportRowState::Done);
     assert_eq!(head.agent_id.as_deref(), Some("agent_reserved_0"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_install_refused_beside_another_one_is_repeated_without_the_person() {
+    // (refused reviews, refused creations)
+    for (reviews, creations) in [(1, 0), (0, 1), (1, 2)] {
+        let fixture = Fixture::new(|_| None, None);
+        let catalog = &fixture.relay.catalog;
+        catalog.refused_reviews.store(reviews, Ordering::SeqCst);
+        catalog.refused_creations.store(creations, Ordering::SeqCst);
+        fixture.start(vec![picks_the_persona(&fixture, 0)]);
+        fixture.driver().run(RUN).await.unwrap();
+        let head = find_row(&fixture.run(), "head0").clone();
+        assert_eq!(head.state, ImportRowState::Done);
+        assert_eq!(head.attempt as usize, reviews + creations);
+        let sends = fixture.relay.sends.lock().unwrap();
+        let keys: std::collections::HashSet<_> = sends
+            .iter()
+            .map(|(_, body)| body["request_key"].as_str().unwrap())
+            .collect();
+        assert_eq!(sends.len(), reviews + 2 * (creations + 1));
+        assert_eq!(keys.len(), sends.len());
+    }
+
+    let fixture = Fixture::new(|_| None, None);
+    let refused = &fixture.relay.catalog.refused_reviews;
+    refused.store(9, Ordering::SeqCst);
+    fixture.start(vec![picks_the_persona(&fixture, 0)]);
+    fixture.driver().run(RUN).await.unwrap();
+    let failure = find_row(&fixture.run(), "head0").failure.clone().unwrap();
+    assert_eq!(failure.code, "persona_install_failed");
+    assert!(failure.retryable);
+    assert_eq!(refused.load(Ordering::SeqCst), 5);
 }
 
 #[tokio::test]

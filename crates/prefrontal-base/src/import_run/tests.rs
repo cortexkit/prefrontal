@@ -199,6 +199,7 @@ impl IdentityRelay for RelayFake {
                     "role does not match project_id and workspace_id",
                 )));
             }
+            self.catalog.refuse_creation()?;
             let project = run
                 .projects
                 .iter()

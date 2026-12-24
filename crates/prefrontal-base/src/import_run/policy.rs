@@ -204,28 +204,58 @@ pub(super) fn start_fresh_check(row: &mut ImportRow) -> Result<(), CoreStoreErro
     Ok(())
 }
 
-/// How often a row composes a stale plan again before it stops.
-const MAX_RECOMPOSITIONS: u64 = 3;
-/// Holds that count among the row's calls until the person tries again.
+/// How often a row repeats a step by itself before it stops.
+const MAX_REPEATS: u64 = 3;
+/// Hold those counts among the row's calls until the person tries again.
 const RECOMPOSED: &str = "recomposed";
+const REINSTALLED: &str = "reinstalled";
 
 /// A plan can go stale before the chat has started, above all for a Fonso that
 /// was created a moment ago. Returns the row back at composing the plan, or
 /// `None` when it has done so often enough.
 pub(super) fn recompose(row: &ImportRow, now_ms: i64) -> Result<Option<ImportRow>, CoreStoreError> {
+    if row.step != ImportStep::Adopt {
+        return Ok(None);
+    }
+    let Some(mut next) = repeat(row, RECOMPOSED, now_ms)? else {
+        return Ok(None);
+    };
+    forget_plan(&mut next);
+    Ok(Some(next))
+}
+
+/// An install can be refused only because another one has just changed the
+/// installed packages. Returns the row ready to create its agent again under a
+/// new key, or `None` when it has done so often enough. The prepared copy of
+/// the chat stays, since the refused creation didn't use it.
+pub(super) fn reinstall(row: &ImportRow, now_ms: i64) -> Result<Option<ImportRow>, CoreStoreError> {
+    if row.step != ImportStep::Create || row.agent_id.is_some() {
+        return Ok(None);
+    }
+    let Some(mut next) = repeat(row, REINSTALLED, now_ms)? else {
+        return Ok(None);
+    };
+    next.calls.remove(super::identity::CREATE);
+    Ok(Some(next))
+}
+
+fn repeat(
+    row: &ImportRow,
+    counter: &str,
+    now_ms: i64,
+) -> Result<Option<ImportRow>, CoreStoreError> {
     let count = row
         .calls
-        .get(RECOMPOSED)
+        .get(counter)
         .and_then(|mark| mark.reply.as_ref()?.as_u64())
         .unwrap_or(0);
-    if row.step != ImportStep::Adopt || count >= MAX_RECOMPOSITIONS {
+    if count >= MAX_REPEATS {
         return Ok(None);
     }
     let mut next = row.clone();
     bump_attempt(&mut next)?;
-    forget_plan(&mut next);
     next.calls.insert(
-        RECOMPOSED.into(),
+        counter.into(),
         prefrontal_core_store::import_run::ImportCall {
             attempted_at_ms: now_ms,
             request_key: None,
@@ -301,6 +331,7 @@ pub fn retry_row(
         next.state = ImportRowState::Pending;
         next.failure = None;
         next.calls.remove(RECOMPOSED);
+        next.calls.remove(REINSTALLED);
         if let Some(name) = name {
             next.name_override = Some(name.into());
         }

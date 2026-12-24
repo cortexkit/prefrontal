@@ -154,6 +154,15 @@ fn install_failed(reason: &str, owner_message: Option<&str>) -> OwnerOutcome {
     }
 }
 
+/// Whether the same install can succeed a moment later without the person.
+pub(super) fn install_may_pass(code: &str, detail: &Value) -> bool {
+    code == PERSONA_INSTALL_FAILED
+        && matches!(
+            detail["reason"].as_str(),
+            Some("consumer_refused" | "review_changed" | "review_replaced")
+        )
+}
+
 fn supervisor_gone(supervisor: &str, owner_message: Option<&str>) -> OwnerOutcome {
     OwnerOutcome::Stop {
         code: SUPERVISOR_GONE.into(),

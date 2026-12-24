@@ -20,6 +20,8 @@ use policy::Disposition;
 
 const MAX_RUNNING: usize = 3;
 const OWNER_BUDGET: Duration = Duration::from_secs(15 * 60);
+/// Other modules need a moment to take in the packages of the install before.
+const REINSTALL_PAUSE: Duration = Duration::from_secs(5);
 const LATE_REPLAY_TIMEOUT: Duration = Duration::from_secs(90);
 const STORE_RETRY_DELAYS: [Duration; 3] = [
     Duration::from_secs(1),
@@ -400,6 +402,12 @@ impl Driver {
                             serde_json::json!({"code": code, "detail": detail}),
                             None,
                         );
+                    }
+                    if call == Call::Create && identity::install_may_pass(&code, &detail) {
+                        if let Some(next) = policy::reinstall(&row, self.now())? {
+                            tokio::time::sleep(REINSTALL_PAUSE).await;
+                            return self.apply(&row, &next, None).map(drop);
+                        }
                     }
                     let disposition = policy::disposition(Some(name), &code);
                     return self.stop(
