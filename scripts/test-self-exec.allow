@@ -9,3 +9,4 @@ crates/prefrontal-process/tests/it/child_tree/windows.rs	run_async_tree	1	The fi
 crates/prefrontal-process/src/macos.rs	marker	1	Test-only lookup creates a marker beside the binary; the path is not executed.
 crates/prefrontal-base/src/worktree_runtime/reclaim_retry.rs	core_build	1	Production core hashes its own binary to tell builds apart for cleanup retry records; it never executes the path.
 crates/prefrontal-test-support/build_support/fake_tool_shim.rs	run	1	The Windows fake-tool shim finds its own sidecar files next to itself; it never re-executes a test program.
+crates/prefrontal-ground/src/boot_breaker.rs	program_build	1	The safety stop tells builds with uncommitted changes apart by the size and time of its own program; it never executes the path.
