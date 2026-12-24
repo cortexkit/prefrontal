@@ -32,7 +32,7 @@ Every refusal here means that nothing was saved. Refusals are error frames with 
 
 A question from a worker, and an approval that a worker waits for, stay on the old computer. The person can still answer them there, and the answer reaches the agent on its new computer.
 
-A question keeps its id and its revision in a move. An answer that was saved before the freeze goes along with its question.
+A question keeps its id, its revision and, for a form, its round. All questions of the agent go along, the answered ones too. An answer that was saved just before the freeze is therefore known on the other computer: sending it again there is reported as already answered, and nothing is recorded twice.
 
 ## Rooms and notices
 
