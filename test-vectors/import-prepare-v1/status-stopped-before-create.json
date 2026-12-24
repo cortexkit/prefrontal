@@ -82,7 +82,7 @@
                 "code": "unproven_version",
                 "entry": null
               },
-              "message": "The import stopped (unsupported) before a Fonso was created. Nothing was created for this chat, and Try again checks it again.",
+              "message": "This chat comes from a version of its program that CortexKit can't read yet. Nothing was created for it. After an update of CortexKit, Try again checks it again.",
               "retryable": true
             },
             "supervisorAgentId": null,
