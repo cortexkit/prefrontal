@@ -86,8 +86,13 @@ fn retry_disposition(stopped: &ImportFailure) -> Disposition {
 const RETRY_CODE_HISTORY_MESSAGE: &str = "The import stopped while copying this chat's undo history. The Fonso stays, and Try again continues from this step without creating another Fonso.";
 const RETRY_HISTORY_MESSAGE: &str = "The import stopped while copying this chat's summaries. The Fonso stays, and Try again continues from this step without creating another Fonso.";
 
+const RETRY_PERSONA_INSTALL_MESSAGE: &str = "This Fonso's persona couldn't be installed, so nothing was created for this chat yet. Check the internet connection, then use Try again.";
+const RETRY_PERSONA_NOT_READY_MESSAGE: &str = "This Fonso's persona isn't installed on this computer. Install it on the Packages page, then use Try again. The Fonso and the chat stay as they are.";
+
 fn retry_message(call: Option<&str>, code: &str) -> Option<&'static str> {
     match call {
+        _ if code == super::identity::PERSONA_INSTALL_FAILED => Some(RETRY_PERSONA_INSTALL_MESSAGE),
+        _ if code == "persona_not_ready" => Some(RETRY_PERSONA_NOT_READY_MESSAGE),
         Some(call) if call == OwnerCall::CodeHistory.as_str() => Some(RETRY_CODE_HISTORY_MESSAGE),
         Some(call) if call == OwnerCall::History.as_str() && code == "invalid_params" => {
             Some(RETRY_HISTORY_MESSAGE)

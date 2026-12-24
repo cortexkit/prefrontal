@@ -235,6 +235,32 @@ pub(super) async fn prepare_app(
     prepare_inner(relay, package, placement, request_key, None, None).await
 }
 
+/// Lets the creation of an imported Fonso install its persona, exactly as the
+/// person's own hire does. A persona that is installed already is only named.
+pub(crate) async fn bind_import_create(
+    relay: &dyn IdentityRelay,
+    persona: &str,
+    placement: &HirePlacement,
+    request_key: &str,
+    create: &mut Value,
+) -> Result<(), ErrorBody> {
+    let package = Package {
+        package: persona.into(),
+        version: None,
+    };
+    match prepare_app(relay, &package, placement, request_key).await? {
+        Prepared::Already(already) => already.bind_create(create),
+        Prepared::Review(review) if review.picks.is_some() => {
+            return Err(ErrorBody::new(
+                "hire_catalog_pick_required",
+                "This persona's install asks the person to choose options, and an import can't carry the choices.",
+            ));
+        }
+        Prepared::Review(review) => review.bind_app_create(create),
+    }
+    Ok(())
+}
+
 async fn prepare_inner(
     relay: &dyn IdentityRelay,
     package: &Package,
@@ -465,6 +491,25 @@ pub(crate) fn retryable_upstream(code: &str) -> bool {
             | "role_mismatch"
             | "kind_slot_taken"
             | "gone"
+    )
+}
+
+/// Refusals of `agent.create` that are about installing its persona, not about
+/// the identity. No Fonso was created.
+pub(crate) fn is_install_refusal(code: &str) -> bool {
+    matches!(
+        code,
+        "agent_id_taken"
+            | "review_changed"
+            | "review_expired"
+            | "review_incomplete"
+            | "review_replaced"
+            | "review_too_large"
+            | "publisher_not_trusted"
+            | "publisher_trust_required"
+            | "pick_invalid"
+            | "consumer_refused"
+            | "kind_not_allowed"
     )
 }
 

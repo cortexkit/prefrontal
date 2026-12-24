@@ -30,6 +30,7 @@ use super::*;
 use crate::agent_identity_relay::{IdentityRelay, RelayFailure};
 
 mod knowledge;
+mod persona_install;
 mod prepare;
 
 const RUN: &str = "fixture";
@@ -77,6 +78,7 @@ struct RelayFake {
     project_workspaces: Mutex<HashMap<String, String>>,
     lose_create: AtomicBool,
     take_head_on_send: AtomicBool,
+    catalog: persona_install::CatalogFake,
     lost: Notify,
 }
 
@@ -123,7 +125,7 @@ impl RelayFake {
             ));
         }
         let generation = snapshot.generation;
-        let agent_id = format!("agent_{generation:08x}");
+        let agent_id = field("agent_id").unwrap_or_else(|| format!("agent_{generation:08x}"));
         let name = field("name").unwrap();
         let workspace_id = self
             .project_workspaces
@@ -184,6 +186,9 @@ impl IdentityRelay for RelayFake {
         assert_writer_free(&self.path);
         self.sends.lock().unwrap().push((op.into(), body.clone()));
         let key = body["request_key"].as_str().unwrap();
+        if op == "catalog.hire_prepare" {
+            return self.catalog.prepare(&body).await;
+        }
         let run = self.store().import_run(RUN).unwrap().unwrap();
         if op == "agent.create" {
             if matches!(body["role"].as_str(), Some("head" | "hiree"))
@@ -246,9 +251,13 @@ impl IdentityRelay for RelayFake {
         let mut snapshot = self.snapshot.lock().unwrap();
         snapshot.generation += 1;
         let reply = match op {
-            "agent.create" => self
-                .commit_create(&body, &mut snapshot, key)
-                .map_err(RelayFailure::Refused)?,
+            "agent.create" => {
+                let mut reply = self
+                    .commit_create(&body, &mut snapshot, key)
+                    .map_err(RelayFailure::Refused)?;
+                self.catalog.install(&body, &mut reply);
+                reply
+            }
             "agent.set_avatar" => {
                 let row = run
                     .rows
@@ -413,6 +422,7 @@ impl Fixture {
             project_workspaces: Mutex::new(HashMap::from([("project-0".into(), "ws-test".into())])),
             lose_create: AtomicBool::new(false),
             take_head_on_send: AtomicBool::new(false),
+            catalog: Default::default(),
             lost: Notify::new(),
         });
         relay.apply_snapshot(&snapshot);

@@ -1,6 +1,9 @@
 use std::path::Path;
+use std::time::Duration;
 
+use prefrontal_base::agent_hire::catalog::fresh_install;
 use prefrontal_base::import_run::{OwnerCall, OwnerRequest};
+use prefrontal_base::persona::catalog::loader::head_persona_package;
 use prefrontal_core_store::{import_run::ImportBinding, runner_head::RunnerHeadBinding};
 use serde_json::{json, Value};
 use subc_protocol::ErrorBody;
@@ -14,6 +17,8 @@ use super::super::{
 };
 use super::wire::{self, Result, WireError};
 use super::{agent, binding, prior, Clients, BROCA, MAGIC_CONTEXT};
+
+const PERSONA_READ_POLL: Duration = Duration::from_secs(2);
 
 pub(super) fn runner_binding(req: &OwnerRequest<'_>) -> Result<RunnerHeadBinding> {
     binding(req)?
@@ -151,6 +156,18 @@ async fn bound_call(port: &SubcRunnerHeadPort, op: &str, params: Value) -> Resul
     )
 }
 
+impl Clients {
+    async fn persona_is_installed(&self, agent_id: &str) -> bool {
+        let Ok(Some(agent)) = self.runtime.store.get_agent_row(agent_id) else {
+            return false;
+        };
+        let package = head_persona_package(agent.persona_ref.as_deref());
+        fresh_install(self.runtime.persona.catalog_consumer())
+            .await
+            .is_ok_and(|target| target.locked.iter().any(|pin| pin.name == package))
+    }
+}
+
 #[async_trait::async_trait]
 impl Effects for Clients {
     async fn compose_plan(&self, binding: &RunnerHeadBinding) -> Result<ImportPlan> {
@@ -181,8 +198,19 @@ impl Effects for Clients {
                 true,
                 &describe,
             )
-            .await
-            .map_err(runtime_error)?;
+            .await;
+        let plan = match plan {
+            Ok(plan) => plan,
+            // The Fonso's creation installed the persona a moment ago, and this
+            // program is still reading it.
+            Err(error)
+                if error.code == "persona_not_ready"
+                    && self.persona_is_installed(&binding.agent_id).await =>
+            {
+                return Err(WireError::Running(PERSONA_READ_POLL));
+            }
+            Err(error) => return Err(runtime_error(error)),
+        };
         Ok(ImportPlan {
             value: plan.value,
             identity: plan.identity,

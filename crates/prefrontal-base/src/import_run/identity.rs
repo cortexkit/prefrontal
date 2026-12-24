@@ -1,10 +1,11 @@
 use prefrontal_core_store::import_run::{ImportRole, HEAD_SLOT_TAKEN};
 use prefrontal_core_store::{
-    hire_request::hire_create_relay_key, AlfonsoCoreStore, CoreStoreError,
+    hire_request::{hire_create_relay_key, HirePlacement},
+    AlfonsoCoreStore, CoreStoreError,
 };
 use serde_json::json;
 
-use crate::agent_hire::{build_create_body, CreateIdentity};
+use crate::agent_hire::{build_create_body, catalog, CreateIdentity};
 use crate::agent_identity_relay::{
     dispatch_completing_create_as, dispatch_hire_create, IdentityRelay,
 };
@@ -15,6 +16,11 @@ use super::{FrozenPick, FrozenProject, ImportRow, OwnerOutcome, Value};
 pub(super) const CREATE: &str = OP_CREATE;
 pub(super) const AVATAR: &str = OP_SET_AVATAR;
 pub(super) const SUPERVISOR_GONE: &str = "import_supervisor_gone";
+pub(super) const PERSONA_INSTALL_FAILED: &str = "persona_install_failed";
+
+/// Rows run side by side, and on a new computer each would install the same
+/// persona. The first one does; the others wait and find it installed.
+static INSTALL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 pub(super) fn launch_harness(pick: &FrozenPick) -> &str {
     match pick.chat.harness.as_str() {
@@ -32,6 +38,7 @@ pub(super) async fn create(
     request_key: &str,
 ) -> Result<OwnerOutcome, CoreStoreError> {
     let relay_key = hire_create_relay_key(request_key);
+    let is_recorded = store.agent_identity_relay_intent(&relay_key)?.is_some();
     let is_head = row.role == Some(ImportRole::Head);
     let supervisor = if is_head {
         None
@@ -42,7 +49,7 @@ pub(super) async fn create(
             .ok_or_else(|| CoreStoreError::new("import hire needs a frozen supervisor".into()))?;
         // An existing intent may already have created the hire. Recover that
         // result under the same key before treating the supervisor as gone.
-        if store.agent_identity_relay_intent(&relay_key)?.is_none()
+        if !is_recorded
             && store
                 .import_live_project_head(&project.project_id)?
                 .as_deref()
@@ -55,7 +62,7 @@ pub(super) async fn create(
     let machine = store.ensure_local_machine_binding().map_err(|error| {
         CoreStoreError::new(format!("bind import to the local machine: {error}"))
     })?;
-    let body = build_create_body(CreateIdentity {
+    let mut body = build_create_body(CreateIdentity {
         relay_key: &relay_key,
         role: if is_head { "head" } else { "hiree" },
         name: row.name_override.as_deref().unwrap_or(&pick.name),
@@ -70,6 +77,28 @@ pub(super) async fn create(
         workspace: None,
         supervisor,
     });
+    // A recorded creation is sent again as it was written, with its install.
+    let mut installing = None;
+    if !is_recorded && pick.persona.starts_with('@') {
+        installing = Some(INSTALL.lock().await);
+        let project = project.project_id.clone();
+        let placement = if is_head {
+            HirePlacement::Head(project)
+        } else {
+            HirePlacement::Hiree(project)
+        };
+        if let Err(error) = catalog::bind_import_create(
+            relay,
+            &pick.persona,
+            &placement,
+            &format!("{request_key}:prepare"),
+            &mut body,
+        )
+        .await
+        {
+            return Ok(install_failed(&error.code, Some(&error.message)));
+        }
+    }
     let outcome = dispatch_hire_create(
         store,
         relay,
@@ -80,7 +109,19 @@ pub(super) async fn create(
         false,
     )
     .await;
+    drop(installing);
     Ok(match outcome {
+        Err(error)
+            if error
+                .upstream_code
+                .as_deref()
+                .is_some_and(catalog::is_install_refusal) =>
+        {
+            install_failed(
+                error.upstream_code.as_deref().unwrap_or(error.code),
+                Some(&error.message),
+            )
+        }
         Err(error) if is_head && error.upstream_code.as_deref() == Some(HEAD_SLOT_TAKEN) => {
             uncertain(HEAD_SLOT_TAKEN)
         }
@@ -103,6 +144,14 @@ pub(super) async fn create(
         }
         outcome => relay_outcome(outcome),
     })
+}
+
+fn install_failed(reason: &str, owner_message: Option<&str>) -> OwnerOutcome {
+    tracing::warn!(reason, "an import could not install its Fonso's persona");
+    OwnerOutcome::Stop {
+        code: PERSONA_INSTALL_FAILED.into(),
+        detail: super::detail_with_owner_message(json!({"reason": reason}), owner_message),
+    }
 }
 
 fn supervisor_gone(supervisor: &str, owner_message: Option<&str>) -> OwnerOutcome {

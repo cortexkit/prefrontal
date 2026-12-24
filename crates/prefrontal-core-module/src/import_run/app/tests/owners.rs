@@ -82,6 +82,19 @@ impl Relay {
                 "incarnation": snapshot.incarnation, "generation": snapshot.generation}),
             );
         }
+        if method == "catalog.hire_prepare" {
+            let has_head = snapshot.agents.iter().any(|agent| {
+                agent.role == AgentRole::Head
+                    && agent.project_id.as_deref() == body["project_id"].as_str()
+            });
+            let agent_id = if has_head {
+                format!("agent_hire_{}", snapshot.generation + 1)
+            } else {
+                HEAD.into()
+            };
+            return Ok(json!({"already": true, "agent_id": agent_id,
+                "persona": {"name": body["package"], "version": "1.2.4"}}));
+        }
         assert_eq!(method, "agent.create");
         if matches!(body["role"].as_str(), Some("head" | "hiree"))
             && (body["project_id"].as_str().is_none() || body.get("workspace_id").is_some())
@@ -166,11 +179,14 @@ impl Relay {
             released_at_ms: None,
         });
         self.deposit(&snapshot);
-        Ok(
-            json!({"agent": {"agent_id": agent_id, "name": name, "name_version": 1,
+        let mut reply = json!({"agent": {"agent_id": agent_id, "name": name, "name_version": 1,
             "tag": tag, "role": body["role"], "project_id": project_id, "workspace_id": workspace_id,
-            "labels": [], "created_at": 1, "agent_generation": 1}, "incarnation": snapshot.incarnation, "generation": generation}),
-        )
+            "labels": [], "created_at": 1, "agent_generation": 1}, "incarnation": snapshot.incarnation, "generation": generation});
+        if let Some(persona) = body.pointer("/install/persona") {
+            assert_eq!(body["agent_id"], reply["agent"]["agent_id"]);
+            reply["install"] = json!({"state": "installed", "package": persona["name"], "version": persona["version"]});
+        }
+        Ok(reply)
     }
 }
 
