@@ -93,6 +93,7 @@ impl Rules {
                 module: module.into(),
                 code: "invalid_params".into(),
                 message: "unknown preset".into(),
+                temporary: None,
             }),
             Declares::Unavailable => Err(PreflightError::Transport {
                 module: module.into(),

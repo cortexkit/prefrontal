@@ -271,6 +271,12 @@ async fn a_transient_declare_failure_keeps_the_last_declaration_and_a_refusal_dr
         Err(unavailable("st-provider-d")),
         Err(PreflightError::Refused {
             module: "st-provider-d".into(),
+            code: "module_warming".into(),
+            message: "still starting".into(),
+            temporary: None,
+        }),
+        Err(PreflightError::Refused {
+            module: "st-provider-d".into(),
             code: "invalid_params".into(),
             message: "unknown preset".into(),
             temporary: None,
@@ -292,6 +298,11 @@ async fn a_transient_declare_failure_keeps_the_last_declaration_and_a_refusal_dr
         compose_head().await.len(),
         1,
         "a transient failure reuses the last declaration"
+    );
+    assert_eq!(
+        compose_head().await.len(),
+        1,
+        "a provider that refuses because it is still starting keeps it, too"
     );
     assert!(compose_head().await.is_empty(), "a refusal drops the item");
     assert!(

@@ -692,6 +692,33 @@ impl PreflightError {
             _ => false,
         }
     }
+
+    /// Whether the provider refused only for now, for example while it starts.
+    pub fn is_temporary_refusal(&self) -> bool {
+        match self {
+            Self::PlanParamRefused { detail, .. } => {
+                refusal_retry_class(Some(detail)) == Some(true)
+            }
+            // What the refusal says about itself decides. The code list only
+            // judges refusals that don't say whether they are temporary.
+            Self::Refused {
+                temporary: Some(temporary),
+                ..
+            } => *temporary,
+            Self::Refused { code, .. } => matches!(
+                code.as_str(),
+                "module_warming"
+                    | "module_not_ready"
+                    | "module_starting"
+                    | "module_restarting"
+                    | "provider_unavailable"
+                    | "fetch_unavailable"
+                    | "not_ready"
+                    | "unavailable"
+            ),
+            _ => false,
+        }
+    }
 }
 
 impl std::fmt::Display for PreflightError {

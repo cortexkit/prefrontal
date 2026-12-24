@@ -306,7 +306,7 @@ fn declared(
             last.insert(key, planned.clone());
             Ok(planned)
         }
-        Some(Err(error)) if !error.is_retryable() => {
+        Some(Err(error)) if !error.is_retryable() && !error.is_temporary_refusal() => {
             last.remove(&key);
             log_once(module, preset, &format!("skipped declare_refused {error}"));
             Err(match error {
