@@ -259,7 +259,7 @@ impl Service {
         if params["message"].get("parts").is_some() {
             return self.save(&key, Err(refusal("session_parts_unsupported")));
         }
-        let request: Open = match serde_json::from_value(params) {
+        let mut request: Open = match serde_json::from_value(params) {
             Ok(request) => request,
             Err(_) => return self.save(&key, Err(refusal("invalid_params"))),
         };
@@ -267,6 +267,13 @@ impl Service {
             || request.message.client_message_id.trim().is_empty()
         {
             return self.save(&key, Err(refusal("invalid_params")));
+        }
+        if request
+            .title
+            .as_deref()
+            .is_none_or(|title| title.trim().is_empty())
+        {
+            request.title = Some(title_from(&request.message.text));
         }
         let mut row = match self
             .store
@@ -428,6 +435,28 @@ trait SessionPort: Send + Sync {
     async fn release_runner(&self, row: &StoredSession) -> Result<(), ErrorBody>;
     async fn erase_context(&self, row: &StoredSession) -> Result<(), ErrorBody>;
     async fn release_scope(&self) -> Result<(), ErrorBody>;
+}
+
+/// The start of the person's first message, on one line and cut at a word.
+/// `text` isn't blank.
+fn title_from(text: &str) -> String {
+    const MAX_CHARS: usize = 60;
+    let line = text
+        .lines()
+        .find(|line| !line.trim().is_empty())
+        .unwrap_or_default();
+    let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
+    let Some((end, _)) = line.char_indices().nth(MAX_CHARS) else {
+        return line;
+    };
+    // Keep a word that ends exactly at the limit. A text without spaces, such
+    // as Chinese or a long address, is cut at the limit itself.
+    let cut = &line[..end];
+    let cut = match (line[end..].starts_with(' '), cut.rfind(' ')) {
+        (false, Some(space)) if space > 0 => &cut[..space],
+        _ => cut,
+    };
+    format!("{}…", cut.trim_end_matches([' ', ',', ';', ':', '.', '-']))
 }
 
 fn first_send(row: &StoredSession, message: &Message, plan: Value) -> Value {

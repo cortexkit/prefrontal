@@ -119,6 +119,7 @@ pub mod head_directory;
 pub mod head_workspace;
 pub mod heap_future;
 pub mod host_boot;
+pub mod host_name;
 pub mod host_scope;
 pub mod internal_docs;
 mod internet_http;

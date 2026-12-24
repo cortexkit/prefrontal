@@ -168,11 +168,14 @@ impl SessionPort for QuickRuntime<'_> {
             tracing::warn!(code = %error.code, "could not read quick session owning computer");
             refusal("session_store_unavailable")
         })?;
-        let name = std::env::var("COMPUTERNAME")
-            .or_else(|_| std::env::var("HOSTNAME"))
-            .ok()
-            .filter(|name| !name.trim().is_empty())
-            .unwrap_or_else(|| id.clone());
+        // Agents and Projects names this computer with every Fonso it holds here.
+        let name = self
+            .0
+            .store
+            .local_computer_name()
+            .map_err(|_| refusal("session_store_unavailable"))?
+            .or_else(prefrontal_base::host_name::host_name)
+            .unwrap_or_else(|| "This computer".into());
         Ok(json!({"id":id,"name":name}))
     }
 

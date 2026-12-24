@@ -25,6 +25,29 @@ fn claim(status: &str, epoch: i64) -> EntorhinalResidence {
 }
 
 #[test]
+fn this_computers_name_comes_from_an_agent_it_holds() {
+    let store = store();
+    assert_eq!(store.local_computer_name().unwrap(), None);
+    let record = |agent: &str, status: &str, name: &str| {
+        store
+            .record_entorhinal_residence(&EntorhinalResidence {
+                agent_id: agent.into(),
+                holder_name: Some(name.into()),
+                ..claim(status, 1)
+            })
+            .unwrap();
+    };
+    record("agent_away", "held_elsewhere", "Other computer");
+    record("agent_unnamed", "held_here", "This machine");
+    assert_eq!(store.local_computer_name().unwrap(), None);
+    record("agent_here", "held_here", "Studio");
+    assert_eq!(
+        store.local_computer_name().unwrap().as_deref(),
+        Some("Studio")
+    );
+}
+
+#[test]
 fn residence_batch_preserves_epoch_status_and_move_gate_rules() {
     let store = store();
     let initial = claim("held_elsewhere", 2);

@@ -142,6 +142,7 @@ pub mod head_tools;
 pub use prefrontal_ground::head_workspace;
 pub use prefrontal_ground::heap_future;
 pub use prefrontal_ground::host_boot;
+pub use prefrontal_ground::host_name;
 pub use prefrontal_ground::host_scope;
 pub use prefrontal_runners::history_part_release;
 #[cfg(any(test, feature = "test-support"))]

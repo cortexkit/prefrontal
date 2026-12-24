@@ -381,6 +381,24 @@ impl AlfonsoCoreStore {
         }).map_err(|error| CoreStoreError::new(error.to_string()))
     }
 
+    /// The name Agents and Projects has for this computer, read off the agents
+    /// held here. `None` while it holds none.
+    pub fn local_computer_name(&self) -> Result<Option<String>, CoreStoreError> {
+        self.with_read(|connection| {
+            let mut names = connection.prepare_cached(
+                "SELECT holder_name FROM entorhinal_residence WHERE status='held_here'
+                 ORDER BY observed_at_ms DESC",
+            )?;
+            for name in names.query_map([], |row| row.get::<_, Option<String>>(0))? {
+                if let Some(name) = known_computer_name(name?.as_deref()) {
+                    return Ok(Some(name.to_owned()));
+                }
+            }
+            Ok(None)
+        })
+        .map_err(|error| CoreStoreError::new(error.to_string()))
+    }
+
     /// Clear cached holders for agents omitted from a successful `where_many`
     /// reply or confirmed deleted so stale claims cannot admit hand-offs.
     pub fn clear_entorhinal_residence_claims<'a>(

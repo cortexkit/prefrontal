@@ -566,6 +566,28 @@ fn assert_samples(set: &str, samples: BTreeMap<&str, Value>) {
     }
 }
 
+#[test]
+fn a_session_without_a_title_takes_the_start_of_its_first_message() {
+    for (text, title) in [
+        ("What's 2x12+3?", "What's 2x12+3?"),
+        (
+            "\n  Why does\tthis   fail? \nIt worked before.",
+            "Why does this fail?",
+        ),
+        (
+            "Look at the test that fails on Windows, please, and tell me whether the path is wrong",
+            "Look at the test that fails on Windows, please, and tell me…",
+        ),
+        (
+            "Rename the three files in the folder beside this one, please, and say when done",
+            "Rename the three files in the folder beside this one…",
+        ),
+        (&"字".repeat(61), &format!("{}…", "字".repeat(60))),
+    ] {
+        assert_eq!(title_from(text), title);
+    }
+}
+
 #[tokio::test]
 async fn quick_sessions_vectors_match_serving_handlers() {
     let (handler, root) = initialized_handler_at();
