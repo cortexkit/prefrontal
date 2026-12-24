@@ -6,7 +6,7 @@ use std::{
     path::Path,
 };
 
-use cortexkit_role_tool_provider::{capability, catalog::CapabilityGuide};
+use cortexkit_role_tool_provider::{capability, catalog::CapabilityGuide, CATALOG_TOOLS};
 use prefrontal_core_store::{
     agent_configuration::ConfigurationDelivery, runner_head::RunnerHeadBinding,
     runner_head_typed::ToolDefinitions, AlfonsoCoreStore,
@@ -238,7 +238,19 @@ impl ToolSkillPlan {
                     .as_array()?
                     .iter()
                     .find(|item| item["provider"] == provider)?;
-                CatalogPreset::for_tool_guide(item)
+                let mut catalog = CatalogPreset::for_tool_guide(item);
+                // A provider may add its guides only to a request that names tools.
+                let tools: BTreeSet<_> = composed_tool_names(&self.plan, provider).collect();
+                if !catalog.params.contains_key("tools")
+                    && !tools.is_empty()
+                    && preflighter.cache.role_supports(provider, CATALOG_TOOLS)
+                {
+                    catalog.params.insert("tools".into(), json!(tools));
+                    preflighter
+                        .cache
+                        .omit_unserved_tools(provider, &mut catalog.params);
+                }
+                catalog
             }
         };
         let preset = catalog.preset.as_deref().unwrap_or_default();

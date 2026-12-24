@@ -4,6 +4,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+use cortexkit_role_tool_provider::describe::RoleDescribe;
 use prefrontal_core_store::{dev_descriptor, open_migrated_for_tests};
 use prefrontal_test_support::ScratchDir;
 
@@ -644,14 +645,17 @@ async fn a_fonso_without_choices_can_open_the_guide_of_a_direct_tool() {
             .unwrap();
         ToolSkillPlan::load(&store, &binding).unwrap().unwrap()
     };
-    let preflighter = Preflighter::new(
-        Default::default(),
-        GuidePort {
-            params: json!({"profile":"fixture"}),
-            guide: Arc::new(Mutex::new(json!({"guide":"Provider browser guide."}))),
-        },
-        "test",
-    );
+    let guide = |params: Value, text: &str| {
+        Preflighter::new(
+            Default::default(),
+            GuidePort {
+                params,
+                guide: Arc::new(Mutex::new(json!({"guide":text}))),
+            },
+            "test",
+        )
+    };
+    let preflighter = guide(json!({"profile":"fixture"}), "Provider browser guide.");
     let plan = load(true);
     assert_eq!(plan.configured_tag(ID), Some(TAG));
     let skill = plan
@@ -667,6 +671,22 @@ async fn a_fonso_without_choices_can_open_the_guide_of_a_direct_tool() {
     let found = plan.search_entries(&preflighter, dir.path()).await;
     let ids: Vec<_> = found.iter().map(|skill| skill.id.as_str()).collect();
     assert_eq!(ids, ["tool-browser-use-v1", "tool-code-search-v1"]);
+
+    // Automations adds its guides only to a request that names the tools, and a plan
+    // without choices names none.
+    let by_name = guide(
+        json!({"profile":"fixture","tools":["browser_use","look_up"]}),
+        "Guide for named tools.",
+    );
+    by_name.cache.mark_verified(
+        PROVIDER,
+        RoleDescribe::new(Vec::new(), "fixture").with_capabilities(vec![CATALOG_TOOLS.into()]),
+    );
+    let skill = plan
+        .fetch(TAG, Some(&by_name), dir.path(), no_live_lookup())
+        .await
+        .unwrap();
+    assert!(skill.body.contains("Guide for named tools."));
 
     // Once somebody has chosen, what isn't in the choices is off.
     assert_eq!(load(false).configured_tag(ID), None);
