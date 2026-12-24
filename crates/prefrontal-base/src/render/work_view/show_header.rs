@@ -396,6 +396,9 @@ fn now_line(value: &Value, execution: &Map<String, Value>, now_ms: i64) -> Optio
             )
         });
     }
+    if let Some(tool) = running_tool_line(value, execution, now_ms) {
+        return Some(tool);
+    }
     if let Some(step) = execution.get("modelStep").and_then(Value::as_object) {
         let step_id = step.get("stepId").and_then(Value::as_u64)?;
         let attempt = step.get("attempt").and_then(Value::as_u64)?;
@@ -414,19 +417,6 @@ fn now_line(value: &Value, execution: &Map<String, Value>, now_ms: i64) -> Optio
             age_since(now_ms, attempt_started_at),
         ));
     }
-    // The module derives runningTool from the newest transcript message. lastToolCall
-    // and the liveness runningToolCall alone cannot prove that this page is still in a tool.
-    if let Some(tool) = value.get("runningTool").and_then(Value::as_object) {
-        let name = string(tool.get("name"))?;
-        let started = tool.get("startedAtMs")?.as_i64()?;
-        let argument = string(tool.get("keyArgument"))
-            .filter(|argument| !argument.is_empty())
-            .map_or_else(String::new, |argument| format!(" · {argument}"));
-        return Some(format!(
-            "now: in tool {name} for {}{argument}",
-            age_since(now_ms, started)
-        ));
-    }
     if execution.get("brocaRunActive").and_then(Value::as_bool) == Some(true) {
         return Some("now: run active (no step reported)".into());
     }
@@ -435,6 +425,34 @@ fn now_line(value: &Value, execution: &Map<String, Value>, now_ms: i64) -> Optio
         .and_then(|activity| activity.get("atMs"))
         .and_then(Value::as_i64)
         .map(|at| format!("now: idle since {}", utc(at)))
+}
+
+/// The tool call that is running now. The runner counts a model step as running until its
+/// tool calls are done, so the call says more than its step does. A step that began after
+/// the call is newer than the transcript page the call was read from; the step wins then.
+/// The page can name the start of the assistant message instead of the call's own, which
+/// may lie a moment before the step's recorded start.
+fn running_tool_line(value: &Value, execution: &Map<String, Value>, now_ms: i64) -> Option<String> {
+    const CLOCK_SLACK_MS: i64 = 2_000;
+    // The module derives runningTool from the newest transcript message. lastToolCall
+    // and the liveness runningToolCall alone cannot prove that this page is still in a tool.
+    let tool = value.get("runningTool").and_then(Value::as_object)?;
+    let name = string(tool.get("name"))?;
+    let started = tool.get("startedAtMs")?.as_i64()?;
+    let step_started = execution
+        .get("modelStep")
+        .and_then(|step| step.get("startedAtMs"))
+        .and_then(Value::as_i64);
+    if step_started.is_some_and(|at| at > started.saturating_add(CLOCK_SLACK_MS)) {
+        return None;
+    }
+    let argument = string(tool.get("keyArgument"))
+        .filter(|argument| !argument.is_empty())
+        .map_or_else(String::new, |argument| format!(" · {argument}"));
+    Some(format!(
+        "now: in tool {name} for {}{argument}",
+        age_since(now_ms, started)
+    ))
 }
 
 fn executions(value: &Value) -> &[Value] {
@@ -1510,7 +1528,7 @@ mod tests {
     const SHA: &str = "abcdef0123456789abcdef0123456789abcdef01";
 
     #[test]
-    fn active_run_header_prefers_model_step_then_running_tool_then_fallback() {
+    fn active_run_header_prefers_a_newer_model_step_then_running_tool_then_fallback() {
         let mut value = json!({
             "item": {"id":"wi_tool", "title":"Tool wait", "status":"running"},
             "executions": [{"backgroundTaskId":"bg_tool", "state":"running", "brocaRunActive":true}],
@@ -1813,6 +1831,38 @@ mod tests {
                 "now: model step 6 running 45m (attempt 2, started 12m ago), no content yet this attempt"
             ),
             "{no_content}"
+        );
+    }
+
+    #[test]
+    fn show_header_names_the_open_tool_call_of_a_running_step() {
+        let mut value = composite();
+        let execution = value["executions"][2].as_object_mut().unwrap();
+        execution.remove("pendingAsk");
+        execution.insert(
+            "modelStep".into(),
+            json!({
+                "attempt": 0,
+                "attemptStartedAtMs": NOW - 13 * 60_000,
+                "lastContentAtMs": NOW - 13 * 60_000,
+                "startedAtMs": NOW - 13 * 60_000,
+                "stepId": 8,
+            }),
+        );
+        value["runningTool"] = json!({
+            "name": "bash", "startedAtMs": NOW - 13 * 60_000 - 500, "keyArgument": "cargo nextest"
+        });
+        let text = render_work_show(&value, NOW);
+        assert!(
+            text.contains("now: in tool bash for 13m · cargo nextest"),
+            "{text}"
+        );
+
+        value["executions"][2]["modelStep"]["startedAtMs"] = json!(NOW - 60_000);
+        let newer_step = render_work_show(&value, NOW);
+        assert!(
+            newer_step.contains("now: model step 8 running 1m"),
+            "{newer_step}"
         );
     }
 
