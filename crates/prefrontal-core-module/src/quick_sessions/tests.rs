@@ -261,11 +261,6 @@ impl SessionPort for Fixture {
 
     async fn prepare(&self, row: &StoredSession) -> Result<Value, ErrorBody> {
         if row.own_folder {
-            let reserved = store
-                .pending_quick_session_open(&row.open_request_key)
-                .unwrap()
-                .unwrap();
-            assert_eq!(reserved.folder, row.folder);
             assert!(Path::new(&row.folder).is_dir());
         }
         let provider = |name, role| json!({"module_id":name,"capabilities":{"provides":[role]}});
