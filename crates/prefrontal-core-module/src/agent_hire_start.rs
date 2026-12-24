@@ -54,6 +54,30 @@ impl CatalogHireRetryDeadline {
     }
 }
 
+/// The first message of a new agent's chat. It starts a turn before the person has
+/// written anything, so it says what that turn is for: without it a model looks for
+/// work by itself and finds some, such as an old list of tasks in the project.
+fn hire_note(proposer: Option<&str>, supervisor: Option<&str>) -> String {
+    let mut note = match proposer {
+        Some(proposer) => {
+            format!("The operator approved your hire, proposed by Fonso {proposer}.")
+        }
+        None => "Your operator hired you as a Fonso.".to_owned(),
+    };
+    if let Some(supervisor) = supervisor {
+        note.push_str(&format!(" You report to Fonso {supervisor}."));
+    }
+    let mut agents: Vec<_> = supervisor.into_iter().chain(proposer).collect();
+    agents.dedup();
+    note.push_str(&match agents[..] {
+        [] => " Greet them in one or two sentences and wait for their first message.".to_owned(),
+        [agent] => format!(" Greet the operator in one or two sentences and wait for your first task, from them or from Fonso {agent}."),
+        _ => " Greet the operator in one or two sentences and wait for your first task, from them or from one of these Fonsos.".to_owned(),
+    });
+    note.push_str(" Until then, don't look for work, and don't change anything.");
+    note
+}
+
 impl ManagerRuntime {
     /// Finish an admitted hire while its caller holds the request-key lock.
     /// A proposer is supplied only by the runner for an approved proposal.
@@ -614,15 +638,7 @@ impl ManagerRuntime {
             self.recheck_hire_folder(request, launch, "note_failed", checks)
                 .await?;
         }
-        let mut prompt = match proposer {
-            Some(proposer) => {
-                format!("The operator approved your hire, proposed by Fonso {proposer}.")
-            }
-            None => "Your operator hired you as a Fonso.".to_owned(),
-        };
-        if let Some(supervisor) = &request.supervisor_agent_id {
-            prompt.push_str(&format!(" You report to Fonso {supervisor}."));
-        }
+        let prompt = hire_note(proposer, request.supervisor_agent_id.as_deref());
         let reply = send(
             binding,
             json!({"send_id": send_id, "prompt": prompt, "model": launch.model}),
@@ -744,4 +760,33 @@ fn launch_matches_binding(launch: &HireLaunch, binding: &RunnerHeadBinding) -> b
         && launch.harness == binding.harness
         && launch.bound_folder == binding.project_root
         && launch.model == binding.model
+}
+
+#[cfg(test)]
+mod hire_note_tests {
+    use super::hire_note;
+
+    #[test]
+    fn a_new_agent_is_told_to_greet_and_wait() {
+        assert_eq!(
+            hire_note(None, None),
+            "Your operator hired you as a Fonso. Greet them in one or two sentences and \
+             wait for their first message. Until then, don't look for work, and don't \
+             change anything."
+        );
+        assert_eq!(
+            hire_note(Some("agent_a"), Some("agent_a")),
+            "The operator approved your hire, proposed by Fonso agent_a. You report to \
+             Fonso agent_a. Greet the operator in one or two sentences and wait for your \
+             first task, from them or from Fonso agent_a. Until then, don't look for work, \
+             and don't change anything."
+        );
+        assert_eq!(
+            hire_note(Some("agent_b"), Some("agent_a")),
+            "The operator approved your hire, proposed by Fonso agent_b. You report to \
+             Fonso agent_a. Greet the operator in one or two sentences and wait for your \
+             first task, from them or from one of these Fonsos. Until then, don't look for \
+             work, and don't change anything."
+        );
+    }
 }
