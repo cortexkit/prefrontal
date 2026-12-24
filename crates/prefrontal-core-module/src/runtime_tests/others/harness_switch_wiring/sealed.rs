@@ -687,7 +687,7 @@ async fn only_a_switch_where_everyone_declares_the_group_uses_the_new_calls() {
 async fn listed_from_model_runner(needed: Result<Value, Value>) -> (Rig, Value) {
     let mut rig = Rig::new(BROCA, false).await;
     let describe: Value = serde_json::from_str(include_str!(
-        "../../../../../../test-vectors/thalamus-sealed-history-describe-v3/with-sealed-history.json"
+        "../../../../../../test-vectors/thalamus-sealed-history-describe-v5.1/with-sealed-history.json"
     ))
     .unwrap();
     for harness in ["opencode2", "claude-code", "antigravity", "pi"] {
