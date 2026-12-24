@@ -1074,7 +1074,7 @@ fn select_claim(
         worker_catalog::prune(tx, &request.target, request.now_ms)?;
     }
     let tool_result_anchor = |item: &InboxItem| {
-        super::runner_delivery::group(&item.family, &item.source, item.notice.attention)
+        super::runner_delivery::claimed_group(item, request.now_ms)
             == Some(super::runner_delivery::Group::ToolResult)
             && attempt::anchor(item, request.trigger, dnd, &request.ride_only_ids)
     };

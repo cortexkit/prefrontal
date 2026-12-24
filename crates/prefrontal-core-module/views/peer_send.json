@@ -1,5 +1,5 @@
 {
-  "template_revision": 7,
+  "template_revision": 8,
  "record_schema": {
   "name": "core.peer_send",
   "revision": 1,

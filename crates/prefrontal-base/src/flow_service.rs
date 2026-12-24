@@ -72,13 +72,13 @@ impl FlowService {
         params: Value,
         route_session: Option<&str>,
         attested_operator: bool,
-        mandatory_flows: impl FnOnce(
+        configured_flows: impl FnOnce(
             &prefrontal_core_store::agent_registry::AgentRow,
         ) -> Result<
-            std::collections::BTreeSet<String>,
+            crate::persona_flows_ops::ConfiguredFlows,
             subc_protocol::ErrorBody,
         >,
-    ) -> Result<Value, subc_protocol::ErrorBody> {
+    ) -> Result<crate::persona_flows_ops::Served, subc_protocol::ErrorBody> {
         use crate::persona_flows_ops::{self, Caller};
 
         let actor = crate::persona::wire::AuthenticatedActor::from_route_session(route_session);
@@ -93,7 +93,7 @@ impl FlowService {
                 self.require_flow_reconciler()
                     .map_err(|e| subc_protocol::ErrorBody::new(e.code, e.message))
             },
-            mandatory_flows,
+            configured_flows,
             caller,
             method,
             params,

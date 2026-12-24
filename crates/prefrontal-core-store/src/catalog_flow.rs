@@ -155,6 +155,8 @@ pub struct Status {
     pub card_id: Option<String>,
     pub error: Option<String>,
     pub ensure_absent: bool,
+    /// Basal serves this flow only as a template, so no copy of it runs.
+    pub template: bool,
 }
 
 pub struct FlowSelection<'a> {
@@ -202,6 +204,7 @@ fn desired(c: &Connection, agent: &str) -> rusqlite::Result<BTreeMap<String, Des
                     card_id: r.get(8)?,
                     error: r.get(9)?,
                     ensure_absent: target == "absent",
+                    template: false,
                 },
             },
         ))

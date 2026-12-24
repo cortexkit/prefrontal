@@ -2360,20 +2360,15 @@ impl RunnerHeadAdapter {
     }
 }
 
-pub(super) fn item_delivery_group(
-    item: &InboxItem,
-) -> Option<super::manifest::runner_delivery::Group> {
-    super::manifest::runner_delivery::group(&item.family, &item.source, item.notice.attention)
-}
-
-/// Record the most urgent delivery group represented in the prompt. Items shown
-/// only as counts contribute to the group but do not qualify for retention.
+/// Record the most urgent delivery group represented in the prompt, as of the
+/// attempt's claim at `claimed_at_ms`. Items shown only as counts contribute to the group but do not qualify for retention.
 pub(super) fn mark_inbox_delivery<'a>(
     request: &mut Value,
     items: impl IntoIterator<Item = &'a InboxItem>,
     all_shown: bool,
+    claimed_at_ms: i64,
 ) {
-    use super::manifest::runner_delivery::carries_person_words;
+    use super::manifest::runner_delivery::{carries_person_words, claimed_group};
 
     let mut items = items.into_iter().peekable();
     let first = items.next();
@@ -2386,7 +2381,7 @@ pub(super) fn mark_inbox_delivery<'a>(
     if let Some(group) = first
         .into_iter()
         .chain(items)
-        .filter_map(item_delivery_group)
+        .filter_map(|item| claimed_group(item, claimed_at_ms))
         .max()
     {
         request["_core_inbox_delivery"] = json!(group.marker());
@@ -2401,7 +2396,7 @@ impl InboxAdapter for RunnerHeadAdapter {
         items: &[InboxItem],
     ) -> Value {
         let mut request = self.wire_request(attempt, bytes);
-        mark_inbox_delivery(&mut request, items, true);
+        mark_inbox_delivery(&mut request, items, true, attempt.created_at_ms);
         let parts = items
             .iter()
             .flat_map(super::photos::parts)

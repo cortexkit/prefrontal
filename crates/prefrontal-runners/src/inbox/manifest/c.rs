@@ -65,7 +65,8 @@ pub const ROWS: &[FamilyRow] = &[FamilyRow {
             urgency: "low",
             readiness: "ready when the recipient has been quiet long enough \
                         (low_urgency_quiet_long_enough), or the item is at least \
-                        MAX_LOW_DEFER_MS (1 h) old",
+                        MAX_LOW_DEFER_MS (1 h) old and then goes with the \
+                        next tool result",
             template: "peer_message.low.v1",
         },
         PeerRendition {

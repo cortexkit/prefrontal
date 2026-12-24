@@ -12,7 +12,7 @@ use crate::flow_reconcile::template_instances::binding_params;
 use crate::persona::manifest::{CatalogFlowRef, CatalogTier, PersonaFlowInstance};
 use crate::persona::revision::SourceRevisionPayload;
 
-use super::{invalid, resolve_agent, subject, Caller};
+use super::{invalid, resolve_agent, subject, Caller, CatalogFlow, ConfiguredFlows};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -28,7 +28,11 @@ struct ListedFlow {
     package: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     template_id: Option<String>,
+    /// 0 for a Catalog flow: its version is a string, in `package_version`.
+    /// Installed Desktop versions refuse a row without a number here.
     declared_version: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    package_version: Option<String>,
     kind: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     flow_ids: Option<Vec<String>>,
@@ -47,9 +51,9 @@ fn store_failure(_: impl std::fmt::Display) -> ErrorBody {
 
 pub(super) fn list(
     store: &AlfonsoCoreStore,
-    mandatory_flows: impl FnOnce(
+    configured_flows: impl FnOnce(
         &prefrontal_core_store::agent_registry::AgentRow,
-    ) -> Result<std::collections::BTreeSet<String>, ErrorBody>,
+    ) -> Result<ConfiguredFlows, ErrorBody>,
     caller: Caller<'_>,
     params: Value,
     now: i64,
@@ -59,27 +63,57 @@ pub(super) fn list(
         invalid("persona.flows.list takes exactly one field, agent: an agent id or live name")
     })?;
     let agent = resolve_agent(store, caller, &request.agent)?;
-    let Some(hash) = store
+    let active = store
         .active_persona_revision(&format!("agent:{}", agent.agent_id))
         .map_err(store_failure)?
-    else {
-        return Ok(json!({"agent_id":agent.agent_id,"persona":null,"flows":[]}));
+        .map(|hash| -> Result<_, ErrorBody> {
+            let revision = store
+                .persona_revision(&hash)
+                .map_err(store_failure)?
+                .ok_or_else(|| store_failure("active persona revision missing"))?;
+            let payload: SourceRevisionPayload =
+                serde_json::from_str(&revision.payload_json).map_err(store_failure)?;
+            Ok((hash, payload))
+        })
+        .transpose()?;
+    let configured = configured_flows(&agent).map_err(|error| {
+        tracing::warn!(agent_id = %agent.agent_id, code = %error.code, "could not resolve configured persona flows");
+    }).ok();
+    let (mandatory, catalog) = match configured {
+        Some(ConfiguredFlows { mandatory, catalog }) => (Some(mandatory), catalog),
+        None => (
+            None,
+            active
+                .as_ref()
+                .map(|(_, payload)| unresolved_catalog_flows(store, &agent.agent_id, payload))
+                .transpose()?
+                .unwrap_or_default(),
+        ),
     };
-    let revision = store
-        .persona_revision(&hash)
-        .map_err(store_failure)?
-        .ok_or_else(|| store_failure("active persona revision missing"))?;
-    let payload: SourceRevisionPayload =
-        serde_json::from_str(&revision.payload_json).map_err(store_failure)?;
+    let is_mandatory = |package: &str| {
+        mandatory
+            .as_ref()
+            .is_none_or(|mandatory| mandatory.contains(package))
+    };
+    let mut flows: Vec<_> = catalog
+        .into_iter()
+        .map(|flow| {
+            let mandatory = is_mandatory(&flow.package);
+            catalog_row(flow, mandatory)
+        })
+        .collect();
+    let Some((hash, payload)) = active else {
+        flows.sort_by(|a, b| a.package.cmp(&b.package));
+        return Ok(json!({"agent_id":agent.agent_id,"persona":null,"flows":flows}));
+    };
     let id = payload.manifest["id"].as_str().unwrap_or(&payload.role);
-    let mut references: Vec<CatalogFlowRef> = payload
+    let references: Vec<CatalogFlowRef> = payload
         .manifest
         .get("flows")
         .map(|flows| serde_json::from_value(flows.clone()))
         .transpose()
         .map_err(store_failure)?
         .unwrap_or_default();
-    references.sort_by(|a, b| a.package.cmp(&b.package));
 
     let bindings = if references
         .iter()
@@ -91,10 +125,6 @@ pub(super) fn list(
     } else {
         Vec::new()
     };
-    let mut flows = Vec::with_capacity(references.len());
-    let mandatory = mandatory_flows(&agent).map_err(|error| {
-        tracing::warn!(agent_id = %agent.agent_id, code = %error.code, "could not resolve configured persona flows");
-    }).ok();
     for reference in references {
         let version = i64::try_from(reference.version).map_err(store_failure)?;
         let registration = store
@@ -112,6 +142,7 @@ pub(super) fn list(
             template_id: mapped_id(&reference.package),
             package: reference.package,
             declared_version: reference.version,
+            package_version: None,
             kind: "instance",
             flow_ids: None,
             off: false,
@@ -181,18 +212,121 @@ pub(super) fn list(
             };
             instance_state(row.as_ref(), effective, registration.as_ref())
         };
-        let is_mandatory = mandatory
-            .as_ref()
-            .is_none_or(|mandatory| mandatory.contains(&flow.package));
-        flow.need = if is_mandatory {
-            "mandatory"
-        } else {
-            "optional"
-        };
-        flow.can_turn_off &= !is_mandatory && !flow.off;
+        let mandatory = is_mandatory(&flow.package);
+        flow.need = need(mandatory);
+        flow.can_turn_off &= !mandatory && !flow.off;
         flows.push(flow);
     }
+    flows.sort_by(|a, b| a.package.cmp(&b.package));
     Ok(json!({"agent_id":agent.agent_id,"persona":{"id":id,"sha256":hash},"flows":flows}))
+}
+
+fn need(mandatory: bool) -> &'static str {
+    if mandatory {
+        "mandatory"
+    } else {
+        "optional"
+    }
+}
+
+/// The Catalog flows of the active revision while the configured persona can't
+/// be resolved, for instance before the Catalog was read after a start. Their
+/// state is still known, but nothing says which switches are allowed.
+fn unresolved_catalog_flows(
+    store: &AlfonsoCoreStore,
+    agent_id: &str,
+    payload: &SourceRevisionPayload,
+) -> Result<Vec<CatalogFlow>, ErrorBody> {
+    use prefrontal_core_store::agent_configuration::ConfigurationItemKind;
+    use prefrontal_core_store::catalog_flow::{ListedFlow, Need};
+
+    let listed: Vec<ListedFlow> = payload
+        .manifest
+        .get("catalog_flows")
+        .map(|flows| serde_json::from_value(flows.clone()))
+        .transpose()
+        .map_err(store_failure)?
+        .unwrap_or_default();
+    if listed.is_empty() {
+        return Ok(Vec::new());
+    }
+    let status = store.catalog_flow_status(agent_id).map_err(store_failure)?;
+    let saved = store.agent_configuration(agent_id).map_err(store_failure)?;
+    Ok(listed
+        .into_iter()
+        .map(|flow| {
+            let choice = saved.as_ref().and_then(|row| {
+                row.items
+                    .iter()
+                    .find(|item| {
+                        item.kind == ConfigurationItemKind::Flow && item.item_id == flow.package
+                    })
+                    .map(|item| item.checked)
+            });
+            let mapped = mapped_id(&flow.package).unwrap_or_default();
+            let copy = status.get(&flow.package);
+            CatalogFlow {
+                wanted: flow.need == Need::Mandatory
+                    || choice.unwrap_or(flow.need == Need::Recommended),
+                package_version: None,
+                can_turn_on: false,
+                can_turn_off: false,
+                flow_ids: PersonaFlowCopy::Catalog {
+                    mapped_package: &mapped,
+                    agent_id,
+                    ensured: status.copy_is_ensured(&flow.package, &mapped),
+                }
+                .flow_ids(),
+                answer: copy.and_then(|copy| copy.state.clone()),
+                error: copy.and_then(|copy| copy.error.clone()),
+                template: copy.is_some_and(|copy| copy.template),
+                package: flow.package,
+            }
+        })
+        .collect())
+}
+
+fn catalog_row(flow: CatalogFlow, mandatory: bool) -> ListedFlow {
+    let (state, reason) = catalog_state(&flow);
+    ListedFlow {
+        need: need(mandatory),
+        can_turn_on: flow.can_turn_on,
+        can_turn_off: flow.can_turn_off,
+        template_id: mapped_id(&flow.package),
+        package: flow.package,
+        declared_version: 0,
+        package_version: flow.package_version,
+        kind: if flow.template {
+            "template"
+        } else {
+            "instance"
+        },
+        flow_ids: (!flow.template).then_some(flow.flow_ids),
+        off: !flow.wanted,
+        pinned_version: None,
+        state,
+        reason,
+    }
+}
+
+/// The state words of `agent.configuration` for this flow, in the words this
+/// list has always used.
+fn catalog_state(flow: &CatalogFlow) -> (&'static str, Option<String>) {
+    if !flow.wanted {
+        return ("off", None);
+    }
+    if let Some(error) = &flow.error {
+        return ("error", Some(error.clone()));
+    }
+    match flow.answer.as_deref() {
+        Some("ensured") => ("on", None),
+        Some("pending") => ("pending", Some("pending".into())),
+        Some(refused) => ("error", Some(refused.into())),
+        // Automations offers the flow as a template, which is all it does until
+        // the Fonso starts a copy itself.
+        None if flow.template => ("on", None),
+        None => ("pending", Some("awaiting_confirmation".into())),
+    }
 }
 
 pub fn is_bare_template(

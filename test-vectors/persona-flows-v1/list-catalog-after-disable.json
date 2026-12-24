@@ -1,0 +1,132 @@
+{
+  "frame": "response",
+  "reply": {
+    "result": {
+      "agent_id": "agent_sample_catalog",
+      "flows": [
+        {
+          "can_turn_off": false,
+          "can_turn_on": false,
+          "declared_version": 0,
+          "flow_ids": [
+            "example--flow-board-check_49d2d98164a5b9c7"
+          ],
+          "kind": "instance",
+          "need": "mandatory",
+          "off": false,
+          "package": "@example/flow-board-check",
+          "package_version": "1.2.0",
+          "pinned_version": null,
+          "reason": null,
+          "state": "on",
+          "template_id": "example--flow-board-check"
+        },
+        {
+          "can_turn_off": false,
+          "can_turn_on": true,
+          "declared_version": 0,
+          "flow_ids": [],
+          "kind": "instance",
+          "need": "optional",
+          "off": false,
+          "package": "@example/flow-calendar-check",
+          "pinned_version": null,
+          "reason": "not_installed",
+          "state": "error",
+          "template_id": "example--flow-calendar-check"
+        },
+        {
+          "can_turn_off": false,
+          "can_turn_on": true,
+          "declared_version": 0,
+          "flow_ids": [
+            "example--flow-daily-review_e410d96c733dc361"
+          ],
+          "kind": "instance",
+          "need": "optional",
+          "off": true,
+          "package": "@example/flow-daily-review",
+          "package_version": "1.2.0",
+          "pinned_version": null,
+          "reason": null,
+          "state": "off",
+          "template_id": "example--flow-daily-review"
+        },
+        {
+          "can_turn_off": true,
+          "can_turn_on": false,
+          "declared_version": 0,
+          "flow_ids": [],
+          "kind": "instance",
+          "need": "optional",
+          "off": false,
+          "package": "@example/flow-inbox-tidy",
+          "package_version": "1.2.0",
+          "pinned_version": null,
+          "reason": "pending",
+          "state": "pending",
+          "template_id": "example--flow-inbox-tidy"
+        },
+        {
+          "can_turn_off": false,
+          "can_turn_on": true,
+          "declared_version": 0,
+          "flow_ids": [],
+          "kind": "instance",
+          "need": "optional",
+          "off": true,
+          "package": "@example/flow-release-notes",
+          "package_version": "1.2.0",
+          "pinned_version": null,
+          "reason": null,
+          "state": "off",
+          "template_id": "example--flow-release-notes"
+        },
+        {
+          "can_turn_off": true,
+          "can_turn_on": false,
+          "declared_version": 0,
+          "kind": "template",
+          "need": "optional",
+          "off": false,
+          "package": "@example/flow-watch-folder",
+          "package_version": "1.2.0",
+          "pinned_version": null,
+          "reason": null,
+          "state": "on",
+          "template_id": "example--flow-watch-folder"
+        },
+        {
+          "can_turn_off": true,
+          "can_turn_on": false,
+          "declared_version": 0,
+          "flow_ids": [],
+          "kind": "instance",
+          "need": "optional",
+          "off": false,
+          "package": "@example/flow-weekly-digest",
+          "package_version": "1.2.0",
+          "pinned_version": null,
+          "reason": "param_required",
+          "state": "error",
+          "template_id": "example--flow-weekly-digest"
+        }
+      ],
+      "persona": {
+        "id": "example.persona-automations",
+        "sha256": "0b929f9ecc6bebbe4ec9525fb80987ab7212cf69833fbb39b8d12c32e44fdd1c"
+      }
+    }
+  },
+  "request": {
+    "method": "persona.flows.list",
+    "params": {
+      "agent": "agent_sample_catalog"
+    }
+  },
+  "route": {
+    "operator_app": "alfonso-desktop",
+    "principal": "direct",
+    "surface": "management"
+  }
+}

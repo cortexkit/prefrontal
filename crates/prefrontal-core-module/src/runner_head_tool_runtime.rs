@@ -1862,7 +1862,24 @@ pub(super) async fn room_wait(
         if finish {
             params["finish"] = json!(true);
         }
-        let reply = room_wait_step(state, route, params, &mut continuation)?;
+        let reply =
+            room_wait_step(state, route, params, &mut continuation).map_err(|mut error| {
+                // The step holds only the encoded id, so a title is matched
+                // here, against what the caller wrote.
+                if tool == "room" && error.code == "not_found" {
+                    let caller = prefrontal_core::rooms::types::RoomIdentity::new(
+                        &route.harness,
+                        &route.session,
+                    );
+                    let given = args["room_id"].as_str().unwrap_or_default();
+                    if let Some(message) =
+                        crate::dispatch::room_ids::message(&state.store, &caller, given)
+                    {
+                        error.message = message;
+                    }
+                }
+                error
+            })?;
         if let Some(text) = reply["rendered_text"].as_str() {
             return Ok(ProgramReply::text(text.to_owned()));
         }

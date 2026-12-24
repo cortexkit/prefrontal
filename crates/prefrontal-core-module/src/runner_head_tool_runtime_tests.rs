@@ -3402,6 +3402,65 @@ async fn quiet_room_for(
 }
 
 #[tokio::test]
+async fn a_rooms_name_instead_of_its_id_is_refused_with_the_id_of_the_callers_own_room() {
+    let f = Fixture::new(&["room", "room_wait"]).await;
+    let mut module = ModuleHarness::start(|_| f.handler.clone(), std::iter::empty()).await;
+    let route = f.bind(&mut module, RUNNER, 963).await;
+    let (room, _) = quiet_room(&f, &mut module, route, "named-room").await;
+    // The caller isn't in either of these rooms, one of which has the same name.
+    let create = |id: &str, title: &str, chair: &str| {
+        let input = json!({"roomId":id, "mode":"channel", "title":title, "invitees":[]});
+        f.state
+            .store
+            .create_room_with_events(
+                &RoomIdentity::new("opencode", chair),
+                &serde_json::from_value(input).unwrap(),
+            )
+            .unwrap();
+    };
+    create("rm_other_quiet", "Quiet room", "ses_stranger");
+    create("rm_secret", "Secret plans", "ses_stranger");
+    let listed = "shows your rooms with their ids.";
+    let named =
+        format!("No room has the id \"Quiet room\". The room \"Quiet room\" has the id {room}.");
+    let unknown =
+        |given: &str| format!("No room has the id \"{given}\". room(action=\"list\") {listed}");
+    let refused = async |module: &mut ModuleHarness, given: &str| {
+        let mut texts = Vec::new();
+        for (tool, args) in [
+            ("room_wait", json!({"room_id": given, "budget_ms": 0})),
+            (
+                "room",
+                json!({"action": "post", "room_id": given, "text": "hello"}),
+            ),
+            ("room", json!({"action": "join", "room_id": given})),
+        ] {
+            let (_, reply) = call(module, route, tool, args).await;
+            assert_eq!(reply["isError"], true, "{reply}");
+            assert_eq!(reply["errorCode"], "not_found", "{reply}");
+            texts.push(reply["content"][0]["text"].as_str().unwrap().to_owned());
+        }
+        texts
+    };
+    for text in refused(&mut module, "Quiet room").await {
+        assert!(text.contains(&named), "{text}");
+        assert!(!text.contains("rm_other_quiet"), "{text}");
+    }
+    for given in ["Secret plans", "rm_missing"] {
+        for text in refused(&mut module, given).await {
+            assert!(text.contains(&unknown(given)), "{text}");
+            assert!(!text.contains("rm_secret"), "{text}");
+        }
+    }
+    // With two rooms of that name, one id would be a guess.
+    create("rm_second_quiet", "Quiet room", "ses_caller");
+    for text in refused(&mut module, "Quiet room").await {
+        assert!(text.contains(&unknown("Quiet room")), "{text}");
+    }
+    module.shutdown().await;
+}
+
+#[tokio::test]
 async fn a_runner_heads_room_wait_cancel_releases_the_call() {
     let f = Fixture::new(&["room", "room_wait"]).await;
     let mut module = ModuleHarness::start(|_| f.handler.clone(), std::iter::empty()).await;

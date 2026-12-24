@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use prefrontal_core_store::agent_registry::AgentRow;
+use prefrontal_core_store::catalog_flow::mapped_id;
 use prefrontal_core_store::flow_instance::{instance_flow_id, InstanceOverride};
 use prefrontal_core_store::{AlfonsoCoreStore, CoreStoreError};
 use serde::Deserialize;
@@ -40,6 +41,74 @@ pub fn operations() -> Vec<ManagementOperation> {
             description: None,
         })
         .collect()
+}
+
+/// The flows of the persona a Fonso is configured with.
+#[derive(Default)]
+pub struct ConfiguredFlows {
+    pub mandatory: BTreeSet<String>,
+    pub catalog: Vec<CatalogFlow>,
+}
+
+/// One flow package that the configured persona lists by its Catalog name,
+/// with the switches `agent.configuration` offers for it. The person's saved
+/// choice and Automations' last answer decide it; it has no flow instance row.
+pub struct CatalogFlow {
+    pub package: String,
+    /// The version active on this computer, while the package is installed.
+    pub package_version: Option<String>,
+    /// The persona, the person's choice or an ability wants a copy to run.
+    pub wanted: bool,
+    pub can_turn_on: bool,
+    pub can_turn_off: bool,
+    pub flow_ids: Vec<String>,
+    /// Automations' last answer about the copy.
+    pub answer: Option<String>,
+    pub error: Option<String>,
+    pub template: bool,
+}
+
+/// An override of a Catalog flow. `agent.configure` holds that choice, so the
+/// caller makes the change there instead of in a flow instance row.
+#[derive(Debug)]
+pub struct CatalogFlowOverride {
+    pub agent_id: String,
+    /// The package as the request named it, for the reply.
+    pub requested: String,
+    pub package: String,
+    pub mandatory: bool,
+    pub value: InstanceOverride,
+}
+
+impl CatalogFlowOverride {
+    /// The reply of an override whose change `agent.configure` has stored.
+    pub fn reply(&self) -> Value {
+        let mapped = mapped_id(&self.package).unwrap_or_else(|| self.package.clone());
+        let action = if matches!(self.value, InstanceOverride::Disabled) {
+            "remove"
+        } else {
+            "ensure"
+        };
+        json!({
+            "agent": self.agent_id,
+            "package": self.requested,
+            "flow_id": instance_flow_id(&mapped, &self.agent_id),
+            "flows": [{"action": action, "package": self.requested, "reason": null, "state": "queued"}],
+        })
+    }
+}
+
+#[derive(Debug)]
+pub enum Served {
+    Reply(Value),
+    CatalogOverride(CatalogFlowOverride),
+}
+
+pub fn flow_mandatory() -> ErrorBody {
+    ErrorBody::new(
+        "flow_mandatory",
+        "This flow is mandatory for this Fonso's persona, so it can't be turned off. Nothing was changed.",
+    )
 }
 
 fn invalid(message: impl Into<String>) -> ErrorBody {
@@ -125,6 +194,9 @@ fn resolve_agent(
 }
 
 fn validate_package(package: &str) -> Result<(), ErrorBody> {
+    if mapped_id(package).is_some() {
+        return Ok(());
+    }
     if package.is_empty()
         || package.len() > 46
         || !package
@@ -178,49 +250,72 @@ impl OverrideRequest {
 /// Change an existing instance. Agent names resolve to stable ids before the
 /// ownership comparison, so a display name cannot bypass or defeat ownership.
 /// This reply reports queued work; persona.flows.list reads the resulting state.
-pub fn override_instance(
+fn override_instance<'a>(
     store: &AlfonsoCoreStore,
-    reconciler: &Arc<FlowReconciler>,
-    mandatory_flows: impl FnOnce(&AgentRow) -> Result<BTreeSet<String>, ErrorBody>,
+    require_reconciler: impl FnOnce() -> Result<&'a Arc<FlowReconciler>, ErrorBody>,
+    configured_flows: impl FnOnce(&AgentRow) -> Result<ConfiguredFlows, ErrorBody>,
     caller: Caller<'_>,
     params: Value,
     now: i64,
-) -> Result<Value, ErrorBody> {
+) -> Result<Served, ErrorBody> {
     let caller = subject(store, caller)?;
     let (request, value) = OverrideRequest::decode(params)?;
     let agent = resolve_agent(store, caller, &request.agent)?;
-    if matches!(value, InstanceOverride::Disabled)
-        && mandatory_flows(&agent)?.contains(&request.package)
-    {
-        return Err(ErrorBody::new(
-            "flow_mandatory",
-            "This flow is mandatory for this Fonso's persona, so it can't be turned off. Nothing was changed.",
-        ));
+    let configured = configured_flows(&agent);
+    let catalog = if mapped_id(&request.package).is_some() {
+        Some(request.package.clone())
+    } else {
+        // A list row also names a Catalog flow by the id Automations knows it
+        // under. A row written for that id would change nothing.
+        configured.as_ref().ok().and_then(|flows| {
+            flows
+                .catalog
+                .iter()
+                .find(|flow| mapped_id(&flow.package).as_deref() == Some(&request.package))
+                .map(|flow| flow.package.clone())
+        })
+    };
+    if let Some(package) = catalog {
+        return Ok(Served::CatalogOverride(CatalogFlowOverride {
+            mandatory: configured.is_ok_and(|flows| flows.mandatory.contains(&package)),
+            agent_id: agent.agent_id,
+            requested: request.package,
+            package,
+            value,
+        }));
     }
+    if matches!(value, InstanceOverride::Disabled)
+        && configured?.mandatory.contains(&request.package)
+    {
+        return Err(flow_mandatory());
+    }
+    let reconciler = require_reconciler()?;
     let agent = agent.agent_id;
     let flow_id = instance_flow_id(&request.package, &agent);
     store
         .set_flow_instance_override(&flow_id, value, now)
         .map_err(store_error)?;
     let flows = flow_reconcile::override_changed(reconciler, &agent)?;
-    Ok(json!({"agent":agent,"package":request.package,"flow_id":flow_id,"flows":flows}))
+    Ok(Served::Reply(
+        json!({"agent":agent,"package":request.package,"flow_id":flow_id,"flows":flows}),
+    ))
 }
 
 pub fn dispatch<'a>(
     store: &AlfonsoCoreStore,
     require_reconciler: impl FnOnce() -> Result<&'a Arc<FlowReconciler>, ErrorBody>,
-    mandatory_flows: impl FnOnce(&AgentRow) -> Result<BTreeSet<String>, ErrorBody>,
+    configured_flows: impl FnOnce(&AgentRow) -> Result<ConfiguredFlows, ErrorBody>,
     caller: Caller<'_>,
     method: &str,
     params: Value,
     now: i64,
-) -> Result<Value, ErrorBody> {
+) -> Result<Served, ErrorBody> {
     match method {
-        OP_LIST => list::list(store, mandatory_flows, caller, params, now),
+        OP_LIST => list::list(store, configured_flows, caller, params, now).map(Served::Reply),
         OP_OVERRIDE => override_instance(
             store,
-            require_reconciler()?,
-            mandatory_flows,
+            require_reconciler,
+            configured_flows,
             caller,
             params,
             now,
@@ -252,6 +347,13 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_millis() as i64
+    }
+
+    fn reply(served: Served) -> Value {
+        match served {
+            Served::Reply(reply) => reply,
+            Served::CatalogOverride(change) => panic!("not a plain flow: {change:?}"),
+        }
     }
 
     struct Fixture {
@@ -406,7 +508,7 @@ mod tests {
                         .active_persona_revision(&format!("agent:{}", agent.agent_id))
                         .unwrap()
                     else {
-                        return Ok(BTreeSet::new());
+                        return Ok(ConfiguredFlows::default());
                     };
                     let revision = self.store.persona_revision(&hash).unwrap().unwrap();
                     let payload: SourceRevisionPayload =
@@ -420,19 +522,23 @@ mod tests {
                                 .unwrap_or_else(|| json!([])),
                         )
                         .unwrap();
-                    Ok(flows
-                        .into_iter()
-                        .filter(|flow| {
-                            flow.need == crate::persona::manifest::PersonaNeed::Mandatory
-                        })
-                        .map(|flow| flow.package)
-                        .collect())
+                    Ok(ConfiguredFlows {
+                        mandatory: flows
+                            .into_iter()
+                            .filter(|flow| {
+                                flow.need == crate::persona::manifest::PersonaNeed::Mandatory
+                            })
+                            .map(|flow| flow.package)
+                            .collect(),
+                        catalog: Vec::new(),
+                    })
                 },
                 Caller::Session(actor.as_ref()),
                 method,
                 params,
                 now(),
             )
+            .map(reply)
         }
 
         fn override_as(
@@ -1039,7 +1145,7 @@ mod tests {
         f.installed(&a, 1).await;
         let actor = AuthenticatedActor::from_route_session(Some("alpha"));
         let call =
-            |method, resolver: fn(&AgentRow) -> Result<BTreeSet<String>, ErrorBody>, params| {
+            |method, resolver: fn(&AgentRow) -> Result<ConfiguredFlows, ErrorBody>, params| {
                 dispatch(
                     &f.store,
                     || Ok(&f.r),
@@ -1049,9 +1155,15 @@ mod tests {
                     params,
                     now(),
                 )
+                .map(reply)
             };
         // The applied persona is optional, but the configured persona has changed.
-        let configured = |_: &AgentRow| Ok(BTreeSet::from(["dark-wake".to_owned()]));
+        let configured = |_: &AgentRow| {
+            Ok(ConfiguredFlows {
+                mandatory: BTreeSet::from(["dark-wake".to_owned()]),
+                catalog: Vec::new(),
+            })
+        };
         let error = call(
             OP_OVERRIDE,
             configured,

@@ -3,7 +3,7 @@
 
 pub use prefrontal_core_store::inbox::runner_delivery::Group;
 pub use prefrontal_core_store::inbox::runner_delivery::{
-    carries_person_words, group, urgent_worker_notice,
+    carries_person_words, claimed_group, group, urgent_worker_notice,
 };
 
 #[cfg(test)]

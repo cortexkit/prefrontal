@@ -727,3 +727,108 @@ async fn generated_delivery_peer_message_persists_and_writes_its_wake_record() {
     assert_eq!(id.len(), 19);
     assert_peer_wake(f, &id, body, body).await;
 }
+
+/// A turn can last for hours. A low-urgency message waits its hour for the
+/// target to be idle, then rides the next tool result. An earlier message that
+/// the runner keeps until the turn ends doesn't hold it back.
+#[tokio::test]
+async fn an_hour_old_low_message_rides_the_running_turns_next_tool_result() {
+    use super::{ManualAdapter, Observer};
+    use crate::inbox::scheduler::{InboxAdapter, InboxScheduler, TargetKind};
+    use crate::session_activity::{SessionActivity, SessionActivityTracker};
+    use prefrontal_core_store::inbox::runner_delivery::MAX_LOW_DEFER_MS;
+    use prefrontal_core_store::inbox::RUNNER_HEAD_ADAPTER;
+    use std::sync::Arc;
+
+    const MINUTE: i64 = 60_000;
+    let f = peer_fixture();
+    let binding = f.store.runner_head_binding(RECIPIENT).unwrap().unwrap();
+    let tracker = Arc::new(SessionActivityTracker::default());
+    let scheduler = InboxScheduler::new(
+        f.store.clone(),
+        Arc::new(Observer { idle: false }),
+        Arc::new(crate::inbox::family_a::CoreTemplates::new(f.store.clone())),
+        Arc::new(crate::inbox::family_f::OperationalReadiness::new(
+            f.store.clone(),
+            tracker.clone(),
+        )),
+    )
+    .with_adapter(
+        TargetKind::Head,
+        RUNNER_HEAD_ADAPTER,
+        Arc::new(ManualAdapter(Some(f.adapter.clone()))),
+    );
+    let observe = |busy: bool, at: i64| {
+        let state = if busy {
+            SessionActivity::Busy
+        } else {
+            SessionActivity::Idle
+        };
+        tracker
+            .begin_probe(&binding.native_session)
+            .refresh(Some(state), at);
+        assert!(f
+            .store
+            .record_runner_head_observation(
+                &binding,
+                &prefrontal_core_store::runner_head::RunnerHeadObservation {
+                    busy: Some(busy),
+                    current_run: busy.then(|| "running-turn".into()),
+                    last_turn_end_ms: (!busy).then_some(at),
+                    observed_at_ms: Some(at),
+                    ..Default::default()
+                }
+            )
+            .unwrap());
+    };
+    let target = InboxTarget::Head(RECIPIENT.into());
+    let claim = |at: i64| scheduler.claim_target(&target, false, at).unwrap().ok();
+    let marker = |attempt: &InboxAttempt| {
+        attempt.wire_request.as_ref().unwrap()["_core_inbox_delivery"].clone()
+    };
+
+    let first = "pm_1111111111111111";
+    enqueue_room_notice(&f, first, "Read this some time", PeerMessageUrgency::Low);
+    let sent = pending_peer(&f, first).created_at_ms;
+    observe(false, sent);
+    assert!(claim(sent + MINUTE - 1).is_none());
+    let pending = claim(sent + MINUTE).expect("idle for a minute");
+    let DeliveryOutcome::Sent { attempt_id } = scheduler.deliver(pending, sent + MINUTE).unwrap()
+    else {
+        panic!("expected a send")
+    };
+    let idle = f.store.inbox_attempt(&attempt_id).unwrap().unwrap();
+    assert_eq!(marker(&idle), "q");
+    f.adapter.deliver(idle).await;
+
+    observe(true, sent + 2 * MINUTE);
+    let second = "pm_2222222222222222";
+    enqueue_room_notice(&f, second, "And this", PeerMessageUrgency::Low);
+    let item = pending_peer(&f, second);
+    let sent = item.source["sent_at_ms"]
+        .as_i64()
+        .unwrap_or(item.created_at_ms);
+    assert!(claim(sent + 59 * MINUTE).is_none());
+    assert_eq!(MAX_LOW_DEFER_MS, 60 * MINUTE);
+    let at = sent + 60 * MINUTE;
+    let pending = claim(at).expect("an hour old");
+    let DeliveryOutcome::Sent { attempt_id } = scheduler.deliver(pending, at).unwrap() else {
+        panic!("expected a send")
+    };
+    let busy = f.store.inbox_attempt(&attempt_id).unwrap().unwrap();
+    assert_eq!(marker(&busy), "r");
+    assert_eq!(f.item(&item.item_id).state, ItemState::InFlight);
+
+    // The marker follows the time of the claim, not the time it is asked for.
+    let mut earlier = busy.clone();
+    let bytes = earlier.bytes.clone().unwrap();
+    let again = |attempt: &InboxAttempt| {
+        f.adapter
+            .wire_request_for_items(attempt, &bytes, std::slice::from_ref(&item))
+            ["_core_inbox_delivery"]
+            .clone()
+    };
+    assert_eq!(again(&busy), "r");
+    earlier.created_at_ms = at - 1;
+    assert_eq!(again(&earlier), "q");
+}

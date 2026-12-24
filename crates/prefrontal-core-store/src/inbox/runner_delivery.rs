@@ -4,6 +4,11 @@
 use cortexkit_role_agent_inbox::post::Attention;
 use serde_json::Value;
 
+use super::InboxItem;
+
+/// The longest a low-urgency peer message waits for its target to be idle.
+pub const MAX_LOW_DEFER_MS: i64 = 3_600_000;
+
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum Group {
     Quiet,
@@ -43,8 +48,36 @@ pub fn wakes_next_step(family: &str, source: &Value) -> bool {
         || group(family, source, Attention::Wake) == Some(Group::NextStep)
 }
 
-/// Classify item-producing families using their own source fields. Unknown
-/// module families keep the runner's ordinary queue behavior.
+/// When a peer message was sent. Messages stored before the source recorded it
+/// count from their inbox item.
+pub fn peer_sent_at(item: &InboxItem) -> i64 {
+    item.source["sent_at_ms"]
+        .as_i64()
+        .unwrap_or(item.created_at_ms)
+}
+
+pub fn low_wait_is_over(sent_at_ms: i64, now_ms: i64) -> bool {
+    now_ms.saturating_sub(sent_at_ms) >= MAX_LOW_DEFER_MS
+}
+
+/// The group an item is delivered in when an attempt claims it at
+/// `claimed_at_ms`. A turn can last for hours, so a low-urgency message that has
+/// waited its hour goes with the next tool result, like a medium one. Admission
+/// and the send both ask with the attempt's claim time, so they agree and a
+/// repeated send keeps its place.
+pub fn claimed_group(item: &InboxItem, claimed_at_ms: i64) -> Option<Group> {
+    let group = group(&item.family, &item.source, item.notice.attention);
+    if item.family == "peer_message"
+        && group == Some(Group::Quiet)
+        && low_wait_is_over(peer_sent_at(item), claimed_at_ms)
+    {
+        return Some(Group::ToolResult);
+    }
+    group
+}
+
+/// Classify item-producing families using their own source fields. A peer
+/// message's age also counts, see [`claimed_group`]. Unknown module families keep the runner's ordinary queue behavior.
 pub fn group(family: &str, source: &Value, attention: Attention) -> Option<Group> {
     Some(match family {
         // Blocking tool-permission head asks use ask_wake too. A worker's

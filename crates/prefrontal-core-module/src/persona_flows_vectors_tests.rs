@@ -19,6 +19,8 @@ use std::collections::BTreeMap;
 use subc_client_rs::test_support::ModuleHarness;
 
 const AGENT: &str = "agent_sample_sage";
+const CATALOG_AGENT: &str = "agent_sample_catalog";
+const PRIVATE_AGENT: &str = "agent_sample_private";
 const ACTIVE: &str = "sample-calendar";
 const OFF: &str = "sample-cleanup";
 const MANDATORY_ON: &str = "sample-mandatory";
@@ -237,13 +239,112 @@ fn assert_states(sample: &Value, active_state: &str) {
     }
 }
 
+/// A Fonso with a Catalog persona and one with a private persona built on it.
+/// Automations answered for each of their flows the same way.
+async fn seed_catalog_agents(state: &crate::CoreState, root: &Path) {
+    use prefrontal_core_module::persona_selection_test_support::{
+        automations_persona_pins, catalog_fixture, give_automations_persona, seed_flow_answers,
+        uninstall_missing_flow,
+    };
+
+    let pins = automations_persona_pins(root);
+    let catalog = catalog_fixture(&state.manager, root);
+    catalog.publish(3, &pins).await;
+    for (agent, session, private) in [
+        (CATALOG_AGENT, "sample-catalog-session", false),
+        (PRIVATE_AGENT, "sample-private-session", true),
+    ] {
+        state
+            .store
+            .seed_board_boot_agent_for_tests(agent, session, AgentRole::Head)
+            .unwrap();
+        give_automations_persona(&state.store, &catalog.consumer, agent, private);
+        seed_flow_answers(&state.store, agent);
+    }
+    uninstall_missing_flow(&catalog, &pins).await;
+}
+
+async fn catalog_samples(
+    module: &mut ModuleHarness,
+    desktop: RouteHandle,
+    label: &Value,
+    samples: &mut BTreeMap<&'static str, Value>,
+) {
+    use desktop_operator_vectors::exchange;
+    use prefrontal_core_module::persona_selection_test_support::{
+        ENSURED_FLOW, MANDATORY_FLOW, PRIVATE_FLOW,
+    };
+
+    let state_of = |sample: &Value, package: &str| {
+        let flows = sample["reply"]["result"]["flows"].as_array().unwrap();
+        let row = flows.iter().find(|row| row["package"] == package).unwrap();
+        row["state"].as_str().unwrap().to_owned()
+    };
+    for (file, agent) in [
+        ("list-catalog.json", CATALOG_AGENT),
+        ("list-private.json", PRIVATE_AGENT),
+    ] {
+        let list = exchange(module, desktop, label, OP_LIST, json!({"agent":agent})).await;
+        assert_eq!(list["frame"], "response", "{list}");
+        assert_eq!(state_of(&list, ENSURED_FLOW), "on", "{list}");
+        if agent == PRIVATE_AGENT {
+            assert_eq!(state_of(&list, PRIVATE_FLOW), "pending", "{list}");
+        }
+        samples.insert(file, list);
+    }
+    for (file, after, change, state) in [
+        (
+            "override-catalog-disable.json",
+            "list-catalog-after-disable.json",
+            "disabled",
+            "off",
+        ),
+        (
+            "override-catalog-clear.json",
+            "list-catalog-after-clear.json",
+            "clear",
+            "on",
+        ),
+    ] {
+        let params = json!({"agent":CATALOG_AGENT,"package":ENSURED_FLOW,change:true});
+        let sample = exchange(module, desktop, label, OP_OVERRIDE, params).await;
+        assert_eq!(sample["frame"], "response", "{sample}");
+        samples.insert(file, sample);
+        let params = json!({"agent":CATALOG_AGENT});
+        let list = exchange(module, desktop, label, OP_LIST, params).await;
+        assert_eq!(state_of(&list, ENSURED_FLOW), state, "{list}");
+        samples.insert(after, list);
+    }
+    for (file, package, change, code) in [
+        (
+            "refused-catalog-mandatory-flow.json",
+            MANDATORY_FLOW,
+            ("disabled", json!(true)),
+            "flow_mandatory",
+        ),
+        (
+            "refused-catalog-pin.json",
+            ENSURED_FLOW,
+            ("pin_version", json!(1)),
+            "pin_not_supported",
+        ),
+    ] {
+        let params = json!({"agent":CATALOG_AGENT,"package":package,change.0:change.1});
+        let sample = exchange(module, desktop, label, OP_OVERRIDE, params).await;
+        assert_eq!(sample["frame"], "error", "{sample}");
+        assert_eq!(sample["reply"]["code"], code, "{sample}");
+        samples.insert(file, sample);
+    }
+}
+
 #[tokio::test]
 async fn persona_flows_vectors_match_real_serving_handler() {
     use desktop_operator_vectors::exchange;
 
-    let (handler, _) = bind_identity_tests::initialized_handler_at();
+    let (handler, root) = bind_identity_tests::initialized_handler_at();
     let state = handler.state().unwrap();
     seed(&state.store);
+    seed_catalog_agents(&state, &root).await;
     let mut module = ModuleHarness::start(|_| handler.clone(), std::iter::empty()).await;
     let desktop = module
         .bind_route(operator_app_authority::desktop_bind_request(
@@ -409,6 +510,8 @@ async fn persona_flows_vectors_match_real_serving_handler() {
     )
     .await;
     assert_eq!(sample["frame"], "response", "{sample}");
+
+    catalog_samples(&mut module, desktop, &desktop_label, &mut samples).await;
 
     module.shutdown().await;
     check_samples(samples);

@@ -62,16 +62,18 @@ pub fn enqueue_room_notice_for_agent(
     .map(|_| ())
     .map_err(|e| e.message)
 }
+use prefrontal_core_store::inbox::runner_delivery::{
+    low_wait_is_over, peer_sent_at, MAX_LOW_DEFER_MS,
+};
 use prefrontal_core_store::{inbox::InboxItem, AlfonsoCoreStore};
 use serde_json::{Map, Value};
 use std::sync::Arc;
 
 pub const LOW_URGENCY_QUIET_MS: i64 = 60_000;
-pub const MAX_LOW_DEFER_MS: i64 = 3_600_000;
 
 pub fn peer_ready(urgency: &str, sent: i64, quiet_since: Option<i64>, now: i64) -> bool {
     urgency != "low"
-        || now.saturating_sub(sent) >= MAX_LOW_DEFER_MS
+        || low_wait_is_over(sent, now)
         || quiet_since.is_some_and(|since| now.saturating_sub(since) >= LOW_URGENCY_QUIET_MS)
 }
 
@@ -116,17 +118,13 @@ impl FamilyReadiness for PeerReadiness {
             .and_then(|(activity, since)| (activity == SessionActivity::Idle).then_some(since));
         if peer_ready(
             item.source["urgency"].as_str().unwrap_or("medium"),
-            item.source["sent_at_ms"]
-                .as_i64()
-                .unwrap_or(item.created_at_ms),
+            peer_sent_at(item),
             quiet_since,
             now,
         ) {
             Readiness::Ready
         } else {
-            let sent = item.source["sent_at_ms"]
-                .as_i64()
-                .unwrap_or(item.created_at_ms);
+            let sent = peer_sent_at(item);
             let at = quiet_since
                 .map(|since| since.saturating_add(LOW_URGENCY_QUIET_MS))
                 .into_iter()

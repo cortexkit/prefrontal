@@ -2360,8 +2360,20 @@
             "type": "boolean"
           },
           "lane": {
-            "description": "show only: render one lane by exact title or id.",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 20,
+                "minItems": 1,
+                "type": "array"
+              }
+            ],
+            "description": "show only: render only these lanes, by exact title or id; one or a list"
           },
           "offset": {
             "description": "Byte offset to continue from, copied from the previous page's continuation.",
@@ -2400,9 +2412,9 @@
       "module": "prefrontal",
       "name": "board",
       "result_format": "tool-result/v1",
-      "schema_digest": "eb6517089f7bca3f7c7ea4cea4c39e999f3f9a123928e40eb86c0e09bef89367",
+      "schema_digest": "fc01b6598a912f79a0374f458b9e4d747eb62a502b6cb803f1dcdf453d0c3826",
       "semantics": 1,
-      "version": "1.2.1"
+      "version": "1.3.0"
     },
     "code_search": {
       "capabilities": [
@@ -3213,7 +3225,7 @@
             "type": "string"
           },
           "urgency": {
-            "description": "high | medium (default) | low",
+            "description": "high: reaches the target at its next step, even while a command runs; medium (default): with its next tool result, or about a minute after it arrives when it's idle; low: when it has been idle for a minute, at the latest with its next tool result after an hour",
             "type": "string"
           }
         },
@@ -3227,7 +3239,7 @@
       "result_format": "tool-result/v1",
       "schema_digest": "fd7251a7343b1b088bfa7dc3c1a8014b74a3083c4796b38b77f971772113e3ca",
       "semantics": 1,
-      "version": "1.1.1"
+      "version": "1.1.2"
     },
     "read": {
       "capabilities": [
@@ -4052,7 +4064,7 @@
             "type": "string"
           },
           "offset": {
-            "description": "show: paging offset for a long message or answer",
+            "description": "show: where to continue a long message or answer, or the line to resume a single-file diff from",
             "maximum": 9007199254740991,
             "minimum": 0,
             "type": "integer"

@@ -375,13 +375,14 @@ async fn a_claimed_session_gives_a_plain_program_nothing() {
     assert_eq!(bound_session(Some(&head)), Some(head.session.as_str()));
 
     let list = |route: &RouteContext| {
-        state.manager.flows.dispatch_persona_flows(
+        futures_util::FutureExt::now_or_never(state.manager.dispatch_persona_flows(
             "persona.flows.list",
             json!({"agent": agent}),
             bound_session(Some(route)),
             operator_app_authority::operator_route(Some(route)),
-            |agent| state.manager.configured_mandatory_flows(agent),
-        )
+            crate::app_operation::agent_configuration_app::admitted(Some(route)),
+        ))
+        .expect("the list waits for nothing")
     };
     let refused = list(&claimed).unwrap_err();
     assert_eq!(refused.code, "unauthorized");

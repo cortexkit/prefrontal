@@ -78,7 +78,7 @@ mod route_binding;
 pub use crate::op_error::OpError;
 pub(crate) use ask_evidence::ask_route_project_id;
 pub(crate) use campaign_recovery_answer::unseen_refusal as campaign_ask_unseen_refusal;
-pub(crate) use rooms::{canonical_room_id, read_wire};
+pub(crate) use rooms::{canonical_room_id, read_wire, room_ids};
 pub(crate) use route_binding::{
     encode_room_last_route, RoomDispatchResult, RoomHintRetire, RouteBindingSnapshot,
 };
@@ -686,10 +686,13 @@ mod rooms {
     mod auto_rsvp;
     mod operations;
     mod operator;
+    pub(crate) mod room_ids;
     mod stage_grant;
     mod wait_reads;
     pub use operations::operations;
     use prefrontal_core_store::room_hub::{HubRoomCommand, RoomPostAdmission};
+    pub(crate) use room_ids::canonical_room_id;
+    pub use room_ids::dispatch_with_attestation;
     use stage_grant::decode_grant_input;
 
     fn room_err(e: RoomStoreError) -> OpError {
@@ -1076,27 +1079,6 @@ mod rooms {
             }
         }
         Some(format!("{prefix}_{encoded}"))
-    }
-
-    /// A room minted from a host call id stores that id percent-encoded, so a
-    /// caller holding the decoded spelling (`rm_x:1`) would miss the stored
-    /// `rm_x%3A1`. Encode exactly the bytes `encoded_resource_id` encodes and
-    /// keep existing `%XX` sequences, which leaves stored ids unchanged.
-    pub(crate) fn canonical_room_id(room_id: &str) -> String {
-        let mut canonical = String::with_capacity(room_id.len());
-        for byte in room_id.bytes() {
-            if byte.is_ascii_alphanumeric()
-                || matches!(
-                    byte,
-                    b'-' | b'_' | b'.' | b'!' | b'~' | b'*' | b'\'' | b'(' | b')' | b'%'
-                )
-            {
-                canonical.push(byte as char);
-            } else {
-                canonical.push_str(&format!("%{byte:02X}"));
-            }
-        }
-        canonical
     }
 
     const ROOM_ACTIONS: &str = "create, invite, join, post, leave, adjourn, list";
@@ -2111,7 +2093,7 @@ mod rooms {
         }))
     }
 
-    pub fn dispatch_with_attestation(
+    fn dispatch_operation(
         op_name: &str,
         params: Value,
         store: &SharedStore,

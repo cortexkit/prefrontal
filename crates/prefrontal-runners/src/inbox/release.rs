@@ -717,6 +717,7 @@ impl ReleaseDriver {
                         .iter()
                         .filter(|item| bodies[&item.item_id].is_some()),
                     layout.counted.is_empty(),
+                    attempt.created_at_ms,
                 );
                 if required.is_some() {
                     runner_head::mark_account_continuation_delivery(&mut wire_request);

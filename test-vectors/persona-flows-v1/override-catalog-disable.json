@@ -1,0 +1,31 @@
+{
+  "frame": "response",
+  "reply": {
+    "result": {
+      "agent": "agent_sample_catalog",
+      "flow_id": "example--flow-daily-review_e410d96c733dc361",
+      "flows": [
+        {
+          "action": "remove",
+          "package": "@example/flow-daily-review",
+          "reason": null,
+          "state": "queued"
+        }
+      ],
+      "package": "@example/flow-daily-review"
+    }
+  },
+  "request": {
+    "method": "persona.flows.override",
+    "params": {
+      "agent": "agent_sample_catalog",
+      "disabled": true,
+      "package": "@example/flow-daily-review"
+    }
+  },
+  "route": {
+    "operator_app": "alfonso-desktop",
+    "principal": "direct",
+    "surface": "management"
+  }
+}

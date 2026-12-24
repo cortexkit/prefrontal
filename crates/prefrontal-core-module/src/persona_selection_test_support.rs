@@ -88,15 +88,40 @@ pub fn seed_applied_head_persona(store: &prefrontal_core_store::AlfonsoCoreStore
     use prefrontal_base::{
         catalog_install::InstalledPackages, persona::catalog::loader::DEFAULT_HEAD_PERSONA,
     };
-    use prefrontal_core_store::{
-        catalog_plan::Signature, PersonaActivationInput, PersonaPointerWrite, PersonaRevisionWrite,
-    };
+    use prefrontal_core_store::catalog_plan::Signature;
 
     let installed = InstalledPackages::from_test_head_manifest(include_str!(
         "agent_configuration/configuration-fixture.md"
     ));
     let persona = installed.persona(DEFAULT_HEAD_PERSONA).unwrap();
-    let revision = persona.revision();
+    activate_revision(store, agent, persona.revision());
+    let signature = serde_json::to_string(&Signature {
+        persona: DEFAULT_HEAD_PERSONA.into(),
+        material_key: Some(persona.material_key().into()),
+        pins: Default::default(),
+        plugin_pins: Default::default(),
+    })
+    .unwrap();
+    store
+        .with_board_write_for_test(|db| {
+            db.execute(
+                "INSERT INTO catalog_plan_applied VALUES (?1,?2)",
+                [agent, &signature],
+            )
+        })
+        .unwrap();
+}
+
+/// Make `revision` the persona this agent's last plan was built from.
+pub fn activate_revision(
+    store: &prefrontal_core_store::AlfonsoCoreStore,
+    agent: &str,
+    revision: &prefrontal_base::persona::revision::PreparedSourceRevision,
+) {
+    use prefrontal_core_store::{
+        PersonaActivationInput, PersonaPointerWrite, PersonaRevisionWrite,
+    };
+
     let target = format!("agent:{agent}");
     store
         .commit_persona_activation(&PersonaActivationInput {
@@ -122,21 +147,159 @@ pub fn seed_applied_head_persona(store: &prefrontal_core_store::AlfonsoCoreStore
             fail_after_pointer_writes: None,
         })
         .unwrap();
-    let signature = serde_json::to_string(&Signature {
-        persona: DEFAULT_HEAD_PERSONA.into(),
-        material_key: Some(persona.material_key().into()),
-        pins: Default::default(),
-        plugin_pins: Default::default(),
-    })
-    .unwrap();
-    store
-        .with_board_write_for_test(|db| {
-            db.execute(
-                "INSERT INTO catalog_plan_applied VALUES (?1,?2)",
-                [agent, &signature],
-            )
+}
+
+/// A Catalog persona whose automations are seeded by [`seed_flow_answers`].
+pub const AUTOMATIONS_PERSONA: &str = "@example/persona-automations";
+pub const ENSURED_FLOW: &str = "@example/flow-daily-review";
+pub const MANDATORY_FLOW: &str = "@example/flow-board-check";
+pub const PENDING_FLOW: &str = "@example/flow-inbox-tidy";
+pub const UNCHOSEN_FLOW: &str = "@example/flow-release-notes";
+pub const MISSING_FLOW: &str = "@example/flow-calendar-check";
+pub const REFUSED_FLOW: &str = "@example/flow-weekly-digest";
+pub const TEMPLATE_FLOW: &str = "@example/flow-watch-folder";
+/// Only the private persona built on [`AUTOMATIONS_PERSONA`] lists this one.
+pub const PRIVATE_FLOW: &str = "@example/flow-private-notes";
+
+const AUTOMATIONS: [(&str, &str); 7] = [
+    (ENSURED_FLOW, "recommended"),
+    (MANDATORY_FLOW, "mandatory"),
+    (PENDING_FLOW, "recommended"),
+    (UNCHOSEN_FLOW, "optional"),
+    (MISSING_FLOW, "recommended"),
+    (REFUSED_FLOW, "recommended"),
+    (TEMPLATE_FLOW, "recommended"),
+];
+
+pub fn automations_persona_pins(root: &Path) -> Vec<Value> {
+    let requires: serde_json::Map<_, _> = AUTOMATIONS
+        .iter()
+        .map(|(flow, _)| ((*flow).to_owned(), json!("^1")))
+        .collect();
+    let flows: Vec<_> = AUTOMATIONS
+        .iter()
+        .map(|(flow, need)| json!({"flow":flow,"need":need}))
+        .collect();
+    let persona = package_pin(
+        root,
+        json!({
+            "schema":"ck-package/v1", "name":AUTOMATIONS_PERSONA, "version":"1.4.0",
+            "kind":"persona", "summary":"Automations", "license":"MIT", "source":"https://example.test/",
+            "requires":{"capabilities":[],"packages":requires},
+            "body":{"prompt":"PROMPT.md","capabilities":[],"skills":[],"flows":flows},
+        }),
+        None,
+        "Automations persona.\n",
+        true,
+    );
+    AUTOMATIONS
+        .iter()
+        .map(|(flow, _)| *flow)
+        .chain([PRIVATE_FLOW])
+        .map(|flow| {
+            json!({"name":flow,"kind":"flow","version":"1.2.0","root":false,
+                "incarnation":"42".repeat(16),"manifest_sha256":"11".repeat(32),
+                "archive_sha256":"22".repeat(32),"publisher_fingerprint":"03".repeat(32)})
         })
-        .unwrap();
+        .chain([persona])
+        .collect()
+}
+
+/// Take the package of [`MISSING_FLOW`] away from this computer again.
+pub async fn uninstall_missing_flow(catalog: &CatalogFixture, pins: &[Value]) {
+    let left: Vec<_> = pins
+        .iter()
+        .filter(|pin| pin["name"] != MISSING_FLOW)
+        .cloned()
+        .collect();
+    catalog.publish(4, &left).await;
+}
+
+/// Configure `agent` with [`AUTOMATIONS_PERSONA`], or with a private persona
+/// that adds [`PRIVATE_FLOW`] to it, and apply that persona.
+pub fn give_automations_persona(
+    store: &prefrontal_core_store::AlfonsoCoreStore,
+    consumer: &CatalogConsumer,
+    agent: &str,
+    private: bool,
+) {
+    use prefrontal_base::persona::private as private_persona;
+
+    let installed = consumer.installed_packages();
+    if private {
+        let mut layer = private_persona_layer("Private automations.\n", Some(AUTOMATIONS_PERSONA));
+        layer.body["flows"] = json!([{"flow":PRIVATE_FLOW,"need":"recommended"}]);
+        let bytes = private_persona::compile(&layer, &installed, &consumer.cache).unwrap();
+        store
+            .import_local_persona_pin_for_test(agent, &bytes)
+            .unwrap();
+        let revision = private_persona::revision(&bytes.checked_package().unwrap()).unwrap();
+        activate_revision(store, agent, &revision);
+    } else {
+        store
+            .with_board_write_for_test(|db| {
+                db.execute(
+                    "UPDATE agent SET persona_ref=?2 WHERE agent_id=?1",
+                    [agent, AUTOMATIONS_PERSONA],
+                )
+            })
+            .unwrap();
+        activate_revision(
+            store,
+            agent,
+            installed.persona(AUTOMATIONS_PERSONA).unwrap().revision(),
+        );
+    }
+}
+
+/// The answers Automations gave for each flow, as the store keeps them, and
+/// what it last reported about the copies. [`PRIVATE_FLOW`] has neither yet.
+pub fn seed_flow_answers(store: &prefrontal_core_store::AlfonsoCoreStore, agent: &str) {
+    use prefrontal_core_store::catalog_flow::{mapped_id, CopyChanged, State};
+    use prefrontal_core_store::flow_instance::instance_flow_id;
+
+    for (package, desired, state, card, error) in [
+        (ENSURED_FLOW, "on", Some("ensured"), None, None),
+        (MANDATORY_FLOW, "on", Some("ensured"), None, None),
+        (
+            PENDING_FLOW,
+            "on",
+            Some("pending"),
+            Some("card-sample"),
+            None,
+        ),
+        (MISSING_FLOW, "absent", Some("not_installed"), None, None),
+        (REFUSED_FLOW, "on", None, None, Some("param_required")),
+        (TEMPLATE_FLOW, "absent", None, None, Some("template")),
+    ] {
+        store
+            .with_board_write_for_test(|db| {
+                db.execute(
+                    "INSERT INTO agent_catalog_flow_desired
+                       (agent_id,package,desired,generation,answered,attempt,last_state,last_card_id,last_error_code)
+                     VALUES (?1,?2,?3,1,1,1,?4,?5,?6)",
+                    (agent, package, desired, state, card, error),
+                )
+            })
+            .unwrap();
+    }
+    for (package, state) in [
+        (ENSURED_FLOW, State::Ensured),
+        (MANDATORY_FLOW, State::Ensured),
+        (PENDING_FLOW, State::Pending),
+    ] {
+        let mapped = mapped_id(package).unwrap();
+        store
+            .record_catalog_flow_copy(&CopyChanged {
+                agent_id: agent.into(),
+                flow_id: instance_flow_id(&mapped, agent),
+                package: mapped,
+                seq: 1,
+                state,
+                card_id: (state == State::Pending).then(|| "card-sample".into()),
+            })
+            .unwrap();
+    }
 }
 
 pub const PRIVATE_PARENT: &str = "@example/persona-parent";

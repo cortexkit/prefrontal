@@ -10,7 +10,6 @@ use prefrontal_core_store::catalog_flow::{FlowSelection, TurnOn, TurnOnOutcome};
 use prefrontal_core_store::AlfonsoCoreStore;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::BTreeSet;
 use subc_protocol::ErrorBody;
 
 use crate::manager_runtime::ManagerRuntime;
@@ -23,6 +22,7 @@ mod knowhow_bridge;
 mod model;
 mod options;
 mod persona;
+mod persona_flows;
 mod plan;
 pub(crate) mod plugin_delivery;
 pub(crate) mod skills;
@@ -442,22 +442,6 @@ fn knowhow_persona(
 }
 
 impl ManagerRuntime {
-    pub fn configured_mandatory_flows(
-        &self,
-        agent: &prefrontal_core_store::agent_registry::AgentRow,
-    ) -> Result<BTreeSet<String>, ErrorBody> {
-        let stored = self
-            .store
-            .agent_configuration(&agent.agent_id)
-            .map_err(store_refusal)?;
-        let installed = self.installed_packages();
-        let configured = persona::configured(&self.store, agent, &installed, stored.as_ref())?;
-        if configured.source == persona::Source::Unready {
-            return Err(refusal("persona_unavailable"));
-        }
-        Ok(model::mandatory_flows(&configured.lists))
-    }
-
     /// The published install projection this computer serves. Empty until the
     /// first install read is applied, and when no catalog consumer is attached.
     pub fn installed_packages(
@@ -575,35 +559,7 @@ impl ManagerRuntime {
         if let Some(plan) = &plan {
             inventory::project_applied_head_tools(&mut inventory, plan, &mut choices);
         }
-        inventory.read_persona_flow_inventory(
-            &self.store,
-            Some(&agent),
-            lists,
-            !matches!(configured.source, persona::Source::Catalog { .. }),
-        )?;
-        if let Some(catalog) = self.persona.catalog_consumer() {
-            let installed_flows = catalog.installed_flows();
-            inventory.hide_catalog_editions_of_persona_flows(
-                &self.store,
-                lists,
-                &installed_flows,
-            )?;
-            inventory.add_installed_catalog_flows(lists, &installed_flows);
-        }
-        inventory.flow_edits_blocked = check_persona_ready(&configured.source).is_err()
-            || self.check_configuration_hire(&request.agent_id).is_err()
-            || self
-                .store
-                .check_agent_configuration_movable(&request.agent_id)
-                .is_err();
-        for package in inventory.catalog_flow_status.desired.keys() {
-            if self
-                .check_flow_change_pending(&request.agent_id, package)
-                .is_err()
-            {
-                inventory.pending_flow_edits.insert(package.clone());
-            }
-        }
+        self.read_flow_switches(&mut inventory, &agent, &configured)?;
         let root = self.skill_project_folder(&agent, binding.as_ref()).await;
         let skills::ResolvedSkills {
             inventory: resolved,

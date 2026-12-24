@@ -32,9 +32,9 @@ use prefrontal_core_store::AlfonsoCoreStore;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use super::manifest::runner_delivery::{carries_person_words, Group};
+use super::manifest::runner_delivery::{carries_person_words, claimed_group, Group};
 use super::render::{self, RenderMode, TemplateCatalog};
-use super::runner_head::{item_delivery_group, TOOL_RESULT_PROMPT_MAX_BYTES};
+use super::runner_head::TOOL_RESULT_PROMPT_MAX_BYTES;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InboxError(pub String);
@@ -1376,7 +1376,7 @@ impl InboxScheduler {
             if runner_head && !force_plain && !alone && !kept.is_empty() {
                 let mut candidates = (0..members.len())
                     .filter(|&index| sizes[index].is_some() && !separate(&members[index]))
-                    .map(|index| (index, item_delivery_group(&members[index])))
+                    .map(|index| (index, claimed_group(&members[index], attempt.created_at_ms)))
                     .collect::<Vec<_>>();
                 let byte_limit = match candidates.iter().filter_map(|&(_, group)| group).max() {
                     Some(Group::ToolResult) => Some(TOOL_RESULT_PROMPT_MAX_BYTES),

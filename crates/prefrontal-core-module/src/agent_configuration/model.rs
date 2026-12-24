@@ -679,6 +679,21 @@ impl Inventory {
         Ok(())
     }
 
+    /// Whether the persona, the person's choice or an ability wants this flow.
+    /// The page's `checked` also turns false when the package isn't installed.
+    pub(super) fn wants_flow(
+        &self,
+        lists: &PersonaLists,
+        stored: &[AgentConfigurationItem],
+        package: &str,
+    ) -> bool {
+        self.ability_flows.contains_key(package)
+            || items(lists, self, stored)
+                .iter()
+                .find(|item| item.kind == Flow && item.id == package)
+                .is_some_and(|item| item.choice(stored).checked)
+    }
+
     pub(super) fn read(&self, lists: &PersonaLists, stored: &[AgentConfigurationItem]) -> Value {
         self.read_fields(lists, stored, true)
     }

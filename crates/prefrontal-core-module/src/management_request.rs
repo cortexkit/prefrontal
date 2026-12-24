@@ -815,13 +815,18 @@ impl CoreHandler {
         // Persona operations need the bound session or attested operator route;
         // generic manager dispatch has neither and refuses them.
         if prefrontal_core_module::persona_flows_ops::handles(&envelope.method) {
-            return match state.manager.flows.dispatch_persona_flows(
-                &envelope.method,
-                envelope.params,
-                bound_session(route_context.as_ref()),
-                operator_app_authority::operator_route(route_context.as_ref()),
-                |agent| state.manager.configured_mandatory_flows(agent),
-            ) {
+            let route = route_context.as_ref();
+            let reply = prefrontal_base::heap_future::heap_future(|| {
+                state.manager.dispatch_persona_flows(
+                    &envelope.method,
+                    envelope.params,
+                    bound_session(route),
+                    operator_app_authority::operator_route(route),
+                    app_operation::agent_configuration_app::admitted(route),
+                )
+            })
+            .await;
+            return match reply {
                 Ok(reply) => result_outcome(reply),
                 Err(error) => error_body_outcome(error),
             };

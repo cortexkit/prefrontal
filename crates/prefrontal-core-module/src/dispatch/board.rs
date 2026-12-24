@@ -115,11 +115,16 @@ pub fn render_dispatch(
 }
 
 /// Block ids for `show` detail ops. A detail op without its own blockId reads
-/// the lane the show names.
+/// the lane the show names. A show that names several lanes doesn't say which
+/// one is meant, so there the op needs its own.
 fn detail_block_ids(
     args: &serde_json::Map<String, Value>,
     operations: &[Value],
 ) -> Result<Vec<Value>, OpError> {
+    let shown_lane = match args.get("lane") {
+        Some(Value::Array(lanes)) if lanes.len() == 1 => lanes[0].as_str(),
+        lane => lane.and_then(Value::as_str),
+    };
     let mut block_ids = Vec::with_capacity(operations.len());
     for (index, operation) in operations.iter().enumerate() {
         let operation = operation
@@ -131,7 +136,7 @@ fn detail_block_ids(
         let block_id = operation
             .get("blockId")
             .and_then(Value::as_str)
-            .or_else(|| args.get("lane").and_then(Value::as_str))
+            .or(shown_lane)
             .map(str::trim)
             .filter(|value| !value.is_empty())
             .ok_or_else(|| {
@@ -167,8 +172,17 @@ mod detail_block_id_tests {
             .unwrap(),
             vec![json!("status.main")]
         );
-        let refused = ids(json!({"verb":"show","ops":[{"op":"detail"}]})).unwrap_err();
-        assert!(refused.contains("needs a blockId"), "{refused}");
+        assert_eq!(
+            ids(json!({"verb":"show","lane":["ln_a"],"ops":[{"op":"detail"}]})).unwrap(),
+            vec![json!("ln_a")]
+        );
+        for args in [
+            json!({"verb":"show","ops":[{"op":"detail"}]}),
+            json!({"verb":"show","lane":["ln_a","ln_b"],"ops":[{"op":"detail"}]}),
+        ] {
+            let refused = ids(args).unwrap_err();
+            assert!(refused.contains("needs a blockId"), "{refused}");
+        }
     }
 }
 

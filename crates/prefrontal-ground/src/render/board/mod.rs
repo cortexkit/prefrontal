@@ -1,10 +1,13 @@
 //! Board tool rendering owned by the module.
 
 use serde_json::{Map, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use subc_protocol::manifest::{ManagementOperation, ManagementOperationKind};
 
 pub const OP_RENDER: &str = "board.render";
+
+/// A board holds at most this many lanes, so a longer list can't be right.
+const MAX_SHOWN_LANES: usize = 20;
 
 pub const OPERATIONS: [(&str, ManagementOperationKind); 1] =
     [(OP_RENDER, ManagementOperationKind::Mutate)];
@@ -94,26 +97,19 @@ fn render_show(
         .and_then(Value::as_object)
         .ok_or_else(|| RenderError::invalid("board.render show state reply is missing"))?;
 
-    if args.get("digest").and_then(Value::as_bool) == Some(true) {
-        if let Some(selector) = args
-            .get("lane")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|selector| !selector.is_empty())
-        {
-            return Ok(render_selected_digest(state, selector, now_ms)
-                .unwrap_or_else(|| format!("Error: no live lane matches \"{selector}\".")));
-        }
-        return Ok(compact_state(state, now_ms));
+    let digest = args.get("digest").and_then(Value::as_bool) == Some(true);
+    let selectors = lane_selectors(args)?;
+    if !selectors.is_empty() {
+        return Ok(render_selected_lanes(state, &selectors, |lane| {
+            if digest {
+                compact_agent_lane(lane, now_ms)
+            } else {
+                render_lane(lane, now_ms, false).join("\n")
+            }
+        }));
     }
-    if let Some(selector) = args
-        .get("lane")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|selector| !selector.is_empty())
-    {
-        return Ok(render_selected_lane(state, selector, now_ms)
-            .unwrap_or_else(|| format!("Error: no live lane matches \"{selector}\".")));
+    if digest {
+        return Ok(compact_state(state, now_ms));
     }
     Ok(render_board_show(state, now_ms))
 }
@@ -777,34 +773,83 @@ fn lane_blocks(state: &Map<String, Value>) -> impl Iterator<Item = &Value> {
         .flatten()
 }
 
-fn render_selected_lane(state: &Map<String, Value>, selector: &str, now_ms: i64) -> Option<String> {
-    lane_blocks(state).find_map(|element| match lane_element(element) {
-        LaneElement::Lane(lane)
-            if string(lane.get("title")) == Some(selector)
-                || string(lane.get("id")) == Some(selector) =>
-        {
-            Some(render_lane(lane, now_ms, false).join("\n"))
+/// The lanes a show names, or none for the whole board. A blank string has
+/// always meant the whole board. A list has no such meaning for an empty list
+/// or a blank entry, so it refuses them.
+fn lane_selectors(args: &Map<String, Value>) -> Result<Vec<&str>, RenderError> {
+    match args.get("lane") {
+        None | Some(Value::Null) => Ok(Vec::new()),
+        Some(Value::String(selector)) => Ok(Some(selector.trim())
+            .filter(|selector| !selector.is_empty())
+            .into_iter()
+            .collect()),
+        Some(Value::Array(selectors)) if (1..=MAX_SHOWN_LANES).contains(&selectors.len()) => {
+            selectors
+                .iter()
+                .map(|selector| {
+                    let selector = selector.as_str()?.trim();
+                    (!selector.is_empty()).then_some(selector)
+                })
+                .collect::<Option<_>>()
+                .ok_or_else(invalid_lane_selector)
         }
-        _ => None,
-    })
+        Some(_) => Err(invalid_lane_selector()),
+    }
 }
 
-fn render_selected_digest(
+fn invalid_lane_selector() -> RenderError {
+    RenderError::invalid(format!(
+        "lane must be one lane's exact title or id, or a list of 1 to {MAX_SHOWN_LANES} of them."
+    ))
+}
+
+/// Renders the named lanes in board order, each once even when both its title
+/// and its id name it. When any name matches no lane, nothing is rendered, so
+/// a caller never takes a part of its list for the whole.
+fn render_selected_lanes(
     state: &Map<String, Value>,
-    selector: &str,
-    now_ms: i64,
-) -> Option<String> {
-    // A lane-scoped digest is that lane's single digest line, matched the
-    // same way as the lane view (id or exact title).
-    lane_blocks(state).find_map(|element| match lane_element(element) {
-        LaneElement::Lane(lane)
-            if string(lane.get("title")) == Some(selector)
-                || string(lane.get("id")) == Some(selector) =>
-        {
-            Some(compact_agent_lane(lane, now_ms))
+    selectors: &[&str],
+    render: impl Fn(&Map<String, Value>) -> String,
+) -> String {
+    let lanes: Vec<_> = lane_blocks(state)
+        .filter_map(|element| match lane_element(element) {
+            LaneElement::Lane(lane) => Some(lane),
+            LaneElement::Opaque(_) => None,
+        })
+        .collect();
+    let mut selected = BTreeSet::new();
+    let mut unknown = Vec::new();
+    for selector in selectors {
+        let position = lanes.iter().position(|lane| {
+            string(lane.get("title")) == Some(selector) || string(lane.get("id")) == Some(selector)
+        });
+        match position {
+            Some(position) => {
+                selected.insert(position);
+            }
+            None => unknown.push(format!("\"{selector}\"")),
         }
-        _ => None,
-    })
+    }
+    if unknown.is_empty() {
+        return selected
+            .into_iter()
+            .map(|position| render(lanes[position]))
+            .collect::<Vec<_>>()
+            .join("\n");
+    }
+    let mut refusal = format!("Error: no live lane matches {}.", unknown.join(", "));
+    if !lanes.is_empty() {
+        let titles: Vec<_> = lanes
+            .iter()
+            .filter_map(|lane| string(lane.get("title")))
+            .map(|title| format!("\"{title}\""))
+            .collect();
+        refusal.push_str(&format!(
+            " The board has these lanes: {}.",
+            titles.join(", ")
+        ));
+    }
+    refusal
 }
 
 fn status_main_text(state: &Map<String, Value>) -> &str {
@@ -1434,6 +1479,12 @@ fn readable_lines(value: &Value, depth: usize) -> Vec<String> {
 mod tests {
     use super::*;
 
+    fn show_lane(state: &Map<String, Value>, lane: &str, now_ms: i64) -> String {
+        render_selected_lanes(state, &[lane], |lane| {
+            render_lane(lane, now_ms, false).join("\n")
+        })
+    }
+
     #[test]
     fn board_waits_on_me_renders_one_line_per_wait_under_its_target() {
         let items = [
@@ -1493,10 +1544,7 @@ mod tests {
             }]});
             let state = state.as_object().unwrap();
             let expected = format!("item:ag_peer/it_target ({expected})");
-            for text in [
-                render_selected_lane(state, "lane", 0).unwrap(),
-                compact_state(state, 0),
-            ] {
+            for text in [show_lane(state, "lane", 0), compact_state(state, 0)] {
                 assert!(text.contains(&expected), "{text}");
             }
         }
@@ -1522,7 +1570,7 @@ mod tests {
             "{text}"
         );
         assert!(text.find("Near lane").unwrap() < text.find(LATER_HEADING).unwrap());
-        let selected = render_selected_lane(state, "far", now).unwrap();
+        let selected = show_lane(state, "far", now);
         assert!(selected.contains("Far first"), "{selected}");
         assert!(selected.contains("Already done"), "{selected}");
         assert!(!selected.contains(LATER_HEADING));
@@ -1753,10 +1801,75 @@ mod tests {
             serde_json::json!({"verb": "show", "digest": true, "lane": "missing"}),
         );
         assert_eq!(
-            lane_view, "Error: no live lane matches \"missing\".",
-            "{lane_view}"
+            lane_view,
+            "Error: no live lane matches \"missing\". The board has these lanes: \"Catalog\", \"Inbox\".",
         );
         assert_eq!(digest, lane_view, "digest refusal diverged: {digest}");
+    }
+
+    #[test]
+    fn a_list_of_lanes_renders_each_named_lane_once_in_board_order() {
+        let mut state = two_lane_digest_state();
+        state["laneBlocks"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!(
+                {"id":"ln_gamma","title":"Release","status":"running","updated_at_ms":1,
+                    "items":[{"text":"gamma work","state":"active"}]}
+            ));
+        let show = |args: serde_json::Value| render_with_args(&state, args);
+        let one = |lane: &str| show(serde_json::json!({"verb": "show", "lane": lane}));
+        assert_eq!(
+            show(serde_json::json!({"verb": "show", "lane": ["ln_gamma", "Catalog", "ln_alpha"]})),
+            format!("{}\n{}", one("ln_alpha"), one("ln_gamma"))
+        );
+        assert_eq!(
+            show(serde_json::json!({"verb": "show", "lane": ["Inbox"]})),
+            one("ln_beta")
+        );
+        let digest = show(
+            serde_json::json!({"verb": "show", "digest": true, "lane": ["Release", "Catalog"]}),
+        );
+        assert_eq!(digest.lines().count(), 2, "{digest}");
+        assert!(digest.starts_with("ln_alpha Catalog"), "{digest}");
+        assert!(digest.contains("\nln_gamma Release"), "{digest}");
+    }
+
+    #[test]
+    fn a_list_names_every_unknown_lane_in_one_refusal_with_the_existing_titles() {
+        let state = two_lane_digest_state();
+        let refused = render_with_args(
+            &state,
+            serde_json::json!({"verb": "show", "lane": ["first", "Inbox", "second"]}),
+        );
+        assert!(
+            refused.starts_with("Error: no live lane matches \"first\", \"second\"."),
+            "{refused}"
+        );
+        assert!(refused.ends_with("\"Catalog\", \"Inbox\"."), "{refused}");
+        assert!(!refused.contains("beta work"), "{refused}");
+    }
+
+    #[test]
+    fn a_lane_list_must_hold_one_to_twenty_names() {
+        let state = two_lane_digest_state();
+        let show = |lane: serde_json::Value| {
+            dispatch(
+                OP_RENDER,
+                &serde_json::json!({"args": {"verb": "show", "lane": lane},
+                    "reply": {"state": state}, "now_ms": 1}),
+            )
+        };
+        for lane in [
+            serde_json::json!([]),
+            serde_json::json!([" "]),
+            serde_json::json!(["Inbox", 1]),
+            serde_json::json!(vec!["Inbox"; 21]),
+            serde_json::json!(1),
+        ] {
+            assert_eq!(show(lane).unwrap_err().code, "invalid_request");
+        }
+        assert!(show(serde_json::json!(vec!["Inbox"; 20])).is_ok());
     }
 
     fn blocked_lane_state(refs: &[&str]) -> serde_json::Value {

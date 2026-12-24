@@ -60,7 +60,10 @@ pub(super) fn statuses(c: &Connection, agent: &str) -> rusqlite::Result<Statuses
             let skipped_template = row.desired == "absent"
                 && status.error.as_deref() == Some(catalog_reconcile::SWE_HEAD_ROLLOUT_TEMPLATE);
             if row.desired == "off" || skipped_template {
-                status = Status::default();
+                status = Status {
+                    template: skipped_template,
+                    ..Status::default()
+                };
             } else if let Some(copy) = mapped_id(&package).and_then(|id| observed.get(&id)) {
                 status.state.clone_from(&copy.state);
                 status.card_id.clone_from(&copy.card_id);
