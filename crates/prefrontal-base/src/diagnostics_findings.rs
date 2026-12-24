@@ -175,9 +175,9 @@ pub fn hint_for(check: &str) -> &'static str {
         "overdue_runner_inbox_sends" => "Check the runner's send status for each send ID. A returned call does not prove the items reached a turn.",
         "seat_failures" => {
             "Open the failing attempt's consult with athena.get_consult (the id is in each sample) \
-             and read the route's recent decisions with route.decisions_list. A seat that keeps \
-             reaching output_exhausted_without_answer needs a larger output budget or a shorter \
-             brief; a content_filter or policy refusal needs a prompt change, not a retry."
+             to see each seat's model and error. A seat that keeps reaching \
+             output_exhausted_without_answer needs a larger output budget or a shorter brief; a \
+             content_filter or policy refusal needs a prompt change, not a retry."
         }
         "stuck_effect_intents" => {
             "Call manager.status and read its critical-unsettled intents, which carry the same ids. \
