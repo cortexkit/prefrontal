@@ -7320,10 +7320,11 @@ use launch_hydration::{LAUNCH_INPUT_FILE_CAP, LAUNCH_INPUT_FILE_LIMIT, LAUNCH_IN
 /// Mutates the worktree's hydrated_paths/hydration_errors and clears hydration_pending.
 /// Idempotent: the merge-copy skips already-present files.
 pub fn hydrate_task_worktree(worktree: &mut TaskWorktree, config: &WorktreesConfig) {
-    hydrate_task_worktree_with_remote(
+    let remote_builds = crate::remote_workspaces::builds_remotely(&worktree.repo_root);
+    hydrate_task_worktree_with(
         worktree,
         config,
-        crate::remote_workspaces::installed(),
+        remote_builds,
         None,
         ExistingDependencies::MayReplace,
     );
@@ -7406,35 +7407,31 @@ pub fn hydrate_task_worktree_preserving(
     config: &WorktreesConfig,
     before_remove: HydrationRemovalHook<'_>,
 ) {
-    hydrate_task_worktree_with_remote(
+    let remote_builds = crate::remote_workspaces::builds_remotely(&worktree.repo_root);
+    hydrate_task_worktree_with(
         worktree,
         config,
-        crate::remote_workspaces::installed(),
+        remote_builds,
         Some(before_remove),
         ExistingDependencies::Keep,
     );
 }
 
-pub fn hydrate_task_worktree_with_remote(
+pub fn hydrate_task_worktree_with(
     worktree: &mut TaskWorktree,
     config: &WorktreesConfig,
-    remote: Option<&crate::remote_workspaces::RemoteWorkspaces>,
+    remote_builds: bool,
     before_remove: Option<HydrationRemovalHook<'_>>,
     existing: ExistingDependencies,
 ) {
     let _attribution = crate::tracked_io::scope(worktree.project_id_hint.as_deref().unwrap_or(""));
-    let remote = remote
-        .filter(|remote| rust_seed::remote_builds_enabled(remote.policy(&worktree.repo_root)));
-    if let Some(remote) = remote {
-        remote.prepare(worktree);
-    }
     if !config.hydrate_enabled_for(&worktree.repo_root) {
         worktree.hydration_pending = false;
         return;
     }
     let mut local = config.clone();
     prepare::exclude_worker_dependencies(worktree, &mut local);
-    if remote.is_some() {
+    if remote_builds {
         local
             .hydrate_copy
             .retain(|rel| rel != "target" && !rel.starts_with("target/"));
@@ -7445,7 +7442,7 @@ pub fn hydrate_task_worktree_with_remote(
         Some(worktree),
         &local,
         before_remove,
-        remote.is_none() && !worktree.starts_from_worker_files(),
+        !remote_builds && !worktree.starts_from_worker_files(),
         existing,
     );
     worktree.hydrated_paths = hydrated;
@@ -8825,10 +8822,10 @@ fn sibling_link_names(repo_root: &Path, declared: bool) -> Vec<String> {
 }
 
 /// Canonical paths of the direct and transitive manifest dependencies beside the
-/// source checkout. These paths are frozen in the worker's plan and sent to
-/// remote `workspace.prepare`, which syncs each one to the build server, so this
-/// stays the declared set only: a source parent can hold dozens of repositories,
-/// and syncing all of them would slow every remote job. The undeclared git
+/// source checkout. These paths are frozen in the worker's plan, and a remote
+/// job takes each one along to the build server, so this stays the declared set
+/// only: a source parent can hold dozens of repositories, and sending all of
+/// them would slow every remote job. The undeclared git
 /// siblings are linked only locally, by `ensure_sibling_links`.
 pub fn resolved_siblings(repo_root: &str) -> Vec<String> {
     let root = Path::new(repo_root);
@@ -12065,7 +12062,6 @@ pub fn reclaim_husk_worktree_after_teardown(
 
     remove_hydration_manifest(&worktree.path);
     let mut branch_deleted = !delete_branch;
-    crate::remote_workspaces::drop_at_reclaim(&worktree.repo_root, &worktree.path);
     if !worktree.repo_root.is_empty() {
         let _ = git(&worktree.repo_root, &["worktree", "prune"]);
         if delete_branch {
@@ -12231,7 +12227,6 @@ fn remove_admitted_worktree_after_teardown(
                             }
                         }
                     }
-                    crate::remote_workspaces::drop_at_reclaim(repo_root, worktree_path);
                     remove_hydration_manifest(worktree_path);
                     // The sibling reclaim marker keeps the parent non-empty until marker pruning,
                     // so processes still holding the removed root open can detect its removal.
@@ -12241,10 +12236,6 @@ fn remove_admitted_worktree_after_teardown(
                 }
                 TeardownRemoval::Directory { repo_root, .. } => {
                     remove_hydration_manifest(worktree_path);
-                    crate::remote_workspaces::drop_at_reclaim(
-                        repo_root.unwrap_or(""),
-                        worktree_path,
-                    );
                     if let Some(repo_root) = repo_root {
                         if let Err(error) = git(repo_root, &["worktree", "prune"]) {
                             errors.push(format!("git worktree prune failed: {error}"));

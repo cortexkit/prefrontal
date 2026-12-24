@@ -51,7 +51,6 @@ pub fn remove_after_teardown(
         )?;
         seal.forget();
         super::remove_hydration_manifest(&worktree.path);
-        crate::remote_workspaces::drop_at_reclaim(&worktree.repo_root, &worktree.path);
         Ok(())
     };
     let result = remove();

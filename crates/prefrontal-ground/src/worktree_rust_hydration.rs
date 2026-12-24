@@ -800,10 +800,10 @@ mod tests {
             hydrate_copy: vec!["target".into()],
             ..Default::default()
         };
-        super::super::hydrate_task_worktree_with_remote(
+        super::super::hydrate_task_worktree_with(
             &mut wt,
             &config,
-            None,
+            false,
             None,
             super::super::ExistingDependencies::MayReplace,
         );

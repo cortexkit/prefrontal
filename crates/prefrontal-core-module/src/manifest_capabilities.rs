@@ -81,10 +81,7 @@ pub(crate) fn capability_declarations(projects_registry_enabled: bool) -> Capabi
         )
         .collect(),
         requires: {
-            let mut needs = vec![CapabilityRequirement {
-                capability: prefrontal_core_module::remote_workspaces::CAPABILITY.to_string(),
-                need: CapabilityNeed::Optional,
-            }];
+            let mut needs = Vec::new();
             if projects_registry_enabled {
                 needs.push(CapabilityRequirement {
                     capability: PROJECT_IDENTITY_CAPABILITY.to_string(),

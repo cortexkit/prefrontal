@@ -1,5 +1,5 @@
-//! Best-effort remote workspace warm-up and reclaim. Neither operation is on
-//! the launch critical path; refusal leaves the caller free to execute locally.
+//! Whether a repository's work builds on the remote build servers, and what a
+//! worker's tools are told about it and its sibling checkouts.
 
 use prefrontal_core::manager::store::ManagerTaskStore;
 use prefrontal_core::manager::ManagerTaskRecord;
@@ -8,14 +8,8 @@ use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
-use subc_client_rs::{CallOptions, ConsumerOptions, SubcConsumer};
-use subc_protocol::{BindIdentity, RouteTarget};
 
 use crate::remote_exec_policy::RemoteExecPolicy;
-use crate::worktree::TaskWorktree;
-
-pub const CAPABILITY: &str = "exec-remote/v1";
 
 pub fn config_key(root: &str) -> String {
     let root = settings_root(Path::new(root));
@@ -246,153 +240,20 @@ fn policy_for_repository_with_log(
     }
 }
 
-#[async_trait::async_trait]
-pub trait WorkspacePort: Send + Sync {
-    async fn call(&self, method: &str, params: Value) -> Result<Value, String>;
+static STORE: OnceLock<Arc<prefrontal_core_store::AlfonsoCoreStore>> = OnceLock::new();
+
+/// Name the store that [`builds_remotely`] reads saved policies from.
+pub fn install(store: Arc<prefrontal_core_store::AlfonsoCoreStore>) {
+    let _ = STORE.set(store);
 }
 
-struct SubcWorkspacePort {
-    connection_file: PathBuf,
-    catalog_consumer: crate::catalog_follower::CatalogSlot,
-}
-
-#[async_trait::async_trait]
-impl WorkspacePort for SubcWorkspacePort {
-    async fn call(&self, method: &str, params: Value) -> Result<Value, String> {
-        let modules = crate::catalog_follower::read_daemon_catalog_modules_for(
-            &self.connection_file,
-            &self.catalog_consumer,
-            "",
-            CAPABILITY,
-        )
-        .await
-        .map_err(|error| error.message)?;
-        let provider = modules
-            .iter()
-            .find(|module| {
-                module["capabilities"]["provides"]
-                    .as_array()
-                    .is_some_and(|caps| caps.iter().any(|cap| cap == CAPABILITY))
-            })
-            .and_then(|module| module["module_id"].as_str())
-            .ok_or_else(|| format!("missing provider for {CAPABILITY}"))?;
-        let consumer = SubcConsumer::connect(&self.connection_file, ConsumerOptions::default())
-            .await
-            .map_err(|error| error.to_string())?;
-        let bytes = crate::route_open::call(
-            &consumer,
-            RouteTarget::ManagementSurface {
-                module_id: provider.to_string(),
-            },
-            BindIdentity::new(prefrontal_core::MODULE_ID, "remote-workspaces"),
-            serde_json::to_vec(&json!({"method":method,"params":params}))
-                .map_err(|error| error.to_string())?,
-            CallOptions {
-                timeout: Duration::from_secs(30),
-                ..CallOptions::default()
-            },
-        )
-        .await
-        .map_err(|error| error.to_string())?;
-        serde_json::from_slice(&bytes).map_err(|error| error.to_string())
-    }
-}
-
-type PolicyLookup = dyn Fn(&str) -> Option<RemoteExecPolicy> + Send + Sync;
-type Log = dyn Fn(String) + Send + Sync;
-
-pub struct RemoteWorkspaces {
-    handle: tokio::runtime::Handle,
-    policy: Arc<PolicyLookup>,
-    port: Arc<dyn WorkspacePort>,
-    log: Arc<Log>,
-}
-
-static REMOTE: OnceLock<RemoteWorkspaces> = OnceLock::new();
-
-pub fn install(
-    connection_file: PathBuf,
-    store: Arc<prefrontal_core_store::AlfonsoCoreStore>,
-    catalog_consumer: crate::catalog_follower::CatalogSlot,
-) {
-    let Ok(handle) = tokio::runtime::Handle::try_current() else {
-        return;
-    };
-    let _ = REMOTE.set(RemoteWorkspaces {
-        handle,
-        policy: Arc::new(move |root| policy_for_repository(&store, root)),
-        port: Arc::new(SubcWorkspacePort {
-            connection_file,
-            catalog_consumer,
-        }),
-        log: Arc::new(|line| eprintln!("{line}")),
-    });
-}
-
-pub fn installed() -> Option<&'static RemoteWorkspaces> {
-    REMOTE.get()
-}
-
-impl RemoteWorkspaces {
-    pub fn policy(&self, root: &str) -> Option<RemoteExecPolicy> {
-        (self.policy)(root)
-    }
-
-    pub fn prepare(&self, worktree: &TaskWorktree) {
-        self.spawn(
-            "workspace.prepare",
-            json!({
-                "workspace_key": worktree.path,
-                "repository_root": worktree.repo_root,
-                "base_commit": worktree.base_sha,
-                "siblings": crate::worktree::resolved_siblings(&worktree.repo_root),
-            }),
-        );
-    }
-
-    pub fn drop_workspace(&self, path: &str) {
-        // Drop even if the current policy was disabled after launch: a remote
-        // workspace created under the earlier policy still needs reclaiming.
-        self.spawn("workspace.drop", json!({"workspace_key":path}));
-    }
-
-    fn spawn(&self, method: &'static str, params: Value) {
-        let path = params["workspace_key"].as_str().unwrap_or("").to_string();
-        let port = Arc::clone(&self.port);
-        let log = Arc::clone(&self.log);
-        self.handle.spawn(async move {
-            let reason = match tokio::time::timeout(
-                Duration::from_secs(35),
-                port.call(method, params),
-            )
-            .await
-            {
-                Err(_) => Some("call timed out".to_string()),
-                Ok(Err(reason)) => Some(reason),
-                Ok(Ok(reply)) if reply["outcome"]["type"] == "refused_before_start" => {
-                    let reason = reply["outcome"]["reason"]
-                        .as_str()
-                        .unwrap_or("unspecified refusal");
-                    Some(match reply["refusal_detail"].as_str() {
-                        Some(detail) => format!("{reason}; refusal_detail={detail}"),
-                        None => reason.to_string(),
-                    })
-                }
-                Ok(Ok(_)) => None,
-            };
-            if let Some(reason) = reason {
-                log(format!(
-                    "[{PREFRONTAL_MODULE_ID}] WARN: {method} {path}: {reason}"
-                ));
-            }
-        });
-    }
-}
-
-pub fn drop_at_reclaim(root: &str, path: &str) {
-    if let Some(remote) = installed().filter(|remote| remote.policy(root).is_some()) {
-        remote.drop_workspace(path);
-    }
+/// Whether work in `root` builds on the remote build servers. A checkout made
+/// for it then needs no copy of the local build output.
+pub fn builds_remotely(root: &str) -> bool {
+    STORE
+        .get()
+        .and_then(|store| policy_for_repository(store, root))
+        .is_some_and(|policy| policy.is_enabled())
 }
 
 /// A worker's tool-provider parameters for the checkout at `root`: its sibling checkouts, and
@@ -413,29 +274,6 @@ pub fn worker_params_for_root(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[tokio::test]
-    async fn stopped_catalog_provider_is_not_picked_for_remote_workspaces() {
-        let daemon = crate::catalog_follower::raw_probe_fixture::RawFallback::new().await;
-        let port = SubcWorkspacePort {
-            connection_file: daemon.path(),
-            catalog_consumer: Default::default(),
-        };
-        let stopped = json!({
-            "module_id": "workspace-provider",
-            "state": "stopped",
-            "ready": false,
-            "capabilities": {"provides": [CAPABILITY]},
-        });
-        let (result, ()) = tokio::join!(
-            port.call("workspace.prepare", json!({})),
-            daemon.reply(vec![stopped]),
-        );
-        assert_eq!(
-            result.unwrap_err(),
-            format!("missing provider for {CAPABILITY}"),
-        );
-    }
 
     #[test]
     fn linked_worker_checkout_uses_its_primary_repository_config_key() {
@@ -768,100 +606,31 @@ mod tests {
         assert!(without_remote_policy.get("remote_exec").is_none());
     }
 
-    struct Port {
-        result: Result<Value, String>,
-        calls: Mutex<Vec<(String, Value)>>,
-        barrier: Option<Arc<tokio::sync::Notify>>,
-    }
-    #[async_trait::async_trait]
-    impl WorkspacePort for Port {
-        async fn call(&self, method: &str, params: Value) -> Result<Value, String> {
-            self.calls
-                .lock()
-                .unwrap()
-                .push((method.to_string(), params));
-            if let Some(barrier) = &self.barrier {
-                barrier.notified().await;
-            }
-            self.result.clone()
-        }
-    }
-
-    #[tokio::test]
-    async fn hydration_skips_target_does_not_await_prepare_and_warns_once_per_failure() {
-        for (result, expected) in [
-            (
-                Ok(
-                    json!({"outcome":{"type":"refused_before_start","reason":"request_rejected"},"refusal_detail":"prepare_unsupported"}),
-                ),
-                "request_rejected; refusal_detail=prepare_unsupported",
-            ),
-            (
-                Ok(json!({"outcome":{"type":"refused_before_start","reason":"unreachable"}})),
-                "unreachable",
-            ),
-            (
-                Err("missing provider for exec-remote/v1".to_string()),
-                "missing provider for exec-remote/v1",
-            ),
-        ] {
-            let scratch = prefrontal_test_support::ScratchDir::new("remote-hydration");
-            let repo = scratch.path().join("repo");
-            let path = scratch.path().join("worker");
-            std::fs::create_dir_all(repo.join("target")).unwrap();
-            std::fs::write(repo.join("target/seed"), "must stay local").unwrap();
-            std::fs::create_dir_all(&path).unwrap();
-            let mut worktree: TaskWorktree = serde_json::from_value(json!({
-                "repoRoot":repo.to_string_lossy(), "path":path.to_string_lossy(), "branch":"worker", "baseSha":"a".repeat(40), "createdAtMs":0,
-            })).unwrap();
-            let barrier = Arc::new(tokio::sync::Notify::new());
-            let port = Arc::new(Port {
-                result,
-                calls: Mutex::new(vec![]),
-                barrier: Some(Arc::clone(&barrier)),
-            });
-            let warnings = Arc::new(Mutex::new(vec![]));
-            let logs = Arc::clone(&warnings);
-            let remote = RemoteWorkspaces {
-                handle: tokio::runtime::Handle::current(),
-                policy: Arc::new(|_| {
-                    Some(RemoteExecPolicy {
-                        enabled: Some(true),
-                        default_demand: Some("linux".into()),
-                    })
-                }),
-                port: port.clone(),
-                log: Arc::new(move |line| logs.lock().unwrap().push(line)),
-            };
-            crate::worktree::hydrate_task_worktree_with_remote(
-                &mut worktree,
-                &crate::worktree::WorktreesConfig::default(),
-                Some(&remote),
-                None,
-                crate::worktree::ExistingDependencies::MayReplace,
-            );
-            assert!(!path.join("target/seed").exists());
-            assert!(!worktree.hydration_pending);
-            tokio::task::yield_now().await;
-            assert_eq!(port.calls.lock().unwrap()[0].0, "workspace.prepare");
-            assert_eq!(
-                port.calls.lock().unwrap()[0].1["base_commit"],
-                "a".repeat(40)
-            );
-            assert!(
-                warnings.lock().unwrap().is_empty(),
-                "prepare is still waiting; hydration already returned"
-            );
-            barrier.notify_one();
-            tokio::task::yield_now().await;
-            let logs = warnings.lock().unwrap();
-            assert_eq!(logs.len(), 1);
-            assert!(logs[0].ends_with(expected), "{}", logs[0]);
-        }
+    #[test]
+    fn a_checkout_that_builds_remotely_gets_no_local_build_output() {
+        let scratch = prefrontal_test_support::ScratchDir::new("remote-hydration");
+        let repo = scratch.path().join("repo");
+        let path = scratch.path().join("worker");
+        std::fs::create_dir_all(repo.join("target")).unwrap();
+        std::fs::write(repo.join("target/seed"), "must stay local").unwrap();
+        std::fs::create_dir_all(&path).unwrap();
+        let mut worktree: crate::worktree::TaskWorktree = serde_json::from_value(json!({
+            "repoRoot":repo.to_string_lossy(), "path":path.to_string_lossy(), "branch":"worker", "baseSha":"a".repeat(40), "createdAtMs":0,
+        }))
+        .unwrap();
+        crate::worktree::hydrate_task_worktree_with(
+            &mut worktree,
+            &crate::worktree::WorktreesConfig::default(),
+            true,
+            None,
+            crate::worktree::ExistingDependencies::MayReplace,
+        );
+        assert!(!path.join("target/seed").exists());
+        assert!(!worktree.hydration_pending);
     }
 
-    #[tokio::test]
-    async fn prepare_and_plan_reuse_cargo_listings_and_find_new_dirty_crates() {
+    #[test]
+    fn repeated_plans_reuse_cargo_listings_and_find_new_dirty_crates() {
         use crate::worktree::take_cargo_scan_counts;
 
         let scratch = prefrontal_test_support::ScratchDir::new("remote-sibling-listings");
@@ -915,63 +684,47 @@ mod tests {
                 "-qm",
                 "fixture manifest",
             ]);
-            git(&["rev-parse", "HEAD"])
         };
-        let base = commit();
-        let path = root.join("worker");
-        let mut worktree: TaskWorktree = serde_json::from_value(json!({
-            "repoRoot":repo, "path":path, "branch":"worker", "baseSha":base, "createdAtMs":0,
-        }))
-        .unwrap();
-        let port = Arc::new(Port {
-            result: Ok(json!({})),
-            calls: Mutex::default(),
-            barrier: None,
-        });
-        let remote = RemoteWorkspaces {
-            handle: tokio::runtime::Handle::current(),
-            policy: Arc::new(|_| None),
-            port: port.clone(),
-            log: Arc::new(|_| panic!("unexpected warning")),
-        };
+        commit();
         let store =
             prefrontal_core_store::open_migrated_for_tests(&prefrontal_core_store::dev_descriptor(
                 "remote-sibling-listings",
                 root.join("store.db").to_string_lossy(),
             ))
             .unwrap();
-        let plan =
-            || worker_params_for_root(&store, &repo.to_string_lossy(), json!({}), &json!([]));
+        let plan = || {
+            worker_params_for_root(&store, &repo.to_string_lossy(), json!({}), &json!([]))
+                ["siblings"]
+                .clone()
+        };
+        let canonical = |name: &str| root.join(name).canonicalize().unwrap();
 
         take_cargo_scan_counts();
-        remote.prepare(&worktree);
+        assert_eq!(plan(), json!([canonical("first")]));
         let cold = take_cargo_scan_counts();
-        remote.prepare(&worktree);
+        assert_eq!(plan(), json!([canonical("first")]));
         let warm = take_cargo_scan_counts();
-        let first = root.join("first").canonicalize().unwrap();
-        let params = plan();
-        let plan_work = take_cargo_scan_counts();
-        eprintln!("Cargo shallow scan (stats, read_dir): cold prepare {cold:?}, warm prepare {warm:?}, plan compose {plan_work:?}");
         assert!(cold.1 > 0);
-        assert_eq!(warm.1, 0, "second prepare must not enumerate directories");
-        assert_eq!(plan_work, warm, "plan composition reuses the same cache");
+        assert_eq!(warm.1, 0, "a second plan must not enumerate directories");
         assert!(
             warm.0 < 60,
             "only the source directory witnesses are statted"
         );
-        assert_eq!(params["siblings"], json!([first]));
 
         write(
             repo.join("crates/crate-0/src/Cargo.toml"),
             "[dependencies]\nsecond = { path = '../../../../second' }\n",
         );
-        remote.prepare(&worktree);
+        assert_eq!(plan(), json!([canonical("first"), canonical("second")]));
         assert!(
             take_cargo_scan_counts().1 > 0,
             "a new crate invalidates the listing"
         );
         write(root.join("first/Cargo.toml"), &dependency("third"));
-        remote.prepare(&worktree);
+        assert_eq!(
+            plan(),
+            json!([canonical("first"), canonical("second"), canonical("third")])
+        );
         assert!(
             take_cargo_scan_counts().1 <= 1,
             "only the newly reached sibling is listed"
@@ -980,45 +733,15 @@ mod tests {
             repo.join("Cargo.toml"),
             &format!("{}fourth = {{ path = '../fourth' }}\n", dependency("first")),
         );
-        worktree.base_sha = commit();
-        assert_ne!(worktree.base_sha, base);
-        remote.prepare(&worktree);
-
-        tokio::task::yield_now().await;
-        let calls = port.calls.lock().unwrap();
-        let second = root.join("second").canonicalize().unwrap();
-        let third = root.join("third").canonicalize().unwrap();
-        let fourth = root.join("fourth").canonicalize().unwrap();
-        assert_eq!(calls.len(), 5);
-        assert_eq!(calls[0].1["siblings"], json!([first]));
-        assert_eq!(calls[1].1["siblings"], json!([first]));
-        assert_eq!(calls[2].1["siblings"], json!([first, second]));
-        assert_eq!(calls[3].1["siblings"], json!([first, second, third]));
-        assert_eq!(calls[4].1["base_commit"], worktree.base_sha);
+        commit();
         assert_eq!(
-            calls[4].1["siblings"],
-            json!([first, fourth, second, third])
-        );
-    }
-
-    #[tokio::test]
-    async fn reclaim_calls_workspace_drop_with_workspace_key() {
-        let port = Arc::new(Port {
-            result: Ok(json!({"dropped":true,"cancelled_jobs":[]})),
-            calls: Mutex::new(vec![]),
-            barrier: None,
-        });
-        let remote = RemoteWorkspaces {
-            handle: tokio::runtime::Handle::current(),
-            policy: Arc::new(|_| None),
-            port: port.clone(),
-            log: Arc::new(|_| panic!("unexpected warning")),
-        };
-        remote.drop_workspace("/worker");
-        tokio::task::yield_now().await;
-        assert_eq!(
-            *port.calls.lock().unwrap(),
-            vec![("workspace.drop".into(), json!({"workspace_key":"/worker"}))]
+            plan(),
+            json!([
+                canonical("first"),
+                canonical("fourth"),
+                canonical("second"),
+                canonical("third")
+            ])
         );
     }
 }

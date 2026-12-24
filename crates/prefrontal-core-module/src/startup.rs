@@ -420,11 +420,7 @@ impl CoreHandler {
                 manager.core_config_files(),
             ));
             #[cfg(not(test))]
-            prefrontal_core_module::remote_workspaces::install(
-                self.inner.connection_file_path.clone(),
-                Arc::clone(&store),
-                manager.catalog_consumer(),
-            );
+            prefrontal_core_module::remote_workspaces::install(Arc::clone(&store));
         }
         if let Ok(operator_root) = std::env::current_dir() {
             manager.set_operator_root(operator_root);
