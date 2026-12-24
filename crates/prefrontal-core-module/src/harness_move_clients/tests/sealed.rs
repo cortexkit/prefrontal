@@ -566,6 +566,23 @@ fn a_runner_seals_only_when_it_declares_the_group_correctly() {
             reads: vec!["maple".into(), "cedar".into()],
         }))
     );
+    // Thalamus as it answers with sealed history switched on and off.
+    let recorded = |text| serde_json::from_str::<Value>(text).unwrap();
+    assert_eq!(
+        stores(recorded(include_str!(
+            "../../../../../test-vectors/thalamus-sealed-history-describe-v1/with-sealed-history.json"
+        ))),
+        Ok(Some(SealedStores {
+            store: "thalamus-harness".into(),
+            reads: vec!["thalamus-harness".into(), "broca".into()],
+        }))
+    );
+    assert_eq!(
+        stores(recorded(include_str!(
+            "../../../../../test-vectors/thalamus-sealed-history-describe-v1/without-sealed-history.json"
+        ))),
+        Ok(None)
+    );
     // A runner of before the contract, whatever else its description lacks.
     assert_eq!(stores(json!({"capabilities":["plans"]})), Ok(None));
     for (field, broken) in [

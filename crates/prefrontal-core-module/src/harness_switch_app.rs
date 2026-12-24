@@ -582,14 +582,16 @@ async fn sealed_checks(
             .and_then(|member| member.get(list)?.as_array())
             .is_some_and(|names| names.iter().any(|entry| entry.as_str() == Some(name)))
     };
-    let listed = if source.runner_module == harness.runner_module() {
-        harness_move_declaration(&from)
-            .and_then(|member| member.get("within"))
-            .is_some_and(|pairs| within_matches(pairs, &source.harness, harness))
-    } else {
-        lists(&from, "exports", &source.harness) && lists(&to, "imports", harness.name())
+    let packaged =
+        lists(&from, "exports", &source.harness) && lists(&to, "imports", harness.name());
+    // A module can name a pair of its own harnesses before it packs chats for others.
+    let within = || {
+        source.runner_module == harness.runner_module()
+            && harness_move_declaration(&from)
+                .and_then(|member| member.get("within"))
+                .is_some_and(|pairs| within_matches(pairs, &source.harness, harness))
     };
-    if listed && (harness.runner_module() != THALAMUS || thalamus_adopts(&to)) {
+    if (packaged || within()) && (harness.runner_module() != THALAMUS || thalamus_adopts(&to)) {
         Ok(())
     } else {
         Err(Refusal("harness_unsupported", None))
@@ -605,8 +607,8 @@ const HARNESS_MOVE_FORMAT: &str = "harness-move/v1";
 /// declares no `harness_move` member, or one in another format, predates the
 /// declaration: it moves between OpenCode 2 and Claude Code only.
 ///
-/// The member's `exports` and `imports` lists are for moves between two runners
-/// by a move package, which only a move with sealed history uses.
+/// The member's `exports` and `imports` lists are for moves by a package, which
+/// only a move with sealed history uses.
 fn thalamus_moves_within(describe: &Value, from: &str, to: Harness) -> bool {
     match harness_move_declaration(describe) {
         Some(member) => member

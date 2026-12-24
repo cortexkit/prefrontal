@@ -198,17 +198,17 @@ async fn a_sealed_move_is_offered_from_and_to_every_harness_and_starts_sealed() 
 
 #[tokio::test]
 async fn a_sealed_move_needs_the_pair_from_the_runners_that_make_it() {
-    // One module moves the pair itself. Between two modules the messages travel
-    // in a file that the first one exports and the second one imports.
-    for (source, target, side, list) in [
-        ("pi", "opencode2", "source", "within"),
-        ("antigravity", "broca", "source", "exports"),
-        ("antigravity", "broca", "destination", "imports"),
-        ("broca", "pi", "source", "exports"),
-        ("broca", "claude-code", "destination", "imports"),
-        ("opencode2", "broca", "source", "exports"),
+    // The messages travel in a package that the first runner exports and the second
+    // one imports. One module can also name a pair of its own harnesses.
+    for (source, target, side, lists) in [
+        ("pi", "opencode2", "source", &["exports", "within"][..]),
+        ("antigravity", "broca", "source", &["exports"]),
+        ("antigravity", "broca", "destination", &["imports"]),
+        ("broca", "pi", "source", &["exports", "within"]),
+        ("broca", "claude-code", "destination", &["imports"]),
+        ("opencode2", "broca", "source", &["exports"]),
     ] {
-        let what = format!("{source} -> {target} without {list}");
+        let what = format!("{source} -> {target} without {lists:?}");
         let handler = fixture(source);
         let store = &handler.state().unwrap().store;
         let mut reads = Sealing::new();
@@ -217,10 +217,33 @@ async fn a_sealed_move_needs_the_pair_from_the_runners_that_make_it() {
         } else {
             &mut reads.destination
         };
-        describe["harness_move"][list] = json!([]);
+        for list in lists {
+            describe["harness_move"][list] = json!([]);
+        }
         let refusal = start(store, target, &reads).await.unwrap_err();
         assert_eq!(refusal.0, "harness_unsupported", "{what}");
         assert_no_switch_or_hold(store);
+    }
+}
+
+/// Thalamus lists the pairs away from Pi and Antigravity only by what it exports
+/// and imports.
+#[tokio::test]
+async fn thalamus_moves_between_all_its_harnesses_as_it_declares() {
+    let describe: Value = serde_json::from_str(include_str!(
+        "../../../../../test-vectors/thalamus-sealed-history-describe-v1/with-sealed-history.json"
+    ))
+    .unwrap();
+    for source in &HARNESSES[..4] {
+        let handler = fixture(source);
+        let mut reads = Sealing::new();
+        reads.source = describe.clone();
+        reads.destination = describe.clone();
+        let list = listed(&handler.state().unwrap().store, &reads).await;
+        for target in HARNESSES[..4].iter().filter(|target| *target != source) {
+            let entry = entry(&list, target);
+            assert_eq!(entry["offered"], true, "{source} -> {target}: {entry}");
+        }
     }
 }
 
