@@ -1382,6 +1382,10 @@ pub struct LlmRunnerSubscriptionEnvelope {
     unit: Option<Value>,
     #[serde(default, deserialize_with = "decode_used_subscription_event")]
     pub event: Option<Value>,
+    #[serde(default)]
+    runner_event: Option<Value>,
+    #[serde(default)]
+    run_id: Option<Value>,
 }
 
 fn decode_used_subscription_event<'de, D>(deserializer: D) -> Result<Option<Value>, D::Error>
@@ -4662,29 +4666,7 @@ pub fn parse_subscription_event(
             display_flush: false,
         });
     }
-    // The llm-runner/v1 live stream carries lifecycle events in `event`. Broca
-    // also supplies richer write-ahead-log data in `unit`; keep it authoritative.
-    if envelope.unit.is_none() {
-        envelope.unit = envelope
-            .event
-            .as_ref()
-            .filter(|event| event["type"] == "run_paused")
-            .cloned();
-    }
-    if envelope.unit.is_none() {
-        if let Some(event) = envelope
-            .event
-            .as_ref()
-            .filter(|event| event["type"] == "run_finished")
-            .and_then(|event| cortexkit_role_llm_runner::live::LiveEvent::decode_strict(event).ok())
-        {
-            if let cortexkit_role_llm_runner::live::LiveEvent::RunFinished(ended) = event {
-                envelope.unit = Some(json!({
-                    "type": "run_finished", "run_id": ended.run_id, "reason": ended.reason,
-                }));
-            }
-        }
-    }
+    envelope.fill_unit();
     let display_flush = envelope
         .unit
         .as_ref()
@@ -11449,6 +11431,7 @@ mod abort;
 pub use abort::{abort_session_on, AbortWire, ConsumerAbortWire, SendStopTarget};
 
 pub mod call_failure_log;
+mod control_unit;
 pub mod credential_refusal;
 mod ephemeral_routes;
 pub mod full_message;
