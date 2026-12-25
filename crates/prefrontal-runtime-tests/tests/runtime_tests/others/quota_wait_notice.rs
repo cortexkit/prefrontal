@@ -133,7 +133,7 @@ async fn quota_wait_scan_reads_durable_models_kinds_and_excludes_capacity_and_co
         .body
         .as_deref()
         .unwrap()
-        .contains("routing again at 1970-01-01 00:30 UTC"));
+        .contains("The next check is at 1970-01-01 00:30 UTC"));
     assert!(found.iter().any(|n| n.title.contains("provider/other")));
     assert!(found
         .iter()
@@ -269,7 +269,7 @@ async fn quota_wait_prepared_attempt_and_head_continuation_join_same_model() {
         .body
         .as_ref()
         .unwrap()
-        .contains("routing again at 1970-01-01 00:30 UTC"));
+        .contains("The next check is at 1970-01-01 00:30 UTC"));
     conn.execute("UPDATE llm_attempt SET state='sent'", [])
         .unwrap();
     conn.execute("UPDATE runner_head_observation SET observation_json=json_set(observation_json,'$.latest_started_run','new-run')", []).unwrap();
