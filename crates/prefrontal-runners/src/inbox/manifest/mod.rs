@@ -336,15 +336,6 @@ pub const EXCLUDED_ROWS: &[FamilyRow] = &[
         ..EXCLUDED
     },
     FamilyRow {
-        family: "scheduled_account_wait_diagnostics",
-        group: Some(Group::Excluded("read-only diagnostics that tell a prompt waiting for its account from a stuck one; never mints a notice")),
-        #[cfg(any(test, feature = "test-support"))]
-        sites: &[
-            site("crates/prefrontal-base/src/diagnostics_findings.rs", "current_prompt_account_wait", "\"prompt_session\""),
-        ],
-        ..EXCLUDED
-    },
-    FamilyRow {
         family: "pinned_quota_revival_reader",
         group: Some(Group::Excluded("checks that a refused revival intent is a prompt before reporting the pinned worker's quota stop; never mints a notice")),
         #[cfg(any(test, feature = "test-support"))]

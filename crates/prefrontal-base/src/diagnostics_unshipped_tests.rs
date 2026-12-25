@@ -1,5 +1,5 @@
 use super::*;
-use crate::diagnostics_findings::{self, IdleChecks, Inputs};
+use crate::diagnostics_findings::{self, Inputs};
 use prefrontal_core_store::{dev_descriptor, open_migrated_for_tests, ScratchDir};
 use rusqlite::{params, Connection};
 use std::path::{Path, PathBuf};
@@ -577,14 +577,9 @@ impl Fixture {
                 activity: &crate::session_activity::SessionActivityTracker::default(),
                 report: &subc_client_rs::HealthReport::ok(),
                 now: NOW,
-                candidacy: &HashMap::new(),
                 unshipped_settled_work: &findings,
             },
             json!({"window_ms": window}),
-            &IdleChecks {
-                awaiting: &|_| false,
-                paused: &|_| false,
-            },
         )
         .unwrap()
     }

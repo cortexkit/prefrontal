@@ -380,14 +380,9 @@ async fn a_permanent_import_refusal_ends_the_attempts_and_is_a_finding() {
                     &prefrontal_core_module::session_activity::SessionActivityTracker::default(),
                 report: &subc_client_rs::HealthReport::ok(),
                 now: 1_000,
-                candidacy: &Default::default(),
                 unshipped_settled_work: &[],
             },
             json!({}),
-            &prefrontal_core_module::diagnostics_findings::IdleChecks {
-                awaiting: &|_| false,
-                paused: &|_| false,
-            },
         )
         .unwrap();
         reply["findings"]

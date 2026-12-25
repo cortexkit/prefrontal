@@ -11,7 +11,11 @@ pub const IDLE_LIMIT_MS: i64 = 15 * 60_000;
 /// checkout was reclaimed and no run is active: nothing can reach it.
 pub const CHECKOUT_RECLAIMED: &str = "checkout_reclaimed";
 
-pub fn display(task: &prefrontal_core::manager::ManagerTaskRecord, now: i64) -> Option<String> {
+/// When the idle-Mason pass's current idle episode started, or `None` when the
+/// task is not running, carries no `idleWait` record, or a spend limit or a
+/// substrate wait for its current run supersedes that record. Both the idle
+/// labels and the self-check's idle-mason finding read `idleWait.since` here.
+pub fn idle_since(task: &prefrontal_core::manager::ManagerTaskRecord) -> Option<i64> {
     if task.task_state.as_deref() != Some("running") || task.finalized_at.is_some() {
         return None;
     }
@@ -24,6 +28,11 @@ pub fn display(task: &prefrontal_core::manager::ManagerTaskRecord, now: i64) -> 
     {
         return None;
     }
+    Some(since)
+}
+
+pub fn display(task: &prefrontal_core::manager::ManagerTaskRecord, now: i64) -> Option<String> {
+    let since = idle_since(task)?;
     Some(format!("idle {}m", now.saturating_sub(since) / 60_000))
 }
 
@@ -49,8 +58,14 @@ macro_rules! idle_wait_methods {
         pub async fn recover_idle_masons_from(self: &Arc<Self>, now: i64, tasks: &[impl std::borrow::Borrow<ManagerTaskRecord>]) {
             for task in tasks.iter().map(std::borrow::Borrow::borrow) {
                 if !matches!(task.substrate.as_deref(), Some("broca" | "thalamus-opencode"))
-                    || task.task_state.as_deref() != Some("running")
-                    || self.work.worker_is_paused(&task.background_task_id) {
+                    || task.task_state.as_deref() != Some("running") {
+                    continue;
+                }
+                if self.work.worker_is_paused(&task.background_task_id) {
+                    // A paused Mason must not keep an idle episode it no longer
+                    // has: skipping it here used to bypass recover_idle_mason's
+                    // pause branch and leave `idleWait` in place.
+                    self.clear_idle_wait(&task.background_task_id, now);
                     continue;
                 }
                 if self.settle_running_worker_without_checkout(task).await {
@@ -136,7 +151,13 @@ macro_rules! idle_wait_methods {
                     return;
                 }
             };
-            let status = match self.cached_broca_status(task, session, now) {
+            let run = parse_llm_runner_run_state(task);
+            // A remembered Idle can be for an older run than the one that core
+            // knows to be active; only the runner can judge that one.
+            let cached = self.cached_broca_status(task, session, now).filter(|status| {
+                run.active_run_id.is_none() || status.run_id == run.active_run_id
+            });
+            let status = match cached {
                 Some(status) => Some(status),
                 None => match self.work.llm_runner_status_snapshot_for_task_as(self.work_context().ports, task, session, "idle-mason").await {
                     Ok(Some((_, status))) => {
@@ -152,8 +173,6 @@ macro_rules! idle_wait_methods {
                 self.clear_idle_wait(id, now);
                 return;
             }
-            // Decoded only for a Mason that is idle: an active one has returned above.
-            let run = parse_llm_runner_run_state(task);
             let activity = match self.store.task_run_heartbeat(id) {
                 Ok(beat) => beat.and_then(|beat| beat.last_active_status_at),
                 Err(_) => return,
@@ -193,25 +212,33 @@ macro_rules! idle_wait_methods {
             let same_episode = old["since"].as_i64() == Some(since);
             let attempts = if same_episode { old["notices"].as_u64().unwrap_or(0) } else { 0 };
             let next = if same_episode { old["nextNoticeAt"].as_i64().unwrap_or(0) } else { 0 };
+            // Check the store's current row before recording or keeping `idleWait`
+            // on every pass, not only a pass due for a notice: `task` is a census
+            // snapshot, and a run that started or produced new activity since it
+            // was taken must not keep the old episode's `idleWait`.
+            let Ok(Some(fresh)) = self.store.get_task(id) else { return; };
+            let fresh_run = parse_llm_runner_run_state(&fresh);
+            if fresh.task_state.as_deref() != Some("running")
+                || fresh.finalized_at.is_some()
+                || self.work.worker_is_paused(id)
+                || crate::task_lifecycle::runner_wait::spend_limit_for_task(&fresh).is_some()
+                || $crate::task_lifecycle::work_session_items::substrate_wait_for_run(&fresh, &fresh_run).is_some()
+                || fresh_run.active_run_id != run.active_run_id
+                || fresh_run.last_control_event_at != run.last_control_event_at
+                || self.store.task_run_heartbeat(id).ok().flatten()
+                    .and_then(|beat| beat.last_active_status_at).is_some_and(|at| at > since)
+                || self.store.worker_has_open_ask(id, session).unwrap_or(true)
+                // Its next prompt goes out by itself once an account has room again.
+                || matches!(self.work.run_prompt_receipt_at(&fresh, now),
+                    $crate::task_lifecycle::work_launch_items::RunPromptLanding::WaitingForAccount { .. }) {
+                self.clear_idle_wait(id, now);
+                return;
+            }
             let mut outcome = StallNoticeOutcome::Failed;
             if now >= next && self.store.task_has_stall_owner(id).unwrap_or(false) {
                 // Owned executions get notices from their own monitor; no transcript is needed.
                 outcome = StallNoticeOutcome::SuppressedOwned;
             } else if now >= next {
-                let Ok(Some(fresh)) = self.store.get_task(id) else { return; };
-                let fresh_run = parse_llm_runner_run_state(&fresh);
-                if fresh.task_state.as_deref() != Some("running")
-                    || self.work.worker_is_paused(id)
-                    || crate::task_lifecycle::runner_wait::spend_limit_for_task(&fresh).is_some()
-                    || $crate::task_lifecycle::work_session_items::substrate_wait_for_run(&fresh, &fresh_run).is_some()
-                    || fresh_run.active_run_id != run.active_run_id
-                    || fresh_run.last_control_event_at != run.last_control_event_at
-                    || self.store.task_run_heartbeat(id).ok().flatten()
-                        .and_then(|beat| beat.last_active_status_at).is_some_and(|at| at > since)
-                    || self.store.worker_has_open_ask(id, session).unwrap_or(true) {
-                    self.clear_idle_wait(id, now);
-                    return;
-                }
                 // A sidekick the mason launched while the status was read restarts
                 // the clock; a finish in between does too.
                 match self.store.awaited_work_idle_wait(id, now) {
@@ -251,7 +278,10 @@ macro_rules! idle_wait_methods {
                 if let Some(reason) = refusal { body.push_str(&format!("\n{reason}")); }
                 outcome = self.work.send_worker_stall_notice(self.work_context().ports, task, format!("idle-mason:{id}:{since}:{attempts}"), &body, &[]).await;
             }
-            if self.work.worker_is_paused(id) { return; }
+            if self.work.worker_is_paused(id) {
+                self.clear_idle_wait(id, now);
+                return;
+            }
             let state = json!({"since":since,"idleMinutes":now.saturating_sub(since)/60_000,
                 "held":held_names,"notices":attempts + u64::from(outcome == StallNoticeOutcome::Sent),
                 "nextNoticeAt":if outcome != StallNoticeOutcome::Failed { now.saturating_add(crate::worker_liveness::idle_wait::notice_delay(attempts)) } else { next }});

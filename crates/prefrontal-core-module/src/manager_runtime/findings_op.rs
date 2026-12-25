@@ -1,12 +1,10 @@
 use std::sync::Arc;
 
-use prefrontal_core::ask::store::AskStore;
-use prefrontal_core::manager::store::ManagerTaskStore;
 use serde_json::{json, Value};
 
-use super::{is_terminal_state_token, memory_report, ManagerRuntime};
+use super::{memory_report, ManagerRuntime};
 use crate::clock::now_ms;
-use crate::diagnostics_findings::{self, IdleChecks, Inputs};
+use crate::diagnostics_findings::{self, Inputs};
 use crate::op_error::ManagerOpError;
 
 const WRITES_CENSUS: &str = "diagnostics.writes_census";
@@ -38,7 +36,6 @@ impl ManagerRuntime {
 
     /// Serve `diagnostics.findings` for an already-admitted caller.
     ///
-    /// Use the runtime's own views so the idle rule matches the liveness passes.
     /// The process health probe adds bus and lock details to the domain report.
     pub(super) async fn diagnostics_findings_op(
         self: &Arc<Self>,
@@ -65,12 +62,6 @@ impl ManagerRuntime {
 
     fn diagnostics_findings_reply(&self, params: Value, now: i64) -> Result<Value, ManagerOpError> {
         let report = self.domain_health();
-        let candidacy = self
-            .work
-            .candidacy
-            .lock()
-            .expect("candidacy poisoned")
-            .clone();
         let mut standing = self.work.unshipped_settled_work.findings();
         let settings = &self.core_ctx.core_config;
         standing.extend(diagnostics_findings::refused_user_settings(settings, now));
@@ -83,34 +74,9 @@ impl ManagerRuntime {
                 activity: &self.core_ctx.session_activity,
                 report: &report,
                 now,
-                candidacy: &candidacy,
                 unshipped_settled_work: &standing,
             },
             params,
-            &IdleChecks {
-                // Treat a failed ask read as waiting so a store hiccup does not
-                // report a Mason as abandoned.
-                awaiting: &|session: &str| match self.store.get_task_by_session(session) {
-                    Ok(Some(task)) => {
-                        !is_terminal_state_token(
-                            task.task_state.as_deref().unwrap_or(&task.status_snapshot),
-                        ) && (self
-                            .store
-                            .task_has_held_worker_ask(&task.background_task_id)
-                            .unwrap_or(true)
-                            || matches!(
-                                AskStore::get_active_for_task(
-                                    self.store.as_ref(),
-                                    &task.background_task_id
-                                ),
-                                Ok(Some(_)) | Err(_)
-                            ))
-                    }
-                    Ok(None) => false,
-                    Err(_) => true,
-                },
-                paused: &|session: &str| self.work.worker_session_is_paused(session),
-            },
         )
         .map_err(|error| ManagerOpError {
             code: error.code,

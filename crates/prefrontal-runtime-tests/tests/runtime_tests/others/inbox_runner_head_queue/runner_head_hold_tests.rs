@@ -180,7 +180,7 @@ async fn overdue_plain_inbox_send_releases_one_ordinary_wake_without_resending()
 
 #[test]
 fn overdue_runner_inbox_finding_clears_after_settlement() {
-    use crate::diagnostics_findings::{reply, IdleChecks, Inputs};
+    use crate::diagnostics_findings::{reply, Inputs};
 
     let f = Fixture::on_runner(true, "broca", "broca");
     let stuck = f.freeze(&[f.sibling()]);
@@ -192,14 +192,9 @@ fn overdue_runner_inbox_finding_clears_after_settlement() {
                 activity: &crate::session_activity::SessionActivityTracker::default(),
                 report: &subc_client_rs::HealthReport::ok(),
                 now,
-                candidacy: &Default::default(),
                 unshipped_settled_work: &[],
             },
             json!({}),
-            &IdleChecks {
-                awaiting: &|_| false,
-                paused: &|_| false,
-            },
         )
         .unwrap()["findings"]
             .as_array()

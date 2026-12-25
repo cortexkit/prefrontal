@@ -16,14 +16,8 @@ use crate::core_config::{
 use crate::inbox::family_c::peer_ready;
 use crate::session_activity::{SessionActivity, SessionActivityTracker};
 use crate::task_lifecycle::parse_llm_runner_run_state;
-use crate::task_lifecycle::work_launch_items::{
-    is_revival_account_refusal, linked_revival_prompt_receipt, prompt_intent_receipt,
-    RunPromptLanding,
-};
-use prefrontal_core::effects::{store::EffectStore, types::EffectIntent};
-use prefrontal_core::manager::candidacy::SessionCandidacy;
+use crate::worker_liveness::idle_wait;
 use prefrontal_core::manager::store::ManagerTaskStore;
-use prefrontal_core::manager::CanonicalStatus;
 use prefrontal_core_store::diagnostics::{
     DiagnosticsTaskRow, FailedSeatRow, QueuedLaunchRow, StrandedInboxRow, StuckEffectRow,
     TerminalTaskRow,
@@ -31,7 +25,6 @@ use prefrontal_core_store::diagnostics::{
 use prefrontal_core_store::inbox::OverdueRunnerQueueOwner;
 use prefrontal_core_store::AlfonsoCoreStore;
 use serde_json::{json, Value};
-use std::collections::HashMap;
 use std::sync::Arc;
 
 pub const OP: &str = "diagnostics.findings";
@@ -54,7 +47,7 @@ pub const STUCK_EFFECT_GRACE_MS: i64 = 5 * 60 * 1_000;
 /// A deliverable notice older than this has not landed although its target is
 /// live: ten minutes is longer than any claim, send and receipt cycle takes.
 pub const STRANDED_INBOX_AGE_MS: i64 = 10 * 60 * 1_000;
-/// A running mason quiet this long has no active run: it is idle, not starting.
+/// A recorded idle episode at least this old is reported by `idle_masons`.
 pub const IDLE_MASON_MS: i64 = 15 * 60 * 1_000;
 /// A launch queued this long has not been served a slot.
 pub const QUEUED_LAUNCH_MS: i64 = 10 * 60 * 1_000;
@@ -681,56 +674,33 @@ fn inbox_check(rows: Vec<StrandedInboxRow>, now: i64, name: &'static str) -> Opt
     })
 }
 
-/// The idle-mason rule the liveness passes use: a mason whose run state carries no
-/// active run and no queued send, whose candidacy says the session reported Idle,
-/// and that is neither paused nor waiting on an ask or a scheduled account retry
-/// for its current prompt.
-fn idle_masons(
-    store: &AlfonsoCoreStore,
-    rows: Vec<DiagnosticsTaskRow>,
-    candidacy: &HashMap<String, SessionCandidacy>,
-    checks: &IdleChecks<'_>,
-    now: i64,
-) -> Option<Check> {
+/// Masons the idle-Mason pass recorded as idle (`idleWait` in `progress_json`)
+/// for at least [`IDLE_MASON_MS`]. `idle_wait::idle_since` is the one reader of
+/// that record, so the finding reports the pass's own judgement and its
+/// exceptions (spend limit, substrate wait) rather than a second idle rule.
+fn idle_masons(store: &AlfonsoCoreStore, rows: Vec<DiagnosticsTaskRow>, now: i64) -> Option<Check> {
     let mut idle: Vec<(i64, Value)> = Vec::new();
     for row in rows {
-        let Some(session) = row
-            .session_id
-            .as_deref()
-            .filter(|session| !session.is_empty())
-        else {
-            continue;
+        // Cheap pass over the projected row; `substrate_wait_for_task` inside
+        // `idle_since` needs the hydrated run document, so an episode that is
+        // old enough is confirmed once more on a fresh full task read.
+        let candidate = prefrontal_core::manager::ManagerTaskRecord {
+            session_id: row.session_id.clone(),
+            task_state: Some(row.task_state.clone()),
+            progress_json: row.progress_json.clone(),
+            ..Default::default()
         };
-        if now.saturating_sub(row.started_at_ms) < IDLE_MASON_MS {
-            continue;
-        }
-        let task = crate::task_lifecycle::diagnostics_task_record(&row);
-        let state = parse_llm_runner_run_state(&task);
-        if state.active_run_id.is_some() || !state.queued_send_ids.is_empty() {
-            continue;
-        }
-        if !candidacy
-            .get(session)
-            .is_some_and(|candidate| candidate.last_status == CanonicalStatus::Idle)
+        if idle_wait::idle_since(&candidate)
+            .is_none_or(|since| now.saturating_sub(since) < IDLE_MASON_MS)
         {
             continue;
         }
-        if (checks.paused)(session)
-            || (checks.awaiting)(session)
-            || current_prompt_account_wait(store, &row, session, now)
-        {
-            continue;
-        }
-        // A worker whose run has just ended may still wait for its own
-        // commands, so the time counts from its last sign of life.
-        let Ok(beat) = store.task_run_heartbeat(&row.task_id) else {
+        let Ok(Some(fresh)) = store.get_task(&row.task_id) else {
             continue;
         };
-        let since = beat
-            .into_iter()
-            .flat_map(|beat| [beat.last_control_event_at, beat.last_active_status_at])
-            .flatten()
-            .fold(row.started_at_ms, i64::max);
+        let Some(since) = idle_wait::idle_since(&fresh) else {
+            continue;
+        };
         let idle_for = now.saturating_sub(since);
         if idle_for < IDLE_MASON_MS {
             continue;
@@ -739,7 +709,7 @@ fn idle_masons(
             since,
             json!({
                 "task_id": row.task_id,
-                "session_id": session,
+                "session_id": row.session_id,
                 "agent": row.agent,
                 "idle_since_ms": since,
                 "idle_for_ms": idle_for,
@@ -771,101 +741,6 @@ fn idle_masons(
             .map(|(_, row)| row)
             .collect(),
     })
-}
-
-fn future_account_receipt(intent: &EffectIntent, now: i64) -> RunPromptLanding {
-    let receipt = prompt_intent_receipt(intent, now);
-    if let RunPromptLanding::WaitingForAccount { next_check_at } = receipt {
-        if next_check_at <= now
-            || !crate::routing_wait::RoutingWait::from_error_json(intent.error_json.as_deref())
-                .is_some_and(|wait| {
-                    intent
-                        .next_reconcile_at
-                        .is_some_and(|at| at <= wait.deadline)
-                        && (crate::routing_wait::account_availability_code(&wait.reason)
-                            || crate::routing_wait::account_refusal_code(&wait.reason)
-                            || crate::llm_runner_consumer::refusal_rule::account_wait_code(
-                                &wait.reason,
-                            ))
-                })
-        {
-            return RunPromptLanding::Pending;
-        }
-    }
-    receipt
-}
-
-/// Use the same anchored prompt and linked receipt as stall recovery, without
-/// consulting declarations or treating an unscheduled or due retry as a wait.
-fn current_prompt_account_wait(
-    store: &AlfonsoCoreStore,
-    row: &DiagnosticsTaskRow,
-    session: &str,
-    now: i64,
-) -> bool {
-    let Ok(Some(prompt)) = store.revival_prompt_intent(&row.task_id, row.started_at_ms) else {
-        return false;
-    };
-    if prompt.target_session.as_deref() != Some(session) {
-        return false;
-    }
-    let direct = matches!(
-        future_account_receipt(&prompt, now),
-        RunPromptLanding::WaitingForAccount { .. }
-    );
-    if !direct && !is_revival_account_refusal(&prompt) {
-        return false;
-    }
-    let Ok(Some(task)) = store.get_task(&row.task_id) else {
-        return false;
-    };
-    if task.started_at != Some(row.started_at_ms)
-        || task.session_id.as_deref() != Some(session)
-        || task.task_state.as_deref() != Some("running")
-        || task.finalized_at.is_some()
-    {
-        return false;
-    }
-    let state = crate::task_lifecycle::decode_run_state(task.substrate_run_json.as_deref());
-    if state
-        .as_ref()
-        .is_some_and(|state| state.active_run_id.is_some() || !state.queued_send_ids.is_empty())
-    {
-        return false;
-    }
-    if direct {
-        return true;
-    }
-    let Some(state) = state else {
-        return false;
-    };
-    let current_run = state.status_run_id();
-    let failed_run = current_run.filter(|run| {
-        state
-            .run_sends
-            .get(*run)
-            .is_some_and(|send| send.send_id == prompt.effect_id)
-    });
-    let receipt =
-        linked_revival_prompt_receipt(store, &row.task_id, failed_run, &prompt, |retry| {
-            let receipt = future_account_receipt(retry, now);
-            if matches!(receipt, RunPromptLanding::WaitingForAccount { .. })
-                && (retry.effect_type != "prompt_session"
-                    || !serde_json::from_str::<Value>(&retry.payload_json).is_ok_and(|payload| {
-                        payload["broca_account_retry_prompt"].as_str()
-                            == Some(prompt.effect_id.as_str())
-                            && match payload.get("broca_account_retry_run") {
-                                Some(Value::String(run)) => current_run == Some(run.as_str()),
-                                Some(Value::Null) => current_run.is_none() || failed_run.is_some(),
-                                _ => false,
-                            }
-                    }))
-            {
-                return RunPromptLanding::Pending;
-            }
-            receipt
-        });
-    matches!(receipt, RunPromptLanding::WaitingForAccount { .. })
 }
 
 fn contract_stalls(stalls: Vec<Value>) -> Option<Check> {
@@ -1175,15 +1050,6 @@ mod tool_latency_tests {
     }
 }
 
-/// The two session questions the idle rule asks, each answered by the running
-/// module's own ledger rather than by a second copy of the rule.
-pub struct IdleChecks<'a> {
-    /// Whether the session has an open blocking ask of its own.
-    pub awaiting: &'a dyn Fn(&str) -> bool,
-    /// Whether the worker behind the session is paused by its owner.
-    pub paused: &'a dyn Fn(&str) -> bool,
-}
-
 /// Everything one reply needs from the running module, gathered once so the
 /// checks read the same clock and the same in-memory view.
 pub struct Inputs<'a> {
@@ -1191,7 +1057,6 @@ pub struct Inputs<'a> {
     pub activity: &'a SessionActivityTracker,
     pub report: &'a subc_client_rs::HealthReport,
     pub now: i64,
-    pub candidacy: &'a HashMap<String, SessionCandidacy>,
     /// Git-backed standing findings from the periodic pass, never probed by a query.
     pub unshipped_settled_work: &'a [Value],
 }
@@ -1402,21 +1267,12 @@ fn slow_store_access(store: &AlfonsoCoreStore) -> impl Iterator<Item = Value> {
 }
 
 /// Serve one `diagnostics.findings` request for an already-admitted caller.
-///
-/// `idle_checks` answers whether a session is waiting on its own ask or is paused;
-/// both are the running module's own views, so the idle rule here is the same one
-/// its nudges apply.
-pub fn reply(
-    inputs: Inputs<'_>,
-    params: Value,
-    idle_checks: &IdleChecks<'_>,
-) -> Result<Value, FatalError> {
+pub fn reply(inputs: Inputs<'_>, params: Value) -> Result<Value, FatalError> {
     let Inputs {
         store,
         activity,
         report,
         now,
-        candidacy,
         unshipped_settled_work,
     } = inputs;
     let window = window_ms(&params).map_err(FatalError::invalid)?;
@@ -1439,7 +1295,7 @@ pub fn reply(
                 .map_err(store_error)?,
             now,
         ),
-        idle_masons(store, running.clone(), candidacy, idle_checks, now),
+        idle_masons(store, running.clone(), now),
         contract_stalls(contract_stall_rows(store, running, now)),
         worker_infrastructure_failures(
             store

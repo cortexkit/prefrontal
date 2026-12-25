@@ -10,7 +10,6 @@ use crate::diagnostics_findings::is_infrastructure_reason;
 use crate::diagnostics_findings::reply;
 use crate::diagnostics_findings::summary_for;
 use crate::diagnostics_findings::window_ms;
-use crate::diagnostics_findings::IdleChecks;
 use crate::diagnostics_findings::Inputs;
 use crate::diagnostics_findings::BUSY_PROGRESS_QUIET_MS;
 use crate::diagnostics_findings::DEFAULT_WINDOW_MS;
@@ -21,13 +20,11 @@ use crate::diagnostics_findings::REPLY_BUDGET_BYTES;
 use crate::diagnostics_findings::STRANDED_INBOX_AGE_MS;
 use crate::manager_runtime::ManagerRuntime;
 use crate::session_activity::SessionActivityTracker;
-use prefrontal_core::manager::candidacy::SessionCandidacy;
 use prefrontal_core_store::diagnostics::StrandedInboxRow;
 use prefrontal_core_store::AlfonsoCoreStore;
 use prefrontal_core_store::{dev_descriptor, open_migrated_for_tests, ScratchDir};
 use serde_json::json;
 use serde_json::Value;
-use std::collections::HashMap;
 use std::sync::Arc;
 
 fn fresh_store(label: &str) -> Arc<AlfonsoCoreStore> {
@@ -47,14 +44,6 @@ fn healthy() -> subc_client_rs::HealthReport {
     subc_client_rs::HealthReport::ok()
 }
 
-fn empty_candidacy() -> HashMap<String, SessionCandidacy> {
-    HashMap::new()
-}
-
-fn never(_: &str) -> bool {
-    false
-}
-
 fn run(
     store: &Arc<AlfonsoCoreStore>,
     report: &subc_client_rs::HealthReport,
@@ -69,21 +58,15 @@ fn run_at(
     params: Value,
     now: i64,
 ) -> Value {
-    let candidacy = empty_candidacy();
     reply(
         Inputs {
             store,
             activity: &SessionActivityTracker::default(),
             report,
             now,
-            candidacy: &candidacy,
             unshipped_settled_work: &[],
         },
         params,
-        &IdleChecks {
-            awaiting: &never,
-            paused: &never,
-        },
     )
     .expect("a healthy store serves the read")
 }
@@ -530,11 +513,11 @@ fn a_scheduled_inbox_item_is_not_stranded_until_due() {
 }
 
 #[test]
-fn idle_masons_excludes_a_current_prompt_with_a_future_account_retry_and_a_run_that_just_ended() {
-    use prefrontal_core::manager::CanonicalStatus;
+fn idle_masons_reports_an_old_idle_wait_with_its_start() {
+    use crate::diagnostics_findings::IDLE_MASON_MS;
     use rusqlite::params;
 
-    let dir = ScratchDir::new("findings-idle-account-wait");
+    let dir = ScratchDir::new("findings-idle-wait-old");
     let path = dir.join("store.db");
     let store = Arc::new(
         open_migrated_for_tests(&dev_descriptor(
@@ -545,196 +528,127 @@ fn idle_masons_excludes_a_current_prompt_with_a_future_account_retry_and_a_run_t
     );
     let conn = rusqlite::Connection::open(path).unwrap();
     let now = 10_000_000;
-    let anchor = now - 1_000_000;
-    let due = now + 60_000;
     let session = "worker-session";
-    let prompt = "follow-up-worker-r2";
-    let wait = |retry_at, deadline| {
-        json!({"routingWait": {
-            "reason":"account_limit_exhausted", "retry_at":retry_at, "deadline":deadline
-        }})
-        .to_string()
-    };
-    let mut candidate = SessionCandidacy::new(anchor, "broca".into(), None);
-    candidate.last_status = CanonicalStatus::Idle;
-    let candidacy = HashMap::from([(session.to_owned(), candidate)]);
-    let state = json!({"latest_run_id":"refused-run", "run_sends":{
-        "refused-run":{"send_id":prompt,"request":{"send_id":prompt}}
-    }})
-    .to_string();
+    let started = now - 10 * IDLE_MASON_MS;
+    let since = now - IDLE_MASON_MS;
+    // Even though the task started much earlier and its run document names an
+    // active run, an `idleWait` recorded IDLE_MASON_MS ago is reported with that
+    // record's own start.
     conn.execute(
         "INSERT INTO manager_task(background_task_id,parent_session_id,agent,substrate,session_id,
-              task_state,status_snapshot,substrate_run_json,time_created,time_updated,started_at)
-         VALUES('worker','head','mason','broca',?1,'running','running',?2,100,?3,?3)",
-        params![session, state, anchor],
+              task_state,status_snapshot,progress_json,substrate_run_json,time_created,time_updated,started_at)
+         VALUES('worker','head','mason','broca',?1,'running','running',?2,?3,100,?4,?4)",
+        params![
+            session,
+            json!({"idleWait": {"since": since, "notices": 1}}).to_string(),
+            json!({"active_run_id": "run-live"}).to_string(),
+            started,
+        ],
     )
     .unwrap();
-    let is_idle = |paused: bool| {
-        let response = reply(
-            Inputs {
-                store: &store,
-                activity: &SessionActivityTracker::default(),
-                report: &healthy(),
-                now,
-                candidacy: &candidacy,
-                unshipped_settled_work: &[],
-            },
-            json!({}),
-            &IdleChecks {
-                awaiting: &never,
-                paused: &|_| paused,
-            },
+
+    let response = run_at(&store, &healthy(), json!({}), now);
+    let finding = check(&response, "idle_masons").expect("an old idleWait is reported");
+    assert_eq!(finding["count"], 1);
+    assert_eq!(finding["first_seen_ms"], since);
+    assert_eq!(finding["last_seen_ms"], since);
+    assert_eq!(
+        finding["summary"],
+        "1 running masons without an active run for over fifteen minutes"
+    );
+    assert_eq!(
+        finding["samples"][0],
+        json!({
+            "task_id": "worker",
+            "session_id": session,
+            "agent": "mason",
+            "idle_since_ms": since,
+            "idle_for_ms": IDLE_MASON_MS,
+        })
+    );
+}
+
+#[test]
+fn idle_masons_reports_neither_a_missing_nor_a_young_idle_wait() {
+    use crate::diagnostics_findings::IDLE_MASON_MS;
+    use rusqlite::params;
+
+    let dir = ScratchDir::new("findings-idle-wait-absent-or-young");
+    let path = dir.join("store.db");
+    let store = Arc::new(
+        open_migrated_for_tests(&dev_descriptor(
+            "diagnostics-findings-op-tests",
+            path.to_string_lossy(),
+        ))
+        .unwrap(),
+    );
+    let conn = rusqlite::Connection::open(path).unwrap();
+    let now = 10_000_000;
+    let session = "worker-session";
+    let started = now - 10 * IDLE_MASON_MS;
+    // A mason whose run state has no active run and whose last heartbeat is well
+    // past the limit, with no `idleWait` recorded by the pass (for example a turn
+    // that ended while its own background command still runs).
+    conn.execute(
+        "INSERT INTO manager_task(background_task_id,parent_session_id,agent,substrate,session_id,
+              task_state,status_snapshot,progress_json,substrate_run_json,time_created,time_updated,started_at)
+         VALUES('worker','head','mason','broca',?1,'running','running','{}',?2,100,?3,?3)",
+        params![
+            session,
+            json!({"active_run_id": "run-paused"}).to_string(),
+            started,
+        ],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO manager_task_run_heartbeat
+             (background_task_id,last_control_event_at,last_active_status_at,time_updated)
+         VALUES('worker',?1,?1,?1)",
+        [started],
+    )
+    .unwrap();
+
+    let has_finding =
+        || check(&run_at(&store, &healthy(), json!({}), now), "idle_masons").is_some();
+    let set_progress = |progress: &Value| {
+        conn.execute(
+            "UPDATE manager_task SET progress_json=?1 WHERE background_task_id='worker'",
+            params![progress.to_string()],
         )
         .unwrap();
-        check(&response, "idle_masons").is_some()
     };
 
-    let future = wait(due, due + 60_000);
-    let cooldown = future.replace("account_limit_exhausted", "cooldown");
-    for (label, effect, target, started, scheduled, error, visible) in [
-        (
-            "current",
-            prompt,
-            session,
-            anchor,
-            Some(due),
-            future.as_str(),
-            false,
-        ),
-        (
-            "no schedule",
-            prompt,
-            session,
-            anchor,
-            None,
-            future.as_str(),
-            true,
-        ),
-        (
-            "due now",
-            prompt,
-            session,
-            anchor,
-            Some(now),
-            future.as_str(),
-            true,
-        ),
-        (
-            "overdue",
-            prompt,
-            session,
-            anchor,
-            Some(now - 1),
-            future.as_str(),
-            true,
-        ),
-        (
-            "expired budget",
-            prompt,
-            session,
-            anchor,
-            Some(due),
-            &wait(due, now),
-            true,
-        ),
-        (
-            "different session",
-            prompt,
-            "old-session",
-            anchor,
-            Some(due),
-            future.as_str(),
-            true,
-        ),
-        (
-            "prior run",
-            prompt,
-            session,
-            anchor - 1,
-            Some(due),
-            future.as_str(),
-            true,
-        ),
-        (
-            "ordinary retry",
-            prompt,
-            session,
-            anchor,
-            Some(due),
-            "{}",
-            true,
-        ),
-        (
-            "routing cooldown",
-            prompt,
-            session,
-            anchor,
-            Some(due),
-            cooldown.as_str(),
-            true,
-        ),
-        (
-            "initial prompt",
-            "initial-prompt-worker",
-            session,
-            anchor,
-            Some(due),
-            future.as_str(),
-            true,
-        ),
-    ] {
-        conn.execute("DELETE FROM effect_intent", []).unwrap();
-        conn.execute(
-            "INSERT INTO effect_intent(effect_id,task_id,effect_type,target_session,owner_provider,
-                  intent_epoch,payload_json,status,error_json,created_at,next_reconcile_at,hold_reason)
-             VALUES(?1,'worker','prompt_session',?2,'broca',0,'{}','outcome_unknown',?3,?4,?5,'account_wait')",
-            params![effect, target, error, started, scheduled],
-        ).unwrap();
-        assert_eq!(is_idle(false), visible, "{label}");
-    }
+    assert!(!has_finding(), "no idleWait recorded by the pass");
+
+    set_progress(&json!({"idleWait": {"since": now - IDLE_MASON_MS + 1}}));
+    assert!(!has_finding(), "idleWait younger than IDLE_MASON_MS");
+
+    // The pass's display exceptions (spend limit, substrate wait for the current
+    // run) also keep an otherwise old-enough idleWait out of the finding.
+    let old_since = now - IDLE_MASON_MS - 1;
+    set_progress(&json!({
+        "idleWait": {"since": old_since},
+        "spend_limit_pause": {
+            "session_id": session, "run_id": null, "since_ms": old_since, "detail": null
+        }
+    }));
+    assert!(!has_finding(), "spend-limit pause supersedes idleWait");
+    set_progress(&json!({"idleWait": {"since": old_since}}));
     assert!(
-        !is_idle(true),
-        "the existing owner-pause exclusion still applies"
+        has_finding(),
+        "same old idleWait without the spend-limit pause is reported"
     );
 
-    conn.execute("DELETE FROM effect_intent", []).unwrap();
-    conn.execute(
-        "INSERT INTO effect_intent(effect_id,task_id,effect_type,target_session,owner_provider,
-              intent_epoch,payload_json,status,error_code,created_at)
-         VALUES(?1,'worker','prompt_session',?2,'broca',0,'{}','terminal','account_limit_exhausted',?3)",
-        params![prompt, session, anchor],
-    ).unwrap();
-    for (suffix, prompt_id, run, visible) in [
-        ("refused-run", prompt, "refused-run", false),
-        (prompt, prompt, "refused-run", false),
-        (prompt, prompt, "older-run", true),
-        (prompt, "unrelated-send", "refused-run", true),
-    ] {
-        let retry = format!("account-reprobe-worker-{suffix}");
-        let payload = json!({"broca_account_retry_prompt":prompt_id,"broca_account_retry_run":run});
-        conn.execute(
-            "INSERT INTO effect_intent(effect_id,task_id,effect_type,target_session,owner_provider,
-                  intent_epoch,payload_json,status,error_json,created_at,next_reconcile_at,hold_reason)
-             VALUES(?1,'worker','prompt_session',?2,'broca',0,?3,'outcome_unknown',?4,?5,?6,'account_wait')",
-            params![retry, session, payload.to_string(), future, anchor + 1, due],
-        ).unwrap();
-        assert_eq!(is_idle(false), visible, "{suffix}: {payload}");
-        conn.execute("DELETE FROM effect_intent WHERE effect_id=?1", [&retry])
-            .unwrap();
-    }
-
-    // The worker started long ago. What counts is when its run last showed life.
-    conn.execute("DELETE FROM effect_intent", []).unwrap();
-    for (ended_ago, visible) in [(60_000, false), (15 * 60_000, true)] {
-        conn.execute(
-            "INSERT OR REPLACE INTO manager_task_run_heartbeat
-                 (background_task_id,last_control_event_at,last_active_status_at,time_updated)
-             VALUES('worker',?1,?1-5000,?1)",
-            [now - ended_ago],
-        )
-        .unwrap();
-        assert_eq!(is_idle(false), visible, "run ended {ended_ago} ms ago");
-    }
+    set_progress(&json!({
+        "idleWait": {"since": old_since},
+        "substrateWait": {
+            "on": "auth_required", "runId": "run-paused", "since": old_since
+        }
+    }));
+    assert!(
+        !has_finding(),
+        "substrate wait for the current run supersedes idleWait"
+    );
 }
 
 #[test]

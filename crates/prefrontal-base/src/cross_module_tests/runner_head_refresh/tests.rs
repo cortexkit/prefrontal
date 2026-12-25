@@ -6,21 +6,16 @@ use serde_json::{json, Value};
 mod status;
 
 fn diagnostics(store: &std::sync::Arc<AlfonsoCoreStore>, now: i64) -> Value {
-    use crate::diagnostics_findings::{reply, IdleChecks, Inputs};
+    use crate::diagnostics_findings::{reply, Inputs};
     reply(
         Inputs {
             store,
             activity: &crate::session_activity::SessionActivityTracker::default(),
             report: &subc_client_rs::HealthReport::ok(),
             now,
-            candidacy: &Default::default(),
             unshipped_settled_work: &[],
         },
         json!({}),
-        &IdleChecks {
-            awaiting: &|_| false,
-            paused: &|_| false,
-        },
     )
     .unwrap()
 }

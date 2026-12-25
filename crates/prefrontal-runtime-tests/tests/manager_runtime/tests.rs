@@ -11390,12 +11390,24 @@ async fn idle_mason_clears_from_fresh_progress_without_loading_the_run() {
 #[tokio::test]
 async fn idle_mason_paused_or_own_open_ask_does_not_notify() {
     let (paused, _) = idle_mason_fixture();
+    // An idle episode recorded before the owner paused the worker is cleared by
+    // the pass, not left behind for idle displays and findings to read.
+    paused
+        .work
+        .edit_running_task_progress("bg_idle_notice", 1_999, |progress| {
+            progress.insert("idleWait".into(), json!({"since": 1_000}));
+            true
+        });
     assert!(paused
         .store
         .record_task_pause("bg_idle_notice", "ses_parent", "owner hold", None, 2_000)
         .unwrap());
     paused.recover_idle_masons(3_000_000, None).await;
     assert!(idle_mason_notices(&paused).is_empty());
+    let task = paused.store.get_task("bg_idle_notice").unwrap().unwrap();
+    assert!(crate::worker_liveness::idle_wait::display(&task, 3_000_000).is_none());
+    let progress: Value = serde_json::from_str(task.progress_json.as_deref().unwrap()).unwrap();
+    assert!(progress.get("idleWait").is_none(), "{progress}");
     let (asking, _) = idle_mason_fixture();
     record_worker_parent_wait_ask(
         &asking,
@@ -11415,6 +11427,35 @@ async fn idle_mason_paused_or_own_open_ask_does_not_notify() {
     AskStore::record(user_asking.store.as_ref(), &input).unwrap();
     user_asking.recover_idle_masons(3_000_000, None).await;
     assert!(idle_mason_notices(&user_asking).is_empty());
+}
+
+#[tokio::test]
+async fn idle_mason_whose_prompt_waits_for_an_account_is_not_idle() {
+    let (rt, _) = idle_mason_fixture();
+    let deadline = 4_000_000;
+    rusqlite::Connection::open(&rt.core_ctx.sqlite_path)
+        .unwrap()
+        .execute(
+            "INSERT INTO effect_intent(effect_id,task_id,effect_type,target_session,owner_provider,
+                  intent_epoch,payload_json,status,error_json,created_at,next_reconcile_at,hold_reason)
+             VALUES('follow-up-bg_idle_notice-r2','bg_idle_notice','prompt_session','broca:idle-notice',
+                  'broca',0,'{}','outcome_unknown',?1,1000,3600000,'account_wait')",
+            [json!({"routingWait": {
+                "reason":"account_limit_exhausted", "retry_at":3_600_000, "deadline":deadline
+            }})
+            .to_string()],
+        )
+        .unwrap();
+    let idle = |now| {
+        let task = rt.store.get_task("bg_idle_notice").unwrap().unwrap();
+        crate::worker_liveness::idle_wait::display(&task, now)
+    };
+    rt.recover_idle_masons(3_000_000, None).await;
+    assert_eq!((idle(3_000_000), idle_mason_notices(&rt).len()), (None, 0));
+    // The wait has ended, and nothing brings the prompt any more.
+    rt.recover_idle_masons(deadline, None).await;
+    assert!(idle(deadline).is_some());
+    assert_eq!(idle_mason_notices(&rt).len(), 1);
 }
 
 #[tokio::test]
@@ -11579,6 +11620,47 @@ async fn idle_mason_active_run_or_finished_worker_stops_notices() {
         .unwrap();
     rt.recover_idle_masons(30_000_000, None).await;
     assert_eq!(idle_mason_notices(&rt).len(), 1);
+
+    // A cached Idle status for an earlier run must not keep `idleWait` once the
+    // run state names a newer active run: the pass asks the runner instead.
+    let (resumed, _) = idle_mason_fixture();
+    let old_run = json!({"latest_run_id": "run-1"}).to_string();
+    resumed
+        .store
+        .set_task_substrate_run_json("bg_idle_notice", Some(&old_run), 1_500)
+        .unwrap();
+    let before = resumed.store.get_task("bg_idle_notice").unwrap().unwrap();
+    let idle_snapshot = crate::llm_runner_consumer::LlmRunnerStatusSnapshot {
+        state: Some(crate::llm_runner_consumer::LlmRunnerLineageRunState::Idle),
+        run_id: Some("run-1".into()),
+        ..Default::default()
+    };
+    resumed.remember_broca_status(&before, &idle_snapshot, 900_000);
+    *resumed.work.llm_runner_status_override.lock().unwrap() = Some(idle_snapshot);
+    resumed.recover_idle_masons(901_001, None).await;
+    let idle_task = resumed.store.get_task("bg_idle_notice").unwrap().unwrap();
+    assert!(crate::worker_liveness::idle_wait::display(&idle_task, 901_001).is_some());
+
+    // Run `run-2` is now active in core's run state; the cached Idle status for
+    // `run-1` still matches `status_run_id()` (`latest_run_id` is `run-1`), while
+    // the runner itself reports `run-2` Active.
+    let active_run = json!({"latest_run_id": "run-1", "active_run_id": "run-2"}).to_string();
+    resumed
+        .store
+        .set_task_substrate_run_json("bg_idle_notice", Some(&active_run), 901_500)
+        .unwrap();
+    *resumed.work.llm_runner_status_override.lock().unwrap() =
+        Some(crate::llm_runner_consumer::LlmRunnerStatusSnapshot {
+            state: Some(crate::llm_runner_consumer::LlmRunnerLineageRunState::Active),
+            run_id: Some("run-2".into()),
+            ..Default::default()
+        });
+    let now = 901_001 + 60_000;
+    resumed.recover_idle_masons(now, None).await;
+    let task = resumed.store.get_task("bg_idle_notice").unwrap().unwrap();
+    assert!(crate::worker_liveness::idle_wait::display(&task, now).is_none());
+    let progress: Value = serde_json::from_str(task.progress_json.as_deref().unwrap()).unwrap();
+    assert!(progress.get("idleWait").is_none(), "{progress}");
 }
 
 /// The recovery loop lists every live task once, for its store snapshot
@@ -19201,6 +19283,9 @@ async fn held_worker_ask_protects_liveness_until_ack_not_just_answer() {
         rt.work.session_awaiting_parent(session),
         AwaitingCheck::NotAwaiting
     ));
+    // The finding reports what the idle pass records: once the ask no longer
+    // holds the worker, a pass must record `idleWait` before it is reported.
+    rt.recover_idle_masons(now, None).await;
     let findings = rt
         .dispatch("diagnostics.findings", json!({}))
         .await
