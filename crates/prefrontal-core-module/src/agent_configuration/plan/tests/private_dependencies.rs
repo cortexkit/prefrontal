@@ -4,7 +4,10 @@ use crate::persona_selection_test_support::{
     PRIVATE_DEP_VERSION, PRIVATE_PARENT,
 };
 use prefrontal_base::fetch_plan::plan::build_plan;
-use prefrontal_core_store::{runner_head::RunnerHeadBinding, runner_head_typed::RouteProjection};
+use prefrontal_core_store::{
+    runner_head::{RunnerHeadAdmissionError, RunnerHeadBinding},
+    runner_head_typed::RouteProjection,
+};
 
 fn binding(agent: &str, root: &Path, marker: &str) -> RunnerHeadBinding {
     let mut spec = PlanSpec::default();
@@ -77,8 +80,8 @@ async fn a_private_persona_keeps_getting_plans_when_what_it_names_is_updated_or_
         )
     };
     assert_eq!(
-        admit(&captured).unwrap_err().conversion_code(),
-        Some("configuration_changed")
+        admit(&captured).unwrap_err(),
+        RunnerHeadAdmissionError::ConfigurationChanged
     );
     assert!(runtime.store.runner_head_binding(&agent).unwrap().is_none());
     assert!(admit(&capture().unwrap().unwrap()).is_ok());
@@ -174,10 +177,8 @@ fn private_plan_admission_rechecks_rows_options_and_pin_without_replacing_the_ac
     };
     let stale = |input: &HeadPlanInput| {
         assert_eq!(
-            admit(&a_plan, input, &a_routes)
-                .unwrap_err()
-                .conversion_code(),
-            Some("configuration_changed")
+            admit(&a_plan, input, &a_routes).unwrap_err(),
+            RunnerHeadAdmissionError::ConfigurationChanged
         );
     };
     let save = |input: &HeadPlanInput,

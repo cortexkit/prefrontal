@@ -50,9 +50,7 @@ pub mod schema_change;
 pub mod scope_parking;
 #[path = "runner_tool_refetch.rs"]
 pub mod tool_refetch;
-pub use pass::require_converted as wait_for_conversion;
-use pass::{head_for, require_converted, stale_binding, FinishedPass, Pass, ReplyMode};
-pub use pass::{CONVERSION_BLOCKED, CONVERSION_IN_PROGRESS};
+use pass::{head_for, stale_binding, FinishedPass, Pass, ReplyMode};
 #[path = "runner_head_refresh_status.rs"]
 mod typed_status;
 use subc_protocol::ErrorBody;
@@ -1444,7 +1442,6 @@ async fn refresh_attempt(
     wait: PlanWait,
     reply_mode: ReplyMode,
 ) -> Result<FinishedPass, ErrorBody> {
-    require_converted(store, &binding.agent_id).await?;
     let mut pass = Pass::load(store, binding)?;
     let explicit_baseline = if reply_mode.explicit_next_view() {
         Some(check_next_view_flush(store, binding, port).await?)
@@ -2754,7 +2751,6 @@ pub async fn recover_failed_relaunch(
     port: &dyn RunnerHeadPort,
     now: i64,
 ) -> Result<(), ErrorBody> {
-    require_converted(store, &binding.agent_id).await?;
     let binding = current_incarnation(store, binding)?;
     let mut pass = Pass::load(store, &binding)?;
     let baseline = baseline(port).await?;

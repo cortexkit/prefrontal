@@ -11,7 +11,7 @@ use std::{
     sync::Arc,
 };
 use subc_client_rs::CatalogList;
-use tokio::sync::{oneshot, watch, Notify};
+use tokio::sync::{watch, Notify};
 use tokio::time::Instant;
 
 mod catalog;
@@ -29,7 +29,6 @@ pub(crate) use schedule::Returns;
 static REMOTE_PROVIDERS_CHANGED: Notify = Notify::const_new();
 
 pub fn spawn_watcher(manager: Arc<ManagerRuntime>) -> tokio::task::JoinHandle<()> {
-    let (conversion, initial_pass) = admission_conversion(&manager.store);
     // Runner-hosted heads receive the status line through their runner's
     // next tool result, without starting a run.
     let runner = Arc::new(super::RuntimeRunnerHeadSender(Arc::clone(&manager)));
@@ -41,10 +40,9 @@ pub fn spawn_watcher(manager: Arc<ManagerRuntime>) -> tokio::task::JoinHandle<()
     );
     tokio::spawn(async move {
         tokio::join!(
-            watch(&manager, initial_pass),
+            watch(&manager),
             status,
             watch_subscriptions(&manager),
-            conversion,
             watch_remote_providers(&manager),
         );
     })
@@ -86,13 +84,10 @@ async fn watch_remote_providers(manager: &ManagerRuntime) {
     }
 }
 
-async fn watch(manager: &ManagerRuntime, initial_pass: oneshot::Receiver<()>) {
+async fn watch(manager: &ManagerRuntime) {
     let (snapshots, updates) = watch::channel(None);
     let follow = catalog::follow(manager, snapshots);
     let refresh = async {
-        if initial_pass.await.is_err() {
-            return;
-        }
         start_provider_spawn_follower(manager);
         let dirty = reactive::Dirty::default();
         tokio::join!(
@@ -251,7 +246,7 @@ fn runner_unreachable(error: &ErrorBody) -> bool {
         && (retryable_refusal_code(&error.code) || daemon_route_refusal("", &error.code))
 }
 
-pub(super) async fn admit_plan(
+pub(super) fn admit_plan(
     store: &prefrontal_core_store::AlfonsoCoreStore,
     binding: &prefrontal_core_store::runner_head::RunnerHeadBinding,
     probe: bool,
@@ -260,28 +255,9 @@ pub(super) async fn admit_plan(
     routes: Option<prefrontal_core_store::runner_head_typed::RouteProjection>,
     left_out: Option<BTreeMap<String, prefrontal_core_store::runner_head_typed::ProviderAbsence>>,
 ) -> Result<prefrontal_core_store::runner_head::RunnerHeadBinding, ErrorBody> {
-    match store.record_started_runner_head_plan(
-        binding,
-        probe,
-        now,
-        guard,
-        routes.clone(),
-        left_out.clone(),
-    ) {
-        Err(super::RunnerHeadAdmissionError::InProgress) => {
-            if let Err(error) = super::wait_for_conversion(store, &binding.agent_id).await {
-                // If conversion failed, admission may still replace the stored
-                // binding when the new plan targets a different session.
-                if error.code != "runner_head_conversion_blocked" {
-                    return Err(error);
-                }
-            }
-            store
-                .record_started_runner_head_plan(binding, probe, now, guard, routes, left_out)
-                .map_err(super::admission_error)
-        }
-        result => result.map_err(super::admission_error),
-    }
+    store
+        .record_started_runner_head_plan(binding, probe, now, guard, routes, left_out)
+        .map_err(super::admission_error)
 }
 
 impl ManagerRuntime {
@@ -485,86 +461,17 @@ fn catalog_affected_heads<'a>(
         .collect()
 }
 
-pub(super) fn admission_conversion(
-    store: &Arc<prefrontal_core_store::AlfonsoCoreStore>,
-) -> (
-    impl std::future::Future<Output = ()> + 'static,
-    tokio::sync::oneshot::Receiver<()>,
-) {
-    let store = Arc::clone(store);
-    let wake = Arc::new(tokio::sync::Notify::new());
-    let new_converter = {
-        let wake = Arc::clone(&wake);
-        move || {
-            let converter = store.owned_runner_head_converter();
-            let notify = Arc::clone(&wake);
-            converter.set_waker(Arc::new(move || notify.notify_one()));
-            converter
-        }
-    };
-    let (ready, initial_pass) = tokio::sync::oneshot::channel();
-    let run = async move {
-        let mut ready = Some(ready);
-        let mut converter = new_converter();
-        // Until conversion finishes, refreshes for unconverted agents fail with a retryable error, so the
-        // converter must keep running: a failed pass or a panicked task retries with a growing
-        // delay, and a repeated error is logged once rather than on every attempt.
-        let mut delay = std::time::Duration::from_secs(1);
-        let mut last_error = None;
-        loop {
-            let job = tokio::task::spawn_blocking(move || {
-                let result = converter.run_pending();
-                (converter, result)
-            });
-            let result = match job.await {
-                Ok((next, result)) => {
-                    converter = next;
-                    result.map_err(|error| error.to_string())
-                }
-                Err(error) => {
-                    converter = new_converter();
-                    Err(format!("the converter task stopped unexpectedly: {error}"))
-                }
-            };
-            match result {
-                Ok(pass) => {
-                    delay = std::time::Duration::from_secs(1);
-                    last_error = None;
-                    if let Some(ready) = ready.take() {
-                        let _ = ready.send(());
-                    }
-                    if pass.is_some_and(|pass| pass.finalized) {
-                        return;
-                    }
-                    wake.notified().await;
-                }
-                Err(error) => {
-                    if last_error.as_ref() != Some(&error) {
-                        tracing::error!(%error, retry_in_s = delay.as_secs(), "runner-head conversion failed; retrying");
-                        last_error = Some(error);
-                    }
-                    tokio::time::sleep(delay).await;
-                    delay = (delay * 2).min(std::time::Duration::from_secs(60));
-                }
-            }
-        }
-    };
-    (run, initial_pass)
-}
-
 pub(super) const RESIDENCE_CHANGED: &str = "The agent's session changed while its first message was being prepared, so nothing went to the old session. Send again to reach the current one.";
 
 pub(super) fn admission_error(error: super::RunnerHeadAdmissionError) -> ErrorBody {
-    match error.conversion_code() {
-        Some("configuration_changed") => super::refuse(
+    match error {
+        super::RunnerHeadAdmissionError::ConfigurationChanged => super::refuse(
             "configuration_changed",
             "The head configuration changed while its plan was prepared; retry with a new plan.",
         ),
-        Some(code) if code == "runner_head_conversion_blocked" => {
-            super::refuse(code, crate::runner_head_refresh::CONVERSION_BLOCKED)
+        super::RunnerHeadAdmissionError::Backend(error) => {
+            super::refuse("runner_head_store", error.to_string())
         }
-        Some(code) => super::refuse(code, crate::runner_head_refresh::CONVERSION_IN_PROGRESS),
-        None => super::refuse("runner_head_store", error.to_string()),
     }
 }
 

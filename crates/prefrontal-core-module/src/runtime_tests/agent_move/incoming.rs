@@ -699,13 +699,6 @@ async fn incoming_move_checkpoints_before_host_start_and_reuses_pinned_plan() {
     assert!(receiver.sent.lock().unwrap().is_empty());
     assert!(!candidates(&b).contains(&item));
     let b = b.restart();
-    let conversion = b
-        .store
-        .runner_head_converter()
-        .run_pending()
-        .unwrap()
-        .unwrap();
-    assert!(conversion.blocked.iter().any(|agent| agent == AGENT));
     assert!(b.store.live_runner_head_bindings().unwrap().is_empty());
     assert!(b
         .store
@@ -769,14 +762,6 @@ async fn incoming_move_checkpoints_before_host_start_and_reuses_pinned_plan() {
     assert!(!address.contains("/fixture"));
     let checkout = receiver.root.to_str().unwrap();
     let adopted = b.store.runner_head_binding(AGENT).unwrap().unwrap();
-    assert!(
-        b.store
-            .runner_head_converter()
-            .run_pending()
-            .unwrap()
-            .unwrap()
-            .finalized
-    );
     let protected = RouteProjection {
         protected: true,
         ..Default::default()

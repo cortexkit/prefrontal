@@ -1,4 +1,4 @@
-use super::carried_content::{destination, export, file};
+use super::carried_content::{destination, export, file, next_frame, stream};
 use super::incoming::{receive, two_stores, Receiver};
 use super::release::{release_request, BOX_B};
 use super::*;
@@ -49,10 +49,6 @@ fn board_rows(rig: &Rig, agent: &str) -> BTreeMap<&'static str, Vec<Vec<SqlValue
         ("board_lane_attachment", "lane_id,position"),
         ("board_held_post", "op_seq"),
         ("board_request_receipt", "send_id"),
-        (
-            "board_cutover_identity",
-            "room_id,block_id,legacy_key,ordinal",
-        ),
         ("board_change_log", "seq,ordinal"),
     ]
     .into_iter()
@@ -77,6 +73,81 @@ fn scalar(rig: &Rig, sql: &str) -> i64 {
     rig.conn().query_row(sql, [], |r| r.get(0)).unwrap()
 }
 
+fn name_retired_board_table(door: &Door, include_row: bool) {
+    fn frame(out: &mut Vec<u8>, value: &Value) {
+        let body = serde_json::to_vec(value).unwrap();
+        out.extend_from_slice(&(body.len() as u64).to_be_bytes());
+        out.extend_from_slice(&body);
+    }
+    let bytes = stream(door);
+    let mut remaining = bytes.as_slice();
+    let mut header: Value = serde_json::from_slice(next_frame(&mut remaining)).unwrap();
+    let row_count = header["counts"]
+        .as_object()
+        .unwrap()
+        .values()
+        .map(|n| n.as_u64().unwrap())
+        .sum::<u64>();
+    header["counts"]["board_cutover_identity"] = json!(u8::from(include_row));
+    let mut edited = Vec::new();
+    frame(&mut edited, &header);
+    let rows = remaining;
+    for _ in 0..row_count {
+        next_frame(&mut remaining);
+    }
+    edited.extend_from_slice(&rows[..rows.len() - remaining.len()]);
+    if include_row {
+        frame(
+            &mut edited,
+            &json!({"table":"board_cutover_identity","row":{
+                "agent":AGENT,"room_id":"old-room","block_id":"old-block",
+                "legacy_key":"old-key","ordinal":0,"assigned_id":"assigned-id"
+            }}),
+        );
+    }
+    edited.extend_from_slice(remaining);
+    *door.0.lock().unwrap() = edited.iter().map(|byte| format!("{byte:02x}")).collect();
+}
+
+#[tokio::test]
+async fn board_move_accepts_empty_retired_table_in_older_package() {
+    let (a, b) = two_stores();
+    a.store
+        .board_owner_post(&RoomIdentity::new("pi", "session"), &status())
+        .unwrap();
+    let (_, door) = export(&a, CUT).await;
+    name_retired_board_table(&door, false);
+    let runner = Receiver::new(&b);
+    receive(&b, &door, &runner, "agent_data.import", CUT)
+        .await
+        .unwrap();
+    receive(&b, &door, &runner, "agent_data.activate", CUT)
+        .await
+        .unwrap();
+    assert_eq!(board_rows(&b, AGENT), board_rows(&a, AGENT));
+}
+
+#[tokio::test]
+async fn board_move_refuses_older_package_with_retired_rows_before_staging() {
+    let (a, b) = two_stores();
+    a.store
+        .board_owner_post(&RoomIdentity::new("pi", "session"), &status())
+        .unwrap();
+    let (_, door) = export(&a, CUT).await;
+    name_retired_board_table(&door, true);
+    let runner = Receiver::new(&b);
+    let refusal = receive(&b, &door, &runner, "agent_data.import", CUT)
+        .await
+        .unwrap_err();
+    assert_eq!(refusal.code, RefusalCode::IncompatibleVersion);
+    assert!(b.store.agent_move_incoming(CUT).unwrap().is_none());
+    assert!(board_rows(&b, AGENT).values().all(Vec::is_empty));
+    assert_eq!(
+        scalar(&a, "SELECT count(*) FROM board WHERE agent='head'"),
+        1
+    );
+}
+
 fn seed_board_metadata(rig: &Rig, lane_id: &str) {
     rig.conn()
         .execute(
@@ -86,8 +157,7 @@ fn seed_board_metadata(rig: &Rig, lane_id: &str) {
         .unwrap();
     rig.sql("INSERT INTO board_seen(agent,seen_seq) VALUES('head',1) ON CONFLICT(agent) DO UPDATE SET seen_seq=excluded.seen_seq;
         INSERT INTO board_reserved_id(agent,id,occurrence_key) VALUES('head','ambiguous-id','old-occurrence');
-        INSERT INTO board_cutover_identity(agent,room_id,block_id,legacy_key,ordinal,assigned_id)
-            VALUES('head','old-room','old-block','old-key',0,'assigned-id');
+        INSERT INTO board_reserved_id(agent,id) VALUES('head','it_0000000000000001');
         INSERT INTO board_held_post(agent,op_seq,lane,kind,text,props,at,actor)
             VALUES('head',0,'status',NULL,'Held legacy post',NULL,1,'{}');");
 }
@@ -95,26 +165,19 @@ fn seed_board_metadata(rig: &Rig, lane_id: &str) {
 #[test]
 fn board_move_covers_agent_tables_and_copies_all_columns() {
     const STAY_LOCAL: &[&str] = &[
-        "board_change_pending",          // Queues local change-feed updates.
-        "board_change_seq",              // Cursor into this store's change feed.
-        "board_cutover_inventory",       // Tracks the disposition of each legacy source event.
-        "board_cutover_lost_flow_grant", // Audits grants lost when converting source rooms.
-        "board_cutover_room", // Records the classification of each legacy room for cleanup.
-        "board_dependency",   // Indexes dependencies against this store's board inputs.
-        "board_enforcement_state", // Tracks host-session idle transitions and wake throttling.
+        "board_change_pending",         // Queues local change-feed updates.
+        "board_change_seq",             // Cursor into this store's change feed.
+        "board_dependency",             // Indexes dependencies against this store's board inputs.
+        "board_enforcement_state",      // Tracks host-session idle transitions and wake throttling.
         "board_generation_dirty_owner", // Queues local owner invalidations.
-        "board_generation_pending", // Queues invalidations from local dependency writes.
-        "board_generation_state", // The validator incarnation belongs to this store.
-        "board_history_plan", // Resumes per-block planning against source rooms.
-        "board_history_room", // Records verification for source-room cleanup.
+        "board_generation_pending",     // Queues invalidations from local dependency writes.
+        "board_generation_state",       // The validator incarnation belongs to this store.
+        "board_live_blocks",            // Room projections belong to this store.
         "board_live_set_cleanup_state", // Tracks cleanup of legacy room projections.
-        "board_owner_generation", // Validates this store's cached board rendering.
-        "board_room_cleanup", // Tracks progress deleting legacy rooms on this store.
-        "board_unresolved_flow_wait", // Indexes unresolved waits in legacy board rooms.
+        "board_owner_generation",       // Validates this store's cached board rendering.
+        "board_send_ids",               // Deduplicates posts on local board rooms.
     ];
     let rig = Rig::new();
-    rig.store.run_board_history_conversion().unwrap();
-    rig.store.run_board_room_cleanup().unwrap();
     let owner = RoomIdentity::new("pi", "session");
     rig.store.board_owner_post(&owner, &status()).unwrap();
     let lane = replace_lane(
@@ -245,7 +308,6 @@ async fn board_records_and_history_move_by_agent_while_rooms_stay_local() {
     for local in [
         "rooms",
         "room_events",
-        "board_cutover_room",
         "board_owner_generation",
         "board_change_seq",
     ] {
@@ -290,6 +352,10 @@ async fn board_records_and_history_move_by_agent_while_rooms_stay_local() {
         .unwrap();
     assert_eq!(board_rows(&b, AGENT), expected);
     assert_eq!(board_rows(&b, "other"), other);
+    let minted = prefrontal_core_store::board_records::with_fixture_ids(|| {
+        prefrontal_core_store::board_records::mint_item_id(&b.conn(), AGENT).unwrap()
+    });
+    assert_eq!(minted, "it_0000000000000002");
     assert!(
         scalar(
             &b,

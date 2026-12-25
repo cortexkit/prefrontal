@@ -3,12 +3,8 @@ use std::time::Duration;
 use subc_protocol::{Flags, Frame, FrameType, Priority};
 use subc_transport::{authenticate_server, read_frame, write_frame};
 
-thread_local! {
-    pub(super) static BOARD_HISTORY_SPAWNS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
 #[tokio::test]
-async fn live_upgrade_replayed_finish_hello_starts_board_history_only_once() {
+async fn live_upgrade_replayed_finish_hello_preserves_serving_state() {
     use subc_client_rs::test_support::ModuleHarness;
 
     async fn connect(handler: &CoreHandler) -> (ModuleHarness, ModuleHandle) {
@@ -24,7 +20,7 @@ async fn live_upgrade_replayed_finish_hello_starts_board_history_only_once() {
         (daemon, handle.unwrap())
     }
 
-    let scratch = prefrontal_test_support::ScratchDir::new("live-upgrade-board-history");
+    let scratch = prefrontal_test_support::ScratchDir::new("live-upgrade-replayed-hello");
     let handler = CoreHandler::new(
         PREFRONTAL_MODULE_ID.to_owned(),
         scratch.path().join("connection.json"),
@@ -38,13 +34,11 @@ async fn live_upgrade_replayed_finish_hello_starts_board_history_only_once() {
     ack.storage = Some(serde_json::to_value(descriptor).unwrap());
     let (attempt, prepared) = handler.prepare_hello(&ack).unwrap();
     let retry = prepared.clone();
-    let before = BOARD_HISTORY_SPAWNS.with(std::cell::Cell::get);
     handler
         .finish_hello(attempt, prepared, &handle, None, false)
         .await
         .unwrap();
     let serving = handler.state().unwrap();
-    assert_eq!(BOARD_HISTORY_SPAWNS.with(std::cell::Cell::get), before + 1);
 
     let (mut replacement, replacement_handle) = connect(&handler).await;
     let attempt = BootAttempt::begin(retry.boot_ledger_path(), now_ms());
@@ -53,7 +47,6 @@ async fn live_upgrade_replayed_finish_hello_starts_board_history_only_once() {
         .await
         .unwrap();
     assert!(Arc::ptr_eq(&serving, &handler.state().unwrap()));
-    assert_eq!(BOARD_HISTORY_SPAWNS.with(std::cell::Cell::get), before + 1);
     replacement.shutdown().await;
     daemon.shutdown().await;
 }

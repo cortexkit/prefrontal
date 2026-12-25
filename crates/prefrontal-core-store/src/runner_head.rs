@@ -63,6 +63,29 @@ pub(crate) fn retire_scenario_route_conn(
     Ok(())
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum RunnerHeadAdmissionError {
+    Backend(CoreStoreError),
+    ConfigurationChanged,
+}
+
+impl std::fmt::Display for RunnerHeadAdmissionError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Backend(error) => error.fmt(f),
+            Self::ConfigurationChanged => f.write_str("configuration_changed"),
+        }
+    }
+}
+
+impl std::error::Error for RunnerHeadAdmissionError {}
+
+impl From<CoreStoreError> for RunnerHeadAdmissionError {
+    fn from(error: CoreStoreError) -> Self {
+        Self::Backend(error)
+    }
+}
+
 /// A head's binding to the runner that hosts it.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct RunnerHeadBinding {
@@ -1100,8 +1123,7 @@ impl AlfonsoCoreStore {
         binding: &RunnerHeadBinding,
         probe: bool,
         now_ms: i64,
-    ) -> Result<RunnerHeadBinding, crate::runner_head_typed::conversion::RunnerHeadAdmissionError>
-    {
+    ) -> Result<RunnerHeadBinding, RunnerHeadAdmissionError> {
         self.record_rechecked_runner_head_plan_mode(binding, probe, now_ms, None, None)
     }
 
@@ -1112,8 +1134,7 @@ impl AlfonsoCoreStore {
         now_ms: i64,
         guard: Option<&crate::catalog_plan::Guard>,
         routes: Option<crate::runner_head_typed::RouteProjection>,
-    ) -> Result<RunnerHeadBinding, crate::runner_head_typed::conversion::RunnerHeadAdmissionError>
-    {
+    ) -> Result<RunnerHeadBinding, RunnerHeadAdmissionError> {
         self.record_started_runner_head_plan(binding, probe, now_ms, guard, routes, None)
     }
 
@@ -1129,59 +1150,40 @@ impl AlfonsoCoreStore {
         absences: Option<
             std::collections::BTreeMap<String, crate::runner_head_typed::ProviderAbsence>,
         >,
-    ) -> Result<RunnerHeadBinding, crate::runner_head_typed::conversion::RunnerHeadAdmissionError>
-    {
+    ) -> Result<RunnerHeadBinding, RunnerHeadAdmissionError> {
         let plan =
             crate::runner_head_typed::PreparedPlan::new(&binding.plan_identity, &binding.plan)?
                 .with_route_projection(routes)
                 .with_absences(absences);
-        self.record_runner_head_plan_mode_inner(binding, probe, now_ms, Some(&plan), guard)
+        self.record_runner_head_plan_mode_inner(binding, probe, now_ms, &plan, guard)
     }
 
-    pub(crate) fn record_runner_head_plan_mode_inner(
+    fn record_runner_head_plan_mode_inner(
         &self,
         binding: &RunnerHeadBinding,
         probe: bool,
         now_ms: i64,
-        typed: Option<&crate::runner_head_typed::PreparedPlan>,
+        typed: &crate::runner_head_typed::PreparedPlan,
         guard: Option<&crate::catalog_plan::Guard>,
-    ) -> Result<RunnerHeadBinding, crate::runner_head_typed::conversion::RunnerHeadAdmissionError>
-    {
+    ) -> Result<RunnerHeadBinding, RunnerHeadAdmissionError> {
         let model = serde_json::to_string(&binding.model).map_err(store_error)?;
-        let plan = match typed {
-            Some(plan) => std::borrow::Cow::Borrowed(plan.full_json()),
-            None => {
-                std::borrow::Cow::Owned(serde_json::to_string(&binding.plan).map_err(store_error)?)
-            }
-        };
-        let (refusal, inbox_changed) = self.with_conn(|connection| {
+        let inbox_changed = self.with_conn(|connection| {
             let tx = crate::board_generations::transaction(connection)?;
             let projection = self.read_catalog_projection();
             if let Some(guard) = guard {
                 if !self.check_catalog_plan(&tx, &binding.agent_id, guard, *projection)? {
-                    return Ok((Some(crate::runner_head_typed::conversion::RunnerHeadAdmissionError::ConfigurationChanged), false));
+                    return Ok(None);
                 }
             }
-            let (refusal, inbox_changed) = Self::record_runner_head_plan_tx(
-                &tx,
-                binding,
-                probe,
-                typed,
-                &model,
-                plan.as_ref(),
-                now_ms,
-            )?;
-            if refusal.is_none() {
-                if let Some(guard) = guard {
-                    crate::catalog_plan::apply(&tx, &binding.agent_id, guard, now_ms)?;
-                }
+            let inbox_changed =
+                Self::record_runner_head_plan_tx(&tx, binding, probe, typed, &model, now_ms)?;
+            if let Some(guard) = guard {
+                crate::catalog_plan::apply(&tx, &binding.agent_id, guard, now_ms)?;
             }
             tx.commit()?;
-            Ok((refusal, inbox_changed))
+            Ok(Some(inbox_changed))
         })?;
-        if let Some(refusal) = refusal {
-            return Err(refusal);
-        }
+        let inbox_changed = inbox_changed.ok_or(RunnerHeadAdmissionError::ConfigurationChanged)?;
         if inbox_changed {
             self.background_pass_changed(crate::background_pass::PassOwner::Inbox)?;
         }
@@ -1193,31 +1195,16 @@ impl AlfonsoCoreStore {
         tx: &rusqlite::Connection,
         binding: &RunnerHeadBinding,
         probe: bool,
-        typed: Option<&crate::runner_head_typed::PreparedPlan>,
+        typed: &crate::runner_head_typed::PreparedPlan,
         model: &str,
-        plan: &str,
         now_ms: i64,
-    ) -> rusqlite::Result<(
-        Option<crate::runner_head_typed::conversion::RunnerHeadAdmissionError>,
-        bool,
-    )> {
+    ) -> rusqlite::Result<bool> {
         crate::agent_move::refuse_released(tx, &binding.agent_id)?;
         if crate::agent_move::reserved(tx, &binding.agent_id)? {
             return Err(crate::StoreRefusal::AgentMoveFrozen.error());
         }
-        let previous = if typed.is_some() {
-            let previous = crate::runner_head_typed::admission_incarnation_conn(tx, binding)?;
-            if let Some(refusal) = crate::runner_head_typed::conversion::prepare_admission_conn(
-                tx,
-                &binding.agent_id,
-                previous,
-            )? {
-                return Ok((Some(refusal), false));
-            }
-            previous
-        } else {
-            None
-        };
+        let previous = crate::runner_head_typed::admission_incarnation_conn(tx, binding)?;
+        let plan = typed.full_json();
         let old_selection = tx
             .query_row(
                 "SELECT runner_module, harness, native_session, plan_identity,
@@ -1324,20 +1311,18 @@ impl AlfonsoCoreStore {
                     probe,
                 ],
             )?;
-        if let Some(plan) = typed {
-            crate::runner_head_typed::initialize_admission_conn(
-                tx,
-                &binding.agent_id,
-                previous,
-                plan,
-            )?;
-        }
+        crate::runner_head_typed::initialize_admission_conn(
+            tx,
+            &binding.agent_id,
+            previous,
+            typed,
+        )?;
         tx.execute(
             "DELETE FROM runner_head_probe_retry WHERE agent_id=?1",
             [&binding.agent_id],
         )?;
         ensure_observation_row(tx, &binding.agent_id)?;
-        Ok((None, inbox_changed))
+        Ok(inbox_changed)
     }
 
     pub fn runner_head_is_probe(&self, agent_id: &str) -> Result<bool, CoreStoreError> {
@@ -2077,6 +2062,10 @@ pub fn runner_session_name_ok(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::runner_head_typed::{
+        Acknowledgement, JournalEntry, Outcome, Policy, PreparedPlan, PreparedText, RefreshRequest,
+        TypedHead,
+    };
     use crate::{dev_descriptor, open_migrated_for_tests};
     use serde_json::json;
 
@@ -2148,6 +2137,34 @@ mod tests {
             host_started_at_ms: None,
             adopted_at_ms: None,
         }
+    }
+
+    #[test]
+    fn wire_variants_under_one_identity_roundtrip_independently() {
+        let store = fresh_store();
+        let mut keys = Vec::new();
+        for (agent, plan) in [
+            ("integer", json!({"senders":[{"templates":[{"n":1}]}]})),
+            ("float", json!({"senders":[{"templates":[{"n":1.0}]}]})),
+        ] {
+            let binding = RunnerHeadBinding {
+                agent_id: agent.into(),
+                native_session: agent.into(),
+                plan: plan.clone(),
+                ..binding("shared-identity")
+            };
+            store.record_runner_head_plan(&binding, 1).unwrap();
+            let key = store
+                .typed_runner_head_journal(agent, 0)
+                .unwrap()
+                .unwrap()
+                .plan_key
+                .unwrap();
+            let expanded = store.expand_runner_head_plan(&key).unwrap().unwrap();
+            assert_eq!(expanded.to_string(), plan.to_string());
+            keys.push(key);
+        }
+        assert_ne!(keys[0], keys[1]);
     }
 
     #[test]
@@ -2239,6 +2256,7 @@ mod tests {
                 .unwrap();
         }
         assert_eq!(store.diagnostics_runner_head_bindings().unwrap().len(), 2);
+        let expected = head(&store, &ended);
         store
             .with_board_write_for_test(|c| {
                 c.execute(
@@ -2256,10 +2274,11 @@ mod tests {
             store.runner_head_carrier_module(&ended.agent_id).unwrap(),
             None
         );
-        assert!(store.runner_head_refresh_state(&ended.agent_id).is_err());
-        assert!(store
-            .reserve_runner_head_refresh(&ended.agent_id, &json!({}), 4)
-            .is_err());
+        assert!(store.typed_runner_head(&ended.agent_id).unwrap().is_none());
+        assert_eq!(
+            reserve_refresh_test(&store, &ended, &expected, None, 4).unwrap(),
+            None
+        );
         assert_eq!(
             store.locate_runner_head(&ended.agent_id).unwrap(),
             RunnerHeadLookup::NoHead
@@ -2328,115 +2347,158 @@ mod tests {
         );
     }
 
+    fn reserve_refresh_test(
+        store: &AlfonsoCoreStore,
+        binding: &RunnerHeadBinding,
+        expected: &TypedHead,
+        observed: Option<i64>,
+        now: i64,
+    ) -> Result<Option<i64>, CoreStoreError> {
+        let mut next = expected.state.clone();
+        next.details.observed_generation = observed.or(next.details.observed_generation);
+        store.reserve_typed_runner_head_refresh(
+            binding,
+            expected,
+            &next,
+            &PreparedPlan::new(&binding.plan_identity, &binding.plan)?,
+            JournalEntry {
+                request: Some(RefreshRequest::default()),
+                policy: Some(Policy::Immediately),
+                ..Default::default()
+            },
+            None,
+            now,
+        )
+    }
+
+    fn head(store: &AlfonsoCoreStore, binding: &RunnerHeadBinding) -> TypedHead {
+        store.typed_runner_head_for(binding).unwrap().unwrap()
+    }
+
     #[test]
-    fn runner_head_unchanged_refresh_records_do_not_write_even_with_reordered_json() {
+    fn runner_head_unchanged_refresh_does_not_update_its_binding() {
         let store = fresh_store();
         let binding = binding("plan-a");
-        store
-            .register_inbox_test_head(&binding.agent_id, "opencode", &binding.native_session)
-            .unwrap();
         store.record_runner_head_plan(&binding, 1).unwrap();
-        store
-            .reserve_runner_head_refresh(
-                &binding.agent_id,
-                &json!({
-                    "plan":binding.plan,"plan_identity":"plan-a","outcome":"accepted",
-                }),
-                2,
-            )
+        reserve_refresh_test(&store, &binding, &head(&store, &binding), None, 2)
+            .unwrap()
             .unwrap();
-        // Migration JSON and serde JSON can order keys differently. Ordering
-        // alone is not a change to a recovery record.
-        store
-            .set_legacy_fixture_bytes(
-                r#"{
-                 "plan_identity":"plan-a","outcome":"accepted","history_pending":null,
-                 "generation":1,"plan":{"identity":"plan-a"}}"#,
-            )
+        let state = head(&store, &binding).state;
+        let change_before = store
+            .runner_head_binding(&binding.agent_id)
+            .unwrap()
             .unwrap();
         store
-            .with_conn(|connection| {
-                connection.execute_batch(
-                    "CREATE TABLE refresh_write_count(n INTEGER);
-             CREATE TRIGGER count_refresh_write AFTER UPDATE ON runner_head_binding
-             BEGIN INSERT INTO refresh_write_count VALUES (1); END;",
+            .with_conn(|conn| {
+                conn.execute_batch(
+                    "CREATE TEMP TRIGGER fail_binding_write BEFORE UPDATE ON runner_head_binding
+             BEGIN SELECT RAISE(ABORT,'unchanged refresh rewrote its binding'); END;",
                 )
             })
             .unwrap();
-        let state = store.runner_head_refresh_state(&binding.agent_id).unwrap();
         store
-            .record_runner_head_refresh(&binding.agent_id, 1, &state, None, 100)
+            .record_typed_runner_head_state(&binding, &state, &state, None, 100)
             .unwrap();
-        store
-            .record_runner_head_refresh(
-                &binding.agent_id,
-                1,
-                &state,
-                Some((&binding.plan, "plan-a")),
-                101,
-            )
-            .unwrap();
-        let (writes, updated): (i64, i64) = store.with_read(|connection| connection.query_row(
-            "SELECT (SELECT COUNT(*) FROM refresh_write_count),updated_at_ms FROM runner_head_binding",
-            [], |row| Ok((row.get(0)?,row.get(1)?)),
-        )).unwrap();
         assert_eq!(
-            writes, 0,
-            "unchanged refresh state must not UPDATE its binding"
+            store
+                .runner_head_binding(&binding.agent_id)
+                .unwrap()
+                .unwrap(),
+            change_before
         );
-        assert_eq!(updated, 2);
+        assert_eq!(head(&store, &binding).state, state);
     }
 
     #[test]
     fn runner_head_refresh_archive_rolls_back_with_failed_successor_reservation() {
         let store = fresh_store();
         let binding = binding("plan-a");
-        store
-            .register_inbox_test_head(&binding.agent_id, "opencode", &binding.native_session)
-            .unwrap();
         store.record_runner_head_plan(&binding, 1).unwrap();
-        let first = json!({"plan":binding.plan,"outcome":"accepted","policy":"on_prefix_rebuild","system_text_unavailable":true});
-        store
-            .reserve_runner_head_refresh(&binding.agent_id, &first, 2)
+        let original = head(&store, &binding);
+        let items = [json!({"text":"recovered text"})];
+        let text = PreparedText::new(&items).unwrap();
+        let plan = PreparedPlan::new(&binding.plan_identity, &binding.plan).unwrap();
+        let first = store
+            .reserve_typed_runner_head_refresh(
+                &binding,
+                &original,
+                &original.state,
+                &plan,
+                JournalEntry {
+                    request: Some(RefreshRequest::default()),
+                    policy: Some(Policy::Immediately),
+                    snapshot: text.snapshot(),
+                    ..Default::default()
+                },
+                Some(&text),
+                2,
+            )
+            .unwrap()
             .unwrap();
-        let mut previous = store.runner_head_refresh_state(&binding.agent_id).unwrap();
+        accept_refresh_test(&store, &binding, first, 2);
+        let binding = store
+            .runner_head_binding(&binding.agent_id)
+            .unwrap()
+            .unwrap();
+        let previous = head(&store, &binding);
         store
-            .with_conn(|connection| {
-                connection.execute_batch(
+            .with_conn(|conn| {
+                conn.execute_batch(
             "CREATE TEMP TRIGGER fail_refresh_reservation BEFORE UPDATE ON runner_head_binding
              WHEN new.refresh_generation<>old.refresh_generation
-             BEGIN SELECT RAISE(ABORT,'reservation unavailable'); END;",
+             BEGIN SELECT RAISE(ABORT,'reservation unavailable'); END;"
         )
             })
             .unwrap();
+        assert!(reserve_refresh_test(&store, &binding, &previous, None, 3).is_err());
         assert!(store
-            .reserve_runner_head_refresh_with_history(&binding.agent_id, &first, Some(&previous), 3)
-            .is_err());
-        let rows = store.legacy_fixture_history_rows().unwrap();
-        assert_eq!(
-            rows, 0,
-            "a failed supersession must leave no frozen historical generation"
-        );
+            .typed_runner_head_journal(&binding.agent_id, first)
+            .unwrap()
+            .unwrap()
+            .archived
+            .is_none());
+        assert_eq!(head(&store, &binding), previous);
         store
-            .with_conn(|connection| {
-                connection.execute_batch("DROP TRIGGER fail_refresh_reservation")
-            })
+            .with_conn(|conn| conn.execute_batch("DROP TRIGGER fail_refresh_reservation"))
             .unwrap();
-        previous["policy"] = json!("immediately");
-        previous["system_text"] = json!([{"text":"recovered text"}]);
-        let (generation, pending) = store
-            .reserve_runner_head_refresh_with_history(&binding.agent_id, &first, Some(&previous), 4)
-            .unwrap();
-        assert_eq!(generation, 2);
-        assert_eq!(pending["policy"], "immediately");
         assert_eq!(
-            store
-                .runner_head_historical_text(&binding.agent_id, 1)
-                .unwrap(),
-            Some((1, json!([{"text":"recovered text"}])))
+            reserve_refresh_test(&store, &binding, &previous, None, 4).unwrap(),
+            Some(2)
+        );
+        let archived = store
+            .typed_runner_head_journal(&binding.agent_id, first)
+            .unwrap()
+            .unwrap()
+            .archived
+            .unwrap();
+        assert_eq!(archived.policy, Some(Policy::Immediately));
+        assert_eq!(
+            store.read_runner_head_text(&archived.snapshot).unwrap(),
+            Some(json!(items))
         );
     }
-
+    fn accept_refresh_test(
+        store: &AlfonsoCoreStore,
+        binding: &RunnerHeadBinding,
+        generation: i64,
+        now: i64,
+    ) {
+        let same_plan = PreparedPlan::new(&binding.plan_identity, &binding.plan).unwrap();
+        assert!(store
+            .acknowledge_typed_runner_head_refresh(
+                binding,
+                generation,
+                Acknowledgement {
+                    outcome: Outcome::Accepted,
+                    reply: None,
+                    refused_runner_capabilities: None,
+                    accepted_plan: Some(&same_plan),
+                    head_change: None,
+                },
+                now,
+            )
+            .unwrap());
+    }
     #[test]
     fn a_pi_runner_change_requires_fresh_adoption_and_progress_on_the_same_session() {
         let store = fresh_store();
@@ -2468,17 +2530,11 @@ mod tests {
         assert!(store
             .record_runner_head_observation(&old, &reading)
             .unwrap());
-        assert_eq!(
-            store
-                .reserve_runner_head_refresh(
-                    &old.agent_id,
-                    &json!({"outcome":"accepted", "request":{"generation":1},
-                    "awaiting_first_send":"plan-a", "first_send":{"text":"old"}}),
-                    4
-                )
-                .unwrap(),
-            1
-        );
+        let generation = reserve_refresh_test(&store, &old, &head(&store, &old), None, 4)
+            .unwrap()
+            .unwrap();
+        assert_eq!(generation, 1);
+        accept_refresh_test(&store, &old, generation, 4);
         store
             .record_typed_runner_head_app_server(&old, &json!({"module":"occipital"}), 4)
             .unwrap();
@@ -2491,9 +2547,9 @@ mod tests {
         assert_eq!(new.model, old.model);
         assert_eq!(new.plan, old.plan);
         assert_eq!((new.host_started_at_ms, new.adopted_at_ms), (None, None));
-        let head = store.typed_runner_head_for(&new).unwrap().unwrap();
-        assert_eq!(head.state.applied_ref, Some(0));
-        assert!(head.state.reservation.is_none());
+        let reset = store.typed_runner_head_for(&new).unwrap().unwrap();
+        assert_eq!(reset.state.applied_ref, Some(0));
+        assert!(reset.state.reservation.is_none());
         assert!(store
             .typed_runner_head_app_server::<Value>(&new)
             .unwrap()
@@ -2541,10 +2597,8 @@ mod tests {
             vec![RunnerHeadSubscriptionBinding::from(&adopted)]
         );
         assert_eq!(
-            store
-                .reserve_runner_head_refresh(&new.agent_id, &json!({}), 8)
-                .unwrap(),
-            2
+            reserve_refresh_test(&store, &new, &head(&store, &new), None, 8).unwrap(),
+            Some(2)
         );
     }
 
@@ -2608,34 +2662,24 @@ mod tests {
             "runner-refresh",
             scratch.path().join("core.sqlite").to_string_lossy(),
         );
+        let binding = binding("plan-a");
         {
             let store = open_migrated_for_tests(&descriptor).unwrap();
-            store
-                .record_runner_head_plan(&binding("plan-a"), 1)
-                .unwrap();
+            store.record_runner_head_plan(&binding, 1).unwrap();
             assert_eq!(
-                store
-                    .reserve_runner_head_refresh("agent_head", &json!({"outcome": "unknown"}), 2)
-                    .unwrap(),
-                1
+                reserve_refresh_test(&store, &binding, &head(&store, &binding), None, 2).unwrap(),
+                Some(1)
             );
         }
         let store = open_migrated_for_tests(&descriptor).unwrap();
+        assert_eq!(head(&store, &binding).generation, 1);
         assert_eq!(
-            store.runner_head_refresh_state("agent_head").unwrap()["generation"],
-            1
+            reserve_refresh_test(&store, &binding, &head(&store, &binding), None, 3).unwrap(),
+            Some(2)
         );
         assert_eq!(
-            store
-                .reserve_runner_head_refresh("agent_head", &json!({}), 3)
-                .unwrap(),
-            2
-        );
-        assert_eq!(
-            store
-                .reserve_runner_head_refresh("agent_head", &json!({"observed_generation": 9}), 4)
-                .unwrap(),
-            10
+            reserve_refresh_test(&store, &binding, &head(&store, &binding), Some(9), 4).unwrap(),
+            Some(10)
         );
     }
 
@@ -2644,16 +2688,17 @@ mod tests {
         let store = fresh_store();
         let old = binding("plan-a");
         store.record_runner_head_plan(&old, 1).unwrap();
-        store
-            .reserve_runner_head_refresh(&old.agent_id, &json!({"outcome":"accepted"}), 2)
+        let generation = reserve_refresh_test(&store, &old, &head(&store, &old), None, 2)
+            .unwrap()
             .unwrap();
+        accept_refresh_test(&store, &old, generation, 2);
         let evidence = json!({"module":"occipital", "absent_since_ms":3});
         store
             .record_typed_runner_head_app_server(&old, &evidence, 3)
             .unwrap();
-        let state = store.runner_head_refresh_state(&old.agent_id).unwrap();
-        assert_eq!(state["generation"], 1);
-        assert_eq!(state["outcome"], "accepted");
+        let stored = head(&store, &old);
+        assert_eq!(stored.generation, 1);
+        assert_eq!(stored.state.reservation.unwrap().outcome, Outcome::Accepted);
         assert_eq!(
             store.typed_runner_head_app_server(&old).unwrap(),
             Some(evidence.clone())
@@ -2679,10 +2724,8 @@ mod tests {
             "other-app"
         );
         assert_eq!(
-            store
-                .reserve_runner_head_refresh(&new.agent_id, &json!({}), 7)
-                .unwrap(),
-            2
+            reserve_refresh_test(&store, &new, &head(&store, &new), None, 7).unwrap(),
+            Some(2)
         );
     }
 
@@ -3054,18 +3097,10 @@ mod tests {
             .unwrap()
             .awaited_identity
             .is_none());
-        let generation = store
-            .reserve_runner_head_refresh("agent_head", &json!({"outcome":"unknown"}), 4)
+        let generation = reserve_refresh_test(&store, &binding, &head(&store, &binding), None, 4)
+            .unwrap()
             .unwrap();
-        store
-            .record_runner_head_refresh(
-                "agent_head",
-                generation,
-                &json!({"outcome":"accepted"}),
-                None,
-                5,
-            )
-            .unwrap();
+        accept_refresh_test(&store, &binding, generation, 5);
         assert_eq!(
             store
                 .replay_typed_runner_head_first_send(&binding, "first")
@@ -3530,7 +3565,10 @@ mod tests {
                 .runner_head_binding(&rejected.agent_id)
                 .unwrap()
                 .is_none());
-            assert!(store.runner_head_refresh_state(&rejected.agent_id).is_err());
+            assert!(store
+                .typed_runner_head(&rejected.agent_id)
+                .unwrap()
+                .is_none());
             assert!(!store
                 .with_read(|c| c.query_row(
                     "SELECT EXISTS(SELECT 1 FROM runner_head_observation WHERE agent_id=?1)",

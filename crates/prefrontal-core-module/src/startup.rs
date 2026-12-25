@@ -209,29 +209,6 @@ pub(super) fn spawn_harness_switch_recovery(state: &CoreState) {
         });
 }
 
-pub(super) fn spawn_board_history_worker(state: &CoreState) {
-    let store = Arc::clone(&state.store);
-    let manager = Arc::clone(&state.manager);
-    tokio::spawn(async move {
-        manager
-            .run_cadence_pass("board_history", async move {
-                let result = tokio::task::spawn_blocking(move || {
-                    let report = store.run_board_history_conversion()?;
-                    for opaque in &report.opaque_rooms {
-                        store.raise_board_history_opaque(opaque, now_ms() as i64)?;
-                    }
-                    store.run_board_room_cleanup()
-                })
-                .await;
-                match result {
-                    Ok(Ok(())) => {}
-                    Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
-                    error => tracing::error!(?error, "board_history_worker_failed"),
-                }
-            })
-            .await;
-    });
-}
 use subc_client_rs::ModuleHandle;
 
 mod daemon_ready;

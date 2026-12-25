@@ -361,13 +361,6 @@ fn preconditions(
     report: &mut MoveDryRunReport,
 ) -> rusqlite::Result<()> {
     let agent = header.agent_id.as_str();
-    if !crate::board_manifest::boot_applied(c)? {
-        report.refuse(
-            "board_manifest",
-            "-",
-            "board_not_converted: board storage has not been converted on this computer",
-        );
-    }
     let identity = MoveIdentity::load(c, agent)?;
     let table = "agent_identity_replica_agent";
     match identity {

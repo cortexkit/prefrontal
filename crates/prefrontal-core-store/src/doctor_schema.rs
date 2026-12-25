@@ -111,7 +111,7 @@ pub fn expected_schema_versions() -> BTreeMap<&'static str, i64> {
         ("consult_stall", 1),
         ("content_lists", 1),
         ("core_idle_io", 1),
-        ("dead_store_tables", 2),
+        ("dead_store_tables", 3),
         ("delivery_currentness", 1),
         ("delivery_internal_docs", 1),
         ("delivery_snapshot", 3),

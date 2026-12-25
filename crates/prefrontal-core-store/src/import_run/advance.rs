@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use rusqlite::TransactionBehavior;
 
 use super::*;
-use crate::runner_head_typed::{conversion::RunnerHeadAdmissionError, PreparedPlan};
+use crate::runner_head_typed::PreparedPlan;
 
 struct RecordPlan {
     binding: RunnerHeadBinding,
@@ -80,27 +80,14 @@ fn record_plan_tx(
             detail: Value::Null,
         }));
     }
-    let (refusal, inbox_changed) = AlfonsoCoreStore::record_runner_head_plan_tx(
+    let inbox_changed = AlfonsoCoreStore::record_runner_head_plan_tx(
         tx,
         b,
         false,
-        Some(&plan.prepared),
+        &plan.prepared,
         &plan.model_json,
-        plan.prepared.full_json(),
         now_ms,
     )?;
-    if let Some(refusal) = refusal {
-        let code = match refusal {
-            RunnerHeadAdmissionError::Backend(error) => {
-                return Err(rusqlite::Error::ToSqlConversionFailure(Box::new(error)))
-            }
-            refusal => refusal.conversion_code().expect("runner head refusal code"),
-        };
-        return Ok(Err(ImportRefusal {
-            code,
-            detail: Value::Null,
-        }));
-    }
     if let Some(guard) = &plan.catalog_guard {
         crate::catalog_plan::apply(tx, &b.agent_id, guard, now_ms)?;
     }

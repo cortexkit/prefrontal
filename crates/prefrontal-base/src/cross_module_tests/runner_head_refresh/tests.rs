@@ -3,7 +3,7 @@ use crate::runner_head_refresh::*;
 use prefrontal_core_store::AlfonsoCoreStore;
 use serde_json::{json, Value};
 
-mod cutover;
+mod status;
 
 fn diagnostics(store: &std::sync::Arc<AlfonsoCoreStore>, now: i64) -> Value {
     use crate::diagnostics_findings::{reply, IdleChecks, Inputs};

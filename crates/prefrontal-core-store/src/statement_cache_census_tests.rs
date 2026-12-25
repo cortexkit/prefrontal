@@ -106,7 +106,6 @@ fn expand(conn: &Connection, root: &Path, file: &Path, sql: &str) -> Vec<String>
             sql.replace("{source}", &local("CLEAR_SOURCE"))
                 .replace("{eligible}", &local("CLEARABLE_PAYLOAD")),
         ],
-        "board_history/source.rs" => one(&["EVENT_COLUMNS"]),
         "change_journal/ask_watch.rs" => {
             use crate::AppAskScope::{Caller, PendingUser};
             let select = constant(Path::new("change_journal.rs"), "ASK_TOKEN_SELECT");
@@ -485,8 +484,6 @@ fn cached_statements_keep_plans_and_do_not_reprepare() {
     store.prepare_room_unread_index().unwrap();
     store
         .with_conn(|conn| {
-            // Board history installs these tables lazily when it starts importing.
-            conn.execute_batch(include_str!("board_history/678_board_history.sql"))?;
             let archive = crate::payload_archive::open_archive_for_test(conn)?;
             conn.execute_batch(
                 "INSERT INTO manager_task(background_task_id,session_id,status_snapshot,task_state,time_created,time_updated)

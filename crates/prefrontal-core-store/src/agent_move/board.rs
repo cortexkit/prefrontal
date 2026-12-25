@@ -1,8 +1,7 @@
-use rusqlite::{params, Connection, OptionalExtension, Transaction};
+use rusqlite::{params, Connection, Transaction};
 use serde_json::Value;
 
 use super::membership::{Row, Table};
-use super::PrepareSource;
 
 // Parent rows precede children on apply; release visits them in reverse.
 pub(super) const TABLES: &[Table] = &[
@@ -15,43 +14,8 @@ pub(super) const TABLES: &[Table] = &[
     Table::all("board_lane_attachment", "agent,lane_id,position"),
     Table::all("board_held_post", "agent,op_seq"),
     Table::all("board_request_receipt", "agent,send_id"),
-    Table::all(
-        "board_cutover_identity",
-        "agent,room_id,block_id,legacy_key,ordinal",
-    ),
     Table::all("board_change_log", "agent,seq,ordinal"),
 ];
-
-pub(super) fn unfinished_history(
-    conn: &Connection,
-    agent: &str,
-) -> rusqlite::Result<Option<PrepareSource>> {
-    // The prepare transaction holds the writer lock through the freeze. Once
-    // all rooms are verified, the history worker has no more rows to append.
-    if !crate::board_history::schema_installed(conn)? {
-        let has_rooms = conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM board_cutover_room WHERE agent=?1)",
-            [agent],
-            |r| r.get::<_, bool>(0),
-        )?;
-        return Ok(has_rooms.then_some(PrepareSource::BoardHistoryPending));
-    }
-    conn.prepare_cached(
-        "SELECT r.room_id, h.status FROM board_cutover_room r
-         LEFT JOIN board_history_room h USING (room_id)
-         WHERE r.agent=?1 AND h.status IS NOT 'verified'
-         ORDER BY h.status IS NOT 'opaque', r.room_id LIMIT 1",
-    )?
-    .query_row([agent], |r| {
-        let status: Option<String> = r.get(1)?;
-        Ok(if status.as_deref() == Some("opaque") {
-            PrepareSource::BoardHistoryOpaque(r.get(0)?)
-        } else {
-            PrepareSource::BoardHistoryPending
-        })
-    })
-    .optional()
-}
 
 pub(super) fn is_table(table: &str) -> bool {
     TABLES.iter().any(|spec| spec.name == table)
@@ -65,8 +29,7 @@ pub(super) fn parent(table: &str) -> Option<(&'static str, &'static str)> {
         | "board_lane"
         | "board_reserved_id"
         | "board_held_post"
-        | "board_request_receipt"
-        | "board_cutover_identity" => Some(("board", "agent")),
+        | "board_request_receipt" => Some(("board", "agent")),
         _ => None,
     }
 }
@@ -86,7 +49,6 @@ pub(super) fn alternate_key(table: &str, row: &Row) -> Option<(&'static str, &'s
         "board_reserved_id" if row.get("occurrence_key").is_some_and(|key| !key.is_null()) => {
             Some(("agent,occurrence_key", ""))
         }
-        "board_cutover_identity" => Some(("agent,assigned_id", "")),
         "board_change_log" => Some(("agent,seq,subject_kind,subject_id", "")),
         _ => None,
     }

@@ -124,9 +124,6 @@ pub(crate) fn busy(agent: &str, code: &str, reason: impl Into<String>) -> ErrorB
 fn refused(agent: &str, refused: IncomingRefusal) -> ErrorBody {
     use IncomingRefusal::*;
     match refused {
-        BoardNotConverted => {
-            participant_failed("Board storage has not been converted on this computer.")
-        }
         IdentityBehind => busy(
             agent,
             "identity_replica_behind",

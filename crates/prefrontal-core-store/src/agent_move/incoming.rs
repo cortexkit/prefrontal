@@ -5,9 +5,7 @@ use super::{
     active_cut, json_error, leftover, load_cut, membership, record_reply, rooms, MoveBindingPlan,
     MoveCollision, MoveContent, MoveHeader, MoveIdentity, RoomsToldUse,
 };
-use crate::runner_head_typed::{
-    conversion::clear_legacy_history_on_release, discard_candidates_conn,
-};
+use crate::runner_head_typed::discard_candidates_conn;
 use crate::{AlfonsoCoreStore, CoreStoreError};
 
 #[cfg(any(test, feature = "test-support"))]
@@ -15,7 +13,6 @@ pub(super) mod dry_run;
 
 #[derive(Debug)]
 pub enum IncomingRefusal {
-    BoardNotConverted,
     IdentityBehind,
     IdentityChanged,
     FlipInProgress,
@@ -225,9 +222,6 @@ fn preconditions(
     activating: bool,
 ) -> rusqlite::Result<Result<(), IncomingRefusal>> {
     use IncomingRefusal::*;
-    if !crate::board_manifest::boot_applied(c)? {
-        return Ok(Err(BoardNotConverted));
-    }
     let agent = &header.agent_id;
     match MoveIdentity::load(c, agent)? {
         Some(identity) if identity.retired => return Ok(Err(IdentityChanged)),
@@ -437,7 +431,6 @@ impl AlfonsoCoreStore {
             let departed = crate::consult::head_session::departed_address(&tx, agent)?;
             let discarded = if let Some(replaced) = replaced {
                 let candidates = discard_candidates_conn(&tx, agent)?;
-                clear_legacy_history_on_release(&tx, agent)?;
                 if replaced == ReplacedHead::Leftover {
                     // The departure from this computer was never recorded:
                     // remove what it would have removed before writing the carried rows.
@@ -513,7 +506,6 @@ impl AlfonsoCoreStore {
                     AND r.residence_state='migrating' AND r.residence_epoch=f.residence_epoch AND r.residence_machine_id=f.machine_id",
                 params![cut,session], |r| r.get::<_, String>(0)).optional()? else { return Ok(false); };
             let candidates = discard_candidates_conn(&tx, &agent)?;
-            clear_legacy_history_on_release(&tx, &agent)?;
             let (runner, harness, model, probe, system, auth, threads, root, previous) = tx.query_row(
                 "DELETE FROM runner_head_binding WHERE agent_id=?1
                  RETURNING runner_module,harness,model_json,probe,system_append,auth_json,threads,project_root,native_session",
@@ -589,10 +581,7 @@ impl AlfonsoCoreStore {
             if changed {
                 tx.execute("UPDATE agent_move_incoming SET plan_json=?2,plan_identity=?3 WHERE cut_id=?1", params![cut,plan.to_string(),identity])?;
                 let agent: String = tx.query_row("SELECT agent_id FROM agent_move_incoming WHERE cut_id=?1", [cut], |r| r.get(0))?;
-                // Startup can queue an empty staged binding for conversion from the old
-                // refresh history. This session has no old plan; its journal starts here,
-                // in place of the one a plan refused as stale left behind.
-                tx.execute("DELETE FROM runner_head_conversion_state WHERE agent_id=?1", [&agent])?;
+                // Start a new journal in place of any plan the runner refused as stale.
                 crate::runner_head_typed::initialize_admission_conn(&tx, &agent, Some(false), &prepared)?;
                 if let Some((agent, guard)) = checked {
                     crate::catalog_plan::apply(&tx, &agent, guard, now)?;

@@ -99,7 +99,6 @@ async fn check_release_and_recovery(file_index_ready: bool) {
          INSERT INTO head_reader_lease(agent_id,reader_module,app_route,granted_at,expires_at,runner_module,native_session,residence_epoch)
              VALUES('head','reader','phone',1,100,'runner','session',3);
           INSERT INTO runner_head_probe_retry(agent_id,binding_json,threads) VALUES('head','{}',0);");
-    a.store.seed_legacy_fixture_history(AGENT).unwrap();
     a.conn().execute("UPDATE inbox_item SET attempt_id='inbox-old',notice_attempt_id='inbox-old',notice_state='named' WHERE item_id=?1", [&carried]).unwrap();
     a.conn()
         .execute(
@@ -200,7 +199,6 @@ async fn check_release_and_recovery(file_index_ready: bool) {
         ),
         1
     );
-    assert_eq!(a.store.legacy_fixture_history_rows().unwrap(), 0);
     assert_eq!(count(&a, "SELECT COUNT(*) FROM runner_head_probe_retry"), 0);
     assert_eq!(count(&a, "SELECT COUNT(*) FROM ask_tool_completion"), 0);
     assert_eq!(
@@ -264,20 +262,29 @@ async fn check_release_and_recovery(file_index_ready: bool) {
 }
 
 #[tokio::test]
-async fn release_after_typed_runner_head_conversion() {
+async fn release_removes_typed_runner_head_state() {
     let source = Rig::new();
-    source.sql(
-        "INSERT INTO runner_head_state(agent_id,state_json)
-         SELECT agent_id,'{}' FROM runner_head_binding",
-    );
-    let pass = source.store.runner_head_converter().run_pending().unwrap();
-    assert!(pass.unwrap().finalized);
+    let binding = source.store.runner_head_binding(AGENT).unwrap().unwrap();
+    source.sql("DELETE FROM runner_head_binding WHERE agent_id='head'");
+    source.store.record_runner_head_plan(&binding, 1).unwrap();
+    assert!(source
+        .store
+        .mark_runner_head_adopted(AGENT, &binding.plan_identity, 1)
+        .unwrap());
+    assert!(source.store.typed_runner_head(AGENT).unwrap().is_some());
 
     let (_, door) = export(&source, CUT).await;
     source
         .call(&door, "agent_data.release", &release_request(CUT, BOX_B))
         .await
-        .expect("release must work after conversion drops the legacy history table");
+        .unwrap();
+    assert_eq!(
+        count(
+            &source,
+            "SELECT COUNT(*) FROM runner_head_state WHERE agent_id='head'"
+        ),
+        0
+    );
     assert_eq!(count(&source, "SELECT COUNT(*) FROM agent_move_release"), 1);
     assert_eq!(count(&source, "SELECT COUNT(*) FROM agent_move_freeze"), 0);
 }

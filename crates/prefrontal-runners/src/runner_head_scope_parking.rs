@@ -2,7 +2,7 @@ use super::{
     error, head_for, AlfonsoCoreStore, ErrorBody, HeadState, RunnerHeadBinding, Value,
     PREFRONTAL_MODULE_ID,
 };
-use prefrontal_core_store::runner_head_typed::{conversion::ConversionState, ScopePark};
+use prefrontal_core_store::runner_head_typed::ScopePark;
 use std::future::Future;
 
 pub static SCOPE_RETURNED: tokio::sync::Notify = tokio::sync::Notify::const_new();
@@ -97,10 +97,6 @@ pub async fn run_automatic<T>(
     agent: &str,
     refresh: impl Future<Output = Result<T, ErrorBody>>,
 ) -> Result<Option<T>, ErrorBody> {
-    if store.runner_head_conversion_state(agent).map_err(error)? == Some(ConversionState::Blocked) {
-        eprintln!("[{PREFRONTAL_MODULE_ID}] WARN: runner-head refresh agent_id={agent:?} refresh_attempted=false action=skipped reason=runner_head_conversion_blocked: the stored plan state could not be converted, so the agent keeps its current plan");
-        return Ok(None);
-    }
     match park_status(store, agent)? {
         Some(true) => return Ok(None),
         Some(false) => {

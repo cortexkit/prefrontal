@@ -420,14 +420,6 @@ fn adopted_head(
         ))
         .unwrap()
         .with_test_scratch(scratch);
-    assert!(
-        store
-            .runner_head_converter()
-            .run_pending()
-            .unwrap()
-            .unwrap()
-            .finalized
-    );
     store
         .register_inbox_test_head("head", "opencode", "session")
         .unwrap();

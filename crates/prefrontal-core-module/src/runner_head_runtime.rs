@@ -4,9 +4,8 @@
 
 use prefrontal_core::MODULE_ID as PREFRONTAL_MODULE_ID;
 use prefrontal_core_store::hire_request::ROOTLESS_WORKSPACE_UNAVAILABLE;
-use prefrontal_core_store::runner_head_typed::{
-    conversion::RunnerHeadAdmissionError, PreparedFirstSend,
-};
+use prefrontal_core_store::runner_head::RunnerHeadAdmissionError;
+use prefrontal_core_store::runner_head_typed::PreparedFirstSend;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -60,7 +59,7 @@ mod send;
 mod start_placement;
 mod subscription_reconcile;
 mod tool_refetch;
-use crate::runner_head_refresh::{scope_parking, wait_for_conversion};
+use crate::runner_head_refresh::scope_parking;
 use plan_control_binding::PlanControl;
 pub use plan_refresh::spawn_watcher;
 pub(crate) use plan_refresh::Returns;
@@ -1360,7 +1359,6 @@ impl ManagerRuntime {
         binding: prefrontal_core_store::runner_head::RunnerHeadBinding,
         port: &dyn RunnerHeadPort,
     ) -> Result<prefrontal_core_store::runner_head::RunnerHeadBinding, ErrorBody> {
-        wait_for_conversion(&self.store, &binding.agent_id).await?;
         let head = self.store.typed_runner_head_for(&binding).map_err(|_| {
             refuse(
                 "runner_head_store",
@@ -1721,7 +1719,6 @@ impl ManagerRuntime {
                         })
             })
         }) {
-            wait_for_conversion(&self.store, &request.agent_id).await?;
             if binding.adopted_at_ms.is_some()
                 || (!binding.is_pending_broca_start()
                     && self
@@ -2018,8 +2015,7 @@ impl ManagerRuntime {
                         plan.catalog_guard.as_ref(),
                         plan.head_route_projection,
                         plan.left_out_providers,
-                    )
-                    .await?;
+                    )?;
                     self.store
                         .record_typed_runner_head_app_server(&binding, &plan.app_server_state, now)
                         .map_err(|error| refuse("runner_head_store", error.to_string()))?;
@@ -3148,7 +3144,6 @@ impl ManagerRuntime {
         let mut preset_required = None;
         let mut accepted_head = None;
         let app_server_state = if let Some(previous) = previous {
-            wait_for_conversion(&self.store, &previous.agent_id).await?;
             preset_required = crate::runner_head_refresh::system_text_preset_refusal(
                 &self.store,
                 &previous.agent_id,
@@ -3454,8 +3449,7 @@ impl ManagerRuntime {
         >,
     ) -> Result<prefrontal_core_store::runner_head::RunnerHeadBinding, ErrorBody> {
         let binding =
-            plan_refresh::admit_plan(&self.store, binding, false, now, guard, routes, left_out)
-                .await?;
+            plan_refresh::admit_plan(&self.store, binding, false, now, guard, routes, left_out)?;
         self.store
             .record_typed_runner_head_app_server(&binding, app_server, now)
             .map_err(|error| refuse("runner_head_store", error.to_string()))?;

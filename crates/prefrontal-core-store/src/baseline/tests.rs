@@ -4,6 +4,8 @@ use crate::foreign_keys::MigratingStore;
 use crate::{production_descriptor, AlfonsoCoreStore, ScratchDir};
 use std::{collections::BTreeSet, path::Path};
 
+mod retired_conversion;
+
 const SNAPSHOT: &str = include_str!("../../migrations/fixtures/baseline_schema_snapshot.txt");
 
 fn descriptor(path: &Path) -> cortexkit_store::StorageDescriptor {
@@ -945,6 +947,7 @@ fn a_store_at_890_runs_only_the_later_migrations_and_matches_a_fresh_open() {
             (NAMESPACE, VERSION),
             ("codemode_run_scope", 7),
             ("consult", 107),
+            ("dead_store_tables", 3),
             ("flow_packages", 10),
             ("flows", 20),
             ("head_catalog_hold", 1),

@@ -130,38 +130,29 @@ fn move_broca_residence(backend: &Backend, agent: &str, session: &str) {
 }
 
 #[tokio::test]
-async fn broca_admission_refuses_matching_quarantine_but_moves_and_sends_to_new_session() {
+async fn broca_admission_replaces_old_binding_and_sends_to_new_session() {
     let (runtime, backend, params, dir) = broca_fixture();
     let agent = params["agent_id"].as_str().unwrap();
     move_broca_residence(&backend, agent, "session-A");
-    let legacy = prefrontal_core_store::runner_head::RunnerHeadBinding {
+    let previous = prefrontal_core_store::runner_head::RunnerHeadBinding {
         agent_id: agent.into(), runner_module: "broca".into(), harness: "broca".into(),
         native_session: "session-A".into(), project_root: dir.path().display().to_string(),
         model: json!(model()), plan: json!({}), plan_identity: "old-plan".into(),
         host_started_at_ms: None, adopted_at_ms: None,
     };
-    let undecodable = r#"{"awaiting_first_send": 7}"#;
-    backend.store.seed_raw_runner_head_conversion_fixture(&legacy, undecodable, 0).unwrap();
-    let mut converter = backend.store.runner_head_converter();
-    let pass = converter.run_pending().unwrap().unwrap();
-    assert_eq!(pass.blocked, [agent]);
-    let error = runtime.runner_head_start_using(params.clone(), &backend).await.unwrap_err();
-    assert_eq!(error.code, "runner_head_conversion_blocked");
-    assert_eq!(backend.store.runner_head_legacy_bytes(agent).unwrap(), undecodable);
-    assert!(backend.calls.lock().unwrap().is_empty());
+    backend.store.record_runner_head_plan(&previous, 1).unwrap();
 
     move_broca_residence(&backend, agent, "session-B");
     let admitted = runtime.runner_head_start_using(params.clone(), &backend).await.unwrap();
     assert_eq!(admitted["session"], "session-B");
-    assert_eq!(backend.store.runner_head_legacy_bytes(agent).unwrap(), "{}");
-    assert!(converter.run_pending().unwrap().unwrap().finalized);
+    assert!(backend.store.typed_runner_head_for(&previous).unwrap().is_none());
     let port = StandInRunner {
         store: backend.store.clone(), agent_id: agent.into(), calls: backend.calls.clone(),
         fail_adopt_once: Default::default(), refusal_once: Default::default(),
     };
     runtime.runner_head_send_using(agent, json!({"send_id":"first-B","prompt":"hello"}), &port, &captured_describe()).await.unwrap();
     assert!(backend.store.runner_head_binding(agent).unwrap().unwrap().adopted_at_ms.is_some());
-    assert_eq!(runtime.runner_head_status(json!({"agent_id":agent})).unwrap()["agent"]["conversion"], "converted");
+    assert_eq!(runtime.runner_head_status(json!({"agent_id":agent})).unwrap()["agent"]["applied_generation"], 0);
 }
 
 #[tokio::test]
@@ -740,7 +731,7 @@ async fn broca_refused_import_preserves_residence_binding_and_plan() {
         backend.store.reconcile_session_scopes(2, 60_000).unwrap();
         let residence = backend.store.get_agent_row(agent_id).unwrap().unwrap().residence;
         let binding = backend.store.runner_head_binding(agent_id).unwrap();
-        let state = if existing_binding { Some(backend.store.runner_head_refresh_state(agent_id).unwrap()) } else { None };
+        let state = backend.store.typed_runner_head(agent_id).unwrap();
         for code in ["digest_mismatch", "send_id_reuse", "path_refused"] {
             let error = ErrorBody::new(code, "Sample import refusal." );
             let port = HistoryRunner { calls: Default::default(), reply: Err(error.clone()) };
@@ -749,7 +740,7 @@ async fn broca_refused_import_preserves_residence_binding_and_plan() {
             assert_eq!(port.calls.lock().unwrap().len(), 1);
             assert_eq!(backend.store.get_agent_row(agent_id).unwrap().unwrap().residence, residence);
             assert_eq!(backend.store.runner_head_binding(agent_id).unwrap(), binding);
-            if let Some(state) = &state { assert_eq!(&backend.store.runner_head_refresh_state(agent_id).unwrap(), state); }
+            assert_eq!(backend.store.typed_runner_head(agent_id).unwrap(), state);
         }
         assert_eq!(backend.compositions.load(Ordering::SeqCst), 0);
     }

@@ -15,7 +15,6 @@ mod head_switch;
 pub(crate) mod lifecycle;
 pub(crate) mod others;
 pub(crate) mod runner;
-mod runner_head_refresh_state;
 pub(crate) mod spec_campaign;
 mod spent_row_retention;
 pub(crate) mod worker_outage_tests;

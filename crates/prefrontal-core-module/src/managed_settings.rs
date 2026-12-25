@@ -344,9 +344,6 @@ impl CoreHandler {
                 self.start_scope_dependents(&state, handle);
                 let published = self.inner.state.set(Arc::clone(&state)).is_ok();
                 if state.breaker.is_none() && published {
-                    #[cfg(test)]
-                    tests::BOARD_HISTORY_SPAWNS.with(|count| count.set(count.get() + 1));
-                    super::startup::spawn_board_history_worker(&state);
                     super::startup::spawn_harness_switch_recovery(&state);
                     super::startup::spawn_runner_head_orphan_sweep(&state);
                     super::app_operation::quick_sessions::resume_deletes(&state);

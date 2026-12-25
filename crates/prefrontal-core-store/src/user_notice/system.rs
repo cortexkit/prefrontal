@@ -40,7 +40,6 @@ system_notice_prefixes! {
     QuotaWait => ("quota-wait", "work waiting for quota"),
     SpendLimit => ("spend-limit", "spend limits reached"),
     RemoteHeadRetirement => ("remote-head-retirement", "agents reported on another computer at the same time"),
-    BoardHistory => ("board-history", "old board history that couldn't be converted"),
     StalledMove => ("stalled-move", "agents waiting for the old computer to release their data"),
     Import => ("import", "chat imports"),
     ModuleStopped => ("module-stopped", "modules your chats go on without"),
@@ -451,30 +450,6 @@ fn head_pending() -> String {
 }
 
 impl AlfonsoCoreStore {
-    pub fn raise_board_history_opaque(
-        &self,
-        room: &crate::board_history::OpaqueRoom,
-        now: i64,
-    ) -> Result<(), CoreStoreError> {
-        let key = SystemNoticePrefix::BoardHistory
-            .key(blake3::hash(room.room_id.as_bytes()).to_hex().as_str());
-        let content = UserNoticeContent {
-            title: "Old board history couldn't be converted".into(),
-            body: Some(format!(
-                "Part of this Fonso's old board history couldn't be converted (room {}, from entry {}). It stays in the old room, and old board rooms aren't cleaned up until it's resolved. The Fonso's current board isn't affected.",
-                room.room_id, room.seq
-            )),
-            severity: "attention".into(),
-            key: None,
-            attachments: None,
-        };
-        self.with_conn(|conn| {
-            let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
-            reconcile_conn(&tx, &key, Some(&room.agent), true, &content, now)?;
-            tx.commit()
-        })
-    }
-
     pub fn raise_remote_head_retirement_breaker(&self, now: i64) -> Result<(), CoreStoreError> {
         let content = UserNoticeContent {
             title: "Several Fonsos were reported on another computer at once".into(),

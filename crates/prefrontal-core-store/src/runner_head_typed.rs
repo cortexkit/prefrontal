@@ -1,7 +1,6 @@
 //! Durable runner-head state. Reading state or journal metadata does not expand plans.
 
 mod content;
-pub mod conversion;
 mod first_send;
 mod journal;
 pub(crate) mod orphan_sweep;

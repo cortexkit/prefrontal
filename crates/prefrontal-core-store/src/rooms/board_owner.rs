@@ -1,7 +1,6 @@
 //! Owner operations on the agent-keyed board.
 
 use super::*;
-use crate::board_manifest::RECEIPT_WINDOW_MS;
 use crate::board_records::{
     self as records, Actor, Block, BlockAspect, Change, ChangeOp, Origin, Revision,
 };
@@ -15,6 +14,7 @@ mod lanes;
 mod tests;
 
 const RECEIPT_PRUNE_BATCH: i64 = 512;
+pub(crate) const RECEIPT_WINDOW_MS: i64 = 7 * 24 * 60 * 60 * 1_000;
 const HEAD_REQUIRED: &str = "Only this agent's current head session can change or show its board, and this session isn't it. Nothing changed.";
 
 pub(super) fn finish_flow_wait(

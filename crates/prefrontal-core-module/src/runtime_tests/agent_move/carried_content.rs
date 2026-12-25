@@ -61,14 +61,14 @@ pub(super) async fn export(origin: &Rig, cut: &str) -> (MoveHeader, Door) {
     (origin.store.agent_move_header(cut).unwrap().unwrap(), door)
 }
 
-fn next_frame<'a>(bytes: &mut &'a [u8]) -> &'a [u8] {
+pub(super) fn next_frame<'a>(bytes: &mut &'a [u8]) -> &'a [u8] {
     let n = u64::from_be_bytes(bytes[..8].try_into().unwrap()) as usize;
     let (frame, rest) = bytes[8..].split_at(n);
     *bytes = rest;
     frame
 }
 
-fn stream(door: &Door) -> Vec<u8> {
+pub(super) fn stream(door: &Door) -> Vec<u8> {
     let hex = door.0.lock().unwrap();
     hex.as_bytes()
         .chunks_exact(2)

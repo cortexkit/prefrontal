@@ -230,12 +230,8 @@ pub use manager::{
     LIST_TASK_OWNERS_FOR_PROVIDER_RECOVERY_SQL,
 };
 pub use retention_prune::TERMINAL_PAYLOAD_AGING_CANDIDATES_SQL;
-mod board_boot;
 pub mod board_generations;
-pub mod board_history;
-pub mod board_manifest;
 pub mod board_records;
-mod board_room_cleanup;
 #[cfg(test)]
 mod board_test_fixture;
 pub use board_generations::BoardSubscriptionRebuilder;

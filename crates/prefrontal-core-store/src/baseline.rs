@@ -240,6 +240,13 @@ pub const AFTER: &[(&str, &[Migration])] = &[
             statements: include_str!("../migrations/919_push_phone_note.sql"),
         }],
     ),
+    (
+        "dead_store_tables",
+        &[Migration {
+            version: 3,
+            statements: include_str!("../migrations/921_retired_conversion_tables.sql"),
+        }],
+    ),
 ];
 
 /// A namespace whose recorded version differs from what this build expects.

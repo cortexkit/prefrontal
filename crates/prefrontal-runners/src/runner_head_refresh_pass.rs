@@ -1,40 +1,5 @@
 use super::*;
-use prefrontal_core_store::runner_head_typed::{
-    conversion::ConversionState, pending_policy, Waiting,
-};
-
-pub const CONVERSION_IN_PROGRESS: &str = "Prefrontal is still converting this agent's stored plan state after an upgrade. Try again in a few seconds.";
-pub const CONVERSION_BLOCKED: &str = "This agent's stored plan state couldn't be converted after an upgrade, so its plan won't refresh. It keeps its current plan, and prefrontal's self-check reports the agent.";
-
-/// How long a refresh waits for the startup converter to finish this agent before refusing.
-/// The converter runs once at startup, so a longer wait means it stalled; polling it without
-/// a bound would hold the caller forever and read the store many times a second.
-const CONVERSION_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
-const CONVERSION_POLL: std::time::Duration = std::time::Duration::from_millis(100);
-
-pub(super) fn conversion_refusal(state: ConversionState) -> Option<ErrorBody> {
-    let (code, message) = match state {
-        ConversionState::Converted => return None,
-        ConversionState::InProgress => {
-            ("runner_head_conversion_in_progress", CONVERSION_IN_PROGRESS)
-        }
-        ConversionState::Blocked => ("runner_head_conversion_blocked", CONVERSION_BLOCKED),
-    };
-    Some(ErrorBody::new(code, message))
-}
-
-pub async fn require_converted(store: &AlfonsoCoreStore, agent: &str) -> Result<(), ErrorBody> {
-    let deadline = tokio::time::Instant::now() + CONVERSION_WAIT;
-    loop {
-        match store.runner_head_conversion_state(agent).map_err(error)? {
-            Some(ConversionState::InProgress) if tokio::time::Instant::now() < deadline => {
-                tokio::time::sleep(CONVERSION_POLL).await
-            }
-            Some(state) => return conversion_refusal(state).map_or(Ok(()), Err),
-            None => return Err(stale_binding()),
-        }
-    }
-}
+use prefrontal_core_store::runner_head_typed::{pending_policy, Waiting};
 
 pub(super) fn stale_binding() -> ErrorBody {
     ErrorBody::new(

@@ -90,16 +90,24 @@ fn decode_header(
 ) -> Result<MoveHeader, ErrorBody> {
     let version: serde_json::Value = serde_json::from_slice(header_bytes)
         .map_err(|err| super::door::damaged(err.to_string()))?;
+    const RETIRED_BOARD_ROWS: &str = "board_cutover_identity";
+    let retired_count = version["counts"][RETIRED_BOARD_ROWS].as_u64();
     if let Some(found) = version["format"]
         .as_str()
-        .filter(|found| !read_formats.contains(found))
+        .filter(|found| !read_formats.contains(found) || retired_count.is_some_and(|n| n > 0))
     {
         return Err(ErrorBody::with_typed_detail(
             Detail::IncompatibleVersion(IncompatibleVersionDetail::new(found, write_format)),
             "this computer cannot read the move stream format",
         ));
     }
-    serde_json::from_value(version).map_err(|err| super::door::damaged(err.to_string()))
+    let mut header: MoveHeader =
+        serde_json::from_value(version).map_err(|err| super::door::damaged(err.to_string()))?;
+    // Older senders can list the retired table even when there are no row frames for it.
+    if retired_count == Some(0) {
+        header.counts.remove(RETIRED_BOARD_ROWS);
+    }
+    Ok(header)
 }
 
 pub(super) fn decode<'a>(

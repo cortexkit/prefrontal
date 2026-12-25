@@ -266,8 +266,6 @@ pub enum PrepareSource {
     NotExportable(&'static str),
     /// The chat's older messages are in sealed parts, which nothing carries yet.
     SealedHistory,
-    BoardHistoryPending,
-    BoardHistoryOpaque(String),
     OtherRequest,
     Finished,
 }
@@ -387,11 +385,6 @@ fn begin(
     if sealed::leaves_messages_behind(tx, agent)? {
         return Ok(SealedHistory);
     }
-    if !crate::board_manifest::boot_applied(tx)? {
-        return Ok(NotExportable(
-            "board storage has not been converted on this computer",
-        ));
-    }
     let binding = tx.query_row(
         "SELECT harness,native_session,adopted_at_ms,runner_module,plan_json FROM runner_head_binding WHERE agent_id=?1",
         [agent], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<i64>>(2)?, r.get::<_, String>(3)?, r.get::<_,String>(4)?)),
@@ -478,9 +471,6 @@ fn begin(
     }
     if delegated_work::has_open_work(tx, agent)? {
         return Ok(Busy("delegated_work_open"));
-    }
-    if let Some(refusal) = board::unfinished_history(tx, agent)? {
-        return Ok(refusal);
     }
     if tx.query_row("SELECT EXISTS(SELECT 1 FROM residence_flip WHERE agent_id=?1 AND phase NOT IN ('completed','quarantined','failed'))", [agent], |r| r.get(0))? {
         return Ok(Busy("residence_flip"));

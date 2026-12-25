@@ -415,7 +415,6 @@ impl ManagerRuntime {
                 "The runner binding no longer matches the head's live residence; nothing was sent.",
             ));
         }
-        wait_for_conversion(&self.store, agent_id).await?;
         let first = self
             .store
             .typed_runner_head_first_send(&binding)

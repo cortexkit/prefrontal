@@ -156,7 +156,7 @@ fn receipt_prune_publishes_owner_generations_without_reading_board_items() {
             }))
         })
         .unwrap();
-    let pruned = store.prune_board_receipts(10 + crate::board_manifest::RECEIPT_WINDOW_MS);
+    let pruned = store.prune_board_receipts(10 + crate::rooms::board_owner::RECEIPT_WINDOW_MS);
     store
         .with_conn_mut(|conn| conn.authorizer(None::<fn(AuthContext<'_>) -> Authorization>))
         .unwrap();

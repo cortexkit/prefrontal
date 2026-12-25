@@ -315,7 +315,7 @@ async fn restart_catches_up_a_superseding_generation_without_sending_twice() {
     );
     let reopen = || prefrontal_core_store::open_migrated_for_tests(&descriptor).unwrap();
     let store = reopen();
-    let binding = seed_refresh_head(&store, true);
+    let binding = seed_refresh_head(&store);
     let runner = notes_runner(vec![
         accepted(1, Policy::NotesUntilRebuild),
         Ok(waiting_baseline(1, true)),

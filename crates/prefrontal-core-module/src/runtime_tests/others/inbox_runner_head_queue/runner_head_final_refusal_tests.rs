@@ -1369,9 +1369,28 @@ async fn host_refused_session_causes_and_failed_run_read_hold_agent_once_until_h
             if restart {
                 f.conn.execute("UPDATE runner_head_binding SET host_started_at_ms=20,updated_at_ms=20 WHERE agent_id='head'", []).unwrap();
             } else {
-                f.store
-                    .reserve_runner_head_refresh("head", &json!({}), 20)
-                    .unwrap();
+                let binding = f.store.runner_head_binding("head").unwrap().unwrap();
+                let head = f.store.typed_runner_head("head").unwrap().unwrap();
+                use prefrontal_core_store::runner_head_typed::{
+                    JournalEntry, Policy, PreparedPlan, RefreshRequest,
+                };
+                assert!(f
+                    .store
+                    .reserve_typed_runner_head_refresh(
+                        &binding,
+                        &head,
+                        &head.state,
+                        &PreparedPlan::new(&binding.plan_identity, &binding.plan).unwrap(),
+                        JournalEntry {
+                            request: Some(RefreshRequest::default()),
+                            policy: Some(Policy::Immediately),
+                            ..Default::default()
+                        },
+                        None,
+                        20,
+                    )
+                    .unwrap()
+                    .is_some());
             }
             assert_eq!(notice(&f, "head").unwrap().resolved_at, Some(20));
             *sender.reply.lock().unwrap() = Ok(json!({"state":"active"}));

@@ -24,7 +24,7 @@ fn fixture(
     plan["tool_items"][0]["provider"] = json!(provider);
     plan["system_text_items"][0]["provider"] = json!(provider);
     plan["composition"]["providers"][0]["provider"] = json!(provider);
-    let binding = seed_refresh_head_with_plan(&store, true, plan, definitions);
+    let binding = seed_refresh_head_with_plan(&store, plan, definitions);
     (store, binding)
 }
 

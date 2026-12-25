@@ -163,7 +163,6 @@ pub fn summary_for(check: &str, count: i64, subject: &str) -> String {
         ),
         "health_degraded" => format!("core reports its own health as degraded: {subject}"),
         "runner_head_refresh_failed" => format!("{count} runner-hosted head plan changes could not restart and remain pending"),
-        "runner_head_conversion_blocked" => format!("{count} runner-hosted agents' stored plan state couldn't be converted after an upgrade, so their plans don't refresh"),
         "operator_harness_switch_stalled" => format!("{count} harness switches started from a terminal have stayed open over an hour, so their agents take no deliveries"),
         "overdue_runner_inbox_sends" => format!("{count} messages to agents have no receipt after 15 minutes, and the runner hasn't said lately that it still holds them, or they have waited over six hours. New wakes go on without them."),
         _ => format!("{count} {subject}"),
@@ -174,7 +173,6 @@ pub fn summary_for(check: &str, count: i64, subject: &str) -> String {
 pub fn hint_for(check: &str) -> &'static str {
     match check {
         "runner_head_refresh_failed" => "Read runner_head.status for the pending generation and restart failure. Repair the runner or provider named by the failure; the finding clears when session.baseline clears pending_failure.",
-        "runner_head_conversion_blocked" => "Read runner_head.status for each named agent and the prefrontal log line for its blocked conversion, which names the row that failed. The agent keeps its current plan until the stored state is repaired.",
         "operator_harness_switch_stalled" => "Each sample names the agent and switch. Finish it with switch-harness commit once the new session is staged, or abort it if nothing has moved yet. Don't abort after Magic Context moved the memory: the move can't be undone, so finish it instead.",
         "overdue_runner_inbox_sends" => "Check the runner's send status for each send ID. A returned call does not prove the items reached a turn.",
         "seat_failures" => {
@@ -1070,28 +1068,6 @@ fn runner_head_refresh_failed(
     }))
 }
 
-fn runner_head_conversion_blocked(
-    store: &AlfonsoCoreStore,
-    now: i64,
-) -> Result<Option<Check>, prefrontal_core_store::CoreStoreError> {
-    use prefrontal_core_store::runner_head_typed::conversion::ConversionState;
-    let mut samples = Vec::new();
-    for agent in store.typed_runner_head_agent_ids()? {
-        if store.runner_head_conversion_state(&agent)? == Some(ConversionState::Blocked) {
-            samples.push(json!({"agent_id": agent}));
-        }
-    }
-    Ok((!samples.is_empty()).then(|| Check {
-        name: "runner_head_conversion_blocked",
-        subject: "heads".to_owned(),
-        count: samples.len() as i64,
-        first_seen_ms: now,
-        last_seen_ms: now,
-        severity: "error",
-        samples,
-    }))
-}
-
 fn runner_head_fixed_member_findings(
     store: &AlfonsoCoreStore,
 ) -> Result<Vec<Value>, prefrontal_core_store::CoreStoreError> {
@@ -1461,8 +1437,6 @@ pub fn reply(
     let running = store.diagnostics_running_masons().map_err(store_error)?;
     let checks = [
         runner_head_refresh_failed(store, now).map_err(|error| store_error(error.to_string()))?,
-        runner_head_conversion_blocked(store, now)
-            .map_err(|error| store_error(error.to_string()))?,
         operator_harness_switch_stalled(store, now)
             .map_err(|error| store_error(error.to_string()))?,
         overdue_runner_inbox_sends(

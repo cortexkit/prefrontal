@@ -524,9 +524,9 @@ async fn stale_refusal_releases_body_before_no_plan_recomposition_and_stays_refu
 }
 
 #[tokio::test]
-async fn converted_assumed_plan_keeps_generation_and_clears_only_on_recorded_body() {
-    let scratch = prefrontal_core_store::ScratchDir::new("head-converted-assumed");
-    let (store, original) = setup_with_conversion(scratch, false);
+async fn unknown_applied_plan_keeps_generation_and_clears_only_on_recorded_body() {
+    let scratch = prefrontal_core_store::ScratchDir::new("head-unknown-applied");
+    let (store, original) = setup_with_scratch(scratch);
     let applied = plan("seven", &["a", "b", "c"]);
     let binding = RunnerHeadBinding {
         agent_id: "assumed".into(),
@@ -538,20 +538,39 @@ async fn converted_assumed_plan_keeps_generation_and_clears_only_on_recorded_bod
     store
         .register_inbox_test_head(&binding.agent_id, &binding.harness, &binding.native_session)
         .unwrap();
-    store.seed_runner_head_conversion_fixture(&binding, &json!({
-        "generation":7,"outcome":"accepted","policy":"on_prefix_rebuild", "plan":applied,"plan_identity":"p7",
-        "applied_generation":0,"applied_plan_assumed":true,"applied_plan":applied,"accepted_plans":{"7":applied},
-    }), 7).unwrap();
-    assert!(
-        store
-            .runner_head_converter()
-            .run_pending()
-            .unwrap()
-            .unwrap()
-            .finalized
+    store.record_runner_head_plan(&binding, 1).unwrap();
+    let plan = PreparedPlan::new("p7", &applied).unwrap();
+    let generation = reserve_test(
+        &store,
+        &binding,
+        &plan,
+        JournalEntry {
+            request: Some(SavedRequest::default()),
+            policy: Some(Policy::OnPrefixRebuild),
+            ..Default::default()
+        },
+        None,
+        Some(6),
+        2,
     );
+    assert_eq!(generation, 7);
+    assert!(ack(
+        &store,
+        &binding,
+        generation,
+        Outcome::Accepted,
+        Some(&plan),
+        3
+    ));
+    let head = store.typed_runner_head(&binding.agent_id).unwrap().unwrap();
+    let mut unknown = head.state.clone();
+    unknown.applied_ref = None;
+    unknown.details.applied_plan_unknown = true;
+    assert!(store
+        .record_typed_runner_head_state(&binding, &head.state, &unknown, None, 4)
+        .unwrap());
     let port = runner(vec![
-        baseline_reply(7, 0, Some(7)),
+        baseline_reply(7, 6, Some(7)),
         baseline_reply(7, 7, None),
     ]);
     let unknown = refresh(&store, &binding, &port, &applied, None, false, 10)
@@ -562,9 +581,8 @@ async fn converted_assumed_plan_keeps_generation_and_clears_only_on_recorded_bod
     assert_eq!(state.generation, 7);
     assert_eq!(state.state.applied_ref, None);
     assert!(state.state.details.applied_plan_unknown);
-    assert_eq!(stored_plan(&store, &binding.agent_id, 0), None);
     let detail = status(&store, json!({"agent_id":"assumed"}), 10).unwrap();
-    assert_eq!(detail["agent"]["applied_generation"], 0);
+    assert_eq!(detail["agent"]["applied_generation"], 6);
     assert_eq!(detail["agent"]["accepted_generation"], 7);
     assert_eq!(detail["agent"]["applied_plan_unknown"], true);
     assert!(detail["tool_diff"].is_null());

@@ -216,16 +216,6 @@ pub(crate) struct PreparedChanges {
     entries: Vec<PreparedEntry>,
 }
 
-impl PreparedChanges {
-    pub fn len(&self) -> usize {
-        self.entries.len()
-    }
-
-    pub fn source_seq(&self) -> Option<i64> {
-        self.source_seq
-    }
-}
-
 pub(crate) fn prepare_changes(op: ChangeOp) -> rusqlite::Result<PreparedChanges> {
     let (source_room, source_seq) = match &op.origin {
         Origin::Native => (None, None),

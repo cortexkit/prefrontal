@@ -128,7 +128,6 @@ impl AlfonsoCoreStore {
             crate::ask::supervisor::escalate_all(&tx, agent, now)?;
             crate::head_reader::forget_head(&tx, agent, reason, now)?;
             if archive.is_none() {
-                crate::runner_head_typed::conversion::clear_legacy_history_on_release(&tx, agent)?;
                 let resolution = "This Fonso moved to another computer.";
                 crate::user_notice::system::close_head_alerts(&tx, agent, resolution, now)?;
             }

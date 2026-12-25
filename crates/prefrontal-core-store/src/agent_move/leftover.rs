@@ -14,13 +14,12 @@ use super::{active_cut, membership, remove, MoveHeader, RemovedMoveContent, WRIT
 /// Runner bookkeeping keyed by the binding that no export selects. The moved
 /// head starts a new plan journal at generation 0, so the leftover's journal
 /// and state must go with its binding.
-const BINDING_CHILDREN: [&str; 6] = [
+const BINDING_CHILDREN: [&str; 5] = [
     "runner_head_first_send",
     "runner_head_journal",
     "runner_head_state",
     "runner_head_provider_absence",
     "runner_head_app_server",
-    "runner_head_conversion_state",
 ];
 
 /// Whether the agent's runner head binding is a leftover that the move with

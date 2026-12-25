@@ -51,8 +51,8 @@ mod broca_turn_end_word;
 #[path = "runner_head_thalamus_turn_end_word_tests.rs"]
 mod thalamus_turn_end_word;
 
-#[path = "runner_head_refresh_cutover_tests.rs"]
-pub mod cutover;
+#[path = "runner_head_refresh_journal_tests.rs"]
+pub mod journal;
 
 #[cfg(test)]
 #[path = "runner_head_schema_refresh_tests.rs"]
@@ -943,13 +943,6 @@ fn reserve_test(
 pub fn setup_with_scratch(
     scratch: prefrontal_core_store::ScratchDir,
 ) -> (AlfonsoCoreStore, RunnerHeadBinding) {
-    setup_with_conversion(scratch, true)
-}
-
-pub fn setup_with_conversion(
-    scratch: prefrontal_core_store::ScratchDir,
-    finalize: bool,
-) -> (AlfonsoCoreStore, RunnerHeadBinding) {
     let store =
         prefrontal_core_store::open_migrated_for_tests(&prefrontal_core_store::dev_descriptor(
             "head-refresh",
@@ -957,30 +950,19 @@ pub fn setup_with_conversion(
         ))
         .unwrap()
         .with_test_scratch(scratch);
-    let binding = seed_refresh_head(&store, finalize);
+    let binding = seed_refresh_head(&store);
     (store, binding)
 }
 
-fn seed_refresh_head(store: &AlfonsoCoreStore, finalize: bool) -> RunnerHeadBinding {
-    seed_refresh_head_with_plan(store, finalize, plan("old", &["a", "b"]), None)
+fn seed_refresh_head(store: &AlfonsoCoreStore) -> RunnerHeadBinding {
+    seed_refresh_head_with_plan(store, plan("old", &["a", "b"]), None)
 }
 
 fn seed_refresh_head_with_plan(
     store: &AlfonsoCoreStore,
-    finalize: bool,
     plan: Value,
     tools: Option<&prefrontal_core_store::runner_head_typed::ToolDefinitions>,
 ) -> RunnerHeadBinding {
-    if finalize {
-        assert!(
-            store
-                .runner_head_converter()
-                .run_pending()
-                .unwrap()
-                .unwrap()
-                .finalized
-        );
-    }
     store
         .register_inbox_test_head("head", "opencode", "session")
         .unwrap();
@@ -1020,7 +1002,7 @@ fn catalog_rebuild_recovery_rechecks_configuration_after_restart() {
     );
     let open = || prefrontal_core_store::open_migrated_for_tests(&descriptor).unwrap();
     let store = open();
-    let binding = seed_refresh_head(&store, true);
+    let binding = seed_refresh_head(&store);
     let next = plan("new", &["a"]);
     let plan = PreparedPlan::new(
         &crate::fetch_plan::plan::plan_identity(&next).unwrap(),

@@ -1,11 +1,11 @@
 use std::collections::BTreeSet;
 
-use prefrontal_core_store::runner_head_typed::{conversion::ConversionState, HeadState, Outcome};
+use prefrontal_core_store::runner_head_typed::{HeadState, Outcome};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use subc_protocol::ErrorBody;
 
-use super::{error, pass::conversion_refusal, tools, AlfonsoCoreStore};
+use super::{error, tools, AlfonsoCoreStore};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -18,7 +18,6 @@ struct Request {
 #[derive(Serialize)]
 struct Entry<'a> {
     agent_id: &'a str,
-    conversion: ConversionState,
     applied_generation: Option<i64>,
     accepted_generation: Option<i64>,
     pending_generation: Option<i64>,
@@ -39,12 +38,10 @@ struct Failure {
 fn entry<'a>(
     store: &AlfonsoCoreStore,
     agent: &'a str,
-    conversion: ConversionState,
     now: i64,
 ) -> Result<(Entry<'a>, Option<HeadState>), ErrorBody> {
     let mut entry = Entry {
         agent_id: agent,
-        conversion,
         applied_generation: None,
         accepted_generation: None,
         pending_generation: None,
@@ -55,9 +52,6 @@ fn entry<'a>(
         failure: None,
         applied_plan_unknown: false,
     };
-    if conversion != ConversionState::Converted {
-        return Ok((entry, None));
-    }
     let Some(head) = store.typed_runner_head(agent).map_err(error)? else {
         return Ok((entry, None));
     };
@@ -172,20 +166,11 @@ pub fn status(store: &AlfonsoCoreStore, params: Value, now: i64) -> Result<Value
         let mut agents = Vec::new();
         let ids = store.typed_runner_head_agent_ids().map_err(error)?;
         for agent in &ids {
-            if let Some(conversion) = store.runner_head_conversion_state(agent).map_err(error)? {
-                agents.push(entry(store, agent, conversion, now)?.0);
-            }
+            agents.push(entry(store, agent, now)?.0);
         }
         return Ok(json!({"agents": agents}));
     };
-    let conversion = store
-        .runner_head_conversion_state(&agent)
-        .map_err(error)?
-        .ok_or_else(|| ErrorBody::new("runner_head_not_adopted", NOT_ADOPTED))?;
-    if let Some(refusal) = conversion_refusal(conversion) {
-        return Err(refusal);
-    }
-    let (entry, state) = entry(store, &agent, conversion, now)?;
+    let (entry, state) = entry(store, &agent, now)?;
     let state = state.ok_or_else(|| ErrorBody::new("runner_head_not_adopted", NOT_ADOPTED))?;
     let comparison = if state.details.applied_plan_unknown {
         None

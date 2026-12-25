@@ -664,22 +664,6 @@ async fn prepare(
             refusal.detail = Some(json!({"reason_code": SEALED_HISTORY}));
             return Err(refusal);
         }
-        PrepareSource::BoardHistoryPending => {
-            const MESSAGE: &str = "This agent's old board history is still being converted after the last restart. The move can start once that finishes, usually within a few minutes.";
-            return Err(ErrorBody::with_typed_detail(
-                Detail::Busy(BusyDetail::new(vec![BusyRef::new(
-                    REF_KIND, agent, MESSAGE,
-                )
-                .with_reason_code("board_history_pending")])),
-                MESSAGE,
-            ));
-        }
-        PrepareSource::BoardHistoryOpaque(room) => {
-            return Err(ErrorBody::new(
-                RefusalCode::NotExportable,
-                format!("This agent can't move yet: its old board room {room} holds history prefrontal couldn't convert. That room has to be resolved first."),
-            ));
-        }
         PrepareSource::OtherRequest => return Err(reused()),
         PrepareSource::Finished => {
             return Err(invalid_state(InvalidStateDetail::new(step_of(

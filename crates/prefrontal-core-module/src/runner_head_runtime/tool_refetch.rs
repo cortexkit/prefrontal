@@ -103,7 +103,6 @@ impl ManagerRuntime {
     ) -> Result<bool, ErrorBody> {
         use schema_change::Prepared;
         let agent_id = &observed.agent_id;
-        wait_for_conversion(&self.store, agent_id).await?;
         let marked = {
             let _lock = head_lock(agent_id).await;
             let mut prepared = schema_change::prepare(&self.store, observed, change)?;

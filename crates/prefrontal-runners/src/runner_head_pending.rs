@@ -8,7 +8,7 @@ use subc_protocol::ErrorBody;
 
 use super::{
     error, next_view,
-    pass::{head_for, require_converted, Pass},
+    pass::{head_for, Pass},
     PlanWait,
 };
 use prefrontal_core_store::runner_head_typed::{
@@ -21,7 +21,6 @@ pub async fn flush_state(
     store: &AlfonsoCoreStore,
     binding: &RunnerHeadBinding,
 ) -> Result<(bool, bool, i64, i64), ErrorBody> {
-    require_converted(store, &binding.agent_id).await?;
     let head = head_for(store, binding)?;
     let applied = head.state.observed_applied_generation();
     let generation = head.state.reservation.map_or(0, |row| row.generation);
@@ -36,7 +35,6 @@ pub async fn waiting_generation(
     store: &AlfonsoCoreStore,
     binding: &RunnerHeadBinding,
 ) -> Result<Option<i64>, ErrorBody> {
-    require_converted(store, &binding.agent_id).await?;
     let pass = Pass::load(store, binding)?;
     Ok(pass.visible_waiting()?.newest())
 }
@@ -53,7 +51,6 @@ pub async fn pending_changes_with_wait(
     binding: &RunnerHeadBinding,
     wait: PlanWait,
 ) -> Result<Value, ErrorBody> {
-    require_converted(store, &binding.agent_id).await?;
     let pass = Pass::load(store, binding)?;
     let waiting = pass.visible_waiting()?;
     let Some(plan) = newest_waiting_plan(&pass, &waiting)? else {

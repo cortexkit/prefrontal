@@ -37,7 +37,7 @@ pub(crate) mod flow_post;
 
 mod app_reads;
 pub(crate) mod board_agent_read;
-mod board_owner;
+pub(crate) mod board_owner;
 #[cfg(any(test, feature = "test-support"))]
 mod create_fixture;
 pub mod fleet_waits;
