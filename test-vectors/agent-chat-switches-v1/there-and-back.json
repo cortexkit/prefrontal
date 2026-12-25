@@ -1,0 +1,40 @@
+{
+  "reply": {
+    "result": {
+      "switches": [
+        {
+          "committed_at_ms": 1798000000000,
+          "from": {
+            "harness": "opencode2",
+            "runner": "thalamus-harness",
+            "session": "ses_first"
+          },
+          "to": {
+            "harness": "claude-code",
+            "runner": "thalamus-harness",
+            "session": "ses_second"
+          }
+        },
+        {
+          "committed_at_ms": 1798010000000,
+          "from": {
+            "harness": "claude-code",
+            "runner": "thalamus-harness",
+            "session": "ses_second"
+          },
+          "to": {
+            "harness": "opencode2",
+            "runner": "thalamus-harness",
+            "session": "ses_third"
+          }
+        }
+      ]
+    }
+  },
+  "request": {
+    "method": "agent.chat_switches",
+    "params": {
+      "agent_id": "agent_example_switches"
+    }
+  }
+}

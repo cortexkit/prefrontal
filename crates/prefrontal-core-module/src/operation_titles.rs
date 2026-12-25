@@ -159,6 +159,7 @@ const OPERATION_TITLES: &[(&str, &str)] = &[
     ("worker.roles", "Worker roles"),
     ("session.open", "Start a quick session"),
     ("quick_session.folder", "Read a quick session's folder"),
+    ("agent.chat_switches", "Read a Fonso's changes of harness"),
     ("session.list", "List quick sessions"),
     ("session.watch", "Watch quick sessions"),
     ("session.delete", "Delete a quick session"),
@@ -183,6 +184,7 @@ const OPERATION_GROUPS: &[(&str, &str, &str, &[&str])] = &[
             "agent.set_persona",
             "agent.set_purpose",
             "agent.set_supervisor",
+            "agent.chat_switches",
             "agent.switch_harness",
             "agent.switch_harness_cancel",
             "agent.switch_status",
@@ -450,7 +452,11 @@ mod tests {
         prefrontal_core_module::runner_head::OP_FLUSH,
         prefrontal_core_module::runner_head::OP_PENDING_CHANGES,
     ];
-    const MODULE_ONLY_OPS: &[&str] = &["project.removal_deleted_chats", "quick_session.folder"];
+    const MODULE_ONLY_OPS: &[&str] = &[
+        "agent.chat_switches",
+        "project.removal_deleted_chats",
+        "quick_session.folder",
+    ];
 
     #[test]
     fn every_exposed_operation_has_a_title() {

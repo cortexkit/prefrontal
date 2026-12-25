@@ -8,6 +8,8 @@ use crate::{
 
 #[path = "agent_configuration_app.rs"]
 pub(super) mod agent_configuration_app;
+#[path = "chat_switches.rs"]
+pub(crate) mod chat_switches;
 #[path = "project_removal/mod.rs"]
 pub(crate) mod project_removal;
 #[path = "quick_sessions/folder.rs"]
@@ -24,6 +26,7 @@ pub(super) fn operations() -> impl Iterator<Item = subc_protocol::manifest::Mana
         .chain(project_removal::operations())
         .chain(quick_sessions::operations())
         .chain(std::iter::once(quick_session_folder::operation()))
+        .chain(std::iter::once(chat_switches::operation()))
         .chain(session_describe::operations())
 }
 
@@ -35,6 +38,19 @@ pub(super) enum AppOperation {
     ProjectRemoval,
     QuickSession,
     QuickSessionFolder,
+    ChatSwitches,
+}
+
+/// Whether `principal` is the module that serves the person's chats to the apps.
+async fn is_app_server<E>(
+    principal: Option<&subc_protocol::Principal>,
+    modules: impl std::future::Future<Output = Result<Vec<serde_json::Value>, E>>,
+) -> Result<bool, E> {
+    let Some(subc_protocol::Principal::Reserved { module_id }) = principal else {
+        return Ok(false);
+    };
+    let modules = modules.await?;
+    Ok(prefrontal_base::fetch_plan::app_server::select(&modules) == Some(module_id.as_str()))
 }
 
 impl AppOperation {
@@ -45,6 +61,7 @@ impl AppOperation {
             .or_else(|| {
                 (method == quick_session_folder::METHOD).then_some(Self::QuickSessionFolder)
             })
+            .or_else(|| (method == chat_switches::METHOD).then_some(Self::ChatSwitches))
             .or_else(|| project_removal::handles(method).then_some(Self::ProjectRemoval))
             .or_else(|| harness_switch_app::handles(method).then_some(Self::HarnessSwitch))
             .or_else(|| {
@@ -80,6 +97,9 @@ impl AppOperation {
             }
             Self::QuickSessionFolder => {
                 quick_session_folder::serve(&state, route.as_ref(), envelope.params).await
+            }
+            Self::ChatSwitches => {
+                chat_switches::serve(&state, route.as_ref(), envelope.params).await
             }
             // A watch checks the caller as if they had requested the corresponding read.
             Self::Watch(op) => {

@@ -4,6 +4,7 @@ use crate::runner_head_typed::PreparedText;
 use crate::{agent_move::PrepareSource, dev_descriptor, open_migrated_for_tests, ScratchDir};
 use serde_json::json;
 
+mod chats;
 mod consults;
 mod sealed;
 

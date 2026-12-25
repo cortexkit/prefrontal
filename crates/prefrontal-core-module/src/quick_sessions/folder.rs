@@ -1,6 +1,5 @@
 use std::future::Future;
 
-use prefrontal_base::fetch_plan::app_server;
 use prefrontal_core_store::AlfonsoCoreStore;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -62,11 +61,10 @@ async fn read<E: std::fmt::Debug>(
     modules: impl Future<Output = Result<Vec<Value>, E>>,
     params: Value,
 ) -> Result<Value, ErrorBody> {
-    let Some(Principal::Reserved { module_id }) = principal else {
-        return Err(caller_refusal());
-    };
-    let modules = modules.await.map_err(unavailable)?;
-    if app_server::select(&modules) != Some(module_id.as_str()) {
+    if !super::is_app_server(principal, modules)
+        .await
+        .map_err(unavailable)?
+    {
         return Err(caller_refusal());
     }
 

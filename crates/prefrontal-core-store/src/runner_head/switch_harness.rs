@@ -6,6 +6,7 @@ use crate::runner_head_typed::{discard_candidates_conn, initialize_admission_con
 use rusqlite::{Connection, Row, Transaction, TransactionBehavior};
 
 pub mod app;
+pub mod chats;
 mod operator;
 pub use app::{SwitchHistory, SwitchOrigin, SwitchState};
 pub use operator::OperatorHarnessSwitchStall;

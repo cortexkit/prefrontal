@@ -1,0 +1,13 @@
+{
+  "reply": {
+    "result": {
+      "switches": []
+    }
+  },
+  "request": {
+    "method": "agent.chat_switches",
+    "params": {
+      "agent_id": "agent_example_switches"
+    }
+  }
+}
