@@ -1,0 +1,63 @@
+use std::collections::HashSet;
+use std::sync::{Mutex, OnceLock};
+
+use prefrontal_core::MODULE_ID as PREFRONTAL_MODULE_ID;
+use serde_json::Value;
+
+/// Log a live display event that wasn't understood, once per session and kind.
+pub(super) fn note(session_id: &str, event: &Value) {
+    let kind = event
+        .get("type")
+        .or_else(|| event.get("kind"))
+        .and_then(Value::as_str)
+        .unwrap_or("<missing>");
+    if !nothing_to_show(kind, event) && first_skipped_display_event(session_id, kind) {
+        eprintln!("[{PREFRONTAL_MODULE_ID}] WARN: skipping unrecognized live display event {kind:?} in session {session_id:?}");
+    }
+}
+
+/// Events that are understood but have no text for the live display. Some models
+/// hide their reasoning and stream it as pieces with empty text.
+fn nothing_to_show(kind: &str, event: &Value) -> bool {
+    kind == "notice_delivered"
+        || matches!(kind, "text_delta" | "reasoning_delta") && event["delta"] == ""
+}
+
+pub(super) fn first_skipped_display_event(session_id: &str, kind: &str) -> bool {
+    static SEEN: OnceLock<Mutex<HashSet<(String, String)>>> = OnceLock::new();
+    prefrontal_core::held_memory::once("runner.skipped_display_log", &SEEN)
+        .lock()
+        .expect("display log poisoned")
+        .insert((session_id.to_string(), kind.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn only_an_event_that_was_not_understood_is_worth_a_line() {
+        let silent = |event: Value| nothing_to_show(event["type"].as_str().unwrap(), &event);
+        assert!(silent(
+            json!({"type":"notice_delivered","mid":"m","text":"a note"})
+        ));
+        assert!(silent(
+            json!({"type":"reasoning_delta","message_id":"m","delta":""})
+        ));
+        assert!(!silent(
+            json!({"type":"reasoning_delta","delta":"a thought without its message"})
+        ));
+        assert!(!silent(json!({"type":"reasoning_delta","message_id":"m"})));
+        assert!(!silent(json!({"type":"something_new"})));
+        assert!(first_skipped_display_event(
+            "skipped-session",
+            "something_new"
+        ));
+        assert!(!first_skipped_display_event(
+            "skipped-session",
+            "something_new"
+        ));
+    }
+}

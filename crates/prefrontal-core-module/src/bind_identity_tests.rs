@@ -1645,6 +1645,17 @@ async fn attribution_read_acknowledges_only_the_tracker_and_never_rewinds() {
     let (handler, root) = initialized_handler_at();
     let mut module = ModuleHarness::start(|_| handler.clone(), []).await;
     let conn = rusqlite::Connection::open(root.join("store.sqlite")).unwrap();
+    let newest = json!({
+        "fact_id": "attr:18", "seq": 18, "supersedes": null,
+        "subject": {"kind": "session", "runner": "broca", "harness": "broca", "session": "s"},
+        "alfonso": null, "parent": null, "workload": "head", "project_id": null,
+        "effective_from_ms": 1, "recorded_at_ms": 1,
+    });
+    conn.execute(
+        "INSERT INTO attribution_fact(seq,fact_id,subject_key,body_json) VALUES(18,'attr:18','s',?1)",
+        [newest.to_string()],
+    )
+    .unwrap();
     let mut tracker = None;
     for (channel, principal, after, admitted, expected_ack) in [
         (331, subc_protocol::Principal::Direct, "99", true, None),
@@ -1681,6 +1692,15 @@ async fn attribution_read_acknowledges_only_the_tracker_and_never_rewinds() {
                 module_id: "astrocyte".into(),
             },
             "9",
+            true,
+            Some(18),
+        ),
+        (
+            333,
+            subc_protocol::Principal::Reserved {
+                module_id: "astrocyte".into(),
+            },
+            "19",
             true,
             Some(18),
         ),

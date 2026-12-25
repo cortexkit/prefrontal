@@ -50,7 +50,10 @@ pub use read_page::{
     declares_sealed_history, decode_read_page, gap_is_tolerable, read_complete_transcript_observed,
 };
 mod run_cause;
+mod skipped_display;
 pub use run_cause::{LlmRunnerRunCause, MasonAnchorRepairCursor};
+#[cfg(any(test, feature = "test-support"))]
+use skipped_display::first_skipped_display_event;
 mod continuation_account;
 pub mod send_size;
 
@@ -4926,27 +4929,10 @@ fn display_event_from_envelope(
     })();
     if legacy_display.is_none() && (envelope.event.is_some() || envelope.kind == "display") {
         if let Some(event) = envelope.event.as_ref().or(envelope.unit.as_ref()) {
-            let event_type = event
-                .get("type")
-                .or_else(|| event.get("kind"))
-                .and_then(Value::as_str)
-                .unwrap_or("<missing>");
-            if first_skipped_display_event(session_id, event_type) {
-                eprintln!("[{PREFRONTAL_MODULE_ID}] WARN: skipping unrecognized live display event {event_type:?} in session {session_id:?}");
-            }
+            skipped_display::note(session_id, event);
         }
     }
     legacy_display
-}
-
-fn first_skipped_display_event(session_id: &str, event_type: &str) -> bool {
-    static SEEN: std::sync::OnceLock<
-        std::sync::Mutex<std::collections::HashSet<(String, String)>>,
-    > = std::sync::OnceLock::new();
-    prefrontal_core::held_memory::once("runner.skipped_display_log", &SEEN)
-        .lock()
-        .expect("display log poisoned")
-        .insert((session_id.to_string(), event_type.to_string()))
 }
 
 fn lineage_observation_for_control_unit(

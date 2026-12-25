@@ -37,13 +37,15 @@
       "entry_id": "prefrontal/artifact-cas",
       "class": "portable",
       "mechanism": "filetree",
-      "path": "artifacts"
+      "path": "artifacts",
+      "capture": "after_databases"
     },
     {
       "entry_id": "prefrontal/attachments",
       "class": "portable",
       "mechanism": "filetree",
-      "path": "attachments"
+      "path": "attachments",
+      "capture": "after_databases"
     },
     {
       "entry_id": "prefrontal/preserved-artifacts",
@@ -63,7 +65,8 @@
       "entry_id": "prefrontal/sidekick-answers",
       "class": "portable",
       "mechanism": "filetree",
-      "path": "sidekick-answers"
+      "path": "sidekick-answers",
+      "capture": "after_databases"
     },
     {
       "entry_id": "prefrontal/boot-strikes",

@@ -59,6 +59,12 @@ fn attribution_retention_keeps_recent_descendants_and_unacknowledged_subjects() 
         ],
     );
     let before = store.attribution_read(0, 100).unwrap();
+    store.acknowledge_attribution_cursor(7).unwrap();
+    assert_eq!(
+        store.prune_attribution_facts(NOW).unwrap(),
+        0,
+        "a position this store doesn't have says nothing about its facts"
+    );
     store.acknowledge_attribution_cursor(4).unwrap();
 
     assert_eq!(store.prune_attribution_facts(NOW).unwrap(), 1);

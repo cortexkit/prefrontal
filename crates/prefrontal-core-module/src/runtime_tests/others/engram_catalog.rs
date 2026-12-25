@@ -44,13 +44,15 @@ const EXPECTED_CATALOG: &str = r#"{
       "entry_id": "prefrontal-core/artifact-cas",
       "class": "portable",
       "mechanism": "filetree",
-      "path": "artifacts"
+      "path": "artifacts",
+      "capture": "after_databases"
     },
     {
       "entry_id": "prefrontal-core/attachments",
       "class": "portable",
       "mechanism": "filetree",
-      "path": "attachments"
+      "path": "attachments",
+      "capture": "after_databases"
     },
     {
       "entry_id": "prefrontal-core/preserved-artifacts",
@@ -70,7 +72,8 @@ const EXPECTED_CATALOG: &str = r#"{
       "entry_id": "prefrontal-core/sidekick-answers",
       "class": "portable",
       "mechanism": "filetree",
-      "path": "sidekick-answers"
+      "path": "sidekick-answers",
+      "capture": "after_databases"
     },
     {
       "entry_id": "prefrontal-core/boot-strikes",
@@ -275,6 +278,19 @@ fn store_entry_keeps_its_published_id() {
         path_for(CATALOG_BYTES, prefrontal_core::module_name!("/store")),
         "store.db"
     );
+}
+
+/// The store names the files in these folders. A backup reads folders before
+/// large databases unless an entry says otherwise, and a file that was made in
+/// between would be missing from it.
+#[test]
+fn files_the_store_names_are_backed_up_after_it() {
+    let catalog: Value = serde_json::from_slice(CATALOG_BYTES).unwrap();
+    for entry in catalog["entries"].as_array().unwrap() {
+        if entry["class"] == "portable" && entry["mechanism"] == "filetree" {
+            assert_eq!(entry["capture"], "after_databases", "{}", entry["entry_id"]);
+        }
+    }
 }
 
 #[test]
