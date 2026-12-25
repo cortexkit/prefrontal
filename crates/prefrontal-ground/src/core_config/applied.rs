@@ -283,7 +283,7 @@ impl AppliedSettings {
                     // The registry places no folder that isn't there: a renamed or
                     // deleted project, a cleared checkout, or a drive that isn't
                     // connected, whose project is still registered.
-                    Ok(Err(ProjectStampError::InvalidOrigin)) => {
+                    Ok(Err(ProjectStampError::OriginUnclassifiable)) => {
                         registered.project_of(registry, &root).await?
                     }
                     _ => return None,
