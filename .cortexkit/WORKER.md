@@ -12,6 +12,19 @@ Run only the tests for what you changed, plus format and typecheck. The head run
 - TypeScript: `bun test <path of the test file you touched>`. The only TypeScript left is the operator scripts under `script/` and the test-vector drivers.
 - A bug fix needs one test that would fail without the fix. Don't run it against the unfixed code to prove that unless your brief asks; name in your report the assertion that fails without the fix, and why.
 - A failure that looks unrelated: rerun that one test by its full name on the base commit. Never rerun a whole suite to show it.
+
+## Which tests to write
+
+On 25 December 2026 we removed 130 tests that proved nothing. These rules keep new ones out:
+
+- **Before you add a test, name the change to our code that would make it fail.** If only a deliberate rewording does, don't write it.
+- **When you remove a feature, remove its tests, too.** Don't add one that proves it's gone: the tests of the declared operations and settings refuse every unknown name already.
+- **A new set of recorded samples gets a `SHA256SUMS` file beside it, and no checksum test of its own.** One shared test checks every such file.
+- **When another program announces a new capability, add a row to the test that compares them.** Don't copy every reader's test for it.
+- **Take the smallest input that still exceeds the limit under test,** and fill the store in one transaction. A test over 5 seconds needs a reason.
+- **Timings and rehearsals on a copy of a real store are scripts,** never ignored tests.
+- **Each test runs in a process of its own,** so a static variable shares nothing between them. Put the checks on one expensive setup into one test.
+- **Pause the clock only when nothing in the test uses a real socket or process.**
 - Never run a whole package, the whole Rust gate, or the E2E suite unless your brief asks for it. A filtered run that takes more than about 15 minutes means the filter is too broad.
 - Keep the normal target directory. A separate `CARGO_TARGET_DIR` per run starts a cold build every time.
 
