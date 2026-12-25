@@ -57,6 +57,7 @@ use plan_refusal::log_runner_head_plan_refusal;
 use plan_refusal::runner_head_plan_provider_sets;
 mod send;
 mod start_placement;
+pub(crate) mod start_plan;
 mod subscription_reconcile;
 mod tool_refetch;
 use crate::runner_head_refresh::scope_parking;
@@ -1965,29 +1966,28 @@ impl ManagerRuntime {
         let mut binding = match stored.as_ref().filter(|_| replay) {
             Some(binding) => binding.clone(),
             None => {
-                // A head's compaction is fixed when its session starts, so a
-                // fresh start asks for it. Composition still adds the item only
-                // for a benchmarked runner and provider pair that both declare
-                // compaction, and logs which check refused otherwise.
-                let plan = if probe {
-                    backend.compose_probe(&resolved, &target, true).await?
-                } else {
-                    backend.compose_start(&resolved, &target, true).await?
-                };
-                let binding = prefrontal_core_store::runner_head::RunnerHeadBinding {
+                let mut binding = prefrontal_core_store::runner_head::RunnerHeadBinding {
                     agent_id: request.agent_id.clone(),
                     runner_module,
                     harness: harness.as_str().into(),
                     native_session: session.clone(),
                     project_root,
                     model,
-                    plan: plan.value,
-                    plan_identity: plan.identity,
+                    plan: Value::Null,
+                    plan_identity: String::new(),
                     host_started_at_ms: None,
                     adopted_at_ms: None,
                 };
-                let now = crate::clock::now_ms();
                 if let Some(previous) = replacement {
+                    // The replacement asks for compaction as every new start does.
+                    let plan = if probe {
+                        backend.compose_probe(&resolved, &target, true).await?
+                    } else {
+                        backend.compose_start(&resolved, &target, true).await?
+                    };
+                    binding.plan = plan.value;
+                    binding.plan_identity = plan.identity;
+                    let now = crate::clock::now_ms();
                     if !self
                         .store
                         .replace_typed_broca_head_start(
@@ -2007,19 +2007,8 @@ impl ManagerRuntime {
                     }
                     binding
                 } else {
-                    let binding = plan_refresh::admit_plan(
-                        &self.store,
-                        &binding,
-                        probe,
-                        now,
-                        plan.catalog_guard.as_ref(),
-                        plan.head_route_projection,
-                        plan.left_out_providers,
-                    )?;
-                    self.store
-                        .record_typed_runner_head_app_server(&binding, &plan.app_server_state, now)
-                        .map_err(|error| refuse("runner_head_store", error.to_string()))?;
-                    binding
+                    self.admit_start_plan(backend, &resolved, &target, &binding, probe)
+                        .await?
                 }
             }
         };

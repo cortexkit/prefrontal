@@ -46,6 +46,13 @@ pub enum Retry {
     BeforeRequest,
 }
 
+/// Whether the request surely never reached Entorhinal, so that sending it
+/// again can't do its work twice. After Entorhinal restarts, the first call on
+/// the old route ends this way.
+fn never_sent(error: &CallError) -> bool {
+    matches!(error, CallError::StaleRouteHandle(_)) || error.never_forwarded() == Some(true)
+}
+
 impl ManagementRoute {
     pub fn shared(connection_file: &Path, identity: BindIdentity) -> Arc<Self> {
         static ENTRIES: OnceLock<Mutex<RouteEntries>> = OnceLock::new();
@@ -144,7 +151,7 @@ impl ManagementRoute {
                     *cached = None;
                     if attempt == 0
                         && (matches!(retry, Retry::Transport)
-                            || !matches!(&error, RouteError::Request(_)))
+                            || !matches!(&error, RouteError::Request(sent) if !never_sent(sent)))
                     {
                         continue;
                     }

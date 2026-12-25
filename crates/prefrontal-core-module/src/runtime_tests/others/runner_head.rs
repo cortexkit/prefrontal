@@ -1332,6 +1332,84 @@ mod fresh_start {
         }
     }
 
+    /// The configuration changes while each of the first `changes` plans is
+    /// composed: every other plan was read before the change and can't be
+    /// recorded, and the rest are refused by their own composition.
+    struct ChangesMeanwhile<'a> {
+        inner: &'a Backend,
+        changes: usize,
+        composed: std::sync::atomic::AtomicUsize,
+    }
+
+    #[async_trait]
+    impl RunnerHeadStartBackend for ChangesMeanwhile<'_> {
+        async fn target(&self, request: &AdoptRequest) -> Result<RunnerHeadPlanTarget, ErrorBody> {
+            self.inner.target(request).await
+        }
+        async fn compose(
+            &self,
+            request: &AdoptRequest,
+            target: &RunnerHeadPlanTarget,
+            compaction: bool,
+        ) -> Result<crate::fetch_plan::plan::FetchPlan, ErrorBody> {
+            use prefrontal_core_store::catalog_plan::{Guard, Inputs};
+            let before = self.composed.fetch_add(1, Ordering::SeqCst);
+            let mut plan = self.inner.compose(request, target, compaction).await?;
+            if before >= self.changes {
+                return Ok(plan);
+            }
+            if before % 2 == 1 {
+                return Err(refuse("configuration_changed", "a plugin's skills changed"));
+            }
+            plan.catalog_guard = Some(Guard {
+                inputs: Inputs {
+                    revision: Some(-1),
+                    persona_ref: None,
+                    local_digest: None,
+                    applied_revision: None,
+                },
+                projection: None,
+                persona: None,
+                signature: Default::default(),
+            });
+            Ok(plan)
+        }
+        async fn sync_binding(&self) -> Result<(), ErrorBody> {
+            self.inner.sync_binding().await
+        }
+        async fn register(&self, binding: &prefrontal_core_store::runner_head::RunnerHeadBinding) {
+            self.inner.register(binding).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn a_start_whose_plan_went_out_of_date_composes_a_new_one_up_to_three_times() {
+        for (changes, composed, starts) in [(0, 1, true), (1, 2, true), (2, 3, true), (9, 3, false)]
+        {
+            let (runtime, backend, params, _dir) = fixture(ResidenceHarness::OpenCode2);
+            let agent = params["agent_id"].as_str().unwrap().to_owned();
+            let backend = ChangesMeanwhile {
+                inner: &backend,
+                changes,
+                composed: Default::default(),
+            };
+            let result = runtime.runner_head_start_using(params, &backend).await;
+            assert_eq!(
+                backend.composed.load(Ordering::SeqCst),
+                composed,
+                "{changes}"
+            );
+            let binding = backend.inner.store.runner_head_binding(&agent).unwrap();
+            if starts {
+                result.unwrap();
+                assert!(!binding.unwrap().plan_identity.is_empty(), "{changes}");
+            } else {
+                assert_eq!(result.unwrap_err().code, "configuration_changed");
+                assert!(binding.is_none(), "nothing half made stays behind");
+            }
+        }
+    }
+
     #[tokio::test]
     async fn attach_refuses_an_unapproved_head_folder_before_claiming() {
         use crate::task_lifecycle::launch_admission::tests::FixtureRootAuthority;

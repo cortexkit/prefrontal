@@ -120,6 +120,12 @@ impl CallFailureLog {
         match result {
             Ok(_) if failing.remove(session) => CallFailureEdge::Recovered,
             Ok(_) => CallFailureEdge::Unchanged,
+            // The runner answers that this session ended long ago. That is no
+            // fault, and nothing succeeds on it again to take it off the list.
+            Err(error) if error.code() == Some(cortexkit_role_llm_runner::errors::EXPIRED) => {
+                failing.remove(session);
+                CallFailureEdge::Unchanged
+            }
             Err(error) if failing.insert(session.to_owned()) => {
                 CallFailureEdge::StartedFailing(call_error_kind(error))
             }
@@ -227,6 +233,18 @@ mod tests {
             CallFailureEdge::StartedFailing("not_sent".into()),
             "a session that recovered logs its next failure again"
         );
+    }
+
+    #[test]
+    fn a_session_that_ended_is_neither_logged_nor_kept_as_failing() {
+        let log = CallFailureLog::default();
+        let runner = || "broca".to_owned();
+        let observe = |result| log.observe(runner, "ses_old", "session.head", &result);
+        assert_eq!(observe(module_error("expired")), CallFailureEdge::Unchanged);
+        assert!(log.failing.lock().unwrap().is_empty());
+        observe(module_error("module_reloading"));
+        assert_eq!(observe(module_error("expired")), CallFailureEdge::Unchanged);
+        assert!(log.failing.lock().unwrap().is_empty());
     }
 
     #[test]

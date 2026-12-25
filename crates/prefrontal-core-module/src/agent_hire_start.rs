@@ -20,6 +20,7 @@ use crate::fetch_plan::required::{Unserved, UNSERVED_CODE};
 use crate::inbox::runner_head::{verdict, Verdict};
 use crate::manager_runtime::ManagerRuntime;
 use crate::runner_head::PROVIDER_LATE;
+use crate::runner_head_runtime::start_plan::CONFIGURATION_CHANGED;
 use crate::runner_head_runtime::RunnerHeadStartBackend;
 
 pub(crate) const SUPERVISOR_NOTICE_FAMILY: &str = "hire_supervisor";
@@ -741,8 +742,9 @@ impl ManagerRuntime {
 }
 
 /// Why the start was refused, when a person can do something about it: a module
-/// that the persona needs doesn't serve it, or a module didn't answer while the
-/// plan was composed. It holds no advice, because each reader adds its own.
+/// that the persona needs doesn't serve it, a module didn't answer while the plan
+/// was composed, or what the plan is composed from didn't come to rest. It holds
+/// no advice, because each reader adds its own.
 fn start_refusal_detail(error: &ErrorBody) -> Option<String> {
     match error.code.as_str() {
         UNSERVED_CODE => Some(Unserved::refusal_reason(error)),
@@ -750,6 +752,10 @@ fn start_refusal_detail(error: &ErrorBody) -> Option<String> {
             let provider = error.detail.as_ref()?["provider"].as_str()?;
             Some(format!("The {provider} module didn't answer in time."))
         }
+        CONFIGURATION_CHANGED => Some(
+            "This Fonso's persona or packages kept changing while its chat was being prepared."
+                .into(),
+        ),
         _ => None,
     }
 }

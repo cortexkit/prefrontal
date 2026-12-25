@@ -8,6 +8,8 @@ use subc_transport::{authenticate_server, write_frame};
 
 enum Reply {
     Success,
+    /// Answer, and then say that the route is gone, as when Entorhinal restarts.
+    SuccessThenGoodbye,
     Disconnect,
     Module(&'static str),
 }
@@ -79,16 +81,19 @@ impl Daemon {
                     captured.lock().unwrap().connections += 1;
                     let flags = Flags::new(false, Priority::Passive, false);
                     while let Ok(Some(frame)) = read_frame(&mut stream).await {
+                        let mut goodbye = false;
                         if frame.header.ty != FrameType::Request {
                             continue;
                         }
                         let (ty, body) = if frame.header.channel == 0 {
                             let request: Value = serde_json::from_slice(&frame.body).unwrap();
                             assert_eq!(request["op"], "route.open");
-                            captured.lock().unwrap().opens.push(request);
+                            let mut observed = captured.lock().unwrap();
+                            observed.opens.push(request);
+                            let opens = observed.opens.len();
                             (
                                 FrameType::Response,
-                                json!({"op":"route.open", "route_channel":7, "route_epoch":1}),
+                                json!({"op":"route.open", "route_channel":6 + opens, "route_epoch":1}),
                             )
                         } else {
                             let reply = {
@@ -104,6 +109,10 @@ impl Daemon {
                                         .unwrap(),
                                 ),
                                 Reply::Success => (FrameType::Response, json!({"result":{}})),
+                                Reply::SuccessThenGoodbye => {
+                                    goodbye = true;
+                                    (FrameType::Response, json!({"result":{}}))
+                                }
                             }
                         };
                         let response = Frame::build(
@@ -117,6 +126,19 @@ impl Daemon {
                         .unwrap();
                         if write_frame(&mut stream, &response).await.is_err() {
                             break;
+                        }
+                        if goodbye {
+                            let (channel, epoch) = (frame.header.channel, frame.header.epoch);
+                            let gone = Frame::build(
+                                FrameType::Goodbye,
+                                flags,
+                                channel,
+                                epoch,
+                                0,
+                                Vec::new(),
+                            )
+                            .unwrap();
+                            write_frame(&mut stream, &gone).await.unwrap();
                         }
                     }
                 });
@@ -264,4 +286,34 @@ async fn relay_outcome_unknown_is_not_retried_but_the_next_call_reopens() {
     );
     call(&route, Retry::BeforeRequest).await.unwrap();
     assert_eq!(daemon.counts(), (2, 2, 3));
+}
+
+/// Entorhinal restarted between two calls. The service has already closed the
+/// route, so the second call never leaves, and even a call that must not be
+/// sent twice goes out over a new route.
+#[tokio::test]
+async fn a_call_on_a_route_that_is_gone_is_sent_once_over_a_new_one() {
+    let daemon = Daemon::start().await;
+    let route = daemon.route("agent-identity-relay");
+    daemon.reply(Reply::SuccessThenGoodbye);
+    call(&route, Retry::BeforeRequest).await.unwrap();
+    // Frames arrive in order: once this open is answered, the goodbye was read.
+    let consumer = route.consumer().await.unwrap();
+    crate::route_open::open_route(
+        &consumer,
+        RouteTarget::ManagementSurface {
+            module_id: "entorhinal".into(),
+        },
+        BindIdentity::new(prefrontal_core::MODULE_ID, "another-session"),
+        CallOptions::default(),
+    )
+    .await
+    .unwrap();
+
+    call(&route, Retry::BeforeRequest).await.unwrap();
+    assert_eq!(
+        daemon.counts(),
+        (2, 3, 2),
+        "each call reached Entorhinal exactly once"
+    );
 }
