@@ -32121,8 +32121,6 @@ Read the following references.
         }, None).unwrap();
         let first = rt.campaign.prepare_consult_attempt(rt.owned_campaign_ports(), &snapshot.consult, ConsultPhase::Gather, -1, "", 1,
             "mock/gather", json!({}), "Gather".into(), None, json!([]), None, Some(context)).unwrap();
-        let first_wire_session = prefrontal_base::llm_runner_consumer::service_items::gather_wire_session(&first.session_id);
-        assert_eq!(rt.campaign.consult_gathers.lock().unwrap().get(&first_wire_session), Some(&first.attempt_id));
         let now = now_ms();
         let interrupted = LlmRunnerLineageRunState::Interrupted;
         assert_eq!(expire_attempt_grace(&rt, &first.attempt_id, interrupted, now).await.state, LlmAttemptState::Sent);
@@ -32131,17 +32129,10 @@ Read the following references.
         let replacement_id = format!("{}-grace-replacement-1", first.attempt_id);
         let replacement = rt.store.get_llm_attempt(&replacement_id).unwrap().unwrap();
         assert_eq!(replacement.attempt_n, first.attempt_n);
-        let wire_session = prefrontal_base::llm_runner_consumer::service_items::gather_wire_session(&replacement.session_id);
-        assert_eq!(rt.campaign.consult_gathers.lock().unwrap().get(&wire_session), Some(&replacement_id));
         assert_eq!(expire_attempt_grace(&rt, &replacement_id, interrupted, now + 6).await.state, LlmAttemptState::Sent);
         let exhausted = expire_attempt_grace(&rt, &replacement_id, interrupted, now + 9).await;
         assert_eq!(exhausted.state, LlmAttemptState::Failed);
         assert!(!prefrontal_campaign::gather_evidence::runtime::spec_gather_retryable_failure(&exhausted), "the phase driver must not replay this strike again");
-
-        rt.campaign.run_consult_recovery(rt.owned_campaign_ports()).await;
-        let gathers = rt.campaign.consult_gathers.lock().unwrap();
-        assert!(!gathers.contains_key(&first_wire_session), "superseded gather kept its binding");
-        assert!(!gathers.contains_key(&wire_session), "failed gather kept its binding");
     }
 
     #[tokio::test]

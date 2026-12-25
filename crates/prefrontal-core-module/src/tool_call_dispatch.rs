@@ -457,7 +457,14 @@ pub(super) async fn handle_tool_call(
     // callers must see an absent tool, not an instruction to ask for a grant.
     let retired_tool = matches!(
         call.name.as_str(),
-        "browser_use" | "computer_use" | "code_search"
+        "browser_use"
+            | "computer_use"
+            | "code_search"
+            | "edit"
+            | "bash"
+            | "record_evidence"
+            | "research"
+            | "changed_text"
     );
     if let Err(body) = admission {
         if retired_tool && body.code == prefrontal_core_module::carrier_ops::NOT_PERMITTED {
@@ -596,11 +603,6 @@ pub(super) async fn handle_tool_call(
             )
             .await
         }
-        "edit" => handle_module_edit_tool_call(route, call).await,
-        "bash" => {
-            handle_module_bash_tool_call_with_control(route, call, ctx.cancelled(), keepalive).await
-        }
-        "record_evidence" => handle_record_evidence_tool_call(state, route, call).await,
         "emit_section" => handle_emit_section_tool_call(ctx, state, route, call),
         "record_claim" | "record_finding" => seat_record_tool::dispatch(&state, &route, &call),
         other => error_body_outcome(prefrontal_core_module::tool_provider_errors::unknown_tool(

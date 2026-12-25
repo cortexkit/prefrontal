@@ -9,7 +9,6 @@ use tokio::sync::Semaphore;
 
 use crate::consult::service_items::{ConsultProbeScript, EvidenceIntakeJob};
 use crate::consult::Consult;
-use crate::gather_evidence::GatherEvidence;
 use crate::spec::Spec;
 use prefrontal_base::core_context::CoreContext;
 use prefrontal_base::llm_runner_consumer::catalog_policy::CatalogPolicy;
@@ -26,10 +25,6 @@ pub struct CampaignService {
     pub work: Arc<WorkService>,
     pub consult: Consult,
     pub spec: Spec,
-    /// Partial gathers are in memory; rendered packages and logs are durable.
-    pub gather_evidence: GatherEvidence,
-    /// Maps gather sessions to durable consult attempts.
-    pub consult_gathers: Arc<Mutex<HashMap<String, String>>>,
     pub evidence_intake_jobs: Arc<Mutex<HashMap<String, EvidenceIntakeJob>>>,
     pub evidence_intake_slots: Arc<Semaphore>,
     /// Set once, at composition. Without it a seat's hold stays recorded and sends nothing.
@@ -55,8 +50,6 @@ impl CampaignService {
     pub fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
         self.consult.held_memory(report);
         self.spec.held_memory(report);
-        self.gather_evidence.held_memory(report);
-        report.collection("evidence.gather_consults", &self.consult_gathers);
     }
 }
 
@@ -67,8 +60,6 @@ impl CampaignService {
             work,
             consult: Consult::default(),
             spec: Spec::default(),
-            gather_evidence: GatherEvidence::default(),
-            consult_gathers: Arc::new(Mutex::new(HashMap::new())),
             evidence_intake_jobs: Arc::new(Mutex::new(HashMap::new())),
             evidence_intake_slots: Arc::new(Semaphore::new(2)),
             catalog_policy: Arc::default(),
@@ -92,11 +83,6 @@ impl CampaignService {
 pub struct OwnedCampaignCx {
     pub service: Arc<CampaignService>,
     pub ports: Arc<dyn CampaignPorts>,
-}
-
-pub struct CampaignEvidenceCx<'a> {
-    pub service: &'a CampaignService,
-    pub ports: &'a dyn CampaignPorts,
 }
 
 impl OwnedCampaignCx {

@@ -35,7 +35,6 @@ impl ManagerRuntime {
         let (binding, tools) = self.sidekick_tools.bind(
             session.to_string(),
             root,
-            None,
             Lane::Map,
             "catalog-test".into(),
             0,
@@ -125,59 +124,5 @@ impl ManagerRuntime {
             keepalive,
         )
         .await
-    }
-
-    /// Serve one `changed_text` call from the Broca session `route_session`.
-    /// Returns a typed presentation, separate from the original structured data.
-    pub async fn sidekick_changed_text_call(
-        &self,
-        route_session: &str,
-        arguments: Value,
-        keepalive: Option<Arc<dyn crate::call_keepalive::Keepalive>>,
-    ) -> Result<ReaderOutcome, ReaderOutcome> {
-        let session = crate::llm_runner_consumer::unwrap_broca_session(route_session);
-        let tools = self.sidekick_tools.get(session);
-        let Some((tools, attempt)) = tools.as_ref().and_then(|tools| {
-            tools
-                .attempt
-                .as_ref()
-                .map(|attempt| (tools, attempt.clone()))
-        }) else {
-            return Err(format!(
-                "changed_text is served only to sidekick sessions with capture state core opens; session {session} is not one"
-            ).into());
-        };
-        if let Some(result) = attempt.continue_result(&arguments) {
-            return result;
-        }
-        let args = arguments.clone();
-        let calling_attempt = attempt.clone();
-        use crate::call_keepalive::blocking::{self, Failure};
-        let result = match blocking::run(CHANGED_TEXT_CALL_DEADLINE, keepalive, move || {
-            calling_attempt.call_json(args)
-        })
-        .await
-        {
-            Ok(result) => result,
-            Err(Failure::Join(error)) => return Err(format!("changed_text failed: {error}").into()),
-            Err(Failure::Deadline) => {
-                eprintln!(
-                    "[{PREFRONTAL_MODULE_ID}] sidekick changed_text_timeout session={session} elapsed_ms={}",
-                    CHANGED_TEXT_CALL_DEADLINE.as_millis()
-                );
-                Err(crate::changed_text::Refusal::new(
-                "changed_text_timeout",
-                format!(
-                    "changed_text did not finish within {} s; Git may be blocked on this checkout. Retry once; if it fails again, tell the caller the changes could not be read",
-                    CHANGED_TEXT_CALL_DEADLINE.as_secs()
-                ),
-            ))
-            }
-        };
-        tools.record(&arguments, &result);
-        match result {
-            Ok(reply) => attempt.render_result(&reply).map_err(Into::into),
-            Err(refusal) => Err(attempt.render_error(&refusal)?),
-        }
     }
 }

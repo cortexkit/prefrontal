@@ -62,9 +62,6 @@ const OPEN: &[(&str, &[&str])] = &[
     (
         "test seams, which refuse every caller unless the module is started for a test",
         &[
-            "evidence.close_gather",
-            "evidence.get_gather",
-            "evidence.open_gather",
             "manager.force_state",
             "manager.gate_eval",
             "manager.get_intent",

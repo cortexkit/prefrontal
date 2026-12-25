@@ -153,10 +153,6 @@ fn limits() -> LeadLimits {
             per_file_bytes: 1024 * 1024,
             total_bytes: 8 * 1024 * 1024,
         },
-        pages: changed_text::PageLimits {
-            per_file_bytes: 32 * 1024,
-            per_call_bytes: 64 * 1024,
-        },
         hunk_budget_tokens: 60_000,
         max_groups: 4,
         map_inline_tokens: Some(10_000),

@@ -28,7 +28,7 @@ fn reviewer_producer_resolves() -> bool {
 }
 
 fn reviewer_consumer_resolves() -> bool {
-    let _ = crate::sidekick::lanes::check_review;
+    let _ = crate::sidekick::lanes::execute_task::<dyn crate::sidekick::lanes::LaneBackend>;
     true
 }
 
@@ -84,7 +84,7 @@ pub static REVIEWER_ROW: RoleInventoryRow = RoleInventoryRow {
         resolves: reviewer_producer_resolves,
     },
     reply_consumer: ReplyConsumer::Symbol(SymbolPath {
-        canonical: "crate::sidekick::lanes::check_review",
+        canonical: "crate::sidekick::lanes::execute_task",
         resolves: reviewer_consumer_resolves,
     }),
     dispatch_unit: DispatchUnit::Call,
@@ -111,7 +111,7 @@ pub static REVIEWER_ROW: RoleInventoryRow = RoleInventoryRow {
         persona_md: include_str!(
             "../../../../../../prefrontal-core-module/role_base/sidekick.reviewer/PERSONA.md"
         ),
-        context_json: r#"{"agent":{"name":null,"agent_id":null,"project":null,"workspace":null,"role":"sidekick.reviewer"},"model":{"provider":"openai","id":"gpt-5.6-sol","family":"gpt-5","variant":"default"},"harness":{"id":"broca","capabilities":{"enqueue_native":false,"steer_native":false}},"tools":{"read":true,"search":true,"glob":true,"changed_text":true,"git_history":true},"mcp":{},"demand":{"iq":50,"eq":0},"config":{"tools":{"mode":"play"},"board":{"enabled":false},"athena":{"enabled":false},"status_line":{"gh":false},"substrates":{"default":"broca","workloads":{}}},"env":{"os":"darwin","timezone":"GMT","locale":"en-US"}}"#,
+        context_json: r#"{"agent":{"name":null,"agent_id":null,"project":null,"workspace":null,"role":"sidekick.reviewer"},"model":{"provider":"openai","id":"gpt-5.6-sol","family":"gpt-5","variant":"default"},"harness":{"id":"broca","capabilities":{"enqueue_native":false,"steer_native":false}},"tools":{"read":true,"search":true,"glob":true,"git_history":true},"mcp":{},"demand":{"iq":50,"eq":0},"config":{"tools":{"mode":"play"},"board":{"enabled":false},"athena":{"enabled":false},"status_line":{"gh":false},"substrates":{"default":"broca","workloads":{}}},"env":{"os":"darwin","timezone":"GMT","locale":"en-US"}}"#,
         expected_prefix: REVIEWER_PREFIX,
     },
 };
@@ -132,7 +132,6 @@ mod tests {
             tools: crate::sidekick::lanes::READ_TOOLS
                 .into_iter()
                 .chain(crate::forwarding_provider::reader_tools::NAMES)
-                .chain(["changed_text", "git_history"])
                 .chain(["submit", "codemode", "read_json"])
                 .map(str::to_string)
                 .collect(),

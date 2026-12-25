@@ -134,7 +134,6 @@ pub mod machine_binding;
 pub mod manager_runtime;
 pub mod markdown_code;
 pub mod markers;
-pub mod module_bash;
 pub mod module_config;
 #[cfg(any(test, feature = "test-support"))]
 #[path = "not_delivered_step2_samples_tests.rs"]

@@ -2890,8 +2890,7 @@ async fn serve_frame(stream: &mut TcpStream, frame: Frame, host: &SharedHost) {
                         { "id": "ask", "effective_tools": ["ask"] },
                         { "id": "work", "effective_tools": ["work"] },
                         { "id": "sidekick", "effective_tools": ["sidekick"] },
-                        { "id": "emit_section", "effective_tools": ["emit_section"] },
-                        { "id": "record_evidence", "effective_tools": ["record_evidence"] }
+                        { "id": "emit_section", "effective_tools": ["emit_section"] }
                     ]
                 }),
                 "host.ping" => {

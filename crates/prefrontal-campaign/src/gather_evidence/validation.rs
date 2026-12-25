@@ -1,14 +1,11 @@
-use prefrontal_core::evidence::{
-    store::EvidenceStoreError,
-    types::{EvidencePayload, EvidenceSource, EvidenceUnitDraft, OmissionEvidence, OmissionWhy},
+use prefrontal_core::evidence::types::{
+    EvidencePayload, EvidenceSource, EvidenceUnitDraft, OmissionEvidence, OmissionWhy,
 };
 use serde_json::json;
 use std::collections::BTreeSet;
 
 #[derive(Debug)]
 pub enum EvidenceRuntimeError {
-    NoActiveGather(String),
-    Store(EvidenceStoreError),
     Invalid(String),
     OutsideFrozenExcerpt { path: String, start: u32, end: u32 },
     ExcludedPath(String),
@@ -17,11 +14,6 @@ pub enum EvidenceRuntimeError {
 impl std::fmt::Display for EvidenceRuntimeError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            EvidenceRuntimeError::NoActiveGather(session_id) => write!(
-                f,
-                "no active gather for this session: {session_id}; start or register a gather before calling record_evidence"
-            ),
-            EvidenceRuntimeError::Store(error) => write!(f, "{error}"),
             EvidenceRuntimeError::Invalid(message) => write!(f, "{message}"),
             EvidenceRuntimeError::OutsideFrozenExcerpt { path, start, end } => {
                 write!(f, "{path}:{start}-{end} isn't inside one frozen excerpt of that file. Cite lines within a single frozen range, or record an omission instead.")
@@ -33,17 +25,6 @@ impl std::fmt::Display for EvidenceRuntimeError {
 
 impl std::error::Error for EvidenceRuntimeError {}
 
-impl EvidenceRuntimeError {
-    /// The refusal code a tool reply carries for a unit the caller can fix.
-    pub fn caller_code(&self) -> &'static str {
-        match self {
-            EvidenceRuntimeError::OutsideFrozenExcerpt { .. } => "outside_frozen_excerpt",
-            EvidenceRuntimeError::ExcludedPath(_) => "excluded_evidence_path",
-            _ => "invalid_request",
-        }
-    }
-}
-
 pub const RECORD_EVIDENCE_TEXT_FIELD_LIMIT: usize = 16 * 1024;
 
 pub fn validate_evidence_draft_with_context(
@@ -53,7 +34,7 @@ pub fn validate_evidence_draft_with_context(
 ) -> Result<(), EvidenceRuntimeError> {
     if !draft.source.args.is_object() {
         return Err(EvidenceRuntimeError::Invalid(
-            "record_evidence source.args must be a JSON object so the package can replay which tool arguments produced the evidence".to_string(),
+            "source.args must be a JSON object: the arguments of the tool call that the evidence came from.".to_string(),
         ));
     }
     if let Some(allowed) = allowed_source_tools {
@@ -80,7 +61,7 @@ pub fn validate_evidence_draft_with_context(
         {
             let expected = allowed.iter().cloned().collect::<Vec<_>>().join(", ");
             return Err(EvidenceRuntimeError::Invalid(format!(
-                "record_evidence source.tool '{}' was not declared for this gather; use one of: {}",
+                "source.tool '{}' isn't a tool of this gather. Use one of: {}.",
                 draft.source.tool, expected
             )));
         }
@@ -88,7 +69,7 @@ pub fn validate_evidence_draft_with_context(
     if let Some(expected) = git_head {
         if draft.gathered_at_git_head != expected {
             return Err(EvidenceRuntimeError::Invalid(format!(
-                "record_evidence gatheredAtGitHead must equal the gather's stamped git head {expected}; got {}. Re-read git HEAD only if the gather was started for a different commit, then record evidence for the active gather head.",
+                "gatheredAtGitHead is {}, but this gather reads the commit {expected}. Cite the code as it is at {expected}.",
                 draft.gathered_at_git_head
             )));
         }
@@ -96,7 +77,7 @@ pub fn validate_evidence_draft_with_context(
     if let EvidencePayload::Snippet(snippet) = &draft.payload {
         if snippet.complete.is_none() {
             return Err(EvidenceRuntimeError::Invalid(
-                "record_evidence snippet.complete must be true or false; without it the snippet extent cannot be verified"
+                "snippet.complete must be true or false: whether the excerpt holds the whole file."
                     .to_string(),
             ));
         }
@@ -107,7 +88,7 @@ pub fn validate_evidence_draft_with_context(
 fn validate_text_field_limit(field: &str, value: &str) -> Result<(), EvidenceRuntimeError> {
     if value.len() > RECORD_EVIDENCE_TEXT_FIELD_LIMIT {
         return Err(EvidenceRuntimeError::Invalid(format!(
-            "record_evidence field {field} is {} bytes, exceeding the 16KiB per-field limit; record a tighter excerpt or summarize non-source text as an omission",
+            "{field} has {} bytes, and the limit is 16 KiB for each field. Cite a shorter part.",
             value.len()
         )));
     }

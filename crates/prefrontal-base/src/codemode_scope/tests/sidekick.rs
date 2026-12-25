@@ -73,7 +73,7 @@ impl FlowCatalogPort for ModuleCatalog {
             json!({"module_id":"basal","capabilities":{"provides":["call-modes/v1"]},"roles":[{"role":"tool_provider","tools":
                 tools(&["codemode","model"])}]}),
             json!({"module_id":prefrontal_core::MODULE_ID,"capabilities":{"provides":["call-modes/v1",crate::scope_owner::WORKER_RUNS_CAPABILITY]},"roles":[{"role":"tool_provider","tools":
-                tools(&["git_history","read_json","changed_text","sidekick","work"])}]}),
+                tools(&["git_history","read_json","sidekick","work"])}]}),
         ])
     }
 }
@@ -248,7 +248,7 @@ async fn an_expired_sidekick_binding_opens_no_run() {
 }
 
 #[tokio::test]
-async fn the_sidekick_catalog_never_lists_capture_writing_or_search_tools() {
+async fn the_sidekick_catalog_never_lists_writing_or_search_tools() {
     let tools = ModuleCatalog
         .sidekick_run_catalog("sidekick-explore")
         .await
@@ -261,7 +261,6 @@ async fn the_sidekick_catalog_never_lists_capture_writing_or_search_tools() {
         "patch",
         "web_search",
         "code_search",
-        "changed_text",
         "codemode",
         "sidekick",
     ] {

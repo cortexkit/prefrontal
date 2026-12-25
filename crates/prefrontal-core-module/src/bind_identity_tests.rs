@@ -434,11 +434,6 @@ async fn no_project_tools_refuse_before_filesystem_or_relay_work() {
         .bind_route(no_project_broca_bind(94, "unscoped-broca"))
         .await;
     for (name, arguments) in [
-        (
-            "edit",
-            json!({"filePath":"/never-open","oldString":"before","newString":"after"}),
-        ),
-        ("bash", json!({"command":"exit 99","workdir":"/"})),
         ("git_history", json!({"path":"/never-open"})),
         ("read_json", json!({"path":"/never-open"})),
         ("knowhow", json!({"id":"skill"})),
@@ -482,18 +477,11 @@ async fn no_project_recording_tools_keep_their_session_validation() {
         .await;
     // A bind grants no gather or merge attempt. These calls must reach the
     // existing session checks, not acquire a project or bypass authorization.
-    for (name, arguments, message) in [
-        (
-            "record_evidence",
-            json!({"kind":"snippet","path":"base","startLine":1,"endLine":1,"source":{"tool":"read","args":{}}}),
-            "no active gather for this session",
-        ),
-        (
-            "emit_section",
-            json!({"section_name":"design","body":"A section"}),
-            "emit_section requires an active spec merge attempt",
-        ),
-    ] {
+    for (name, arguments, message) in [(
+        "emit_section",
+        json!({"section_name":"design","body":"A section"}),
+        "emit_section requires an active spec merge attempt",
+    )] {
         let corr = module
             .send_request(
                 route,
@@ -2839,99 +2827,6 @@ fn unstamped_ask_get_does_not_trust_request_identity() {
         );
         assert!(result.is_ok(), "{operation}: {result:?}");
     }
-}
-
-#[test]
-fn core_bash_admission_does_not_have_an_unscoped_bypass() {
-    let handler = initialized_handler();
-    let state = handler.state().unwrap();
-    let mut route = RouteContext::from_project_stamp(
-        PathBuf::from("/retained/origin"),
-        "broca".into(),
-        "ses_worker".into(),
-        RouteSurface::ToolProvider,
-        1,
-        ProjectStampOutcome::Resolved {
-            project_id: "pj-scoped".into(),
-            via: ProjectResolveVia::Registered,
-        },
-        1,
-        false,
-    );
-    let spoofed = json!({"principal": "reserved:broca", "carrier": "reserved:broca"});
-    assert!(check_scoped_carrier_operation(&state, None, "bash", &spoofed).is_err());
-    route.principal = Some("reserved:broca".into());
-    for carrier in [
-        None,
-        Some(subc_protocol::Principal::Direct),
-        Some(subc_protocol::Principal::Reserved {
-            module_id: "aft".into(),
-        }),
-    ] {
-        route.carrier = carrier;
-        assert!(check_scoped_carrier_operation(&state, Some(&route), "bash", &spoofed).is_err());
-    }
-    route.carrier = Some(subc_protocol::Principal::Reserved {
-        module_id: "broca".into(),
-    });
-    check_scoped_carrier_operation(&state, Some(&route), "bash", &spoofed).unwrap();
-}
-
-#[tokio::test]
-async fn module_bash_tool_returns_typed_limits_and_preserves_normal_text() {
-    let route = RouteContext::from_project_stamp(
-        std::env::current_dir().unwrap(),
-        "broca".into(),
-        "ses_worker".into(),
-        RouteSurface::ToolProvider,
-        1,
-        ProjectStampOutcome::Resolved {
-            project_id: "pj-scoped".into(),
-            via: ProjectResolveVia::Registered,
-        },
-        1,
-        false,
-    );
-    let reply = outcome_json(
-        handle_module_bash_tool_call(
-            route.clone(),
-            ToolCallEnvelope {
-                name: "bash".into(),
-                arguments: json!({"command": "printf hello; printf err >&2; exit 7"}),
-                tool_call_id: None,
-                ..Default::default()
-            },
-        )
-        .await,
-    )
-    .unwrap();
-    assert_eq!(reply["content"][0]["text"], "helloerr");
-    assert_eq!(reply["isError"], true);
-    assert_eq!(reply["structuredContent"]["exitCode"], 7);
-    assert_eq!(reply["structuredContent"]["timedOut"], false);
-    assert_eq!(reply["structuredContent"]["truncated"], false);
-    assert_eq!(reply["structuredContent"]["timeoutMs"], 120_000);
-    assert_eq!(reply["structuredContent"]["outputCapBytes"], 262_144);
-    let reply = outcome_json(
-        handle_module_bash_tool_call(
-            route,
-            ToolCallEnvelope {
-                name: "bash".into(),
-                arguments: json!({"command": "sleep 30", "timeout_ms": 50}),
-                tool_call_id: None,
-                ..Default::default()
-            },
-        )
-        .await,
-    )
-    .unwrap();
-    assert_eq!(reply["isError"], true);
-    assert_eq!(reply["structuredContent"]["timedOut"], true);
-    assert_eq!(reply["structuredContent"]["success"], false);
-    assert!(reply["content"][0]["text"]
-        .as_str()
-        .unwrap()
-        .contains("CORE_BASH_TIMED_OUT"));
 }
 
 /// Register a host session as a head agent and give its management route the

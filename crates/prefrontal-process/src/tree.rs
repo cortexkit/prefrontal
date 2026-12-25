@@ -44,8 +44,8 @@ pub struct StopPolicy {
 }
 
 impl StopPolicy {
-    /// Also used by changed-text capture, stall-watchdog probes, `module_bash`,
-    /// `legacy_bash`, and worktree git supervision.
+    /// Also used by changed-text capture, stall-watchdog probes and worktree
+    /// git supervision.
     pub const BOUNDED_PROCESS: Self = Self {
         term: TermStep::None,
         kill_root: true,

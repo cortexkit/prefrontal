@@ -135,11 +135,6 @@ const GATHERER_LABEL: &str = "`gather.context` is still the gatherer's tool name
 
 const ALLOWANCES: &[Allowance] = &[
     Allowance {
-        path: "crates/prefrontal-core-module/src/main.rs",
-        hits: &[("gather.context", 3)],
-        reason: GATHERER_LABEL,
-    },
-    Allowance {
         path: "crates/prefrontal-core-module/src/gather_execute_registration_tests.rs",
         hits: &[
             ("gather.context", 1),
@@ -167,7 +162,7 @@ const ALLOWANCES: &[Allowance] = &[
     },
     Allowance {
         path: "crates/prefrontal-core-module/src/runtime_tests/spec_campaign/gather_evidence.rs",
-        hits: &[("gather.context", 5)],
+        hits: &[("gather.context", 4)],
         reason: GATHERER_LABEL,
     },
     Allowance {
@@ -177,11 +172,6 @@ const ALLOWANCES: &[Allowance] = &[
     },
     Allowance {
         path: "crates/prefrontal-ground/src/reader_result.rs",
-        hits: &[("gather.context", 1)],
-        reason: GATHERER_LABEL,
-    },
-    Allowance {
-        path: "crates/prefrontal-core-module/tests/e2e/manager_llm_runner_substrate_e2e.rs",
         hits: &[("gather.context", 1)],
         reason: GATHERER_LABEL,
     },

@@ -146,15 +146,6 @@ impl CampaignService {
             | WriteOnceOutcome::ExistingIdentical(row)
             | WriteOnceOutcome::ExistingMismatch(row) => row,
         };
-        if phase == ConsultPhase::Gather {
-            self.consult_gathers
-                .lock()
-                .expect("consult gather map poisoned")
-                .insert(
-                    gather_wire_session(&attempt.session_id),
-                    attempt.attempt_id.clone(),
-                );
-        }
         // A fresh attempt is immediately due (next_action_at = now), but the drive
         // pass that prepared it exits on the phase driver's Ok(false) without ever
         // re-checking due attempts, so the send used to wait for the next recovery
@@ -1332,18 +1323,7 @@ impl CampaignService {
             )
         };
         match outcome {
-            Ok(FenceOutcome::Applied(replacement)) => {
-                if predecessor.phase == ConsultPhase::Gather {
-                    self.consult_gathers
-                        .lock()
-                        .expect("consult gather map poisoned")
-                        .insert(
-                            gather_wire_session(&replacement.session_id),
-                            replacement.attempt_id.clone(),
-                        );
-                }
-                Ok(Some(replacement))
-            }
+            Ok(FenceOutcome::Applied(replacement)) => Ok(Some(replacement)),
             Ok(FenceOutcome::Lost) => Ok(None),
             Err(error) => Err(ManagerOpError::store(error)),
         }

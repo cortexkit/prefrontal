@@ -151,7 +151,6 @@ impl SidekickEngine for AdmissionReader {
                     .bind(
                         session.clone(),
                         context.binding,
-                        None,
                         context.task.lane(),
                         call.request_id,
                         1,
@@ -440,7 +439,6 @@ async fn bound_git_history_still_works_in_a_registered_checkout_subfolder() {
             .bind(
                 session.clone(),
                 docs.clone(),
-                None,
                 lane,
                 call.request_id.clone(),
                 1,

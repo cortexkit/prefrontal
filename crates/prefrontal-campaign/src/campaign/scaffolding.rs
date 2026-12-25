@@ -2787,7 +2787,7 @@ impl CampaignService {
             Err(error) if route_selection_exhausted(&error) => return Ok(None),
             Err(error) => return Err(ManagerOpError::executor(error)),
         };
-        let successor = self.create_consult_successor_with_payload(
+        self.create_consult_successor_with_payload(
             ports,
             &snapshot.consult,
             predecessor,
@@ -2800,19 +2800,7 @@ impl CampaignService {
                 decision_id: &decision_id,
                 decision_surface,
             }),
-        )?;
-        if predecessor.phase == ConsultPhase::Gather {
-            if let Some(successor) = successor.as_ref() {
-                self.consult_gathers
-                    .lock()
-                    .expect("consult gather map poisoned")
-                    .insert(
-                        gather_wire_session(&successor.session_id),
-                        successor.attempt_id.clone(),
-                    );
-            }
-        }
-        Ok(successor)
+        )
     }
 
     pub fn spawn_campaign_maintenance(
@@ -3167,6 +3155,5 @@ use crate::consult::service_items::{
     EvidenceIncludeRecord, EvidenceIntakeJob, FrozenEvidenceInclude, NamedPathCandidate,
     PreparedEvidenceSnapshot,
 };
-use crate::gather_evidence::service_items::gather_wire_session;
 use crate::spec::runtime::default_spec_iq_floor;
 use prefrontal_base::llm_runner_consumer::service_items::mint_uuid_like;

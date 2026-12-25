@@ -166,32 +166,22 @@ pub enum ForwardingTool {
     WebSearch,
     GitHistory,
     ReadJson,
-    /// Captured comment and prose changes for sidekick comment review. Core
-    /// serves it only to a sidekick lead or review session it opened:
-    /// each call runs on that session's own capture state.
-    ChangedText,
 }
 
 impl ForwardingTool {
     /// Every core tool, in catalog order.
-    pub const ALL: [Self; 4] = [
-        Self::WebSearch,
-        Self::GitHistory,
-        Self::ReadJson,
-        Self::ChangedText,
-    ];
+    pub const ALL: [Self; 3] = [Self::WebSearch, Self::GitHistory, Self::ReadJson];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::WebSearch => WEB_SEARCH_TOOL_NAME,
             Self::GitHistory => "git_history",
             Self::ReadJson => "read_json",
-            Self::ChangedText => crate::changed_text::TOOL_NAME,
         }
     }
 
     fn in_preset(self, preset: &str) -> bool {
-        let reader = matches!(self, Self::GitHistory | Self::ReadJson | Self::ChangedText);
+        let reader = matches!(self, Self::GitHistory | Self::ReadJson);
         preset == PRESET_READER && reader
     }
 
@@ -210,7 +200,6 @@ impl ForwardingTool {
             Self::WebSearch => "plexus:web.search/v1",
             Self::GitHistory => "git.history/v1",
             Self::ReadJson => prefrontal_core::module_name!(":json.read/v1"),
-            Self::ChangedText => prefrontal_core::module_name!(":changed_text/v1"),
         }
     }
 
@@ -228,7 +217,7 @@ impl ForwardingTool {
     }
 
     pub fn is_local(self) -> bool {
-        matches!(self, Self::GitHistory | Self::ReadJson | Self::ChangedText)
+        matches!(self, Self::GitHistory | Self::ReadJson)
     }
 
     pub(crate) fn relay_provider(self) -> Option<&'static str> {
@@ -412,11 +401,6 @@ impl ServedTools {
                 descriptor["schema"].clone(),
             ));
         }
-        tools.extend(ServedTool::new(
-            ForwardingTool::ChangedText,
-            Some(crate::changed_text::tool_description().to_string()),
-            crate::changed_text::tool_schema(),
-        ));
         Self {
             tools,
             runner_head_config: Value::Null,
@@ -660,7 +644,7 @@ fn check_vocabulary(key: &str, value: &Value, allowed: &[&str]) -> Result<(), Er
 }
 
 /// The tools a request's `exclude` param removes. Older plans can still exclude
-/// `code_search`; it is never listed by core now.
+/// `code_search` and `changed_text`; core never lists them now.
 fn excluded_tools(value: &Value) -> Result<BTreeSet<ForwardingTool>, ErrorBody> {
     let field = params_field("exclude");
     let Some(names) = value.as_array() else {
@@ -671,7 +655,7 @@ fn excluded_tools(value: &Value) -> Result<BTreeSet<ForwardingTool>, ErrorBody> 
     };
     names
         .iter()
-        .filter(|name| *name != "code_search")
+        .filter(|name| *name != "code_search" && *name != "changed_text")
         .map(|name| {
             name.as_str()
                 .and_then(ForwardingTool::from_name)

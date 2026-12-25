@@ -93,7 +93,17 @@ async fn non_head_dispatch_refuses_retired_relay_tools_and_ops() {
                 }))
                 .await;
             let before = data_version();
-            for name in ["browser_use", "computer_use", "code_search", "web_search"] {
+            for name in [
+                "browser_use",
+                "computer_use",
+                "code_search",
+                "web_search",
+                "edit",
+                "bash",
+                "record_evidence",
+                "research",
+                "changed_text",
+            ] {
                 let grant = check_scoped_carrier_grant(&f.state, Some(&context), name, &json!({}));
                 if stamped {
                     assert_eq!(grant.unwrap_err().code, NOT_PERMITTED);

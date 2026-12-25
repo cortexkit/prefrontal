@@ -5,17 +5,6 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub const EVIDENCE_KIND_NAMES: &[&str] = &[
-    "include",
-    "snippet",
-    "signature",
-    "relation",
-    "git_fact",
-    "search_trace",
-    "omission",
-    "interpretation",
-];
-
 pub const REPLY_SNIPPET_ID_KEY: &str = "replySnippetId";
 /// A split part's original reply pointer id, shared by every part.
 pub const REPLY_SNIPPET_PART_OF_KEY: &str = "replySnippetPartOf";

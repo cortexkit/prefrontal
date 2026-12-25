@@ -6,7 +6,7 @@
 
 use subc_protocol::manifest::{ManagementOperation, ManagementOperationKind};
 
-pub const OPERATIONS: [(&str, ManagementOperationKind); 10] = [
+pub const OPERATIONS: [(&str, ManagementOperationKind); 7] = [
     ("manager.status", ManagementOperationKind::Query),
     ("manager.task_state", ManagementOperationKind::Query),
     ("manager.gate_eval", ManagementOperationKind::Mutate),
@@ -14,9 +14,6 @@ pub const OPERATIONS: [(&str, ManagementOperationKind); 10] = [
     ("manager.run_inbox_pass", ManagementOperationKind::Mutate),
     ("manager.force_state", ManagementOperationKind::Mutate),
     ("manager.get_intent", ManagementOperationKind::Query),
-    ("evidence.open_gather", ManagementOperationKind::Mutate),
-    ("evidence.close_gather", ManagementOperationKind::Mutate),
-    ("evidence.get_gather", ManagementOperationKind::Query),
 ];
 
 pub fn handles(method: &str) -> bool {

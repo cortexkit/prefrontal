@@ -1307,9 +1307,9 @@ pub struct ManagerRuntime {
     /// The plexus connection web searches travel on.
     web_search_plexus: Arc<dyn crate::web_search_relay::PlexusToolCall>,
     sidekick_web_search: Arc<sidekick_lanes_runtime::ReaderWebSearchRegistry>,
-    /// The core-served tools (`changed_text`, and `research` for a lead) of
-    /// each live sidekick lead or review session, keyed by its Broca session
-    /// id. Core's tool route looks a call up here by the session that made it.
+    /// What core serves to each live sidekick session, keyed by its Broca
+    /// session id. Core's tool route looks a call up here by the session that
+    /// made it.
     sidekick_tools: Arc<sidekick_lanes_runtime::SidekickToolRegistry>,
     pub(crate) bus_maintenance: Arc<Mutex<crate::bus::Maintenance>>,
     pub(crate) event_cadence: Arc<crate::bus::event_readers::EventCadence>,
@@ -4153,9 +4153,6 @@ impl ManagerRuntime {
                 | "manager.run_inbox_pass"
                 | "manager.task_state"
                 | "manager.force_state"
-                | "evidence.open_gather"
-                | "evidence.close_gather"
-                | "evidence.get_gather"
                 | "llm.oneshot"
                 | "projects.overview"
                 | crate::session_notice::auth::OP
@@ -4851,9 +4848,6 @@ impl ManagerRuntime {
             }
             "manager.force_state" => self.force_state_op(params),
             "manager.get_intent" => self.get_intent_op(params),
-            "evidence.open_gather" => self.campaign.gather_evidence.debug_open(params),
-            "evidence.close_gather" => self.campaign.gather_evidence.debug_close(params),
-            "evidence.get_gather" => self.campaign.gather_evidence.debug_get(params),
             "projects.overview" => self.projects_overview_op().await,
             other => Err(ManagerOpError::unknown(other)),
         };

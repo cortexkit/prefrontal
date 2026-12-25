@@ -688,10 +688,8 @@ fn check_utf8_chunk(tail: &mut Vec<u8>, mut bytes: &[u8]) -> std::io::Result<()>
 /// package-relative citation may be rebased onto.
 ///
 /// The member directories are discovered the first time a citation misses the
-/// root and are then shared by every clone. An active gather keeps one value
-/// from open to close, so it reads the workspace manifests once rather than
-/// once per citation. A member added after that first discovery is not seen
-/// by the same value; the next gather discovers it.
+/// root and are then shared by every clone, so neither this value nor its
+/// clones see a member added later.
 #[derive(Debug, Clone)]
 pub struct SnippetRoot {
     root: PathBuf,

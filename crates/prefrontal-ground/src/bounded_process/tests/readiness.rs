@@ -101,27 +101,3 @@ fn capture_reaps_a_child_that_closes_output_and_then_hits_its_deadline() {
     assert!(output.timed_out);
     assert_reaped(std::str::from_utf8(&output.output).unwrap());
 }
-
-#[test]
-fn cancellation_wakes_an_idle_capture_and_reaps_its_child() {
-    let scratch = tempfile::tempdir_in(prefrontal_test_support::scratch_root()).unwrap();
-    let marker = scratch.path().join("pid");
-    let start = Instant::now();
-    let mut checks = 0;
-    let result = run_bounded_capture_checked(
-        shell(&format!("echo $$ > '{}'; exec sleep 30", marker.display())),
-        start + Duration::from_secs(10),
-        1024,
-        || {
-            checks += 1;
-            start.elapsed() < Duration::from_millis(250) || !marker.exists()
-        },
-    );
-    assert!(result.unwrap_err().contains("cancelled"));
-    assert!(start.elapsed() < Duration::from_secs(3));
-    assert!(
-        checks < 20,
-        "idle supervisor checked cancellation {checks} times"
-    );
-    assert_reaped(&std::fs::read_to_string(marker).unwrap());
-}

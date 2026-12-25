@@ -1190,24 +1190,13 @@ fn capture_file(
         .map_or(0, |b| b.len() as u64)
         .saturating_add(base_bytes.as_ref().map_or(0, |b| b.len() as u64))
         .saturating_add(omitted_base_bytes);
-    let lines = super::page::lines(bytes.as_deref().unwrap_or_default());
-    let total_lines = lines.len();
+    let lines = super::targets::lines(bytes.as_deref().unwrap_or_default());
     let rows = hunks
         .iter()
         .flat_map(|h| (h.start..=h.end).chain(h.heading))
         .collect::<BTreeSet<_>>();
     let payload_bytes = rows.iter().map(|n| lines[n - 1].len() as u64).sum::<u64>();
-    // Fence state can begin outside retained context. Compute headings while
-    // the complete text is available, not from sparse lines during paging.
     let prose = super::detect::prose(&change.path, bytes.as_deref().unwrap_or_default());
-    let headings = if prose {
-        super::page::markdown_headings(&lines)
-            .intersection(&rows)
-            .copied()
-            .collect()
-    } else {
-        BTreeSet::new()
-    };
     let line_limit = rows
         .iter()
         .all(|n| lines[n - 1].len() <= MAX_CAPTURE_LINE_BYTES);
@@ -1270,7 +1259,6 @@ fn capture_file(
             CaptureState::IdOnly
         },
         disposition,
-        delivery: Delivery::Pending,
         base,
         tip,
         hunks,
@@ -1279,9 +1267,7 @@ fn capture_file(
         omitted_base_bytes,
         bytes,
         context,
-        total_lines,
         prose,
-        headings,
     })
 }
 
@@ -1433,10 +1419,10 @@ fn kept_hunks(
     comment_rows: &BTreeSet<usize>,
     spans: Vec<Span>,
 ) -> Vec<Hunk> {
-    let lines = super::page::lines(bytes);
+    let lines = super::targets::lines(bytes);
     let prose = super::detect::prose(path, bytes);
     let headings = if prose {
-        super::page::markdown_headings(&lines)
+        super::targets::markdown_headings(&lines)
     } else {
         BTreeSet::new()
     };

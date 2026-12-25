@@ -414,8 +414,6 @@ mod tests {
             "bounded_process",
             "changed_text/capture",
             "worker_liveness/stall_watchdog",
-            "module_bash",
-            "legacy_bash",
             "worktree git supervision",
         ] {
             pin(

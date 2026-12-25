@@ -295,46 +295,6 @@ fn gather_role_manifest_pins_its_routing_demand() {
 }
 
 #[test]
-fn worker_mutation_tools_have_no_provider_prefix() {
-    let mason_names = prefrontal_core_module::manager_runtime::tool_provider::tool_provider_tools()
-        .into_iter()
-        .map(|tool| tool.name)
-        .collect::<Vec<_>>();
-    assert!(mason_names.contains(&"edit".to_string()));
-    assert!(mason_names.contains(&"bash".to_string()));
-    assert!(!mason_names.contains(&"aft_edit".to_string()));
-    assert!(!mason_names.contains(&"aft_bash".to_string()));
-}
-
-#[test]
-fn module_mutation_tools_refuse_paths_outside_the_bound_worktree() {
-    use prefrontal_core_module::manager_runtime::tool_provider::resolve_worktree_path;
-
-    let base = prefrontal_test_support::scratch_root()
-        .join(format!("prefix-gate-fence-{}", std::process::id()));
-    let worktree = base.join("worktree");
-    let outside = base.join("outside");
-    std::fs::create_dir_all(&worktree).unwrap();
-    std::fs::create_dir_all(&outside).unwrap();
-    std::fs::write(worktree.join("inside.txt"), "inside").unwrap();
-    std::fs::write(outside.join("outside.txt"), "outside").unwrap();
-
-    assert_eq!(
-        resolve_worktree_path(&worktree, "inside.txt").unwrap(),
-        std::fs::canonicalize(worktree.join("inside.txt")).unwrap()
-    );
-    for tool in ["edit", "bash"] {
-        let refusal = resolve_worktree_path(&worktree, outside.to_str().unwrap())
-            .expect_err("outside path must be refused");
-        assert!(
-            refusal.contains("escapes the worktree root"),
-            "{tool}: {refusal}"
-        );
-    }
-    std::fs::remove_dir_all(base).unwrap();
-}
-
-#[test]
 fn sidekick_tool_reaches_the_module_lanes_engine() {
     let core = manifest_dir().join("../../crates/prefrontal-core-module/src");
     // The module dispatches sidekick through its shared tool handler, which

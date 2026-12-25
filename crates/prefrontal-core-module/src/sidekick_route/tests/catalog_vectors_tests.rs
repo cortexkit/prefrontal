@@ -138,9 +138,9 @@ fn pin_samples(scratch: &Path, samples: BTreeMap<&str, Value>) {
                     "SHA256SUMS" => {
                         // Only the two catalog replies have different captured bytes.
                         let unix =
-                            "cc081660492fe72d589d5fffbed948b0c385b061b76dccfd560c5d39d92ae3e7";
+                            "5d316e763ceee05b6264be6b5d7a19f9c0a773d782e0be2787a082b9c13e5f45";
                         let windows =
-                            "8bf83ae8e494c6bd128d3916247dcc6a6294136fae59439626b16df0b9885207";
+                            "d333d7827e1ce516bea87446519df0abe95081fdadcece65c39f5bbfc05b243d";
                         assert_eq!(expected.matches(unix).count(), 2);
                         expected.replace(unix, windows)
                     }

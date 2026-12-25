@@ -2,7 +2,6 @@
 //! task ordering; lane runners own their answers.
 
 mod admission;
-mod check;
 pub mod citations;
 mod execute;
 pub mod explore;
@@ -27,13 +26,12 @@ use std::time::Duration;
 use async_trait::async_trait;
 use serde::Serialize;
 
-use crate::changed_text::{Attempt, CaptureLimits, Disposition, PageLimits};
+use crate::changed_text::{CaptureLimits, Disposition};
 pub use crate::changed_text::{Flag, ReviewReply};
 pub use admission::{
     registered_checkout_matches, same_directory, sibling_root_note, Admission, AdmissionRefusal,
     CheckoutResolver, RosterEntry,
 };
-pub use check::{check_review, CheckFailure, CheckScope};
 pub use execute::{execute_task, execute_task_with_revision, run_session};
 pub use groups::cut_groups;
 pub use reads::SourceRead;
@@ -225,7 +223,6 @@ pub enum RouteSettlement {
 #[derive(Debug, Clone, Copy)]
 pub struct LeadLimits {
     pub capture: CaptureLimits,
-    pub pages: PageLimits,
     pub hunk_budget_tokens: u64,
     pub max_groups: usize,
     pub map_inline_tokens: Option<u64>,
@@ -263,7 +260,6 @@ pub struct SessionSpec {
     pub route: RouteChoice,
     pub route_exclusions: Vec<String>,
     pub binding: PathBuf,
-    pub changed_text: Option<Arc<Attempt>>,
 }
 
 #[async_trait]
@@ -466,7 +462,6 @@ pub struct TaskReport {
     pub unverified_flags: Vec<Flag>,
     pub notes: Vec<String>,
     pub subject_drift: Vec<String>,
-    pub check_failures: Vec<(Slot, Vec<CheckFailure>)>,
     pub citation_failures: Vec<Vec<citations::CitationFailure>>,
     /// For each slot whose routes ran out because routing refused to select
     /// one, the time that refusal named for retrying, in Unix milliseconds.

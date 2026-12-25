@@ -209,7 +209,6 @@ pub use prefrontal_base::machine_binding;
 pub mod health_report;
 pub mod manager_runtime;
 pub(crate) use prefrontal_base::message_marks;
-pub use prefrontal_base::module_bash;
 pub use prefrontal_base::module_notice;
 pub use prefrontal_base::notice_app;
 pub use prefrontal_base::notify;

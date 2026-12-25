@@ -1,14 +1,13 @@
 //! Immutable, bounded Git subject capture for comment review.
 //!
-//! Capture creation is separate from session delivery: callers can retain these
-//! bytes across paging and route retries without reading a moving index again.
+//! Callers can retain these bytes across route retries without reading a moving
+//! index again.
 
 mod capture;
 mod detect;
 mod git;
-mod page;
 mod review;
-mod session;
+mod targets;
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -18,13 +17,7 @@ pub use capture::{capture_for_review, ReviewCapture, ReviewCaptureCache, ReviewP
 #[cfg(any(test, feature = "test-support"))]
 pub use git::after_untracked_listing;
 pub use review::{Flag, ReviewReply};
-pub use tool::{tool_description, tool_schema, TOOL_NAME};
-
-mod tool;
-pub use session::{
-    Args, Attempt, CallConfig, ChangedTextCall, Cursor, FileEntry, Inventory, InventoryPins,
-    Lookup, LookupReply, PageItem, PageLimits, PageReply, Reply, ReviewTarget,
-};
+pub use targets::ReviewTarget;
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
@@ -66,14 +59,14 @@ pub struct Expect {
 
 /// Limits on retained text, not on the size of the Git blobs. Large files keep
 /// only changed hunks and their enclosing context; small files may also keep
-/// complete versions for lookups. The total counts all retained text.
+/// complete versions. The total counts all retained text.
 #[derive(Debug, Clone, Copy)]
 pub struct CaptureLimits {
     pub per_file_bytes: u64,
     pub total_bytes: u64,
 }
 
-/// A single retained line cannot consume an unbounded page or lookup reply.
+/// A single retained line cannot make a review message unbounded.
 pub const MAX_CAPTURE_LINE_BYTES: usize = 32 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -144,13 +137,6 @@ pub enum CaptureState {
     IdOnly,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Delivery {
-    Pending,
-    Delivered,
-}
-
 /// Byte columns are zero-based, end-exclusive, within a one-based subject line.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Span {
@@ -163,7 +149,7 @@ pub struct Span {
 ///
 /// Code context is the enclosing function, clamped to about 40 lines either
 /// side of the changed comment lines; `elided_before` and `elided_after` count
-/// the function lines the clamp cut off, so a page can show an elision marker.
+/// the function lines the clamp cut off.
 /// Prose context is the paragraph, plus the enclosing Markdown heading in
 /// `heading` when that heading line lies outside `start..=end`.
 #[derive(Debug, Clone, Serialize)]
@@ -197,7 +183,6 @@ pub struct CapturedFile {
     pub est_tokens: u64,
     pub capture: CaptureState,
     pub disposition: Disposition,
-    pub delivery: Delivery,
     pub base: Option<FileIdentity>,
     pub tip: Option<FileIdentity>,
     pub hunks: Vec<Hunk>,
@@ -212,33 +197,17 @@ pub struct CapturedFile {
     #[serde(skip)]
     pub bytes: Option<Vec<u8>>,
     /// Sparse subject lines for a file too large to keep in full. Keys retain
-    /// the original line numbers so paging and quote checks use the pinned tip.
+    /// the original line numbers so quote checks use the pinned tip.
     #[serde(skip)]
     pub context: std::collections::BTreeMap<usize, Vec<u8>>,
     #[serde(skip)]
-    pub total_lines: usize,
-    #[serde(skip)]
     pub(super) prose: bool,
-    #[serde(skip)]
-    pub(super) headings: std::collections::BTreeSet<usize>,
 }
 
 impl CapturedFile {
-    /// Reviewable targets for a complete retained hunk, without page splitting.
+    /// Reviewable targets of one kept hunk.
     pub fn review_targets(&self, hunk_index: usize) -> Vec<ReviewTarget> {
-        let Some(hunk) = self.hunks.get(hunk_index) else {
-            return Vec::new();
-        };
-        page::targets(
-            self,
-            hunk,
-            &page::Piece {
-                hunk: hunk_index,
-                start: hunk.start,
-                end: hunk.end,
-                bytes: 0,
-            },
-        )
+        targets::targets(self, hunk_index)
     }
 
     pub fn line(&self, number: usize) -> Option<&[u8]> {
@@ -248,19 +217,6 @@ impl CapturedFile {
         match &self.bytes {
             Some(bytes) => bytes.split_inclusive(|b| *b == b'\n').nth(number - 1),
             None => self.context.get(&number).map(Vec::as_slice),
-        }
-    }
-
-    pub(super) fn lines(&self) -> Vec<&[u8]> {
-        match &self.bytes {
-            Some(bytes) => page::lines(bytes),
-            None => {
-                let mut lines = vec![&b""[..]; self.total_lines];
-                for (number, text) in &self.context {
-                    lines[number - 1] = text;
-                }
-                lines
-            }
         }
     }
 
@@ -349,13 +305,6 @@ pub struct UnmatchedPath {
     pub candidates: Vec<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ReviewMode {
-    Direct,
-    Handoff,
-}
-
 #[derive(Debug, Serialize)]
 pub struct Capture {
     pub repository: Repository,
@@ -374,24 +323,6 @@ pub struct Capture {
     pub staged_files: usize,
     pub staged_differs: Vec<String>,
     pub kept_bytes: u64,
-}
-
-impl Capture {
-    /// Zero-eligible captures stay direct even when their checkout is foreign.
-    pub fn review_mode(&self, planner_toplevel: &std::path::Path, budget: u64) -> ReviewMode {
-        let eligible: Vec<_> = self.files.iter().filter(|f| f.review_eligible()).collect();
-        let same_root = planner_toplevel
-            .canonicalize()
-            .ok()
-            .is_some_and(|p| p == self.repository.toplevel);
-        if eligible.is_empty()
-            || (same_root && eligible.iter().map(|f| f.est_tokens).sum::<u64>() <= budget)
-        {
-            ReviewMode::Direct
-        } else {
-            ReviewMode::Handoff
-        }
-    }
 }
 
 #[derive(Debug, Serialize)]

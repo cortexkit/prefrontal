@@ -1,5 +1,4 @@
 use super::*;
-use crate::changed_text::{CallConfig, ChangedTextCall};
 use crate::runtime_tests::runner::llm_runner_consumer_ephemeral_route::{
     BrocaHandler, EventBroca, ScriptedBroca,
 };
@@ -1636,12 +1635,6 @@ async fn probe_with_decision(
         Arc::new(cancel.clone()),
     );
     let _pin = crate::sidekick::task_role_pin::CallPinGuard::new("poll-probe");
-    let changed = ChangedTextCall::new(CallConfig {
-        capture: LEAD_LIMITS.capture,
-        pages: LEAD_LIMITS.pages,
-        planner_toplevel: root.clone(),
-        hunk_budget_tokens: LEAD_LIMITS.hunk_budget_tokens,
-    });
     let session = backend
         .open_session(SessionSpec {
             slot: Slot {
@@ -1674,7 +1667,6 @@ async fn probe_with_decision(
             },
             route_exclusions: Vec::new(),
             binding: root,
-            changed_text: Some(Arc::new(changed.planner_attempt())),
         })
         .await
         .unwrap_or_else(|error| panic!("{}: {}", error.code, error.message));

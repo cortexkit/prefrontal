@@ -20,7 +20,7 @@ use super::{
     gather_wire_session, llm_finished_send_error, llm_oneshot_status_outcome, mint_uuid_like,
     now_ms, AbandonedSendGuard, ManagerOpError, ManagerRuntime,
 };
-use crate::changed_text::{Attempt, CaptureLimits, PageLimits};
+use crate::changed_text::CaptureLimits;
 use crate::llm_runner_consumer::{
     bounded_runner_observation, observe_turn_reply, run_state_has_ended, EphemeralRoutes,
     LlmRunnerLineageRunState, LlmRunnerReadPage, LlmRunnerSendResponse, LlmRunnerStatusSnapshot,
@@ -49,10 +49,6 @@ pub const LEAD_LIMITS: LeadLimits = LeadLimits {
         per_file_bytes: 512 * 1024,
         total_bytes: 16 * 1024 * 1024,
     },
-    pages: PageLimits {
-        per_file_bytes: 32 * 1024,
-        per_call_bytes: 64 * 1024,
-    },
     hunk_budget_tokens: 60_000,
     max_groups: 4,
     map_inline_tokens: None,
@@ -71,10 +67,6 @@ const SLOW_TURN_LOG: Duration = Duration::from_secs(120);
 /// Page size of the from-the-start transcript read that collects a
 /// session's reads for the citation check.
 const TRANSCRIPT_PAGE: u64 = 256;
-/// Longest one `changed_text` call may take before core answers the session
-/// with a refusal. A capture of a large checkout takes seconds; minutes mean
-/// Git is blocked.
-const CHANGED_TEXT_CALL_DEADLINE: Duration = Duration::from_secs(120);
 /// Longest wait for the project registry before admitting tasks without
 /// the workspace's registered checkouts.
 const ROSTER_TIMEOUT: Duration = Duration::from_secs(3);
@@ -109,8 +101,8 @@ impl Drop for StageEnd<'_> {
 // ---------------------------------------------------------------------------
 // Core-served tools
 
-/// One live session's admitted root, its optional `changed_text` state and the
-/// calls it made, which the call's trace records.
+/// One live session's admitted root and what its core-served tools keep
+/// between calls.
 pub(crate) struct SessionTools {
     root: PathBuf,
     launch_granted: bool,
@@ -120,8 +112,6 @@ pub(crate) struct SessionTools {
     /// `submit` can check citations against this task's own reads.
     request_id: String,
     task: usize,
-    attempt: Option<Arc<Attempt>>,
-    calls: Mutex<Vec<Value>>,
     /// Whether a map `submit` in this session already returned one rejection.
     /// The next submit is always accepted with remaining invalid items dropped.
     map_rejected: std::sync::atomic::AtomicBool,
@@ -139,44 +129,6 @@ pub(crate) struct SessionTools {
 }
 
 impl SessionTools {
-    fn record(
-        &self,
-        arguments: &Value,
-        result: &Result<crate::changed_text::Reply, crate::changed_text::Refusal>,
-    ) {
-        let entry = match result {
-            Ok(reply) => {
-                let mut entry = json!({"args": arguments, "capture_id": reply.capture_id});
-                if let Some(inventory) = &reply.inventory {
-                    entry["toplevel"] = json!(inventory.repository.toplevel);
-                    entry["linked_worktree"] = json!(inventory.repository.linked_worktree);
-                    entry["subject"] = json!(inventory.subject);
-                    entry["files"] = json!(inventory.files.len());
-                    if let Some(mode) = inventory.review_mode {
-                        entry["review_mode"] = json!(mode);
-                    }
-                }
-                if let Some(page) = &reply.page {
-                    entry["page_items"] = json!(page.items.len());
-                    entry["more_pages"] = json!(page.next.is_some());
-                }
-                if let Some(lookup) = &reply.lookup {
-                    entry["lookup"] = json!(lookup.path);
-                }
-                entry
-            }
-            Err(refusal) => json!({"args": arguments, "refused": refusal.code}),
-        };
-        self.calls
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push(entry);
-    }
-
-    fn calls(&self) -> Vec<Value> {
-        self.calls.lock().unwrap_or_else(|e| e.into_inner()).clone()
-    }
-
     /// A session on a fetch plan calls core's `submit` as a provider tool, so
     /// its answer reaches core's handler instead of becoming the run's final
     /// text. The lane reads a turn's reply text, so the turn hands it these
@@ -204,7 +156,6 @@ impl SidekickToolRegistry {
         self: &Arc<Self>,
         session: String,
         root: impl Into<ReaderRoot>,
-        attempt: Option<Arc<Attempt>>,
         lane: Lane,
         request_id: String,
         task: usize,
@@ -218,8 +169,6 @@ impl SidekickToolRegistry {
             default_map_tokens,
             request_id,
             task,
-            attempt,
-            calls: Mutex::default(),
             map_rejected: std::sync::atomic::AtomicBool::new(false),
             explore_rejected: std::sync::atomic::AtomicBool::new(false),
             explore_evidence: explore_evidence::Memo::default(),
@@ -785,7 +734,6 @@ struct OpenedSession {
     root: PathBuf,
     route: String,
     question: Option<String>,
-    tools: Option<Arc<SessionTools>>,
     started_at_ms: i64,
     /// When the session ended; 0 while it runs.
     ended_at_ms: Arc<AtomicI64>,
@@ -1195,14 +1143,12 @@ impl BrocaLanesBackend {
         })
     }
 
-    /// Open one session of `kind` on `route`, bound at `root`. `changed_text`
-    /// is the optional capture state of a review session.
+    /// Open one session of `kind` on `route`, bound at `root`.
     async fn open(
         &self,
         kind: SessionKind,
         route: &RouteChoice,
         root: PathBuf,
-        changed_text: Option<Arc<Attempt>>,
     ) -> Result<BrocaSession, StageError> {
         let shared = &self.shared;
         if is_cancelled(&shared.cancellation) {
@@ -1471,11 +1417,9 @@ impl BrocaLanesBackend {
                 message: error.to_string(),
                 transient: None,
             })?;
-        let has_changed_text = changed_text.is_some();
         let (binding, registered_tools) = shared.tool_bindings.bind(
             session_id.clone(),
             root.clone(),
-            changed_text,
             kind.slot.lane,
             shared.request_id.clone(),
             kind.slot.task,
@@ -1502,7 +1446,6 @@ impl BrocaLanesBackend {
                 .lock()
                 .unwrap_or_else(|error| error.into_inner()) = Some(fetch);
         }
-        let session_tools = has_changed_text.then_some(registered_tools);
         // Only explore sessions use the call's paid search allowance.
         let web_search = (kind.slot.lane == Lane::Explore).then(|| {
             shared.manager.sidekick_web_search.bind(
@@ -1529,7 +1472,6 @@ impl BrocaLanesBackend {
                 root: root.clone(),
                 route: model.route_key(),
                 question: None,
-                tools: session_tools,
                 started_at_ms: now_ms(),
                 ended_at_ms: ended_at_ms.clone(),
                 outcome: outcome.clone(),
@@ -1818,8 +1760,7 @@ impl BrocaLanesBackend {
     }
 
     /// What the call's trace records: every session opened, its role,
-    /// where it was bound, its route, when it
-    /// started and ended, and the `changed_text` calls it made.
+    /// where it was bound, its route, and when it started and ended.
     fn sessions_trace(&self) -> Value {
         let opened = self.shared.opened.lock().unwrap_or_else(|e| e.into_inner());
         Value::Array(
@@ -1840,7 +1781,6 @@ impl BrocaLanesBackend {
                         "startedAtMs": s.started_at_ms,
                         "endedAtMs": (ended != 0).then_some(ended),
                         "outcome": s.outcome.lock().unwrap_or_else(|e| e.into_inner()).clone(),
-                        "changedText": s.tools.as_ref().map(|tools| tools.calls()),
                     })
                 })
                 .collect(),
@@ -2098,7 +2038,7 @@ impl LaneBackend for BrocaLanesBackend {
             slot: spec.slot,
             attempt: spec.attempt,
         };
-        let opened = self.open(kind, &spec.route, spec.binding, spec.changed_text);
+        let opened = self.open(kind, &spec.route, spec.binding);
         let mut session = match opened.await {
             Ok(session) => session,
             Err(error) => {
@@ -4139,7 +4079,6 @@ fn trace_lanes(
             "commits": report.commits.iter().map(|entry| json!({"revision": entry.revision, "reviewed": entry.reviewed})).collect::<Vec<_>>(),
             "flags": report.flags.len(),
             "subjectDrift": report.subject_drift,
-            "checkFailures": report.check_failures.iter().map(|(slot, failures)| json!({"slot": slot.label(), "failures": failures.iter().map(ToString::to_string).collect::<Vec<_>>()})).collect::<Vec<_>>(),
             "citationFailures": report.citation_failures.iter().map(|round| round.iter().map(|failure| json!({"citation": failure.citation, "reason": failure.reason.as_str()})).collect::<Vec<_>>()).collect::<Vec<_>>(),
             "sessions": sessions.as_array().into_iter().flatten().filter(|session| session["taskPosition"] == index + 1).collect::<Vec<_>>(),
         })

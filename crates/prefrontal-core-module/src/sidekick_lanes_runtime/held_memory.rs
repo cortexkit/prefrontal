@@ -14,13 +14,10 @@ impl SidekickToolRegistry {
                 (names, sessions.values().cloned().collect::<Vec<_>>())
             },
             |tools, meter| {
-                let calls = tools
-                    .calls
-                    .try_hold(LOCK_WAIT, |calls| calls.held_bytes(meter));
                 let submitted = tools
                     .submitted
                     .try_hold(LOCK_WAIT, |submitted| submitted.held_bytes(meter));
-                std::mem::size_of::<SessionTools>() + calls.unwrap_or(0) + submitted.unwrap_or(0)
+                std::mem::size_of::<SessionTools>() + submitted.unwrap_or(0)
             },
         );
     }

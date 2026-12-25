@@ -2315,12 +2315,6 @@ impl CampaignService {
                 .into();
         }
         if accepted {
-            if matches!(attempt.phase, ConsultPhase::Gather | ConsultPhase::Merge) {
-                self.consult_gathers
-                    .lock()
-                    .expect("consult gather map poisoned")
-                    .remove(&gather_wire_session(&attempt.session_id));
-            }
             self.kick_consult(ports.as_ref(), attempt.consult_id.clone());
         }
         // A final reply tied to this completed run cannot improve on another

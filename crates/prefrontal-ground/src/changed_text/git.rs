@@ -598,9 +598,7 @@ fn missing_repository(input: &str, path: &Path) -> Refusal {
     };
     Refusal::new(
         "missing_path",
-        format!(
-            "repo {input:?} does not exist; {found}; call changed_text again with the full path"
-        ),
+        format!("{input:?} doesn't exist: {found}. Give the repository's full path in `root`."),
     )
 }
 
@@ -608,7 +606,7 @@ pub(super) fn path_text(raw: &[u8]) -> Result<String, Refusal> {
     std::str::from_utf8(raw).map(str::to_owned).map_err(|_| {
         Refusal::new(
             "non_utf8_path",
-            "changed_text cannot represent a non-UTF-8 Git path",
+            "The path of a changed file isn't valid UTF-8, so this change can't be reviewed.",
         )
     })
 }

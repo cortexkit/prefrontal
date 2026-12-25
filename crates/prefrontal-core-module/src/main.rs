@@ -176,10 +176,8 @@ use prefrontal_core::{
         store::AskStore,
         types::{AskOption, AskRecipientKind, AskRequest, AskUrgency, RecordAskInput},
     },
-    evidence::types::{EvidenceUnitDraft, EVIDENCE_KIND_NAMES},
     manager::{store::ManagerTaskStore, BROCA_SUBSTRATE_OWNER},
 };
-use prefrontal_core_module::gather_evidence::validation::EvidenceRuntimeError;
 use prefrontal_core_module::llm_runner_consumer::oneshot::{LlmOneshotOutcome, LlmOneshotParams};
 use prefrontal_core_module::manager_runtime::ManagerRuntime;
 use prefrontal_core_module::persona;
@@ -3081,8 +3079,7 @@ fn json_response(value: Value) -> HandlerOutcome {
     }
 }
 
-/// The same carrier table guards management methods and tool-provider names,
-/// including the Broca-only shell restriction on unscoped routes.
+/// The same carrier table guards management methods and tool-provider names.
 /// Bind authority comes from RouteContext, not the request body.
 fn check_scoped_carrier_operation(
     state: &CoreState,
@@ -3467,65 +3464,6 @@ fn serve_sidekick_lane_catalog(
 
 mod forwarding_tool_runtime;
 use forwarding_tool_runtime::handle_forwarding_call;
-
-async fn handle_module_edit_tool_call(
-    route: RouteContext,
-    call: ToolCallEnvelope,
-) -> HandlerOutcome {
-    let Some(folder) = route.caller_project_from_stamp_or_unstamped_route().folder else {
-        return error_body_outcome(project_required());
-    };
-    let Some(arguments) = call.arguments.as_object() else {
-        return tool_error_result("invalid_request", "edit arguments must be an object");
-    };
-    let file_path = match required_string(arguments, "filePath") {
-        Ok(value) => value,
-        Err(message) => return tool_error_result("invalid_request", message),
-    };
-    let old = match arguments.get("oldString").and_then(Value::as_str) {
-        Some(value) => value.to_string(),
-        None => return tool_error_result("invalid_request", "oldString is required for edit"),
-    };
-    let new = match arguments.get("newString").and_then(Value::as_str) {
-        Some(value) => value.to_string(),
-        None => return tool_error_result("invalid_request", "newString is required for edit"),
-    };
-    let path = match prefrontal_core_module::manager_runtime::tool_provider::resolve_worktree_path(
-        folder, &file_path,
-    ) {
-        Ok(path) => path,
-        Err(message) => return tool_error_result("invalid_request", message),
-    };
-    use prefrontal_core_module::call_keepalive::blocking;
-    let result = blocking::run_until_cancel(None, move || -> Result<String, String> {
-        blocking::check().map_err(|error| error.to_string())?;
-        let content = std::fs::read_to_string(&path)
-            .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
-        let matches = content.match_indices(&old).count();
-        if matches != 1 {
-            return Err(format!(
-                "edit expected one match for oldString, found {matches}"
-            ));
-        }
-        blocking::check().map_err(|error| error.to_string())?;
-        std::fs::write(&path, content.replacen(&old, &new, 1))
-            .map_err(|error| format!("cannot write {}: {error}", path.display()))?;
-        Ok(format!("edited {}", path.display()))
-    })
-    .await;
-    match result {
-        Ok(Ok(message)) => tool_result(message, None, None),
-        Ok(Err(message)) => tool_error_result("invalid_request", message),
-        Err(error) => {
-            tool_error_result("edit_worker_failed", format!("edit worker failed: {error}"))
-        }
-    }
-}
-
-mod legacy_bash;
-#[cfg(test)]
-use legacy_bash::handle_module_bash_tool_call;
-use legacy_bash::handle_module_bash_tool_call_with_control;
 
 async fn handle_ask_append_tool_call(
     state: Arc<CoreState>,
@@ -4245,121 +4183,6 @@ fn handle_emit_section_tool_call(
     }
 }
 
-async fn handle_record_evidence_tool_call(
-    state: Arc<CoreState>,
-    route: RouteContext,
-    call: ToolCallEnvelope,
-) -> HandlerOutcome {
-    let kind = {
-        let Some(args) = call.arguments.as_object() else {
-            return tool_error_result(
-                "invalid_request",
-                "record_evidence arguments must be a JSON object",
-            );
-        };
-        let Some(kind) = args.get("kind").and_then(Value::as_str) else {
-            return tool_error_result(
-                "invalid_request",
-                format!(
-                    "record_evidence requires a string kind; use one of: {}",
-                    EVIDENCE_KIND_NAMES.join(", ")
-                ),
-            );
-        };
-        if !EVIDENCE_KIND_NAMES.contains(&kind) {
-            return tool_error_result("invalid_request", format!(
-                "unknown evidence kind '{kind}'. Use one of: {}. There is intentionally no finding, hypothesis, or summary kind; record only source-backed evidence.",
-                EVIDENCE_KIND_NAMES.join(", ")
-            ));
-        }
-        let allowed = record_evidence_allowed_fields(kind);
-        if let Some(field) = args.keys().find(|field| !allowed.contains(&field.as_str())) {
-            return tool_error_result("invalid_request", format!(
-                "unknown field '{field}' for {kind} evidence. Use only this kind's schema fields; conclusions and hypotheses have no field on purpose."
-            ));
-        }
-        kind.to_string()
-    };
-
-    if evidence_value_contains_canary(&call.arguments) {
-        let rejection_count = match state
-            .manager
-            .campaign().reject_canary_evidence_for_tool_call(state
-            .manager
-            .campaign_ports(), &route.session, call.tool_call_id.as_deref())
-        {
-            Ok(count) => count,
-            Err(EvidenceRuntimeError::NoActiveGather(_)) => {
-                return tool_error_result("no_active_gather", format!(
-                    "no active gather for this session: {}. Start or register a gather before calling record_evidence; otherwise the evidence package has nowhere to store this unit.",
-                    route.session
-                ))
-            }
-            Err(error @ (EvidenceRuntimeError::Invalid(_) | EvidenceRuntimeError::OutsideFrozenExcerpt { .. } | EvidenceRuntimeError::ExcludedPath(_))) => return tool_error_result(error.caller_code(), error.to_string()),
-            Err(EvidenceRuntimeError::Store(error)) => {
-                return tool_error_result("store_error", format!("could not count canary rejection: {error}"))
-            }
-        };
-        return tool_error_json(
-            "canary_rejected",
-            "record_evidence rejected an example canary string from the system prompt; reread real tool output and record only repository evidence.",
-            json!({ "code": "canary_rejected", "canaryRejections": rejection_count }),
-        );
-    }
-
-    let mut arguments = call.arguments;
-    // Weak models sometimes double-encode nested objects as JSON strings
-    // ("source": "{\"tool\": ...}"). Unwrap one level before decoding.
-    if let Some(obj) = arguments.as_object_mut() {
-        for key in ["source", "from", "to"] {
-            if let Some(serde_json::Value::String(raw)) = obj.get(key) {
-                if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(raw) {
-                    if parsed.is_object() {
-                        obj.insert(key.to_string(), parsed);
-                    }
-                }
-            }
-        }
-    }
-    let draft: EvidenceUnitDraft = match serde_json::from_value(arguments) {
-        Ok(draft) => draft,
-        Err(error) => {
-            // Weak models loop on descriptive rejections; a fill-the-blank resend shape
-            // closes the correction loop in one step instead of six.
-            return tool_error_result("invalid_request", format!(
-                "invalid {kind} evidence unit: {error}. Resend with this exact shape (fill the <...> values): {}",
-                evidence_resend_shape(&kind)
-            ));
-        }
-    };
-
-    match state
-        .manager
-        .campaign().record_evidence_for_tool_call(state
-        .manager
-        .campaign_ports(), &route.session, call.tool_call_id.as_deref(), draft)
-    {
-        Ok(recorded) => record_evidence_success(&recorded),
-        Err(EvidenceRuntimeError::NoActiveGather(_)) => tool_error_result("no_active_gather", format!(
-            "no active gather for this session: {}. Start or register a gather before calling record_evidence; otherwise the evidence package has nowhere to store this unit.",
-            route.session
-        )),
-        Err(EvidenceRuntimeError::Store(error)) => tool_error_result("store_error", format!(
-            "record_evidence rejected the unit: {error}. Fix the unit and call record_evidence again; anything not recorded does not exist in the evidence package."
-        )),
-        Err(error @ (EvidenceRuntimeError::Invalid(_) | EvidenceRuntimeError::OutsideFrozenExcerpt { .. } | EvidenceRuntimeError::ExcludedPath(_))) => tool_error_result(error.caller_code(), error.to_string()),
-    }
-}
-
-fn evidence_value_contains_canary(value: &Value) -> bool {
-    match value {
-        Value::String(text) => text.contains("example/CANARY-do-not-emit.rs"),
-        Value::Array(items) => items.iter().any(evidence_value_contains_canary),
-        Value::Object(map) => map.values().any(evidence_value_contains_canary),
-        _ => false,
-    }
-}
-
 fn deterministic_tool_ask_request_id(session: &str, tool_call_id: &str) -> String {
     format!(
         "ask_tool_{}",
@@ -4719,43 +4542,6 @@ fn emit_section_success(section_name: &str, call_count: usize) -> HandlerOutcome
             "tool_call_count": call_count,
         }),
     )
-}
-
-fn record_evidence_success(evidence_id: &str) -> HandlerOutcome {
-    tool_success_text(
-        format!("Recorded evidence {evidence_id}."),
-        json!({ "recorded": evidence_id }),
-    )
-}
-
-/// Minimal fill-the-blank resend template per evidence kind, used in decode rejections.
-fn evidence_resend_shape(kind: &str) -> &'static str {
-    match kind {
-        "interpretation" => {
-            r#"{"kind":"interpretation","requestAsUnderstood":"<one sentence>","scopeResolved":["<dir>"],"source":{"tool":"gather.context","args":{}}}"#
-        }
-        "snippet" => {
-            r#"{"kind":"snippet","path":"<file path>","startLine":<n>,"endLine":<n>,"text":"<exact tool-returned bytes>","source":{"tool":"read","args":{}}}"#
-        }
-        "signature" => {
-            r#"{"kind":"signature","symbol":"<name>","symbolKind":"<function|struct|...>","path":"<file path>","startLine":<n>,"endLine":<n>,"text":"<signature line>","source":{"tool":"outline","args":{}}}"#
-        }
-        "relation" => {
-            r#"{"kind":"relation","edge":"<calls|imports|defines|reads|writes>","from":{"symbol":"<name>","path":"<file>","line":<n>},"to":{"symbol":"<name>","path":"<file>","line":<n>},"resolved":true,"source":{"tool":"callgraph","args":{}}}"#
-        }
-        "git_fact" => {
-            r#"{"kind":"git_fact","fact":"<commit|blame|diffstat>","ref":"<ref>","text":"<raw git output>","source":{"tool":"gather.context","args":{}}}"#
-        }
-        "search_trace" => {
-            r#"{"kind":"search_trace","query":"<query>","lane":"<semantic|lexical|regex>","hitCount":<n>,"keptIds":["ev-<n>"],"laneStatus":"complete","source":{"tool":"grep","args":{}}}"#
-        }
-        "omission" => {
-            r#"{"kind":"omission","what":"<what was not covered>","why":"<budget|empty_result|skipped_candidate|depth_limit>","detail":"<one sentence>","source":{"tool":"gather.context","args":{}}}"#
-        }
-        _ => {
-            r#"{"kind":"<one of: interpretation|snippet|signature|relation|git_fact|search_trace|omission>", ...}"#
-        }
-    }
 }
 
 fn tool_error_result(code: &str, message: impl Into<String>) -> HandlerOutcome {
@@ -8487,9 +8273,7 @@ mod facts_manifest_tests;
 mod worker_tool_reply_text_tests {
     use serde_json::{json, Value};
 
-    use super::{
-        emit_section_success, record_evidence_success, tool_success_record, HandlerOutcome,
-    };
+    use super::{emit_section_success, tool_success_record, HandlerOutcome};
 
     fn decode(outcome: HandlerOutcome) -> Value {
         match outcome {
@@ -8524,29 +8308,19 @@ mod worker_tool_reply_text_tests {
     /// structured value must still carry every field.
     #[test]
     fn worker_recording_tools_answer_in_a_sentence_and_keep_structured_json() {
-        for (outcome, text, structured) in [
-            (
-                record_evidence_success("ev-1"),
-                "Recorded evidence ev-1.",
-                json!({ "recorded": "ev-1" }),
-            ),
-            (
-                emit_section_success("acceptance_sketch", 1),
-                "Recorded section acceptance_sketch (call 1).",
-                json!({
-                    "recorded": true,
-                    "section_name": "acceptance_sketch",
-                    "tool_call_count": 1,
-                }),
-            ),
-        ] {
-            let reply = decode(outcome);
-            let shown = reply["content"][0]["text"].as_str().unwrap();
-            assert_eq!(shown, text);
-            assert!(!shown.contains("{\""), "agent text holds JSON: {shown}");
-            assert_eq!(reply["isError"], json!(false));
-            assert_eq!(reply["structuredContent"], structured);
-        }
+        let reply = decode(emit_section_success("acceptance_sketch", 1));
+        let shown = reply["content"][0]["text"].as_str().unwrap();
+        assert_eq!(shown, "Recorded section acceptance_sketch (call 1).");
+        assert!(!shown.contains("{\""), "agent text holds JSON: {shown}");
+        assert_eq!(reply["isError"], json!(false));
+        assert_eq!(
+            reply["structuredContent"],
+            json!({
+                "recorded": true,
+                "section_name": "acceptance_sketch",
+                "tool_call_count": 1,
+            })
+        );
     }
 }
 

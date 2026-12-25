@@ -1499,11 +1499,6 @@ pub mod tests {
         for name in super::NAMES {
             untyped(&super::descriptor(name)["schema"], name, &mut found);
         }
-        untyped(
-            &crate::changed_text::tool_schema(),
-            "changed_text",
-            &mut found,
-        );
         assert!(found.is_empty(), "properties without a type: {found:?}");
     }
 

@@ -673,7 +673,6 @@ fn hot_reads_return_committed_results_before_the_writer_is_released() {
                     store.list_late_verdict_recovery_candidates(1, 8);
                     store.list_unreported_route_outcomes();
                     store.list_due_attempts("missing", 1, 8);
-                    store.list_open_gather_attempts();
                     store.list_recovery_page_after(1, 8, None);
                     store.earliest_live_llm_attempt_action_at()
                 }

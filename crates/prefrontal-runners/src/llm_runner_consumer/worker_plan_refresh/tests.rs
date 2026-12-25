@@ -72,7 +72,7 @@ async fn worker_catalog_tracks_the_routed_model_on_launch_and_refresh() {
             SessionKind::Reader,
             "openai",
             "gpt-5.5",
-            &["changed_text", "git_history", "read", "read_json"][..],
+            &["git_history", "read", "read_json"][..],
         ),
         (
             true,

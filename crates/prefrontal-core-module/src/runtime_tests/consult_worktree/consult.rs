@@ -19,8 +19,8 @@ use crate::manager_runtime::tests::{
 };
 use crate::manager_runtime::work_prompt_items::CompletionFreshness;
 use crate::manager_runtime::{
-    gather_wire_session, latest_assistant_reply, route_metadata_json, routing_select_input,
-    selected_model_json, SPEC_DRAFT_MAX_BYTES,
+    latest_assistant_reply, route_metadata_json, routing_select_input, selected_model_json,
+    SPEC_DRAFT_MAX_BYTES,
 };
 use crate::manager_runtime::{repository_session, ManagerRuntime};
 use crate::op_error::ManagerOpError;
@@ -9653,7 +9653,7 @@ pub(crate) fn verdict_classification_reply() -> String {
             )
             .unwrap();
 
-        let session_id = gather_wire_session(&attempt.session_id);
+        let context = prefrontal_campaign::gather_evidence::runtime::consult_gather_registry_context(&attempt).unwrap();
         let pointed = serde_json::from_value::<EvidenceUnitDraft>(serde_json::json!({
             "kind": "snippet",
             "path": "src/lib.rs",
@@ -9663,10 +9663,10 @@ pub(crate) fn verdict_classification_reply() -> String {
         }))
         .unwrap();
         let first = runtime
-            .campaign.record_evidence_for_tool_call(runtime.campaign_ports(), &session_id, Some("tc-oversize"), pointed.clone())
+            .campaign.stage_consult_evidence_draft(runtime.campaign_ports(), &attempt.attempt_id, "tc-oversize", &context, pointed.clone(), 4)
             .expect("staged pointed snippet is split");
         let replay = runtime
-            .campaign.record_evidence_for_tool_call(runtime.campaign_ports(), &session_id, Some("tc-oversize"), pointed)
+            .campaign.stage_consult_evidence_draft(runtime.campaign_ports(), &attempt.attempt_id, "tc-oversize", &context, pointed, 5)
             .expect("replay is idempotent");
         assert_eq!(first, replay);
         let staged = runtime

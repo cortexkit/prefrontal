@@ -168,7 +168,6 @@ async fn catalog_schemas_portable_covers_every_owned_tool_in_every_preset() {
             .iter()
             .map(|name| (*name).to_owned()),
     );
-    expected.insert("changed_text".into());
 
     let default = answer_catalog(&json!({}), &served).unwrap();
     let presets: BTreeSet<String> = default["presets"]
@@ -218,7 +217,7 @@ async fn catalog_schemas_portable_names_untyped_owned_properties() {
     let tool = served
         .tools
         .iter_mut()
-        .find(|tool| tool.tool == super::ForwardingTool::ChangedText)
+        .find(|tool| tool.tool == super::ForwardingTool::ReadJson)
         .unwrap();
     tool.input_schema["properties"]["probe"] = json!({});
     tool.schema_digest = super::schema_digest(&tool.input_schema).unwrap();
@@ -229,7 +228,7 @@ async fn catalog_schemas_portable_names_untyped_owned_properties() {
     let CaseOutcome::Failed { reason } = portability_outcome(&subject).await else {
         panic!("the kit must detect an untyped property in the production catalog");
     };
-    assert!(reason.contains("changed_text input_schema"), "{reason}");
+    assert!(reason.contains("read_json input_schema"), "{reason}");
     assert!(reason.contains("/properties/probe"), "{reason}");
 }
 

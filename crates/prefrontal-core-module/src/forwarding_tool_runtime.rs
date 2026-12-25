@@ -89,19 +89,6 @@ pub(super) async fn handle_forwarding_call(
             return error_body_outcome(body);
         }
     }
-    if tool == forwarding::ForwardingTool::ChangedText {
-        // `changed_text` serves only the sidekick lead and review sessions
-        // that core itself opened; the calling Broca session identifies which
-        // of their capture states the call reads.
-        return match state
-            .manager
-            .sidekick_changed_text_call(&route.session, request.arguments.clone(), keepalive)
-            .await
-        {
-            Ok(text) => reader_tool_result(text, None),
-            Err(error) => reader_tool_result(error, Some("changed_text_refused")),
-        };
-    }
     let caller = route.caller_project_from_stamp_or_unstamped_route();
     if forwarding::reader_tools::NAMES.contains(&request.name.as_str()) {
         let stored_root = state.manager.sidekick_reader_root(&route.session);

@@ -76,7 +76,7 @@ async fn worker_role_acceptance_reader_lanes_deliver_exact_grants_and_sections()
                 };
                 let route = backend.select_route(slot, Vec::new()).await.unwrap();
                 let mut session = backend
-                    .open(SessionKind { slot, attempt: 1 }, &route, root.clone(), None)
+                    .open(SessionKind { slot, attempt: 1 }, &route, root.clone())
                     .await
                     .unwrap_or_else(|error| {
                         panic!("{role} ({mode:?}): {}: {}", error.code, error.message)

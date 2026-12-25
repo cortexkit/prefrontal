@@ -168,7 +168,6 @@ pub use prefrontal_ground::machine_binding;
 pub use prefrontal_ground::manager_runtime;
 pub use prefrontal_ground::markdown_code;
 pub use prefrontal_ground::markers;
-pub use prefrontal_ground::module_bash;
 pub use prefrontal_ground::module_config;
 #[cfg(any(test, feature = "test-support"))]
 pub use prefrontal_runners::llm_runner_consumer_host_parity_wave1_tests;

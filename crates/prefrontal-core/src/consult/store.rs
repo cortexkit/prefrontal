@@ -566,7 +566,6 @@ pub trait ConsultStore: Send + Sync {
         now: i64,
         limit: usize,
     ) -> ConsultStoreResult<Vec<LlmAttemptRecord>>;
-    fn list_open_gather_attempts(&self) -> ConsultStoreResult<Vec<LlmAttemptRecord>>;
     /// The earliest `next_action_at` among live attempts (prepared, sent, canceling),
     /// so the recovery owner can sleep until the next attempt is due instead of its
     /// backstop: a reply that Broca finished seconds ago otherwise waits minutes.

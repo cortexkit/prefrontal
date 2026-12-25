@@ -6059,26 +6059,6 @@ impl ConsultStore for AlfonsoCoreStore {
         self.consult_action_minimum(now, false)
     }
 
-    fn list_open_gather_attempts(&self) -> ConsultStoreResult<Vec<LlmAttemptRecord>> {
-        self.with_read(|conn| {
-            let mut stmt = attempt_reads::prepare_full_attempt(
-                conn,
-                format!(
-                    "{SELECT_ATTEMPT} WHERE phase='gather' AND state IN ('prepared','sent')
-                 AND EXISTS (SELECT 1 FROM consult c WHERE c.consult_id=llm_attempt.consult_id
-                   AND c.consult_kind=llm_attempt.consult_kind AND c.phase='gather'
-                   AND c.round=llm_attempt.round AND c.phase_epoch=llm_attempt.phase_epoch)
-                 ORDER BY created_at"
-                ),
-            )?;
-            let attempts = stmt
-                .query_map([], row_to_attempt)?
-                .collect::<Result<Vec<_>, _>>()?;
-            Ok(attempts)
-        })
-        .map_err(err)
-    }
-
     fn list_recovery_page_after(
         &self,
         now: i64,

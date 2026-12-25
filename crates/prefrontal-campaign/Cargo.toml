@@ -44,6 +44,5 @@ tokio = { workspace = true, features = ["macros", "rt", "time", "test-util"] }
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = [
     'cfg(compile_fail_probe_consult)',
-    'cfg(compile_fail_probe_gather_evidence)',
     'cfg(compile_fail_probe_spec)',
 ] }

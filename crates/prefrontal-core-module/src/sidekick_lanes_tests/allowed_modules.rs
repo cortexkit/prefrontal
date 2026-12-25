@@ -66,7 +66,7 @@ impl OneTask {
             attempt: 1,
         };
         let root = self.manager.core_ctx.project_root.clone();
-        self.backend.open(kind, &test_route(None), root, None).await
+        self.backend.open(kind, &test_route(None), root).await
     }
 
     fn sends(&self) -> Vec<Value> {

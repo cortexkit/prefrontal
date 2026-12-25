@@ -844,7 +844,6 @@ pub fn gather_allowed_source_tools(aft_tools: &[Value]) -> BTreeSet<String> {
         .filter(|name| !name.trim().is_empty())
         .map(str::to_string)
         .collect();
-    tools.insert("record_evidence".to_string());
     tools.insert("gather.context".to_string());
     tools
 }
@@ -1750,53 +1749,6 @@ pub fn append_evidence_drift_context(text: &mut String, drift: Option<&EvidenceD
 use crate::campaign::{CampaignPorts, CampaignService};
 
 impl CampaignService {
-    /// Stable tool ingress port. The private component selects the consult or
-    /// active-gather mutation path without exposing either registry.
-    pub fn gather_evidence_runtime_reject_canary_evidence_for_tool_call(
-        &self,
-        ports: &dyn CampaignPorts,
-        session_id: &str,
-        tool_call_key: Option<&str>,
-    ) -> Result<u32, EvidenceRuntimeError> {
-        self.gather_evidence.reject_canary_for_tool_call(
-            &CampaignEvidenceCx {
-                service: self,
-                ports,
-            },
-            session_id,
-            tool_call_key,
-        )
-    }
-
-    /// Stable tool ingress port for an active in-memory gather.
-    pub fn gather_evidence_runtime_record_evidence_for_session(
-        &self,
-        session_id: &str,
-        draft: EvidenceUnitDraft,
-    ) -> Result<EvidenceUnit, EvidenceRuntimeError> {
-        self.gather_evidence.record_for_session(session_id, draft)
-    }
-
-    /// Stable tool ingress port. The component owns consult-vs-active routing and
-    /// its named submission seams; this root method exposes no domain state.
-    pub fn gather_evidence_runtime_record_evidence_for_tool_call(
-        &self,
-        ports: &dyn CampaignPorts,
-        session_id: &str,
-        tool_call_key: Option<&str>,
-        draft: EvidenceUnitDraft,
-    ) -> Result<String, EvidenceRuntimeError> {
-        self.gather_evidence.record_for_tool_call(
-            &CampaignEvidenceCx {
-                service: self,
-                ports,
-            },
-            session_id,
-            tool_call_key,
-            draft,
-        )
-    }
-
     pub async fn aft_tool_catalog(
         &self,
         caller_directory: &Path,
@@ -2848,51 +2800,6 @@ use prefrontal_core::consult::store::ConsultStore;
 
 use crate::consult::service_items::EvidenceIncludeRecord;
 
-use crate::campaign::CampaignEvidenceCx;
-
 use prefrontal_base::llm_runner_consumer::service_items::{
     llm_runner_error_value, route_metadata_json,
 };
-
-impl CampaignService {
-    /// Stable tool ingress port. The private component selects the consult or
-    /// active-gather mutation path without exposing either registry.
-    pub fn reject_canary_evidence_for_tool_call(
-        &self,
-        ports: &dyn CampaignPorts,
-        session_id: &str,
-        tool_call_key: Option<&str>,
-    ) -> Result<u32, EvidenceRuntimeError> {
-        self.gather_evidence_runtime_reject_canary_evidence_for_tool_call(
-            ports,
-            session_id,
-            tool_call_key,
-        )
-    }
-
-    /// Stable tool ingress port for an active in-memory gather.
-    pub fn record_evidence_for_session(
-        &self,
-        session_id: &str,
-        draft: EvidenceUnitDraft,
-    ) -> Result<EvidenceUnit, EvidenceRuntimeError> {
-        self.gather_evidence_runtime_record_evidence_for_session(session_id, draft)
-    }
-
-    /// Stable tool ingress port. The component owns consult-vs-active routing and
-    /// its named submission seams; this root method exposes no domain state.
-    pub fn record_evidence_for_tool_call(
-        &self,
-        ports: &dyn CampaignPorts,
-        session_id: &str,
-        tool_call_key: Option<&str>,
-        draft: EvidenceUnitDraft,
-    ) -> Result<String, EvidenceRuntimeError> {
-        self.gather_evidence_runtime_record_evidence_for_tool_call(
-            ports,
-            session_id,
-            tool_call_key,
-            draft,
-        )
-    }
-}

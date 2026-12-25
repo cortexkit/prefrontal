@@ -766,14 +766,13 @@ fn forwarding_preserves_typed_message_position_without_changing_arguments() {
 #[test]
 fn reader_preset_serves_read_only_history_and_decoded_json() {
     let reader = decoded(catalog(json!({"preset":"reader","params":{}})).unwrap());
-    // `changed_text` is listed for sidekick lead and review sessions; it
-    // serves only sessions core bound a capture to.
-    assert_eq!(
-        tool_names(&reader),
-        ["git_history", "read_json", "changed_text"]
-    );
+    assert_eq!(tool_names(&reader), ["git_history", "read_json"]);
+    // Plans saved before core stopped serving `changed_text` still exclude it.
+    let saved =
+        decoded(catalog(json!({"preset":"reader","params":{"exclude":["changed_text"]}})).unwrap());
+    assert_eq!(tool_names(&saved), ["git_history", "read_json"]);
     let empty = decoded(
-        catalog(json!({"preset":"reader","params":{"exclude":["git_history", "read_json", "changed_text"]}}))
+        catalog(json!({"preset":"reader","params":{"exclude":["git_history", "read_json"]}}))
             .unwrap(),
     );
     assert!(empty.tools.is_empty());

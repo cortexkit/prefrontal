@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 use std::path::Path;
 
 /// A daemon catalog shaped like the live one with AFT: one tool provider advertising the
-/// full editing surface, beside this module's own provider (ask, edit, bash, ...).
+/// full editing surface, beside this module's own provider (ask, ...).
 pub fn live_shaped_catalog_modules() -> Value {
     let aft_tools: Vec<Value> = [
         "apply_patch", "patch", "ast_replace", "ast_search", "bash", "callgraph", "conflicts",
@@ -19,10 +19,7 @@ pub fn live_shaped_catalog_modules() -> Value {
         {
             "module_id": prefrontal_core::MODULE_ID,
             "roles": [{"role": "tool_provider", "tools": [
-                {"name": "ask", "schema": {}},
-                {"name": "edit", "schema": {}},
-                {"name": "bash", "schema": {}},
-                {"name": "record_evidence", "schema": {}}
+                {"name": "ask", "schema": {}}
             ]}]
         },
         {"module_id": "aft", "roles": [{"role": "tool_provider", "tools": aft_tools}]}

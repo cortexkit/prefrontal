@@ -316,7 +316,6 @@ impl CampaignService {
             .await;
         // Not counted as progress: it changes no stored row.
         self.evict_ended_consult_drive_state(ports.as_ref());
-        self.evict_ended_consult_gathers(ports.as_ref());
         // Freeze membership so insertions, regardless of their ID ordering,
         // cannot extend a cycle. Later commits schedule another finite cycle.
         let ids = match ports.store().consult_recovery_cycle_ids() {
@@ -739,36 +738,6 @@ impl CampaignService {
             driven + late_verdicts.recovered,
             late_verdicts.authoritatively_empty,
         )
-    }
-
-    fn evict_ended_consult_gathers(&self, ports: &dyn CampaignPorts) {
-        let bindings = self
-            .consult_gathers
-            .lock()
-            .expect("consult gather map poisoned")
-            .clone();
-        for (session, attempt_id) in bindings {
-            // Canceling attempts can still finish during grace. Keep bindings on read errors
-            // as well, and let the next pass retry the check.
-            let ended = ports
-                .store()
-                .get_llm_attempt_lean(&attempt_id)
-                .is_ok_and(|attempt| {
-                    attempt.is_none_or(|attempt| {
-                        attempt.state.is_terminal() || attempt.state == LlmAttemptState::Failed
-                    })
-                });
-            if ended {
-                let mut gathers = self
-                    .consult_gathers
-                    .lock()
-                    .expect("consult gather map poisoned");
-                // A concurrent replacement can already own this session.
-                if gathers.get(&session) == Some(&attempt_id) {
-                    gathers.remove(&session);
-                }
-            }
-        }
     }
 
     /// Tell routing how each settled consult attempt's route performed, then record

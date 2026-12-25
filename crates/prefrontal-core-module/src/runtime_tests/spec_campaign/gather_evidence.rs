@@ -12,7 +12,7 @@ use crate::gather_evidence::snippet::{
 use crate::gather_evidence::validation::{
     validate_evidence_draft_with_context, EvidenceRuntimeError, RECORD_EVIDENCE_TEXT_FIELD_LIMIT,
 };
-use crate::gather_evidence::{ConsultGatherRegistryContext, GatherEvidence};
+use crate::gather_evidence::ConsultGatherRegistryContext;
 use crate::manager_runtime::tests::{
     runtime, runtime_with_cooldown_recorder, runtime_with_seated_panel,
     spawn_fake_aft_catalog_daemon,
@@ -39,8 +39,7 @@ use prefrontal_core::consult::types::{
     RequestKind, ResolvedRequest, ResolvedRequestKind,
 };
 use prefrontal_core::evidence::types::{
-    EvidencePayload, EvidenceSource, EvidenceUnit, EvidenceUnitDraft, LineRange, OmissionWhy,
-    SnippetEvidence,
+    EvidencePayload, EvidenceSource, EvidenceUnit, EvidenceUnitDraft, LineRange, SnippetEvidence,
 };
 use prefrontal_core::manager::canonical::{CanonicalMessage, CanonicalPart};
 use prefrontal_process::Command;
@@ -50,29 +49,30 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-#[test]
-fn command_and_query_paths_copy_gather_state_without_exposing_the_registry() {
-    let component = GatherEvidence::default();
-    component
-        .open_for_session(
-            "gather-session",
-            "gather-id",
-            Some("head".to_string()),
-            None,
-            None,
-        )
-        .expect("open gather");
-
-    assert_eq!(
-        component.gather_id("gather-session"),
-        Some("gather-id".to_string())
-    );
-    assert!(component
-        .units("gather-session")
-        .expect("copy active units")
-        .is_empty());
-    assert_eq!(component.canary_rejections("gather-session"), Some(0));
-    assert!(component.close_for_session("gather-session").is_some());
+/// Prepare `draft` the way the harvest of a gather's final answer does, with
+/// `read` as the only declared source tool, and number the resulting units.
+fn prepare_units(
+    root: Option<&Path>,
+    git_head: &str,
+    draft: EvidenceUnitDraft,
+) -> Result<Vec<EvidenceUnit>, EvidenceRuntimeError> {
+    let context = ConsultGatherRegistryContext {
+        excluded_prefixes: Vec::new(),
+        frozen_excerpts: Vec::new(),
+        git_head: Some(git_head.to_string()),
+        gather_root: root.map(Path::to_path_buf),
+        allowed_source_tools: Some(BTreeSet::from(["read".to_string()])),
+        max_package_tokens: None,
+    };
+    let mut store = prefrontal_core::evidence::store::EvidenceStore::new();
+    prepare_consult_evidence_drafts(&context, draft)?
+        .into_iter()
+        .map(|(draft, _)| {
+            store
+                .append(draft)
+                .map_err(|error| EvidenceRuntimeError::Invalid(error.to_string()))
+        })
+        .collect()
 }
 
 macro_rules! gather_evidence_manager_tests_items {
@@ -389,7 +389,7 @@ macro_rules! gather_evidence_manager_tests_items {
 
 #[test]
     fn interpretation_and_omission_accept_synthetic_sources() {
-        let allowed = allowed_source_tools(&["read", "grep", "record_evidence", "gather.context"]);
+        let allowed = allowed_source_tools(&["read", "grep", "gather.context"]);
         let interp = draft(serde_json::json!({
             "kind": "interpretation",
             "requestAsUnderstood": "what the caller asked",
@@ -1174,17 +1174,6 @@ macro_rules! gather_evidence_manager_tests_items {
         let root = runtime.core_ctx.project_root.join("point-repo");
         std::fs::create_dir_all(root.join("src")).unwrap();
         std::fs::write(root.join("src/lib.rs"), "line one\nline two\nline three\n").unwrap();
-        let session_id = "gather-point-session";
-        runtime
-            .campaign.gather_evidence
-            .open_for_session(
-                session_id,
-                "gather-point",
-                Some("head-point".to_string()),
-                Some(BTreeSet::from(["read".to_string()])),
-                Some(root.clone()),
-            )
-            .expect("open gather");
         let pointed = serde_json::from_value::<EvidenceUnitDraft>(serde_json::json!({
             "kind": "snippet",
             "path": "src/lib.rs",
@@ -1193,10 +1182,9 @@ macro_rules! gather_evidence_manager_tests_items {
             "source": { "tool": "read", "args": { "filePath": "src/lib.rs" } },
         }))
         .expect("draft");
-        let unit = runtime
-            .campaign.record_evidence_for_session(session_id, pointed)
+        let units = prepare_units(Some(&root), "head-point", pointed)
             .expect("pointed snippet resolves");
-        match &unit.payload {
+        match &units[0].payload {
             EvidencePayload::Snippet(snippet) => {
                 assert_eq!(snippet.text, "line two\nline three\n");
                 assert!(!snippet.content_sha256.is_empty());
@@ -1212,8 +1200,7 @@ macro_rules! gather_evidence_manager_tests_items {
             "source": { "tool": "read", "args": {} },
         }))
         .expect("draft");
-        let err = runtime
-            .campaign.record_evidence_for_session(session_id, escape)
+        let err = prepare_units(Some(&root), "head-point", escape)
             .expect_err("escape rejected")
             .to_string();
         assert!(
@@ -1276,63 +1263,6 @@ macro_rules! gather_evidence_manager_tests_items {
         .expect("pointed snippet draft")
     }
 
-    fn open_pointed_gather(
-        runtime: &ManagerRuntime,
-        session_id: &str,
-        gather_id: &str,
-        root: std::path::PathBuf,
-    ) {
-        runtime
-            .campaign.gather_evidence
-            .open_for_session(
-                session_id,
-                gather_id,
-                Some("head-crate-relative".to_string()),
-                Some(BTreeSet::from(["read".to_string(), "gather.context".to_string()])),
-                Some(root),
-            )
-            .expect("open gather");
-    }
-
-#[test]
-    fn active_gather_discovers_workspace_members_once_for_its_lifetime() {
-        let runtime = runtime();
-        let root = runtime.core_ctx.project_root.join("member-cache-workspace");
-        write_two_crate_workspace(&root, false, true);
-        open_pointed_gather(&*runtime, "gather-member-cache", "gather-member-cache", root.clone());
-        let first = runtime
-            .campaign.record_evidence_for_session("gather-member-cache", pointed_snippet_draft("src/ask.rs", 1, 3))
-            .expect("first crate-relative snippet resolves");
-        assert_eq!(
-            first.source.args.get("resolvedVia").and_then(Value::as_str),
-            Some("crates/alpha")
-        );
-
-        // The manifest now declares no members. The open gather keeps the
-        // members it discovered for its first citation instead of reading the
-        // manifest again, so a second citation still rebases onto beta.
-        std::fs::write(root.join("Cargo.toml"), "[workspace]\nmembers = []\n").unwrap();
-        let second = runtime
-            .campaign.record_evidence_for_session("gather-member-cache", pointed_snippet_draft("src/lib.rs", 1, 3))
-            .expect("members discovered earlier in the gather are reused");
-        assert_eq!(
-            second.source.args.get("resolvedVia").and_then(Value::as_str),
-            Some("crates/beta")
-        );
-        runtime
-            .campaign.gather_evidence
-            .close_for_session("gather-member-cache")
-            .expect("the first gather was open");
-
-        // A new gather discovers members afresh and sees the emptied manifest.
-        open_pointed_gather(&*runtime, "gather-member-cache-2", "gather-member-cache-2", root);
-        let err = runtime
-            .campaign.record_evidence_for_session("gather-member-cache-2", pointed_snippet_draft("src/lib.rs", 1, 3))
-            .expect_err("a new gather reads the current manifest")
-            .to_string();
-        assert!(err.contains("could not be resolved under the gather root"), "{err}");
-    }
-
 #[test]
     fn workspace_members_follow_cargo_manifest_semantics() {
         let runtime = runtime();
@@ -1377,13 +1307,13 @@ macro_rules! gather_evidence_manager_tests_items {
         let runtime = runtime();
         let root = runtime.core_ctx.project_root.join("one-ask-workspace");
         write_two_crate_workspace(&root, false, true);
-        open_pointed_gather(&*runtime, "gather-one-ask", "gather-one-ask", root.clone());
-        let unit = runtime
-            .campaign.record_evidence_for_session(
-                "gather-one-ask",
-                pointed_snippet_draft("src/ask.rs", 1, 3),
-            )
-            .expect("crate-relative snippet resolves");
+        let units = prepare_units(
+            Some(&root),
+            "head-crate-relative",
+            pointed_snippet_draft("src/ask.rs", 1, 3),
+        )
+        .expect("crate-relative snippet resolves");
+        let unit = &units[0];
         let EvidencePayload::Snippet(snippet) = &unit.payload else {
             panic!("expected snippet payload");
         };
@@ -1409,19 +1339,13 @@ macro_rules! gather_evidence_manager_tests_items {
         let runtime = runtime();
         let root = runtime.core_ctx.project_root.join("ambiguous-lib-workspace");
         write_two_crate_workspace(&root, true, false);
-        open_pointed_gather(
-            &*runtime,
-            "gather-ambiguous-lib",
-            "gather-ambiguous-lib",
-            root.clone(),
-        );
-        let err = runtime
-            .campaign.record_evidence_for_session(
-                "gather-ambiguous-lib",
-                pointed_snippet_draft("src/lib.rs", 1, 3),
-            )
-            .expect_err("ambiguous crate-relative snippet must not pick a winner")
-            .to_string();
+        let err = prepare_units(
+            Some(&root),
+            "head-crate-relative",
+            pointed_snippet_draft("src/lib.rs", 1, 3),
+        )
+        .expect_err("ambiguous crate-relative snippet must not pick a winner")
+        .to_string();
         assert!(err.contains("ambiguous"), "{err}");
         assert!(err.contains("crates/alpha/src/lib.rs"), "{err}");
         assert!(err.contains("crates/beta/src/lib.rs"), "{err}");
@@ -1502,13 +1426,13 @@ macro_rules! gather_evidence_manager_tests_items {
         write_two_crate_workspace(&root, true, false);
         std::fs::create_dir_all(root.join("src")).unwrap();
         std::fs::write(root.join("src/lib.rs"), "root lib\nline two\nline three\n").unwrap();
-        open_pointed_gather(&*runtime, "gather-root-wins", "gather-root-wins", root);
-        let unit = runtime
-            .campaign.record_evidence_for_session(
-                "gather-root-wins",
-                pointed_snippet_draft("src/lib.rs", 1, 3),
-            )
-            .expect("root-relative citation resolves at the root");
+        let units = prepare_units(
+            Some(&root),
+            "head-crate-relative",
+            pointed_snippet_draft("src/lib.rs", 1, 3),
+        )
+        .expect("root-relative citation resolves at the root");
+        let unit = &units[0];
         let EvidencePayload::Snippet(snippet) = &unit.payload else {
             panic!("expected snippet payload");
         };
@@ -1522,19 +1446,13 @@ macro_rules! gather_evidence_manager_tests_items {
         let runtime = runtime();
         let root = runtime.core_ctx.project_root.join("missing-snippet-workspace");
         write_two_crate_workspace(&root, false, false);
-        open_pointed_gather(
-            &*runtime,
-            "gather-missing-snippet",
-            "gather-missing-snippet",
-            root.clone(),
-        );
-        let err = runtime
-            .campaign.record_evidence_for_session(
-                "gather-missing-snippet",
-                pointed_snippet_draft("src/nope.rs", 1, 3),
-            )
-            .expect_err("missing path stays unresolvable")
-            .to_string();
+        let err = prepare_units(
+            Some(&root),
+            "head-crate-relative",
+            pointed_snippet_draft("src/nope.rs", 1, 3),
+        )
+        .expect_err("missing path stays unresolvable")
+        .to_string();
         assert!(
             err.contains("snippet path src/nope.rs could not be resolved under the gather root"),
             "{err}"
@@ -1616,17 +1534,6 @@ macro_rules! gather_evidence_manager_tests_items {
         assert_eq!(content.lines().count(), 41, "fixture ends with a newline");
         std::fs::write(root.join("src/lib.rs"), &content).unwrap();
 
-        let session_id = "gather-pasted-total-session";
-        runtime
-            .campaign.gather_evidence
-            .open_for_session(
-                session_id,
-                "gather-pasted-total",
-                Some("head-pasted-total".to_string()),
-                Some(BTreeSet::from(["read".to_string()])),
-                Some(root),
-            )
-            .expect("open gather");
         let mut draft = snippet_draft("read", "model-head", &content);
         if let EvidencePayload::Snippet(snippet) = &mut draft.payload {
             snippet.end_line = 41;
@@ -1634,15 +1541,14 @@ macro_rules! gather_evidence_manager_tests_items {
             snippet.complete = Some(true);
         }
 
-        let unit = runtime
-            .campaign.record_evidence_for_session(session_id, draft)
-            .expect("pasted snippet recorded");
-        let EvidencePayload::Snippet(snippet) = &unit.payload else {
+        let units = prepare_units(Some(&root), "head-pasted-total", draft)
+            .expect("pasted snippet prepared");
+        let EvidencePayload::Snippet(snippet) = &units[0].payload else {
             panic!("expected snippet payload");
         };
         assert_eq!(snippet.file_total_lines, 41);
         assert_eq!(snippet.complete, Some(true));
-        let rendered = prefrontal_core::evidence::render::render_package(&[unit]);
+        let rendered = prefrontal_core::evidence::render::render_package(&units);
         assert!(
             rendered.contains("**Extent: COMPLETE — entire file, 41 total lines.**"),
             "{rendered}"
@@ -1774,17 +1680,6 @@ macro_rules! gather_evidence_manager_tests_items {
         assert!(content.len() > RECORD_EVIDENCE_TEXT_FIELD_LIMIT);
         std::fs::write(root.join("src/lib.rs"), &content).unwrap();
 
-        let session_id = "gather-oversize-point-session";
-        runtime
-            .campaign.gather_evidence
-            .open_for_session(
-                session_id,
-                "gather-oversize-point",
-                Some("head-oversize-point".to_string()),
-                Some(BTreeSet::from(["read".to_string()])),
-                Some(root.clone()),
-            )
-            .expect("open gather");
         let pointed = serde_json::from_value::<EvidenceUnitDraft>(serde_json::json!({
             "kind": "snippet",
             "path": "src/lib.rs",
@@ -1793,31 +1688,25 @@ macro_rules! gather_evidence_manager_tests_items {
             "source": { "tool": "read", "args": { "filePath": "src/lib.rs" } },
         }))
         .unwrap();
-        let first = runtime
-            .campaign.record_evidence_for_session(session_id, pointed)
+        let units = prepare_units(Some(&root), "head-oversize-point", pointed)
             .expect("oversize pointed snippet is split");
-        let units = runtime
-            .campaign.gather_evidence
-            .units(session_id)
-            .expect("gather remains open");
         let snippets: Vec<_> = units
             .iter()
             .filter_map(|unit| match &unit.payload {
-                EvidencePayload::Snippet(snippet) => Some((unit, snippet)),
+                EvidencePayload::Snippet(snippet) => Some(snippet),
                 _ => None,
             })
             .collect();
         assert_eq!(snippets.len(), 2, "resolved bytes are split, not skipped");
-        assert_eq!(first.id, snippets[0].0.id);
-        assert_eq!(snippets[0].1.start_line, 1);
-        assert_eq!(snippets[0].1.end_line + 1, snippets[1].1.start_line);
-        assert_eq!(snippets[1].1.end_line, 190);
+        assert_eq!(snippets[0].start_line, 1);
+        assert_eq!(snippets[0].end_line + 1, snippets[1].start_line);
+        assert_eq!(snippets[1].end_line, 190);
         assert!(snippets
             .iter()
-            .all(|(_, snippet)| snippet.text.len() <= RECORD_EVIDENCE_TEXT_FIELD_LIMIT));
+            .all(|snippet| snippet.text.len() <= RECORD_EVIDENCE_TEXT_FIELD_LIMIT));
         let resolved_text = snippets
             .iter()
-            .map(|(_, snippet)| snippet.text.as_str())
+            .map(|snippet| snippet.text.as_str())
             .collect::<String>();
         assert_eq!(resolved_text, content);
 
@@ -1841,17 +1730,6 @@ macro_rules! gather_evidence_manager_tests_items {
             format!("{}\n", "z".repeat(RECORD_EVIDENCE_TEXT_FIELD_LIMIT + 100)),
         )
         .unwrap();
-        let session_id = "gather-oversize-line-session";
-        runtime
-            .campaign.gather_evidence
-            .open_for_session(
-                session_id,
-                "gather-oversize-line",
-                Some("head-oversize-line".to_string()),
-                Some(BTreeSet::from(["read".to_string()])),
-                Some(root),
-            )
-            .unwrap();
         let pointed = serde_json::from_value::<EvidenceUnitDraft>(serde_json::json!({
             "kind": "snippet",
             "path": "src/lib.rs",
@@ -1860,10 +1738,8 @@ macro_rules! gather_evidence_manager_tests_items {
             "source": { "tool": "read", "args": { "filePath": "src/lib.rs" } },
         }))
         .unwrap();
-        runtime
-            .campaign.record_evidence_for_session(session_id, pointed)
+        let units = prepare_units(Some(&root), "head-oversize-line", pointed)
             .expect("long pointed line is packaged safely");
-        let units = runtime.campaign.gather_evidence.units(session_id).unwrap();
         let snippets: Vec<_> = units
             .iter()
             .filter_map(|unit| match &unit.payload {
@@ -1889,10 +1765,6 @@ macro_rules! gather_evidence_manager_tests_items {
         );
         let rendered = prefrontal_core::evidence::render::render_package(&units);
         assert!(rendered.contains("[TRUNCATED: lines 1-1 omitted"));
-        assert!(units.iter().any(|unit| matches!(
-            &unit.payload,
-            EvidencePayload::Omission(omission) if omission.why == OmissionWhy::Budget
-        )));
     }
 
 #[test]
@@ -2046,61 +1918,12 @@ macro_rules! gather_evidence_manager_tests_items {
     }
 
 #[test]
-    fn gather_canary_rejection_is_counted_without_recording() {
-        let runtime = runtime();
-        let session_id = "gather-canary-session";
-        runtime
-            .campaign.gather_evidence
-            .open_for_session(
-                session_id,
-                "gather-canary",
-                Some("head-canary".to_string()),
-                None,
-                None,
-            )
-            .expect("open gather");
-        assert_eq!(
-            runtime
-                .campaign.gather_evidence
-                .reject_active_gather_canary(session_id)
-                .unwrap(),
-            1
-        );
-        assert_eq!(
-            runtime
-                .campaign.gather_evidence
-                .reject_active_gather_canary(session_id)
-                .unwrap(),
-            2
-        );
-        let closed = runtime
-            .campaign.gather_evidence
-            .close_for_session(session_id)
-            .expect("closed gather");
-        assert!(closed.units.is_empty());
-        assert_eq!(closed.canary_rejections, 2);
-    }
-
-#[test]
-    fn record_evidence_rejects_wrong_head_oversized_text_and_undeclared_tool() {
-        let runtime = runtime();
-        let session_id = "gather-validate-session";
-        runtime
-            .campaign.gather_evidence
-            .open_for_session(
-                session_id,
-                "gather-validate",
-                Some("expected-head".to_string()),
-                Some(BTreeSet::from(["read".to_string()])),
-                None,
-            )
-            .expect("open gather");
-
+    fn prepared_evidence_gets_the_gather_head_and_rejects_oversized_text_and_undeclared_tools() {
         // Contract diet: the module stamps the gather head over whatever the model sent:
         // a mismatched (or absent) head is corrected, not rejected.
-        let stamped = runtime
-            .campaign.record_evidence_for_session(session_id, snippet_draft("read", "wrong-head", "ok"))
+        let units = prepare_units(None, "expected-head", snippet_draft("read", "wrong-head", "ok"))
             .expect("model-supplied head is overwritten, unit accepted");
+        let stamped = &units[0];
         assert_eq!(stamped.gathered_at_git_head, "expected-head");
         if let EvidencePayload::Snippet(snippet) = &stamped.payload {
             assert!(
@@ -2112,18 +1935,13 @@ macro_rules! gather_evidence_manager_tests_items {
             panic!("expected snippet payload");
         }
 
-        let wrong_tool = runtime
-            .campaign.record_evidence_for_session(session_id, snippet_draft("grep", "expected-head", "ok"))
+        let wrong_tool = prepare_units(None, "expected-head", snippet_draft("grep", "expected-head", "ok"))
             .expect_err("undeclared tool rejected")
             .to_string();
         assert!(wrong_tool.contains("source.tool 'grep'"), "{wrong_tool}");
 
         let oversized = "x".repeat(RECORD_EVIDENCE_TEXT_FIELD_LIMIT + 1);
-        let over_cap = runtime
-            .campaign.record_evidence_for_session(
-                session_id,
-                snippet_draft("read", "expected-head", &oversized),
-            )
+        let over_cap = prepare_units(None, "expected-head", snippet_draft("read", "expected-head", &oversized))
             .expect_err("oversized text rejected")
             .to_string();
         assert!(over_cap.contains("16KiB"), "{over_cap}");
@@ -2561,14 +2379,14 @@ macro_rules! gather_evidence_manager_runtime_behavior_tests_items {
     }
 
 #[test]
-    fn record_evidence_reuses_normalized_staging_but_preserves_new_content_and_provenance() {
+    fn staged_evidence_reuses_normalized_rows_but_preserves_new_content_and_provenance() {
         use crate::runtime_tests::spec_campaign::gather_evidence::snippet_draft;
 
         let runtime = runtime();
         let attempt = sent_consult_gather(&runtime, "ct-repeat-evidence");
-        let session = prefrontal_base::llm_runner_consumer::service_items::gather_wire_session(&attempt.session_id);
-        let record = |key, draft| runtime.campaign.record_evidence_for_tool_call(
-            runtime.campaign_ports(), &session, Some(key), draft,
+        let context = prefrontal_campaign::gather_evidence::runtime::consult_gather_registry_context(&attempt).unwrap();
+        let record = |key, draft| runtime.campaign.stage_consult_evidence_draft(
+            runtime.campaign_ports(), &attempt.attempt_id, key, &context, draft, now_ms(),
         ).unwrap();
         let original = snippet_draft("read", "supplied-head", "const A: i32 = 1;");
         assert_eq!(record("first", original.clone()), "staging-1");

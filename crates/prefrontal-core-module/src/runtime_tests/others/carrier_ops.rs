@@ -111,13 +111,8 @@ fn thalamus_opencode_worker_gets_exactly_the_broca_worker_helper_ops() {
         "ask",
         "sidekick",
         "knowhow",
-        "edit",
-        "bash",
-        "record_evidence",
         "emit_section",
         "git_history",
-        "changed_text",
-        "research",
         "read_json",
         "provider.browser_call",
         "browser_use",
@@ -148,7 +143,7 @@ fn thalamus_opencode_worker_gets_exactly_the_broca_worker_helper_ops() {
             "{operation}: {thalamus:?} vs {broca:?}"
         );
     }
-    for operation in ["sidekick", "knowhow", "edit", "bash"] {
+    for operation in ["sidekick", "knowhow"] {
         assert!(check(
             Some(&reserved("thalamus-harness")),
             Some(&worker),
@@ -157,14 +152,6 @@ fn thalamus_opencode_worker_gets_exactly_the_broca_worker_helper_ops() {
             &json!({})
         )
         .is_ok());
-        assert!(check(
-            Some(&reserved("thalamus-harness")),
-            None,
-            &[],
-            "bash",
-            &json!({})
-        )
-        .is_err());
         assert_row(&reserved("thalamus-harness"), operation, false, false);
     }
 }
@@ -301,7 +288,6 @@ fn scoped_host_management_operations_reach_their_data_authorization_gates() {
         "ask",
         "sidekick",
         "knowhow",
-        "bash",
     ] {
         assert_eq!(
             check(
@@ -335,13 +321,8 @@ macro_rules! rows {
             }
             row!(verify_approval, "verify_approval", false, $verify);
             row!(ask_tool, "ask", false, $worker_ops);
-            row!(edit_tool, "edit", false, $worker_ops);
-            row!(bash_tool, "bash", false, $worker_ops);
-            row!(record_evidence_tool, "record_evidence", false, $worker_ops);
             row!(emit_section_tool, "emit_section", false, $worker_ops);
             row!(git_history_tool, "git_history", false, $worker_ops);
-            row!(changed_text_tool, "changed_text", false, $worker_ops);
-            row!(research_tool, "research", false, $worker_ops);
             row!(read_json_tool, "read_json", false, $worker_ops);
             row!(provider_browser_call, "provider.browser_call", false, false);
             row!(
@@ -528,28 +509,6 @@ fn unscoped_plugin_board_work_and_asks_are_admitted() {
         )
         .is_ok());
     }
-}
-
-#[test]
-fn core_bash_requires_reserved_broca_even_without_a_scope() {
-    let spoofed =
-        json!({"principal": "reserved:broca", "carrier": "reserved:broca", "harness": "broca"});
-    for principal in [
-        None,
-        Some(Principal::Direct),
-        Some(Principal::Unverified),
-        Some(reserved("aft")),
-        Some(reserved(prefrontal_core::MODULE_ID)),
-        Some(reserved("subc-mcp")),
-    ] {
-        assert_eq!(
-            check(principal.as_ref(), None, &[], "bash", &spoofed)
-                .unwrap_err()
-                .code,
-            NOT_PERMITTED
-        );
-    }
-    check(Some(&reserved("broca")), None, &[], "bash", &spoofed).unwrap();
 }
 
 #[test]

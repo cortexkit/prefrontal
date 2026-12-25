@@ -2202,8 +2202,7 @@ pub fn lineage_usage(snapshot: &LlmRunnerReadSnapshot) -> Option<BrocaUsage> {
     broca_usage_from_value(snapshot.lineage_state.usage.as_ref())
 }
 
-/// The session string Broca echoes back on tool-call routes for this session: the
-/// gather registry must be keyed by THIS form so record_evidence lookups match.
+/// The session string Broca echoes back on tool-call routes for this session.
 pub fn gather_wire_session(session_id: &str) -> String {
     crate::llm_runner_consumer::wrap_broca_session(session_id)
 }

@@ -393,7 +393,6 @@ async fn module_sidekick_reader_uses_request_parent_and_omits_codemode_only_for_
             },
             &test_route(None),
             repo.root(),
-            None,
         )
         .await
         .unwrap_or_else(|error| panic!("{}: {}", error.code, error.message));
@@ -445,7 +444,6 @@ async fn module_sidekick_reader_uses_request_parent_and_omits_codemode_only_for_
             },
             &test_route(None),
             repo.root(),
-            None,
         )
         .await
         .unwrap_or_else(|error| panic!("{}: {}", error.code, error.message));

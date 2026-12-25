@@ -1,13 +1,6 @@
 use prefrontal_process::Command;
 use std::io;
 
-pub(crate) fn bash() -> io::Result<Command> {
-    #[cfg(unix)]
-    return Ok(Command::new("bash"));
-    #[cfg(windows)]
-    return windows_bash(prefrontal_process::git_shells());
-}
-
 pub(crate) fn sh(unix_program: &str) -> io::Result<Command> {
     #[cfg(unix)]
     return Ok(Command::new(unix_program));
@@ -16,13 +9,6 @@ pub(crate) fn sh(unix_program: &str) -> io::Result<Command> {
         let _ = unix_program;
         windows_sh(prefrontal_process::git_shells())
     }
-}
-
-#[cfg(windows)]
-pub(crate) fn windows_bash(
-    shells: io::Result<impl std::borrow::Borrow<prefrontal_process::GitShells>>,
-) -> io::Result<Command> {
-    Ok(msys_shell(&shells?.borrow().bash))
 }
 
 #[cfg(windows)]

@@ -293,10 +293,6 @@ const LONG_HELD_OPS: &[LongHeldOp] = &[
         method: "tool_call.web_search",
         bound_ms: web_search_bound_ms,
     },
-    LongHeldOp {
-        method: "tool_call.bash",
-        bound_ms: || crate::module_bash::MAX_TIMEOUT_MS as i64,
-    },
     // A runner head's waiting calls hold their request for up to one wait
     // window. The pool sees only the tool name, so every `work` call takes a
     // long-held slot; the liveness label names the action, so only `wait`
@@ -950,14 +946,14 @@ mod tests {
     #[test]
     fn a_declared_long_op_is_not_warned_about_until_past_its_duration() {
         let reg = RequestLiveness::new();
-        let method = "tool_call.bash";
+        let method = "tool_call.sidekick";
         let allowance = RequestLiveness::stuck_allowance_ms(method);
         let review = reg.begin(method, 1, 1);
         reg.backdate_all_for_test(80_000);
         assert_eq!(
             reg.warn_overdue(5_000),
             0,
-            "an 80 s shell call is within its duration"
+            "an 80 s sidekick call is within its duration"
         );
         let snapshot = reg.snapshot();
         assert_eq!(snapshot["oldestInFlight"]["allowanceMs"], allowance);
@@ -1029,10 +1025,6 @@ mod tests {
         assert_eq!(
             tool(crate::web_search_relay::WEB_SEARCH_TOOL_NAME),
             ms(crate::web_search_relay::WEB_SEARCH_DEADLINE) + REPLY_MARGIN_MS
-        );
-        assert_eq!(
-            tool("bash"),
-            crate::module_bash::MAX_TIMEOUT_MS as i64 + REPLY_MARGIN_MS
         );
         // A runner head's `work wait`, `room_wait` and `meeting_wait` hold for one
         // wait window; other work actions keep the flat threshold.

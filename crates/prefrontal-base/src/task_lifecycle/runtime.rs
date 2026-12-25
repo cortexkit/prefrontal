@@ -375,19 +375,6 @@ pub async fn ingest_canonical_event(
                 self.store.clear_slot_prompt(&task.background_task_id, None, now).map_err(|error| ManagerOpError::store(error.to_string()))?;
             }
         }
-        let gather_attempts = self
-            .store
-            .list_open_gather_attempts()
-            .map_err(|error| ManagerOpError::store(error))?;
-        {
-            let mut map = self
-                .campaign.consult_gathers
-                .lock()
-                .expect("consult gather map poisoned");
-            for attempt in gather_attempts {
-                map.insert(gather_wire_session(&attempt.session_id), attempt.attempt_id);
-            }
-        }
         if detached > 0 {
             eprintln!("[{PREFRONTAL_MODULE_ID}] rehydrate: {detached} detached task(s) left dormant (await explicit resume)");
         }

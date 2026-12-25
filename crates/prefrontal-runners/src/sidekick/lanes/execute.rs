@@ -211,7 +211,6 @@ async fn run_session_with_plan<B: LaneBackend + ?Sized>(
                 route: route.clone(),
                 route_exclusions: Vec::new(),
                 binding: context.binding.clone(),
-                changed_text: None,
             },
         )
         .await;
@@ -1427,7 +1426,6 @@ async fn map_task<B: LaneBackend + ?Sized>(backend: &B, context: &TaskContext) -
                 route: route.clone(),
                 route_exclusions: Vec::new(),
                 binding: context.binding.clone(),
-                changed_text: None,
             },
         )
         .await;
@@ -1859,7 +1857,6 @@ async fn explore_task<B: LaneBackend + ?Sized>(backend: &B, context: &TaskContex
                 route: route.clone(),
                 route_exclusions: Vec::new(),
                 binding: context.binding.clone(),
-                changed_text: None,
             },
         )
         .await;

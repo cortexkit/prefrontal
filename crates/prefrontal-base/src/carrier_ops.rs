@@ -1,4 +1,4 @@
-//! Dispatch admission for scoped calls, plus core shell admission on every route.
+//! Dispatch admission for scoped calls.
 //!
 //! The daemon admits carriers to modules, not individual operations. This table
 //! narrows that admission before either core dispatch surface runs. It grants
@@ -43,24 +43,15 @@ const ALLOWLIST: &[(Carrier, &[Grant])] = &[
         &[
             Grant::Exact("role.describe"),
             Grant::CatalogTools,
-            // Core declares these tools for its Broca workers and internal
-            // research/merge/planning runs. Their handlers still enforce the
-            // task, gather, attempt and checkout boundaries.
+            // Core declares these tools for its Broca workers, sidekick readers
+            // and spec merges. Their handlers still enforce the task, attempt
+            // and checkout boundaries.
             Grant::Exact("ask"),
             Grant::Exact("notify"),
             Grant::Exact("sidekick"),
             Grant::Exact("knowhow"),
-            Grant::Exact("edit"),
-            Grant::Exact("bash"),
-            Grant::Exact("record_evidence"),
             Grant::Exact("emit_section"),
             Grant::Exact("git_history"),
-            // Sidekick lead and review sessions read their capture through
-            // core; the handler serves only sessions core bound a capture to.
-            Grant::Exact("changed_text"),
-            // A sidekick lead hands questions to readers through core; the
-            // handler serves only lead sessions core opened.
-            Grant::Exact("research"),
             // Sidekick readers read structured JSON through core's bounded reader
             // tool, served beside git_history to the same Broca reader sessions.
             Grant::Exact("read_json"),
@@ -224,8 +215,8 @@ pub fn is_worker_launch_operation(operation: &str) -> bool {
 }
 
 /// Admit using only the daemon-attested bind principal and scope stamp, never a
-/// principal claimed in params. Except for core's Broca-only shell, unscoped
-/// host-plugin calls retain their existing per-session principal selection.
+/// principal claimed in params. Unscoped host-plugin calls retain their
+/// existing per-session principal selection.
 pub fn check(
     principal: Option<&Principal>,
     stamp: Option<&ScopeStamp>,
@@ -246,18 +237,6 @@ pub fn check(
         return Err(ErrorBody::new(
             NOT_PERMITTED,
             "codemode run scopes require reserved:basal",
-        ));
-    }
-    // Core's legacy shell tool is for the daemon-attested Broca carrier only.
-    // Host plugins and ordinary local clients use their own shell provider;
-    // removing a scope must not turn core into an arbitrary process launcher.
-    if operation == "bash"
-        && !matches!(principal, Some(Principal::Reserved { module_id }) if module_id == "broca"
-            || module_id == "thalamus-harness" && stamp.is_some_and(|stamp| stamp.kind == subc_protocol::scope::ScopeKind::Worker))
-    {
-        return Err(ErrorBody::new(
-            NOT_PERMITTED,
-            "only an admitted worker runner may call core bash",
         ));
     }
     let Some(stamp) = stamp else {

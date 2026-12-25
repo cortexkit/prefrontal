@@ -554,10 +554,11 @@ fn core_catalog(
     relay_web_search: bool,
     legacy_submit: bool,
 ) -> Result<LanePlanFetch, String> {
-    let mut exclude = vec!["changed_text".to_owned()];
-    if !relay_web_search {
-        exclude.push(DIRECT_WEB_SEARCH.to_owned());
-    }
+    let exclude = if relay_web_search {
+        Vec::new()
+    } else {
+        vec![DIRECT_WEB_SEARCH]
+    };
     let served = crate::forwarding_provider::ServedTools::from_catalog_modules(modules);
     let base = crate::forwarding_provider::answer_catalog(
         &json!({
@@ -727,15 +728,8 @@ fn string_tags(value: &Value) -> Vec<String> {
         .collect()
 }
 
-/// Select read-only tools, excluding session-owned capture state.
+/// Select read-only tools.
 pub fn select_reader_tools(modules: &[Value]) -> Result<Vec<Value>, ManagerOpError> {
-    select_reader_tools_excluding(modules, &[crate::changed_text::TOOL_NAME])
-}
-
-fn select_reader_tools_excluding(
-    modules: &[Value],
-    core_excluded: &[&str],
-) -> Result<Vec<Value>, ManagerOpError> {
     use crate::forwarding_provider::{answer_catalog, ServedTools, PRESET_READER};
     let mut selected = Vec::new();
     for module in modules {
@@ -768,7 +762,7 @@ fn select_reader_tools_excluding(
     }
     let catalog: cortexkit_role_tool_provider::catalog::CatalogAnswer = serde_json::from_value(
         answer_catalog(
-            &json!({"preset":PRESET_READER,"params":{"exclude":core_excluded}}),
+            &json!({"preset":PRESET_READER,"params":{}}),
             &ServedTools::from_catalog_modules(&[]),
         )
         .expect("core reader catalog request is valid"),

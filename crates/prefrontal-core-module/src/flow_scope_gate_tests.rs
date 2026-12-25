@@ -144,7 +144,7 @@ async fn a_flow_scope_is_refused_a_tool_call() {
     let (handler, _) = bind_identity_tests::initialized_handler_at();
     let mut module = ModuleHarness::start(|_| handler.clone(), std::iter::empty()).await;
     let route = bind_flow_route(&mut module, 401, tool_provider()).await;
-    for tool in ["git_history", "edit", "bash", "sidekick", "read_json"] {
+    for tool in ["git_history", "sidekick", "read_json"] {
         let corr = module
             .send_request(
                 route,

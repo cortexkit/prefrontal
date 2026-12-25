@@ -23,9 +23,9 @@ use std::time::Instant;
 mod wait;
 
 /// Inserted between the retained head and tail when output exceeds its byte budget.
-pub const OUTPUT_TRUNCATION_MARKER: &str = "\n[CORE_BASH_OUTPUT_TRUNCATED]\n";
+pub const OUTPUT_TRUNCATION_MARKER: &str = "\n[the middle of the output is left out]\n";
 
-/// Captured stdout followed by stderr, preserving the shell tool's original text ordering.
+/// Captured stdout followed by stderr.
 #[derive(Debug)]
 pub struct CapturedOutput {
     pub output: Vec<u8>,
@@ -293,29 +293,15 @@ pub(crate) fn is_pending(error: &io::Error) -> bool {
 /// Memory is bounded by two `cap`-byte stream buffers, one `cap`-byte result and a
 /// fixed read buffer; it never depends on how many bytes the child produces.
 pub fn run_bounded_capture(
-    command: Command,
-    deadline: Instant,
-    cap: usize,
-) -> Result<CapturedOutput, String> {
-    run_bounded_capture_checked(command, deadline, cap, || true)
-}
-
-/// `continue_work` is called by the process supervisor, including before spawn.
-/// It must not block indefinitely while a child needs to be stopped.
-pub fn run_bounded_capture_checked(
     mut command: Command,
     deadline: Instant,
     cap: usize,
-    mut continue_work: impl FnMut() -> bool,
 ) -> Result<CapturedOutput, String> {
     if cap < OUTPUT_TRUNCATION_MARKER.len() {
         return Err("output cap is smaller than the truncation marker".into());
     }
     let mut stdout_bytes = HeadTail::new(cap);
     let mut stderr_bytes = HeadTail::new(cap);
-    if !continue_work() {
-        return Err("The command was stopped because its tool call was cancelled.".into());
-    }
     if Instant::now() >= deadline {
         return Ok(captured_output(
             &stdout_bytes,
@@ -407,10 +393,6 @@ pub fn run_bounded_capture_checked(
                     return Err(error.to_string());
                 }
             }
-        }
-        if !continue_work() {
-            kill_and_reap(child);
-            return Err("The command was stopped because its tool call was cancelled.".into());
         }
         if !progress {
             if let Err(error) = wait.idle(
@@ -778,7 +760,7 @@ mod tests {
             stdout.push(&stdout_raw);
             stderr.push(&stderr_raw);
             let result = captured_output(&stdout, &stderr, 65, None, false);
-            let marker = b"\n[CORE_BASH_OUTPUT_TRUNCATED]\n";
+            let marker = b"\n[the middle of the output is left out]\n";
             let head = (65 - marker.len()) / 2;
             let tail = 65 - marker.len() - head;
             assert_eq!(

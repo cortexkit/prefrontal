@@ -1,18 +1,13 @@
-use prefrontal_core::consult::store::ConsultStore;
-use prefrontal_core::consult::{ConsultSnapshot, FenceOutcome, WriteOnceOutcome};
+use prefrontal_core::consult::ConsultSnapshot;
 use prefrontal_core::work_graph::types::ENVIRONMENT_FAULT_REPROBE_MS;
 use serde_json::Value;
 
-use crate::gather_evidence::{
-    runtime::consult_gather_registry_context, validation::EvidenceRuntimeError,
-    ConsultGatherRegistryContext,
-};
 use prefrontal_base::clock::now_ms;
 use prefrontal_base::op_error::ManagerOpError;
 use prefrontal_base::schedule_driver_contract::{self, RecoveryRearmSite};
 use prefrontal_core::MODULE_ID as PREFRONTAL_MODULE_ID;
 
-use super::{CampaignEvidenceCx, CampaignService, OwnedCampaignCx};
+use super::{CampaignService, OwnedCampaignCx};
 
 impl crate::spec::SpecCtx for CampaignService {
     fn spec_dispatch_reprobe_delay_ms(&self) -> i64 {
@@ -108,100 +103,6 @@ impl crate::spec::SpecRecoverySeam for OwnedCampaignCx {
     }
 }
 
-impl crate::gather_evidence::GatherEvidenceConsultSeam for CampaignEvidenceCx<'_> {
-    fn consult_gather_attempt_id(&self, session_id: &str) -> Option<String> {
-        self.service
-            .consult_gathers
-            .lock()
-            .expect("consult gather map poisoned")
-            .get(session_id)
-            .cloned()
-    }
-
-    fn consult_gather_context(
-        &self,
-        attempt_id: &str,
-    ) -> Result<ConsultGatherRegistryContext, EvidenceRuntimeError> {
-        let attempt = self
-            .ports
-            .store()
-            .get_llm_attempt(attempt_id)
-            .map_err(|error| EvidenceRuntimeError::Invalid(error.to_string()))?
-            .ok_or_else(|| EvidenceRuntimeError::NoActiveGather(attempt_id.to_string()))?;
-        consult_gather_registry_context(&attempt)
-    }
-
-    fn reject_consult_evidence_canary(
-        &self,
-        attempt_id: &str,
-        tool_call_key: &str,
-        now: i64,
-    ) -> Result<u32, EvidenceRuntimeError> {
-        self.ports
-            .store()
-            .observe_evidence_tool_call(attempt_id, tool_call_key, now)
-            .map_err(|error| EvidenceRuntimeError::Invalid(error.to_string()))?;
-        let _ =
-            self.ports
-                .store()
-                .settle_evidence_tool_call(attempt_id, tool_call_key, "failed", now);
-        Ok(1)
-    }
-}
-
-impl crate::gather_evidence::GatherEvidenceEffectsSeam for CampaignEvidenceCx<'_> {
-    fn observe_evidence_tool_call(
-        &self,
-        attempt_id: &str,
-        tool_call_key: &str,
-        now: i64,
-    ) -> Result<(), EvidenceRuntimeError> {
-        self.ports
-            .store()
-            .observe_evidence_tool_call(attempt_id, tool_call_key, now)
-            .map(|_| ())
-            .map_err(|error| EvidenceRuntimeError::Invalid(error.to_string()))
-    }
-
-    fn append_evidence_staging(
-        &self,
-        attempt_id: &str,
-        staging_key: &str,
-        unit_json: &str,
-        now: i64,
-    ) -> Result<crate::gather_evidence::GatherEvidenceStagingAppend, EvidenceRuntimeError> {
-        match self
-            .ports
-            .store()
-            .append_evidence_staging(attempt_id, staging_key, unit_json, now)
-            .map_err(|error| EvidenceRuntimeError::Invalid(error.to_string()))?
-        {
-            FenceOutcome::Applied(WriteOnceOutcome::Inserted(row))
-            | FenceOutcome::Applied(WriteOnceOutcome::ExistingIdentical(row))
-            | FenceOutcome::Applied(WriteOnceOutcome::ExistingMismatch(row)) => Ok(
-                crate::gather_evidence::GatherEvidenceStagingAppend::Stored {
-                    staging_seq: row.staging_seq,
-                },
-            ),
-            FenceOutcome::Lost => Ok(crate::gather_evidence::GatherEvidenceStagingAppend::Lost),
-        }
-    }
-
-    fn settle_evidence_tool_call(
-        &self,
-        attempt_id: &str,
-        tool_call_key: &str,
-        state: &str,
-        now: i64,
-    ) -> Result<(), EvidenceRuntimeError> {
-        self.ports
-            .store()
-            .settle_evidence_tool_call(attempt_id, tool_call_key, state, now)
-            .map(|_| ())
-            .map_err(|error| EvidenceRuntimeError::Invalid(error.to_string()))
-    }
-}
-
 impl crate::consult::ConsultDriveSeam for OwnedCampaignCx {
     async fn run_consult_drive_seam(&self, consult_id: String) {
         self.service
@@ -244,5 +145,3 @@ impl crate::consult::ConsultRecoverySeam for OwnedCampaignCx {
             .await
     }
 }
-
-impl crate::gather_evidence::GatherEvidenceCtx for CampaignEvidenceCx<'_> {}

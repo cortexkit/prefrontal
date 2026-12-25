@@ -118,10 +118,6 @@ async fn a_lane_waits_through_three_hours_of_dated_quota_refusals_then_answers()
                 per_file_bytes: 1024,
                 total_bytes: 1024,
             },
-            pages: crate::changed_text::PageLimits {
-                per_file_bytes: 1024,
-                per_call_bytes: 1024,
-            },
             hunk_budget_tokens: 100,
             max_groups: 1,
             map_inline_tokens: None,

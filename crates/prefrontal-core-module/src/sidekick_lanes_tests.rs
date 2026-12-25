@@ -153,7 +153,6 @@ async fn every_review_group_and_retry_binds_a_distinct_session_to_its_task_posit
                     decision_id: None,
                 },
                 root.clone(),
-                None,
             )
             .await
             .unwrap_or_else(|error| panic!("{}: {}", error.code, error.message));
@@ -491,7 +490,6 @@ async fn session_history_uses_its_binding_and_refuses_late_calls_after_revocatio
     let (binding, _) = manager.sidekick_tools.bind(
         "sidekick-history".into(),
         alternate.root(),
-        None,
         Lane::Explore,
         "sidekick-history-request".into(),
         1,
@@ -573,7 +571,6 @@ async fn map_and_explore_history_refuse_other_checkouts_until_a_separate_task_bi
         let (_binding, _) = manager.sidekick_tools.bind(
             session.clone(),
             caller.root(),
-            None,
             lane,
             "sidekick-bound-history".into(),
             1,
@@ -629,7 +626,6 @@ async fn map_and_explore_history_refuse_other_checkouts_until_a_separate_task_bi
     let (_binding, _) = manager.sidekick_tools.bind(
         "sidekick-linked-task".into(),
         linked.clone(),
-        None,
         Lane::Explore,
         "sidekick-linked-task-request".into(),
         1,
@@ -667,7 +663,6 @@ async fn a_submit_through_core_is_handed_to_the_lane_once() {
         let (_binding, tools) = manager.sidekick_tools.bind(
             session.clone(),
             repo.root(),
-            None,
             lane,
             "sidekick-submit-handoff".into(),
             1,
@@ -1221,7 +1216,6 @@ async fn a_sibling_checkout_root_reads_and_cites_while_another_workspace_is_refu
     let (_binding, _) = manager.sidekick_tools.bind(
         "sidekick-sibling-reader".into(),
         first.binding.clone(),
-        None,
         Lane::Explore,
         call.request_id.clone(),
         1,
@@ -1341,7 +1335,6 @@ async fn reader_uses_its_worktree_when_relative_path_starts_with_a_registered_ro
     let (_binding, _) = manager.sidekick_tools.bind(
         session.into(),
         context.binding,
-        None,
         Lane::Explore,
         call.request_id.clone(),
         1,
@@ -2070,7 +2063,6 @@ async fn map_and_explore_worktree_roots_read_and_cite_the_linked_checkout() {
         let (_binding, _) = manager.sidekick_tools.bind(
             session.clone(),
             context.binding.clone(),
-            None,
             task.lane(),
             call.request_id.clone(),
             position,
@@ -2238,7 +2230,6 @@ async fn actual_lane_sends_preserve_selected_auth_and_gate_account_ownership() {
                 route,
                 route_exclusions: Vec::new(),
                 binding: root,
-                changed_text: None,
             })
             .await
             .unwrap_or_else(|error| panic!("{}: {}", error.code, error.message));
@@ -2373,7 +2364,6 @@ async fn declared_select_sidekick_lanes_and_followups_keep_the_same_launch_ident
                     route,
                     route_exclusions: Vec::new(),
                     binding: root,
-                    changed_text: None,
                 })
                 .await
                 .unwrap_or_else(|error| panic!("{}: {}", error.code, error.message));
@@ -2438,7 +2428,6 @@ async fn event_completion(publish_end: bool) {
             route: test_route(None),
             route_exclusions: Vec::new(),
             binding: root,
-            changed_text: None,
         })
         .await
         .unwrap_or_else(|error| panic!("{}: {}", error.code, error.message));
@@ -2478,7 +2467,6 @@ async fn stopping_the_call_revokes_bindings_before_lane_handlers_finish() {
         .bind(
             "sidekick-session".into(),
             PathBuf::from("/bound"),
-            None,
             Lane::Map,
             "sidekick-revocation".into(),
             1,
@@ -2500,7 +2488,6 @@ async fn stopping_the_call_revokes_bindings_before_lane_handlers_finish() {
         .bind(
             "sidekick-late".into(),
             PathBuf::from("/bound"),
-            None,
             Lane::Map,
             "sidekick-revocation".into(),
             2
@@ -2702,7 +2689,7 @@ async fn exhausted_lane_account_reports_its_reset_without_charging_model_health(
     };
     let route = backend.select_route(slot, Vec::new()).await.unwrap();
     let session = backend
-        .open(SessionKind { slot, attempt: 1 }, &route, root, None)
+        .open(SessionKind { slot, attempt: 1 }, &route, root)
         .await
         .unwrap_or_else(|error| panic!("{}: {}", error.code, error.message));
     let reset = now_ms() + 3 * 24 * 60 * 60_000;
@@ -2767,7 +2754,7 @@ async fn kimi_limit_sidekick_samples_settle_neutrally_for_each_lane_and_holder()
                 };
                 let route = backend.select_route(slot, Vec::new()).await.unwrap();
                 let mut session = backend
-                    .open(SessionKind { slot, attempt: 1 }, &route, root, None)
+                    .open(SessionKind { slot, attempt: 1 }, &route, root)
                     .await
                     .unwrap_or_else(|e| panic!("{}: {}", e.code, e.message));
                 session.journal.turns.push(lane_resume::Turn {
@@ -2835,7 +2822,7 @@ async fn billing_refused_lane_reports_the_frozen_credential_to_routing() {
     };
     let route = backend.select_route(slot, Vec::new()).await.unwrap();
     let session = backend
-        .open(SessionKind { slot, attempt: 1 }, &route, root, None)
+        .open(SessionKind { slot, attempt: 1 }, &route, root)
         .await
         .unwrap_or_else(|error| panic!("{}: {}", error.code, error.message));
     let error =
@@ -2891,7 +2878,7 @@ async fn check_admission_reports_sidekick_settlement(compact_before_report: bool
         };
         let route = backend.select_route(slot, Vec::new()).await.unwrap();
         let mut session = backend
-            .open(SessionKind { slot, attempt: 1 }, &route, root.clone(), None)
+            .open(SessionKind { slot, attempt: 1 }, &route, root.clone())
             .await
             .unwrap_or_else(|error| panic!("{}: {}", error.code, error.message));
         session.journal.turns.push(lane_resume::Turn {
@@ -3280,7 +3267,6 @@ async fn call_stop_cancels_every_active_lane_run_and_revokes_their_tools() {
             route: test_route(None),
             route_exclusions: Vec::new(),
             binding: root.clone(),
-            changed_text: None,
         })
         .await
         .unwrap_or_else(|error| panic!("{}: {}", error.code, error.message));
@@ -3295,7 +3281,6 @@ async fn call_stop_cancels_every_active_lane_run_and_revokes_their_tools() {
             route: test_route(None),
             route_exclusions: Vec::new(),
             binding: root,
-            changed_text: None,
         })
         .await
         .unwrap_or_else(|error| panic!("{}: {}", error.code, error.message));
@@ -3463,7 +3448,6 @@ async fn map_session_tools_have_submit_without_web_or_code_search_and_no_web_bin
     }
     assert!(!names.contains(&"web_search"), "{names:?}");
     assert!(!names.contains(&"code_search"), "{names:?}");
-    assert!(!names.contains(&"changed_text"), "{names:?}");
     assert_eq!(
         tools
             .map
@@ -3490,7 +3474,6 @@ async fn map_session_tools_have_submit_without_web_or_code_search_and_no_web_bin
             },
             &test_route(None),
             root,
-            None,
         )
         .await
         .expect("map session opens");
@@ -3506,7 +3489,7 @@ async fn map_session_tools_have_submit_without_web_or_code_search_and_no_web_bin
 }
 
 #[tokio::test]
-async fn explore_session_tools_have_submit_and_search_without_changed_text() {
+async fn explore_session_tools_have_submit_and_search() {
     use crate::sidekick::lanes::explore as explore_lane;
     let event = sidekick_event_runner(Duration::ZERO, Duration::ZERO, "unused");
     *event.description.lock().unwrap() = plans_description();
@@ -3555,7 +3538,6 @@ async fn explore_session_tools_have_submit_and_search_without_changed_text() {
     ] {
         assert!(names.contains(&required), "{names:?} missing {required}");
     }
-    assert!(!names.contains(&"changed_text"), "{names:?}");
     assert_eq!(
         tools
             .explore
@@ -3591,7 +3573,6 @@ async fn explore_session_tools_have_submit_and_search_without_changed_text() {
             },
             &test_route(None),
             root,
-            None,
         )
         .await
         .expect("explore session opens");
@@ -3601,7 +3582,6 @@ async fn explore_session_tools_have_submit_and_search_without_changed_text() {
         .filter_map(|tool| tool["name"].as_str())
         .collect();
     assert!(declared.contains(&"submit"), "{declared:?}");
-    assert!(!declared.contains(&"changed_text"), "{declared:?}");
     drop(session);
 }
 
@@ -3833,7 +3813,6 @@ async fn sidekick_non_broca_run_end_wakes_the_lane_via_subscription_before_the_p
             route,
             route_exclusions: Vec::new(),
             binding: root,
-            changed_text: None,
         })
         .await
         .unwrap();
@@ -3923,7 +3902,7 @@ async fn assert_sidekick_placement(
     };
     let route = backend.select_route(slot, Vec::new()).await.unwrap();
     let mut session = backend
-        .open(SessionKind { slot, attempt: 1 }, &route, root, None)
+        .open(SessionKind { slot, attempt: 1 }, &route, root)
         .await
         .unwrap_or_else(|error| panic!("{}: {}", error.code, error.message));
     assert_eq!(session.consumer.runner_name(), placement.module);
@@ -4977,17 +4956,12 @@ async fn an_explore_lane_plan_names_reader_tools_submit_search_and_codemode() {
     assert_eq!(core["preset"], "reader");
     assert_eq!(core["params"]["submit"], "explore");
     assert_eq!(core["params"]["relay_web_search"], true);
-    assert!(core["params"]["exclude"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|name| name == "changed_text"));
+    assert_eq!(core["params"]["exclude"], json!([]));
     let core_names = composed_names(plan, prefrontal_core::MODULE_ID);
     for name in ["git_history", "read_json", "submit", "web_search"] {
         assert!(core_names.contains(&name), "{core_names:?} missing {name}");
     }
     assert!(!core_names.contains(&"code_search"), "{core_names:?}");
-    assert!(!core_names.contains(&"changed_text"), "{core_names:?}");
     let search = plan_provider(plan, "plexus");
     assert_eq!(search["preset"], "reader");
     assert_eq!(search["params"], json!({}));
@@ -5051,7 +5025,6 @@ async fn lane_search_discovery_uses_lane_scope() {
             },
             &test_route(None),
             root.clone(),
-            None,
         )
         .await
         .unwrap_or_else(|error| panic!("{}: {}", error.code, error.message));
@@ -5147,7 +5120,6 @@ async fn sidekick_first_send_names_the_app_server_as_a_reader_only() {
             },
             &test_route(None),
             root,
-            None,
         )
         .await
         .unwrap_or_else(|error| panic!("{}: {}", error.code, error.message));
@@ -5230,7 +5202,7 @@ async fn assert_sidekick_review_reader_fallback(
     };
     let route = backend.select_route(slot, Vec::new()).await.unwrap();
     let mut review = backend
-        .open(SessionKind { slot, attempt: 1 }, &route, root, None)
+        .open(SessionKind { slot, attempt: 1 }, &route, root)
         .await
         .unwrap_or_else(|error| panic!("{}: {}", error.code, error.message));
     assert_eq!(review.scope.is_some(), third_party);
@@ -5328,7 +5300,6 @@ async fn a_scoped_explore_lane_sends_a_plan_and_no_inline_tools() {
             },
             &test_route(None),
             root,
-            None,
         )
         .await
         .unwrap_or_else(|error| panic!("{}: {}", error.code, error.message));
@@ -5480,7 +5451,6 @@ async fn a_map_lane_without_codemode_still_sends_a_scoped_plan() {
             },
             &test_route(None),
             root,
-            None,
         )
         .await
         .unwrap_or_else(|error| panic!("{}: {}", error.code, error.message));
@@ -5563,7 +5533,6 @@ async fn a_map_lane_without_a_scope_never_sends_repository_tools_unscoped() {
             },
             &test_route(None),
             root,
-            None,
         )
         .await
         .err()
