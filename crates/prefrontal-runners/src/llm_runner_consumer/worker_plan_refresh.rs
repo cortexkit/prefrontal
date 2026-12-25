@@ -177,7 +177,7 @@ pub async fn compose_session_until(
     let preflighter =
         crate::fetch_plan::production::head_preflighter(connection_file, &machine_id, scope)
             .with_hook_policy(hook_policy)
-            .with_runner_groups(consumer.declared_groups().await)
+            .with_runner(&consumer.runner_name(), consumer.declared_groups().await)
             .with_app_server_state(app_server_state)
             .with_required_capabilities(inherited.without_tools(&modules));
     if let Some((task, catalog_role)) = catalog_role {

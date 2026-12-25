@@ -342,6 +342,55 @@ async fn a_fixed_module_comes_into_the_plans_of_the_fonsos_that_lack_it() {
     assert!(process(4).await.is_empty());
 }
 
+/// An update breaks the list in the module's manifest, and the next one mends
+/// it. The Fonsos that have the module keep their plans. Those that lack it get
+/// it from the readable list alone, without a new session or a message.
+#[tokio::test(start_paused = true)]
+async fn a_list_that_can_be_read_again_brings_the_module_into_the_plans() {
+    use crate::module_permissions::{pass, State};
+    use crate::runner_head_runtime::Returns;
+
+    for had_it in [true, false] {
+        let chat = Chat::new();
+        let (state, mut returns) = (State::default(), Returns::default());
+        let mut process = async |spawn: u64, readable: bool| {
+            chat.backend.list(Some("running"));
+            {
+                let mut listed = chat.backend.listed.lock().unwrap();
+                listed[0]["spawn"] = json!(spawn);
+                if !readable {
+                    listed[0]["hooks"] = json!({"malformed":"hooks[0].ops is missing"});
+                }
+            }
+            crate::fetch_plan::module_hooks::policy::list_for_tests(
+                chat.manager.connection_file(),
+                chat.backend.catalog(),
+            );
+            pass(&chat.manager, &state, "example-mac", &mut returns)
+                .await
+                .unwrap();
+            chat.manager.take_runner_head_recompose_requests_for_test()
+        };
+        if had_it {
+            assert_eq!(process(1, true).await, chat.heads);
+            chat.refresh().await;
+        }
+        assert_eq!(chat.hooked(), had_it);
+        let sent = chat.sent();
+
+        assert_eq!(process(2, false).await, chat.heads);
+        let passes = chat.refresh().await;
+        assert!(passes.unreachable.is_empty(), "asking again can't help");
+        assert_eq!(chat.hooked(), had_it, "they keep the plan they have");
+        assert_eq!(chat.sent(), sent);
+        assert!(process(2, false).await.is_empty(), "nothing changed");
+
+        assert_eq!(process(3, true).await, chat.heads);
+        assert_eq!(chat.refresh().await.refreshed, chat.heads);
+        assert!(chat.hooked());
+    }
+}
+
 #[tokio::test]
 async fn a_removed_yes_leaves_the_plans_at_once() {
     let chat = Chat::new();

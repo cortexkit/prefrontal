@@ -1308,6 +1308,8 @@ pub struct Preflighter<P> {
     /// Whose hooks may be in the plan. Without an answer of the person that is
     /// CortexKit's own modules alone.
     pub(super) hook_policy: Arc<super::module_hooks::HookPolicy>,
+    /// The module id of the session's runner.
+    pub(super) runner: String,
     /// The capability groups that the session's runner declares. `None` while
     /// they aren't known; then no module is checked against them.
     pub(super) runner_groups: Option<Vec<String>>,
@@ -1351,6 +1353,7 @@ impl<P: PreflightPort> Preflighter<P> {
             system_text_preset_required: None,
             required_capabilities: Default::default(),
             hook_policy: Default::default(),
+            runner: String::new(),
             runner_groups: None,
             required_fetches: RequiredFetches::default(),
             left_out: Default::default(),
@@ -1411,9 +1414,10 @@ impl<P: PreflightPort> Preflighter<P> {
         self
     }
 
-    /// The groups of the runner that the plan is for, see
+    /// The runner that the plan is for: its module id, and its groups from
     /// [`declared_groups`](crate::runner_head::declared_groups).
-    pub fn with_runner_groups(mut self, groups: Option<Vec<String>>) -> Self {
+    pub fn with_runner(mut self, runner: &str, groups: Option<Vec<String>>) -> Self {
+        self.runner = runner.to_owned();
         self.runner_groups = groups;
         self
     }

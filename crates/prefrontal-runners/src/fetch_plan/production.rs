@@ -1501,10 +1501,17 @@ fn check_allowed(spec: &PlanSpec, modules: &[Value], module: &str) -> Result<(),
             return Ok(());
         }
         Some(Err(unserved)) => unserved,
-        // Only running modules are listed here.
-        None => Unserved::new(&tag)
-            .by(module)
-            .because(UnservedReason::NotAnswering),
+        // Only running modules are listed here. One that crashed answers when it
+        // runs again, but not when its list can't be read.
+        None => {
+            let policy = spec.module_hooks.policy.as_ref();
+            let unreadable = policy.is_some_and(|policy| policy.is_unreadable(module));
+            Unserved::new(&tag).by(module).because(if unreadable {
+                UnservedReason::AnswerUnusable
+            } else {
+                UnservedReason::NotAnswering
+            })
+        }
     };
     Err(ComposeError::RequiredCapabilityUnserved(unserved))
 }

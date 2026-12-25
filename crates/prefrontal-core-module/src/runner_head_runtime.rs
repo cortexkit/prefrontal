@@ -3187,7 +3187,7 @@ impl ManagerRuntime {
             head_scope.clone(),
         )
         .with_hook_policy(hook_policy)
-        .with_runner_groups(crate::runner_head::declared_groups(describe))
+        .with_runner(runner_module, crate::runner_head::declared_groups(describe))
         .with_app_server_state(app_server_state)
         .with_accepted_head(accepted_head)
         .with_catalog_model(model.plan_model())

@@ -1,5 +1,6 @@
 //! A step-transform provider whose answer breaks the contract, and one that
 //! needs a capability group which the runner doesn't declare.
+//! What compositions found stays known for the Permissions page.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -11,6 +12,7 @@ use serde_json::{json, Value};
 use super::*;
 use crate::catalog_follower::RawCatalog;
 use crate::fetch_plan::{
+    module_hooks::problems::{forget, forget_others, known, note},
     plan::{build_plan, ComposedTool, PlanSpec, RunnerCapabilities, ToolItem},
     preflight::ManifestCache,
     production::{add_allowed_modules, add_catalog_worker_hooks, ComposeError},
@@ -90,6 +92,9 @@ const SESSIONS: [Session; 5] = [
 /// A computer on which the person allowed one module to append to messages.
 struct Computer {
     module: &'static str,
+    allowed: ModuleHookPermission,
+    /// The module in the service's list.
+    entry: Value,
     preflighter: Preflighter<Module>,
 }
 
@@ -108,20 +113,34 @@ impl Computer {
         };
         let mut entry = Self::entry(module);
         entry["hooks"] = hooks;
-        let catalog = RawCatalog {
-            modules: vec![entry],
-            complete: Some(true),
-        };
         let preflighter = Preflighter::new(
             Arc::new(ManifestCache::new()),
             Module(Mutex::new(None)),
             "machine",
-        )
-        .with_hook_policy(Arc::new(HookPolicy::new(vec![allowed], &catalog)));
-        Self {
+        );
+        let computer = Self {
             module,
+            allowed,
+            entry,
             preflighter,
-        }
+        };
+        computer.listed(|_| ())
+    }
+
+    /// Change the module's entry in the service's list.
+    fn listed(mut self, change: impl FnOnce(&mut Value)) -> Self {
+        change(&mut self.entry);
+        let catalog = RawCatalog {
+            modules: vec![self.entry.clone()],
+            complete: Some(true),
+        };
+        let policy = HookPolicy::new(vec![self.allowed.clone()], &catalog);
+        self.preflighter = self.preflighter.with_hook_policy(Arc::new(policy));
+        self
+    }
+
+    fn problem(&self) -> Option<UnservedReason> {
+        known(&self.preflighter.hook_policy, self.module).map(|problem| problem.reason)
     }
 
     fn entry(module: &str) -> Value {
@@ -129,9 +148,13 @@ impl Computer {
             "capabilities":{"provides":[STEP_TRANSFORM_PROVIDES]}})
     }
 
-    fn runner(mut self, groups: Option<&[&str]>) -> Self {
+    fn runner(self, groups: Option<&[&str]>) -> Self {
+        self.on("broca", groups)
+    }
+
+    fn on(mut self, runner: &str, groups: Option<&[&str]>) -> Self {
         let groups = groups.map(|groups| groups.iter().map(|&group| group.into()).collect());
-        self.preflighter = self.preflighter.with_runner_groups(groups);
+        self.preflighter = self.preflighter.with_runner(runner, groups);
         self
     }
 
@@ -163,7 +186,8 @@ impl Computer {
 
     async fn compose(&self, session: Session) -> Result<PlanSpec, ComposeError> {
         let mut spec = Self::bare();
-        let modules = [Self::entry(self.module)];
+        let mut modules = vec![self.entry.clone()];
+        modules.retain(|entry| entry["state"] == "running");
         let (root, preflighter) = (Path::new("/project"), &self.preflighter);
         let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
         let allowed = async |kind, new_chat, spec: &mut PlanSpec| {
@@ -248,6 +272,57 @@ async fn an_unusable_answer_leaves_out_a_module_that_no_session_waits_for() {
     let computer = Computer::new("unusable-passes", "pass");
     for (description, declaration) in unusable() {
         computer.answers(description, declaration);
+        for session in SESSIONS {
+            let spec = computer.compose(session).await.unwrap();
+            assert_eq!(plan(&spec), plan(&Computer::bare()), "{session:?}");
+            assert_eq!(
+                spec.step_transform_omissions[computer.module],
+                UnservedReason::AnswerUnusable.into(),
+                "{session:?}"
+            );
+        }
+    }
+}
+
+/// The service couldn't read the list, or Prefrontal can't.
+fn unreadable_lists() -> [Value; 2] {
+    [
+        json!({"malformed":"hooks[0].hook is unknown"}),
+        json!([{"hook":"pre_turn","ops":[]}]),
+    ]
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_unreadable_list_refuses_every_session_that_waits_for_the_module() {
+    let started = tokio::time::Instant::now();
+    for hooks in unreadable_lists() {
+        for state in ["running", "failed"] {
+            // The person allowed the version before this one.
+            let computer = Computer::new("unreadable-waited", "refuse").listed(|entry| {
+                entry["hooks"] = hooks.clone();
+                entry["state"] = json!(state);
+            });
+            // A good answer doesn't help: nobody asks for it.
+            computer.declares(&[], &[appends("refuse")]);
+            for session in SESSIONS {
+                let unserved = computer.refused(session).await;
+                assert_eq!(
+                    unserved.detail(),
+                    computer.detail("answer_unusable"),
+                    "{session:?}: {state} {hooks}"
+                );
+            }
+        }
+    }
+    assert_eq!(started.elapsed(), Duration::ZERO);
+}
+
+#[tokio::test]
+async fn an_unreadable_list_leaves_out_a_module_that_no_session_waits_for() {
+    for hooks in unreadable_lists() {
+        let computer = Computer::new("unreadable-passes", "pass")
+            .listed(|entry| entry["hooks"] = hooks.clone());
+        computer.declares(&[], &[appends("pass")]);
         for session in SESSIONS {
             let spec = computer.compose(session).await.unwrap();
             assert_eq!(plan(&spec), plan(&Computer::bare()), "{session:?}");
@@ -499,4 +574,157 @@ fn every_recorded_runner_declares_what_magic_context_needs() {
         );
     }
     assert!(runners > 50, "only {runners} recorded runners were found");
+}
+
+#[tokio::test]
+async fn a_problem_is_known_until_a_composition_has_the_hooks() {
+    let computer = Computer::new("problem-composed", "pass").runner(Some(&["plans"]));
+    let chat = Session::RefreshedChat;
+    assert_eq!(computer.problem(), None, "nothing was composed yet");
+    computer.compose(chat).await.unwrap();
+    assert_eq!(computer.problem(), Some(UnservedReason::NotAnswering));
+    computer.answers(json!({}), json!({}));
+    computer.compose(chat).await.unwrap();
+    assert_eq!(computer.problem(), Some(UnservedReason::AnswerUnusable));
+    computer.declares(&["later_group"], &[appends("pass")]);
+    computer.compose(chat).await.unwrap();
+    assert_eq!(computer.problem(), Some(UnservedReason::RunnerLacksGroup));
+
+    let rows = prefrontal_core::held_memory::HeldReport::of_process().into_rows();
+    let row = rows
+        .iter()
+        .find(|row| row.name == "plan.module_hook_problems")
+        .expect("the memory report lists them");
+    assert!(row.entries > 0 && row.bytes > 0, "{row:?}");
+
+    computer.declares(&["plans"], &[appends("pass")]);
+    let spec = computer.compose(chat).await.unwrap();
+    assert!(plan(&spec).contains(computer.module));
+    assert_eq!(computer.problem(), None);
+}
+
+#[tokio::test]
+async fn a_runner_that_lacks_a_group_keeps_the_problem_while_another_one_has_it() {
+    let lacks: Option<&[&str]> = Some(&["plans"]);
+    let has: Option<&[&str]> = Some(&["plans", "later_group"]);
+    let mut computer = Computer::new("problem-two-runners", "pass");
+    computer.declares(&["later_group"], &[appends("pass")]);
+    for (runner, groups, problem) in [
+        ("opencode", has, None),
+        ("broca", lacks, Some(UnservedReason::RunnerLacksGroup)),
+        ("opencode", has, Some(UnservedReason::RunnerLacksGroup)),
+        ("broca", lacks, Some(UnservedReason::RunnerLacksGroup)),
+        ("opencode", has, Some(UnservedReason::RunnerLacksGroup)),
+        // An update of the runner.
+        ("broca", has, None),
+    ] {
+        computer = computer.on(runner, groups);
+        computer.compose(Session::Worker).await.unwrap();
+        assert_eq!(computer.problem(), problem, "{runner} {groups:?}");
+        if problem.is_some() {
+            let known = known(&computer.preflighter.hook_policy, computer.module).unwrap();
+            assert!(known.text.contains("Model Runner"), "{}", known.text);
+            assert!(!known.text.contains("opencode"), "{}", known.text);
+        }
+    }
+
+    // That the module doesn't answer has nothing to do with the runner.
+    let policy = &computer.preflighter.hook_policy;
+    note(
+        policy,
+        computer.module,
+        "broca",
+        Err(UnservedReason::NotAnswering),
+    );
+    assert_eq!(computer.problem(), Some(UnservedReason::NotAnswering));
+    note(policy, computer.module, "opencode", Ok(()));
+    assert_eq!(computer.problem(), None);
+}
+
+#[test]
+fn every_reason_that_a_person_can_act_on_is_a_problem() {
+    use UnservedReason as Reason;
+    let computer = Computer::new("problem-reasons", "refuse");
+    let policy = &computer.preflighter.hook_policy;
+    let note = |outcome| note(policy, computer.module, "broca", outcome);
+    for reason in [
+        Reason::AnswerUnusable,
+        Reason::RunnerLacksGroup,
+        Reason::NotAnswering,
+        Reason::HookNotRun,
+        Reason::RunnerHasNoHooks,
+        Reason::DeclarationRefused,
+    ] {
+        note(Err(reason));
+        assert_eq!(computer.problem(), Some(reason));
+        note(Ok(()));
+        assert_eq!(computer.problem(), None);
+    }
+    // It answered that it does nothing in this kind of session.
+    note(Err(Reason::NotAnswering));
+    note(Err(Reason::NothingDeclared));
+    assert_eq!(computer.problem(), None);
+    note(Err(Reason::HookNotRun));
+    note(Err(Reason::NothingDeclared));
+    assert_eq!(computer.problem(), Some(Reason::HookNotRun));
+}
+
+#[test]
+fn a_module_that_does_not_run_has_no_problem() {
+    let mut computer = Computer::new("problem-stopped", "refuse");
+    let outcome = Err(UnservedReason::NotAnswering);
+    let module = computer.module;
+    note(&computer.preflighter.hook_policy, module, "broca", outcome);
+    assert!(computer.problem().is_some());
+    let readable = computer.entry["hooks"].clone();
+    for hooks in [readable, json!({"malformed":"no ops"})] {
+        for state in ["disabled", "failed", "restarting"] {
+            computer = computer.listed(|entry| {
+                entry["state"] = json!(state);
+                entry["hooks"] = hooks.clone();
+            });
+            // It can't answer while it starts, so that isn't noted either.
+            note(&computer.preflighter.hook_policy, module, "broca", outcome);
+            assert_eq!(computer.problem(), None, "{state} {hooks}");
+        }
+    }
+    computer = computer.listed(|entry| entry["state"] = json!("running"));
+    assert_eq!(computer.problem(), Some(UnservedReason::AnswerUnusable));
+}
+
+#[test]
+fn problems_are_kept_only_for_modules_and_runners_that_are_installed() {
+    let mut computer = Computer::new("problem-kept", "refuse");
+    let module = computer.module;
+    let installed = |names: &[&str]| -> BTreeSet<String> {
+        names.iter().map(|name| (*name).to_owned()).collect()
+    };
+    let lacks = |computer: &Computer| {
+        let policy = &computer.preflighter.hook_policy;
+        note(
+            policy,
+            module,
+            "broca",
+            Err(UnservedReason::RunnerLacksGroup),
+        );
+    };
+    lacks(&computer);
+    for all in [Some(installed(&[module, "broca"])), None] {
+        forget_others(&computer.preflighter.hook_policy, all.as_ref());
+        assert!(computer.problem().is_some());
+    }
+    let without_runner = installed(&[module]);
+    forget_others(&computer.preflighter.hook_policy, Some(&without_runner));
+    assert_eq!(computer.problem(), None, "the runner is gone");
+
+    lacks(&computer);
+    forget(module);
+    assert_eq!(computer.problem(), None);
+
+    // While the module is stopped, what was seen of it goes.
+    lacks(&computer);
+    computer = computer.listed(|entry| entry["state"] = json!("disabled"));
+    forget_others(&computer.preflighter.hook_policy, None);
+    computer = computer.listed(|entry| entry["state"] = json!("running"));
+    assert_eq!(computer.problem(), None);
 }

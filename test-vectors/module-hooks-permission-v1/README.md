@@ -10,6 +10,7 @@ ids are invented: `key-guard` takes keys out of messages and tool results, and
 | `filing-masking.json` | The call to Approvals that files the card for `key-guard`. It is filed on Prefrontal's own route, without an agent. A yes needs `presence: "verified"`. |
 | `filing-more.json` | The same for a new version. The person already allowed it to change messages, so what is new begins with "New:". |
 | `permissions-list.json` | `permissions.list` with both rows: `key-guard` is allowed, `word-counter` isn't (`effect: "deny"`). |
+| `permissions-list-problem.json` | The same rows after an update of `key-guard` whose list of hooks can't be read. Its row has a `problem`. |
 | `permissions-revoke-allowed.json` | The yes is removed. |
 | `permissions-revoke-not-found.json` | The same call again. |
 | `permissions-revoke-denied.json` | The no is removed. Prefrontal then asks again. |
@@ -19,6 +20,13 @@ ids are invented: `key-guard` takes keys out of messages and tool results, and
 `permissions.list` and `permissions.revoke` are served only on the route of
 `reserved:cingulate`. Every file with a `request` holds the whole call and the
 whole reply.
+
+The row of an allowed module can have the member `problem`:
+`{"reason": "<code>", "text": "<sentence>"}`. It says why the module isn't in
+chats although it runs, as far as Prefrontal knows from its own plans, and it is
+absent when nothing is known to be wrong. The reasons are `answer_unusable`,
+`runner_lacks_group`, `not_answering`, `hook_not_run`, `runner_has_no_hooks` and
+`declaration_refused`. An app that doesn't know the member can leave it out.
 
 ## Verify or regenerate
 

@@ -2,8 +2,9 @@
 //! it, and then only with what both the yes and its present manifest name.
 //!
 //! [`list`] compares what modules ask for, [`card`] says it to the person,
-//! [`policy`] decides whose hooks a plan may hold, and [`PlanHooks`] keeps a
-//! finished plan inside that decision.
+//! [`policy`] decides whose hooks a plan may hold, [`PlanHooks`] keeps a
+//! finished plan inside that decision, and [`problems`] knows why an allowed
+//! module isn't in the plans.
 
 use std::{
     collections::BTreeSet,
@@ -21,6 +22,7 @@ use policy::Verdict;
 pub mod card;
 pub mod list;
 pub mod policy;
+pub mod problems;
 pub(super) mod wire;
 
 pub use policy::HookPolicy;

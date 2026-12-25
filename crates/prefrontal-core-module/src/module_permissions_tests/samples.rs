@@ -169,6 +169,19 @@ async fn module_hooks_permission_samples_match_the_code() {
         2
     );
     record("permissions-list.json", &rows);
+    // An update of the allowed module has a list that can't be read.
+    let broken = [
+        listed(GUARD, json!({"malformed":"hooks[0].ops is missing"})),
+        listed(COUNTER, counts_words()),
+    ];
+    computer.pass(broken.to_vec()).await;
+    let params = json!({});
+    let reply = list(&computer.store, &computer.state, &params).unwrap();
+    let request = json!({"method": LIST, "params": params});
+    record(
+        "permissions-list-problem.json",
+        &json!({"request": request, "reply": {"result": reply}}),
+    );
     record("plan-with-user-grants.json", &plan(&computer, &both).await);
 
     let allowed = json!({"id":"module-hooks:allow:key-guard"});

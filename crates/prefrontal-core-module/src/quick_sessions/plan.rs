@@ -29,7 +29,7 @@ pub(super) async fn compose<P: PreflightPort>(
     modules: &[Value],
     describe: &Value,
 ) -> Result<Value, ErrorBody> {
-    let preflighter = &preflighter.with_runner_groups(declared_groups(describe));
+    let preflighter = &preflighter.with_runner(&session.runner, declared_groups(describe));
     let reader = app_server::select(modules).ok_or_else(|| refusal("host_unavailable"))?;
     let root = Path::new(&session.folder);
     let context = context_provider::select(

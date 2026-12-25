@@ -28,6 +28,7 @@ use crate::fetch_plan::module_hooks::{
     card::{self, Asked},
     list::HookList,
     policy::{self, ForeignModule, HookPolicy, Presence, Wants},
+    problems,
 };
 use crate::fetch_plan::required::Unserved;
 use crate::manager_runtime::ManagerRuntime;
@@ -72,7 +73,8 @@ struct Known {
     policy: HookPolicy,
     effect: BTreeMap<String, Value>,
     /// The service's entry of each allowed module when it last ran and took
-    /// requests. It names the running process, so a restart changes it.
+    /// requests, or when its list couldn't be read. It names the running
+    /// process, so a restart changes it.
     entries: BTreeMap<String, Value>,
     /// Why no card can be filed.
     approvals: Option<String>,
@@ -116,14 +118,15 @@ impl Pass<'_> {
     /// Bring cards, answers and notices up to date. Answers what changed for the
     /// plans of the chats.
     async fn run(&self, state: &State, catalog: &RawCatalog) -> Result<Changed, CoreStoreError> {
+        let mut installed = None;
         if catalog.complete == Some(true) {
-            let installed: Vec<String> = catalog
+            let modules: Vec<String> = catalog
                 .modules
                 .iter()
                 .filter_map(|entry| entry["module_id"].as_str().map(str::to_owned))
                 .collect();
-            self.store
-                .note_installed_hook_modules(&installed, self.now)?;
+            self.store.note_installed_hook_modules(&modules, self.now)?;
+            installed = Some(modules.into_iter().collect());
         }
         let mut approvals = Ok(());
         // The answers first: one that was given to a card counts before another
@@ -144,20 +147,26 @@ impl Pass<'_> {
         let mut known = state.known.lock().expect("module permissions poisoned");
         let effect = policy.effect(&known.effect);
         let mut entries = std::mem::take(&mut known.entries);
-        entries.retain(|module, _| policy.allows(module));
+        entries.retain(|module, _| policy.allows(module) || policy.is_unreadable(module));
         let running: BTreeSet<&str> = policy.running().collect();
         let mut returned = BTreeSet::new();
         for entry in &catalog.modules {
             let module = entry["module_id"].as_str().unwrap_or_default();
-            if !running.contains(module) || entry["ready"] == false {
+            let usable = running.contains(module);
+            if !(usable || policy.is_unreadable(module)) || entry["ready"] == false {
                 continue;
             }
             let before = entries.insert(module.to_owned(), entry.clone());
             // A module that is seen for the first time changes the policy.
-            if before.is_some_and(|before| before != *entry) {
+            // One whose list can't be read has nothing to come back with.
+            if usable && before.is_some_and(|before| before != *entry) {
                 returned.insert(module.to_owned());
             }
         }
+        for module in &returned {
+            problems::forget(module);
+        }
+        problems::forget_others(&policy, installed.as_ref());
         let changed = Changed {
             policy: effect != known.effect,
             returned,
@@ -549,7 +558,7 @@ impl ManagerRuntime {
             ));
         }
         if method == LIST {
-            return list(&self.store, params);
+            return list(&self.store, &STATE, params);
         }
         let reply = revoke(&self.store, &STATE, params);
         if reply.is_ok() {
@@ -565,8 +574,9 @@ impl ManagerRuntime {
     }
 }
 
-/// The answers as rows of the Permissions page.
-fn list(store: &AlfonsoCoreStore, params: &Value) -> Result<Value, ErrorBody> {
+/// The answers as rows of the Permissions page. What is wrong with a module
+/// comes from the last comparison and the last plans: nothing is asked here.
+fn list(store: &AlfonsoCoreStore, state: &State, params: &Value) -> Result<Value, ErrorBody> {
     // The answers count for every Fonso, so a list for one has none of them.
     if params.get("agent_id").is_some_and(|agent| !agent.is_null()) {
         return Ok(json!({"grants": []}));
@@ -599,6 +609,11 @@ fn list(store: &AlfonsoCoreStore, params: &Value) -> Result<Value, ErrorBody> {
                     let mut allowed = grant(ALLOW_ID, label, yes.at_ms, yes.card_id.as_ref());
                     if let Some(note) = card::removal_note(&hooks) {
                         allowed["removal_note"] = json!(note);
+                    }
+                    let known = state.known.lock().expect("module permissions poisoned");
+                    if let Some(problem) = problems::known(&known.policy, module) {
+                        allowed["problem"] =
+                            json!({"reason": problem.reason.as_str(), "text": problem.text});
                     }
                     grants.push(allowed);
                 }
@@ -692,7 +707,7 @@ fn findings(state: &State, now: i64) -> Vec<Value> {
             Wants::Unreadable(reason) => push(
                 "module_hooks_unreadable",
                 module,
-                format!("The list of what the module {module} does with chats can't be read: {reason}. It's in no chat until it has a version whose list can be read."),
+                format!("The list of what the module {module} does with chats can't be read: {reason}. No new chat gets it until it has a version whose list can be read, and chats that wait for it don't start."),
                 "Update the module.",
             ),
             _ => {}

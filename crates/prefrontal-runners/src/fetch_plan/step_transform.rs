@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use serde_json::{json, Map, Value};
 
-use super::module_hooks::{policy::Verdict, wire, HookPolicy};
+use super::module_hooks::{policy::Verdict, problems, wire, HookPolicy};
 use super::plan::{PlanItem, SessionKind, StepHooks, StepItem};
 use super::preflight::{
     bounded_diagnostic, PreflightError, PreflightPort, Preflighter, StepDeclaration,
@@ -265,6 +265,8 @@ pub(super) async fn compose<P: PreflightPort>(
             composed
                 .omissions
                 .insert(module.to_owned(), UnservedReason::RunnerHasNoHooks.into());
+            let outcome = Err(UnservedReason::RunnerHasNoHooks);
+            problems::note(policy, module, &preflighter.runner, outcome);
         }
         return composed;
     }
@@ -365,6 +367,8 @@ pub(super) async fn compose<P: PreflightPort>(
             }
             Ok(subscriptions)
         });
+        let outcome = planned.as_ref().map(|_| ()).map_err(|left| left.reason);
+        problems::note(policy, module, &preflighter.runner, outcome);
         match planned {
             Ok(subscriptions) => {
                 log_once(module, preset, "added");

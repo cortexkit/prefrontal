@@ -95,7 +95,7 @@ async fn the_recorded_removals_find_our_rows() {
         computer.approvals.answer(card::DENY, false);
         computer.pass(vec![guard(masks())]).await;
 
-        let rows = |params: &Value| list(&computer.store, params).unwrap();
+        let rows = |params: &Value| list(&computer.store, &computer.state, params).unwrap();
         for call in recorded["calls"].as_array().unwrap() {
             let ours = rows(&call["request"]);
             let theirs = &call["reply"];

@@ -94,6 +94,7 @@ impl BrocaLanesBackend {
                 .wait("lane_plan_unavailable", session_id, HOOKS_TIMEOUT, async {
                     let deadline = launch_preflight_deadline();
                     let (policy, modules) = (allowed.policy.clone(), &allowed.modules);
+                    let runner = consumer.runner_name();
                     let runner_groups = consumer.declared_groups().await;
                     match &shared.modules {
                         ToolModules::Daemon => {
@@ -102,7 +103,7 @@ impl BrocaLanesBackend {
                                 .await
                                 .map_err(unavailable)?
                                 .with_hook_policy(policy)
-                                .with_runner_groups(runner_groups);
+                                .with_runner(&runner, runner_groups);
                             draft
                                 .add_allowed_modules(&preflighter, modules, root, deadline)
                                 .await
@@ -111,7 +112,7 @@ impl BrocaLanesBackend {
                         ToolModules::Fixed(_) => {
                             let preflighter = lane_tests::lane_catalog_preflighter()
                                 .with_hook_policy(policy)
-                                .with_runner_groups(runner_groups);
+                                .with_runner(&runner, runner_groups);
                             draft
                                 .add_allowed_modules(&preflighter, modules, root, deadline)
                                 .await

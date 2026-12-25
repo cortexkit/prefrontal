@@ -299,7 +299,7 @@ impl ManagerRuntime {
                 .unwrap_or_default(),
         )
         .with_hook_policy(allowed.policy)
-        .with_runner_groups(consumer.declared_groups().await);
+        .with_runner(&consumer.runner_name(), consumer.declared_groups().await);
         production::add_allowed_modules(
             &preflighter,
             &allowed.modules,

@@ -1,0 +1,48 @@
+{
+  "reply": {
+    "result": {
+      "grants": [
+        {
+          "card_ref": "el_2",
+          "granted_at_ms": 11000,
+          "holder": {
+            "kind": "installed_module",
+            "label": "key-guard",
+            "module_id": "key-guard"
+          },
+          "id": "module-hooks:allow:key-guard",
+          "module": "prefrontal",
+          "problem": {
+            "reason": "answer_unusable",
+            "text": "The module key-guard runs, but its description of what it does in chats is faulty. Another version of the module can change that. New chats wait until that changes, or until you turn the module off or remove it on the Permissions page. Chats that already run go on as they are."
+          },
+          "removal_note": "From now on, your Fonsos see your messages and results without it.",
+          "scope": "module_hooks",
+          "scope_label": "Can read your messages and change them before the model sees them. Can see what tools return and change it before the model or a program sees it.",
+          "source": "person",
+          "subject_label": "Your chats"
+        },
+        {
+          "card_ref": "el_3",
+          "effect": "deny",
+          "granted_at_ms": 11000,
+          "holder": {
+            "kind": "installed_module",
+            "label": "word-counter",
+            "module_id": "word-counter"
+          },
+          "id": "module-hooks:deny:word-counter",
+          "module": "prefrontal",
+          "scope": "module_hooks",
+          "scope_label": "word-counter may not work in your chats",
+          "source": "person",
+          "subject_label": "Your chats"
+        }
+      ]
+    }
+  },
+  "request": {
+    "method": "permissions.list",
+    "params": {}
+  }
+}

@@ -125,12 +125,22 @@ impl ForeignModule {
             Wants::Hooks(manifest) => manifest,
             // It said so when the person allowed it, and says nothing now.
             Wants::Unknown => allowed,
-            Wants::Nothing | Wants::Unreadable(_) => return Err(UnservedReason::NothingDeclared),
+            Wants::Nothing => return Err(UnservedReason::NothingDeclared),
+            // Nobody knows what it does now, as when its answer can't be used.
+            Wants::Unreadable(_) if self.is_vouched_for() => {
+                return Err(UnservedReason::AnswerUnusable);
+            }
+            Wants::Unreadable(_) => return Err(UnservedReason::NotAllowed),
         };
-        if self.presence == Presence::Running && !self.started_by_service {
+        if !self.is_vouched_for() {
             return Err(UnservedReason::NotAllowed);
         }
         Ok((allowed, manifest))
+    }
+
+    /// Whether the running program, if there is one, is the module itself.
+    fn is_vouched_for(&self) -> bool {
+        self.presence != Presence::Running || self.started_by_service
     }
 }
 
@@ -268,8 +278,10 @@ impl HookPolicy {
             return Verdict::Out(UnservedReason::WaitingForPermission);
         };
         match foreign.admit() {
+            Ok(_) | Err(UnservedReason::AnswerUnusable) if foreign.presence.is_gone() => {
+                Verdict::Out(UnservedReason::NotInstalled)
+            }
             Err(reason) => Verdict::Out(reason),
-            Ok(_) if foreign.presence.is_gone() => Verdict::Out(UnservedReason::NotInstalled),
             Ok((yes, manifest)) => Verdict::Allowed {
                 yes,
                 manifest,
@@ -282,24 +294,36 @@ impl HookPolicy {
     /// The allowed modules that chats wait for: the yes says "If it isn't
     /// running, your messages wait."
     pub fn waited_for(&self) -> impl Iterator<Item = &str> {
-        self.foreign.iter().filter_map(|(module, _)| {
+        self.foreign.iter().filter_map(|(module, foreign)| {
             match self.verdict(module) {
                 Verdict::Allowed { yes, manifest, .. } => manifest.waits(yes),
+                // Its new list can't be read, so what the person allowed counts.
+                Verdict::Out(UnservedReason::AnswerUnusable) => foreign.may_hold_up_chats(),
                 Verdict::Own | Verdict::Out(_) => false,
             }
             .then_some(module.as_str())
         })
     }
 
-    /// Whether the service lists a module that the person allowed. One that
-    /// they stopped or uninstalled doesn't count.
-    pub fn allows_any(&self) -> bool {
-        self.foreign.keys().any(|module| self.allows(module))
+    /// Whether an allowed module concerns a new session: with its hooks, or
+    /// because the session waits for a module whose list can't be read. One that
+    /// the person stopped or uninstalled doesn't count.
+    pub fn concerns_sessions(&self) -> bool {
+        self.foreign.keys().any(|module| self.allows(module)) || self.waited_for().next().is_some()
     }
 
     /// Whether the person allowed this module and didn't stop or uninstall it.
     pub fn allows(&self, module: &str) -> bool {
         matches!(self.verdict(module), Verdict::Allowed { .. })
+    }
+
+    /// Whether the person allowed this module, and the list in its manifest can't
+    /// be read. No plan asks such a module anything.
+    pub fn is_unreadable(&self, module: &str) -> bool {
+        matches!(
+            self.verdict(module),
+            Verdict::Out(UnservedReason::AnswerUnusable)
+        )
     }
 
     /// The allowed modules that run now, so that a plan can ask them.
@@ -473,7 +497,7 @@ pub async fn read_allowed(
     }
     let catalog = read_catalog(connection_file).await?;
     let policy = HookPolicy::new(saved, &catalog);
-    Ok(policy.allows_any().then(|| AllowedInChats {
+    Ok(policy.concerns_sessions().then(|| AllowedInChats {
         policy: Arc::new(policy),
         modules: catalog.present(),
     }))

@@ -120,18 +120,7 @@ fn the_yes_counts_only_for_a_program_that_the_service_started() {
 fn a_module_that_does_not_say_what_it_does_is_in_no_plan() {
     let mut silent = entry(masks());
     silent.as_object_mut().unwrap().remove("hooks");
-    for (entry, wants) in [
-        (silent, Wants::Nothing),
-        (entry(json!([])), Wants::Nothing),
-        (
-            entry(json!({"malformed":"hooks[0].hook is unknown"})),
-            Wants::Unreadable("hooks[0].hook is unknown".into()),
-        ),
-        (
-            entry(json!([{"hook":"pre_turn","ops":[]}])),
-            Wants::Unreadable("hook has the unknown word \"pre_turn\"".into()),
-        ),
-    ] {
+    for (entry, wants) in [(silent, Wants::Nothing), (entry(json!([])), Wants::Nothing)] {
         let policy = with(Some(allowed(masks())), entry);
         assert_eq!(out(&policy), Some(UnservedReason::NothingDeclared));
         assert!(!waits(&policy));
@@ -139,6 +128,86 @@ fn a_module_that_does_not_say_what_it_does_is_in_no_plan() {
         assert_eq!(state.wants, wants);
         assert_eq!(state.wanted(), None);
         assert!(state.allowed().is_some(), "the yes stays");
+    }
+}
+
+/// Lists that the service or Prefrontal can't read, with the reason.
+fn unreadable() -> [(Value, &'static str); 2] {
+    [
+        (
+            json!({"malformed":"hooks[0].hook is unknown"}),
+            "hooks[0].hook is unknown",
+        ),
+        (
+            json!([{"hook":"pre_turn","ops":[]}]),
+            "hook has the unknown word \"pre_turn\"",
+        ),
+    ]
+}
+
+#[test]
+fn a_list_that_cannot_be_read_counts_as_an_answer_that_cannot_be_used() {
+    for (hooks, reason) in unreadable() {
+        // Whether chats wait comes from what the person allowed.
+        for (yes, expected) in [(masks(), true), (reads(), false)] {
+            for state in ["running", "restarting", "failed"] {
+                let mut entry = entry(hooks.clone());
+                entry["state"] = json!(state);
+                let policy = with(Some(allowed(yes.clone())), entry);
+                assert_eq!(out(&policy), Some(UnservedReason::AnswerUnusable));
+                assert!(policy.is_unreadable(GUARD));
+                assert_eq!(waits(&policy), expected, "{state}: {yes}");
+                let (_, module) = policy.foreign().next().unwrap();
+                assert_eq!(module.wants, Wants::Unreadable(reason.into()));
+                assert_eq!(module.wanted(), None, "there is nothing to ask about");
+                assert!(module.allowed().is_some(), "the yes stays");
+            }
+        }
+    }
+}
+
+#[test]
+fn nothing_waits_for_an_unreadable_list_of_a_module_that_is_not_there() {
+    for (hooks, _) in unreadable() {
+        let unasked = with(None, entry(hooks.clone()));
+        assert_eq!(out(&unasked), Some(UnservedReason::NothingDeclared));
+        assert!(!waits(&unasked));
+
+        let mut stopped = entry(hooks.clone());
+        stopped["state"] = json!("disabled");
+        let stopped = with(Some(allowed(masks())), stopped);
+        assert_eq!(out(&stopped), Some(UnservedReason::NotInstalled));
+        assert!(!waits(&stopped));
+
+        // The yes doesn't count for a program that somebody else started.
+        let mut by_hand = entry(hooks);
+        by_hand["nonce_verified"] = json!(false);
+        let by_hand = with(Some(allowed(masks())), by_hand);
+        assert_eq!(out(&by_hand), Some(UnservedReason::NotAllowed));
+        assert!(!waits(&by_hand));
+    }
+}
+
+/// Some sessions, such as a review's, have hooks only from allowed modules. They
+/// skip the whole step when no such module concerns them, and must not skip it
+/// for one that they have to wait for.
+#[tokio::test]
+async fn an_unreadable_list_reaches_sessions_that_have_only_allowed_modules() {
+    for (name, yes, concerns) in [("waits", masks(), true), ("passes", reads(), false)] {
+        let scratch = prefrontal_core_store::ScratchDir::new(&format!("unreadable-list-{name}"));
+        let database = scratch.join("store.db");
+        let descriptor = prefrontal_core_store::dev_descriptor(name, database.to_string_lossy());
+        let store = prefrontal_core_store::open_migrated_for_tests(&descriptor).unwrap();
+        let yes = HookList::read(&yes).unwrap().to_value().to_string();
+        store.save_module_hook_card(GUARD, "el_1", &yes).unwrap();
+        store
+            .answer_module_hook_card(GUARD, "el_1", true, 7)
+            .unwrap();
+        let connection = scratch.join("subc.json");
+        let [(hooks, _), _] = unreadable();
+        list_for_tests(&connection, list(Some(true), &[entry(hooks)]));
+        let read = read_allowed(&store, &connection).await.unwrap();
+        assert_eq!(read.is_some_and(|read| waits(&read.policy)), concerns);
     }
 }
 

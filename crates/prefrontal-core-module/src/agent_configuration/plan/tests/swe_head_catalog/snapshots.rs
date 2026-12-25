@@ -380,7 +380,7 @@ impl Head {
                 .hook_policy
                 .unwrap_or_else(crate::fetch_plan::module_hooks::HookPolicy::everyone),
         )
-        .with_runner_groups(services.runner_groups)
+        .with_runner("broca", services.runner_groups)
         .with_required_fetches(services.starting)
         .with_required_capabilities(required)
         .with_accepted_head(services.accepted);

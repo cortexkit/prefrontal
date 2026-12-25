@@ -7,6 +7,8 @@ use subc_protocol::scope::ScopeStamp;
 use super::*;
 use crate::consent_client::{ConsentCatalog, ConsentTransport};
 
+#[path = "module_permissions_tests/problems.rs"]
+mod problem_rows;
 #[path = "module_permissions_tests/samples.rs"]
 mod samples;
 #[path = "module_permissions_tests/served.rs"]
@@ -323,6 +325,36 @@ async fn an_allowed_module_that_comes_back_is_named_once() {
 }
 
 #[tokio::test]
+async fn a_module_whose_list_can_be_read_again_comes_back() {
+    let computer = Computer::new("module-permissions-readable-again");
+    let process = |spawn: u64, hooks: Value, ready: bool| {
+        let mut entry = guard(hooks);
+        entry["spawn"] = json!(spawn);
+        entry["ready"] = json!(ready);
+        vec![entry]
+    };
+    let unreadable = || json!({"malformed":"ops is missing"});
+    let changed = |policy: bool, returned: bool| Changed {
+        policy,
+        returned: returned.then(|| GUARD.to_owned()).into_iter().collect(),
+    };
+    computer.pass(process(1, masks(), true)).await;
+    computer.approvals.answer(card::ALLOW, true);
+    computer.pass(process(1, masks(), true)).await;
+
+    let broken = computer.changes(process(2, unreadable(), true)).await;
+    assert_eq!(broken, changed(true, false));
+    let again = computer.changes(process(3, unreadable(), true)).await;
+    assert_eq!(again, changed(false, false), "still nothing to compose");
+    // The fixed version runs a moment before it takes requests. A plan that is
+    // composed in that moment lacks it, so its Fonso has to hear of it again.
+    let warming = computer.changes(process(4, masks(), false)).await;
+    assert_eq!(warming, changed(true, false));
+    let ready = computer.changes(process(4, masks(), true)).await;
+    assert_eq!(ready, changed(false, true));
+}
+
+#[tokio::test]
 async fn an_answer_to_a_card_that_was_replaced_is_not_used() {
     let computer = Computer::new("module-permissions-replaced");
     computer.pass(vec![guard(adds())]).await;
@@ -439,7 +471,8 @@ async fn a_removed_yes_brings_no_card_until_its_no_is_removed_too() {
     // A new version asks for more, and its card is open.
     computer.pass(vec![guard(masks())]).await;
 
-    let rows = |params: Value| list(&computer.store, &params).unwrap()["grants"].clone();
+    let rows =
+        |params: Value| list(&computer.store, &computer.state, &params).unwrap()["grants"].clone();
     let grants = rows(json!({}));
     assert_eq!(
         grants,

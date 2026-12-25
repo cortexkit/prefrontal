@@ -47,8 +47,8 @@ pub enum UnservedReason {
     /// It answered as the contract asks, and names no hook that this session may
     /// have.
     NothingDeclared,
-    /// Its answer breaks the contract, so nobody knows what it does. It answers
-    /// the same until it's replaced.
+    /// Its answer or the list in its manifest breaks the contract, so nobody
+    /// knows what it does. That stays so until the module is replaced.
     AnswerUnusable,
     HookNotRun,
     /// The module needs a capability group that the runner doesn't declare.
