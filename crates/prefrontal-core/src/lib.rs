@@ -21,6 +21,8 @@ pub mod attestation;
 pub mod campaign;
 pub mod consult;
 mod directory_key;
+mod json_error_place;
+pub use json_error_place::json_error_place;
 pub mod effects;
 pub mod evidence;
 pub mod failure_detail;

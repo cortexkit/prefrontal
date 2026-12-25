@@ -2509,7 +2509,7 @@ fn consumer_stage_error(
 pub(super) fn stage_failure(error: &StageError) -> String {
     use prefrontal_base::text_bounds::truncate_utf8_bytes;
     let code = error.code.replace(['\r', '\n'], " ");
-    let message = error.message.replace(['\r', '\n'], " ");
+    let message = error.log_message().replace(['\r', '\n'], " ");
     let mut line = format!(
         "code={} message={:?}",
         truncate_utf8_bytes(&code, 80),
@@ -3144,7 +3144,7 @@ impl BrocaSession {
                 eprintln!(
                     "[{PREFRONTAL_MODULE_ID}] WARN: sidekick turn: session={session_id} send={send_id}: unsettled after {}s: queued={queued:?} active={active_run:?} finished={finished_run:?} ended={:?}",
                     SLOW_TURN_LOG.as_secs(),
-                    polls.ended_observation
+                    polls.ended_log
                 );
             }
             if !std::mem::take(&mut check_now) {
@@ -3633,13 +3633,11 @@ impl BrocaSession {
                 // session page. A paused run must not use terminal-read grace.
                 polls.ended_at = None;
                 polls.ended_observation.clear();
+                polls.ended_log.clear();
             } else if run_state_has_ended(status.state)
                 || status.state == Some(LlmRunnerLineageRunState::Idle)
             {
-                polls.ended(format!(
-                    "run.status: {}",
-                    status_reply.as_deref().unwrap_or(&format!("{status:?}"))
-                ));
+                polls.ended_status(&status, status_reply.as_deref());
             }
             if matches!(
                 status.state,
@@ -3650,7 +3648,8 @@ impl BrocaSession {
                     &session_id,
                     &send_id,
                     "status_unrecognized",
-                    status_reply.as_deref().unwrap_or(&format!("{status:?}")),
+                    &status,
+                    status_reply.as_deref(),
                 ));
             }
             if queued && status.state == Some(LlmRunnerLineageRunState::Unknown) {
@@ -3658,7 +3657,8 @@ impl BrocaSession {
                     &session_id,
                     &send_id,
                     "outcome_unknown",
-                    status_reply.as_deref().unwrap_or(&format!("{status:?}")),
+                    &status,
+                    status_reply.as_deref(),
                 ));
             }
             let submit_run = finished_run
@@ -3688,7 +3688,7 @@ impl BrocaSession {
             let Some(settled) = settled else {
                 polls.status_unsettled(&session_id, &send_id, &status, status_reply.as_deref());
                 if polls.ended_at.is_some() {
-                    let observation = polls.ended_observation.clone();
+                    let observation = polls.ended_log.clone();
                     polls.warn_once(&session_id, &send_id, "ended_run_unsettled", &observation);
                 }
                 continue;

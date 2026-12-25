@@ -800,7 +800,7 @@ mod rooms {
         if !keys.is_empty() {
             tracing::debug!(
                 operation = op_name,
-                unknown_keys = ?keys,
+                unknown_keys = keys.len(),
                 "rooms decoder ignored unknown parameters"
             );
         }

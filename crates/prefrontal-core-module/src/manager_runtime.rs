@@ -13968,14 +13968,13 @@ pub(crate) mod tests {
                 1,
             )
         );
-        // The slug stays in the id for human readability; the fingerprint is a
-        // suffix, not a replacement.
+        // The id names the search and its lane, but not the query: ids stand in log
+        // lines, and people send those along with a report.
         assert!(
-            spaced.starts_with(&format!(
-                "{consult_id}-merge-r3-search-semantic-architecture-contract"
-            )),
-            "attempt id must stay human-readable: {spaced}"
+            spaced.starts_with(&format!("{consult_id}-merge-r3-search-semantic-")),
+            "{spaced}"
         );
+        assert!(!spaced.contains("architecture"), "{spaced}");
     }
 
     #[tokio::test]

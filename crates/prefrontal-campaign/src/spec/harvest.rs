@@ -1842,9 +1842,11 @@ impl CampaignService {
         now: i64,
     ) -> bool {
         let record_error = |code: &str, message: String| {
+            // The message of an undecodable reply quotes the reply; it is on the attempt's row.
             eprintln!(
-                "[{PREFRONTAL_MODULE_ID}] WARN: spec targeted gather {} refused: {code}: {message}",
-                attempt.attempt_id
+                "[{PREFRONTAL_MODULE_ID}] WARN: spec targeted gather {} refused: {code} reply_bytes={}",
+                attempt.attempt_id,
+                text.len()
             );
             let error_json =
                 json!({"code": code, "class": "permanent", "message": message}).to_string();

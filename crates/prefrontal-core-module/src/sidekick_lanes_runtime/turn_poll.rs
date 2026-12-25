@@ -5,7 +5,32 @@ pub(super) struct TurnPolls {
     warned: HashSet<&'static str>,
     active_status_logged: bool,
     pub(super) ended_at: Option<tokio::time::Instant>,
+    /// What the runner said when the run ended, for the refusal the caller reads.
     pub(super) ended_observation: String,
+    /// The same for a log line, without the reply that a run's status can carry.
+    pub(super) ended_log: String,
+}
+
+/// The state, step count and last event of a run's status. The whole status can carry the
+/// structured value the model answered with, which must not reach the log.
+fn status_log(
+    status: &crate::llm_runner_consumer::LlmRunnerStatusSnapshot,
+    wire: Option<&str>,
+) -> String {
+    let wire = wire.and_then(|wire| serde_json::from_str::<Value>(wire).ok());
+    let wire = wire.as_ref().map(|wire| wire.get("result").unwrap_or(wire));
+    // Log the runner's own state string, so a state this code doesn't recognise
+    // still shows in the warning instead of an empty value.
+    let state = wire
+        .and_then(|wire| wire.get("state"))
+        .cloned()
+        .unwrap_or_else(|| json!(status.state));
+    json!({
+        "state": state,
+        "steps": wire.and_then(|wire| wire.get("steps").or_else(|| wire.get("usage")?.get("steps"))),
+        "last_event": wire.and_then(|wire| wire.get("last_event")),
+    })
+    .to_string()
 }
 
 impl TurnPolls {
@@ -16,19 +41,7 @@ impl TurnPolls {
         status: &crate::llm_runner_consumer::LlmRunnerStatusSnapshot,
         wire: Option<&str>,
     ) {
-        let wire = wire.and_then(|wire| serde_json::from_str::<Value>(wire).ok());
-        let wire = wire.as_ref().map(|wire| wire.get("result").unwrap_or(wire));
-        // Log the runner's own state string, so a state this code doesn't recognise
-        // still shows in the warning instead of an empty value.
-        let state = wire
-            .and_then(|wire| wire.get("state"))
-            .cloned()
-            .unwrap_or_else(|| json!(status.state));
-        let observation = json!({
-            "state": state,
-            "steps": wire.and_then(|wire| wire.get("steps").or_else(|| wire.get("usage")?.get("steps"))),
-            "last_event": wire.and_then(|wire| wire.get("last_event")),
-        }).to_string();
+        let observation = status_log(status, wire);
         // Active runs normally need more than one observation to finish. An
         // ended run that still cannot settle remains a warning, even if an
         // earlier active observation was logged at debug level.
@@ -77,7 +90,20 @@ impl TurnPolls {
 
     pub(super) fn ended(&mut self, observation: String) {
         self.ended_at.get_or_insert_with(tokio::time::Instant::now);
+        self.ended_log.clone_from(&observation);
         self.ended_observation = observation;
+    }
+
+    pub(super) fn ended_status(
+        &mut self,
+        status: &crate::llm_runner_consumer::LlmRunnerStatusSnapshot,
+        wire: Option<&str>,
+    ) {
+        self.ended(format!(
+            "run.status: {}",
+            wire.unwrap_or(&format!("{status:?}"))
+        ));
+        self.ended_log = format!("run.status: {}", status_log(status, wire));
     }
 
     pub(super) fn failed(
@@ -85,14 +111,14 @@ impl TurnPolls {
         session: &str,
         send: &str,
         code: &'static str,
-        error: impl std::fmt::Display,
+        status: &crate::llm_runner_consumer::LlmRunnerStatusSnapshot,
+        wire: Option<&str>,
     ) -> StageError {
-        let message = error.to_string();
-        self.warn_once(session, send, code, &message);
+        self.warn_once(session, send, code, &status_log(status, wire));
         StageError {
             detail: None,
             code: code.into(),
-            message,
+            message: wire.map_or_else(|| format!("{status:?}"), str::to_owned),
             transient: None,
         }
     }

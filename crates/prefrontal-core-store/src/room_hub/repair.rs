@@ -149,9 +149,9 @@ impl AlfonsoCoreStore {
             };
             tx.commit()?;
             self.evict_cached_room_snapshot(room);
-            Ok(Ok((result, title)))
+            Ok(Ok(result))
         });
-        let (result, title) = result.map_err(|error| {
+        let result = result.map_err(|error| {
             tracing::warn!(room_id = room, %error, "room repair could not be saved; the room is unchanged");
             HubRepairError {
                 storage_cause: Some(error),
@@ -161,7 +161,6 @@ impl AlfonsoCoreStore {
         if result == HubRepairDisposition::KeptLocal {
             tracing::info!(
                 room_id = room,
-                room_title = title,
                 "room repair kept the history on this computer only; other computers stop receiving the room"
             );
         }
@@ -375,8 +374,14 @@ impl AlfonsoCoreStore {
             if *lost {
                 self.evict_cached_room_snapshot(room);
             }
-            if let Some(text) = text {
-                tracing::info!(room_id = room, "{text}");
+            // The person reads the notice. Its text has the room's title, so the line only
+            // says that there is one.
+            if text.is_some() {
+                tracing::info!(
+                    room_id = room,
+                    posts_lost = *lost,
+                    "room repair finished; a notice tells the person the result"
+                );
             }
         }
         Ok(result.is_some())

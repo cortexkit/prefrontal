@@ -598,6 +598,31 @@ struct SubscriptionFrameKind<'a> {
     kind: &'a str,
 }
 
+/// Why a frame could not be decoded, for a log line. Frames carry a session's messages, so
+/// a JSON error, which quotes its input, is reduced to its place.
+fn decode_failure(error: &LlmRunnerConsumerError) -> String {
+    match error {
+        LlmRunnerConsumerError::Json(error) => prefrontal_core::json_error_place(error),
+        other => other.to_string(),
+    }
+}
+
+#[test]
+fn a_frame_that_does_not_decode_leaves_its_words_out_of_the_log() {
+    let error = parse_subscription_event("session", br#"{"kind":["marker words"]}"#, false)
+        .err()
+        .expect("a frame whose kind is a list");
+    let quoted = parse_subscription_event("session", br#""marker words""#, false)
+        .err()
+        .expect("a frame that is a string");
+    assert!(quoted.to_string().contains("marker words"), "{quoted}");
+    for error in [error, quoted] {
+        let line = decode_failure(&error);
+        assert!(line.contains("error at line 1 column "), "{line}");
+        assert!(!line.contains("marker"), "{line}");
+    }
+}
+
 pub fn subscription_frame_context<T>(
     bytes: &[u8],
     load_context: impl FnOnce() -> SubscriptionEligibility<T>,
@@ -1236,7 +1261,7 @@ impl SubscriptionHub {
                             }
                         }
                         Err(error) => {
-                            intake_error = Some(error.to_string());
+                            intake_error = Some(prefrontal_core::json_error_place(&error));
                             break;
                         }
                     }
@@ -1253,7 +1278,8 @@ impl SubscriptionHub {
                                 }
                             }
                             Err(error) => eprintln!(
-                                "[{PREFRONTAL_MODULE_ID}] WARN: Broca display decode failed for {session_id}: {error}"
+                                "[{PREFRONTAL_MODULE_ID}] WARN: Broca display decode failed for {session_id}: {}",
+ decode_failure(&error)
                             ),
                         }
                         // Display frames never request lifecycle context or task rows.
@@ -1273,7 +1299,8 @@ impl SubscriptionHub {
                     }
                     Err(error) => {
                         eprintln!(
-                            "[{PREFRONTAL_MODULE_ID}] WARN: Broca subscribe decode failed for {session_id}: {error}"
+                            "[{PREFRONTAL_MODULE_ID}] WARN: Broca subscribe decode failed for {session_id}: {}",
+ decode_failure(&error)
                         );
                         continue;
                     }
@@ -1293,7 +1320,8 @@ impl SubscriptionHub {
                         }
                     }
                     Err(error) => eprintln!(
-                        "[{PREFRONTAL_MODULE_ID}] WARN: Broca subscribe decode failed for {session_id}: {error}"
+                        "[{PREFRONTAL_MODULE_ID}] WARN: Broca subscribe decode failed for {session_id}: {}",
+ decode_failure(&error)
                     ),
                 }
             }

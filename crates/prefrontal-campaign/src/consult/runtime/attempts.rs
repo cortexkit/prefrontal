@@ -1359,8 +1359,7 @@ impl CampaignService {
         } else if provider_error_is_permanent(predecessor.error_json.as_deref()) {
             eprintln!(
                 "[{PREFRONTAL_MODULE_ID}] cancel-grace: {} on {}; failing the attempt instead of replaying the frozen payload",
-                permanent_attempt_error_label(predecessor.error_json.as_deref())
-                    .unwrap_or_else(|| "permanent refusal".to_string()),
+                permanent_attempt_error_log_label(predecessor.error_json.as_deref()),
                 predecessor.attempt_id
             );
             Some(CancelGraceResolution::ReenterPhaseLadder)
@@ -3355,6 +3354,20 @@ pub fn permanent_attempt_error_label(error_json: Option<&str>) -> Option<String>
     Some(format!("{what} ({code}: {message})"))
 }
 
+/// [`permanent_attempt_error_label`] for a log line. A decoder's message about a model's
+/// reply quotes the reply, so only its code is named.
+fn permanent_attempt_error_log_label(error_json: Option<&str>) -> String {
+    let code = error_json
+        .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+        .and_then(|error| error["code"].as_str().map(str::to_owned))
+        .filter(|code| MODEL_OUTPUT_REFUSAL_CODES.contains(&code.as_str()));
+    match code {
+        Some(code) => format!("the run finished but its reply was undecodable ({code})"),
+        None => permanent_attempt_error_label(error_json)
+            .unwrap_or_else(|| "permanent refusal".to_string()),
+    }
+}
+
 /// Outcome of harvesting a classify reply: settled (accepted or retryable-failed).
 pub enum ClassifyHarvest {
     Settled(bool),
@@ -3554,6 +3567,33 @@ pub const CONSULT_DRIVE_ITERATION_CAP: usize = 32;
 
 pub const PARTITION_CHILD_SKIP_CYCLE_CAP: u32 = 10;
 
+/// The subject part of an attempt id, and the fingerprint that tells subjects with the
+/// same part apart. The id stands in log lines, session ids and send ids, and the subject
+/// of a search holds the query a model wrote, so a search shows only its lane. Its
+/// fingerprint is longer, because it alone separates two searches of one lane.
+fn attempt_id_subject(subject_key: &str) -> (String, String) {
+    if let Some(search) = subject_key.strip_prefix("search:") {
+        let lane = search
+            .split(':')
+            .next()
+            .unwrap_or_default()
+            .chars()
+            .filter(char::is_ascii_alphanumeric)
+            .take(16)
+            .collect::<String>();
+        let hash = blake3::hash(subject_key.as_bytes());
+        return (
+            format!("search-{lane}"),
+            format!("-{}", &hash.to_hex().as_str()[..16]),
+        );
+    }
+    let subject = subject_key
+        .chars()
+        .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '-' })
+        .collect();
+    (subject, subject_fingerprint_suffix(subject_key))
+}
+
 pub fn consult_attempt_id(
     consult_id: &str,
     phase: ConsultPhase,
@@ -3561,11 +3601,7 @@ pub fn consult_attempt_id(
     subject_key: &str,
     attempt_n: i64,
 ) -> String {
-    let subject = subject_key
-        .chars()
-        .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '-' })
-        .collect::<String>();
-    let fingerprint = subject_fingerprint_suffix(subject_key);
+    let (subject, fingerprint) = attempt_id_subject(subject_key);
     match phase {
         // Discuss is per-seat per-round like fanout: a subject-less form would
         // make every panel seat collide on one attempt id, so only the first seat
@@ -3871,4 +3907,57 @@ pub fn cancel_grace_probe_disposition(
 /// Gather reuses its prefix over a short tool loop rather than panel rounds.
 pub fn anthropic_multi_send_cache_value(key: &str) -> Value {
     json!({ "key": key, "role": "primary", "ttl": "5m" })
+}
+
+#[cfg(test)]
+mod log_content_tests {
+    use super::*;
+
+    #[test]
+    fn a_search_attempt_id_never_spells_out_the_query() {
+        let id = |query: &str| {
+            consult_attempt_id(
+                "ct_1",
+                ConsultPhase::Merge,
+                2,
+                &format!("search:lexical:{query}"),
+                1,
+            )
+        };
+        let first = id("marker words");
+        assert!(
+            first.starts_with("ct_1-merge-r2-search-lexical-"),
+            "{first}"
+        );
+        assert!(!first.contains("marker"), "{first}");
+        assert_eq!(first, id("marker words"));
+        assert_ne!(first, id("marker-words"));
+        assert!(id(&"marker ".repeat(200)).len() < 80);
+        assert!(
+            consult_attempt_id("ct_1", ConsultPhase::Merge, 2, "read:/a/b.rs:1-2", 1)
+                .starts_with("ct_1-merge-r2-read--a-b-rs-1-2-")
+        );
+    }
+
+    #[test]
+    fn the_cancel_grace_label_of_an_undecodable_reply_names_only_its_code() {
+        let reply = json!({
+            "code": "member_reply_unparseable",
+            "class": "permanent",
+            "message": "unknown field `marker words`",
+        })
+        .to_string();
+        let label = permanent_attempt_error_log_label(Some(&reply));
+        assert!(label.contains("member_reply_unparseable"), "{label}");
+        assert!(!label.contains("marker"), "{label}");
+
+        let refusal = json!({
+            "code": "scope_owner_mismatch",
+            "class": "permanent",
+            "message": "owner=another-module",
+        })
+        .to_string();
+        let label = permanent_attempt_error_log_label(Some(&refusal));
+        assert!(label.contains("owner=another-module"), "{label}");
+    }
 }

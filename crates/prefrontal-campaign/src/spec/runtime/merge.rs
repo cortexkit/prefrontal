@@ -148,8 +148,9 @@ impl CampaignService {
                 // Skip the per-section check; the final reply is still checked
                 // against the whole fold's byte ceiling.
                 eprintln!(
-                    "[{PREFRONTAL_MODULE_ID}] spec merge attempt {} has an unreadable fold ({error}); emit_section section budget not applied",
-                    attempt.attempt_id
+                    "[{PREFRONTAL_MODULE_ID}] spec merge attempt {} has an unreadable fold ({}); emit_section section budget not applied",
+                    attempt.attempt_id,
+                    prefrontal_core::json_error_place(&error)
                 );
                 return Ok(());
             }
@@ -527,7 +528,7 @@ impl CampaignService {
         match sent {
             Ok(()) => {
                 eprintln!(
-                    "[{PREFRONTAL_MODULE_ID}] spec merge {} final reply was not one JSON object ({parse_error}); asked for the JSON alone in the same session",
+                    "[{PREFRONTAL_MODULE_ID}] spec merge {} final reply was not one JSON object; asked for the JSON alone in the same session",
                     attempt.attempt_id
                 );
                 true
@@ -965,7 +966,7 @@ impl CampaignService {
         )
         .map_err(|error| ManagerOpError::store(error.to_string()))?;
         // Recording the ask also records its initial caller reminder atomically.
-        eprintln!("[{PREFRONTAL_MODULE_ID}] spec campaign {campaign_id} parked at merge: {reason}");
+        eprintln!("[{PREFRONTAL_MODULE_ID}] spec campaign {campaign_id} parked at merge after attempt {}; the ask names the reason", attempt.attempt_id);
         Ok(false)
     }
 

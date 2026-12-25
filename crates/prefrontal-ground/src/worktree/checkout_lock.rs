@@ -177,6 +177,16 @@ fn registration_admin(repo: &str, path: &Path) -> io::Result<Option<File>> {
     Ok(matched)
 }
 
+/// The log line of a checkout lock. A person or a model wrote the lock's reason, so the
+/// line gives only its size; the refusal itself quotes it.
+fn operator_lock_log(path: &Path, reason: &str) -> String {
+    format!(
+        "{OPERATOR_LOCK_REFUSAL} {} is locked reason_bytes={}",
+        path.display(),
+        reason.len()
+    )
+}
+
 fn operator_lock(path: &Path, reason: &[u8]) -> String {
     static LOGGED: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
     let reason = String::from_utf8_lossy(reason);
@@ -189,7 +199,23 @@ fn operator_lock(path: &Path, reason: &[u8]) -> String {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .insert(message.clone())
     {
-        eprintln!("[prefrontal] WARN: {message}");
+        eprintln!("[prefrontal] WARN: {}", operator_lock_log(path, &reason));
     }
     message
+}
+
+#[cfg(test)]
+mod log_content_tests {
+    use super::*;
+
+    #[test]
+    fn the_log_line_of_a_lock_gives_the_size_of_its_reason() {
+        let line = operator_lock_log(Path::new("/work/tree"), "marker words");
+        assert!(is_operator_lock_refusal(&line), "{line}");
+        assert!(
+            line.contains("/work/tree is locked reason_bytes=12"),
+            "{line}"
+        );
+        assert!(!line.contains("marker"), "{line}");
+    }
 }
