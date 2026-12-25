@@ -1112,7 +1112,7 @@ async fn owner_unavailable_at_fifteen_minutes_keeps_listing_and_install_attempt_
     assert!(installs.len() > 2);
     assert!(installs.iter().all(|call| call.2 == installs[0].2));
     assert!(installs.last().unwrap().3);
-    assert!(fixture.notice(2).unwrap().contains("Ready: 1."));
+    assert!(fixture.notice(2).unwrap().contains("The chat is here."));
     assert!(fixture.notice(3).is_none());
 }
 
@@ -1411,7 +1411,10 @@ async fn magic_context_stop_is_final_and_keeps_owner_detail_separate_from_create
     assert!(failure
         .message
         .contains("can't be imported again in this version"));
-    assert!(fixture.notice(1).unwrap().contains("Can't be imported: 1."));
+    assert_eq!(
+        fixture.notice(1).unwrap(),
+        "Import stopped. The chat couldn't be brought over. Open the import to see why."
+    );
     assert_eq!(
         retry_row(
             &fixture.store,
