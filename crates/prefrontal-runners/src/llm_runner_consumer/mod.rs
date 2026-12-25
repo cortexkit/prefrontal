@@ -1543,10 +1543,7 @@ fn indeterminate_tool_calls_from(value: Option<&Value>) -> Option<Vec<String>> {
     match serde_json::from_value::<Vec<String>>(value.clone()) {
         Ok(calls) => Some(calls),
         Err(_) => {
-            eprintln!(
-                "[{PREFRONTAL_MODULE_ID}] WARN: Broca indeterminate_tool_calls is not a list of strings ({} bytes)",
-                value.to_string().len()
-            );
+            eprintln!("[{PREFRONTAL_MODULE_ID}] WARN: Broca indeterminate_tool_calls is not a list of strings");
             None
         }
     }

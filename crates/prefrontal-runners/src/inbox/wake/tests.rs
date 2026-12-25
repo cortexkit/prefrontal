@@ -127,7 +127,20 @@ fn published_wake_samples_pin_writer_acceptance_and_refusals() {
         module_id: prefrontal_core::MODULE_ID.into(),
     };
     let writes = samples["writes"].as_array().unwrap();
-    assert_eq!(writes.len(), 4);
+    assert_eq!(
+        writes
+            .iter()
+            .map(|sample| sample["tag"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        [
+            "all_kinds",
+            "at_caps",
+            "keyed_riding_notice",
+            "awaited_work_notice_record",
+            "chat_message_full_source",
+            "chat_message_required_source_members",
+        ],
+    );
     for sample in writes {
         let write: WakeWrite = serde_json::from_value(sample["write"].clone()).unwrap();
         write.body.check_writer().unwrap();

@@ -1,10 +1,11 @@
 # llm-runner 0.8.46 assistant host-part samples
 
 `display-host-codes.json` and `display-host-parts.json` are the unchanged files
-of the same names from the `cortexkit-role-llm-runner` crate, version 0.8.46, in
+of the same names from the `cortexkit-role-llm-runner` crate, version 0.10.78, in
 the public [CortexKit commons repository](https://github.com/cortexkit/commons)
 (`crates/cortexkit-role-llm-runner/test-vectors/llm-runner-v1/`). `SHA256SUMS`
-records their digests, and the tests check them too.
+records their digests, and the tests check them too. The test names retain the
+version that first published the samples.
 
 ## What each file holds
 

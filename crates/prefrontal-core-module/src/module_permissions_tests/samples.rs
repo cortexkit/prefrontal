@@ -21,7 +21,7 @@ const OUTPUT: &str = "MODULE_HOOKS_PERMISSION_VECTORS_OUTPUT_DIR";
 fn masks_keys() -> Value {
     json!([
         {"hook":"pre_user","ops":["replace"],"on_unavailable":"refuse"},
-        {"hook":"post_tool","ops":["replace","replace_structured"],"on_unavailable":"refuse"},
+        {"hook":"post_tool","ops":["replace","replace_structured"],"reads_structured":true,"on_unavailable":"refuse"},
     ])
 }
 

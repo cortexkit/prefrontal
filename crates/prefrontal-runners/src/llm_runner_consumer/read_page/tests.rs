@@ -99,6 +99,25 @@ fn wire_page(messages: Vec<Value>) -> Value {
     })
 }
 
+#[test]
+fn read_page_keeps_changed_user_messages_and_skips_misattributed_rows() {
+    let sample: Value =
+        serde_json::from_str(cortexkit_role_llm_runner::vectors::file("changed-by.json").unwrap())
+            .unwrap();
+    let user = sample["read_entry"].clone();
+    let mut assistant = transcript_message(4, 90);
+    assistant["changed_by"] = user["changed_by"].clone();
+    let after = transcript_message(6, 90);
+    let mut wire = wire_page(vec![user, assistant, after]);
+    wire["next_from_ordinal"] = json!(7);
+
+    let page = decode_read_page(wire).unwrap();
+    assert_eq!(page.next_from_ordinal, Some(7));
+    assert_eq!(page.messages.len(), 2);
+    assert_eq!(page.messages[0].role, "user");
+    assert_eq!(page.messages[1].mid.as_deref(), Some("m6"));
+}
+
 fn assert_shown_tool_names(wire: Value, ordinal: u64, expected: &[&str]) {
     let page = decode_read_page(wire).unwrap();
     let view =

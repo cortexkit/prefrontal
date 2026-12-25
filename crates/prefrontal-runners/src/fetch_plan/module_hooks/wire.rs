@@ -1,28 +1,20 @@
-//! Shapes that the pinned contract libraries don't have yet: the members of a
-//! module in `catalog.list`, the grants of a plan, and the subscriptions that
-//! step-transform-provider/v2 allows since it knows grants on `pre_user`. Their
-//! types can take the place of this file once those libraries are published.
+//! Catalog hook discovery and the plan composer's capability and grant checks.
 
-use cortexkit_role_step_transform_provider::subscription::{check_reduction, Subscription};
+use cortexkit_role_step_transform_provider::{
+    grant::UserGrant,
+    subscription::{check_reduction, Hook, Op, Subscription},
+};
 use serde_json::{json, Value};
+use subc_protocol::hooks::ModuleHooks;
+
+pub use cortexkit_role_llm_runner::capabilities::{HOOK_STRUCTURED, PRE_USER_REPLACE};
+pub use cortexkit_role_step_transform_provider::grant::USER_GRANTS_FIELD as USER_GRANTS;
 
 /// The `hooks` list of a module's manifest, as `catalog.list` serves it.
 const HOOKS: &str = "hooks";
-/// `{"malformed": "‹reason›"}` stands in place of a list the service can't read.
-const MALFORMED: &str = "malformed";
 /// The service says with it that it started the running program itself.
 const STARTED_BY_SERVICE: &str = "nonce_verified";
 const FIRST_PARTY: &str = "first_party";
-
-/// The plan member with what the person allowed modules to replace.
-pub const USER_GRANTS: &str = "user_grants";
-
-/// A runner with this group takes a grant to replace a person's message, and a
-/// hook that only reads. One without it refuses the whole plan.
-pub const PRE_USER_REPLACE: &str = "pre_user_replace";
-/// A runner with this group gives a `post_tool` hook a result's structured data
-/// and lets it replace that. One without it refuses the whole plan.
-pub const HOOK_STRUCTURED: &str = "hook_structured";
 
 /// Which of the groups that hooks can need a runner declares.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -58,11 +50,13 @@ impl HookGroups {
 /// The module's `hooks` list: `None` when its manifest has none, an error when
 /// the service couldn't read it.
 pub(in crate::fetch_plan) fn hooks(entry: &Value) -> Option<Result<&Value, String>> {
-    let hooks = entry.get(HOOKS).filter(|hooks| !hooks.is_null())?;
-    Some(match hooks.get(MALFORMED) {
-        Some(reason) => Err(reason.as_str().unwrap_or("no reason given").to_owned()),
-        None => Ok(hooks),
-    })
+    let hooks = entry.get(HOOKS)?;
+    Some(
+        ModuleHooks::from_value(hooks.clone())
+            .entries()
+            .map(|_| hooks)
+            .map_err(|error| error.reason().to_owned()),
+    )
 }
 
 /// What the service itself says about a module, never the module.
@@ -95,36 +89,21 @@ fn answers_with_ops(subscription: &Value) -> bool {
     subscription["hook"] != "pre_tool"
 }
 
-/// The published check doesn't know an empty `ops` or `replace_structured`.
-/// Give it the nearest subscription that it does know, so that every other rule
-/// is still checked.
-fn for_published_check(subscription: &Value) -> Value {
-    let mut known = subscription.clone();
-    if let Some(ops) = known["ops"].as_array_mut() {
-        ops.retain(|op| op != "replace_structured");
-        if ops.is_empty() && answers_with_ops(subscription) {
-            ops.push(json!("append"));
-        }
+fn checked_subscription(subscription: &Value) -> Option<Subscription> {
+    // The typed check sees the value only; even an explicit false is a
+    // post_tool-only member in a module's declaration.
+    if subscription.get("reads_structured").is_some() && subscription["hook"] != "post_tool" {
+        return None;
     }
-    known
+    let subscription: Subscription = serde_json::from_value(subscription.clone()).ok()?;
+    subscription.check().ok()?;
+    Some(subscription)
 }
 
 /// Whether a subscription that a module declared follows the contract.
 /// `on_unavailable` is filled in already.
 pub(in crate::fetch_plan) fn is_well_formed(subscription: &Value) -> bool {
-    let structured = subscription.get("reads_structured").map(Value::as_bool);
-    let reads_structured = match structured {
-        None => false,
-        Some(Some(reads)) if subscription["hook"] == "post_tool" => reads,
-        Some(_) => return false,
-    };
-    if has_op(subscription, "replace_structured")
-        && !(reads_structured && subscription["hook"] == "post_tool")
-    {
-        return false;
-    }
-    serde_json::from_value::<Subscription>(for_published_check(subscription))
-        .is_ok_and(|known| known.check().is_ok())
+    checked_subscription(subscription).is_some()
 }
 
 /// Whether a plan may carry this subscription of `provider`. `granted` says
@@ -136,12 +115,9 @@ pub(in crate::fetch_plan) fn may_be_planned(
     owner: Option<&str>,
     granted: bool,
 ) -> bool {
-    if !is_well_formed(subscription) {
-        return false;
-    }
-    let by_grant = granted && subscription["hook"] == "pre_user";
-    serde_json::from_value::<Subscription>(for_published_check(subscription))
-        .is_ok_and(|known| by_grant || check_reduction(&known, provider, owner).is_ok())
+    let grant = granted.then(|| UserGrant::pre_user(provider));
+    checked_subscription(subscription)
+        .is_some_and(|known| check_reduction(&known, provider, owner, grant.as_slice()).is_ok())
 }
 
 /// The grants for one module's kept subscriptions, for a plan that offers
@@ -151,20 +127,22 @@ pub(in crate::fetch_plan) fn grants(
     module: &str,
     subscriptions: &[Value],
     tools: &[String],
-) -> Vec<Value> {
+) -> Vec<UserGrant> {
     subscriptions
         .iter()
-        .filter_map(|subscription| match subscription["hook"].as_str() {
-            Some("post_tool")
-                if has_op(subscription, "replace")
-                    || has_op(subscription, "replace_structured") =>
+        .filter_map(checked_subscription)
+        .filter_map(|subscription| match subscription.hook {
+            Hook::PostTool
+                if subscription.ops.contains(&Op::Replace)
+                    || subscription.ops.contains(&Op::ReplaceStructured) =>
             {
-                let named = subscription.get("tools").filter(|tools| tools.is_array());
-                let tools = named.cloned().unwrap_or_else(|| json!(tools));
-                Some(json!({"module": module, "hook": "post_tool", "tools": tools}))
+                Some(UserGrant::post_tool(
+                    module,
+                    subscription.tools.unwrap_or_else(|| tools.to_vec()),
+                ))
             }
-            Some("pre_user") if has_op(subscription, "replace") => {
-                Some(json!({"module": module, "hook": "pre_user"}))
+            Hook::PreUser if subscription.ops.contains(&Op::Replace) => {
+                Some(UserGrant::pre_user(module))
             }
             _ => None,
         })

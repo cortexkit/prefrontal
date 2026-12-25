@@ -49,7 +49,7 @@ pub fn cases() -> Vec<Value> {
     )))
     .unwrap();
     let cases = fixture["cases"].as_array().unwrap().clone();
-    assert_eq!(cases.len(), 10);
+    assert_eq!(cases.len(), 11);
     for case in &cases {
         assert_eq!(case["status"]["awaits"], case["head"]["awaits"]);
         assert_eq!(case["status"]["awaits"], case["subscribe"]["awaits"]);
@@ -166,7 +166,17 @@ fn run_awaits_status_preserves_other_decisions_and_keeps_runner_waits_live() {
                     .and_then(|error| broca_quota_exhaustion(error, NOW)),
                 "{name}"
             );
-            assert_eq!(quota.is_some(), name == "terminal_account_wait", "{name}");
+            assert_eq!(
+                quota.is_some(),
+                matches!(
+                    name,
+                    "terminal_account_wait" | "terminal_account_wait_five_hour"
+                ),
+                "{name}"
+            );
+            if name == "terminal_account_wait_five_hour" {
+                assert_eq!(with.error.as_ref().unwrap()["limit_window"], "five_hour");
+            }
         }
     }
 }

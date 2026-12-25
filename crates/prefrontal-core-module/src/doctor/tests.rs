@@ -350,8 +350,23 @@ fn doctor_manifest_is_fresh() {
         "https://github.com/cortexkit/prefrontal",
         vec![cortexkit_doctor::LogSource::new("logs/*.log").unwrap()],
     );
+    // Every crate whose lines end up in the module's log. A report that a person
+    // sends shows only lines that this list knows.
+    let crates: Vec<_> = [
+        "prefrontal-core",
+        "prefrontal-process",
+        "prefrontal-core-store",
+        "prefrontal-ground",
+        "prefrontal-runners",
+        "prefrontal-base",
+        "prefrontal-campaign",
+        "prefrontal-core-module",
+    ]
+    .iter()
+    .map(|name| Path::new(env!("CARGO_MANIFEST_DIR")).with_file_name(name))
+    .collect();
     let (generated, _diagnostics) =
-        cortexkit_log_manifest::generate(env!("CARGO_MANIFEST_DIR"), &metadata).unwrap();
+        cortexkit_log_manifest::generate_many(&crates, &metadata).unwrap();
     let expected = generated.to_canonical_bytes().unwrap();
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("doctor-manifest.json");
     if std::env::var_os("CK_PREFRONTAL_WRITE_DOCTOR_MANIFEST").as_deref()

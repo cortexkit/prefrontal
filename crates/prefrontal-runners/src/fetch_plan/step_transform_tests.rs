@@ -168,6 +168,7 @@ impl ChangingDeclaration {
     }
 
     pub fn check(&self, plan: &Value) -> Result<(), subc_protocol::ErrorBody> {
+        use cortexkit_role_step_transform_provider::grant::plan_user_grants;
         use cortexkit_role_step_transform_provider::subscription::{check_item, Declaration};
         let declaration: Declaration =
             serde_json::from_value(self.0.lock().unwrap().clone()).unwrap();
@@ -182,6 +183,7 @@ impl ChangingDeclaration {
             Some(&declaration),
             &subscriptions,
             None,
+            &plan_user_grants(plan.as_object().unwrap()).unwrap(),
         )
         .map(|_| ())
         .map_err(|error| {

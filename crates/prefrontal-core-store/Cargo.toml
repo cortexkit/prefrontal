@@ -7,7 +7,7 @@ publish = false
 description = "SQLite backends for the prefrontal-core domains over the shared cortexkit-store lib (one DB, per-namespace migration lineages). The pure prefrontal-core crate stays rusqlite-free; the backends live here. A postgres sibling is a clean drop-in later."
 
 [dependencies]
-cortexkit-lease = "=0.1.10"
+cortexkit-lease = "=0.1.15"
 cortexkit-role-agent-inbox = { workspace = true }
 cortexkit-role-agent-orchestrator = { workspace = true }
 prefrontal-core = { path = "../prefrontal-core" }

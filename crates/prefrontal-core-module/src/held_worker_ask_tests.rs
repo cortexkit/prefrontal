@@ -182,21 +182,49 @@ async fn held_worker_ask_head_work_prompt_publishes_on_next_pull() {
 }
 
 #[tokio::test]
-async fn held_worker_ask_failed_scope_withdraw_does_not_mutate_store() {
+async fn held_worker_ask_withdraw_contract_refuses_an_earlier_or_different_scope() {
+    use subc_protocol::Principal;
+
     let state = state_with_running_broca_task();
-    negotiated_ask(&state, held_route(), "scope-check", "tool").await;
+    let mut route = held_route();
+    route.scope.as_mut().unwrap().scope_epoch = 2;
+    negotiated_ask(&state, route.clone(), "scope-check", "tool").await;
     let id = deterministic_tool_ask_request_id("reserved:broca", "scope-check");
     let before = state.store.get(&id).unwrap().unwrap();
-    for missing_scope in [false, true] {
-        let mut dead_route = held_route();
-        if missing_scope { dead_route.scope = None; }
-        else { dead_route.scope.as_mut().unwrap().scope_epoch += 1; }
+    let mut earlier = route.scope.clone().unwrap();
+    earlier.scope_epoch = 1;
+    let mut other_ref = route.scope.clone().unwrap();
+    other_ref.scope_ref = "fedcba9876543210fedcba9876543210".into();
+    let mut other_owner = route.scope.clone().unwrap();
+    other_owner.owner = Principal::Reserved {
+        module_id: "other".into(),
+    };
+    for scope in [None, Some(earlier), Some(other_ref), Some(other_owner)] {
+        route.scope = scope;
         assert!(matches!(held_control(
-            &state, &dead_route, "tool.withdraw", json!({"call_key":"scope-check"})
+            &state, &route, "tool.withdraw", json!({"call_key":"scope-check"})
         ), HandlerOutcome::Error { .. } | HandlerOutcome::ErrorWithDetail { .. }));
         assert_eq!(state.store.get(&id).unwrap().unwrap(), before);
         assert!(state.store.task_has_held_worker_ask(TASK_ID).unwrap());
     }
+}
+
+#[tokio::test]
+async fn held_worker_ask_withdraw_contract_accepts_a_later_epoch_of_the_same_scope() {
+    let state = state_with_running_broca_task();
+    let mut route = held_route();
+    negotiated_ask(&state, route.clone(), "scope-check", "tool").await;
+    let id = deterministic_tool_ask_request_id("reserved:broca", "scope-check");
+
+    route.scope.as_mut().unwrap().scope_epoch += 1;
+    let answer = response_bytes(held_control(
+        &state,
+        &route,
+        "tool.withdraw",
+        json!({"call_key":"scope-check"}),
+    ));
+    assert_eq!(answer, br#"{"answer":"withdrawn"}"#);
+    assert!(state.store.get(&id).unwrap().unwrap().canceled_at.is_some());
 }
 
 #[tokio::test]

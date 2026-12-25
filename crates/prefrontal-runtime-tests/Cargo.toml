@@ -44,7 +44,7 @@ cortexkit-bus-trait = { workspace = true }
 cortexkit-claustrum-client = { workspace = true }
 cortexkit-presence = { workspace = true }
 cortexkit-push-seal = { workspace = true }
-cortexkit-role-agent-data = "=0.5.2"
+cortexkit-role-agent-data = "=0.5.3"
 cortexkit-role-agent-inbox = { workspace = true }
 cortexkit-role-compaction = { workspace = true }
 cortexkit-role-llm-runner = { workspace = true, features = ["test-vectors"] }

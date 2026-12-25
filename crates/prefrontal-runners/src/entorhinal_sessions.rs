@@ -1877,7 +1877,7 @@ mod tests {
                             error.detail.unwrap()["moving"],
                             json!({"side":side,"step":step})
                         );
-                    } else if agent == "agent_00000000000003e8" {
+                    } else if matches!(expected_head, Some((_, "unknown_agent"))) {
                         let error = flip.unwrap_err();
                         assert_eq!(error.code, "agent_claim_unavailable");
                         assert_eq!(error.detail.unwrap()["cause"], "unknown_agent");

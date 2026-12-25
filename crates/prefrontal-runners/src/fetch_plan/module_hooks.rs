@@ -95,7 +95,7 @@ impl PlanHooks {
     /// plan grants anything.
     pub(super) fn write_grants(&self, plan: &mut Value) {
         let tools = self.tools(plan);
-        let grants: Vec<Value> = plan["step_transform_items"]
+        let grants: Vec<_> = plan["step_transform_items"]
             .as_array()
             .into_iter()
             .flatten()

@@ -23,7 +23,7 @@ async fn our_filing_has_the_members_that_approvals_takes() {
     computer
         .pass(vec![guard(json!([
             {"hook":"pre_user","ops":["replace"]},
-            {"hook":"pre_tool","phase":"validate","ops":[],"tools":["bash"],"on_unavailable":"pass"},
+            {"hook":"pre_tool","phase":"validate","tools":["bash"],"on_unavailable":"pass"},
         ]))])
         .await;
     let ours = &computer.approvals.filings()[0];

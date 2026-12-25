@@ -441,7 +441,7 @@ async fn a_persona_s_module_without_a_yes_is_left_out_and_named() {
     };
     let mut entry = Rules::module();
     entry["nonce_verified"] = json!(true);
-    entry["hooks"] = json!([{"hook":"pre_tool","phase":"validate","ops":[]}]);
+    entry["hooks"] = json!([{"hook":"pre_tool","phase":"validate"}]);
     let catalog = crate::catalog_follower::RawCatalog {
         modules: vec![entry],
         complete: Some(true),

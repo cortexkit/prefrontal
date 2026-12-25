@@ -18,6 +18,8 @@ use subc_client_rs::CatalogList;
 use subc_protocol::ErrorBody;
 use tokio::sync::Notify;
 
+use cortexkit_role_llm_runner::sealed::part_ref_kinds;
+
 use crate::entorhinal_sessions::{Envelope, SessionService, ENTORHINAL_MODULE_ID};
 use crate::llm_runner_consumer::{MODULE_ID, THALAMUS_MODULE_ID};
 use crate::runner_session_release::retry_delay_ms;
@@ -25,14 +27,6 @@ use crate::runner_session_release::retry_delay_ms;
 pub const SET_DATA_REFS: &str = "agent.set_data_refs";
 /// What Agents and Projects declares when it serves [`SET_DATA_REFS`].
 pub const CAPABILITY: &str = "agent-data-refs/v1";
-
-/// The kinds of sealed parts, one for each module that writes them, as contract
-/// §9.31.7 of `cortexkit-role-llm-runner` names them. From version 0.10.78 on
-/// the crate has them as `sealed::part_ref_kinds`, to use instead of these.
-mod part_ref_kinds {
-    pub const BROCA: &str = "broca-sealed-part";
-    pub const THALAMUS: &str = "thalamus-sealed-part";
-}
 
 const FIRST_RETRY_MS: i64 = 1_000;
 /// How often the store is asked for work. Only this finds a retry that is due
