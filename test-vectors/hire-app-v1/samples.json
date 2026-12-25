@@ -424,7 +424,7 @@
           "answerPhotos": true,
           "asOf": {
             "incarnation": "abababababababababababababababab",
-            "seq": 223
+            "seq": 224
           },
           "askedAt": 1700000000000,
           "askerAgentID": "agent_00000002",
@@ -470,7 +470,7 @@
           "answerPhotos": true,
           "asOf": {
             "incarnation": "abababababababababababababababab",
-            "seq": 223
+            "seq": 224
           },
           "askedAt": 1700000000000,
           "askerAgentID": "agent_00000002",
@@ -536,7 +536,7 @@
     "reply": {
       "asOf": {
         "incarnation": "abababababababababababababababab",
-        "seq": 222
+        "seq": 223
       },
       "changed": [
         {
@@ -582,13 +582,13 @@
             "urgency": "normal",
             "whyItMatters": "New issues wait days for a first reply."
           },
-          "version": 222
+          "version": 223
         }
       ],
       "cursor": {
         "incarnation": "abababababababababababababababab",
         "scope": "b540e1325e216f16d3a5cdb3afee60adba54934bc402ecb05c711774efb5f5c8",
-        "seq": 221
+        "seq": 222
       },
       "ids": [
         "ask-hire-started"
@@ -3279,6 +3279,37 @@
       "result": {
         "agent_id": "agent_00000004",
         "code": "note_failed",
+        "state": "failed",
+        "step": "e"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "hiree",
+        "persona": "@cortexkit/persona-swe-head",
+        "placement": {
+          "hire": true,
+          "project_id": "project-reef"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "request_key": "hiree",
+        "start_folder": "/work/hire-app/project",
+        "tag": "hiree"
+      }
+    }
+  },
+  "hire-first-note-waits-for-module": {
+    "reply": {
+      "result": {
+        "agent_id": "agent_00000004",
+        "code": "note_failed",
+        "detail": "The team-rules module didn't answer in time.",
         "state": "failed",
         "step": "e"
       }
