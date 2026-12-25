@@ -65,11 +65,12 @@ impl Archives {
     }
 
     async fn receive(&self, entry: &Entry, to: &Path) -> Result<(), SourceError> {
-        let unreachable =
-            |error: reqwest::Error| SourceError::because(Unavailable::Unreachable, &error);
+        let unreachable = |error: reqwest::Error| match crate::internet_http::proxy_error(&error) {
+            Some(proxy) => SourceError::because(Unavailable::Unreachable, &proxy),
+            None => SourceError::because(Unavailable::Unreachable, &error),
+        };
         let local = |error: io::Error| SourceError::because(Unavailable::Local, &error);
-        // The client reads the usual proxy variables by default. A redirect could
-        // lead to another host, so none is followed.
+        // A redirect could lead to another host, so none is followed.
         let client = crate::internet_http::client_builder()
             .map_err(|error| SourceError::because(Unavailable::Unreachable, &error))?
             .redirect(reqwest::redirect::Policy::none())

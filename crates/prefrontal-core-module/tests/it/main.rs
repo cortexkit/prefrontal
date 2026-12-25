@@ -157,3 +157,5 @@ mod runner_head_fixture {
 mod state_after_peer;
 mod state_after_rooms;
 mod state_after_work_wait;
+#[cfg(windows)]
+mod windows_program_info;

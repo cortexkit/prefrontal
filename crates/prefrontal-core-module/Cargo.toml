@@ -54,6 +54,7 @@ path = "tests/role_migration_spec/main.rs"
 
 [build-dependencies]
 sha2 = { workspace = true }
+cortexkit-windows-program-info = { workspace = true }
 
 [dependencies]
 cortexkit-role-agent-data = "=0.5.2"
@@ -170,3 +171,6 @@ cortexkit-log-manifest = { workspace = true }
 # The shared held-reply/v1 vector bytes pin core's held-reply recognition.
 cortexkit-role-tool-provider = { workspace = true, features = ["test-vectors"] }
 cortexkit-role-harness = { workspace = true }
+
+[target.'cfg(windows)'.dev-dependencies]
+cortexkit-windows-program-info = { workspace = true }

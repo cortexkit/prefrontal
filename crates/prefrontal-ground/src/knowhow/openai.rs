@@ -107,12 +107,12 @@ impl OpenAiClient {
     }
 
     pub fn from_http() -> Result<Self, OpenAiError> {
-        // Skill text and the key go only to the configured URL. Do not honor
-        // redirects or environment proxies. The fill caller owns any retry.
+        // Skill text and the key go only to the configured URL, so no redirect is
+        // followed. A proxy sees them only when that URL isn't encrypted. The fill
+        // caller owns any retry.
         let client = crate::internet_http::client_builder()
             .map_err(|_| OpenAiError::Unavailable)?
             .redirect(reqwest::redirect::Policy::none())
-            .no_proxy()
             .retry(reqwest::retry::never())
             .build()
             .map_err(|_| OpenAiError::Unavailable)?;

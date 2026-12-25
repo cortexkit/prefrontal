@@ -1,6 +1,13 @@
+use cortexkit_windows_program_info::{embed, module_name, Program};
 use sha2::{Digest, Sha256};
 
 fn main() {
+    // The name, version and icon that Windows shows for the program.
+    embed(&Program {
+        file: "ck-prefrontal",
+        description: module_name("prefrontal"),
+        version: env!("CARGO_PKG_VERSION"),
+    });
     // Compile and embed the wrapper for core's target so a standalone core deployment
     // can install it without a separate helper binary or a runtime Rust compiler.
     let source = "../prefrontal-build-slot/src/main.rs";

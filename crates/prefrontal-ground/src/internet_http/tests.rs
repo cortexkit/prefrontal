@@ -120,3 +120,61 @@ async fn check_request(host: &str, succeeds: bool) {
         );
     }
 }
+
+const PROXY_TEST: &str = "internet_http::tests::a_request_asks_the_proxy_and_says_what_it_refused";
+
+/// The proxy variables belong to the whole process, so the request runs in a
+/// process of its own.
+#[tokio::test]
+async fn a_request_asks_the_proxy_and_says_what_it_refused() {
+    if std::env::var(CASE).as_deref() == Ok("proxy") {
+        let error = super::client_builder()
+            .unwrap()
+            .timeout(Duration::from_secs(20))
+            .build()
+            .unwrap()
+            .get("https://skills.example/archive")
+            .send()
+            .await
+            .unwrap_err();
+        let told = super::proxy_error(&error).unwrap().to_string();
+        assert!(told.contains("127.0.0.1"), "{told}");
+        assert!(!told.contains("s3cret"), "{told}");
+        return;
+    }
+
+    let proxy = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = proxy.local_addr().unwrap().port();
+    let asked = tokio::spawn(async move {
+        let (mut client, _) = proxy.accept().await.unwrap();
+        let mut lines = BufReader::new(&mut client).lines();
+        let first = lines.next_line().await.unwrap().unwrap();
+        while !lines.next_line().await.unwrap().unwrap().is_empty() {}
+        client
+            .write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
+            .await
+            .unwrap();
+        first
+    });
+    let scratch = ScratchDir::new("internet-proxy");
+    let mut child = fenced_command(current_test_exe().unwrap(), scratch.path());
+    child
+        .args(["--exact", PROXY_TEST])
+        .env(CASE, "proxy")
+        .env(
+            "HTTPS_PROXY",
+            format!("http://somebody:s3cret@127.0.0.1:{port}"),
+        )
+        .env_remove("NO_PROXY")
+        .env_remove("no_proxy");
+    let output = tokio::task::spawn_blocking(move || child.output().unwrap())
+        .await
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains("1 passed"),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&output.stderr),
+    );
+    assert_eq!(asked.await.unwrap(), "CONNECT skills.example:443 HTTP/1.1");
+}
