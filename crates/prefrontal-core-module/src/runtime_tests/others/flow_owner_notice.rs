@@ -108,12 +108,12 @@ fn owner_notice_basal_vectors_are_accepted_and_rendered() {
         include_bytes!("../../../../../test-vectors/owner-notice-v1/vectors.json");
     assert_eq!(
         format!("{:x}", Sha256::digest(VECTORS)),
-        "844c324546e48f57abb719aa97c9ea0f2168eff75abb4d3278b0b840915df5f7"
+        "b53b2e08df018cf751dd323a72ce2361e2259b9d1a9fd956ecbffa0942462423"
     );
 
     let vectors: Value = serde_json::from_slice(VECTORS).unwrap();
     let cases = vectors["cases"].as_array().unwrap();
-    assert_eq!(cases.len(), 4);
+    assert_eq!(cases.len(), 6);
     for case in cases {
         let name = case["name"].as_str().unwrap();
         let request_bytes = case["request"].as_str().unwrap().as_bytes();
@@ -123,6 +123,8 @@ fn owner_notice_basal_vectors_are_accepted_and_rendered() {
             "failing-script" => "flow-example v2 has failed 3 runs in a row since 1970-01-01T00:00:01.000Z: script",
             "auto-disabled" => "flow-example was turned off after repeated failures (script).",
             "recovered" => "flow-example is running again.",
+            // Without an owner in the notice, the flow's own owner hears of it.
+            "undecided" | "undecided-without-owner" => "A step of flow-example was cut off, and nobody answered in time whether it took effect. That run has ended, and the automation goes on with its next run. Check whether the step happened.",
             _ => panic!("unexpected Basal vector case: {name}"),
         };
 

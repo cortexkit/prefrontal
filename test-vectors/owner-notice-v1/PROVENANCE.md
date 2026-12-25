@@ -2,4 +2,4 @@
 
 `vectors.json` is the unchanged Basal owner-notice contract vector.
 
-SHA-256: `844c324546e48f57abb719aa97c9ea0f2168eff75abb4d3278b0b840915df5f7`
+SHA-256: `b53b2e08df018cf751dd323a72ce2361e2259b9d1a9fd956ecbffa0942462423`
