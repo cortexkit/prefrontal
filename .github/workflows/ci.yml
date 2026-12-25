@@ -43,27 +43,17 @@ jobs:
           fetch-depth: 0
       - name: Check public tree privacy
         run: python3 scripts/check-public-tree.py
-      # The runner image ships SDKs and tools this job never uses. Building
-      # every test binary in the workspace nearly fills the disk and can crash
-      # the linker, so remove them before anything is built.
-      # Building every workspace test binary peaks at 7.8 GB of memory, so add an
-      # 8 GB swap file on the freed disk as a reserve.
-      # A partly matching dependency cache unpacks old build output next to the
-      # new build, which needs still more disk. So also remove the preinstalled
-      # language toolchains: this job
-      # uses only rustup's Rust and the system python3.
-      - name: Free runner disk and add swap
+      # Building every test binary next to a restored cache has used up to 52 GB of
+      # disk, and it peaks at 14 GB of memory, so keep an 8 GB swap file in reserve.
+      # This job uses only rustup's Rust and the system python3, so a runner that is
+      # short of disk may lose its preinstalled language toolchains too.
+      - name: Make sure of free disk and add swap
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache \
-            /usr/local/.ghcup /usr/local/share/boost /usr/share/swift /usr/local/share/powershell \
-            /usr/local/share/chromium /opt/microsoft /opt/google /usr/local/lib/node_modules \
-            /usr/lib/jvm /usr/share/miniconda /usr/local/julia* /opt/az /usr/local/share/vcpkg
-          sudo docker image prune --all --force >/dev/null
+          bash scripts/ci/ensure-free-disk.sh 60 languages
           sudo fallocate -l 8G /ci-swapfile
           sudo chmod 600 /ci-swapfile
           sudo mkswap /ci-swapfile >/dev/null
           sudo swapon /ci-swapfile
-          df -h /
           free -m
       - name: Read shared tool versions
         id: inputs
@@ -155,14 +145,10 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      # The archive, extracted binaries and sparse scratch image share the
-      # runner's disk. Reclaim the same unused SDKs as the build job before
-      # installing fixtures or downloading the archive.
-      - name: Free runner disk
-        run: |
-          df -h /
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          df -h /
+      # The archive, the extracted binaries and the sparse scratch image use about
+      # 7 GB of the runner's disk.
+      - name: Make sure of free disk
+        run: bash scripts/ci/ensure-free-disk.sh 30
       - name: Read shared tool versions
         id: inputs
         run: bash scripts/ci/read-tool-versions.sh
@@ -246,20 +232,15 @@ jobs:
           fetch-depth: 0
       # Doctests and native startup checks compile separately from the archive;
       # keep their budget independent and retain memory headroom for linking.
-      # Free the same preinstalled toolchains as the build job: this job uses
-      # rustup's Rust, setup-bun's bun and the system python3 only.
-      - name: Free runner disk and add swap
+      # Like the build job, this one uses only rustup's Rust, setup-bun's bun and
+      # the system python3 and can do without the preinstalled toolchains.
+      - name: Make sure of free disk and add swap
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache \
-            /usr/local/.ghcup /usr/local/share/boost /usr/share/swift /usr/local/share/powershell \
-            /usr/local/share/chromium /opt/microsoft /opt/google /usr/local/lib/node_modules \
-            /usr/lib/jvm /usr/share/miniconda /usr/local/julia* /opt/az /usr/local/share/vcpkg
-          sudo docker image prune --all --force >/dev/null
+          bash scripts/ci/ensure-free-disk.sh 60 languages
           sudo fallocate -l 8G /ci-swapfile
           sudo chmod 600 /ci-swapfile
           sudo mkswap /ci-swapfile >/dev/null
           sudo swapon /ci-swapfile
-          df -h /
           free -m
       - name: Read shared tool versions
         id: inputs

@@ -238,16 +238,40 @@ class CIWorkflows(unittest.TestCase):
                 self.assertNotEqual(bad.returncode, 0, bad.stderr)
                 self.assertIn("never_completed", bad.stderr)
 
-    def test_rust_partitions_reclaim_disk_and_report_usage_even_on_failure(self):
+    def test_a_runner_loses_its_sdks_only_when_it_is_short_of_disk(self):
         lanes = jobs(CI.read_text())
-        run = lanes["rust-test"]
-        cleanup = next(step for step in steps(run) if "name: Free runner disk" in step)
-        sdk_cleanup = "sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache"
-        for name in ("rust-build", "rust-checks"):
-            self.assertIn(sdk_cleanup + " ", lanes[name])
-        self.assertIn(sdk_cleanup + "/CodeQL", cleanup)
-        self.assertLess(run.index(sdk_cleanup), run.index("uses: actions/download-artifact@"))
-        self.assertEqual(cleanup.count("df -h /"), 2)
+        script = "bash scripts/ci/ensure-free-disk.sh"
+        for name, before in (("rust-build", "cargo fetch"), ("rust-checks", "uses: Swatinem/rust-cache@"),
+                             ("rust-test", "uses: actions/download-artifact@")):
+            self.assertLess(lanes[name].index(script), lanes[name].index(before))
+        # A test may use the image's own Python or Node, so the parts never give them up.
+        self.assertRegex(lanes["rust-test"], re.escape(script) + r" \d+\n")
+        languages = {"/opt/hostedtoolcache", "/usr/lib/jvm", "/usr/share/miniconda"}
+        for free, extra, sdks, toolchains in ((86, [], False, False), (29, [], True, False),
+                                              (86, ["languages"], False, False), (29, ["languages"], True, True)):
+            with self.subTest(free=free, extra=extra), tempfile.TemporaryDirectory() as temporary:
+                trace = Path(temporary) / "trace"
+                trace.touch()
+                for command, body in {
+                    "df": f'[ "$1" = -h ] || printf "Avail\\n  {free}\\n"\n',
+                    "sudo": 'printf "%s\\n" "$@" >> "$CI_TRACE"\n',
+                }.items():
+                    path = Path(temporary) / command
+                    path.write_text("#!/bin/sh\n" + body)
+                    path.chmod(0o755)
+                result = subprocess.run(
+                    ["bash", str(ROOT / "scripts/ci/ensure-free-disk.sh"), "30", *extra],
+                    env={**os.environ, "PATH": temporary + os.pathsep + os.environ["PATH"], "CI_TRACE": str(trace)},
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                removed = set(trace.read_text().split())
+                self.assertEqual({"/usr/share/dotnet", "/usr/local/lib/android"} <= removed, sdks)
+                self.assertEqual(bool(languages & removed), toolchains)
+                self.assertEqual("::warning::" in result.stdout, free < 30)
+
+    def test_rust_partitions_report_disk_usage_even_on_failure(self):
+        run = jobs(CI.read_text())["rust-test"]
         partition = next(step for step in steps(run) if "name: Run workspace test partition" in step)
         script = partition.split("        run: |\n", 1)[1]
         script = "\n".join(line[10:] for line in script.splitlines())
