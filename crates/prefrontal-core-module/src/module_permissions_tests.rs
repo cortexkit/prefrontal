@@ -21,6 +21,7 @@ const GUARD: &str = "key-guard";
 struct Approvals {
     declares: Mutex<Vec<&'static str>>,
     cards: Mutex<Vec<Value>>,
+    answered: tokio::sync::Notify,
     calls: Mutex<Vec<Value>>,
 }
 
@@ -29,6 +30,7 @@ impl Approvals {
         Arc::new(Self {
             declares: Mutex::new(["consent/v1"].into_iter().chain(NEEDED).collect()),
             cards: Mutex::default(),
+            answered: tokio::sync::Notify::default(),
             calls: Mutex::default(),
         })
     }
@@ -51,6 +53,7 @@ impl Approvals {
         if verified {
             card["presence"] = json!("verified");
         }
+        self.answered.notify_one();
     }
 
     fn filings(&self) -> Vec<Value> {
@@ -83,6 +86,10 @@ impl ConsentTransport for Approvals {
         assert!(scope.is_none(), "these cards name no agent");
         self.calls.lock().unwrap().push(body.clone());
         let params = &body["params"];
+        if body["method"] == "consent.await" {
+            assert!(params["timeout_ms"].is_u64());
+            self.answered.notified().await;
+        }
         let mut cards = self.cards.lock().unwrap();
         if body["method"] == "consent.request" {
             let same = cards.iter().position(|card| {
@@ -283,6 +290,26 @@ async fn a_yes_counts_once_and_only_with_the_check() {
     assert_eq!(computer.row(), row);
     assert!(computer.approvals.open().is_empty());
     assert!(computer.checks().is_empty());
+}
+
+#[tokio::test]
+async fn the_answer_to_a_card_ends_the_wait_for_it() {
+    let computer = Computer::new("module-permissions-answer");
+    computer.pass(vec![guard(adds())]).await;
+    let cards = open_cards(&computer.store, &BTreeSet::new());
+    assert_eq!(cards.len(), 1);
+    let wait = next_answer(Some(&computer.client), &cards);
+    tokio::pin!(wait);
+    assert!(futures_util::poll!(&mut wait).is_pending());
+    computer.approvals.answer(card::ALLOW, true);
+    let card = wait.await;
+    assert_eq!(card, cards[0]);
+    // A pass that couldn't use the answer doesn't make the loop spin.
+    assert!(open_cards(&computer.store, &BTreeSet::from([card])).is_empty());
+    assert!(computer.pass(vec![guard(adds())]).await);
+
+    let nothing = next_answer(Some(&computer.client), &[]);
+    assert!(futures_util::poll!(std::pin::pin!(nothing)).is_pending());
 }
 
 #[tokio::test]

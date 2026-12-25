@@ -614,7 +614,11 @@ async fn a_kept_item_of_the_accepted_plan_stays_inside_the_present_yes() {
         )],
         runner: NEW_RUNNER,
     };
-    let (accepted, _) = computer.compose(true).await.unwrap();
+    let (mut accepted, _) = computer.compose(true).await.unwrap();
+    accepted["tool_items"] = json!([{"provider":"programs-only","params":{"tools":[]}}]);
+    let named = accepted["composition"]["providers"].as_array_mut().unwrap();
+    named.push(json!({"provider":"programs-only","tools":[]}));
+    refresh_composition_digest(&mut accepted).unwrap();
     let under = |answers: Vec<ModuleHookPermission>| {
         let catalog = RawCatalog {
             modules: vec![entry("kept", more.clone())],
@@ -643,8 +647,11 @@ async fn a_kept_item_of_the_accepted_plan_stays_inside_the_present_yes() {
     assert_eq!(removed["step_transform_items"], json!([]));
     assert_eq!(removed["composition"]["step_transform_items"], json!([]));
     assert!(removed.get(USER_GRANTS).is_none());
+    // A runner refuses a composition that doesn't name exactly the modules of the
+    // plan's items, also one whose tools are all for programs.
     let named = removed["composition"]["providers"].as_array().unwrap();
-    assert!(named.iter().all(|provider| provider["provider"] != "kept"));
+    assert_eq!(named.len(), 1);
+    assert_eq!(named[0]["provider"], "programs-only");
     assert_ne!(
         removed["composition_digest"],
         accepted["composition_digest"]

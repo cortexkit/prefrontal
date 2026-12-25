@@ -989,8 +989,13 @@ impl ConsentTransport for SubcConsentTransport {
             module_id: provider.into(),
         };
         let identity = BindIdentity::new(CORE, "consent-owner");
+        // `consent.await` answers when its own time is over at the latest.
+        let wait = match body["method"].as_str() {
+            Some("consent.await") => body["params"]["timeout_ms"].as_u64().unwrap_or(0),
+            _ => 0,
+        };
         let options = CallOptions {
-            timeout: TIMEOUT,
+            timeout: TIMEOUT + Duration::from_millis(wait),
             ..CallOptions::default()
         };
         let bytes = serde_json::to_vec(&body).map_err(|_| unavailable("request_encode"))?;

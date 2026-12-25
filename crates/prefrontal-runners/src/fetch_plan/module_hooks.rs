@@ -178,12 +178,15 @@ impl PlanHooks {
         plan["step_transform_items"] = json!(kept);
         plan["composition"]["step_transform_items"] = json!(kept);
         // The composition names a module as long as the plan has anything of it.
-        let mut named: BTreeSet<String> = ["system_text_items", "step_transform_items"]
-            .into_iter()
-            .filter_map(|list| plan[list].as_array())
-            .flatten()
-            .filter_map(|item| item["provider"].as_str().map(str::to_owned))
-            .collect();
+        // A module can have a tool item without a tool, when all of its tools
+        // are for programs.
+        let mut named: BTreeSet<String> =
+            ["tool_items", "system_text_items", "step_transform_items"]
+                .into_iter()
+                .filter_map(|list| plan[list].as_array())
+                .flatten()
+                .filter_map(|item| item["provider"].as_str().map(str::to_owned))
+                .collect();
         named.extend(
             plan["compaction_item"]["provider"]
                 .as_str()
@@ -191,9 +194,9 @@ impl PlanHooks {
         );
         if let Some(providers) = plan["composition"]["providers"].as_array_mut() {
             providers.retain(|provider| {
-                let has_tools = provider["tools"].as_array().is_some_and(|t| !t.is_empty());
-                let module = provider["provider"].as_str().unwrap_or_default();
-                has_tools || named.contains(module)
+                provider["provider"]
+                    .as_str()
+                    .is_some_and(|module| named.contains(module))
             });
         }
         refresh_composition_digest(plan)

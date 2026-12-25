@@ -387,15 +387,64 @@ fn entry<'a>(entries: &'a Value, module: &str) -> &'a Value {
         .unwrap_or(&Value::Null)
 }
 
+/// The cards whose answer the loop waits for. Each wait takes one of the calls
+/// that the connection to the service holds at a time, so there are only a few.
+/// The answers to further cards are found by the next pass.
+fn open_cards(store: &AlfonsoCoreStore, answered: &BTreeSet<String>) -> Vec<String> {
+    let rows = store.module_hook_permissions().unwrap_or_default();
+    rows.into_iter()
+        .filter_map(|row| Some(row.card?.card_id))
+        .filter(|card| !answered.contains(card))
+        .take(4)
+        .collect()
+}
+
+/// Wait until the person answers one of `cards`, and name it. A chat has to get
+/// what they allowed before they write their next message. Never ends while all
+/// are open or Approvals doesn't answer: the loop's own rest covers that.
+async fn next_answer(approvals: Option<&ConsentClient>, cards: &[String]) -> String {
+    let Some(approvals) = approvals else {
+        return std::future::pending().await;
+    };
+    let waits = cards.iter().map(|card| {
+        Box::pin(async move {
+            // The rest ends this wait before Approvals does, and the next pass
+            // starts another one.
+            let asked = json!({
+                "elicitation_id": card,
+                "timeout_ms": 2 * WATCHED.as_millis() as u64,
+            });
+            let now = crate::clock::now_ms();
+            match approvals.call("consent.await", asked, None, now).await {
+                Ok(reply) if reply["state"] != "pending" => card.clone(),
+                _ => std::future::pending().await,
+            }
+        })
+    });
+    let waits: Vec<_> = waits.collect();
+    if waits.is_empty() {
+        return std::future::pending().await;
+    }
+    futures_util::future::select_all(waits).await.0
+}
+
 /// Follow the service's list until the runtime ends.
 pub(crate) async fn watch<T>(manager: &ManagerRuntime, mut lists: tokio::sync::watch::Receiver<T>) {
     let computer = computer_name();
     let state = &*STATE;
     let mut returns = Returns::default();
     let mut rest = Duration::ZERO;
+    // A card that stays open here after its answer, because the pass failed, is
+    // left to the rest. Waiting for it again would end at once each time.
+    let mut answered = BTreeSet::new();
     loop {
+        let cards = open_cards(&manager.store, &answered);
+        let approvals = manager.consent_client();
         tokio::select! {
             () = tokio::time::sleep(rest) => {}
+            card = next_answer(approvals.as_deref(), &cards) => {
+                answered.insert(card);
+            }
             () = state.changed.notified() => {}
             changed = lists.changed() => if changed.is_err() {
                 return;
