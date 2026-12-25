@@ -3,6 +3,13 @@ use serde_json::Value;
 
 use super::{Review, ReviewSnapshot, ReviewSubject};
 
+// The types of the review itself pass over members they don't know. Agents and
+// Projects adds some with new versions, and refusing them stops every hire and
+// import until this module is updated, too. What the person approves stays bound
+// by `review_digest`.
+
+/// Who asked for the hire decides whose hire this is, so an unknown member here
+/// is refused.
 #[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Requester {
@@ -18,7 +25,6 @@ impl Requester {
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(super) struct Subject {
     name: String,
     version: String,
@@ -29,7 +35,6 @@ pub(super) struct Subject {
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(super) struct V2Review {
     state: String,
     subject: Subject,
@@ -59,7 +64,6 @@ pub(super) struct V2Review {
 /// decodes and the hire still ends in the `review_incomplete` refusal.
 /// `module_id` is absent when no single module is the cause.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
 pub(crate) struct IncompleteEntry {
     pub package: String,
     pub version: String,
@@ -69,14 +73,12 @@ pub(crate) struct IncompleteEntry {
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Change {
     #[serde(rename = "add")]
     _add: Add,
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Add {
     #[serde(rename = "name")]
     _name: String,
@@ -85,10 +87,11 @@ struct Add {
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct ReviewPackage {
     name: String,
     version: String,
+    /// The version that is installed now, when the hire updates the package.
+    from_version: Option<String>,
     title: Option<String>,
     #[serde(rename = "kind")]
     _kind: String,
@@ -109,7 +112,6 @@ struct ReviewPackage {
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Publisher {
     #[serde(rename = "fingerprint")]
     _fingerprint: String,
@@ -120,7 +122,6 @@ struct Publisher {
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct ReviewSource {
     #[serde(rename = "package")]
     _package: String,
@@ -144,7 +145,6 @@ enum Section {
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct TextSection {
     label: String,
     text: String,
@@ -154,14 +154,12 @@ struct TextSection {
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct SectionPackage {
     package: String,
     version: String,
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct FactSection {
     label: String,
     facts: Vec<Fact>,
@@ -170,7 +168,6 @@ struct FactSection {
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Fact {
     package: String,
     version: String,
@@ -179,7 +176,6 @@ struct Fact {
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Flow {
     title: String,
     purpose: String,
@@ -194,7 +190,6 @@ struct Flow {
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct FlowSource {
     #[serde(rename = "bytes")]
     _bytes: u64,
@@ -248,6 +243,14 @@ impl V2Review {
                         }
                     }
                 }
+            }
+        }
+        for package in &self.packages {
+            if let Some(from) = &package.from_version {
+                sections.push(format!(
+                    "Updates {} from {from}",
+                    self.package_label(&package.name, &package.version)
+                ));
             }
         }
         Review {

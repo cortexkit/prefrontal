@@ -443,6 +443,53 @@ fn person_with_picks_recording_carries_explicit_selections() {
 }
 
 #[test]
+fn install_review_passes_over_unknown_members_and_names_an_updated_package() {
+    fn add_unknown(value: &mut Value) {
+        match value {
+            Value::Object(members) => {
+                members.values_mut().for_each(add_unknown);
+                members.insert("from_a_later_version".into(), json!({"any": [1]}));
+            }
+            Value::Array(items) => items.iter_mut().for_each(add_unknown),
+            _ => {}
+        }
+    }
+    let rows = parse(V24_PERSON);
+    let prepared = rows
+        .iter()
+        .find(|row| row["case"] == "prepare-person-with-picks")
+        .unwrap();
+    let mut value = result(prepared);
+    let read = |value: &Value| {
+        let snapshot = ReviewSnapshot {
+            packages: Value::Null,
+            sections: Value::Null,
+        };
+        serde_json::from_value::<V2Review>(value.clone())
+            .unwrap()
+            .into_review(snapshot)
+            .sections
+    };
+    let known = read(&value);
+    add_unknown(&mut value);
+    assert_eq!(read(&value), known);
+
+    let package = &mut value["packages"][0];
+    package["from_version"] = json!("0.9.0");
+    package.as_object_mut().unwrap().remove("title");
+    let updated = format!(
+        "Updates {} {} from 0.9.0",
+        package["name"].as_str().unwrap(),
+        package["version"].as_str().unwrap()
+    );
+    assert!(read(&value).ends_with(&updated), "{}", read(&value));
+
+    // Whose hire it is can't be read with something unknown in it.
+    value["requested_by"] = json!({"agent_id": "agent_a", "on_behalf_of": "agent_b"});
+    assert!(serde_json::from_value::<V2Review>(value).is_err());
+}
+
+#[test]
 fn person_and_proposer_requester_mismatches_are_generic_final_refusals() {
     let rows = parse(V24_PERSON);
     for name in ["omit-requester", "add-requester"] {
