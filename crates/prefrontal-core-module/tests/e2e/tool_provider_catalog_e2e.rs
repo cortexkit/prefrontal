@@ -780,9 +780,10 @@ impl ToolProviderSubject for CoreSubject {
 /// Reply custody is also opt-in: this forwarding subject has no durable keyed
 /// outcome ledger or lifecycle probes, so all twelve `reply_custody_` cases
 /// are skipped, not inapplicable controls or passing checks.
-const SKIPPED_CAPABILITIES: [Capability; 21] = [
+const SKIPPED_CAPABILITIES: [Capability; 22] = [
     Capability::ScopeStamp,
     Capability::HeldCalls,
+    Capability::LaterEpoch, // No held call can be replayed under a different scope epoch.
     Capability::DisableTool,
     Capability::Cancellation,
     Capability::ApprovalExecution,
@@ -920,7 +921,17 @@ fn forwarding_tool_provider_conformance_inventory_is_pinned() {
     // cases that this forwarding fixture cannot exercise without a held call.
     // `tool_views_valid` (kit 0.15.40) applies only to providers that declare
     // tool views, which the forwarding provider does not.
-    assert_eq!(cortexkit_role_tool_provider_conformance::CASES.len(), 102);
+    assert_eq!(cortexkit_role_tool_provider_conformance::CASES.len(), 104);
+    for name in [
+        "withdraw_under_a_later_epoch",
+        "withdraw_under_an_earlier_epoch_refused",
+    ] {
+        let case = cortexkit_role_tool_provider_conformance::CASES
+            .iter()
+            .find(|case| case.name == name)
+            .expect("the kit checks held withdrawals across epochs");
+        assert!(case.requires.contains(&Capability::LaterEpoch));
+    }
     for name in [
         "catalog_text_override_applied",
         "catalog_text_override_refused",

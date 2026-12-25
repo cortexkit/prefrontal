@@ -131,6 +131,14 @@ fn a_module_that_does_not_say_what_it_does_is_in_no_plan() {
     }
 }
 
+#[test]
+fn a_null_catalog_hooks_member_is_unreadable_not_absent() {
+    let policy = with(Some(allowed(masks())), entry(Value::Null));
+    assert!(policy.is_unreadable(GUARD));
+    assert_eq!(out(&policy), Some(UnservedReason::AnswerUnusable));
+    assert!(waits(&policy));
+}
+
 /// Lists that the service or Prefrontal can't read, with the reason.
 fn unreadable() -> [(Value, &'static str); 2] {
     [

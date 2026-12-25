@@ -87,7 +87,7 @@ cortexkit-role-agent-orchestrator = { workspace = true, features = ["test-vector
 cortexkit-role-routing = { workspace = true, features = ["test-vectors"] }
 cortexkit-role-tool-display = { workspace = true, features = ["test-vectors"] }
 cortexkit-role-llm-runner = { workspace = true, features = ["test-vectors"] }
-cortexkit-role-agent-data = "=0.5.2"
+cortexkit-role-agent-data = "=0.5.3"
 subc-client-rs = { workspace = true, features = ["test-support"] }
 prefrontal-test-support = { path = "../prefrontal-test-support" }
 prefrontal-core-store = { path = "../prefrontal-core-store", features = ["fault-seams", "test-support"] }

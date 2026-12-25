@@ -1,10 +1,10 @@
 # llm-runner 0.8.48 synthetic host-code samples
 
 `display-synthetic-host-codes.json` is the unchanged file of the same name from
-the `cortexkit-role-llm-runner` crate, version 0.8.48, in the public
+the `cortexkit-role-llm-runner` crate, version 0.10.78, in the public
 [CortexKit commons repository](https://github.com/cortexkit/commons)
 (`crates/cortexkit-role-llm-runner/test-vectors/llm-runner-v1/`). `SHA256SUMS`
-records its digest.
+records its digest. The test names retain the version that first published the sample.
 
 ## What the file holds
 

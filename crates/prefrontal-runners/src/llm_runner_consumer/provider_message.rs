@@ -28,9 +28,8 @@ pub fn is_runner_ending(error: &Value) -> bool {
         || is_scope_end(error)
 }
 
-/// Names the end of a run whose tools could no longer be called, because the
-/// session's scope had ended and didn't come back.
-pub const SCOPE_ENDED: &str = "scope_ended";
+use cortexkit_role_llm_runner::errors::provider_codes::ACCOUNT_CHANGED;
+pub use cortexkit_role_llm_runner::errors::provider_codes::SCOPE_ENDED;
 
 pub fn is_scope_end(error: &Value) -> bool {
     error.get("provider_code").and_then(Value::as_str) == Some(SCOPE_ENDED)
@@ -62,7 +61,7 @@ pub fn is_account_changed(snapshot: &super::LlmRunnerStatusSnapshot) -> bool {
     snapshot
         .error
         .as_ref()
-        .is_some_and(|error| error["provider_code"].as_str() == Some("account_changed"))
+        .is_some_and(|error| error["provider_code"].as_str() == Some(ACCOUNT_CHANGED))
 }
 
 /// Extract a provider's useful message from its response body, falling back to

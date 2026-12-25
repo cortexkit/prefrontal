@@ -341,7 +341,7 @@ async fn without_a_yes_a_module_is_in_no_plan_and_is_not_even_asked() {
 async fn a_plan_has_what_was_allowed_with_its_grants_and_the_oldest_yes_first() {
     let masks = json!([
         {"hook":"pre_user","ops":["replace"]},
-        {"hook":"post_tool","ops":["replace","replace_structured"]},
+        {"hook":"post_tool","ops":["replace","replace_structured"],"reads_structured":true},
         {"hook":"post_assistant","ops":[]},
     ]);
     let adds = json!([
@@ -487,8 +487,8 @@ async fn an_older_runner_gets_no_plan_that_it_would_refuse() {
 async fn a_hook_is_left_out_only_when_the_runner_lacks_its_own_group() {
     let hooks = json!([
         {"hook":"pre_user","ops":["replace"],"on_unavailable":"pass"},
-        {"hook":"post_tool","ops":["replace","replace_structured"],"tools":["bash"],"on_unavailable":"pass"},
-        {"hook":"post_tool","ops":[],"tools":["read"],"on_unavailable":"pass"},
+        {"hook":"post_tool","ops":["replace","replace_structured"],"reads_structured":true,"tools":["bash"],"on_unavailable":"pass"},
+        {"hook":"post_tool","ops":[],"reads_structured":true,"tools":["read"],"on_unavailable":"pass"},
         {"hook":"post_assistant","ops":[]},
         {"hook":"post_tool","ops":["append"],"tools":["codemode"],"on_unavailable":"pass"},
     ]);
@@ -508,8 +508,6 @@ async fn a_hook_is_left_out_only_when_the_runner_lacks_its_own_group() {
         for subscription in declares.as_array_mut().unwrap() {
             subscription["budget_ms"] = json!(900);
         }
-        declares[1]["reads_structured"] = json!(true);
-        declares[2]["reads_structured"] = json!(true);
         declares[3]["on_unavailable"] = json!("pass");
         Computer {
             entries: vec![entry("both", asked.clone())],

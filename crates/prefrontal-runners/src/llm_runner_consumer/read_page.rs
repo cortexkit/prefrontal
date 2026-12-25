@@ -109,8 +109,6 @@ impl LlmRunnerConsumer {
     }
 }
 
-const SEALED_GAP: &str = "sealed_part_unreadable";
-
 /// Whether `caller` can act on a transcript read with this gap. These callers
 /// act on work that never happened, and a transcript without one of its sealed
 /// parts can't show that. Everyone else looks at what is there.
@@ -119,7 +117,7 @@ pub fn gap_is_tolerable(gap: Option<&str>, caller: Option<&str>) -> bool {
         caller,
         Some("quota_reroute" | "model_route_refusal" | "stream_cut_progress")
     );
-    !(proves_absence && gap.is_some_and(|gap| gap.starts_with(SEALED_GAP)))
+    !(proves_absence && gap.is_some_and(|gap| gap.starts_with(SEALED_PART_UNREADABLE)))
 }
 
 fn unreadable_part_end(error: &LlmRunnerConsumerError) -> Option<u64> {
@@ -160,7 +158,9 @@ where
                 };
                 match unreadable_part_end(&error).filter(|end| *end >= from) {
                     Some(end) => {
-                        note(format!("{SEALED_GAP}_from_{from}_through_{end}"));
+                        note(format!(
+                            "{SEALED_PART_UNREADABLE}_from_{from}_through_{end}"
+                        ));
                         from = end.saturating_add(1);
                     }
                     None => {
@@ -237,12 +237,15 @@ pub fn decode_read_page(mut value: Value) -> Result<LlmRunnerReadPage, serde_jso
             .iter()
             .map(|fact| fact.part.as_str())
             .collect::<Vec<_>>();
-        let ok = if let Err(reason) = entry.check_host_parts(role, &keys) {
+        let facts = entry
+            .check_host_parts(role, &keys)
+            .and_then(|()| entry.check_changed_by(role));
+        let ok = if let Err(reason) = facts {
             tracing::warn!(
                 mid = entry.mid,
                 role,
                 reason,
-                "skipping invalid runner host row"
+                "skipping runner row with invalid display facts"
             );
             false
         } else {

@@ -47,7 +47,7 @@ pub const OPEN: &str = "codemode.run_scope.open";
 pub const CLOSE: &str = "codemode.run_scope.close";
 pub const MAX_EXPIRY_MS: i64 = 45 * 60 * 1_000;
 const APPLY_WAIT: Duration = Duration::from_secs(5);
-pub const CAPABILITY: &str = "agent-run-scopes/v1";
+pub use subc_protocol::scope::AGENT_RUN_SCOPES_CAPABILITY as CAPABILITY;
 
 pub fn handles(op: &str) -> bool {
     matches!(op, OPEN | CLOSE)

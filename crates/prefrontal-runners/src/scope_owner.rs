@@ -110,16 +110,10 @@ pub use crate::scope_record::{
     own_module_id, reserved, same_principal, scope_carriers, scope_record, DEFAULT_CORE_MODULE_ID,
 };
 
-pub const FLOW_SCOPES_CAPABILITY: &str = "flow-scopes/v1";
-/// Declares that core reads the flow version, code hash and install id on a
-/// flow scope's route stamp. The daemon forwards those three attributes only to
-/// targets that declare this, and strips them for every other reader, so
-/// `work.status` could not tell which approved version is calling without it.
-pub const FLOW_IDENTITY_SCOPES_CAPABILITY: &str = "flow-identity-scopes/v1";
-pub const ON_BEHALF_OF_AGENT_CAPABILITY: &str = "scope-on-behalf-of/v1";
-/// Daemon and provider support for codemode runs with descriptive worker attribution.
-/// Kept locally until the protocol crate exports the capability constant.
-pub const WORKER_RUNS_CAPABILITY: &str = "worker-runs/v1";
+pub use subc_protocol::scope::{
+    FLOW_IDENTITY_SCOPES_CAPABILITY, FLOW_SCOPES_CAPABILITY,
+    SCOPE_ON_BEHALF_OF_CAPABILITY as ON_BEHALF_OF_AGENT_CAPABILITY, WORKER_RUNS_CAPABILITY,
+};
 
 /// The modules besides core that core will serve a scope's system text to:
 /// persona text on a head, role text on a worker. This is core's own list,

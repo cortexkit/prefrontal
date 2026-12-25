@@ -740,7 +740,8 @@ impl CoreStoreError {
     /// and are not marked.
     pub fn backend(error: cortexkit_store::StoreError) -> Self {
         match error {
-            cortexkit_store::StoreError::Backend(message) => Self::with_kind(
+            cortexkit_store::StoreError::Backend(message)
+            | cortexkit_store::StoreError::Damaged(message) => Self::with_kind(
                 format!("{BACKEND_PREFIX}{message}"),
                 CoreStoreErrorKind::Backend,
             ),
