@@ -96,6 +96,60 @@ pub fn image_dimensions(bytes: &[u8]) -> Option<ImageDimensions> {
     Some(ImageDimensions { width, height })
 }
 
+/// Whether a PNG, JPEG or WebP ends before its own end mark, as one does that was
+/// copied while a program was still writing it. Its header is complete by then, so
+/// its size can be read and nothing else would notice. Other bytes are never cut off.
+pub fn image_is_cut_off(bytes: &[u8]) -> bool {
+    let u32_at = |at: usize| -> Option<[u8; 4]> { bytes.get(at..at + 4)?.try_into().ok() };
+    match image::guess_format(bytes) {
+        Ok(ImageFormat::Png) => {
+            // A chunk is its length, its type, that many bytes and a checksum.
+            let mut at = 8;
+            loop {
+                let (Some(length), Some(kind)) = (u32_at(at), u32_at(at + 4)) else {
+                    return true;
+                };
+                at += 12 + u32::from_be_bytes(length) as usize;
+                if at > bytes.len() {
+                    return true;
+                }
+                if &kind == b"IEND" {
+                    return false;
+                }
+            }
+        }
+        // The size in the header doesn't count its first eight bytes.
+        Ok(ImageFormat::WebP) => {
+            u32_at(4).is_none_or(|length| u32::from_le_bytes(length) as usize + 8 > bytes.len())
+        }
+        Ok(ImageFormat::Jpeg) => {
+            // The segments before the scan can hold a small preview with an end mark
+            // of its own, so only one after the start of the scan counts.
+            let mut at = 2;
+            loop {
+                let Some(&[mark, kind, high, low]) = bytes.get(at..at + 4) else {
+                    return true;
+                };
+                if mark != 0xff {
+                    // Not laid out as expected; whoever opens it decides.
+                    return false;
+                }
+                if kind == 0xff {
+                    at += 1;
+                    continue;
+                }
+                at += 2 + usize::from(u16::from_be_bytes([high, low]));
+                if kind == 0xda {
+                    return !bytes
+                        .get(at..)
+                        .is_some_and(|scan| scan.windows(2).any(|pair| pair == [0xff, 0xd9]));
+                }
+            }
+        }
+        _ => false,
+    }
+}
+
 pub const MAX_LONG_EDGE: u32 = 512;
 pub const MAX_OUTPUT_BYTES: usize = 300 * 1024;
 /// JPEG qualities tried in order until the thumbnail fits `MAX_OUTPUT_BYTES`.
@@ -269,6 +323,40 @@ mod tests {
             .write_to(&mut Cursor::new(&mut bytes), ImageFormat::Png)
             .unwrap();
         bytes
+    }
+
+    #[test]
+    fn a_picture_is_cut_off_until_its_last_byte_is_there() {
+        let picture = image::load_from_memory(&large_png()).unwrap();
+        for format in [ImageFormat::Png, ImageFormat::Jpeg, ImageFormat::WebP] {
+            let mut bytes = Vec::new();
+            picture
+                .write_to(&mut Cursor::new(&mut bytes), format)
+                .unwrap();
+            assert!(!image_is_cut_off(&bytes), "{format:?}");
+            for end in (SIGNATURE_BYTES..bytes.len()).step_by(997) {
+                assert!(image_is_cut_off(&bytes[..end]), "{format:?} up to {end}");
+            }
+            assert!(image_is_cut_off(&bytes[..bytes.len() - 1]), "{format:?}");
+            // A picture with something appended is complete.
+            bytes.extend_from_slice(b"appended");
+            assert!(!image_is_cut_off(&bytes), "{format:?}");
+        }
+        assert!(!image_is_cut_off(b"# A note"));
+        assert!(!image_is_cut_off(b""));
+    }
+
+    #[test]
+    fn the_end_of_a_preview_is_not_the_end_of_a_jpeg() {
+        let picture = image::load_from_memory(&large_png()).unwrap();
+        let mut bytes = Vec::new();
+        picture
+            .write_to(&mut Cursor::new(&mut bytes), ImageFormat::Jpeg)
+            .unwrap();
+        // A segment for programs (APP1) whose content ends like a picture.
+        bytes.splice(2..2, [0xff, 0xe1, 0x00, 0x04, 0xff, 0xd9]);
+        assert!(!image_is_cut_off(&bytes));
+        assert!(image_is_cut_off(&bytes[..bytes.len() / 2]));
     }
 
     #[test]

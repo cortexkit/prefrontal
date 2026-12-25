@@ -1400,14 +1400,17 @@ fn matching_ask_file(
 }
 
 /// How long resolving an ask attachment waits for a local path that is not
-/// there yet before refusing. A step runs its calls concurrently, so a
-/// `write` that creates a file and an `ask` that attaches it can race: the
+/// there yet, or is still being written. A step runs its calls concurrently, so
+/// a `write` that creates a file and an `ask` that attaches it can race: the
 /// write lands a moment after the ask's attachment check ran. Waiting briefly
 /// lets the write land instead of refusing a path that appears at once.
 const ATTACHMENT_MISSING_WAIT: std::time::Duration = std::time::Duration::from_millis(2000);
 /// How often the wait above rechecks for the path, with an async sleep that
 /// never blocks a thread.
 const ATTACHMENT_MISSING_POLL: std::time::Duration = std::time::Duration::from_millis(100);
+/// A file that changed this shortly before it was read may still be being
+/// written, and the copy would hold only its beginning. It is read again.
+const ATTACHMENT_SETTLED_AFTER: std::time::Duration = std::time::Duration::from_millis(300);
 
 /// True only for a missing path; any other I/O failure refuses at once.
 fn attachment_not_found(error: &std::io::Error) -> bool {
@@ -1436,7 +1439,12 @@ fn unresolved_attachment_path(route: &RouteContext, path: &str) -> Result<PathBu
 }
 
 enum AttachmentFile {
-    Read(PathBuf, Vec<u8>),
+    Read {
+        path: PathBuf,
+        bytes: Vec<u8>,
+        /// Whether the file changed within `ATTACHMENT_SETTLED_AFTER`.
+        just_changed: bool,
+    },
     NotRegular,
 }
 
@@ -1501,7 +1509,19 @@ fn read_attachment_file(
     }
     let mut bytes = Vec::new();
     std::io::Read::read_to_end(&mut file, &mut bytes)?;
-    Ok(AttachmentFile::Read(canonical, bytes))
+    // Asked after reading, so that a change during the read counts too. A time
+    // that can't be read or lies ahead says nothing about a writer.
+    let just_changed = file
+        .metadata()?
+        .modified()
+        .ok()
+        .and_then(|changed| changed.elapsed().ok())
+        .is_some_and(|age| age < ATTACHMENT_SETTLED_AFTER);
+    Ok(AttachmentFile::Read {
+        path: canonical,
+        bytes,
+        just_changed,
+    })
 }
 
 async fn run_attachment_io<T: Send + 'static>(
@@ -1512,8 +1532,10 @@ async fn run_attachment_io<T: Send + 'static>(
         .map_err(|error| ErrorBody::new("executor_error", error.to_string()))
 }
 
-/// Poll only for a missing file. Refuse any other failure without waiting for
-/// a concurrent writer to finish.
+/// Poll for a file that is missing or still being written. Refuse any other
+/// failure at once. After the wait, a file that never stops changing, such as a
+/// log, is taken as it is, but a picture without its end is refused: nobody could
+/// open it, and only the person would find out.
 async fn wait_for_attachment_file(
     unresolved: &Path,
     selector: &str,
@@ -1537,7 +1559,27 @@ async fn wait_for_attachment_file(
         // A later stall publishing the artifact is not a stalled source read.
         protected_read_pending.store(false, Ordering::Relaxed);
         match attempt? {
-            Ok(AttachmentFile::Read(path, bytes)) => return Ok((path, bytes)),
+            Ok(AttachmentFile::Read {
+                path,
+                bytes,
+                just_changed,
+            }) => {
+                let waited = tokio::time::Instant::now() >= deadline;
+                let cut_off =
+                    prefrontal_core_module::attachment_thumbnail::image_is_cut_off(&bytes);
+                if cut_off && waited {
+                    return Err(ErrorBody::new(
+                        "ask_attachment_cut_off",
+                        format!(
+                            "{selector:?} is only the beginning of a picture ({} bytes), so nobody could open it. Something may still be writing it. Attach it again once the file is complete.",
+                            bytes.len()
+                        ),
+                    ));
+                }
+                if waited || !(cut_off || just_changed) {
+                    return Ok((path, bytes));
+                }
+            }
             Ok(AttachmentFile::NotRegular) => {
                 return Err(ErrorBody::new(
                     "ask_attachment_not_regular",
@@ -1557,8 +1599,8 @@ async fn wait_for_attachment_file(
 }
 
 /// Resolve `selector` to a canonical path and read its bytes, waiting briefly
-/// when the path is missing so a concurrent `write` in the same step can land
-/// first. Any other failure is returned without polling.
+/// when the path is missing or still being written, so a concurrent `write` in
+/// the same step can land first. Any other failure is returned without polling.
 async fn resolve_attachment_file(
     route: &RouteContext,
     selector: &str,
@@ -2020,6 +2062,71 @@ mod attachment_retry_tests {
         assert_eq!(canonical, std::fs::canonicalize(&unresolved).unwrap());
     }
 
+    fn picture() -> Vec<u8> {
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(64, 64)
+            .write_to(&mut bytes, image::ImageFormat::Png)
+            .unwrap();
+        bytes.into_inner()
+    }
+
+    /// A program that writes a file in pieces leaves its beginning on the disk for
+    /// a while, and that must not become the attachment.
+    #[tokio::test]
+    async fn a_file_still_being_written_is_attached_whole() {
+        let dir = prefrontal_core_store::ScratchDir::new("ask-attachment-growing");
+        for (name, whole) in [
+            ("page.html", b"<p>first</p><p>second</p>".to_vec()),
+            ("travel.png", picture()),
+        ] {
+            let unresolved = dir.join(name);
+            let half = whole.len() / 2;
+            std::fs::write(&unresolved, &whole[..half]).unwrap();
+            let (path, rest) = (unresolved.clone(), whole[half..].to_vec());
+            tokio::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+                let mut file = std::fs::OpenOptions::new().append(true).open(path).unwrap();
+                std::io::Write::write_all(&mut file, &rest).unwrap();
+            });
+            let (_, bytes) = wait_for_attachment_file(&unresolved, name, &Arc::default())
+                .await
+                .unwrap();
+            assert_eq!(bytes, whole, "{name}");
+        }
+    }
+
+    /// A picture that stays cut off is refused, however long ago it was written.
+    /// Any other file is attached at once when nothing changes it.
+    #[tokio::test(start_paused = true)]
+    async fn a_picture_without_its_end_is_refused() {
+        let dir = prefrontal_core_store::ScratchDir::new("ask-attachment-cut-off");
+        let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+        let write = |name: &str, bytes: &[u8]| {
+            let path = dir.join(name);
+            std::fs::write(&path, bytes).unwrap();
+            let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+            file.set_modified(long_ago).unwrap();
+            path
+        };
+        let whole = picture();
+        let cut_off = write("travel.png", &whole[..whole.len() - 4]);
+        let error = wait_for_attachment_file(&cut_off, "travel.png", &Arc::default())
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, "ask_attachment_cut_off", "{error:?}");
+        assert!(error.message.contains("travel.png"), "{error:?}");
+
+        for (name, bytes) in [("note.md", b"a note".to_vec()), ("whole.png", whole)] {
+            let path = write(name, &bytes);
+            let start = tokio::time::Instant::now();
+            let (_, read) = wait_for_attachment_file(&path, name, &Arc::default())
+                .await
+                .unwrap();
+            assert_eq!(read, bytes, "{name}");
+            assert!(start.elapsed() < ATTACHMENT_MISSING_POLL, "{name}");
+        }
+    }
+
     /// A path that never appears keeps today's refusal, raised after the wait
     /// so a concurrent write has a chance to land first. The paused clock
     /// advances through the polls without real sleeps.
@@ -2092,7 +2199,7 @@ mod attachment_retry_tests {
             std::os::unix::fs::symlink(home.join(folder).join("capture.ps1"), &link).unwrap();
             assert!(matches!(
                 read_attachment_file(&link, Some(&home), &protected_read_pending).unwrap(),
-                AttachmentFile::Read(path, bytes)
+                AttachmentFile::Read { path, bytes, .. }
                     if path == home.join(folder).join("capture.ps1").canonicalize().unwrap()
                         && bytes == b"capture"
             ));
@@ -2104,7 +2211,7 @@ mod attachment_retry_tests {
                 Some(&home),
                 &protected_read_pending,
             ).unwrap(),
-            AttachmentFile::Read(_, bytes) if bytes == b"capture"
+            AttachmentFile::Read { bytes, .. } if bytes == b"capture"
         ));
         assert!(!protected_read_pending.load(Ordering::Relaxed));
     }
