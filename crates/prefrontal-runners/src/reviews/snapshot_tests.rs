@@ -325,7 +325,8 @@ fn attachment_rounds_reference_the_subject_and_discard_keeps_its_bytes() {
     assert_eq!(artifact_count(&rig), 1);
 }
 
-/// An app asks again after a store error. For a copy that is gone it says so.
+/// Apps repeat a read after a store error. When the stored copy of a change is
+/// gone, they tell the person instead.
 #[test]
 fn a_diff_whose_stored_copy_is_gone_is_refused_for_good() {
     let rig = Rig::new("review-diff-copy-gone");

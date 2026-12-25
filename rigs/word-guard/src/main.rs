@@ -74,7 +74,7 @@ fn manifest() -> Result<ModuleManifest, Failure> {
     Ok(ModuleManifest::builder(ID, env!("CARGO_PKG_VERSION"))
         .capabilities(Some(CapabilityDeclarations {
             // The service gives a module the calls of a code program only when it
-            // says that it tells a program from its Fonso or worker. This one
+            // says that it tells a program from the agent that runs it. This one
             // treats all callers alike and does nothing in their name.
             provides: vec![
                 PROVIDES.into(),

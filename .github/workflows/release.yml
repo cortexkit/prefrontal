@@ -200,6 +200,15 @@ jobs:
           fi
           python3 scripts/release/assets.py check-glibc "$RELEASE_DIR/ck-prefrontal" "${helpers[0]}"
 
+      - name: Check the name that Windows shows for the program
+        if: runner.os == 'Windows'
+        run: |
+          shown="$(powershell -NoProfile -Command "(Get-Item '$RELEASE_DIR/ck-prefrontal.exe').VersionInfo.FileDescription" | tr -d '\r')"
+          if [[ "$shown" != 'Agent Coordination' ]]; then
+            echo "::error::Windows shows \"$shown\" instead of Agent Coordination"
+            exit 1
+          fi
+
       # The release build uses the default Cargo features of this crate.
       - name: Generate third-party notices
         uses: cortexkit/commons/.github/actions/third-party-notices@eab5798f49b5b69b9a16d1ea7dd845980ca7ccf0
