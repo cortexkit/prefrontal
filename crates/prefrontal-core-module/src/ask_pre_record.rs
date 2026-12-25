@@ -121,7 +121,7 @@ pub(crate) fn timeout_error(protected_read_pending: &AtomicBool) -> ErrorBody {
     }
     ErrorBody::new(
         "ask_attachment_timeout",
-        "Preparing the ask took longer than 5 seconds, so it wasn't filed and won't be filed later. File it again.",
+        "Preparing the ask took longer than 5 seconds, so nothing was saved and nothing will be saved later. Send it again. If it has many large files, attach some of them now and the others with action \"update\", which takes the full list: name the earlier ones by their artifact id.",
     )
 }
 

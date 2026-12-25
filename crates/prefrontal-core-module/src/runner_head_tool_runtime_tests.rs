@@ -1622,6 +1622,53 @@ async fn ask_create_and_update_classify_bare_unmapped_attachment_paths() {
     module.shutdown().await;
 }
 
+/// Many large pages have to fit into the time that an ask may take, so a file
+/// must not cost a store write for every piece of it.
+#[tokio::test]
+async fn a_large_attached_file_costs_a_handful_of_store_writes() {
+    let f = Fixture::new(&["ask"]).await;
+    let page = f.head.route_origin_path.join("page.html");
+    let bytes: Vec<u8> = (0..6 * 1024 * 1024_u32)
+        .map(|at| b' ' + (at.wrapping_mul(2_654_435_761) >> 26) as u8)
+        .collect();
+    std::fs::write(&page, &bytes).unwrap();
+    let mut module = ModuleHarness::start(|_| f.handler.clone(), std::iter::empty()).await;
+    let route = f.bind(&mut module, RUNNER, 963).await;
+    let store = &f.state.store;
+    let before = store.change_feed().current_seq();
+    let (_, filed) = call(
+        &mut module,
+        route,
+        "ask",
+        json!({"question": "Is this page right?", "attachments": [page]}),
+    )
+    .await;
+    assert_eq!(filed["isError"], false, "{filed}");
+    let writes = store.change_feed().current_seq() - before;
+    assert!(writes < 20, "{writes} store writes");
+    let asks = codemode_head_runtime::op(
+        &f.state,
+        &f.head,
+        "ask.list_pending_for_user",
+        json!({"askerSessionID": f.head.session, "state": "open"}),
+    )
+    .await
+    .unwrap();
+    let pointers = store
+        .ask_artifact_pointers(asks[0]["requestID"].as_str().unwrap())
+        .unwrap();
+    assert_eq!(pointers.len(), 1);
+    let record = store.artifact(&pointers[0].artifact_id).unwrap().unwrap();
+    assert!(record.sealed);
+    assert_eq!(record.mime, "text/html");
+    assert_eq!(record.byte_count, Some(bytes.len() as i64));
+    assert_eq!(
+        record.digest,
+        Some(blake3::hash(&bytes).to_hex().to_string())
+    );
+    module.shutdown().await;
+}
+
 #[tokio::test]
 async fn ask_create_refuses_before_recording_when_artifact_publication_stalls() {
     let f = Fixture::new(&["ask"]).await;

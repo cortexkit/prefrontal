@@ -1243,9 +1243,11 @@ async fn ask_inner(
     }
 }
 
-/// Files up to this size go to `artifact.create` in one request; larger ones
-/// stream through `artifact.append`, as the OpenCode head's tool does.
-const ARTIFACT_INLINE_MAX_BYTES: usize = 32 * 1024;
+/// Files up to this size are stored with one file write and one store write.
+/// The bytes stay in this process, so the wire's chunk size doesn't matter;
+/// `artifact.append` writes the store once for every 47 KB. Larger files still
+/// go that way, to keep only one copy of them in memory.
+const ARTIFACT_WHOLE_MAX_BYTES: usize = 64 * 1024 * 1024;
 
 /// The MIME type an attached file is stored with, by extension.
 fn mime_for_path(path: &std::path::Path) -> &'static str {
@@ -1577,7 +1579,7 @@ async fn store_file_artifact(
 ) -> Result<Value, ErrorBody> {
     use base64::Engine as _;
     let encode = |bytes: &[u8]| base64::engine::general_purpose::STANDARD.encode(bytes);
-    if bytes.len() <= ARTIFACT_INLINE_MAX_BYTES {
+    if bytes.len() <= ARTIFACT_WHOLE_MAX_BYTES {
         return create_attachment_artifact(
             state,
             route,
