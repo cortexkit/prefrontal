@@ -31,8 +31,12 @@ jobs:
     # them, and both don't fit on the runner's disk otherwise. Panic locations
     # survive stripping; only backtrace symbol
     # names go.
+    # The profile for tests has its own debug setting in Cargo.toml, so it needs
+    # its own variable. rust-checks has the same three: they are part of the
+    # cache's key, and Cargo reuses a dependency only for the same settings.
     env:
       CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
       CARGO_PROFILE_DEV_STRIP: symbols
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -226,10 +230,13 @@ jobs:
   rust-checks:
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    # No debug info: doctests and the native startup build need none, and with
-    # line tables this job fills the runner's disk.
+    # No debug info: doctests and the native startup build need none. With any
+    # other setting than rust-build's, this job finds neither its cache nor a
+    # dependency in it.
     env:
       CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+      CARGO_PROFILE_DEV_STRIP: symbols
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

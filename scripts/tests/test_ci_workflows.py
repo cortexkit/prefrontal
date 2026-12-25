@@ -124,12 +124,16 @@ class CIWorkflows(unittest.TestCase):
         self.assertIn("needs: rust-build", run)
         for job in (build, run, checks):
             self.assertIn("runs-on: ubuntu-latest", job)
-        # The archive build and the checks job drop debug info entirely: with
-        # line tables each ran the runner's disk to zero. The archive build also
-        # strips symbols. The test partitions compile nothing and keep line tables.
+        # The archive build and the checks job drop debug info and symbols. The
+        # test partitions compile nothing and keep line tables.
+        # Both have the same settings: the cache's key covers them, and Cargo
+        # reuses a finished dependency only for the settings it was built with.
         for job in (build, checks):
-            self.assertIn("CARGO_PROFILE_DEV_DEBUG: 0", job)
-        self.assertIn("CARGO_PROFILE_DEV_STRIP: symbols", build)
+            self.assertEqual(block(job, "env", 4).splitlines()[1:], [
+                "      CARGO_PROFILE_DEV_DEBUG: 0",
+                "      CARGO_PROFILE_TEST_DEBUG: 0",
+                "      CARGO_PROFILE_DEV_STRIP: symbols",
+            ])
         self.assertIn("CARGO_PROFILE_DEV_DEBUG: line-tables-only", run)
         self.assertEqual(re.findall(r"\bcargo nextest archive[^\n]*", CI.read_text()), [
             'cargo nextest archive --locked --workspace --archive-file "$RUNNER_TEMP/ci-rust-tests.tar.zst"',
