@@ -101,6 +101,7 @@ impl PushKind {
 /// 2048 bytes of plaintext and the 16-byte AEAD tag.
 pub const SEALED_PAYLOAD_V1_MAX_BYTES: usize = 2097;
 /// The largest v2 (HPKE Auth) frame: the v1 frame plus the 8-byte sender key id.
+/// A v3 (HPKE AuthPSK) frame has the same layout and the same limits.
 pub const SEALED_PAYLOAD_V2_MAX_BYTES: usize = 2105;
 /// The smallest v2 frame the hosted route accepts: version byte, key id and one
 /// more byte.
@@ -127,6 +128,10 @@ pub struct PushSubmission {
 }
 
 impl PushSubmission {
+    fn is_version_3(&self) -> bool {
+        self.sealed_payload.first() == Some(&cortexkit_push_seal::VERSION_AUTH_PSK)
+    }
+
     /// Validate against the clock at the local transport boundary, not just
     /// when the alert was queued or sealed.
     pub fn request_at(&self, now: i64) -> Result<serde_json::Value, String> {
@@ -160,12 +165,17 @@ impl PushSubmission {
             Some(&cortexkit_push_seal::VERSION) if !self.kind.is_confirmation() => {
                 SEALED_PAYLOAD_V1_MAX_BYTES
             }
-            Some(&cortexkit_push_seal::VERSION_AUTH)
-                if self.sealed_payload.len() < SEALED_PAYLOAD_V2_MIN_BYTES =>
-            {
-                return Err("sealed_payload_base64 is too short for version 2".into());
+            Some(
+                &version @ (cortexkit_push_seal::VERSION_AUTH
+                | cortexkit_push_seal::VERSION_AUTH_PSK),
+            ) => {
+                if self.sealed_payload.len() < SEALED_PAYLOAD_V2_MIN_BYTES {
+                    return Err(format!(
+                        "sealed_payload_base64 is too short for version {version}"
+                    ));
+                }
+                SEALED_PAYLOAD_V2_MAX_BYTES
             }
-            Some(&cortexkit_push_seal::VERSION_AUTH) => SEALED_PAYLOAD_V2_MAX_BYTES,
             _ => return Err("sealed_payload_base64 has unknown version".into()),
         };
         if self.sealed_payload.len() > limit {
@@ -224,6 +234,17 @@ pub enum ConfirmationSubmitOutcome {
     Indeterminate,
 }
 
+/// A receipt key for the log: the start of the phone's fingerprint, with the
+/// route's environment when the key has one.
+fn short_device(device: &str) -> String {
+    match device.split_once(':') {
+        Some((phone, environment)) => {
+            format!("{}:{environment}", crate::push_auth::short_phone(phone))
+        }
+        None => crate::push_auth::short_phone(device).to_owned(),
+    }
+}
+
 fn push_reply_code(reply: &serde_json::Value) -> Option<&str> {
     reply
         .get("error")
@@ -250,6 +271,25 @@ pub fn decode_push_reply(reply: &serde_json::Value) -> PushOutcome {
         // Unknown/malformed replies may have followed a successful send. Never
         // reinterpret a protocol failure as definitely-not-sent.
         _ => PushOutcome::Indeterminate,
+    }
+}
+
+/// The sentence of Connected Devices for an envelope version it doesn't know.
+/// Its code is the general one for a bad request. Newer versions also say it in
+/// `detail.reason`; the ones before version 3 say it only here.
+const UNKNOWN_VERSION_MESSAGE: &str = "params.sealed_payload_base64 has unknown version";
+
+/// Whether a version 3 alert was refused because Connected Devices or the push
+/// service doesn't know that version. Both call it final, but it ends when they
+/// are updated, and until then every alert of the phone would be lost.
+fn refuses_version_3(reply: &serde_json::Value) -> bool {
+    match push_reply_code(reply) {
+        Some("unknown_version") => true,
+        Some("fed_bad_request") => match reply["detail"]["reason"].as_str() {
+            Some(reason) => reason == "unknown_version",
+            None => management_refusal_message(reply) == Some(UNKNOWN_VERSION_MESSAGE),
+        },
+        _ => false,
     }
 }
 
@@ -325,8 +365,9 @@ fn management_refusal_message(reply: &serde_json::Value) -> Option<&str> {
             | "params.kind must be a string"
             | "params.sealed_payload_base64 exceeds 2097 decoded bytes"
             | "params.sealed_payload_base64 exceeds 2105 decoded bytes"
-            | "params.sealed_payload_base64 has unknown version"
+            | UNKNOWN_VERSION_MESSAGE
             | "params.sealed_payload_base64 is too short for version 2"
+            | "params.sealed_payload_base64 is too short for version 3"
             | "params.sealed_payload_base64 must be a string"
             | "params.sealed_payload_base64 must be non-empty standard base64"
             | "params.target_x25519_pubkey_hex must be a string"
@@ -903,6 +944,16 @@ pub trait PushSealAuthority: Send + Sync {
     /// service's answer is needed for its routes only.
     fn phone_named_key(&self, fingerprint: &str) -> bool;
 
+    /// Whether Connected Devices was seen running, so that it's known which
+    /// versions it accepts. Until then nothing is sealed.
+    fn devices_module_seen(&self) -> PushFuture<'_, bool> {
+        Box::pin(std::future::ready(true))
+    }
+
+    /// The answer to a version 3 alert for this phone: accepted, or `refused`
+    /// because the receiver doesn't know that version.
+    fn version_3_answered(&self, _fingerprint: &str, _refused: bool) {}
+
     /// The `eventAtMs` to seal for the next push of one ask or elicitation:
     /// strictly larger than the last stamp sealed for that record.
     fn stamp_event(&self, record_id: &str, proposed: i64) -> Result<i64, String>;
@@ -1142,6 +1193,11 @@ where
             review_reply_pushes: Mutex::new(std::collections::HashMap::new()),
             review_reply_generation: std::sync::atomic::AtomicU64::new(0),
         }
+    }
+
+    /// Where this sender reads the paired phones.
+    pub fn targets_lookup(&self) -> &dyn PushTargetsLookup {
+        self.targets_lookup.as_ref()
     }
 
     /// Record a reply push waiting for `review_id` and return its generation.
@@ -1519,6 +1575,15 @@ where
         let sender = crate::call_keepalive::work_sender();
         let mut pulse = crate::call_keepalive::Checkpoints::new(sender.as_deref());
         let targets = match self.targets_lookup.read().await {
+            // Not knowing which versions Connected Devices takes is treated
+            // like not reaching it: the alert waits and isn't sealed as an
+            // older version on a guess.
+            Ok(_) if !self.authority.devices_module_seen().await => {
+                Err("Connected Devices wasn't seen running yet".to_owned())
+            }
+            read => read,
+        };
+        let targets = match targets {
             Ok(targets) => targets,
             Err(error) => {
                 eprintln!("[push] push_targets_read unavailable: {error}");
@@ -1603,7 +1668,8 @@ where
                         .expect("skipped push targets poisoned")
                         .insert((device.fingerprint.clone(), reason.clone()))
                     {
-                        eprintln!("[push] target {} skipped: {reason}", device.fingerprint);
+                        let phone = crate::push_auth::short_phone(&device.fingerprint);
+                        eprintln!("[push] target {phone} skipped: {reason}");
                     }
                     prepared.results.push(PushResult {
                         device: device.fingerprint.clone(),
@@ -1828,7 +1894,10 @@ where
                         // PushAuth already warns once per fingerprint while the
                         // phone waits to acknowledge a key, not once per route.
                         if reason != "sender_key_unacknowledged" {
-                            eprintln!("[push] device {}: seal_unavailable:{reason}", result.device);
+                            eprintln!(
+                                "[push] device {}: seal_unavailable:{reason}",
+                                short_device(&result.device)
+                            );
                         }
                         result.apns_status = format!("seal_unavailable:{reason}");
                         prepared.results.push(result);
@@ -1891,6 +1960,9 @@ where
             .into_iter()
             .find(|target| target.fingerprint == device)
             .ok_or(DeviceUnknown)?;
+        if !self.authority.devices_module_seen().await {
+            return Err(Retry);
+        }
         let (push_seal_pubkey, routes) = match self.with_phone_key(device, target.push) {
             PushDeviceReadResult::Ready {
                 push_seal_pubkey,
@@ -1938,15 +2010,22 @@ where
         Ok(submission)
     }
 
+    /// Submit a prepared confirmation alert for the phone `device`.
     pub async fn submit_confirmation(
         &self,
+        device: &str,
         submission: PushSubmission,
         now: i64,
     ) -> ConfirmationSubmitOutcome {
         use ConfirmationSubmitOutcome::*;
 
+        let version_3 = submission.is_version_3();
         let reply = self.transport.submit(submission).await;
         let code = push_reply_code(&reply);
+        if version_3 && refuses_version_3(&reply) {
+            self.authority.version_3_answered(device, true);
+            return Retry { delay_ms: None };
+        }
         // APNs may already have accepted the alert. Never resubmit blindly.
         if matches!(
             code,
@@ -1955,7 +2034,12 @@ where
             return Indeterminate;
         }
         match decode_push_reply(&reply) {
-            PushOutcome::Sent => Sent,
+            PushOutcome::Sent => {
+                if version_3 {
+                    self.authority.version_3_answered(device, false);
+                }
+                Sent
+            }
             PushOutcome::RouteGone | PushOutcome::Terminal => NotSent,
             PushOutcome::Indeterminate => Indeterminate,
             PushOutcome::Retryable
@@ -2014,10 +2098,24 @@ where
                 event_id,
                 submission,
             } = send;
+            let version_3 = submission.is_version_3();
             let Ok(reply) = pulse.supervise(self.transport.submit(submission)).await else {
                 break;
             };
-            let outcome = decode_push_reply(&reply);
+            let mut outcome = decode_push_reply(&reply);
+            if version_3 {
+                let refused = refuses_version_3(&reply);
+                if refused {
+                    // The ordinary repeat chooses the seal anew, and a refusal
+                    // never makes it choose version 2.
+                    outcome = PushOutcome::Retryable;
+                }
+                if refused || outcome == PushOutcome::Sent {
+                    if let Some(phone) = &result.fingerprint {
+                        self.authority.version_3_answered(phone, refused);
+                    }
+                }
+            }
             let retry_hint = (outcome == PushOutcome::Retryable)
                 .then(|| hosted_retry_hint(&reply, now_ms))
                 .flatten();
@@ -2051,7 +2149,10 @@ where
                     PushKind::Notice | PushKind::NoticeSummary | PushKind::AgentMessage
                 ) || notice_issue_due(result.kind.as_str(), now_ms)
                 {
-                    eprintln!("[push] device {}: {prefix}:{detail}", result.device);
+                    eprintln!(
+                        "[push] device {}: {prefix}:{detail}",
+                        short_device(&result.device)
+                    );
                 }
             });
             results.push(result);

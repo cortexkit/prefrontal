@@ -5,16 +5,23 @@
 //! phone's public push key. In Auth mode the computer's sender key, held in the
 //! vault (Claustrum) and never by core, authenticates every push, and the phone
 //! accepts only sender keys it acknowledged. Core holds exact `read` and `seal`
-//! grants on each key: it reads the public half with `credential.public_key`
-//! and asks the vault to seal with `credential.seal`.
+//! grants on each key and asks the vault to seal with `credential.seal`.
 //!
-//! Sender keys are vault records named in `phone_push.sender_keys`, current key
-//! first; the others are retiring keys kept while phones move to the current
-//! one. Each phone, identified by its attested `fed-phone:<fingerprint>`
-//! route, states the whole set of key ids it holds. Every push is sealed in Auth
-//! mode, with the first configured key the phone acknowledged. When that is
+//! The vault says which sender keys exist, newest first ([`sender_keys`]); an
+//! older vault has only one. Each phone, identified by its attested
+//! `fed-phone:<fingerprint>` route, states the whole set of key ids it holds.
+//! Every push is sealed with the newest key the phone acknowledged. When that is
 //! impossible nothing is sent. A phone with no acknowledged key must register
 //! again before it can receive pushes.
+//!
+//! An Auth-mode push that somebody recorded opens once its public-key exchange
+//! can be broken. AuthPSK mode (version 3 of the envelope) also needs a secret
+//! that the phone fetched from the vault over its own connection. A phone says
+//! which secrets it holds by their ids, and [`seals`] chooses version 3 where
+//! every part knows it. The one thing that leads back from there to version 2 is
+//! the vault's own answer that it doesn't know the secret. Neither the push
+//! service nor Connected Devices can cause that: whoever controls the service
+//! could otherwise ask for the weaker seal.
 //!
 //! In the same acknowledgement a phone names its own public sealing key. The
 //! push service has that key too, but whoever controlled the service could
@@ -22,15 +29,16 @@
 //! over its own connection is sealed to that key only, and the service's answer
 //! counts just for phones whose app doesn't name one yet.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::Duration;
 
 use cortexkit_claustrum_client::{
     CredentialErrorClass, CredentialPublicKey, CredentialResolver, CredentialResolverError,
-    CredentialSeal, PublicKeyAlgorithm, SealRequest,
+    CredentialSeal, NextPushSenderKey, PublicKeyAlgorithm, PushSenderKey, SealPhone, SealRequest,
+    SenderKeyRetirement, VaultRefusal,
 };
-use prefrontal_core_store::AlfonsoCoreStore;
+use prefrontal_core_store::{AlfonsoCoreStore, PushPhoneAck};
 use serde_json::{json, Value};
 use subc_protocol::manifest::{ManagementOperation, ManagementOperationKind};
 
@@ -38,6 +46,13 @@ use crate::push_sender::{
     decode_hex, PushFuture, PushSealAuthority, SealOutcome, SEALED_PAYLOAD_V2_MAX_BYTES,
     SEALED_PAYLOAD_V2_MIN_BYTES,
 };
+
+pub mod announced;
+pub mod seals;
+pub mod sender_keys;
+
+use announced::{Announced, PushAnnouncements};
+use sender_keys::Served;
 
 // Keep the warning deduplicated even if the push authority is recreated.
 static UNACKNOWLEDGED_PHONES_LOGGED: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
@@ -54,16 +69,22 @@ fn log_seal_key_once(line: &'static str, fingerprint: &str) {
         .expect("seal key log set poisoned")
         .insert((line, fingerprint.to_owned()))
     {
-        let phone = fingerprint.get(..8).unwrap_or(fingerprint);
-        eprintln!("[push] {line} phone={phone}");
+        eprintln!("[push] {line} phone={}", short_phone(fingerprint));
     }
+}
+
+/// The start of a phone's fingerprint. Logs and health name a phone by it and
+/// never by the whole fingerprint.
+pub(crate) fn short_phone(fingerprint: &str) -> &str {
+    fingerprint.get(..8).unwrap_or(fingerprint)
 }
 
 /// Every sender key core may seal with, and what an acknowledgement may state
 /// beside `keyIds`: `{keys: [{keyId, publicKey, state}], ack_members}`.
 pub const OP_SENDER_KEYS: &str = "push.sender_keys";
-/// A phone states the sender key ids it holds and its own sealing key:
-/// `{keyIds: [...], sealKey?}` -> `{sealWith}`.
+/// A phone states the sender key ids it holds, its own sealing key and the ids
+/// of the secrets it holds: `{keyIds: [...], sealKey?, secretIds?}` ->
+/// `{sealWith}`.
 pub const OP_SENDER_KEY_ACK: &str = "push.sender_key_ack";
 
 pub const OPERATIONS: [(&str, ManagementOperationKind); 2] = [
@@ -86,8 +107,15 @@ pub const STORE_ERROR: &str = "store_error";
 pub const VAULT_BUDGET: Duration = Duration::from_secs(2);
 
 /// The optional members of an acknowledgement. An app sends only the listed
-/// ones, because an older core refuses a member it doesn't know.
-const ACK_MEMBERS: [&str; 1] = ["sealKey"];
+/// ones, because an older core refuses a member it doesn't know. The ids of
+/// secrets mean nothing to a vault that has none.
+fn ack_members(announced: Announced) -> &'static [&'static str] {
+    if announced.vault_secrets == Some(true) {
+        &["sealKey", "secretIds"]
+    } else {
+        &["sealKey"]
+    }
+}
 
 pub fn handles(method: &str) -> bool {
     OPERATIONS.iter().any(|(name, _)| *name == method)
@@ -121,52 +149,6 @@ impl PushOpError {
     }
 }
 
-/// The sender key ids used when the config names none: the default the
-/// `phone_push.sender_keys` schema declares, read from the generated JSON
-/// Schema so core and the config schema state it once.
-pub fn default_sender_key_ids() -> Vec<String> {
-    crate::core_config::schema::core_config_schema()
-        .pointer("/properties/phone_push/properties/sender_keys/default")
-        .and_then(Value::as_array)
-        .map(|ids| {
-            ids.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect()
-        })
-        .expect("the core config schema declares a default phone_push.sender_keys")
-}
-
-/// The ordered sender key ids from a config layer, or the default when the
-/// layer has no `phone_push.sender_keys`. Refuses an empty list, a repeated id
-/// and an id that does not name a KEM record.
-pub fn sender_key_ids_from_config(layer: Option<&Value>) -> Result<Vec<String>, String> {
-    let Some(list) = layer.and_then(|layer| layer.pointer("/phone_push/sender_keys")) else {
-        return Ok(default_sender_key_ids());
-    };
-    let list = list
-        .as_array()
-        .ok_or("phone_push.sender_keys must be a list of vault key ids")?;
-    if list.is_empty() {
-        return Err("phone_push.sender_keys must name at least one vault key".into());
-    }
-    let mut seen = HashSet::new();
-    let mut ids = Vec::with_capacity(list.len());
-    for id in list {
-        let id = id
-            .as_str()
-            .filter(|id| id.starts_with("kem:") && id.len() > 4)
-            .ok_or("phone_push.sender_keys entries must be vault key ids such as kem:mac-push:1")?;
-        if !seen.insert(id) {
-            return Err(format!(
-                "phone_push.sender_keys must not name the same vault key twice ({id})"
-            ));
-        }
-        ids.push(id.to_owned());
-    }
-    Ok(ids)
-}
-
 /// The vault calls core makes for sender keys, under core's own launch-nonce
 /// consumer identity.
 pub trait SenderKeyVault: Send + Sync {
@@ -180,6 +162,25 @@ pub trait SenderKeyVault: Send + Sync {
         &'a self,
         request: SealRequest<'a>,
     ) -> PushFuture<'a, Result<CredentialSeal, CredentialResolverError>>;
+
+    // Only a vault that announces `announced::VAULT_SECRETS` is asked these.
+
+    /// The sender keys that exist, newest first.
+    fn sender_keys(&self) -> PushFuture<'_, Result<Vec<PushSenderKey>, CredentialResolverError>> {
+        Box::pin(async { Err(CredentialResolverError::unavailable()) })
+    }
+    /// Make the next sender key. Never repeated after a lost answer.
+    fn next_sender_key(
+        &self,
+    ) -> PushFuture<'_, Result<NextPushSenderKey, CredentialResolverError>> {
+        Box::pin(async { Err(CredentialResolverError::unavailable()) })
+    }
+    fn retire_sender_key<'a>(
+        &'a self,
+        _record_id: &'a str,
+    ) -> PushFuture<'a, Result<SenderKeyRetirement, CredentialResolverError>> {
+        Box::pin(async { Err(CredentialResolverError::unavailable()) })
+    }
 }
 
 /// The production vault: core's claustrum consumer.
@@ -203,6 +204,23 @@ impl SenderKeyVault for ResolverSenderKeyVault {
         request: SealRequest<'a>,
     ) -> PushFuture<'a, Result<CredentialSeal, CredentialResolverError>> {
         self.0.seal(request)
+    }
+
+    fn sender_keys(&self) -> PushFuture<'_, Result<Vec<PushSenderKey>, CredentialResolverError>> {
+        self.0.push_sender_keys()
+    }
+
+    fn next_sender_key(
+        &self,
+    ) -> PushFuture<'_, Result<NextPushSenderKey, CredentialResolverError>> {
+        self.0.push_sender_key_next()
+    }
+
+    fn retire_sender_key<'a>(
+        &'a self,
+        record_id: &'a str,
+    ) -> PushFuture<'a, Result<SenderKeyRetirement, CredentialResolverError>> {
+        self.0.push_sender_key_retire(record_id)
     }
 }
 
@@ -245,33 +263,30 @@ fn sender_public_key(key: CredentialPublicKey) -> Result<SenderPublicKey, String
     })
 }
 
-/// The associated data of a v2 envelope: the version byte and the key id.
-pub fn auth_aad(key_id: &[u8; cortexkit_push_seal::KEY_ID_LEN]) -> Vec<u8> {
+/// The associated data of an envelope that names its sender key: the version
+/// byte and the key id. Version 2 and 3 differ only in the byte.
+pub fn envelope_aad(version: u8, key_id: &[u8; cortexkit_push_seal::KEY_ID_LEN]) -> Vec<u8> {
     let mut aad = Vec::with_capacity(1 + key_id.len());
-    aad.push(cortexkit_push_seal::VERSION_AUTH);
+    aad.push(version);
     aad.extend_from_slice(key_id);
     aad
 }
 
-/// A v2 envelope: `0x02 || key_id || enc || ciphertext`.
-pub fn auth_envelope(
-    key_id: &[u8; cortexkit_push_seal::KEY_ID_LEN],
-    enc: &[u8],
-    ciphertext: &[u8],
-) -> Vec<u8> {
-    let mut envelope = auth_aad(key_id);
-    envelope.extend_from_slice(enc);
-    envelope.extend_from_slice(ciphertext);
-    envelope
+/// The associated data of a v2 envelope.
+pub fn auth_aad(key_id: &[u8; cortexkit_push_seal::KEY_ID_LEN]) -> Vec<u8> {
+    envelope_aad(cortexkit_push_seal::VERSION_AUTH, key_id)
 }
 
-/// One sender key core serves, in config order.
+/// One sender key core serves.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServedSenderKey {
     pub record_id: String,
     pub key: SenderPublicKey,
-    /// The first configured key is current; the others are retiring.
+    /// The newest key is current; the others are retiring.
     pub current: bool,
+    /// Whether the vault can seal with a phone's secret under this key. A key
+    /// made without that ability never gets it.
+    pub has_secret: bool,
 }
 
 impl ServedSenderKey {
@@ -284,121 +299,101 @@ impl ServedSenderKey {
     }
 }
 
-/// Sender key configuration, the cache of their public keys, and the
+/// Sealing with this computer's sender keys, the keys themselves, and the
 /// per-phone acknowledgements in the store.
 pub struct PushAuth {
     pub store: Arc<AlfonsoCoreStore>,
     vault: RwLock<Arc<dyn SenderKeyVault>>,
-    record_ids: Mutex<Vec<String>>,
-    /// Public keys read from the vault, by record id. A record's key never
-    /// changes (rotation mints a new record), so entries stay until the
-    /// configured list changes or the vault seals under another key id.
+    announcements: RwLock<Arc<dyn PushAnnouncements>>,
+    /// The one public key of an older vault, by record id. That record's key
+    /// never changes, so the entry stays until the vault seals under another
+    /// key id. What a newer vault lists is never kept.
     cache: Mutex<HashMap<String, SenderPublicKey>>,
     budget: Duration,
     /// Held for a whole acknowledgement. One waits for the vault before it is
     /// stored, and without a turn an older one could overwrite the sealing key
     /// that a newer one named meanwhile.
     ack_turn: tokio::sync::Mutex<()>,
+    key_maker: tokio::sync::Mutex<sender_keys::KeyMaker>,
+    pass_clock: Mutex<sender_keys::PassClock>,
+    seals: seals::SealStates,
 }
 
 impl PushAuth {
     pub fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
         report.collection("push.sender_keys", &self.cache);
+        report.collection("push.phone_seals", &self.seals.phones);
     }
 }
 
 impl PushAuth {
+    /// Seals in version 2 only, until [`Self::with_announcements`] says where to
+    /// read what the vault and Connected Devices announce.
     pub fn new(store: Arc<AlfonsoCoreStore>, vault: Arc<dyn SenderKeyVault>) -> Self {
         Self {
             store,
             vault: RwLock::new(vault),
-            record_ids: Mutex::new(default_sender_key_ids()),
+            announcements: RwLock::new(Arc::new(Announced::NEITHER)),
             cache: Mutex::new(HashMap::new()),
             budget: VAULT_BUDGET,
             ack_turn: tokio::sync::Mutex::new(()),
+            key_maker: Default::default(),
+            pass_clock: Default::default(),
+            seals: Default::default(),
         }
     }
 
+    pub fn with_announcements(self, announcements: Arc<dyn PushAnnouncements>) -> Self {
+        *self
+            .announcements
+            .write()
+            .expect("push announcements poisoned") = announcements;
+        self
+    }
+
+    /// Replace the vault by an older one, so that no daemon's catalog is asked.
     #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
     pub fn replace_vault_for_test(&self, vault: Arc<dyn SenderKeyVault>) {
         *self.vault.write().expect("push vault poisoned") = vault;
+        self.replace_announcements_for_test(Announced::NEITHER);
         self.cache
             .lock()
             .expect("sender key cache poisoned")
             .clear();
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn replace_announcements_for_test(&self, announced: Announced) {
+        *self
+            .announcements
+            .write()
+            .expect("push announcements poisoned") = Arc::new(announced);
     }
 
     fn vault(&self) -> Arc<dyn SenderKeyVault> {
         Arc::clone(&self.vault.read().expect("push vault poisoned"))
     }
 
-    /// Apply a configured list. A changed list drops every cached public key,
-    /// so the next read asks the vault again.
-    pub fn set_sender_key_ids(&self, ids: Vec<String>) -> bool {
-        let mut current = self.record_ids.lock().expect("sender key ids poisoned");
-        if *current == ids {
-            return false;
-        }
-        *current = ids;
-        self.cache
-            .lock()
-            .expect("sender key cache poisoned")
-            .clear();
-        true
+    async fn announced(&self) -> Announced {
+        let announcements = Arc::clone(
+            &self
+                .announcements
+                .read()
+                .expect("push announcements poisoned"),
+        );
+        announcements.read().await
     }
 
-    pub fn sender_key_ids(&self) -> Vec<String> {
-        self.record_ids
-            .lock()
-            .expect("sender key ids poisoned")
-            .clone()
-    }
-
-    /// Every configured key with its public half, in config order. Fails as a
-    /// whole when any key cannot be read: a partial list would make a phone
-    /// drop the missing key.
+    /// Every key core serves, newest first. Fails as a whole when one can't be
+    /// read: a partial list would make a phone drop the missing key.
     pub async fn served_keys(&self) -> Result<Vec<ServedSenderKey>, String> {
-        let ids = self.sender_key_ids();
-        let mut served = Vec::with_capacity(ids.len());
-        for (index, record_id) in ids.iter().enumerate() {
-            let cached = self
-                .cache
-                .lock()
-                .expect("sender key cache poisoned")
-                .get(record_id)
-                .cloned();
-            let key = match cached {
-                Some(key) => key,
-                None => {
-                    let vault = self.vault();
-                    let key = tokio::time::timeout(self.budget, vault.public_key(record_id))
-                        .await
-                        .map_err(|_| format!("{record_id}: vault read timed out"))?
-                        .map_err(|error| format!("{record_id}: {error}"))?;
-                    let key =
-                        sender_public_key(key).map_err(|error| format!("{record_id}: {error}"))?;
-                    // Cache only while the configured list still names it.
-                    if self.sender_key_ids().contains(record_id) {
-                        self.cache
-                            .lock()
-                            .expect("sender key cache poisoned")
-                            .insert(record_id.clone(), key.clone());
-                    }
-                    key
-                }
-            };
-            served.push(ServedSenderKey {
-                record_id: record_id.clone(),
-                key,
-                current: index == 0,
-            });
-        }
-        Ok(served)
+        Ok(self.read_served().await?.keys)
     }
 
-    async fn served_or_error(&self) -> Result<Vec<ServedSenderKey>, PushOpError> {
-        self.served_keys().await.map_err(|error| {
+    async fn served_or_error(&self) -> Result<Served, PushOpError> {
+        self.read_served().await.map_err(|error| {
             eprintln!("[push] sender keys unavailable: {error}");
             PushOpError::new(
                 SENDER_KEYS_UNAVAILABLE,
@@ -427,8 +422,8 @@ impl PushAuth {
                 expect_fields(params, &[])?;
                 let served = self.served_or_error().await?;
                 Ok(json!({
-                    "keys": served.iter().map(ServedSenderKey::wire).collect::<Vec<_>>(),
-                    "ack_members": ACK_MEMBERS,
+                    "keys": served.keys.iter().map(ServedSenderKey::wire).collect::<Vec<_>>(),
+                    "ack_members": ack_members(served.announced),
                 }))
             }
             OP_SENDER_KEY_ACK => self.acknowledge(phone, params, now).await,
@@ -440,8 +435,8 @@ impl PushAuth {
     }
 
     /// Replace everything noted for the phone. Nothing changes unless every id
-    /// is served now and `sealKey` is absent or valid. The write is committed
-    /// before the reply names the key core will seal with.
+    /// is served now and the other members are absent or valid. The write is
+    /// committed before the reply names the key core will seal with.
     async fn acknowledge(
         &self,
         phone: &str,
@@ -449,7 +444,7 @@ impl PushAuth {
         now: i64,
     ) -> Result<Value, PushOpError> {
         let _turn = self.ack_turn.lock().await;
-        expect_fields(params, &["keyIds", "sealKey"])?;
+        expect_fields(params, &["keyIds", "sealKey", "secretIds"])?;
         let ids = params
             .get("keyIds")
             .and_then(Value::as_array)
@@ -476,13 +471,24 @@ impl PushAuth {
             }
         }
         let seal_key = params.get("sealKey").map(phone_seal_key).transpose()?;
+        let secret_ids = params
+            .get("secretIds")
+            .map(|ids| phone_secret_ids(ids, &key_ids))
+            .transpose()?;
         let served = self.served_or_error().await?;
+        if secret_ids.is_some() && !ack_members(served.announced).contains(&"secretIds") {
+            return Err(unknown_field("secretIds"));
+        }
         let unknown: Vec<&String> = key_ids
             .iter()
-            .filter(|id| !served.iter().any(|key| &key.key.key_id == *id))
+            .filter(|id| !served.keys.iter().any(|key| &key.key.key_id == *id))
             .collect();
         if !unknown.is_empty() {
-            let served_ids: Vec<&str> = served.iter().map(|key| key.key.key_id.as_str()).collect();
+            let served_ids: Vec<&str> = served
+                .keys
+                .iter()
+                .map(|key| key.key.key_id.as_str())
+                .collect();
             return Err(PushOpError {
                 code: UNKNOWN_SENDER_KEY,
                 message: format!(
@@ -500,90 +506,216 @@ impl PushAuth {
                 })),
             });
         }
+        let noted = PushPhoneAck {
+            key_ids,
+            seal_key: seal_key.map(str::to_owned),
+            secret_ids: secret_ids.unwrap_or_default(),
+        };
         self.store
-            .replace_push_sender_key_acks(phone, &key_ids, seal_key, now)
+            .replace_push_sender_key_acks(phone, &noted.key_ids, seal_key, &noted.secret_ids, now)
             .map_err(|error| PushOpError::new(STORE_ERROR, error.to_string()))?;
-        let seal_with = served
-            .iter()
-            .find(|key| key_ids.contains(&key.key.key_id))
-            .map(|key| key.key.key_id.clone())
+        self.work_out_seals(&served);
+        let seal_with = seals::choose_seal(&served.keys, &noted, served.announced)
             .expect("every acknowledged id is served");
-        Ok(json!({ "sealWith": seal_with }))
+        Ok(json!({ "sealWith": seal_with.key.key.key_id }))
     }
 
     async fn seal_auth(
         &self,
-        acknowledged: &[String],
-        recipient_public_key: [u8; 32],
+        fingerprint: &str,
+        noted: &PushPhoneAck,
+        recipient: [u8; 32],
         plaintext: &[u8],
     ) -> SealOutcome {
-        let served = match self.served_keys().await {
+        let served = match self.read_served().await {
             Ok(served) => served,
             Err(_) => {
                 eprintln!("[push] seal failed category=sender_keys_unavailable");
                 return SealOutcome::Unavailable("sender_keys_unavailable".into());
             }
         };
-        // Config order is preference order: the current key first, then the
-        // retiring keys a phone that has not moved yet still holds.
-        let Some(choice) = served
-            .iter()
-            .find(|key| acknowledged.contains(&key.key.key_id))
-        else {
+        if served.announced.submit_v3.is_none() {
+            // It isn't known yet which version Connected Devices takes, and
+            // guessing the older one would be a way back to version 2.
+            return SealOutcome::Unavailable("connected_devices_unknown".into());
+        }
+        let outcome = self
+            .seal_with_served(&served, fingerprint, noted, recipient, plaintext)
+            .await;
+        self.work_out_seals(&served);
+        outcome
+    }
+
+    async fn seal_with_served(
+        &self,
+        served: &Served,
+        fingerprint: &str,
+        noted: &PushPhoneAck,
+        recipient: [u8; 32],
+        plaintext: &[u8],
+    ) -> SealOutcome {
+        // The newest key comes first, then the older one a phone that has not
+        // moved yet still holds.
+        let Some(choice) = seals::choose_seal(&served.keys, noted, served.announced) else {
             return SealOutcome::Unavailable("no_acknowledged_sender_key".into());
         };
-        let key_id = cortexkit_push_seal::sender_key_id(&choice.key.public_key);
+        if let Some(secret_id) = choice.secret_id {
+            let Some(phone) = seal_phone(fingerprint, secret_id) else {
+                return SealOutcome::Invalid("phone fingerprint is not 16 bytes of hex".into());
+            };
+            match self
+                .seal_once(choice.key, Some(phone), recipient, plaintext)
+                .await
+            {
+                Ok(outcome) => return outcome,
+                Err(SecretUnknown) => {
+                    self.forget_secret(fingerprint, &choice.key.key.key_id, secret_id)
+                }
+            }
+        }
+        // Version 2 uses the newest acknowledged key, also after a refusal of an
+        // older key's secret.
+        let key = served
+            .keys
+            .iter()
+            .find(|key| noted.key_ids.contains(&key.key.key_id))
+            .unwrap_or(choice.key);
+        self.seal_once(key, None, recipient, plaintext)
+            .await
+            .unwrap_or_else(|SecretUnknown| SealOutcome::Unavailable("vault_unavailable".into()))
+    }
+
+    /// The vault doesn't know the secret the phone named, for instance after an
+    /// older backup was restored.
+    fn forget_secret(&self, fingerprint: &str, key_id: &str, secret_id: &str) {
+        log_seal_key_once("push_secret_unknown sealed_with=v2", fingerprint);
+        if let Err(error) = self
+            .store
+            .forget_push_secret_id(fingerprint, key_id, secret_id)
+        {
+            eprintln!("[push] unknown secret still noted: {error}");
+        }
+    }
+
+    /// One seal in version 3 with the phone's secret, or in version 2 without.
+    async fn seal_once(
+        &self,
+        key: &ServedSenderKey,
+        phone: Option<([u8; 16], [u8; 8])>,
+        recipient_public_key: [u8; 32],
+        plaintext: &[u8],
+    ) -> Result<SealOutcome, SecretUnknown> {
+        let (version, info) = match phone {
+            Some(_) => (
+                cortexkit_push_seal::VERSION_AUTH_PSK,
+                cortexkit_push_seal::AUTH_PSK_INFO,
+            ),
+            None => (
+                cortexkit_push_seal::VERSION_AUTH,
+                cortexkit_push_seal::AUTH_INFO,
+            ),
+        };
+        let key_id = cortexkit_push_seal::sender_key_id(&key.key.public_key);
         let log_failure = |category: &str| {
             eprintln!(
                 "[push] seal failed sender_key_id={} category={category}",
                 hex(&key_id)
             );
         };
-        let aad = auth_aad(&key_id);
+        let aad = envelope_aad(version, &key_id);
         let request = SealRequest {
-            credential_id: &choice.record_id,
+            credential_id: &key.record_id,
             recipient_public_key: &recipient_public_key,
-            info: cortexkit_push_seal::AUTH_INFO,
+            info,
             aad: &aad,
             plaintext,
+            phone: phone.as_ref().map(|(fingerprint, secret_id)| SealPhone {
+                fingerprint,
+                psk_id: *secret_id,
+            }),
         };
         let vault = self.vault();
+        let unavailable = |category: &str| {
+            log_failure(category);
+            Ok(SealOutcome::Unavailable(category.into()))
+        };
         let sealed = match tokio::time::timeout(self.budget, vault.seal(request)).await {
             Ok(Ok(reply)) => reply,
+            Ok(Err(error))
+                if phone.is_some() && error.refusal() == Some(VaultRefusal::PushSecretUnknown) =>
+            {
+                return Err(SecretUnknown);
+            }
             // Malformed vault data is retryable: the payload is not at fault,
             // and a later redispatch may receive a repaired vault reply.
             Ok(Err(error)) if error.class == CredentialErrorClass::InvalidResponse => {
-                log_failure("vault_reply_invalid");
-                return SealOutcome::Unavailable("vault_reply_invalid".into());
+                return unavailable("vault_reply_invalid");
             }
-            Ok(Err(_)) => {
-                log_failure("vault_unavailable");
-                return SealOutcome::Unavailable("vault_unavailable".into());
-            }
-            Err(_) => {
-                log_failure("vault_timeout");
-                return SealOutcome::Unavailable("vault_timeout".into());
-            }
+            Ok(Err(_)) => return unavailable("vault_unavailable"),
+            Err(_) => return unavailable("vault_timeout"),
         };
-        if sealed.key_id != choice.key.key_id {
+        if sealed.key_id != key.key.key_id {
             // The record no longer holds the key core read; forget the cached
             // key so the next attempt reads it again, and send nothing now.
-            log_failure("sender_key_mismatch");
             self.cache
                 .lock()
                 .expect("sender key cache poisoned")
-                .remove(&choice.record_id);
-            return SealOutcome::Unavailable("sender_key_mismatch".into());
+                .remove(&key.record_id);
+            return unavailable("sender_key_mismatch");
         }
-        let envelope = auth_envelope(&key_id, &sealed.enc, &sealed.ciphertext);
+        let mut envelope = aad;
+        envelope.extend_from_slice(&sealed.enc);
+        envelope.extend_from_slice(&sealed.ciphertext);
         if !(SEALED_PAYLOAD_V2_MIN_BYTES..=SEALED_PAYLOAD_V2_MAX_BYTES).contains(&envelope.len()) {
-            return SealOutcome::Invalid(format!(
-                "v2 envelope is {} bytes, outside {SEALED_PAYLOAD_V2_MIN_BYTES}..={SEALED_PAYLOAD_V2_MAX_BYTES}",
+            return Ok(SealOutcome::Invalid(format!(
+                "v{version} envelope is {} bytes, outside {SEALED_PAYLOAD_V2_MIN_BYTES}..={SEALED_PAYLOAD_V2_MAX_BYTES}",
                 envelope.len()
-            ));
+            )));
         }
-        SealOutcome::Sealed(envelope)
+        Ok(SealOutcome::Sealed(envelope))
     }
+}
+
+/// The vault's own refusal of the secret id it was given, and the only thing
+/// that lets an alert go out in version 2 instead of version 3.
+struct SecretUnknown;
+
+/// A phone and the id of its secret as raw bytes.
+fn seal_phone(fingerprint: &str, secret_id: &str) -> Option<([u8; 16], [u8; 8])> {
+    Some((
+        lower_hex_bytes(fingerprint)?.try_into().ok()?,
+        lower_hex_bytes(secret_id)?.try_into().ok()?,
+    ))
+}
+
+/// The ids of the secrets a phone holds, by sender key id. One bad entry refuses
+/// all of them. The refusals name no id.
+fn phone_secret_ids(
+    value: &Value,
+    key_ids: &[String],
+) -> Result<BTreeMap<String, String>, PushOpError> {
+    let refuse = |message: &str| PushOpError::new(INVALID_PARAMS, message);
+    value
+        .as_object()
+        .ok_or_else(|| {
+            refuse("secretIds must be an object that maps sender key ids to secret ids")
+        })?
+        .iter()
+        .map(|(key_id, secret_id)| {
+            if !key_ids.contains(key_id) {
+                return Err(refuse(
+                    "secretIds may only name sender keys that are also in keyIds",
+                ));
+            }
+            let secret_id = secret_id
+                .as_str()
+                .filter(|id| id.len() == 16 && lower_hex_bytes(id).is_some())
+                .ok_or_else(|| {
+                    refuse("each secretIds value must be 16 lowercase hex characters")
+                })?;
+            Ok((key_id.clone(), secret_id.to_owned()))
+        })
+        .collect()
 }
 
 /// The public sealing key a phone names, exactly as it is stored.
@@ -613,14 +745,15 @@ fn seal_key_bytes(text: &str) -> Result<[u8; 32], String> {
         .map_err(|_| "sealing public key is not 32 bytes".into())
 }
 
+fn unknown_field(name: &str) -> PushOpError {
+    PushOpError::new(INVALID_PARAMS, format!("unknown field {name}"))
+}
+
 fn expect_fields(params: &Value, allowed: &[&str]) -> Result<(), PushOpError> {
     match params {
         Value::Null => Ok(()),
         Value::Object(map) => match map.keys().find(|key| !allowed.contains(&key.as_str())) {
-            Some(key) => Err(PushOpError::new(
-                INVALID_PARAMS,
-                format!("unknown field {key}"),
-            )),
+            Some(key) => Err(unknown_field(key)),
             None => Ok(()),
         },
         _ => Err(PushOpError::new(INVALID_PARAMS, "params must be an object")),
@@ -645,7 +778,10 @@ impl PushSealAuthority for PushAuth {
             let noted = match self.store.push_phone_ack(fingerprint) {
                 Ok(noted) => noted,
                 Err(error) => {
-                    eprintln!("[push] acknowledgement read failed for {fingerprint}: {error}");
+                    eprintln!(
+                        "[push] acknowledgement read failed for {}: {error}",
+                        short_phone(fingerprint)
+                    );
                     return SealOutcome::Unavailable("acknowledgement_unreadable".into());
                 }
             };
@@ -667,7 +803,8 @@ impl PushSealAuthority for PushAuth {
                 .insert(fingerprint.to_owned())
                 {
                     eprintln!(
-                        "[push] sender_key_unacknowledged for {fingerprint}; waiting for phone registration"
+                        "[push] sender_key_unacknowledged for {}; waiting for phone registration",
+                        short_phone(fingerprint)
                     );
                 }
                 return SealOutcome::Unavailable("sender_key_unacknowledged".into());
@@ -678,7 +815,9 @@ impl PushSealAuthority for PushAuth {
             {
                 log_seal_key_once("seal_key source=phone service_key=differs", fingerprint);
             }
-            let outcome = self.seal_auth(&noted.key_ids, recipient, plaintext).await;
+            let outcome = self
+                .seal_auth(fingerprint, &noted, recipient, plaintext)
+                .await;
             if noted.seal_key.is_none() && matches!(outcome, SealOutcome::Sealed(_)) {
                 log_seal_key_once("seal_key source=service", fingerprint);
             }
@@ -695,9 +834,20 @@ impl PushSealAuthority for PushAuth {
             .map_or(true, |noted| noted.seal_key.is_some())
     }
 
+    fn devices_module_seen(&self) -> PushFuture<'_, bool> {
+        Box::pin(async move { self.announced().await.submit_v3.is_some() })
+    }
+
+    fn version_3_answered(&self, fingerprint: &str, refused: bool) {
+        self.note_version_3_answer(fingerprint, refused);
+    }
+
     fn stamp_event(&self, record_id: &str, proposed: i64) -> Result<i64, String> {
         self.store
             .next_push_event_stamp(record_id, proposed)
             .map_err(|error| error.to_string())
     }
 }
+
+#[cfg(test)]
+mod tests;

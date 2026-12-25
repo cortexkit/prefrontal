@@ -41,7 +41,6 @@ A project's setting wins over its workspace's, and that over yours. Objects merg
 | `notices.quiet_hours` | object | none | user, workspace, project | Local clock window during which worker notices and question reminders wait. Needs both `start` and `end`. |
 | `notices.quiet_hours.end` | string | none | user, workspace, project | End of quiet hours in this computer's local time, `HH:MM`. |
 | `notices.quiet_hours.start` | string | none | user, workspace, project | Start of quiet hours in this computer's local time, `HH:MM`. |
-| `phone_push.sender_keys` | list of strings | `["kem:mac-push:1"]` | user | Vault keys that sign notifications to your phone. The first key signs; the others stay while phones switch to it. Change this only to replace a key. |
 | `plans.apply_at_next_view` | boolean | `true` | user | When a change to a Fonso's tools or instructions has waited the time below, it applies at the next context reduction. Turn this off to apply it only when the prompt cache is rebuilt anyway, which can take days. |
 | `plans.apply_at_next_view_after_hours` | number, at least 0 | `6` | user | How long a change waits for a free moment before it applies at the next context reduction. 0 applies it at the next context reduction. |
 | `release_branches` | list of strings | none | project | Branches that count as shipped, besides the default branch. See [Release branches](#release-branches). |

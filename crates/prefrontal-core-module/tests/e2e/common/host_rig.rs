@@ -4223,7 +4223,7 @@ pub async fn hello_supervised_stand_in(
     stream
 }
 
-/// The vault record core seals pushes with by default (`phone_push.sender_keys`).
+/// The one record core seals pushes with when the vault doesn't list its keys.
 pub const PUSH_SENDER_RECORD: &str = "kem:mac-push:1";
 
 /// The lab `mac_sender` key of the cross-language push corpus (commons

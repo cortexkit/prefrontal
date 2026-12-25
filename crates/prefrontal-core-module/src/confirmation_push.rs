@@ -337,7 +337,7 @@ impl ManagerRuntime {
                 }
                 match self
                     .push_sender
-                    .submit_confirmation(submission, submit_at)
+                    .submit_confirmation(device, submission, submit_at)
                     .await
                 {
                     ConfirmationSubmitOutcome::Sent => ("sent", None),
@@ -412,7 +412,7 @@ impl ManagerRuntime {
                         .map_err(store_error)?;
                     match self
                         .push_sender
-                        .submit_confirmation(submission, now())
+                        .submit_confirmation(device, submission, now())
                         .await
                     {
                         ConfirmationSubmitOutcome::Sent => "withdrawn",
@@ -434,6 +434,7 @@ impl ManagerRuntime {
     pub(crate) fn spawn_phone_push_redispatch(self: &Arc<Self>, now: i64) {
         self.spawn_push_redispatch(now);
         self.spawn_confirmation_push_redispatch();
+        self.spawn_sender_key_care(now);
     }
 
     fn spawn_confirmation_push_redispatch(self: &Arc<Self>) {

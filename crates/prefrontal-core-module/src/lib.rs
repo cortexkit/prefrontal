@@ -287,6 +287,7 @@ pub use prefrontal_base::projects_consumer;
 pub use prefrontal_base::provider;
 pub use prefrontal_base::push_auth;
 pub mod confirmation_push;
+mod phone_push;
 mod push_redispatch;
 pub use prefrontal_base::push_sender;
 pub use prefrontal_base::reconcile_driver;

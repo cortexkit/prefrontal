@@ -15,7 +15,7 @@ use subc_client_rs::{CallError, CallOptions, ConsumerOptions, SubcConsumer};
 use subc_protocol::{BindIdentity, RouteTarget};
 use tokio::sync::Mutex as AsyncMutex;
 
-const CALLOSUM_MODULE_ID: &str = "callosum";
+pub(crate) const CALLOSUM_MODULE_ID: &str = "callosum";
 const PUSH_TARGETS_READ_OP: &str = "callosum.push_targets_read";
 const CALL_TIMEOUT: Duration = Duration::from_secs(3);
 
@@ -101,6 +101,12 @@ pub struct PushTarget {
 pub trait PushTargetsLookup: Send + Sync {
     fn read(&self) -> PushTargetsLookupFuture<'_>;
 
+    /// The fingerprints of all paired phones. `None` when the list can't be read
+    /// or doesn't say that it leaves none out.
+    fn read_all_paired(&self) -> crate::push_sender::PushFuture<'_, Option<Vec<String>>> {
+        Box::pin(async { None })
+    }
+
     fn machine_id(&self) -> Option<String> {
         None
     }
@@ -143,6 +149,21 @@ impl LazyCallosumPushDeviceConsumer {
         Ok(client)
     }
 
+    /// One list of the paired phones, and whether it says that it is complete.
+    async fn read_targets(&self) -> Result<(Vec<PushTarget>, bool), String> {
+        match self.client().await?.read().await {
+            Ok(reply) => {
+                let complete = says_complete(&reply);
+                take_targets_reply(&self.store, reply, crate::clock::now_ms())
+                    .map(|targets| (targets, complete))
+            }
+            Err(error) => {
+                self.disconnect().await;
+                Err(error)
+            }
+        }
+    }
+
     async fn disconnect(&self) {
         *self.client.lock().await = None;
         *self
@@ -181,18 +202,13 @@ impl crate::push_sender::PushTransport for LazyCallosumPushDeviceConsumer {
 
 impl PushTargetsLookup for LazyCallosumPushDeviceConsumer {
     fn read(&self) -> PushTargetsLookupFuture<'_> {
+        Box::pin(async move { self.read_targets().await.map(|(targets, _)| targets) })
+    }
+
+    fn read_all_paired(&self) -> crate::push_sender::PushFuture<'_, Option<Vec<String>>> {
         Box::pin(async move {
-            let client = match self.client().await {
-                Ok(client) => client,
-                Err(error) => return Err(error),
-            };
-            match client.read().await {
-                Ok(reply) => take_targets_reply(&self.store, reply, crate::clock::now_ms()),
-                Err(error) => {
-                    self.disconnect().await;
-                    Err(error)
-                }
-            }
+            let (targets, complete) = self.read_targets().await.ok()?;
+            all_paired(targets, complete)
         })
     }
 
@@ -408,6 +424,20 @@ pub fn decode_targets_reply(reply: Result<Value, String>) -> Result<Vec<PushTarg
         .collect())
 }
 
+/// Every paired phone, or `None` when the list may leave one out.
+fn all_paired(targets: Vec<PushTarget>, complete: bool) -> Option<Vec<String>> {
+    complete.then(|| {
+        targets
+            .into_iter()
+            .map(|target| target.fingerprint)
+            .collect()
+    })
+}
+
+fn says_complete(reply: &Value) -> bool {
+    reply["complete"] == true
+}
+
 /// Read a reply and let the store forget phones that have long been missing.
 /// Only a reply that says `complete: true` counts for that: an older Callosum
 /// says nothing, and one that couldn't read whether a phone was removed leaves
@@ -417,7 +447,7 @@ fn take_targets_reply(
     reply: Value,
     now: i64,
 ) -> Result<Vec<PushTarget>, String> {
-    let complete = reply["complete"] == true;
+    let complete = says_complete(&reply);
     let targets = decode_targets_reply(Ok(reply))?;
     let listed: Vec<&str> = targets
         .iter()
@@ -532,7 +562,13 @@ mod tests {
             )
             .unwrap();
             store
-                .replace_push_sender_key_acks("fp-a", &["aaaaaaaaaaaaaaaa".into()], None, 0)
+                .replace_push_sender_key_acks(
+                    "fp-a",
+                    &["aaaaaaaaaaaaaaaa".into()],
+                    None,
+                    &Default::default(),
+                    0,
+                )
                 .unwrap();
             take_targets_reply(&store, first, 0).unwrap();
             let readable = last.get("targets").is_some();
@@ -576,6 +612,37 @@ mod tests {
                 PushDeviceReadResult::Unavailable(_)
             ));
         }
+    }
+
+    /// Connected Devices' recorded lists: one that leaves out a phone it isn't
+    /// sure about proves nothing about any phone.
+    #[test]
+    fn only_a_list_that_says_it_is_complete_names_all_paired_phones() {
+        let vectors: Value = serde_json::from_str(include_str!(
+            "../../../test-vectors/push-targets-v2/cases.json"
+        ))
+        .unwrap();
+        let read = |name: &str| {
+            let cases = vectors["cases"].as_array().unwrap();
+            let case = cases.iter().find(|case| case["name"] == name).unwrap();
+            assert_eq!(case["request"], push_targets_request(), "{name}");
+            let reply = case["reply"].clone();
+            let complete = says_complete(&reply);
+            all_paired(decode_targets_reply(Ok(reply)).unwrap(), complete)
+        };
+        assert_eq!(
+            read("ready-no-route-and-error").unwrap(),
+            [
+                "425ed4e4a36b30ea21b90e21c712c649",
+                "8a83665f3798727f14f92ad0e6c99fda",
+                "c4ed6cc9444165adc1760e90422af0c0",
+            ]
+        );
+        assert_eq!(read("empty-roster").unwrap(), Vec::<String>::new());
+        assert_eq!(read("one-tombstone-state-unreadable"), None);
+        assert_eq!(read("all-tombstone-states-unreadable"), None);
+        // An older Connected Devices doesn't say.
+        assert!(!says_complete(&json!({"targets": []})));
     }
 
     #[test]

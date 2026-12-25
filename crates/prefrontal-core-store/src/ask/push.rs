@@ -4,6 +4,7 @@
 //! increasing.
 
 use super::*;
+use std::collections::BTreeMap;
 
 /// The first retry of a phone waits this long after its failed receipt.
 pub const PUSH_RETRY_BASE_MS: i64 = 30_000;
@@ -104,7 +105,7 @@ fn read_push_phone(
     phone_fingerprint: &str,
 ) -> rusqlite::Result<(PushPhoneAck, bool)> {
     let mut statement = conn.prepare(
-        "SELECT a.key_id, k.seal_key, m.missing_since_ms IS NOT NULL
+        "SELECT a.key_id, k.seal_key, m.missing_since_ms IS NOT NULL, a.secret_id
          FROM push_sender_key_ack AS a
          LEFT JOIN push_phone_seal_key AS k USING (phone_fingerprint)
          LEFT JOIN push_phone_absence AS m USING (phone_fingerprint)
@@ -114,7 +115,11 @@ fn read_push_phone(
     let mut noted = PushPhoneAck::default();
     let mut missing = false;
     while let Some(row) = rows.next()? {
-        noted.key_ids.push(row.get(0)?);
+        let key_id: String = row.get(0)?;
+        if let Some(secret_id) = row.get(3)? {
+            noted.secret_ids.insert(key_id.clone(), secret_id);
+        }
+        noted.key_ids.push(key_id);
         noted.seal_key = row.get(1)?;
         missing = row.get(2)?;
     }
@@ -140,6 +145,9 @@ pub struct PushPhoneAck {
     pub key_ids: Vec<String>,
     /// The public sealing key the phone named, 64 lowercase hex characters.
     pub seal_key: Option<String>,
+    /// The ids of the secrets the phone holds, by the id of the sender key each
+    /// one belongs to: 16 lowercase hex characters. Only keys in `key_ids`.
+    pub secret_ids: BTreeMap<String, String>,
 }
 
 /// A pending ask within the recovery window whose current round still needs
@@ -483,7 +491,8 @@ impl AlfonsoCoreStore {
     }
 
     /// Replace everything noted for one phone with what it states now: without
-    /// a `seal_key`, an earlier one is deleted. The write is committed before
+    /// a `seal_key`, an earlier one is deleted, and so is a secret's id that
+    /// `secret_ids` doesn't name again. The write is committed before
     /// this returns. An app repeats its acknowledgement each time it comes to the
     /// front, so an unchanged one doesn't write to the database. A phone that
     /// acknowledges is paired, so it no longer counts as missing.
@@ -492,13 +501,18 @@ impl AlfonsoCoreStore {
         phone_fingerprint: &str,
         key_ids: &[String],
         seal_key: Option<&str>,
+        secret_ids: &BTreeMap<String, String>,
         now: i64,
     ) -> Result<(), AskStoreError> {
         let wanted: std::collections::BTreeSet<_> = key_ids.iter().collect();
         let (noted, missing) = self
             .with_read(|conn| read_push_phone(conn, phone_fingerprint))
             .map_err(err)?;
-        if !missing && noted.key_ids.iter().eq(wanted) && noted.seal_key.as_deref() == seal_key {
+        if !missing
+            && noted.key_ids.iter().eq(wanted)
+            && noted.seal_key.as_deref() == seal_key
+            && noted.secret_ids == *secret_ids
+        {
             return Ok(());
         }
         self.with_conn(|conn| {
@@ -506,9 +520,10 @@ impl AlfonsoCoreStore {
             delete_push_phone(&tx, phone_fingerprint)?;
             for key_id in key_ids {
                 tx.execute(
-                    "INSERT OR IGNORE INTO push_sender_key_ack (phone_fingerprint, key_id, acknowledged_at)
-                     VALUES (?1, ?2, ?3)",
-                    params![phone_fingerprint, key_id, now],
+                    "INSERT OR IGNORE INTO push_sender_key_ack
+                       (phone_fingerprint, key_id, acknowledged_at, secret_id)
+                     VALUES (?1, ?2, ?3, ?4)",
+                    params![phone_fingerprint, key_id, now, secret_ids.get(key_id)],
                 )?;
             }
             if let Some(seal_key) = seal_key {
@@ -529,6 +544,47 @@ impl AlfonsoCoreStore {
         self.with_read(|conn| read_push_phone(conn, phone_fingerprint))
             .map(|(noted, _)| noted)
             .map_err(err)
+    }
+
+    /// Every phone that acknowledged a key, with what it last acknowledged.
+    pub fn noted_push_phones(&self) -> Result<Vec<(String, PushPhoneAck)>, AskStoreError> {
+        self.with_read(|conn| {
+            let phones = conn
+                .prepare(
+                    "SELECT DISTINCT phone_fingerprint FROM push_sender_key_ack
+                     ORDER BY phone_fingerprint",
+                )?
+                .query_map([], |row| row.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            phones
+                .into_iter()
+                .map(|phone| {
+                    let (noted, _) = read_push_phone(conn, &phone)?;
+                    Ok((phone, noted))
+                })
+                .collect()
+        })
+        .map_err(err)
+    }
+
+    /// Forget the secret's id noted for one phone and key, if it is still
+    /// `secret_id`. The phone may have named a newer one since the caller read
+    /// it, and that one stays. Returns whether something was forgotten.
+    pub fn forget_push_secret_id(
+        &self,
+        phone_fingerprint: &str,
+        key_id: &str,
+        secret_id: &str,
+    ) -> Result<bool, AskStoreError> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "UPDATE push_sender_key_ack SET secret_id=NULL
+                 WHERE phone_fingerprint=?1 AND key_id=?2 AND secret_id=?3",
+                params![phone_fingerprint, key_id, secret_id],
+            )
+        })
+        .map(|changed| changed > 0)
+        .map_err(err)
     }
 
     /// Take in a list of the paired phones. A noted phone that has been missing
@@ -1163,14 +1219,27 @@ mod tests {
                 "fp-a",
                 &ids(&["aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb"]),
                 None,
+                &BTreeMap::new(),
                 1,
             )
             .unwrap();
         store
-            .replace_push_sender_key_acks("fp-b", &ids(&["aaaaaaaaaaaaaaaa"]), None, 1)
+            .replace_push_sender_key_acks(
+                "fp-b",
+                &ids(&["aaaaaaaaaaaaaaaa"]),
+                None,
+                &BTreeMap::new(),
+                1,
+            )
             .unwrap();
         store
-            .replace_push_sender_key_acks("fp-a", &ids(&["bbbbbbbbbbbbbbbb"]), None, 2)
+            .replace_push_sender_key_acks(
+                "fp-a",
+                &ids(&["bbbbbbbbbbbbbbbb"]),
+                None,
+                &BTreeMap::new(),
+                2,
+            )
             .unwrap();
         assert_eq!(
             store.push_phone_ack("fp-a").unwrap().key_ids,
@@ -1194,13 +1263,14 @@ mod tests {
         for seal_key in [Some(&first), Some(&second), None, Some(&first)] {
             let seal_key = seal_key.map(String::as_str);
             store
-                .replace_push_sender_key_acks("fp-a", &ids, seal_key, 1)
+                .replace_push_sender_key_acks("fp-a", &ids, seal_key, &BTreeMap::new(), 1)
                 .unwrap();
             assert_eq!(
                 store.push_phone_ack("fp-a").unwrap(),
                 PushPhoneAck {
                     key_ids: ids.to_vec(),
                     seal_key: seal_key.map(str::to_owned),
+                    ..Default::default()
                 }
             );
         }
@@ -1214,6 +1284,7 @@ mod tests {
         let noted = PushPhoneAck {
             key_ids: ids.to_vec(),
             seal_key: Some(key.clone()),
+            ..Default::default()
         };
         // Each step is a list: its day, whether it names the phone and whether
         // it is complete. The last column says whether the phone is still noted.
@@ -1237,7 +1308,7 @@ mod tests {
             let store = store();
             for phone in ["fp-a", "fp-b"] {
                 store
-                    .replace_push_sender_key_acks(phone, &ids, Some(&key), 0)
+                    .replace_push_sender_key_acks(phone, &ids, Some(&key), &BTreeMap::new(), 0)
                     .unwrap();
             }
             for (day, named, complete) in &steps {
@@ -1275,7 +1346,7 @@ mod tests {
         let ids = ["aaaaaaaaaaaaaaaa".to_owned()];
         let acknowledge = |now| {
             store
-                .replace_push_sender_key_acks("fp-a", &ids, None, now)
+                .replace_push_sender_key_acks("fp-a", &ids, None, &BTreeMap::new(), now)
                 .unwrap()
         };
         acknowledge(0);
@@ -1318,20 +1389,91 @@ mod tests {
         };
         let (one, two) = ("aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb");
         let (first, second) = ("a1".repeat(32), "b2".repeat(32));
-        for (keys, seal_key, now, written) in [
-            (vec![two, one], None, 1, 1),
-            (vec![one, two], None, 2, 1),
-            (vec![one], None, 3, 3),
-            (vec![one], None, 4, 3),
-            (vec![one], Some(&first), 5, 5),
-            (vec![one], Some(&first), 6, 5),
-            (vec![one], Some(&second), 7, 7),
+        let (secret, newer) = ("c3c3c3c3c3c3c3c3", "d4d4d4d4d4d4d4d4");
+        for (keys, seal_key, secret_id, now, written) in [
+            (vec![two, one], None, None, 1, 1),
+            (vec![one, two], None, None, 2, 1),
+            (vec![one], None, None, 3, 3),
+            (vec![one], None, None, 4, 3),
+            (vec![one], Some(&first), None, 5, 5),
+            (vec![one], Some(&first), None, 6, 5),
+            (vec![one], Some(&second), None, 7, 7),
+            (vec![one], Some(&second), Some(secret), 8, 8),
+            (vec![one], Some(&second), Some(secret), 9, 8),
+            (vec![one], Some(&second), Some(newer), 10, 10),
+            (vec![one], Some(&second), None, 11, 11),
         ] {
+            let secret_ids = secret_id
+                .map(|id| (one.to_owned(), id.to_owned()))
+                .into_iter()
+                .collect();
             store
-                .replace_push_sender_key_acks("fp", &ids(&keys), seal_key.map(String::as_str), now)
+                .replace_push_sender_key_acks(
+                    "fp",
+                    &ids(&keys),
+                    seal_key.map(String::as_str),
+                    &secret_ids,
+                    now,
+                )
                 .unwrap();
-            assert_eq!(acknowledged_at(), written, "{keys:?}");
+            assert_eq!(acknowledged_at(), written, "{keys:?} at {now}");
+            assert_eq!(store.push_phone_ack("fp").unwrap().secret_ids, secret_ids);
         }
+    }
+
+    #[test]
+    fn a_secrets_id_is_noted_with_its_key_and_forgotten_only_if_it_is_still_the_same() {
+        let store = store();
+        let (one, two) = ("aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb");
+        let (sent, newer) = ("c3c3c3c3c3c3c3c3", "d4d4d4d4d4d4d4d4");
+        let acknowledge = |secrets: &[(&str, &str)]| {
+            let secret_ids = secrets
+                .iter()
+                .map(|(key, id)| (key.to_string(), id.to_string()))
+                .collect();
+            store
+                .replace_push_sender_key_acks(
+                    "fp-a",
+                    &[one.into(), two.into()],
+                    None,
+                    &secret_ids,
+                    1,
+                )
+                .unwrap();
+        };
+        let noted = || store.push_phone_ack("fp-a").unwrap().secret_ids;
+        let expect = |secrets: &[(&str, &str)]| {
+            assert_eq!(
+                noted(),
+                secrets
+                    .iter()
+                    .map(|(key, id)| (key.to_string(), id.to_string()))
+                    .collect()
+            );
+        };
+
+        acknowledge(&[(one, sent), (two, sent)]);
+        assert!(!store.forget_push_secret_id("fp-b", one, sent).unwrap());
+        assert!(store.forget_push_secret_id("fp-a", one, sent).unwrap());
+        expect(&[(two, sent)]);
+
+        // The phone named a newer id before the older one was to be forgotten.
+        acknowledge(&[(one, newer)]);
+        assert!(!store.forget_push_secret_id("fp-a", one, sent).unwrap());
+        expect(&[(one, newer)]);
+
+        // The phone still holds both keys; only what it said about secrets went.
+        assert!(store.forget_push_secret_id("fp-a", one, newer).unwrap());
+        assert_eq!(
+            store.noted_push_phones().unwrap(),
+            [(
+                "fp-a".to_owned(),
+                PushPhoneAck {
+                    key_ids: vec![one.into(), two.into()],
+                    ..Default::default()
+                }
+            )]
+        );
     }
 
     #[test]

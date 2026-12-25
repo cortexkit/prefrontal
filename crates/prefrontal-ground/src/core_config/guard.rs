@@ -72,6 +72,7 @@ pub const REMOVED_CONFIG_KEYS: &[RemovedConfigKey] = &[
     ),
     deleted(&["push"]),
     deleted(&["agent_name"]),
+    deleted(&["phone_push", "sender_keys"]),
 ];
 
 /// The refusal text for a removed key: the token, the dotted path, then the

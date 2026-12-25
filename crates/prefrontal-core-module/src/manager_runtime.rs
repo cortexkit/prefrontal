@@ -250,7 +250,6 @@ use tokio::sync::Mutex as AsyncMutex;
 #[cfg(test)]
 use tokio::sync::Notify;
 
-use crate::callosum_consumer::LazyCallosumPushDeviceConsumer;
 use crate::effect_dispatch::EffectDispatchInput;
 use crate::effect_dispatch::EffectExecutor;
 use crate::harness_attach::{harness_v1_event_body, SessionProjection};
@@ -1297,6 +1296,7 @@ pub struct ManagerRuntime {
     pub(crate) push_auth: Arc<crate::push_auth::PushAuth>,
     pub(crate) confirmation_push_locks: Arc<crate::confirmation_push::ConfirmationPushLocks>,
     pub(crate) confirmation_push_redispatch_in_flight: Arc<AtomicBool>,
+    pub(crate) sender_key_care_in_flight: Arc<AtomicBool>,
     pub(crate) ask_push_delivery_lock: Arc<AsyncMutex<()>>,
     /// Set while a durable push redispatch pass runs, so cadence ticks never
     /// start a second one.
@@ -2219,17 +2219,15 @@ enum CoreConfigBlock {
     Artifacts,
     Workers,
     Module,
-    PhonePush,
 }
 
 impl CoreConfigBlock {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 5] = [
         Self::Worktrees,
         Self::Attachments,
         Self::Artifacts,
         Self::Workers,
         Self::Module,
-        Self::PhonePush,
     ];
 }
 
@@ -2559,26 +2557,6 @@ impl ManagerRuntime {
                 prefrontal_core::MODULE_ID,
             ),
         );
-        let push_consumer = Arc::new(LazyCallosumPushDeviceConsumer::new(
-            connection_file.clone(),
-            Arc::clone(&store),
-        ));
-        // Sender keys are read and used under core's own launch-nonce
-        // consumer identity, which holds exact read and seal grants on them.
-        let push_auth = Arc::new(crate::push_auth::PushAuth::new(
-            Arc::clone(&store),
-            Arc::new(crate::push_auth::ResolverSenderKeyVault(Arc::new(
-                cortexkit_claustrum_client::ClaustrumCredentialResolver::new(
-                    connection_file.clone(),
-                    prefrontal_core::MODULE_ID,
-                ),
-            ))),
-        ));
-        let push_sender = Arc::new(crate::push_sender::PushSender::with_authority(
-            crate::push_sender::SharedPushTransport::new(push_consumer.clone()),
-            push_consumer,
-            push_auth.clone(),
-        ));
         let module_config = Arc::new(Mutex::new(ModuleConfig::default()));
         let shared_ctx = SharedCtx::new(
             Arc::clone(&route_cooldown_recorder),
@@ -2616,6 +2594,8 @@ impl ManagerRuntime {
             crate::head_tools::SubcPort::new(connection_file.clone())
                 .with_plugin_grants(crate::plugin_access::granted_tags),
         );
+        let (push_auth, push_sender) =
+            crate::phone_push::connect(&connection_file, &store, head_tools_port.consumer_slot());
         let flow_presence = prefrontal_base::flow_presence::FlowPresence::new(
             connection_file.clone(),
             head_tools_port.consumer_slot(),
@@ -2788,6 +2768,7 @@ impl ManagerRuntime {
             push_auth,
             confirmation_push_locks: Arc::default(),
             confirmation_push_redispatch_in_flight: Arc::default(),
+            sender_key_care_in_flight: Arc::default(),
             ask_push_delivery_lock: Arc::new(AsyncMutex::new(())),
             push_redispatch_in_flight: Arc::new(AtomicBool::new(false)),
             ask_head_scope_reader: Arc::new(std::sync::RwLock::new(None)),
@@ -3480,9 +3461,11 @@ impl ManagerRuntime {
         &mut self,
         lookup: Arc<dyn crate::callosum_consumer::PushTargetsLookup>,
     ) {
+        self.push_auth
+            .replace_announcements_for_test(crate::push_auth::announced::Announced::NEITHER);
         self.push_sender = Arc::new(crate::push_sender::PushSender::with_authority(
             crate::push_sender::SharedPushTransport::new(Arc::new(
-                LazyCallosumPushDeviceConsumer::new(
+                crate::callosum_consumer::LazyCallosumPushDeviceConsumer::new(
                     self.core_ctx.connection_file.clone(),
                     Arc::clone(&self.store),
                 ),
@@ -3500,6 +3483,8 @@ impl ManagerRuntime {
         lookup: Arc<dyn crate::callosum_consumer::PushTargetsLookup>,
         transport: Arc<dyn crate::push_sender::PushTransport>,
     ) {
+        self.push_auth
+            .replace_announcements_for_test(crate::push_auth::announced::Announced::NEITHER);
         self.push_sender = Arc::new(crate::push_sender::PushSender::with_authority(
             crate::push_sender::SharedPushTransport::new(transport),
             lookup,

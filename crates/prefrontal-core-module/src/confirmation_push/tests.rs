@@ -132,7 +132,13 @@ fn rig() -> Rig {
 
 fn acknowledge(store: &AlfonsoCoreStore, phone: &str) {
     store
-        .replace_push_sender_key_acks(phone, &[MAC_SENDER_KEY_ID.into()], None, 1)
+        .replace_push_sender_key_acks(
+            phone,
+            &[MAC_SENDER_KEY_ID.into()],
+            None,
+            &Default::default(),
+            1,
+        )
         .unwrap();
 }
 

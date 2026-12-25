@@ -235,10 +235,16 @@ pub const AFTER: &[(&str, &[Migration])] = &[
     ),
     (
         "push_phone_note",
-        &[Migration {
-            version: 1,
-            statements: include_str!("../migrations/919_push_phone_note.sql"),
-        }],
+        &[
+            Migration {
+                version: 1,
+                statements: include_str!("../migrations/919_push_phone_note.sql"),
+            },
+            Migration {
+                version: 2,
+                statements: include_str!("../migrations/923_push_phone_secret_id.sql"),
+            },
+        ],
     ),
     (
         "dead_store_tables",

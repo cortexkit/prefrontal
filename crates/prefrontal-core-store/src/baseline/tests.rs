@@ -578,7 +578,7 @@ fn private_personas_from_before_the_mark_are_not_renewed() {
 }
 
 /// A phone that acknowledged before it could name its own sealing key keeps its
-/// acknowledgement and has no key noted.
+/// acknowledgement and has no key and no secret noted.
 #[test]
 fn earlier_phone_acknowledgements_stay_and_name_no_sealing_key() {
     let scratch = ScratchDir::new("push-phone-note");
@@ -596,17 +596,27 @@ fn earlier_phone_acknowledgements_stay_and_name_no_sealing_key() {
     let c = Connection::open(&path).unwrap();
     assert_eq!(
         recorded_versions(&c).unwrap().get("push_phone_note"),
-        Some(&1)
+        Some(&2)
     );
-    let acknowledged: (String, String, i64) = c
+    let acknowledged: (String, String, i64, Option<String>) = c
         .query_row("SELECT * FROM push_sender_key_ack", [], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
         })
         .unwrap();
     assert_eq!(
         acknowledged,
-        ("fp-before".to_owned(), "aaaaaaaaaaaaaaaa".to_owned(), 5)
+        (
+            "fp-before".to_owned(),
+            "aaaaaaaaaaaaaaaa".to_owned(),
+            5,
+            None
+        )
     );
+    let name_secret = "UPDATE push_sender_key_ack SET secret_id=?1";
+    for malformed in ["ab".repeat(7), "AB".repeat(8), "zz".repeat(8)] {
+        assert!(c.execute(name_secret, [&malformed]).is_err(), "{malformed}");
+    }
+    c.execute(name_secret, ["ab".repeat(8)]).unwrap();
     for table in ["push_phone_seal_key", "push_phone_absence"] {
         let noted: i64 = c
             .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
@@ -959,6 +969,7 @@ fn a_store_at_890_runs_only_the_later_migrations_and_matches_a_fresh_open() {
             ("plugin_access_notice", 1),
             ("private_persona", 1),
             ("push_phone_note", 1),
+            ("push_phone_note", 2),
             ("quick_sessions", 3),
             ("quick_sessions", 4),
             ("room_hub", 20),

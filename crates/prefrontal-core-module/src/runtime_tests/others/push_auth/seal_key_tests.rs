@@ -156,12 +156,13 @@ async fn a_phone_without_any_key_gets_nothing() {
 
 #[tokio::test]
 async fn a_refused_acknowledgement_leaves_everything_noted() {
-    let (_dir, store, _vault, auth) = auth("push-auth-key-refused");
-    auth.set_sender_key_ids(vec![SECOND_KEY.into(), FIRST_KEY.into()]);
+    let (_dir, store, vault, auth) = auth("push-auth-key-refused");
+    list_keys(&auth, &vault, &[SECOND_KEY, FIRST_KEY]);
     name_key(&auth, PHONE, PHONE_PK).await;
     let noted = PushPhoneAck {
         key_ids: vec![MAC_SENDER_KEY_ID.into()],
         seal_key: Some(PHONE_PK.into()),
+        ..Default::default()
     };
     let key = "a1".repeat(32);
     for (params, code) in [
@@ -172,7 +173,8 @@ async fn a_refused_acknowledgement_leaves_everything_noted() {
         (json!({"sealKey": "00".repeat(32)}), INVALID_PARAMS),
         (json!({"sealKey": null}), INVALID_PARAMS),
         (json!({"sealKey": [key]}), INVALID_PARAMS),
-        (json!({"sealKey": key, "secretIds": {}}), INVALID_PARAMS),
+        (json!({"sealKey": key, "secretIds": []}), INVALID_PARAMS),
+        (json!({"sealKey": key, "sealkey": key}), INVALID_PARAMS),
         (
             json!({"sealKey": key, "keyIds": ["ffffffffffffffff"]}),
             UNKNOWN_SENDER_KEY,

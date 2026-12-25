@@ -531,18 +531,6 @@ How many hours a change waits before it may apply at the next shortening. `0` ap
 
 Type: number, at least 0. Default: `6`. Layers: user. Applies: live.
 
-### `/phone_push`
-
-Signing of pushes to your paired phones.
-
-Type: object. Layers: user. Applies: live.
-
-### `/phone_push/sender_keys`
-
-The names of the Credential Vault keys that seal and sign pushes to your phones, the current key first. The others are older keys, kept while your phones switch over. Prefrontal reads only each key's public half and asks the vault to do the sealing, so it never holds a private key. An empty list or a repeated name is refused, and the previous list stays in force.
-
-Type: list of at least one vault key name, each starting `kem:`. Default: `["kem:mac-push:1"]`. Layers: user. Applies: live.
-
 ## Commands
 
 Prefrontal adds no `ck` commands of its own. Its program, `ck-prefrontal`, has one option meant for you: `ck-prefrontal --check-config` checks your user settings file against the schema and prints a fix for each problem, without changing the file. `ck doctor` also invokes the program's `doctor` subcommand directly; you don't need to run that subcommand yourself.

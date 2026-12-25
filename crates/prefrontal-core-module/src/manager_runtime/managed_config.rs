@@ -187,15 +187,6 @@ impl ManagerRuntime {
                         "module_config": managed_module_config(view),
                     })),
                 ),
-                CoreConfigBlock::PhonePush => (
-                    "phone_push",
-                    crate::push_auth::sender_key_ids_from_config(Some(layer))
-                        .map(|ids| {
-                            self.push_auth.set_sender_key_ids(ids);
-                            json!({ "ok": true })
-                        })
-                        .map_err(ManagerOpError::invalid),
-                ),
             };
             if let Err(error) = result {
                 return Err(format!(

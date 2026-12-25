@@ -12,6 +12,8 @@ The recorded samples are the exact output of the real sender:
 | [`push-confirmation-waiting-v1`](../../test-vectors/push-confirmation-waiting-v1/README.md) | A "Verify it's you" confirmation that waits on the phone |
 | [`elicitation-push-scope-v1`](../../test-vectors/elicitation-push-scope-v1/README.md) | The id that keeps the notifications of two computers apart |
 | [`push-auth-v1`](../../test-vectors/push-auth-v1/README.md) | The sealed envelope, and the two calls about sender keys |
+| [`push-sender-keys-v3`](../../test-vectors/push-sender-keys-v3/README.md) | The two calls about sender keys, with the ids of the phone's secrets |
+| [`push-secret-v1`](../../test-vectors/push-secret-v1/README.md) | How a phone reads its secrets from the vault, and envelopes sealed with one |
 
 ## Rules for every kind
 
@@ -149,6 +151,16 @@ Every text is sealed to the phone and signed with a key that belongs to the comp
 
 A computer forgets a phone's key ids and its `sealKey` when the phone has been missing from the account's list of devices for 30 days. The next acknowledgement brings both back. [`push-sender-keys-v2`](../../test-vectors/push-sender-keys-v2/README.md) has the calls, answers and refusals.
 
-**A new key** comes the same way. The computer lists the new key as `current` and the old one as `retiring`, and goes on sealing with the old one for a phone that has only said it holds that one. There is no fixed time for the old key: it stays until it is no longer listed. So an app does both calls each time it connects to the computer, removes a stored key that is no longer listed, and needs nothing else.
+**The phone's secret.** Somebody can record a sealed text today and open it once today's key exchange can be broken, for example with a quantum computer. A secret that only this phone and this computer share prevents that. The phone reads its secrets, one for each of the computer's keys, from the computer's vault over its own connection with `push.secrets_read` ([`push-secret-v1`](../../test-vectors/push-secret-v1/README.md)). Prefrontal never gets a secret, only its id.
+
+- In the acknowledgement, `secretIds` maps a sender key id to the id of the secret that belongs to it. Both are 16 lowercase hex digits. Leave out a key without a secret.
+- Send `secretIds` only when the answer of `push.sender_keys` lists it in `ack_members`.
+- Send it with every acknowledgement. One without it deletes the noted ids.
+- A key that isn't in `keyIds`, or an id in another form, refuses the whole acknowledgement with `invalid_params`, and nothing changes.
+- With the secret the envelope is `0x03 || key id (8 bytes) || encapsulated key (32) || ciphertext`, with the same limits. A text can still come with `0x02`, for example after the computer's vault was restored from an older backup. So an app opens both.
+
+`sealWith` names the newest key whose secret the phone holds, or else the newest key the phone holds. [`push-sender-keys-v3`](../../test-vectors/push-sender-keys-v3/README.md) has both calls with these members.
+
+**A new key** comes the same way. The computer lists the new key as `current` and the old one as `retiring`, and goes on sealing with the old one for a phone that has only said it holds that one. A computer makes a new key after a year. The old one stays for at least 30 days, and after that until every paired phone has said that it holds the new one, or until the next key is due. It can be used as long as it is listed. So an app does both calls each time it connects to the computer, removes a stored key that is no longer listed, and needs nothing else.
 
 `sender_keys_unavailable` means that the computer can't read its keys at the moment: keep the stored ones. `unknown_sender_key` means that a key in the call is no longer served: read the list again.

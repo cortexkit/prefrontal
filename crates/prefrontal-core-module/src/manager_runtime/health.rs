@@ -240,6 +240,7 @@ impl ManagerRuntime {
         // Assigned outside the literal above: the metrics object already sits near
         // the json! macro recursion limit, and one more nested entry tips it over.
         metrics["worktreePreservationExhausted"] = json!(worktree_preservation_exhausted);
+        metrics["push_seals"] = self.push_auth.push_seals();
 
         // Use the same priority order for the operator detail and the plain summary.
         let mut summary = crate::health_report::HEALTHY_SUMMARY;

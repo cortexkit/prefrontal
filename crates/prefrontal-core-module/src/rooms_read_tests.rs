@@ -717,7 +717,13 @@ async fn head_rooms_post_reaches_room_mention_push_with_current_and_legacy_names
     let state = handler.state().unwrap();
     state
         .store
-        .replace_push_sender_key_acks("mention-phone", &["d19bf3f082782c87".into()], None, 1)
+        .replace_push_sender_key_acks(
+            "mention-phone",
+            &["d19bf3f082782c87".into()],
+            None,
+            &Default::default(),
+            1,
+        )
         .unwrap();
     let id = "rm_head_mention_push";
     let mut input = CreateRoomInput::meeting("Fleet notices", vec![]);
@@ -1042,7 +1048,13 @@ async fn mention_push_fixture(id: &str) -> (CoreHandler, RouteContext, Arc<Menti
     let state = handler.state().unwrap();
     state
         .store
-        .replace_push_sender_key_acks("mention-phone", &["d19bf3f082782c87".into()], None, 1)
+        .replace_push_sender_key_acks(
+            "mention-phone",
+            &["d19bf3f082782c87".into()],
+            None,
+            &Default::default(),
+            1,
+        )
         .unwrap();
     let mut input = CreateRoomInput::meeting("Fleet notices", vec![]);
     input.room_id = Some(id.into());

@@ -158,14 +158,17 @@ fn push_targets_logging_is_named_and_once_per_fingerprint_and_reason() {
         .lines()
         .filter(|line| line.starts_with("[push]"))
         .collect();
-    assert_eq!(lines, vec![
-        "[push] target 425ed4e4a36b30ea21b90e21c712c649 skipped: no_route",
-        "[push] target c4ed6cc9444165adc1760e90422af0c0 skipped: fed_target_unavailable: could not read push device state",
+    assert_eq!(
+        lines,
+        vec![
+        "[push] target 425ed4e4 skipped: no_route",
+        "[push] target c4ed6cc9 skipped: fed_target_unavailable: could not read push device state",
         "[push] daemon supplied no machine id; sealing pushes without machineId",
         "[push] push_targets_read unavailable: Callosum absent",
         "[push] push_targets_read unavailable: fed_not_authorized",
         "[push] push_targets_read unavailable: timed out",
-    ]);
+    ]
+    );
 }
 
 #[tokio::test]
@@ -698,13 +701,21 @@ fn op_request_submission(op_request: &Value) -> PushSubmission {
 }
 #[test]
 fn callosum_sealed_version_vectors_match_the_request_validator() {
-    // Callosum tag push-submit-vectors-v2.1: each envelope version's size
-    // boundaries, accepted or refused before any HTTP request.
-    let vectors = pinned_reply_vectors(
+    // Callosum tags push-submit-vectors-v2.1 and v3.5: each envelope version's
+    // size boundaries, accepted or refused before any HTTP request.
+    let mut vectors = pinned_reply_vectors(
         include_bytes!("../../../test-vectors/push-submit-v1/sealed-versions.json"),
         "13fe0394a1ca2166785c8b884a0cb38de3a4bf2ae9a04e7c96de9dff3e25433d",
     );
     assert_eq!(vectors.len(), 7);
+    // Recorded before Connected Devices took version 3.
+    vectors.retain(|vector| vector["name"] != "version_3_refused");
+    let version_3: Vec<Value> = serde_json::from_slice(include_bytes!(
+        "../../../test-vectors/push-submit-v3.5/cases.json"
+    ))
+    .unwrap();
+    assert_eq!(version_3.len(), 5);
+    vectors.extend(version_3);
     for vector in vectors {
         let name = vector["name"].as_str().unwrap();
         let submission = op_request_submission(&vector["op_request"]);
@@ -720,7 +731,10 @@ fn callosum_sealed_version_vectors_match_the_request_validator() {
                     refusal["message"].as_str().unwrap(),
                     "{name}"
                 );
-                assert_eq!(receipt_detail(&test_delivery_status(refusal)), *refusal);
+                // The receipt keeps the code and the message, not a `detail`.
+                let mut kept = refusal.clone();
+                kept.as_object_mut().unwrap().remove("detail");
+                assert_eq!(receipt_detail(&test_delivery_status(refusal)), kept);
             }
             None => assert_eq!(
                 submission.request().unwrap(),

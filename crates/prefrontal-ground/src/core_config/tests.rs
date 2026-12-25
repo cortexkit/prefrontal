@@ -449,6 +449,7 @@ fn managed_config_schema_has_none_of_the_removed_settings() {
         "/properties/worktrees/properties/cleanup/properties/build_output/properties/pass_budget_ms",
         "/properties/attachments/properties/max_bytes",
         "/properties/artifacts/properties/max_bytes",
+        "/properties/phone_push",
     ] {
         assert!(schema.pointer(removed).is_none(), "{removed}");
     }
@@ -474,12 +475,7 @@ fn managed_config_schema_has_none_of_the_removed_settings() {
     hidden.sort();
     assert_eq!(
         hidden,
-        [
-            "/$schema",
-            "/phone_push/sender_keys",
-            "/workers/build_jobs",
-            "/workers/test_threads"
-        ]
+        ["/$schema", "/workers/build_jobs", "/workers/test_threads"]
     );
     assert_eq!(visible, 39);
     for name in ["build_jobs", "test_threads"] {
@@ -592,6 +588,10 @@ fn managed_config_cli_keeps_legacy_remedies() {
         (
             json!({"tools":{"mode":"work"}}),
             "work tool surface is always enabled",
+        ),
+        (
+            json!({"phone_push":{"sender_keys":["kem:mac-push:1"]}}),
+            "phone_push.sender_keys; delete this key",
         ),
         (json!({"model_routing":{}}), "striatum.jsonc"),
         (json!({"model_families":{}}), "delete this block"),

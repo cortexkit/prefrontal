@@ -2,10 +2,9 @@ use crate::callosum_consumer::{
     PushDeviceReadResult, PushDeviceRoute, PushRouteEnvironment, PushTarget, PushTargetsLookup,
     PushTargetsLookupFuture,
 };
+use crate::push_auth::announced::Announced;
 use crate::push_auth::auth_aad;
-use crate::push_auth::default_sender_key_ids;
 use crate::push_auth::hex;
-use crate::push_auth::sender_key_ids_from_config;
 use crate::push_auth::PushAuth;
 use crate::push_auth::PushOpError;
 use crate::push_auth::ResolverSenderKeyVault;
@@ -27,6 +26,7 @@ use cortexkit_claustrum_client::CredentialResolver;
 use cortexkit_claustrum_client::CredentialResolverError;
 use cortexkit_claustrum_client::CredentialSeal;
 use cortexkit_claustrum_client::PublicKeyAlgorithm;
+use cortexkit_claustrum_client::PushSenderKey;
 use cortexkit_claustrum_client::SealRequest;
 use cortexkit_claustrum_client::{
     ClaustrumCredentialResolver, CredentialGetTarget, CredentialResolverFuture,
@@ -68,6 +68,10 @@ pub(crate) struct LabVault {
     pub reads: AtomicUsize,
     pub public_key_algorithm: Mutex<PublicKeyAlgorithm>,
     pub seal_error: Mutex<Option<CredentialResolverError>>,
+    /// The records a vault that lists its keys names, newest first.
+    pub listed: Mutex<Vec<&'static str>>,
+    /// Whether the list says that the newest key has a secret for each phone.
+    pub newest_has_secret: AtomicBool,
     /// When set, seal replies name this key id instead of the sealing key's.
     pub reply_key_id: Mutex<Option<String>>,
 }
@@ -80,6 +84,8 @@ impl LabVault {
             reads: AtomicUsize::new(0),
             public_key_algorithm: Mutex::new(PublicKeyAlgorithm::X25519),
             seal_error: Mutex::new(None),
+            listed: Mutex::new(vec![SECOND_KEY, FIRST_KEY]),
+            newest_has_secret: AtomicBool::new(false),
             reply_key_id: Mutex::new(None),
         })
     }
@@ -154,6 +160,39 @@ impl SenderKeyVault for LabVault {
             })
         })
     }
+    fn sender_keys(&self) -> PushFuture<'_, Result<Vec<PushSenderKey>, CredentialResolverError>> {
+        Box::pin(async move {
+            if self.down.load(Ordering::SeqCst) {
+                return Err(CredentialResolverError::transport("vault unreachable"));
+            }
+            self.reads.fetch_add(1, Ordering::SeqCst);
+            let listed = self.listed.lock().unwrap().clone();
+            Ok(listed
+                .into_iter()
+                .enumerate()
+                .map(|(index, record)| {
+                    let (_, public) = Self::key(record).unwrap();
+                    PushSenderKey {
+                        credential_id: record.into(),
+                        key_id: hex(&cortexkit_push_seal::sender_key_id(&public)),
+                        public_key_hex: hex(&public),
+                        has_secret: index == 0 && self.newest_has_secret.load(Ordering::SeqCst),
+                        created_at_ms: 0,
+                    }
+                })
+                .collect())
+        })
+    }
+}
+
+/// From now on the vault lists its keys, newest first. They have no secrets, so
+/// every seal stays in version 2.
+fn list_keys(auth: &PushAuth, vault: &LabVault, records: &[&'static str]) {
+    *vault.listed.lock().unwrap() = records.to_vec();
+    auth.replace_announcements_for_test(Announced {
+        vault_secrets: Some(true),
+        submit_v3: Some(false),
+    });
 }
 
 /// Vault wire fixtures exercise `ClaustrumCredentialResolver` and its reply decoder.
@@ -245,7 +284,13 @@ pub(crate) fn configure_lab_sender(auth: &PushAuth, phones: &[&str]) {
     auth.replace_vault_for_test(LabVault::new());
     for phone in phones {
         auth.store
-            .replace_push_sender_key_acks(phone, &[MAC_SENDER_KEY_ID.into()], None, 1)
+            .replace_push_sender_key_acks(
+                phone,
+                &[MAC_SENDER_KEY_ID.into()],
+                None,
+                &Default::default(),
+                1,
+            )
             .unwrap();
     }
 }
@@ -478,6 +523,8 @@ fn published_client_preserves_relay_error_classification() {
 mod route_retry_tests;
 #[path = "push_auth/seal_key_tests.rs"]
 mod seal_key_tests;
+#[path = "push_auth/secret_id_tests.rs"]
+mod secret_id_tests;
 
 #[test]
 fn published_client_retries_unknown_channel_on_an_established_route() {
@@ -495,35 +542,10 @@ fn published_client_retries_stale_route_epoch_on_an_established_route() {
     );
 }
 
-#[test]
-fn sender_key_config_defaults_to_the_schema_and_refuses_bad_lists_by_name() {
-    assert_eq!(default_sender_key_ids(), vec![FIRST_KEY.to_string()]);
-    assert_eq!(
-        sender_key_ids_from_config(Some(&json!({}))).unwrap(),
-        vec![FIRST_KEY.to_string()]
-    );
-    assert_eq!(
-        sender_key_ids_from_config(Some(
-            &json!({"phone_push":{"sender_keys":[SECOND_KEY, FIRST_KEY]}})
-        ))
-        .unwrap(),
-        vec![SECOND_KEY.to_string(), FIRST_KEY.to_string()]
-    );
-    for (list, words) in [
-        (json!([]), "at least one"),
-        (json!([FIRST_KEY, FIRST_KEY]), "same vault key twice"),
-        (json!(["apikey:vast"]), "vault key ids"),
-    ] {
-        let error = sender_key_ids_from_config(Some(&json!({"phone_push":{"sender_keys":list}})))
-            .unwrap_err();
-        assert!(error.contains(words), "{error}");
-    }
-}
-
 #[tokio::test]
-async fn sender_keys_lists_current_then_retiring_in_config_order() {
+async fn sender_keys_lists_current_then_retiring_newest_first() {
     let (_dir, _store, vault, auth) = auth("push-auth-keys");
-    auth.set_sender_key_ids(vec![SECOND_KEY.into(), FIRST_KEY.into()]);
+    list_keys(&auth, &vault, &[SECOND_KEY, FIRST_KEY]);
     let reply = auth
         .serve_phone_op(OP_SENDER_KEYS, &json!({}), Some("fp-a"), 10)
         .await
@@ -533,9 +555,9 @@ async fn sender_keys_lists_current_then_retiring_in_config_order() {
         json!({"keys": [
             {"keyId": SECOND_SENDER_KEY_ID, "publicKey": SECOND_SENDER_PK, "state": "current"},
             {"keyId": MAC_SENDER_KEY_ID, "publicKey": MAC_SENDER_PK, "state": "retiring"},
-        ], "ack_members": ["sealKey"]})
+        ], "ack_members": ["sealKey", "secretIds"]})
     );
-    // The public keys are cached: a second read does not ask the vault.
+    // The list is never kept: a second read asks the vault again.
     auth.serve_phone_op(OP_SENDER_KEYS, &Value::Null, Some("fp-a"), 10)
         .await
         .unwrap();
@@ -551,7 +573,8 @@ async fn sender_keys_refuses_by_name_during_a_vault_outage_never_an_empty_list()
         .await
         .unwrap_err();
     assert_eq!(error.code, SENDER_KEYS_UNAVAILABLE);
-    // Cached keys still serve during an outage; a config change drops them.
+    // An older vault's one key is kept and serves during an outage. A list is
+    // never kept, so the vault has to answer.
     vault.down.store(false, Ordering::SeqCst);
     auth.serve_phone_op(OP_SENDER_KEYS, &json!({}), Some("fp-a"), 10)
         .await
@@ -561,7 +584,7 @@ async fn sender_keys_refuses_by_name_during_a_vault_outage_never_an_empty_list()
         .serve_phone_op(OP_SENDER_KEYS, &json!({}), Some("fp-a"), 10)
         .await
         .is_ok());
-    assert!(auth.set_sender_key_ids(vec![SECOND_KEY.into(), FIRST_KEY.into()]));
+    list_keys(&auth, &vault, &[SECOND_KEY, FIRST_KEY]);
     assert_eq!(
         auth.serve_phone_op(OP_SENDER_KEYS, &json!({}), Some("fp-a"), 10)
             .await
@@ -593,8 +616,8 @@ async fn only_an_attested_phone_may_call_and_identity_is_never_a_request_field()
 
 #[tokio::test]
 async fn ack_replaces_the_phone_set_and_names_the_key_it_seals_with() {
-    let (_dir, store, _vault, auth) = auth("push-auth-ack");
-    auth.set_sender_key_ids(vec![SECOND_KEY.into(), FIRST_KEY.into()]);
+    let (_dir, store, vault, auth) = auth("push-auth-ack");
+    list_keys(&auth, &vault, &[SECOND_KEY, FIRST_KEY]);
     assert_eq!(
         acknowledge(&auth, "fp-a", &[MAC_SENDER_KEY_ID])
             .await
@@ -648,8 +671,8 @@ async fn ack_naming_an_unserved_key_changes_nothing() {
 
 #[tokio::test]
 async fn ack_from_one_phone_never_changes_another() {
-    let (_dir, store, _vault, auth) = auth("push-auth-isolation");
-    auth.set_sender_key_ids(vec![SECOND_KEY.into(), FIRST_KEY.into()]);
+    let (_dir, store, vault, auth) = auth("push-auth-isolation");
+    list_keys(&auth, &vault, &[SECOND_KEY, FIRST_KEY]);
     acknowledge(&auth, "fp-a", &[MAC_SENDER_KEY_ID])
         .await
         .unwrap();
@@ -848,9 +871,9 @@ async fn push_seal_failure_logging_fixture() {
 }
 
 #[tokio::test]
-async fn a_config_change_never_turns_an_acknowledged_phone_back_to_base() {
-    let (_dir, _store, _vault, auth) = auth("push-auth-config");
-    auth.set_sender_key_ids(vec![SECOND_KEY.into(), FIRST_KEY.into()]);
+async fn a_retired_key_never_turns_an_acknowledged_phone_back_to_base() {
+    let (_dir, _store, vault, auth) = auth("push-auth-config");
+    list_keys(&auth, &vault, &[SECOND_KEY, FIRST_KEY]);
     acknowledge(&auth, "fp-a", &[MAC_SENDER_KEY_ID, SECOND_SENDER_KEY_ID])
         .await
         .unwrap();
@@ -878,9 +901,9 @@ async fn a_config_change_never_turns_an_acknowledged_phone_back_to_base() {
         SECOND_SENDER_KEY_ID
     );
     assert_eq!(hex(&submissions[1].sealed_payload[1..9]), MAC_SENDER_KEY_ID);
-    // The first key is dropped: phone A moves to the key it still holds, and
+    // The first key is retired: phone A moves to the key it still holds, and
     // phone B, which holds no served key, gets nothing rather than Base.
-    auth.set_sender_key_ids(vec![SECOND_KEY.into()]);
+    list_keys(&auth, &vault, &[SECOND_KEY]);
     let (results, submissions) = send(&auth).await;
     assert_eq!(submissions.len(), 1);
     assert_eq!(submissions[0].sealed_payload[0], 2);
@@ -1067,7 +1090,7 @@ async fn sender_key_op_samples_are_the_ops_output() {
         "sender-keys-current",
         &call(OP_SENDER_KEYS, json!({})).await,
     );
-    auth.set_sender_key_ids(vec![SECOND_KEY.into(), FIRST_KEY.into()]);
+    list_keys(&auth, &vault, &[SECOND_KEY, FIRST_KEY]);
     sample(
         "sender-keys-retiring",
         &call(OP_SENDER_KEYS, json!({})).await,
@@ -1080,13 +1103,12 @@ async fn sender_key_op_samples_are_the_ops_output() {
         )
         .await,
     );
-    auth.set_sender_key_ids(vec![FIRST_KEY.into()]);
+    list_keys(&auth, &vault, &[FIRST_KEY]);
     sample(
         "sender-key-ack-unknown",
         &call(OP_SENDER_KEY_ACK, ack_ids(&[SECOND_SENDER_KEY_ID])).await,
     );
     vault.down.store(true, Ordering::SeqCst);
-    auth.set_sender_key_ids(vec![SECOND_KEY.into(), FIRST_KEY.into()]);
     sample(
         "sender-keys-vault-outage",
         &call(OP_SENDER_KEYS, json!({})).await,

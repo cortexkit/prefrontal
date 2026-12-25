@@ -1066,47 +1066,6 @@
         }
       },
       "x-ck-order": 20
-    },
-    "phone_push": {
-      "type": "object",
-      "title": "Phone push",
-      "description": "Phone push.",
-      "x-ck-level": "expert",
-      "x-ck-layers": [
-        "user"
-      ],
-      "x-ck-apply": "live",
-      "x-ck-required": false,
-      "unevaluatedProperties": false,
-      "properties": {
-        "sender_keys": {
-          "type": "array",
-          "title": "Push signing keys",
-          "description": "Vault keys that sign notifications to your phone. The first key signs; the others stay while phones switch to it. Change this only to replace a key.",
-          "x-ck-level": "expert",
-          "x-ck-layers": [
-            "user"
-          ],
-          "x-ck-apply": "live",
-          "minItems": 1,
-          "default": [
-            "kem:mac-push:1"
-          ],
-          "items": {
-            "type": "string",
-            "title": "Vault key name",
-            "description": "Sender keys entry.",
-            "x-ck-layers": [
-              "user"
-            ],
-            "x-ck-apply": "live",
-            "pattern": "^kem:[A-Za-z0-9_.:-]+$",
-            "x-ck-required": false
-          },
-          "x-ck-hidden": true
-        }
-      },
-      "x-ck-hidden": true
     }
   }
 }
