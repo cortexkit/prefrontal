@@ -4715,32 +4715,9 @@ async fn runner_head_install_view_admits_only_the_unscoped_operator() {
 }
 
 async fn runner_head_operator_gate(method: &str, params: Value) {
-    runner_head_operator_gate_for(method, params, "not_permitted", "runner_head_unknown_agent")
-        .await;
-}
-
-#[tokio::test]
-async fn runner_head_switch_harness_admits_only_the_unscoped_operator() {
-    runner_head_operator_gate_for(
-        prefrontal_core_module::runner_head::OP_SWITCH_HARNESS,
-        json!({"action":"prepare","agent_id":"unknown-switch-head","harness":"claude-code",
-            "model":{"provider":"anthropic","model":"synthetic-model"}}),
-        "operator_required",
-        "runner_head_switch_no_source",
-    )
-    .await;
-}
-
-async fn runner_head_operator_gate_for(
-    method: &str,
-    params: Value,
-    reserved_refusal: &str,
-    op_refusal: &str,
-) {
     let f = Fixture::new(&[]).await;
     let mut module = ModuleHarness::start(|_| f.handler.clone(), []).await;
-    let switch_harness = method == prefrontal_core_module::runner_head::OP_SWITCH_HARNESS;
-    let mut cases = vec![
+    let cases = [
         (
             980,
             Principal::Reserved {
@@ -4748,7 +4725,7 @@ async fn runner_head_operator_gate_for(
             },
             None,
             false,
-            reserved_refusal,
+            "not_permitted",
         ),
         (
             981,
@@ -4757,11 +4734,15 @@ async fn runner_head_operator_gate_for(
             false,
             "carrier_op_not_permitted",
         ),
-        (982, Principal::Direct, None, true, op_refusal),
+        (983, Principal::Direct, None, false, "not_permitted"),
+        (
+            982,
+            Principal::Direct,
+            None,
+            true,
+            "runner_head_unknown_agent",
+        ),
     ];
-    if !switch_harness {
-        cases.insert(2, (983, Principal::Direct, None, false, "not_permitted"));
-    }
     for (id, principal, scope, stamped, expected) in cases {
         let mut bind = RouteBindRequest::new(
             RouteHandle::detached(id, 1),

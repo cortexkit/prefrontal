@@ -1,39 +1,18 @@
 use super::*;
-use crate::runner_head::{self, ModelRef, StartFailure};
+use crate::runner_head::{self, StartFailure};
 use prefrontal_core_store::agent_registry::AgentRegistryError;
 use prefrontal_core_store::runner_head::switch_harness::{
-    switched_address, HarnessSwitch, PlanPin, StartSwitch, SwitchHistory, SwitchOrigin, SwitchPhase,
+    switched_address, HarnessSwitch, PlanPin, SwitchHistory, SwitchPhase,
 };
 use prefrontal_core_store::runner_head::RunnerHeadBinding;
 use prefrontal_core_store::AlfonsoCoreStore;
-use serde::Deserialize;
 
 mod app_start;
 #[cfg(test)]
 mod tests;
 
 const RUNNER: &str = "thalamus-harness";
-const ABORT_OP: &str = "harness_move.abort";
 const MEMORY_LEFT_BEHIND: &str = "runner_head_switch_memory_left_behind";
-/// How long prepare waits for a delivery already mid-send to the old session.
-const PREPARE_DRAIN_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
-
-#[derive(Deserialize)]
-#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
-enum Request {
-    Prepare {
-        agent_id: String,
-        harness: String,
-        model: ModelRef,
-    },
-    Commit {
-        switch_id: String,
-        session_id: String,
-    },
-    Abort {
-        switch_id: String,
-    },
-}
 
 #[async_trait]
 trait SwitchRunner: Sync {
@@ -45,137 +24,11 @@ trait SwitchRunner: Sync {
     async fn adopt(&self, binding: &RunnerHeadBinding) -> Result<(), ErrorBody>;
     async fn register(&self, binding: &RunnerHeadBinding) -> Result<(), ErrorBody>;
     async fn end_binding(&self, source: &RunnerHeadBinding, epoch: i64) -> Result<(), ErrorBody>;
-    async fn abort_translation(&self, source: &RunnerHeadBinding) -> Result<(), ErrorBody>;
 }
 
-impl ManagerRuntime {
-    pub async fn runner_head_switch_harness(
-        &self,
-        params: Value,
-        operator: bool,
-    ) -> Result<Value, ErrorBody> {
-        switch_harness(&self.store, self, params, operator).await
-    }
-}
-
-async fn switch_harness(
-    store: &AlfonsoCoreStore,
-    runner: &dyn SwitchRunner,
-    params: Value,
-    operator: bool,
-) -> Result<Value, ErrorBody> {
-    if !operator {
-        return Err(refuse(
-            "operator_required",
-            "Only the operator can switch a head's harness.",
-        ));
-    }
-    let request = serde_json::from_value(params).map_err(|_| invalid_request())?;
-    match request {
-        Request::Prepare {
-            agent_id,
-            harness,
-            model,
-        } => prepare(store, &agent_id, &harness, &model).await,
-        Request::Commit {
-            switch_id,
-            session_id,
-        } => {
-            require_operator_switch(store, &switch_id)?;
-            commit(store, runner, &switch_id, &session_id).await
-        }
-        Request::Abort { switch_id } => {
-            require_operator_switch(store, &switch_id)?;
-            abort(store, runner, &switch_id).await
-        }
-    }
-}
-
-fn require_operator_switch(store: &AlfonsoCoreStore, id: &str) -> Result<(), ErrorBody> {
-    if store
-        .runner_head_switch(id)
-        .map_err(store_error)?
-        .is_some_and(|row| row.origin == SwitchOrigin::App)
-    {
-        return Err(refuse(
-            "runner_head_switch_app_owned",
-            "This switch was started from the app and runs on its own. Watch it with agent.switch_status, or cancel it with agent.switch_harness_cancel.",
-        ));
-    }
-    Ok(())
-}
-
-async fn prepare(
-    store: &AlfonsoCoreStore,
-    agent: &str,
-    harness: &str,
-    model: &ModelRef,
-) -> Result<Value, ErrorBody> {
-    let source_harness = match harness {
-        "opencode2" => "claude-code",
-        "claude-code" => "opencode2",
-        _ => return Err(invalid_request()),
-    };
-    if !model.is_valid() || agent.trim().is_empty() {
-        return Err(invalid_request());
-    }
-    if harness == "claude-code" && model.provider != "anthropic" {
-        return Err(refuse(
-            "runner_head_switch_model_provider",
-            "Claude Code serves only Anthropic models. Switch with an anthropic model.",
-        ));
-    }
-    let guard = crate::runner_head_refresh::head_lock(agent).await;
-    let source = store
-        .runner_head_binding(agent)
-        .map_err(store_error)?
-        .filter(|b| {
-            b.harness == source_harness && b.runner_module == RUNNER && b.adopted_at_ms.is_some()
-        });
-    let id = crate::scenario::nonce().map_err(store_error)?;
-    let model = serde_json::to_value(model).map_err(store_error)?;
-    let id = match store
-        .start_runner_head_switch(&id, agent, source.as_ref(), harness, &model, now())
-        .map_err(store_error)?
-    {
-        StartSwitch::Busy(switch_id) => {
-            let mut error = refuse(
-                "runner_head_switch_busy",
-                "This agent already has an open move or harness switch. Finish or abort it first; for a harness switch, detail.switch_id names it.",
-            );
-            if let Some(switch_id) = switch_id {
-                error = error.with_detail(json!({"switch_id":switch_id}));
-            }
-            return Err(error);
-        }
-        StartSwitch::NoSource => return Err(no_source()),
-        StartSwitch::DependsOnParts => {
-            return Err(refuse(
-                "runner_head_switch_depends_on_parts",
-                "This Fonso's older messages are stored with the harnesses it used before, and this kind of switch would leave them behind. Start the move in the Alfonso app instead.",
-            ))
-        }
-        StartSwitch::Held | StartSwitch::Sealing => id,
-        StartSwitch::AlreadyHeld(id) => id,
-    };
-    // Let a delivery that already acquired its send slot finish under the old
-    // head lock. The persisted hold now prevents claiming another delivery.
-    drop(guard);
-    // Wait a bounded time for that delivery to finish. If it is still sending,
-    // answer anyway: the hold already stops new deliveries, and commit refuses
-    // with `runner_head_switch_draining` until this mark lands, so the operator
-    // retries commit instead of this call hanging on a stuck send.
-    let deadline = std::time::Instant::now() + PREPARE_DRAIN_WAIT;
-    while !store
-        .mark_runner_head_switch_drained(&id, now())
-        .map_err(store_error)?
-        && std::time::Instant::now() < deadline
-    {
-        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-    }
-    Ok(json!({"switch_id":id}))
-}
-
+/// Thalamus's part of the app switch's start, called by its driver once the
+/// switch is past the point of no return. A copy switch finishes here; a sealed
+/// switch's old session is left by the driver before the switch finishes.
 async fn commit(
     store: &AlfonsoCoreStore,
     runner: &dyn SwitchRunner,
@@ -200,32 +53,12 @@ async fn commit(
         SwitchPhase::Aborted => return Err(aborted()),
         SwitchPhase::Open => {}
     }
-    let app = switch.origin == SwitchOrigin::App;
-    if app
-        && !switch
-            .app
-            .as_ref()
-            .is_some_and(|app| app.point_of_no_return_at_ms.is_some())
+    if !switch
+        .app
+        .as_ref()
+        .is_some_and(|app| app.point_of_no_return_at_ms.is_some())
     {
         return Err(switch_changed());
-    }
-    if switch.held_at_ms.is_none() {
-        // Prepare answers after a bounded drain wait even while an old-session
-        // send is still running, so the mark may simply never have landed. Try
-        // the same drain check once now that the send may have returned, and
-        // refuse only while one is genuinely still sending.
-        if store
-            .mark_runner_head_switch_drained(id, now())
-            .map_err(store_error)?
-        {
-            switch = load(store, id)?;
-        }
-        if switch.held_at_ms.is_none() {
-            return Err(refuse(
-                "runner_head_switch_draining",
-                "A delivery to the old session is still finishing. Commit again in a moment.",
-            ));
-        }
     }
     let without_list = switch.imported_without_list();
     let mut destination = switch.destination.unwrap_or_else(|| RunnerHeadBinding {
@@ -258,9 +91,6 @@ async fn commit(
         )
     })?;
     if destination.adopted_at_ms.is_none() {
-        if !app && !switch.host_start_requested && switch.source_received {
-            return Err(source_received());
-        }
         changed(store.stage_runner_head_switch(id, &destination, now()))?;
         // A stale plan is composed again once for each commit.
         let mut composed_again = false;
@@ -290,9 +120,6 @@ async fn commit(
                             Ok(_) => "missing_head_compaction".into(),
                         };
                         tracing::warn!(switch_id = id, harness = %destination.harness, %reason, "destination plan not pinned");
-                        if !app {
-                            changed(store.roll_back_runner_head_switch_scope(id, now()))?;
-                        }
                         return Err(refuse("runner_head_switch_plan_failed", format!("Could not prepare the destination plan ({reason}). The new host has not started.")));
                     }
                 };
@@ -302,8 +129,7 @@ async fn commit(
                 {
                     PlanPin::Pinned => {}
                     PlanPin::SwitchChanged => return Err(switch_changed()),
-                    // The app's driver tells the person; no other caller's
-                    // switch can have such a chat.
+                    // The driver tells the person.
                     PlanPin::MemoryLeftBehind => {
                         return Err(refuse(
                             MEMORY_LEFT_BEHIND,
@@ -316,11 +142,7 @@ async fn commit(
                 .authorize_runner_head_switch_start(id)
                 .map_err(store_error)?
             {
-                if app {
-                    return Err(switch_changed());
-                }
-                changed(store.roll_back_runner_head_switch_scope(id, now()))?;
-                return Err(source_received());
+                return Err(switch_changed());
             }
             match runner.host_start(&destination).await {
                 Ok(reply) => {
@@ -339,22 +161,7 @@ async fn commit(
                             continue;
                         }
                     }
-                    if app {
-                        return Err(failure.error);
-                    }
-                    // Transport errors may hide a successful host start. Keep its
-                    // scope and repeat the same request, or let Thalamus arbitrate abort.
-                    if !app
-                        && (failure.host_start_refused
-                            || (!switch.host_start_requested
-                                && failure.error.code == "runner_head_not_sent"))
-                    {
-                        changed(store.roll_back_runner_head_switch_scope(id, now()))?;
-                    }
-                    return Err(refuse(
-                        "runner_head_switch_host_start_failed",
-                        "The new host didn't confirm that it started. Commit again; if it keeps failing, abort.",
-                    ));
+                    return Err(failure.error);
                 }
             }
         };
@@ -369,10 +176,7 @@ async fn commit(
                 "The runner didn't confirm that it applied the expected plan. Commit again.",
             )
         })?;
-        runner.adopt(&destination).await.map_err(|error| {
-            if app { return error; }
-            refuse("runner_head_switch_adopt_failed", "Adopting the new session isn't confirmed yet. Commit again; the switch can only go forward now.")
-        })?;
+        runner.adopt(&destination).await?;
         if !store
             .adopt_runner_head_switch(id, now())
             .map_err(store_error)?
@@ -382,69 +186,15 @@ async fn commit(
         }
         destination = load(store, id)?.destination.ok_or_else(switch_changed)?;
     }
-    runner.register(&destination).await.map_err(|error| {
-        if app {
-            return error;
-        }
-        refuse(
-            "runner_head_switch_register_failed",
-            "Entorhinal hasn't confirmed the new session binding. Commit again.",
-        )
-    })?;
+    runner.register(&destination).await?;
     runner
         .end_binding(&switch.source, switch.source_epoch)
-        .await
-        .map_err(|error| {
-            if app {
-                return error;
-            }
-            refuse(
-                "runner_head_switch_end_failed",
-                "Entorhinal hasn't ended the old session binding. Commit again.",
-            )
-        })?;
+        .await?;
     if switch.history == SwitchHistory::Sealed {
         // The driver still closes the old session for good, and then finishes.
         return Ok(json!({}));
     }
     changed(store.finish_runner_head_switch(id, now()))?;
-    Ok(json!({}))
-}
-
-async fn abort(
-    store: &AlfonsoCoreStore,
-    runner: &dyn SwitchRunner,
-    id: &str,
-) -> Result<Value, ErrorBody> {
-    let first = load(store, id)?;
-    let _guard = crate::runner_head_refresh::head_lock(&first.source.agent_id).await;
-    let switch = load(store, id)?;
-    if switch.phase == SwitchPhase::Committed
-        || switch.host_start_reply.is_some()
-        || switch
-            .app
-            .as_ref()
-            .is_some_and(|app| app.point_of_no_return_at_ms.is_some())
-    {
-        return Err(committed());
-    }
-    if switch.phase == SwitchPhase::Aborted {
-        return Ok(json!({}));
-    }
-    runner
-        .abort_translation(&switch.source)
-        .await
-        .map_err(|error| {
-            if error.code == "harness_move_committed" {
-                committed()
-            } else {
-                refuse(
-                    "runner_head_switch_abort_failed",
-                    "Thalamus didn't confirm the abort. The hold stays; abort again.",
-                )
-            }
-        })?;
-    changed(store.abort_runner_head_switch(id, now()))?;
     Ok(json!({}))
 }
 
@@ -474,14 +224,6 @@ fn changed(result: Result<bool, prefrontal_core_store::CoreStoreError>) -> Resul
 
 fn invalid_request() -> ErrorBody {
     refuse("invalid_params", "Expected action prepare {agent_id, harness, model}, commit {switch_id, session_id} or abort {switch_id}; harness is opencode2 or claude-code.")
-}
-
-fn no_source() -> ErrorBody {
-    refuse("runner_head_switch_no_source", "Only an agent whose head is live on this computer, adopted, and on the other harness can switch.")
-}
-
-fn source_received() -> ErrorBody {
-    refuse("runner_head_switch_source_received", "A delivery reached the old session after the hold. Abort, wrap up again and translate again.")
 }
 
 fn switch_changed() -> ErrorBody {
@@ -518,13 +260,6 @@ fn aborted() -> ErrorBody {
     refuse(
         "runner_head_switch_aborted",
         "This switch was aborted. Prepare a new one.",
-    )
-}
-
-fn committed() -> ErrorBody {
-    refuse(
-        "runner_head_switch_committed",
-        "The new host has started, so this switch can only go forward. Commit to finish it.",
     )
 }
 
@@ -624,42 +359,5 @@ impl SwitchRunner for ManagerRuntime {
                 None,
             )
             .map_err(store_error)
-    }
-
-    async fn abort_translation(&self, source: &RunnerHeadBinding) -> Result<(), ErrorBody> {
-        let session_ref = crate::session_ref::hosted(
-            &source.runner_module,
-            &source.harness,
-            &source.native_session,
-        );
-        let consumer =
-            subc_client_rs::SubcConsumer::connect(self.connection_file(), Default::default())
-                .await
-                .map_err(store_error)?;
-        let body =
-            serde_json::to_vec(&json!({"method":ABORT_OP,"params":{"session_ref":session_ref}}))
-                .map_err(store_error)?;
-        let reply = prefrontal_base::route_open::call(
-            &consumer,
-            RouteTarget::ManagementSurface {
-                module_id: RUNNER.into(),
-            },
-            BindIdentity::new(prefrontal_core::MODULE_ID, "runner-head-switch"),
-            body,
-            CallOptions::default(),
-        )
-        .await
-        .map_err(|error| call_error(ABORT_OP, error))?;
-        let reply: Value = serde_json::from_slice(&reply).map_err(store_error)?;
-        if let Some(error) = reply.get("error") {
-            return Err(serde_json::from_value(error.clone()).map_err(store_error)?);
-        }
-        if !reply["result"]["aborted"].is_boolean() {
-            return Err(refuse(
-                "runner_head_switch_abort_invalid_reply",
-                "Thalamus answered the abort with a reply prefrontal doesn't recognize. The hold stays; abort again.",
-            ));
-        }
-        Ok(())
     }
 }

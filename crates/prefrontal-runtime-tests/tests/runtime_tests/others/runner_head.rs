@@ -2210,7 +2210,7 @@ mod fresh_start {
         let now = crate::clock::now_ms();
         assert_eq!(
             store
-                .start_runner_head_switch(
+                .start_app_runner_head_switch(
                     switch,
                     agent,
                     Some(&source),
@@ -2225,6 +2225,12 @@ mod fresh_start {
         assert!(store
             .stage_runner_head_switch(switch, &destination, now)
             .unwrap());
+        assert_eq!(
+            store
+                .enter_app_runner_head_switch_postpoint(switch, now)
+                .unwrap(),
+            prefrontal_core_store::runner_head::switch_harness::app::AppSwitchPostpoint::Entered
+        );
         assert!(store.authorize_runner_head_switch_start(switch).unwrap());
         assert!(store
             .record_runner_head_switch_host_start(

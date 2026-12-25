@@ -71,7 +71,6 @@ macro_rules! switch_enum {
     };
 }
 
-switch_enum!(SwitchOrigin { Operator => "operator", App => "app" });
 // A copy switch moves the whole chat. A sealed switch leaves the closed messages
 // in the parts they were written to and moves only the messages in use.
 switch_enum!(SwitchHistory { Copy => "copy", Sealed => "sealed" });

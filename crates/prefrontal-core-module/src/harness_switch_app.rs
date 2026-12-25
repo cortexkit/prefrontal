@@ -9,7 +9,7 @@ use prefrontal_core_store::runner_head::switch_harness::{
         app_switch_steps, sealed_switch_steps, AppSwitchCancel, AppSwitchProgress, SwitchStep,
         SwitchStepState,
     },
-    HarnessSwitch, StartSwitch, SwitchHistory, SwitchOrigin, SwitchState,
+    HarnessSwitch, StartSwitch, SwitchHistory, SwitchState,
 };
 use prefrontal_core_store::runner_head::RunnerHeadBinding;
 use prefrontal_core_store::AlfonsoCoreStore;
@@ -328,7 +328,7 @@ impl AppSwitchOps<'_> {
             .open_runner_head_switch_for_agent(&agent_id)
             .map_err(store_error)?
         {
-            if open.origin != SwitchOrigin::App
+            if open.origin != "app"
                 || open.target_harness != target
                 || open.target_model != selection
             {

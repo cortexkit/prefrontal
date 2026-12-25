@@ -234,12 +234,6 @@ fn a_switch_that_still_seals_blocks_other_moves_of_the_agent() {
             .unwrap(),
         StartSwitch::Busy(Some("app".into()))
     );
-    assert_eq!(
-        store
-            .start_runner_head_switch("other", AGENT, Some(&source), "claude-code", &model(), 12)
-            .unwrap(),
-        StartSwitch::Busy(Some("app".into()))
-    );
 }
 
 #[test]
@@ -571,12 +565,6 @@ fn a_chat_that_depends_on_its_parts_is_never_copied() {
                     &model(),
                     20
                 )
-                .unwrap(),
-            StartSwitch::DependsOnParts
-        );
-        assert_eq!(
-            store
-                .start_runner_head_switch("copy", AGENT, Some(&source), "claude-code", &model(), 20)
                 .unwrap(),
             StartSwitch::DependsOnParts
         );

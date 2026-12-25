@@ -163,7 +163,6 @@ pub fn summary_for(check: &str, count: i64, subject: &str) -> String {
         ),
         "health_degraded" => format!("core reports its own health as degraded: {subject}"),
         "runner_head_refresh_failed" => format!("{count} runner-hosted head plan changes could not restart and remain pending"),
-        "operator_harness_switch_stalled" => format!("{count} harness switches started from a terminal have stayed open over an hour, so their agents take no deliveries"),
         "overdue_runner_inbox_sends" => format!("{count} messages to agents have no receipt after 15 minutes, and the runner hasn't said lately that it still holds them, or they have waited over six hours. New wakes go on without them."),
         _ => format!("{count} {subject}"),
     }
@@ -173,7 +172,6 @@ pub fn summary_for(check: &str, count: i64, subject: &str) -> String {
 pub fn hint_for(check: &str) -> &'static str {
     match check {
         "runner_head_refresh_failed" => "Read runner_head.status for the pending generation and restart failure. Repair the runner or provider named by the failure; the finding clears when session.baseline clears pending_failure.",
-        "operator_harness_switch_stalled" => "Each sample names the agent and switch. Finish it with switch-harness commit once the new session is staged, or abort it if nothing has moved yet. Don't abort after Magic Context moved the memory: the move can't be undone, so finish it instead.",
         "overdue_runner_inbox_sends" => "Check the runner's send status for each send ID. A returned call does not prove the items reached a turn.",
         "seat_failures" => {
             "Open the failing attempt's consult with athena(action=\"show\") (the id is in each sample) \
@@ -1109,36 +1107,6 @@ fn runner_head_fixed_member_findings(
         .collect())
 }
 
-fn operator_harness_switch_stalled(
-    store: &AlfonsoCoreStore,
-    now: i64,
-) -> Result<Option<Check>, prefrontal_core_store::CoreStoreError> {
-    let rows = store.stalled_operator_harness_switches(now)?;
-    if rows.is_empty() {
-        return Ok(None);
-    }
-    let (first_seen_ms, last_seen_ms) = bounds(rows.iter().map(|row| row.started_at_ms));
-    Ok(Some(Check {
-        name: "operator_harness_switch_stalled",
-        subject: "harness switches".into(),
-        count: rows.len() as i64,
-        first_seen_ms,
-        last_seen_ms,
-        severity: "warn",
-        samples: rows
-            .into_iter()
-            .take(MAX_SAMPLES)
-            .map(|row| {
-                json!({
-                    "agent_id": row.agent_id,
-                    "switch_id": row.switch_id,
-                    "age_ms": now.saturating_sub(row.started_at_ms),
-                })
-            })
-            .collect(),
-    }))
-}
-
 /// Request parameters: an optional `window_ms`.
 pub fn window_ms(params: &Value) -> Result<i64, String> {
     match params {
@@ -1458,8 +1426,6 @@ pub fn reply(
     let running = store.diagnostics_running_masons().map_err(store_error)?;
     let checks = [
         runner_head_refresh_failed(store, now).map_err(|error| store_error(error.to_string()))?,
-        operator_harness_switch_stalled(store, now)
-            .map_err(|error| store_error(error.to_string()))?,
         overdue_runner_inbox_sends(
             store
                 .inbox_overdue_runner_queue_owners(now)

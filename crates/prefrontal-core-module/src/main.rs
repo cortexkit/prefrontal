@@ -4865,10 +4865,6 @@ fn manager_manifest_operations() -> Vec<subc_protocol::manifest::ManagementOpera
             description: Some("Apply waiting plan changes, for the operator only: one agent_id or 1 to 50 distinct agent_ids, and optionally when, \"now\" (the default) or \"next_view\" (at the next context reduction). Pass pending_generation from runner_head.pending_changes to refuse a replaced plan; a batch maps agent ids to their generations. A batch replies in request order.".into()),
         },
         op(
-            prefrontal_core_module::runner_head::OP_SWITCH_HARNESS,
-            ManagementOperationKind::Mutate,
-        ),
-        op(
             prefrontal_core_module::runner_head::OP_PENDING_CHANGES,
             ManagementOperationKind::Query,
         ),

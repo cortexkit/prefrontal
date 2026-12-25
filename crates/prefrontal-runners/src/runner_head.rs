@@ -65,7 +65,6 @@ pub const OP_INSTALL_VIEW: &str = "runner_head.install_view";
 pub const OP_SET_MODEL: &str = "runner_head.set_model";
 pub const OP_FLUSH: &str = "runner_head.flush";
 pub const OP_PENDING_CHANGES: &str = "runner_head.pending_changes";
-pub const OP_SWITCH_HARNESS: &str = "runner_head.switch_harness";
 pub const OP_LOCATE: &str = "runner_head.locate";
 /// Compose the head's plan exactly as [`OP_ADOPT`] would and record it for an
 /// offline export step: the export replays the first compaction Setup the

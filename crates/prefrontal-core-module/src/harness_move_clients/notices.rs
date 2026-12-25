@@ -2,7 +2,6 @@ use async_trait::async_trait;
 use cortexkit_role_agent_inbox::post::Attention;
 use prefrontal_core_store::inbox::{CoreNotice, CoreNoticeOutcome, InboxTarget};
 use prefrontal_core_store::runner_head::switch_harness::app::AppSwitchStall;
-use prefrontal_core_store::{AlfonsoCoreStore, CoreStoreError};
 
 use super::*;
 
@@ -99,24 +98,4 @@ impl ManagerRuntime {
             )),
         }
     }
-}
-
-pub(crate) fn notify_stalled_operator_switches(
-    store: &AlfonsoCoreStore,
-    now: i64,
-) -> Result<(), CoreStoreError> {
-    for row in store.stalled_operator_harness_switches(now)? {
-        if row.notice_due_at_ms <= now {
-            if let Err(error) =
-                store.send_operator_harness_switch_stall_notice(
-                &row.switch_id,
-                "An agent's harness switch has been open for over an hour. The agent takes no messages until the switch is finished or stopped.",
-                now,
-            )
-            {
-                tracing::warn!(switch_id = row.switch_id, %error, "harness switch stall notice failed");
-            }
-        }
-    }
-    Ok(())
 }

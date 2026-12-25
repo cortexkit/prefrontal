@@ -39,10 +39,10 @@ async fn hired_and_c_level_fonsos_switch_to_claude_code_and_back() {
         let rig = rig_as(role);
         let before = place(&rig);
 
-        let there = Fake::new(&rig);
-        let id = there.prepare("claude-code").await;
+        app_past_postpoint(&rig, "there", "claude-code", NEW, &switch_model());
         let waiting = rig.item();
-        there.commit(&id).await.unwrap();
+        let there = Fake::new(&rig);
+        commit(&rig.store, &there, "there", NEW).await.unwrap();
         there.assert_calls(COMMIT_CALLS);
         let binding = rig.store.runner_head_binding(AGENT).unwrap().unwrap();
         assert_eq!(
@@ -51,13 +51,13 @@ async fn hired_and_c_level_fonsos_switch_to_claude_code_and_back() {
             "{role}"
         );
 
+        app_past_postpoint(&rig, "back", "opencode2", BACK, &switch_model());
         let back = Fake {
             new_session: BACK,
             source_epoch: 4,
             ..Fake::new(&rig)
         };
-        let id = back.prepare("opencode2").await;
-        back.commit(&id).await.unwrap();
+        commit(&rig.store, &back, "back", BACK).await.unwrap();
         let binding = rig.store.runner_head_binding(AGENT).unwrap().unwrap();
         assert_eq!(
             (&*binding.harness, &*binding.native_session),
@@ -71,29 +71,39 @@ async fn hired_and_c_level_fonsos_switch_to_claude_code_and_back() {
     }
 }
 
-#[tokio::test]
-async fn an_agent_without_its_own_chat_is_refused_at_the_start() {
+#[test]
+fn an_agent_without_its_own_chat_is_refused_at_the_start() {
     let rig = rig_as("assistant");
-    let runner = Fake::new(&rig);
-    let mut worker = prepare_params("claude-code", "anthropic");
-    worker["agent_id"] = json!("bg_0123456789abcdef");
-    for request in [prepare_params("claude-code", "anthropic"), worker] {
-        let refused = runner.call(request).await.unwrap_err();
-        assert_eq!(refused.code, "runner_head_switch_no_source");
+    for agent in [AGENT, "bg_0123456789abcdef"] {
+        let source = rig.store.runner_head_binding(agent).unwrap();
+        assert_eq!(
+            rig.store
+                .start_app_runner_head_switch(
+                    "app-switch",
+                    agent,
+                    source.as_ref(),
+                    "claude-code",
+                    &switch_model(),
+                    now()
+                )
+                .unwrap(),
+            StartSwitch::NoSource
+        );
     }
     assert!(!rig.held());
-    runner.assert_calls(&[]);
 }
 
 #[tokio::test]
 async fn a_commit_that_cannot_change_the_residence_says_why() {
     let rig = rig_as("hiree");
+    app_past_postpoint(&rig, "app-switch", "claude-code", NEW, &switch_model());
     let runner = Fake {
         lose_hold_after_adopt: true,
         ..Fake::new(&rig)
     };
-    let id = runner.prepare("claude-code").await;
-    let refused = runner.commit(&id).await.unwrap_err();
+    let refused = commit(&rig.store, &runner, "app-switch", NEW)
+        .await
+        .unwrap_err();
     assert_eq!(refused.code, "runner_head_switch_residence_refused");
     assert_eq!(refused.detail, Some(json!({"reason": "move_hold_missing"})));
     assert!(

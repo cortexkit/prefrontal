@@ -209,6 +209,34 @@ fn assert_no_switch_or_hold(store: &AlfonsoCoreStore) {
         .unwrap());
 }
 
+/// Seed an open row with origin `'operator'`, as older stores and moves hold.
+fn insert_open_operator_switch(
+    store: &AlfonsoCoreStore,
+    id: &str,
+    source: &RunnerHeadBinding,
+    harness: &str,
+    model: &Value,
+    now: i64,
+) {
+    store
+        .with_board_write_for_test(|c| {
+            c.execute(
+                "INSERT INTO runner_head_harness_switch(switch_id,agent_id,source_binding_json,source_epoch,target_harness,target_model_json,origin,started_at_ms)
+                 VALUES(?1,?2,?3,1,?4,?5,'operator',?6)",
+                rusqlite::params![
+                    id,
+                    source.agent_id,
+                    serde_json::to_string(source).unwrap(),
+                    harness,
+                    model.to_string(),
+                    now
+                ],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+}
+
 fn remove_catalog_op(catalog: &mut Value, entry: usize, op: &str) {
     catalog["modules"][entry]["control_ops"]
         .as_array_mut()
@@ -497,12 +525,7 @@ async fn local_checks_precede_owner_reads_and_app_and_operator_ids_never_coalesc
     let source = store.runner_head_binding(AGENT).unwrap().unwrap();
     let params = start_params("claude-code");
     let model = &params["model"];
-    assert_eq!(
-        store
-            .start_runner_head_switch("operator", AGENT, Some(&source), "claude-code", model, 1)
-            .unwrap(),
-        StartSwitch::Held
-    );
+    insert_open_operator_switch(store, "operator", &source, "claude-code", model, 1);
     let reads = FakeReads::new();
     assert_eq!(
         ops.start(params.clone(), &reads).await.unwrap_err().0,
@@ -528,19 +551,6 @@ async fn local_checks_precede_owner_reads_and_app_and_operator_ids_never_coalesc
 
     let started = ops.start(params.clone(), &reads).await.unwrap();
     let id = started["switchId"].as_str().unwrap();
-    assert_eq!(
-        store
-            .start_runner_head_switch(
-                "new-operator",
-                AGENT,
-                Some(&source),
-                "claude-code",
-                model,
-                3
-            )
-            .unwrap(),
-        StartSwitch::Busy(Some(id.into()))
-    );
     let reads = FakeReads::new();
     assert_eq!(ops.start(params.clone(), &reads).await.unwrap(), started);
     assert!(store.mark_runner_head_switch_drained(id, 4).unwrap());
@@ -768,19 +778,7 @@ fn source_cases() -> Vec<SourceCase> {
                 seed_source(store, "opencode2");
                 let source = store.runner_head_binding(AGENT).unwrap().unwrap();
                 let model = json!({"provider": "anthropic", "model": "claude"});
-                assert_eq!(
-                    store
-                        .start_runner_head_switch(
-                            "operator",
-                            AGENT,
-                            Some(&source),
-                            "claude-code",
-                            &model,
-                            1
-                        )
-                        .unwrap(),
-                    StartSwitch::Held
-                );
+                insert_open_operator_switch(store, "operator", &source, "claude-code", &model, 1);
             },
             refused("switch_in_progress"),
         ),

@@ -21,11 +21,20 @@ fn a_switch_is_listed_from_the_moment_the_fonso_lives_in_the_new_chat() {
         plan_identity: "destination-plan".into(),
         ..destination(&source, "claude-code", "thalamus-harness")
     };
-    store
-        .start_runner_head_switch("sw", AGENT, Some(&source), "claude-code", &model(), 10)
-        .unwrap();
+    assert_eq!(
+        store
+            .start_app_runner_head_switch("sw", AGENT, Some(&source), "claude-code", &model(), 10)
+            .unwrap(),
+        StartSwitch::Held
+    );
     assert!(store.mark_runner_head_switch_drained("sw", 11).unwrap());
     assert!(store.stage_runner_head_switch("sw", &target, 12).unwrap());
+    assert_eq!(
+        store
+            .enter_app_runner_head_switch_postpoint("sw", 12)
+            .unwrap(),
+        AppSwitchPostpoint::Entered
+    );
     assert!(store.authorize_runner_head_switch_start("sw").unwrap());
     assert!(store
         .record_runner_head_switch_host_start(
@@ -50,9 +59,18 @@ fn a_switch_is_listed_from_the_moment_the_fonso_lives_in_the_new_chat() {
 #[test]
 fn a_switch_that_was_called_off_is_not_listed() {
     let (_dir, store, source) = fixture();
-    store
-        .start_runner_head_switch("sw", AGENT, Some(&source), "claude-code", &model(), 10)
-        .unwrap();
-    assert!(store.abort_runner_head_switch("sw", 11).unwrap());
+    assert_eq!(
+        store
+            .start_app_runner_head_switch("sw", AGENT, Some(&source), "claude-code", &model(), 10)
+            .unwrap(),
+        StartSwitch::Held
+    );
+    assert_eq!(
+        store
+            .cancel_app_runner_head_switch("sw", "cancel", 11)
+            .unwrap(),
+        AppSwitchCancel::Started
+    );
+    assert!(store.abort_runner_head_switch("sw", 12).unwrap());
     assert_eq!(store.agent_chat_switches(AGENT).unwrap(), []);
 }

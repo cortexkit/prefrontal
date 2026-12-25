@@ -2,13 +2,14 @@ use super::*;
 use cortexkit_role_agent_inbox::post::{Attention, Content, Notice};
 use cortexkit_role_agent_inbox::read::ItemState;
 use prefrontal_core_store::inbox::{
-    ActivityObservation, BytesCommit, BytesReply, ClaimReply, ClaimTrigger, DndLayerKey,
-    InboxClaim, InboxContext, InboxTarget, MoveHoldOwner, ReceiptOutcome, RenderedMember,
+    ActivityObservation, BytesCommit, BytesReply, ClaimReply, ClaimTrigger, InboxClaim,
+    InboxContext, InboxTarget, ReceiptOutcome, RenderedMember,
 };
 use prefrontal_core_store::runner_head::switch_harness::app::{
     AppSwitchPostpoint, NewestMessage, PartEnd, SealedFreezeReply, SealedHistory, SealedPart,
     SwitchCall,
 };
+use prefrontal_core_store::runner_head::switch_harness::StartSwitch;
 use prefrontal_test_support::ScratchDir;
 use rusqlite::{params, Connection};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -17,7 +18,6 @@ use std::sync::Arc;
 mod every_fonso;
 mod reverse_samples;
 mod sealed_commit;
-mod stall_notices;
 
 const AGENT: &str = "switch-head";
 const OLD: &str = "ses_switch_source";
@@ -159,12 +159,8 @@ struct Fake<'a> {
     refuse_compose_once: AtomicBool,
     /// The plan composed now names a compaction provider.
     plan_compacts: AtomicBool,
-    refuse_start_once: AtomicBool,
-    start_not_sent: bool,
     refuse_adopt_once: AtomicBool,
-    abort_error: Option<&'static str>,
-    land_during_compose: Option<String>,
-    /// A runner refusal the next host start answers with, as decoded from the wire.
+    /// A runner failure the next host start answers with, as decoded from the wire.
     start_failure: Mutex<Option<StartFailure>>,
     /// How many host starts find that a module changed its part of the plan.
     stale_starts: AtomicUsize,
@@ -181,11 +177,7 @@ impl<'a> Fake<'a> {
             calls: Mutex::default(),
             refuse_compose_once: AtomicBool::new(false),
             plan_compacts: AtomicBool::new(false),
-            refuse_start_once: AtomicBool::new(false),
-            start_not_sent: false,
             refuse_adopt_once: AtomicBool::new(false),
-            abort_error: None,
-            land_during_compose: None,
             start_failure: Mutex::default(),
             stale_starts: AtomicUsize::new(0),
             new_session: NEW,
@@ -202,28 +194,6 @@ impl<'a> Fake<'a> {
             .push((call, binding.native_session.clone()));
     }
 
-    async fn call(&self, params: Value) -> Result<Value, ErrorBody> {
-        switch_harness(&self.rig.store, self, params, true).await
-    }
-
-    async fn prepare(&self, harness: &str) -> String {
-        self.call(prepare_params(harness, "anthropic"))
-            .await
-            .unwrap()["switch_id"]
-            .as_str()
-            .unwrap()
-            .into()
-    }
-
-    async fn commit(&self, id: &str) -> Result<Value, ErrorBody> {
-        self.call(json!({"action":"commit","switch_id":id,"session_id":self.new_session}))
-            .await
-    }
-
-    async fn abort(&self, id: &str) -> Result<Value, ErrorBody> {
-        self.call(json!({"action":"abort","switch_id":id})).await
-    }
-
     fn assert_calls(&self, expected: &[(&str, &str)]) {
         let calls = self.calls.lock().unwrap();
         assert_eq!(
@@ -236,54 +206,51 @@ impl<'a> Fake<'a> {
     }
 }
 
-fn prepare_params(harness: &str, provider: &str) -> Value {
-    json!({"action":"prepare","agent_id":AGENT,"harness":harness,"model":{"provider":provider,"model":"synthetic-model"}})
+fn switch_model() -> Value {
+    json!({"provider":"anthropic","model":"synthetic-model"})
 }
 
-#[tokio::test]
-async fn operator_commit_and_abort_do_not_touch_an_app_switch_after_move_memory() {
-    let rig = Rig::new("opencode2");
+fn start_app_copy(rig: &Rig, id: &str, harness: &str, model: &Value) {
     let source = rig.store.runner_head_binding(AGENT).unwrap().unwrap();
-    let model = json!({"provider":"anthropic","model":"synthetic-model"});
     assert_eq!(
         rig.store
-            .start_app_runner_head_switch(
-                "app-owned",
-                AGENT,
-                Some(&source),
-                "claude-code",
-                &model,
-                1
-            )
+            .start_app_runner_head_switch(id, AGENT, Some(&source), harness, model, now())
             .unwrap(),
         StartSwitch::Held
     );
+}
+
+fn stage_and_enter_postpoint(rig: &Rig, id: &str, session: &str, model: &Value) {
     assert!(rig
         .store
-        .mark_runner_head_switch_drained("app-owned", 2)
+        .mark_runner_head_switch_drained(id, now())
+        .unwrap());
+    let row = rig.store.runner_head_switch(id).unwrap().unwrap();
+    let destination = RunnerHeadBinding {
+        harness: row.target_harness,
+        native_session: session.into(),
+        model: model.clone(),
+        plan: Value::Null,
+        plan_identity: String::new(),
+        host_started_at_ms: None,
+        adopted_at_ms: None,
+        ..row.source
+    };
+    assert!(rig
+        .store
+        .stage_runner_head_switch(id, &destination, now())
         .unwrap());
     assert_eq!(
         rig.store
-            .enter_app_runner_head_switch_postpoint("app-owned", 3)
+            .enter_app_runner_head_switch_postpoint(id, now())
             .unwrap(),
         AppSwitchPostpoint::Entered
     );
-    let fake = Fake::new(&rig);
-    let changes = rig
-        .store
-        .change_feed()
-        .subscribe(Some(&["runner_head_harness_switch"]));
-    assert_eq!(
-        fake.commit("app-owned").await.unwrap_err().code,
-        "runner_head_switch_app_owned"
-    );
-    assert_eq!(
-        fake.abort("app-owned").await.unwrap_err().code,
-        "runner_head_switch_app_owned"
-    );
-    fake.assert_calls(&[]);
-    assert!(changes.take().is_none());
-    assert!(rig.held());
+}
+
+fn app_past_postpoint(rig: &Rig, id: &str, harness: &str, session: &str, model: &Value) {
+    start_app_copy(rig, id, harness, model);
+    stage_and_enter_postpoint(rig, id, session, model);
 }
 
 /// Open a sealed switch to `harness` and take it past its check, with the
@@ -429,12 +396,6 @@ impl SwitchRunner for Fake<'_> {
             binding.plan["compaction_item"] = json!({"provider":"magic-context","preset":"head"});
         }
         binding.plan_identity = "destination-plan".into();
-        if let Some(attempt) = &self.land_during_compose {
-            self.rig
-                .store
-                .inbox_receipt(attempt, &ReceiptOutcome::Landed, now())
-                .unwrap();
-        }
         Ok(None)
     }
 
@@ -448,15 +409,6 @@ impl SwitchRunner for Fake<'_> {
             self.stale_starts.store(stale - 1, Ordering::SeqCst);
             return Err(StartFailure {
                 error: refuse("plan_stale", "a module changed its tools"),
-                host_start_refused: true,
-            });
-        }
-        if self.refuse_start_once.swap(false, Ordering::SeqCst) {
-            if self.start_not_sent {
-                return Err(host_start_not_sent(()));
-            }
-            return Err(StartFailure {
-                error: refuse("fixture", ""),
                 host_start_refused: true,
             });
         }
@@ -506,16 +458,6 @@ impl SwitchRunner for Fake<'_> {
         );
         Ok(())
     }
-
-    async fn abort_translation(&self, source: &RunnerHeadBinding) -> Result<(), ErrorBody> {
-        self.record("abort_translation", source);
-        assert_eq!(
-            self.rig.store.runner_head_binding(AGENT).unwrap().unwrap(),
-            *source
-        );
-        self.abort_error
-            .map_or(Ok(()), |code| Err(refuse(code, "")))
-    }
 }
 
 const COMMIT_CALLS: &[(&str, &str)] = &[
@@ -530,8 +472,8 @@ const COMMIT_CALLS: &[(&str, &str)] = &[
 async fn switches_in_both_directions_without_releasing_source() {
     for (source, destination) in [("opencode2", "claude-code"), ("claude-code", "opencode2")] {
         let rig = Rig::new(source);
+        app_past_postpoint(&rig, "app-switch", destination, NEW, &switch_model());
         let runner = Fake::new(&rig);
-        let id = runner.prepare(destination).await;
         assert!(rig.held());
         assert_eq!(
             rig.store
@@ -541,12 +483,12 @@ async fn switches_in_both_directions_without_releasing_source() {
                 .native_session,
             OLD
         );
-        runner.commit(&id).await.unwrap();
-        runner.commit(&id).await.unwrap();
-        assert_eq!(
-            runner.abort(&id).await.unwrap_err().code,
-            "runner_head_switch_committed"
-        );
+        commit(&rig.store, &runner, "app-switch", NEW)
+            .await
+            .unwrap();
+        commit(&rig.store, &runner, "app-switch", NEW)
+            .await
+            .unwrap();
         let binding = rig.store.runner_head_binding(AGENT).unwrap().unwrap();
         assert_eq!(
             (&*binding.harness, &*binding.native_session),
@@ -559,69 +501,18 @@ async fn switches_in_both_directions_without_releasing_source() {
 }
 
 #[tokio::test]
-async fn commit_refuses_a_session_name_the_destination_harness_cannot_use() {
-    let rig = Rig::new("claude-code");
-    let runner = Fake::new(&rig);
-    let id = runner.prepare("opencode2").await;
-    let refusal = runner
-        .call(json!({"action":"commit","switch_id":id,"session_id":"fa4e0000-0000-4000-8000-000000000015"}))
-        .await
-        .unwrap_err();
-    assert_eq!(refusal.code, "invalid_params");
-    assert!(refusal.message.contains("opencode2"), "{}", refusal.message);
-    assert!(rig.held());
-    runner.assert_calls(&[]);
-}
-
-#[tokio::test]
-async fn identical_prepare_after_restart_returns_existing_switch_and_hold() {
-    let rig = Rig::new("opencode2");
-    let id = Fake::new(&rig).prepare("claude-code").await;
-    let rig = rig.restart();
-    let runner = Fake::new(&rig);
-
-    assert_eq!(runner.prepare("claude-code").await, id);
-    assert!(rig.held());
-    let (switches, holds): (i64, i64) = rig
-        .conn()
-        .query_row(
-            "SELECT (SELECT COUNT(*) FROM runner_head_harness_switch WHERE agent_id=?1),
-                    (SELECT COUNT(*) FROM inbox_move_hold_claim WHERE agent_id=?1)",
-            [AGENT],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .unwrap();
-    assert_eq!((switches, holds), (1, 1));
-    runner.abort(&id).await.unwrap();
-    assert!(!rig.held());
-}
-
-#[tokio::test]
-async fn prepare_with_different_target_returns_busy_with_open_switch_id() {
-    let rig = Rig::new("opencode2");
-    let runner = Fake::new(&rig);
-    let id = runner.prepare("claude-code").await;
-    let mut different_model = prepare_params("claude-code", "anthropic");
-    different_model["model"]["model"] = json!("other-model");
-
-    for request in [different_model, prepare_params("opencode2", "anthropic")] {
-        let error = runner.call(request).await.unwrap_err();
-        assert_eq!(error.code, "runner_head_switch_busy");
-        assert_eq!(error.detail, Some(json!({"switch_id":id})));
-    }
-    assert!(rig.held());
-}
-
-#[tokio::test]
 async fn restart_keeps_switch_and_the_held_item_reaches_the_new_session() {
     let rig = Rig::new("opencode2");
-    let id = Fake::new(&rig).prepare("claude-code").await;
+    start_app_copy(&rig, "app-switch", "claude-code", &switch_model());
     let item = rig.item();
     let rig = rig.restart();
     assert!(rig.held());
     assert_eq!(rig.claim(&item, 3), ClaimReply::NothingClaimable);
+    stage_and_enter_postpoint(&rig, "app-switch", NEW, &switch_model());
     let runner = Fake::new(&rig);
-    runner.commit(&id).await.unwrap();
+    commit(&rig.store, &runner, "app-switch", NEW)
+        .await
+        .unwrap();
     let sent = rig.send_item(&item, 4, NEW);
     rig.store
         .inbox_receipt(&sent, &ReceiptOutcome::Landed, now())
@@ -634,109 +525,29 @@ async fn restart_keeps_switch_and_the_held_item_reaches_the_new_session() {
 }
 
 #[tokio::test]
-async fn abort_calls_thalamus_before_clearing_only_the_switch_claim() {
+async fn adopt_failure_keeps_the_hold_and_a_retry_resumes_adopt() {
     let rig = Rig::new("opencode2");
-    let original = rig.store.runner_head_binding(AGENT).unwrap().unwrap();
-    let key = DndLayerKey::MoveHold(AGENT.into());
-    for owner in [MoveHoldOwner::Person, MoveHoldOwner::Restart] {
-        let at = now();
-        rig.store
-            .inbox_dnd_set_for(&key, Some(at + 60_000), at, owner)
-            .unwrap()
-            .unwrap();
-    }
-    let runner = Fake::new(&rig);
-    let id = runner.prepare("claude-code").await;
-    runner.abort(&id).await.unwrap();
+    app_past_postpoint(&rig, "app-switch", "claude-code", NEW, &switch_model());
+    let runner = Fake {
+        refuse_adopt_once: AtomicBool::new(true),
+        ..Fake::new(&rig)
+    };
     assert_eq!(
-        rig.store.runner_head_binding(AGENT).unwrap(),
-        Some(original)
+        commit(&rig.store, &runner, "app-switch", NEW)
+            .await
+            .unwrap_err()
+            .code,
+        "fixture"
     );
     assert!(rig.held());
-    assert!(
-        rig.store
-            .inbox_dnd_clear_for(&key, now(), MoveHoldOwner::Restart)
-            .unwrap()
-            .cleared
-    );
-    assert!(rig.held());
-    assert!(
-        rig.store
-            .inbox_dnd_clear_for(&key, now(), MoveHoldOwner::Person)
-            .unwrap()
-            .cleared
-    );
-    assert!(!rig.held());
-    runner.assert_calls(&[("abort_translation", OLD)]);
-}
-
-#[tokio::test]
-async fn abort_refusal_from_thalamus_keeps_the_hold_and_binding() {
-    let rig = Rig::new("opencode2");
-    let runner = Fake::new(&rig);
-    let id = runner.prepare("claude-code").await;
-    for (wire, code) in [
-        ("transport_failure", "runner_head_switch_abort_failed"),
-        ("harness_move_committed", "runner_head_switch_committed"),
-    ] {
-        let failure = Fake {
-            abort_error: Some(wire),
-            ..Fake::new(&rig)
-        };
-        assert_eq!(failure.abort(&id).await.unwrap_err().code, code);
-        assert!(rig.held());
-        failure.assert_calls(&[("abort_translation", OLD)]);
-    }
-    runner.abort(&id).await.unwrap();
-    assert!(!rig.held());
-}
-
-#[tokio::test]
-async fn refused_host_start_restores_source_scope() {
-    for start_not_sent in [false, true] {
-        let rig = Rig::new("opencode2");
-        let runner = Fake {
-            start_not_sent,
-            refuse_start_once: AtomicBool::new(true),
-            ..Fake::new(&rig)
-        };
-        let id = runner.prepare("claude-code").await;
-        assert_eq!(
-            runner.commit(&id).await.unwrap_err().code,
-            "runner_head_switch_host_start_failed"
-        );
-        let scope = rig.store.session_scope_for_agent(AGENT).unwrap().unwrap();
-        assert_eq!(scope.bound_session, Some(format!("opencode2:{OLD}")));
-        runner.abort(&id).await.unwrap();
-        assert!(!rig.held());
-        runner.assert_calls(&[
-            ("compose", NEW),
-            ("host_start", NEW),
-            ("abort_translation", OLD),
-        ]);
-    }
-}
-
-#[tokio::test]
-async fn host_started_adopt_failure_refuses_abort_and_retry_resumes_adopt() {
-    let rig = Rig::new("opencode2");
-    let runner = Fake::new(&rig);
-    let id = runner.prepare("claude-code").await;
-    runner.refuse_adopt_once.store(true, Ordering::SeqCst);
-    assert_eq!(
-        runner.commit(&id).await.unwrap_err().code,
-        "runner_head_switch_adopt_failed"
-    );
     runner.assert_calls(&[("compose", NEW), ("host_start", NEW), ("adopt", NEW)]);
     let scope_before = rig.store.session_scope_for_agent(AGENT).unwrap().unwrap();
+    drop(runner);
     let rig = rig.restart();
     let runner = Fake::new(&rig);
-    assert_eq!(
-        runner.abort(&id).await.unwrap_err().code,
-        "runner_head_switch_committed"
-    );
-    assert!(rig.held());
-    runner.commit(&id).await.unwrap();
+    commit(&rig.store, &runner, "app-switch", NEW)
+        .await
+        .unwrap();
     runner.assert_calls(&[("adopt", NEW), ("register", NEW), ("end_binding", OLD)]);
     let scope_after = rig.store.session_scope_for_agent(AGENT).unwrap().unwrap();
     assert_eq!(scope_after.scope_epoch, scope_before.scope_epoch);
@@ -748,176 +559,7 @@ async fn host_started_adopt_failure_refuses_abort_and_retry_resumes_adopt() {
 }
 
 #[tokio::test]
-async fn refuses_commit_when_delivery_reached_old_session_after_hold() {
-    let rig = Rig::new("opencode2");
-    let (attempt, _) = rig.sending(3, OLD);
-    let runner = Fake::new(&rig);
-    let preparing = runner.prepare("claude-code");
-    tokio::pin!(preparing);
-    tokio::select! {
-        _ = &mut preparing => panic!("prepare answered while send was in progress"),
-        _ = tokio::time::sleep(std::time::Duration::from_millis(50)) => {}
-    }
-    assert!(rig.held());
-    rig.store.inbox_mark_send_returned(&attempt, now()).unwrap();
-    let id = tokio::time::timeout(std::time::Duration::from_secs(5), &mut preparing)
-        .await
-        .unwrap();
-    rig.store
-        .inbox_receipt(&attempt, &ReceiptOutcome::Landed, now() + 1)
-        .unwrap();
-    assert_eq!(
-        runner.commit(&id).await.unwrap_err().code,
-        "runner_head_switch_source_received"
-    );
-    assert!(rig.held());
-    runner.assert_calls(&[]);
-}
-
-#[tokio::test]
-async fn commit_lands_the_drain_mark_once_the_old_send_has_returned() {
-    let rig = Rig::new("opencode2");
-    let (attempt, _) = rig.sending(3, OLD);
-    let source = rig.store.runner_head_binding(AGENT).unwrap().unwrap();
-    let model = json!({"provider":"anthropic","model":"synthetic-model"});
-    // The state an operator prepare answers with when its drain wait ends
-    // while this send is still running: held, but never marked drained.
-    assert_eq!(
-        rig.store
-            .start_runner_head_switch(
-                "undrained",
-                AGENT,
-                Some(&source),
-                "claude-code",
-                &model,
-                now()
-            )
-            .unwrap(),
-        StartSwitch::Held
-    );
-    assert!(!rig
-        .store
-        .mark_runner_head_switch_drained("undrained", now())
-        .unwrap());
-    // The old send then returns without landing; its item goes back behind the hold.
-    rig.store.inbox_mark_send_returned(&attempt, now()).unwrap();
-    rig.store
-        .inbox_receipt(
-            &attempt,
-            &ReceiptOutcome::Unsent(prefrontal_core_store::inbox::ReturnCause::Backoff),
-            now(),
-        )
-        .unwrap();
-    let runner = Fake::new(&rig);
-    // Nothing is sending to the old session any more, so the commit the
-    // refusal asks for goes ahead on the first try.
-    runner.commit("undrained").await.unwrap();
-    runner.commit("undrained").await.unwrap();
-    runner.assert_calls(COMMIT_CALLS);
-}
-
-#[tokio::test]
-async fn commit_succeeds_after_a_manual_drain_mark() {
-    let rig = Rig::new("opencode2");
-    let (attempt, _) = rig.sending(3, OLD);
-    let source = rig.store.runner_head_binding(AGENT).unwrap().unwrap();
-    let model = json!({"provider":"anthropic","model":"synthetic-model"});
-    assert_eq!(
-        rig.store
-            .start_runner_head_switch(
-                "undrained",
-                AGENT,
-                Some(&source),
-                "claude-code",
-                &model,
-                now()
-            )
-            .unwrap(),
-        StartSwitch::Held
-    );
-    rig.store.inbox_mark_send_returned(&attempt, now()).unwrap();
-    rig.store
-        .inbox_receipt(
-            &attempt,
-            &ReceiptOutcome::Unsent(prefrontal_core_store::inbox::ReturnCause::Backoff),
-            now(),
-        )
-        .unwrap();
-    // Landing the drain mark by hand is still enough for commit to run.
-    assert!(rig
-        .store
-        .mark_runner_head_switch_drained("undrained", now())
-        .unwrap());
-    let runner = Fake::new(&rig);
-    runner.commit("undrained").await.unwrap();
-    runner.assert_calls(COMMIT_CALLS);
-}
-
-#[tokio::test]
-async fn commit_refuses_while_the_old_send_is_still_in_flight() {
-    let rig = Rig::new("opencode2");
-    let (attempt, _) = rig.sending(3, OLD);
-    let source = rig.store.runner_head_binding(AGENT).unwrap().unwrap();
-    let model = json!({"provider":"anthropic","model":"synthetic-model"});
-    assert_eq!(
-        rig.store
-            .start_runner_head_switch(
-                "undrained",
-                AGENT,
-                Some(&source),
-                "claude-code",
-                &model,
-                now()
-            )
-            .unwrap(),
-        StartSwitch::Held
-    );
-    let runner = Fake::new(&rig);
-    // A send is genuinely still running, so the single drain attempt in commit
-    // cannot land and the operator is asked to retry.
-    assert_eq!(
-        runner.commit("undrained").await.unwrap_err().code,
-        "runner_head_switch_draining"
-    );
-    assert!(rig.held());
-    runner.assert_calls(&[]);
-    // Once that send returns, the retry the refusal asks for goes ahead.
-    rig.store.inbox_mark_send_returned(&attempt, now()).unwrap();
-    rig.store
-        .inbox_receipt(
-            &attempt,
-            &ReceiptOutcome::Unsent(prefrontal_core_store::inbox::ReturnCause::Backoff),
-            now(),
-        )
-        .unwrap();
-    runner.commit("undrained").await.unwrap();
-    runner.assert_calls(COMMIT_CALLS);
-}
-
-#[tokio::test]
-async fn refuses_host_start_when_delivery_lands_during_plan_composition() {
-    let rig = Rig::new("opencode2");
-    let (attempt, _) = rig.sending(3, OLD);
-    rig.store.inbox_mark_send_returned(&attempt, now()).unwrap();
-    let runner = Fake {
-        land_during_compose: Some(attempt),
-        ..Fake::new(&rig)
-    };
-    let id = runner.prepare("claude-code").await;
-    assert_eq!(
-        runner.commit(&id).await.unwrap_err().code,
-        "runner_head_switch_source_received"
-    );
-    runner.assert_calls(&[("compose", NEW)]);
-    assert!(rig.held());
-    let scope = rig.store.session_scope_for_agent(AGENT).unwrap().unwrap();
-    assert_eq!(scope.bound_session, Some(format!("opencode2:{OLD}")));
-}
-
-#[tokio::test]
 async fn app_commit_ignores_late_landing_and_preserves_scope_across_start_failures() {
-    use prefrontal_core_store::runner_head::switch_harness::app::AppSwitchPostpoint;
-
     let rig = Rig::new("opencode2");
     let (attempt, _) = rig.sending(3, OLD);
     rig.store.inbox_mark_send_returned(&attempt, now()).unwrap();
@@ -990,35 +632,6 @@ async fn app_commit_ignores_late_landing_and_preserves_scope_across_start_failur
 }
 
 #[tokio::test]
-async fn refuses_invalid_source_model_and_unprivileged_requests() {
-    let rig = Rig::new("opencode2");
-    let runner = Fake::new(&rig);
-    for (harness, provider, code) in [
-        ("claude-code", "other", "runner_head_switch_model_provider"),
-        ("opencode2", "anthropic", "runner_head_switch_no_source"),
-    ] {
-        assert_eq!(
-            runner
-                .call(prepare_params(harness, provider))
-                .await
-                .unwrap_err()
-                .code,
-            code
-        );
-    }
-    let unauthorized = switch_harness(
-        &rig.store,
-        &runner,
-        prepare_params("claude-code", "anthropic"),
-        false,
-    )
-    .await;
-    assert_eq!(unauthorized.unwrap_err().code, "operator_required");
-    assert!(!rig.held());
-    runner.assert_calls(&[]);
-}
-
-#[tokio::test]
 async fn agent_move_and_harness_switch_exclude_each_other() {
     use prefrontal_core_store::agent_move::PrepareSource;
     let rig = Rig::new("opencode2");
@@ -1029,8 +642,7 @@ async fn agent_move_and_harness_switch_exclude_each_other() {
             .begin_agent_move(AGENT, cut, &request["refs"], &request, now())
             .unwrap()
     };
-    let runner = Fake::new(&rig);
-    runner.prepare("claude-code").await;
+    start_app_copy(&rig, "app-switch", "claude-code", &switch_model());
     assert!(matches!(begin(), PrepareSource::Busy("harness_switch")));
 
     let rig = Rig::new("opencode2");
@@ -1043,12 +655,18 @@ async fn agent_move_and_harness_switch_exclude_each_other() {
         matches!(move_result, PrepareSource::Frozen(_)),
         "{move_result:?}"
     );
-    let runner = Fake::new(&rig);
-    let error = runner
-        .call(prepare_params("claude-code", "anthropic"))
-        .await
-        .unwrap_err();
-    assert_eq!(error.code, "runner_head_switch_busy");
-    assert_eq!(error.detail, None);
-    runner.assert_calls(&[]);
+    let source = rig.store.runner_head_binding(AGENT).unwrap().unwrap();
+    assert_eq!(
+        rig.store
+            .start_app_runner_head_switch(
+                "app-switch",
+                AGENT,
+                Some(&source),
+                "claude-code",
+                &switch_model(),
+                now()
+            )
+            .unwrap(),
+        StartSwitch::Busy(None)
+    );
 }

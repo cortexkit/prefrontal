@@ -7,9 +7,7 @@ use rusqlite::{Connection, Row, Transaction, TransactionBehavior};
 
 pub mod app;
 pub mod chats;
-mod operator;
-pub use app::{SwitchHistory, SwitchOrigin, SwitchState};
-pub use operator::OperatorHarnessSwitchStall;
+pub use app::{SwitchHistory, SwitchState};
 
 #[cfg(test)]
 mod tests;
@@ -27,7 +25,9 @@ pub struct HarnessSwitch {
     pub host_start_requested: bool,
     pub host_start_reply: Option<Value>,
     pub phase: SwitchPhase,
-    pub origin: SwitchOrigin,
+    /// Stored origin: `"app"`, or `"operator"` on rows left by terminal switches
+    /// and on switches a move carried to this computer.
+    pub origin: String,
     pub history: SwitchHistory,
     /// What the source answered when it froze the chat for a sealed switch.
     pub sealed: Option<app::SealedHistory>,
@@ -84,7 +84,8 @@ fn read_switch(r: &Row<'_>) -> rusqlite::Result<HarnessSwitch> {
         "aborted" => SwitchPhase::Aborted,
         _ => return Err(rusqlite::Error::InvalidQuery),
     };
-    let origin = app::column_enum(r, "origin")?;
+    let origin: String = r.get("origin")?;
+    let is_app = origin == "app";
     Ok(HarnessSwitch {
         id: r.get("switch_id")?,
         source: serde_json::from_str(&r.get::<_, String>("source_binding_json")?)
@@ -116,9 +117,7 @@ fn read_switch(r: &Row<'_>) -> rusqlite::Result<HarnessSwitch> {
             .map_err(json_error)?,
         state: app::column_enum(r, "state")?,
         scope_staged: r.get("scope_staged")?,
-        app: (origin == SwitchOrigin::App)
-            .then(|| app::load_progress(r))
-            .transpose()?,
+        app: is_app.then(|| app::load_progress(r)).transpose()?,
     })
 }
 
@@ -215,25 +214,6 @@ impl AlfonsoCoreStore {
         })
     }
 
-    pub fn start_runner_head_switch(
-        &self,
-        id: &str,
-        agent: &str,
-        source: Option<&RunnerHeadBinding>,
-        harness: &str,
-        model: &Value,
-        now: i64,
-    ) -> Result<StartSwitch, CoreStoreError> {
-        self.start_runner_head_switch_with_origin(
-            id,
-            agent,
-            source,
-            harness,
-            model,
-            (now, SwitchOrigin::Operator, SwitchHistory::Copy),
-        )
-    }
-
     pub fn start_app_runner_head_switch(
         &self,
         id: &str,
@@ -243,14 +223,7 @@ impl AlfonsoCoreStore {
         model: &Value,
         now: i64,
     ) -> Result<StartSwitch, CoreStoreError> {
-        self.start_runner_head_switch_with_origin(
-            id,
-            agent,
-            source,
-            harness,
-            model,
-            (now, SwitchOrigin::App, SwitchHistory::Copy),
-        )
+        self.start_app_switch(id, agent, source, harness, model, now, SwitchHistory::Copy)
     }
 
     /// Start a switch that leaves the chat's closed messages in sealed parts. The
@@ -264,24 +237,26 @@ impl AlfonsoCoreStore {
         model: &Value,
         now: i64,
     ) -> Result<StartSwitch, CoreStoreError> {
-        self.start_runner_head_switch_with_origin(
+        self.start_app_switch(
             id,
             agent,
             source,
             harness,
             model,
-            (now, SwitchOrigin::App, SwitchHistory::Sealed),
+            now,
+            SwitchHistory::Sealed,
         )
     }
 
-    fn start_runner_head_switch_with_origin(
+    fn start_app_switch(
         &self,
         id: &str,
         agent: &str,
         source: Option<&RunnerHeadBinding>,
         harness: &str,
         model: &Value,
-        (now, origin, history): (i64, SwitchOrigin, SwitchHistory),
+        now: i64,
+        history: SwitchHistory,
     ) -> Result<StartSwitch, CoreStoreError> {
         self.with_conn(|c| {
             let tx = crate::board_generations::transaction_with_behavior(c, TransactionBehavior::Immediate)?;
@@ -292,7 +267,7 @@ impl AlfonsoCoreStore {
                 read_switch,
             ).optional()?;
             if let Some(switch) = existing {
-                return if switch.origin == origin && switch.target_harness == harness && switch.target_model == *model {
+                return if switch.origin == "app" && switch.target_harness == harness && switch.target_model == *model {
                     if app::resume_stuck(&tx, &switch, now, self.is_agent_identity_cut())? {
                         tx.commit_at(now)?;
                     }
@@ -311,10 +286,9 @@ impl AlfonsoCoreStore {
             let Some(source) = source.filter(|source| source.agent_id == agent) else {
                 return Ok(StartSwitch::NoSource);
             };
-            let can_move = match (origin, history) {
-                (SwitchOrigin::Operator, _) => true,
-                (SwitchOrigin::App, SwitchHistory::Copy) => app::copy_can_move(source, harness),
-                (SwitchOrigin::App, SwitchHistory::Sealed) => source.harness != harness,
+            let can_move = match history {
+                SwitchHistory::Copy => app::copy_can_move(source, harness),
+                SwitchHistory::Sealed => source.harness != harness,
             };
             if !can_move {
                 return Ok(StartSwitch::NoSource);
@@ -327,18 +301,17 @@ impl AlfonsoCoreStore {
             if !sealed && app::source_depends_on_parts(&tx, source)? {
                 return Ok(StartSwitch::DependsOnParts);
             }
-            let is_app = origin == SwitchOrigin::App;
-            let steps = is_app.then(|| if sealed {
+            let steps = if sealed {
                 app::initial_step_states(app::sealed_switch_steps())
             } else {
                 app::initial_step_states(app::app_switch_steps(harness))
-            }).transpose()?;
+            }?;
             let first_step = if sealed { "seal" } else { "hold" };
             tx.execute("INSERT INTO runner_head_harness_switch(switch_id,agent_id,source_binding_json,
                  source_epoch,target_harness,target_model_json,origin,step,step_states_json,started_at_ms,cancellable,history)
-                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
+                 VALUES(?1,?2,?3,?4,?5,?6,'app',?7,?8,?9,1,?10)",
                  params![id,agent,serde_json::to_string(source).map_err(json_error)?,epoch,harness,model.to_string(),
-                    origin.as_str(),is_app.then_some(first_step),steps,now,is_app,history.as_str()])?;
+                    first_step,steps,now,history.as_str()])?;
             if !sealed {
                 crate::inbox::establish_agent_move_hold(&tx, agent, now)?;
             }
@@ -368,12 +341,11 @@ impl AlfonsoCoreStore {
         }
         self.with_conn(|c| {
             let tx = crate::board_generations::transaction(c)?;
-            if tx.execute("UPDATE runner_head_harness_switch AS s SET held_at_ms=?2,
-                until_ms=CASE WHEN origin='operator' THEN ?3 ELSE until_ms END
+            if tx.execute("UPDATE runner_head_harness_switch AS s SET held_at_ms=?2
                 WHERE switch_id=?1 AND phase='open' AND held_at_ms IS NULL AND step IS NOT 'seal'
                   AND NOT EXISTS(SELECT 1 FROM inbox_attempt a
                     WHERE a.target_kind='head' AND a.target_id=s.agent_id AND a.phase='sending' AND a.send_returned_at_ms IS NULL)",
-                params![id,now,operator::stall_deadline(now)])? == 1 {
+                params![id,now])? == 1 {
                 tx.commit_at(now)?;
                 return Ok(true);
             }
@@ -391,7 +363,10 @@ impl AlfonsoCoreStore {
         now: i64,
     ) -> Result<bool, CoreStoreError> {
         self.with_conn(|c| {
-            let tx = crate::board_generations::transaction_with_behavior(c, TransactionBehavior::Immediate)?;
+            let tx = crate::board_generations::transaction_with_behavior(
+                c,
+                TransactionBehavior::Immediate,
+            )?;
             let Some(switch) = load(&tx, id)? else {
                 return Ok(false);
             };
@@ -403,30 +378,51 @@ impl AlfonsoCoreStore {
                 return Ok(false);
             }
             if let Some(app) = &switch.app {
-                if switch.state != SwitchState::Running || app.abort.is_some()
-                    || destination.agent_id != switch.source.agent_id || destination.harness != switch.target_harness
-                    || destination.runner_module != if switch.target_harness == "broca" { "broca" } else { "thalamus-harness" }
-                    || app.destination_name.as_ref().is_some_and(|name| name != &destination.native_session)
-                    || switch.destination.as_ref().is_some_and(|existing| existing.native_session != destination.native_session)
+                if switch.state != SwitchState::Running
+                    || app.abort.is_some()
+                    || destination.agent_id != switch.source.agent_id
+                    || destination.harness != switch.target_harness
+                    || destination.runner_module
+                        != if switch.target_harness == "broca" {
+                            "broca"
+                        } else {
+                            "thalamus-harness"
+                        }
+                    || app
+                        .destination_name
+                        .as_ref()
+                        .is_some_and(|name| name != &destination.native_session)
+                    || switch.destination.as_ref().is_some_and(|existing| {
+                        existing.native_session != destination.native_session
+                    })
                 {
                     return Ok(false);
                 }
-                if switch.scope_staged { return Ok(true); }
-                if destination.adopted_at_ms.is_some() { return Ok(false); }
+                if switch.scope_staged {
+                    return Ok(true);
+                }
+                if destination.adopted_at_ms.is_some() {
+                    return Ok(false);
+                }
             }
             if crate::session_scope::bound_session_conflicts(
-                &tx, &switch.source.agent_id, &destination.harness, &destination.native_session,
+                &tx,
+                &switch.source.agent_id,
+                &destination.harness,
+                &destination.native_session,
             )? {
                 return Ok(false);
             }
             tx.execute(
                 "UPDATE runner_head_harness_switch SET scope_staged=1,
                 destination_binding_json=COALESCE(destination_binding_json,?2),
-                 destination_name=CASE WHEN origin='app' THEN COALESCE(destination_name,?3) ELSE NULL END,
-                 until_ms=CASE WHEN origin='operator' AND destination_binding_json IS NULL THEN ?4 ELSE until_ms END
+                 destination_name=COALESCE(destination_name,?3)
                  WHERE switch_id=?1",
-                 params![id, serde_json::to_string(destination).map_err(json_error)?, destination.native_session,
-                     operator::stall_deadline(now)],
+                params![
+                    id,
+                    serde_json::to_string(destination).map_err(json_error)?,
+                    destination.native_session
+                ],
             )?;
             crate::session_scope::refresh_agent_scope_tx(&tx, &switch.source.agent_id, now)?;
             tx.commit_at(now)?;
@@ -460,17 +456,15 @@ impl AlfonsoCoreStore {
                 return Ok(PlanPin::MemoryLeftBehind);
             }
             let changed = tx.execute(
-                "UPDATE runner_head_harness_switch SET destination_binding_json=?2,destination_route_projection_json=?10,
-                 until_ms=CASE WHEN origin='operator' AND length(?6)>0
-                   AND json_extract(destination_binding_json,'$.plan_identity')='' THEN ?9 ELSE until_ms END
-                  WHERE switch_id=?1 AND phase='open' AND scope_staged=1 AND
-                  (origin='operator' OR (state='running' AND abort_code IS NULL AND destination_name=?3
-                   AND target_harness=?4 AND agent_id=?5 AND length(?6)>0 AND ?7 IS NULL
-                   AND json_extract(destination_binding_json,'$.plan_identity')=''
-                   AND json_extract(destination_binding_json,'$.runner_module')=?8))",
+                "UPDATE runner_head_harness_switch SET destination_binding_json=?2,destination_route_projection_json=?9
+                  WHERE switch_id=?1 AND phase='open' AND scope_staged=1 AND origin='app'
+                  AND state='running' AND abort_code IS NULL AND destination_name=?3
+                  AND target_harness=?4 AND agent_id=?5 AND length(?6)>0 AND ?7 IS NULL
+                  AND json_extract(destination_binding_json,'$.plan_identity')=''
+                  AND json_extract(destination_binding_json,'$.runner_module')=?8",
                 params![id, serde_json::to_string(destination).map_err(json_error)?, destination.native_session,
                      destination.harness,destination.agent_id,destination.plan_identity,destination.adopted_at_ms,
-                     destination.runner_module,operator::stall_deadline(crate::now_ms()),
+                     destination.runner_module,
                      routes.as_ref().map(serde_json::to_string).transpose().map_err(json_error)?],
             )? == 1;
             if !changed {
@@ -495,7 +489,7 @@ impl AlfonsoCoreStore {
                 "UPDATE runner_head_harness_switch SET destination_route_projection_json=NULL,
                    destination_binding_json=json_set(destination_binding_json,'$.plan',json('null'),'$.plan_identity','')
                  WHERE switch_id=?1 AND phase='open' AND scope_staged=1
-                   AND (origin='operator' OR state='running')
+                   AND origin='app' AND state='running'
                    AND host_start_reply_json IS NULL AND first_send_reply_json IS NULL
                    AND json_extract(destination_binding_json,'$.adopted_at_ms') IS NULL",
                 [id],
@@ -516,53 +510,27 @@ impl AlfonsoCoreStore {
         self.with_conn(|c| {
             let tx = crate::board_generations::transaction(c)?;
             let changed = tx.execute("UPDATE runner_head_harness_switch SET host_start_reply_json=?2,
-                destination_binding_json=json_set(destination_binding_json,'$.host_started_at_ms',?3),
-                until_ms=CASE WHEN origin='operator' THEN ?4 ELSE until_ms END
+                destination_binding_json=json_set(destination_binding_json,'$.host_started_at_ms',?3)
             WHERE switch_id=?1 AND phase='open' AND scope_staged=1 AND host_start_reply_json IS NULL
-              AND (origin='operator' OR (state='running' AND target_harness<>'broca' AND point_of_no_return_at_ms IS NOT NULL))",
-             params![id,reply.to_string(),now,operator::stall_deadline(now)])? == 1;
+              AND origin='app' AND state='running' AND target_harness<>'broca' AND point_of_no_return_at_ms IS NOT NULL",
+             params![id,reply.to_string(),now])? == 1;
             if changed { tx.commit_at(now)?; }
             Ok(changed)
         })
     }
 
-    /// Operator moves still check deliveries before the first host start. App
-    /// moves checked at the point of no return, so a later delivery cannot veto
-    /// their host start.
+    /// Marks a host start requested. An app switch already checked at its point
+    /// of no return that no message reached the old session after the inbox hold,
+    /// so a message landing later cannot veto its host start.
     pub fn authorize_runner_head_switch_start(&self, id: &str) -> Result<bool, CoreStoreError> {
         self.with_conn(|c| {
             let tx = crate::board_generations::transaction(c)?;
             let changed = tx.execute("UPDATE runner_head_harness_switch SET host_start_requested=1
-             WHERE switch_id=?1 AND phase='open' AND scope_staged=1 AND
-              ((origin='operator' AND (source_received=0 OR host_start_requested=1))
-               OR (origin='app' AND state='running' AND target_harness<>'broca' AND point_of_no_return_at_ms IS NOT NULL))",
+             WHERE switch_id=?1 AND phase='open' AND scope_staged=1
+              AND origin='app' AND state='running' AND target_harness<>'broca' AND point_of_no_return_at_ms IS NOT NULL",
              [id])? == 1;
             if changed { tx.commit_at(crate::now_ms())?; }
             Ok(changed)
-        })
-    }
-
-    pub fn roll_back_runner_head_switch_scope(
-        &self,
-        id: &str,
-        now: i64,
-    ) -> Result<bool, CoreStoreError> {
-        self.with_conn(|c| {
-            let tx = crate::board_generations::transaction_with_behavior(c, TransactionBehavior::Immediate)?;
-            let Some(switch) = load(&tx, id)? else {
-                return Ok(false);
-            };
-            if switch.phase != SwitchPhase::Open || switch.host_start_reply.is_some()
-                || switch.app.as_ref().is_some_and(|app| app.point_of_no_return_at_ms.is_some()) {
-                return Ok(false);
-            }
-            tx.execute(
-                "UPDATE runner_head_harness_switch SET scope_staged=0,host_start_requested=0 WHERE switch_id=?1",
-                [id],
-            )?;
-            crate::session_scope::refresh_agent_scope_tx(&tx, &switch.source.agent_id, now)?;
-            tx.commit_at(now)?;
-            Ok(true)
         })
     }
 
@@ -599,7 +567,7 @@ impl AlfonsoCoreStore {
             let Some(mut binding) = switch.destination else {
                 return Ok(Ok(false));
             };
-            let broca = switch.origin == SwitchOrigin::App && switch.target_harness == "broca";
+            let broca = switch.origin == "app" && switch.target_harness == "broca";
             let admitted = if broca {
                 binding.harness == "broca"
                     && binding.runner_module == "broca"
@@ -644,27 +612,25 @@ impl AlfonsoCoreStore {
             let current: Value = serde_json::from_str(&source.address_json).map_err(json_error)?;
             destination.address_json = switched_address(current, &binding).to_string();
             if let Err(refused) = self.set_runner_head_residence_tx(
-                    &tx,
-                    agent,
-                    Some(&source),
-                    &destination,
-                    now,
-                    true,
-                    false,
-                )?
-            {
+                &tx,
+                agent,
+                Some(&source),
+                &destination,
+                now,
+                true,
+                false,
+            )? {
                 return Ok(Err(refused));
             }
             binding.adopted_at_ms = Some(now);
             tx.execute(
                 "UPDATE runner_head_harness_switch SET destination_binding_json=?2,
-                  done_notice_sent=CASE WHEN ?3 THEN 1 ELSE done_notice_sent END,
-                  until_ms=CASE WHEN origin='operator' THEN ?4 ELSE until_ms END WHERE switch_id=?1",
+                  done_notice_sent=CASE WHEN ?3 THEN 1 ELSE done_notice_sent END
+                  WHERE switch_id=?1",
                 params![
                     id,
                     serde_json::to_string(&binding).map_err(json_error)?,
                     broca,
-                    operator::stall_deadline(now),
                 ],
             )?;
             tx.commit_at(now)?;

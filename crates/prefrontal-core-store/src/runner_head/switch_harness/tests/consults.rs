@@ -82,12 +82,18 @@ fn adopt(store: &AlfonsoCoreStore, source: &RunnerHeadBinding) {
     };
     assert_eq!(
         store
-            .start_runner_head_switch("sw", AGENT, Some(source), "claude-code", &model(), 10)
+            .start_app_runner_head_switch("sw", AGENT, Some(source), "claude-code", &model(), 10)
             .unwrap(),
         StartSwitch::Held
     );
     assert!(store.mark_runner_head_switch_drained("sw", 11).unwrap());
     assert!(store.stage_runner_head_switch("sw", &target, 12).unwrap());
+    assert_eq!(
+        store
+            .enter_app_runner_head_switch_postpoint("sw", 12)
+            .unwrap(),
+        AppSwitchPostpoint::Entered
+    );
     assert!(store.authorize_runner_head_switch_start("sw").unwrap());
     assert!(store
         .record_runner_head_switch_host_start(
@@ -146,7 +152,7 @@ fn an_aborted_switch_leaves_the_heads_consults_alone() {
     let before = callers(&store);
     assert_eq!(
         store
-            .start_runner_head_switch("sw", AGENT, Some(&source), "claude-code", &model(), 10)
+            .start_app_runner_head_switch("sw", AGENT, Some(&source), "claude-code", &model(), 10)
             .unwrap(),
         StartSwitch::Held
     );
@@ -158,7 +164,12 @@ fn an_aborted_switch_leaves_the_heads_consults_alone() {
             12
         )
         .unwrap());
-    assert!(store.roll_back_runner_head_switch_scope("sw", 13).unwrap());
+    assert_eq!(
+        store
+            .cancel_app_runner_head_switch("sw", "cancel", 13)
+            .unwrap(),
+        AppSwitchCancel::Started
+    );
     assert!(store.abort_runner_head_switch("sw", 14).unwrap());
     assert_eq!(callers(&store), before);
 }

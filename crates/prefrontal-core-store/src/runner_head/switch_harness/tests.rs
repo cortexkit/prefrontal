@@ -146,21 +146,18 @@ fn replaying_abort_detail_migration_keeps_the_saved_reason() {
 #[test]
 fn same_target_and_model_only_coalesce_for_the_same_origin() {
     let (_dir, store, source) = fixture();
-    let operator = |id| {
-        store
-            .start_runner_head_switch(id, AGENT, Some(&source), "claude-code", &model(), 10)
-            .unwrap()
-    };
+    seed_operator_switch(&store, "operator", &source, 10, "open", "running");
     let app = |id| {
         store
             .start_app_runner_head_switch(id, AGENT, Some(&source), "claude-code", &model(), 10)
             .unwrap()
     };
-    assert_eq!(operator("operator"), StartSwitch::Held);
-    assert_eq!(
-        operator("other"),
-        StartSwitch::AlreadyHeld("operator".into())
-    );
+    let open = store
+        .open_runner_head_switch_for_agent(AGENT)
+        .unwrap()
+        .unwrap();
+    assert_eq!(open.origin, "operator");
+    assert!(open.app.is_none());
     assert_eq!(app("app"), StartSwitch::Busy(Some("operator".into())));
     assert!(store
         .latest_app_runner_head_switch(AGENT)
@@ -169,15 +166,49 @@ fn same_target_and_model_only_coalesce_for_the_same_origin() {
     assert!(store.abort_runner_head_switch("operator", 11).unwrap());
     assert_eq!(app("app"), StartSwitch::Held);
     assert_eq!(app("other"), StartSwitch::AlreadyHeld("app".into()));
-    assert_eq!(operator("other"), StartSwitch::Busy(Some("app".into())));
-    assert_eq!(
-        store
-            .open_runner_head_switch_for_agent(AGENT)
-            .unwrap()
-            .unwrap()
-            .origin,
-        SwitchOrigin::App
-    );
+    assert_eq!(open_agent_origin(&store), "app");
+}
+
+#[test]
+fn a_finished_operator_row_stays_readable() {
+    let (_dir, store, source) = fixture();
+    seed_operator_switch(&store, "operator", &source, 10, "committed", "done");
+    let row = store.runner_head_switch("operator").unwrap().unwrap();
+    assert_eq!(row.origin, "operator");
+    assert_eq!(row.phase, SwitchPhase::Committed);
+    assert!(row.app.is_none());
+    assert!(store
+        .open_runner_head_switch_for_agent(AGENT)
+        .unwrap()
+        .is_none());
+    assert!(store
+        .latest_app_runner_head_switch(AGENT)
+        .unwrap()
+        .is_none());
+}
+
+fn seed_operator_switch(
+    store: &AlfonsoCoreStore,
+    id: &str,
+    source: &RunnerHeadBinding,
+    now: i64,
+    phase: &str,
+    state: &str,
+) {
+    store.with_conn(|c| c.execute(
+        "INSERT INTO runner_head_harness_switch(switch_id,agent_id,source_binding_json,source_epoch,
+            target_harness,target_model_json,origin,phase,state,started_at_ms)
+         VALUES(?1,?2,?3,1,'claude-code',?4,'operator',?5,?6,?7)",
+        params![id, AGENT, serde_json::to_string(source).unwrap(), model().to_string(), phase, state, now],
+    )).unwrap();
+}
+
+fn open_agent_origin(store: &AlfonsoCoreStore) -> String {
+    store
+        .open_runner_head_switch_for_agent(AGENT)
+        .unwrap()
+        .unwrap()
+        .origin
 }
 
 #[test]
@@ -276,32 +307,15 @@ fn land_on_source(store: &AlfonsoCoreStore, now: i64) {
 }
 
 #[test]
-fn delivery_veto_is_at_the_point_of_no_return_for_app_and_host_start_for_operator() {
-    for (app_owned, late) in [(true, false), (true, true), (false, true)] {
+fn delivery_veto_is_at_the_point_of_no_return_for_an_app_switch() {
+    for late in [false, true] {
         let (_dir, store, source) = fixture();
-        let id = if app_owned {
-            start_app(&store, &source, "claude-code");
-            "app"
-        } else {
-            assert_eq!(
-                store
-                    .start_runner_head_switch(
-                        "operator",
-                        AGENT,
-                        Some(&source),
-                        "claude-code",
-                        &model(),
-                        10
-                    )
-                    .unwrap(),
-                StartSwitch::Held
-            );
-            "operator"
-        };
+        let id = "app";
+        start_app(&store, &source, "claude-code");
         assert!(store.mark_runner_head_switch_drained(id, 11).unwrap());
         let target = destination(&source, "claude-code", "thalamus-harness");
         assert!(store.stage_runner_head_switch(id, &target, 12).unwrap());
-        if app_owned && late {
+        if late {
             assert_eq!(
                 store
                     .enter_app_runner_head_switch_postpoint(id, 13)
@@ -317,7 +331,7 @@ fn delivery_veto_is_at_the_point_of_no_return_for_app_and_host_start_for_operato
                 .unwrap()
                 .source_received
         );
-        if app_owned && !late {
+        if !late {
             assert_eq!(
                 store
                     .enter_app_runner_head_switch_postpoint(id, 15)
@@ -325,14 +339,8 @@ fn delivery_veto_is_at_the_point_of_no_return_for_app_and_host_start_for_operato
                 AppSwitchPostpoint::SourceReceived
             );
         }
-        assert_eq!(
-            store.authorize_runner_head_switch_start(id).unwrap(),
-            app_owned && late
-        );
-        if app_owned && late {
-            assert!(!store.roll_back_runner_head_switch_scope(id, 16).unwrap());
-            assert!(store.runner_head_switch(id).unwrap().unwrap().scope_staged);
-        }
+        assert_eq!(store.authorize_runner_head_switch_start(id).unwrap(), late);
+        assert!(store.runner_head_switch(id).unwrap().unwrap().scope_staged);
     }
 }
 
@@ -868,48 +876,6 @@ fn a_stuck_app_switch_notice_resolves_on_resume_and_stays_closed_after_finish() 
         fleet_attention(&store),
         0,
         "the fleet row still counts the stale stuck notice as unread attention"
-    );
-}
-
-#[test]
-fn stopping_an_operator_switch_resolves_all_its_stall_notices() {
-    let (_dir, store, source) = fixture();
-    assert_eq!(
-        store
-            .start_runner_head_switch(
-                "operator",
-                AGENT,
-                Some(&source),
-                "claude-code",
-                &model(),
-                10
-            )
-            .unwrap(),
-        StartSwitch::Held
-    );
-    let text = "An agent's harness switch has been open for over an hour. The agent takes no messages until the switch is finished or stopped.";
-    store
-        .send_operator_harness_switch_stall_notice("operator", text, 10 + HOUR)
-        .unwrap();
-    store
-        .send_operator_harness_switch_stall_notice("operator", text, 10 + 2 * HOUR)
-        .unwrap();
-    for key in ["operator:stuck:1", "operator:stuck:2"] {
-        assert_eq!(switch_notice(&store, key), Some((None, "unread".into())));
-    }
-    assert_eq!(fleet_attention(&store), 2);
-
-    assert!(store
-        .abort_runner_head_switch("operator", 10 + 2 * HOUR + 1)
-        .unwrap());
-    assert!(!held(&store));
-    let still_open: Vec<&str> = ["operator:stuck:1", "operator:stuck:2"]
-        .into_iter()
-        .filter(|key| switch_notice(&store, key).is_some_and(|(resolved, _)| resolved.is_none()))
-        .collect();
-    assert!(
-        still_open.is_empty(),
-        "the switch was stopped, but these 'takes no messages until the switch is finished or stopped' notices are still open: {still_open:?}"
     );
 }
 

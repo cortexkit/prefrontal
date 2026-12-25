@@ -3,16 +3,14 @@ use crate::operator_app_authority::{operator_desktop, operator_route, LOCAL_DESK
 use crate::operator_confirmation::CONFIRMED_TERMINAL_ACTOR;
 use prefrontal_core_module::agent_registry_ops::OP_SET_PERSONA;
 use prefrontal_core_module::manager_runtime::ManagerRuntime;
-use prefrontal_core_module::runner_head::{
-    OP_FLUSH, OP_PENDING_CHANGES, OP_SET_MODEL, OP_SWITCH_HARNESS,
-};
+use prefrontal_core_module::runner_head::{OP_FLUSH, OP_PENDING_CHANGES, OP_SET_MODEL};
 use serde_json::Value;
 use subc_protocol::ErrorBody;
 
 pub(super) fn handles(method: &str) -> bool {
     matches!(
         method,
-        OP_SET_MODEL | OP_FLUSH | OP_PENDING_CHANGES | OP_SET_PERSONA | OP_SWITCH_HARNESS
+        OP_SET_MODEL | OP_FLUSH | OP_PENDING_CHANGES | OP_SET_PERSONA
     )
 }
 
@@ -58,11 +56,6 @@ pub(super) async fn dispatch(
         OP_FLUSH => {
             runtime
                 .runner_head_flush(params, operator || confirmed)
-                .await
-        }
-        OP_SWITCH_HARNESS => {
-            runtime
-                .runner_head_switch_harness(params, operator || confirmed)
                 .await
         }
         OP_SET_MODEL => {

@@ -48,7 +48,7 @@ impl Start for ManagerRuntime {
         let row = load(&self.store, switch_id).map_err(not_sent)?;
         let destination = row
             .destination
-            .filter(|binding| row.origin == SwitchOrigin::App && binding.runner_module == RUNNER)
+            .filter(|binding| row.origin == "app" && binding.runner_module == RUNNER)
             .ok_or_else(|| not_sent("no staged Thalamus destination"))?;
         match commit(&self.store, self, switch_id, &destination.native_session).await {
             Ok(_) => Ok(Commit::Committed),

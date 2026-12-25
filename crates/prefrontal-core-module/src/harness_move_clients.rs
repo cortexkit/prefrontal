@@ -70,36 +70,6 @@ pub(crate) async fn release_retired_destination(
     }
 }
 
-pub fn spawn_operator_stall_notices(runtime: &ManagerRuntime) -> tokio::task::JoinHandle<()> {
-    let store = Arc::clone(&runtime.store);
-    runtime.spawn_supervised_cadence(
-        "operator_harness_switch_stall",
-        Duration::from_secs(60),
-        move || {
-            let store = Arc::clone(&store);
-            async move {
-                match tokio::task::spawn_blocking(move || {
-                    notices::notify_stalled_operator_switches(&store, crate::clock::now_ms())
-                })
-                .await
-                {
-                    Ok(Ok(())) => {}
-                    Ok(Err(error)) => {
-                        tracing::warn!(%error, "could not read operator harness switch stalls")
-                    }
-                    Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
-                    Err(error) => {
-                        tracing::warn!(%error, "operator harness switch stall scan task failed")
-                    }
-                }
-            }
-        },
-    )
-}
-
-#[cfg(test)]
-pub(crate) use notices::notify_stalled_operator_switches;
-
 struct Clients {
     runtime: Arc<ManagerRuntime>,
 }

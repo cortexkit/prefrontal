@@ -330,10 +330,6 @@ impl Computer {
             .app_runner_head_switches_needing_driver()
             .unwrap()
             .is_empty());
-        assert!(store
-            .stalled_operator_harness_switches(i64::MAX / 2)
-            .unwrap()
-            .is_empty());
         assert!(!store.runner_head_switch_open(HEAD).unwrap());
         store.enqueue_abandoned_switch_source_releases(300).unwrap();
         assert!(store.list_runner_session_releases().unwrap().is_empty());

@@ -160,19 +160,13 @@ async fn startup_skips_backlogged_aborted_notices_and_ignores_operator_rows() {
         StartSwitch::AlreadyHeld(ID.into())
     );
     assert!(f.store.abort_runner_head_switch(ID, f.now()).unwrap());
-    assert_eq!(
-        f.store
-            .start_runner_head_switch(
-                "operator",
-                HEAD,
-                Some(&f.source),
-                "claude-code",
-                &model(),
-                f.now()
-            )
-            .unwrap(),
-        StartSwitch::Held
-    );
+    f.conn
+        .execute(
+            "INSERT INTO runner_head_harness_switch(switch_id,agent_id,source_binding_json,source_epoch,target_harness,target_model_json,origin,started_at_ms)
+             VALUES('operator',?1,?2,1,'claude-code',?3,'operator',?4)",
+            rusqlite::params![HEAD, serde_json::to_string(&f.source).unwrap(), model().to_string(), f.now()],
+        )
+        .unwrap();
     assert_eq!(
         f.store.app_runner_head_switches_needing_driver().unwrap(),
         vec![ID]

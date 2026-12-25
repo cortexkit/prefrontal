@@ -445,11 +445,6 @@ impl CoreHandler {
                     &manager,
                     Arc::clone(&store),
                 ));
-            background_tasks._handles.push(
-                prefrontal_core_module::harness_move_clients::spawn_operator_stall_notices(
-                    &manager,
-                ),
-            );
             let (wake, worker) = crate::import_run_app::Wake::start(&manager, Arc::clone(&store));
             let _ = background_tasks.import_runs.set(wake);
             background_tasks._handles.push(worker);

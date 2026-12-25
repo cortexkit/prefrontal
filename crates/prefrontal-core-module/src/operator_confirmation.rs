@@ -92,27 +92,19 @@ pub(super) fn summary(
             "Agent Coordination: refetch {provider}'s tools for every running Fonso and worker"
         ));
     }
-    let switch_harness = operation == prefrontal_core_module::runner_head::OP_SWITCH_HARNESS;
-    if operation == agent_registry_ops::OP_SET_PERSONA || switch_harness {
+    if operation == agent_registry_ops::OP_SET_PERSONA {
         if route.surface != RouteSurface::Management
             || operator_app_authority::operator_desktop(route)
-            || (switch_harness && !runner_head_maintenance::terminal_route(route))
         {
             return None;
         }
-        let switch_id = if switch_harness {
-            params["switch_id"].as_str()
-        } else {
-            None
-        };
         let target = params["agent_id"]
             .as_str()
-            .or(switch_id)
             .map(bounded_fact)
             .unwrap_or_else(|| "(unspecified agent)".into());
-        let selection = match params.get(if switch_harness { "harness" } else { "persona" }) {
+        let selection = match params.get("persona") {
             Some(Value::String(name)) => format!(" to {}", bounded_fact(name)),
-            Some(Value::Null) if !switch_harness => " to the default".into(),
+            Some(Value::Null) => " to the default".into(),
             _ => String::new(),
         };
         return Some(format!(
@@ -1130,76 +1122,6 @@ mod tests {
         )
         .await;
         assert_eq!(refused["code"], "operator_carrier_required", "{refused}");
-        module.shutdown().await;
-    }
-
-    #[tokio::test]
-    async fn terminal_runner_head_switch_harness_confirms_but_operator_apps_do_not() {
-        use prefrontal_core_module::runner_head::OP_SWITCH_HARNESS;
-        use subc_protocol::Principal;
-
-        let (handler, _) = crate::bind_identity_tests::initialized_handler_at();
-        let mut module = ModuleHarness::start(
-            |handle| {
-                assert!(handler.inner.confirm_handle.set(handle).is_ok());
-                handler.clone()
-            },
-            [
-                OperatorAnswer::Refused {
-                    refusal: OperatorRefusal::Declined,
-                    reason: "declined".into(),
-                },
-                OperatorAnswer::Confirmed,
-            ],
-        )
-        .await;
-        let terminal = bind(&mut module, 933, Principal::Direct, None).await;
-        let desktop = module
-            .bind_route(operator_app_authority::desktop_bind_request(
-                934,
-                "ck-desktop",
-                "switch",
-            ))
-            .await;
-        let params = json!({
-            "action":"prepare", "agent_id":"unknown-switch-head", "harness":"claude-code",
-            "model":{"provider":"anthropic","model":"synthetic-model"}
-        });
-        let refused = call(&mut module, terminal, OP_SWITCH_HARNESS, params.clone()).await;
-        assert_eq!(refused["code"], "operator_declined", "{refused}");
-        for route in [terminal, desktop] {
-            let reply = call(&mut module, route, OP_SWITCH_HARNESS, params.clone()).await;
-            assert_eq!(reply["code"], "runner_head_switch_no_source", "{reply}");
-        }
-        for (channel, harness) in [(935, "fed-phone:switch"), (936, "fed-app:switch")] {
-            let route = module
-                .bind_route(
-                    RouteBindRequest::new(
-                        RouteHandle::detached(channel, 1),
-                        RouteTarget::ManagementSurface {
-                            module_id: prefrontal_core::MODULE_ID.into(),
-                        },
-                        subc_protocol::BindIdentity::new(harness, "switch"),
-                    )
-                    .with_principal(Principal::Reserved {
-                        module_id: "callosum".into(),
-                    }),
-                )
-                .await;
-            let reply = call(&mut module, route, OP_SWITCH_HARNESS, params.clone()).await;
-            assert_eq!(reply["code"], "runner_head_switch_no_source", "{reply}");
-        }
-        assert_eq!(module.confirm_requests().count(), 2);
-        for (_, request) in module.confirm_requests() {
-            assert_eq!(
-                (request.route_channel, request.route_epoch),
-                (terminal.channel, terminal.epoch)
-            );
-            assert_eq!(
-                request.summary,
-                "Agent Coordination: runner_head.switch_harness unknown-switch-head to claude-code"
-            );
-        }
         module.shutdown().await;
     }
 

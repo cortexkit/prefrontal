@@ -3919,7 +3919,6 @@ impl ManagerRuntime {
             || method == crate::runner_head::OP_SET_MODEL
             || method == crate::runner_head::OP_FLUSH
             || method == crate::runner_head::OP_PENDING_CHANGES
-            || method == crate::runner_head::OP_SWITCH_HARNESS
             || method == crate::runner_head::OP_LOCATE
             || method == crate::runner_head_refresh::OP_REFETCH_ALL
             || method == "attribution.read"
@@ -4461,13 +4460,6 @@ impl ManagerRuntime {
                 code: "not_permitted",
                 message: crate::runner_head_refresh::tool_refetch::OPERATOR_REFUSAL.into(),
             }),
-            crate::runner_head::OP_SWITCH_HARNESS => self
-                .runner_head_switch_harness(params, false)
-                .await
-                .map_err(|error| ManagerOpError {
-                    code: "operator_required",
-                    message: error.message,
-                }),
             crate::flow_wait_resolve::OP => Err(ManagerOpError {
                 code: "sink_principal_refused",
                 message: "sink_principal_refused".into(),

@@ -78,7 +78,7 @@ pub fn seat_and_switch_head(store: &AlfonsoCoreStore, fixture_session: &str) {
     let now = crate::clock::now_ms();
     assert_eq!(
         store
-            .start_runner_head_switch(
+            .start_app_runner_head_switch(
                 id,
                 agent,
                 Some(&source),
@@ -93,6 +93,12 @@ pub fn seat_and_switch_head(store: &AlfonsoCoreStore, fixture_session: &str) {
     assert!(store
         .stage_runner_head_switch(id, &destination, now)
         .unwrap());
+    assert_eq!(
+        store
+            .enter_app_runner_head_switch_postpoint(id, now)
+            .unwrap(),
+        prefrontal_core_store::runner_head::switch_harness::app::AppSwitchPostpoint::Entered
+    );
     assert!(store.authorize_runner_head_switch_start(id).unwrap());
     assert!(store
         .record_runner_head_switch_host_start(
