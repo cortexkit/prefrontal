@@ -1944,7 +1944,7 @@ macro_rules! gather_evidence_manager_tests_items {
         let over_cap = prepare_units(None, "expected-head", snippet_draft("read", "expected-head", &oversized))
             .expect_err("oversized text rejected")
             .to_string();
-        assert!(over_cap.contains("16KiB"), "{over_cap}");
+        assert!(over_cap.contains("16 KiB"), "{over_cap}");
     }
 
     };
