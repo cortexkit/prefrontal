@@ -1,4 +1,4 @@
-# A turn stops because its model list was withdrawn (broca-catalog-withdrawn-v1, pre-tag)
+# A turn stops because its model list was withdrawn (broca-catalog-withdrawn-v1, pre-tag 2)
 
 Model Runner will check before every request to a provider whether its model list is still trusted
 (Model Catalog's signed record). If it isn't, it sends nothing. Built, and still switched off: the

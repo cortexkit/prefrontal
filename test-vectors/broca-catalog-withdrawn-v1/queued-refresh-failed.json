@@ -7,7 +7,7 @@
   "last_run_state": {
     "awaits": {
       "party": "caller",
-      "since_ms": 1798207652618
+      "since_ms": 1798212403000
     },
     "reason": "error",
     "run_id": "due",
@@ -16,7 +16,7 @@
   "result": {
     "awaits": {
       "party": "caller",
-      "since_ms": 1798207652618
+      "since_ms": 1798212403000
     },
     "error": {
       "cause": "model_list_refresh_failed",
@@ -34,13 +34,14 @@
   },
   "send": {
     "reason": "catalog_withdrawn",
+    "run_id": "due",
     "state": "not_delivered",
     "submission_id": "sub-due"
   },
   "status": {
     "awaits": {
       "party": "caller",
-      "since_ms": 1798207652618
+      "since_ms": 1798212403000
     },
     "error": {
       "cause": "model_list_refresh_failed",
@@ -74,7 +75,7 @@
         0
       ],
       {
-        "mid": "g1fd25ebcf44cde53.5",
+        "mid": "g615f5ac2b3e9ed4e.5",
         "type": "message_boundary"
       }
     ],
@@ -84,7 +85,7 @@
         1
       ],
       {
-        "mid": "g1fd25ebcf44cde53.5",
+        "mid": "g615f5ac2b3e9ed4e.5",
         "type": "message_boundary"
       }
     ],
@@ -167,7 +168,7 @@
       {
         "awaits": {
           "party": "caller",
-          "since_ms": 1798207652618
+          "since_ms": 1798212403000
         },
         "error": {
           "cause": "model_list_refresh_failed",
@@ -186,7 +187,7 @@
       {
         "awaits": {
           "party": "caller",
-          "since_ms": 1798207652618
+          "since_ms": 1798212403000
         },
         "reason": "error",
         "retries_used": 0,

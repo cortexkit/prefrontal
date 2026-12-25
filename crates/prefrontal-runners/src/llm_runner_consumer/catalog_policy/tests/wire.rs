@@ -265,6 +265,7 @@ fn a_withdrawal_recorded_by_model_runner_holds_the_turn_and_the_waiting_send() {
         let block = policy.queued_refusal(&sent, &sent, &reply).unwrap();
         assert!(block.proof().spends_send_id());
         assert_eq!(block.send().submission_id.as_deref(), Some("sub-due"));
+        assert_eq!(block.send().run_id.as_deref(), Some("due"));
         assert!(policy.stopped_turn(&sent, &sent, &reply, &facts).is_none());
         let hold = CatalogHold::new("hold".into(), block, 0);
         assert_eq!(hold.kind(), &CatalogHoldKind::Input);

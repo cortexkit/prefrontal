@@ -6,7 +6,7 @@
   "last_run_state": {
     "awaits": {
       "party": "caller",
-      "since_ms": 1798207638958
+      "since_ms": 1798212389981
     },
     "reason": "error",
     "run_id": "r1",
@@ -16,7 +16,7 @@
     "auth_selection": "apikey:deepseek",
     "awaits": {
       "party": "caller",
-      "since_ms": 1798207638958
+      "since_ms": 1798212389981
     },
     "error": {
       "class": "transient",
@@ -43,7 +43,7 @@
           "model": "listed",
           "model_calls": 1,
           "output_tokens": 1,
-          "sent_to_last_content_ms": 12
+          "sent_to_last_content_ms": 16
         }
       ],
       "input_tokens": 1,
@@ -56,7 +56,7 @@
     "auth_selection": "apikey:deepseek",
     "awaits": {
       "party": "caller",
-      "since_ms": 1798207638958
+      "since_ms": 1798212389981
     },
     "error": {
       "class": "transient",
@@ -85,7 +85,7 @@
           "model": "listed",
           "model_calls": 1,
           "output_tokens": 1,
-          "sent_to_last_content_ms": 12
+          "sent_to_last_content_ms": 16
         }
       ],
       "input_tokens": 1,
@@ -111,7 +111,7 @@
         0
       ],
       {
-        "mid": "gab3c898055f7df2d.5",
+        "mid": "g1b31f5355224fc16.5",
         "type": "message_boundary"
       }
     ],
@@ -121,7 +121,7 @@
         1
       ],
       {
-        "mid": "gab3c898055f7df2d.5",
+        "mid": "g1b31f5355224fc16.5",
         "type": "message_boundary"
       }
     ],
@@ -190,7 +190,7 @@
         0
       ],
       {
-        "mid": "gab3c898055f7df2d.11",
+        "mid": "g1b31f5355224fc16.11",
         "type": "message_boundary"
       }
     ],
@@ -217,7 +217,7 @@
         1
       ],
       {
-        "mid": "gab3c898055f7df2d.6",
+        "mid": "g1b31f5355224fc16.6",
         "type": "message_boundary"
       }
     ],
@@ -227,7 +227,7 @@
         0
       ],
       {
-        "mid": "gab3c898055f7df2d.11",
+        "mid": "g1b31f5355224fc16.11",
         "type": "message_boundary"
       }
     ],
@@ -239,7 +239,7 @@
       {
         "awaits": {
           "party": "caller",
-          "since_ms": 1798207638958
+          "since_ms": 1798212389981
         },
         "error": {
           "class": "transient",
@@ -257,7 +257,7 @@
       {
         "awaits": {
           "party": "caller",
-          "since_ms": 1798207638958
+          "since_ms": 1798212389981
         },
         "final_step_finish_reason": "tool_calls",
         "reason": "error",
