@@ -48,6 +48,13 @@ debug = "line-tables-only"
 [profile.test]
 debug = "line-tables-only"
 
+# A store test spends half its processor time in SQLite's parser: opening a store
+# reads the whole schema on several connections and creates triggers. Without
+# optimization such a test takes almost half as much processor time again. The
+# test profile inherits this setting.
+[profile.dev.package.libsqlite3-sys]
+opt-level = 3
+
 # Our large crates are built for size. Measured on Linux x64 on 24 December 2026
 # against the default settings: the program shrinks from 222 to 130 MB and its
 # ZIP from 83 to 48 MB, for about 5% more processor time in pure JSON work and
