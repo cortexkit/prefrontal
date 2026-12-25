@@ -160,9 +160,7 @@ impl WorkService {
         params: Value,
     ) -> Result<Value, ManagerOpError> {
         let task_id = req_str(&params, "backgroundTaskId")?;
-        let mut reply = self
-            .route_task_prompt(Arc::clone(&ports), params, admitted)
-            .await?;
+        let mut reply = self.route_task_prompt(Arc::clone(&ports), params).await?;
         // The runner hands an accepted message over only once the calls it holds
         // for that run have ended, so the answer names them.
         if reply["delivery"] == "accepted_into_run" {
@@ -205,7 +203,6 @@ impl WorkService {
         self: &Arc<Self>,
         ports: Arc<dyn WorkPorts>,
         params: Value,
-        admitted: bool,
     ) -> Result<Value, ManagerOpError> {
         let task_id = req_str(&params, "backgroundTaskId")?;
         if task_id.starts_with("acc_") {
