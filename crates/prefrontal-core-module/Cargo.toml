@@ -5,15 +5,14 @@ edition = "2021"
 license = "MIT"
 publish = false
 build = "build.rs"
-description = "The Prefrontal module: coordinates Alfonso agents and the work, questions, notices, boards and rooms they share, under the CortexKit daemon."
+description = "The Prefrontal module: coordinates Fonsos and the work, questions, notices, boards and rooms they share, under the CortexKit daemon."
 
 # Oldest core release this module supports. The release packager copies it into
 # `release-manifest.json` as `requires_core`, so setup refuses an older core.
-# From 0.25.19 on, a new computer's core recognises CortexKit's own modules and
-# gives them what their manifest asks for, such as the operations a paired phone
-# may call.
+# The macOS package holds the program inside CortexKit.app, which cores from
+# 0.25.36 on can place.
 [package.metadata.release]
-requires_core = "0.25.19"
+requires_core = "0.25.36"
 
 [lib]
 name = "prefrontal_core_module"
