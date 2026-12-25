@@ -21,8 +21,8 @@ pub trait MoveDoor: Send + Sync {
 
 #[derive(Debug)]
 pub struct SealedReadError {
-    pub(crate) error: ErrorBody,
-    pub(crate) cut_item_missing: bool,
+    pub error: ErrorBody,
+    pub cut_item_missing: bool,
 }
 
 impl From<ErrorBody> for SealedReadError {

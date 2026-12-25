@@ -13,6 +13,7 @@ crates/
   prefrontal-base/           work service, head tools
   prefrontal-campaign/       Athena consults, spec campaigns, evidence gathering
   prefrontal-core-module/    ManagerRuntime and the ck-prefrontal binary with its wire ops
+  prefrontal-runtime-tests/  its whole-runtime tests
   prefrontal-test-support/   shared test scratch and helpers
   prefrontal-bus-rig/        NATS acceptance rig
 test-vectors/                published wire samples, pinned by tests
@@ -27,7 +28,7 @@ tests/{bus,docker,grants}/   bus tests, CI tool versions, bus grants
 
 ## Entry points
 
-- `crates/prefrontal-core-module/src/main.rs` registers the wire ops. `ManagerRuntime` in `manager_runtime.rs` holds the store and core's outbound connections, and dispatches the manager ops. Both files are very large; search them.
+- `crates/prefrontal-core-module/src/main.rs` registers the wire ops. `ManagerRuntime` in `manager_runtime.rs` holds the store and core's outbound connections, and dispatches the manager ops. Both are large; search them.
 - `prefrontal-core-module` re-exports the lower crates' modules, so `crate::<module>` paths read the same everywhere. The work and campaign services reach the runtime only through their ports (`task_lifecycle/ports.rs`, `campaign/ports.rs`).
 
 ## Where to add new code
@@ -36,9 +37,9 @@ tests/{bus,docker,grants}/   bus tests, CI tool versions, bus grants
 - **Head tool:** in Rust, listed in `runner_head_tools.rs`.
 - **Prompt text:** heads use personas installed from the catalog. Worker roles are in `crates/prefrontal-core-module/role_base` with a row in `crates/prefrontal-runners/src/persona/role/inventory/rows`, and code-owned worker contract sections are in `contract/sections` beside `inventory`.
 - **Migration:** the next free number in `crates/prefrontal-core-store/migrations`, tested with a representative fixture database first.
-- **New code:** in the lowest crate that can hold it, from `prefrontal-ground` up: campaign code in `prefrontal-campaign`, and only runtime wiring in `prefrontal-core-module`.
-- **A test that needs the whole runtime** (the `runtime()` fixture): `crates/prefrontal-core-module/src/runtime_tests/`, under its area's group. A base test across several modules: `crates/prefrontal-base/src/cross_module_tests/`.
-- **Integration test:** a file in the crate's shared `it` test binary (for core, `crates/prefrontal-core-module/tests/it`) with a `mod` line in its `main.rs`. `scripts/test-binary-fold.py` refuses new standalone test binaries.
+- **New code:** in the lowest crate that fits, from `prefrontal-ground` up: campaign code in `prefrontal-campaign`, and only runtime wiring in `prefrontal-core-module`.
+- **A test that needs the whole runtime** (`runtime()`): `crates/prefrontal-runtime-tests/tests/runtime_tests/`, by area. A base test across modules: `crates/prefrontal-base/src/cross_module_tests/`.
+- **Integration test:** a file in the crate's `it` test binary (for core, `crates/prefrontal-core-module/tests/it`) with a `mod` line in its `main.rs`. `scripts/test-binary-fold.py` refuses new standalone test binaries.
 - **Specification:** a page in `docs/specs`, linked from `docs/README.md`.
 
 ## Conventions

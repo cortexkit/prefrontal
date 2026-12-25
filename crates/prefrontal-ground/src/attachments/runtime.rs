@@ -129,7 +129,7 @@ fn fold_transcript_activity_state(&self, event: &CanonicalEvent, now: i64) {
         self.harness_projection(session_id)
     }
 
-fn harness_projection(&self, session_id: &str) -> Option<Arc<SessionProjection>> {
+pub fn harness_projection(&self, session_id: &str) -> Option<Arc<SessionProjection>> {
         self.harness_sessions
             .lock()
             .expect("harness sessions poisoned")
@@ -193,7 +193,7 @@ fn emit_display_chunk(&self, chunk: DisplayChunk) {
         }
     }
 
-fn flush_display_session(&self, session_id: &str) {
+pub fn flush_display_session(&self, session_id: &str) {
         for chunk in self.core_ctx.display_batcher.drain_session(session_id) {
             self.emit_display_chunk(chunk);
         }
@@ -221,7 +221,7 @@ fn reattach_display_session(&self, session_id: &str) {
         }
     }
 
-fn ingest_llm_runner_display(self: &Arc<Self>, session_id: &str, event: LlmRunnerDisplayEvent) {
+pub fn ingest_llm_runner_display(self: &Arc<Self>, session_id: &str, event: LlmRunnerDisplayEvent) {
         match event {
             LlmRunnerDisplayEvent::Delta {
                 message_id,
@@ -239,7 +239,7 @@ fn ingest_llm_runner_display(self: &Arc<Self>, session_id: &str, event: LlmRunne
         }
     }
 
-fn ingest_display_delta(self: &Arc<Self>, delta: DisplayDeltaIngress) {
+pub fn ingest_display_delta(self: &Arc<Self>, delta: DisplayDeltaIngress) {
         let flush = delta.flush;
         let session_id = delta.session_id.clone();
         let pushed = self.core_ctx.display_batcher.push(delta);

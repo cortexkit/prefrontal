@@ -28,7 +28,9 @@ impl HeadReading {
 
 #[async_trait]
 pub(super) trait RunnerHeadObservationPort: RunnerHeadPort {
-    #[cfg(test)]
+    /// Only this library's own tests call it.
+    #[cfg(any(test, feature = "test-support"))]
+    #[cfg_attr(not(test), allow(dead_code))]
     async fn describe(&self) -> Result<Value, String>;
     async fn head(&self) -> Result<HeadReading, String>;
     async fn subscribe(
@@ -86,7 +88,9 @@ impl RunnerHeadDescribeCache {
         cache
     }
 
-    #[cfg(test)]
+    /// Only this library's own tests call it.
+    #[cfg(any(test, feature = "test-support"))]
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) async fn get_or_try_init(
         &self,
         describe: impl std::future::Future<Output = Result<Value, String>>,
@@ -194,7 +198,7 @@ impl RunnerHeadObservationPort for ScopedRunnerHeadObservationPort {
         HeadReading::decode(value)
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     async fn describe(&self) -> Result<Value, String> {
         self.describe_cache
             .get_or_try_init(async {

@@ -22,6 +22,8 @@ path = "src/lib.rs"
 heap-profile = ["prefrontal-base/heap-profile", "dep:tikv-jemallocator", "dep:tikv-jemalloc-ctl", "dep:jemalloc_pprof"]
 # Integration tests compile the library as a dependency, without cfg(test).
 test-support = [
+    "dep:prefrontal-test-support",
+    "dep:rusqlite",
     "prefrontal-base/test-support",
     "prefrontal-campaign/test-support",
     "prefrontal-core-store/test-support",
@@ -81,6 +83,8 @@ cortexkit-claustrum-client = { workspace = true }
 prefrontal-core = { path = "../prefrontal-core" }
 prefrontal-process = { path = "../prefrontal-process" }
 prefrontal-core-store = { path = "../prefrontal-core-store" }
+prefrontal-test-support = { path = "../prefrontal-test-support", optional = true }
+rusqlite = { workspace = true, optional = true }
 cortexkit-cow = { path = "../cortexkit-cow" }
 arc-swap = { workspace = true }
 libc = { workspace = true }

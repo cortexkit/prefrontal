@@ -6,7 +6,7 @@ use crate::fetch_plan::preflight::{ManifestCache, PreflightError, PreflightPort,
 
 use super::catalog::{EDIT, EXTRA, READ};
 
-pub(crate) const MODULE: &str = "fixture-worker-tools";
+pub const MODULE: &str = "fixture-worker-tools";
 
 const TOOLS: &[(&str, &[&str])] = &[
     ("acceptance_read", &[READ]),
@@ -18,7 +18,7 @@ const TOOLS: &[(&str, &[&str])] = &[
     ("unlisted_preset_tool", &["web.search/v1"]),
 ];
 
-pub(crate) fn catalog(request: &Value) -> Value {
+pub fn catalog(request: &Value) -> Value {
     let excluded = request["params"]["exclude"].as_array();
     let tools = TOOLS
         .iter()
@@ -38,7 +38,7 @@ pub(crate) fn catalog(request: &Value) -> Value {
     json!({"tools": tools})
 }
 
-pub(crate) fn module() -> Value {
+pub fn module() -> Value {
     crate::fetch_plan::capability::module_fixture(MODULE, &catalog(&json!({})))
 }
 
@@ -58,7 +58,7 @@ pub(crate) fn description() -> Value {
     .unwrap()
 }
 
-pub(crate) struct Port;
+pub struct Port;
 type Reply<'a> = Pin<Box<dyn Future<Output = Result<Value, PreflightError>> + Send + 'a>>;
 
 impl PreflightPort for Port {
@@ -73,10 +73,11 @@ impl PreflightPort for Port {
     }
 }
 
-pub(crate) fn preflighter() -> Preflighter<Port> {
+pub fn preflighter() -> Preflighter<Port> {
     Preflighter::new(Arc::new(ManifestCache::new()), Port, "acceptance-machine")
 }
 
+#[cfg(test)]
 pub(crate) fn panelist() -> crate::fetch_plan::capability::ProviderCatalog {
     use crate::fetch_plan::{capability::ProviderCatalog, plan::ComposedTool, preflight::Manifest};
     ProviderCatalog {

@@ -24,11 +24,11 @@ impl ManagerRuntime {
         }
     }
 
-    pub(crate) fn owned_work_ports(self: &Arc<Self>) -> Arc<dyn WorkPorts> {
+    pub fn owned_work_ports(self: &Arc<Self>) -> Arc<dyn WorkPorts> {
         self.clone()
     }
 
-    pub(crate) async fn ensure_worktree_ready_detail(
+    pub async fn ensure_worktree_ready_detail(
         &self,
         task: &ManagerTaskRecord,
         mode: WorktreeReadinessMode,
@@ -37,7 +37,7 @@ impl ManagerRuntime {
             .await
     }
 
-    pub(crate) async fn ensure_worktree_ready_detail_held(
+    pub async fn ensure_worktree_ready_detail_held(
         &self,
         task: &ManagerTaskRecord,
         guard: &WorktreeOpGuard,
@@ -541,8 +541,8 @@ thread_local! {
         std::cell::Cell::new(None);
 }
 
-#[cfg(test)]
-pub(crate) fn set_terminal_cascade_between_drain_and_clear(hook: Option<fn(&ManagerRuntime)>) {
+#[cfg(any(test, feature = "test-support"))]
+pub fn set_terminal_cascade_between_drain_and_clear(hook: Option<fn(&ManagerRuntime)>) {
     TERMINAL_CASCADE_BETWEEN_DRAIN_AND_CLEAR.with(|cell| cell.set(hook));
 }
 
@@ -554,8 +554,8 @@ thread_local! {
         std::cell::Cell::new(None);
 }
 
-#[cfg(test)]
-pub(crate) fn set_cancel_after_live_read(hook: Option<fn(&ManagerRuntime, &str)>) {
+#[cfg(any(test, feature = "test-support"))]
+pub fn set_cancel_after_live_read(hook: Option<fn(&ManagerRuntime, &str)>) {
     CANCEL_AFTER_LIVE_READ.with(|cell| cell.set(hook));
 }
 
@@ -567,8 +567,8 @@ thread_local! {
         std::cell::Cell::new(None);
 }
 
-#[cfg(test)]
-pub(crate) fn set_cancellation_observation_before_cas(hook: Option<fn(&ManagerRuntime, &str)>) {
+#[cfg(any(test, feature = "test-support"))]
+pub fn set_cancellation_observation_before_cas(hook: Option<fn(&ManagerRuntime, &str)>) {
     CANCELLATION_OBSERVATION_BEFORE_CAS.with(|cell| cell.set(hook));
 }
 
@@ -601,8 +601,8 @@ fn run_terminal_cascade_between_drain_and_clear_hook(runtime: &ManagerRuntime) {
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
-    pub(crate) static SETTLEMENT_BEFORE_CLAIM: std::cell::RefCell<Option<Box<dyn FnOnce(&ManagerRuntime, &str)>>> = std::cell::RefCell::new(None);
-    pub(crate) static SETTLEMENT_AFTER_CLAIM: std::cell::RefCell<Option<Box<dyn FnOnce(&ManagerRuntime, &str)>>> = std::cell::RefCell::new(None);
+    pub static SETTLEMENT_BEFORE_CLAIM: std::cell::RefCell<Option<Box<dyn FnOnce(&ManagerRuntime, &str)>>> = std::cell::RefCell::new(None);
+    pub static SETTLEMENT_AFTER_CLAIM: std::cell::RefCell<Option<Box<dyn FnOnce(&ManagerRuntime, &str)>>> = std::cell::RefCell::new(None);
 }
 
 #[cfg(any(test, feature = "test-support"))]

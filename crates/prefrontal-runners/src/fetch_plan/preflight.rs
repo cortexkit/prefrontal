@@ -965,7 +965,7 @@ pub trait PreflightPort: Send + Sync {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-impl<T: PreflightPort> PreflightPort for Arc<T> {
+impl<T: PreflightPort + ?Sized> PreflightPort for Arc<T> {
     fn catalog<'a>(
         &'a self,
         module: &'a str,

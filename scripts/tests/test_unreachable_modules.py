@@ -404,6 +404,35 @@ impl Store {
         unresolved = self.run_gate(files)
         self.assertIn("no `mod` declaration", unresolved.stderr)
 
+    def test_a_test_program_file_without_a_declaration_is_refused(self) -> None:
+        tests = "crates/prefrontal-runtime-tests/tests"
+        files = {
+            "crates/prefrontal-core-module/src/main.rs": "fn main() {}\n",
+            f"{tests}/runner.rs": "mod library;\nmod runtime_tests {\n    mod runner;\n}\n",
+            f"{tests}/others.rs": (
+                "mod library;\nmod runtime_tests {\n"
+                '    #[path = "runner/placed.rs"]\n    mod placed;\n}\n'
+            ),
+            f"{tests}/library/mod.rs": "",
+            f"{tests}/runtime_tests/runner.rs": "mod sends;\n",
+            f"{tests}/runtime_tests/runner/sends.rs": "",
+            f"{tests}/runtime_tests/runner/placed.rs": "",
+            f"{tests}/runtime_tests/area/other.rs": "",
+        }
+        shared = f"duplicate:{tests}/library/mod.rs  # one list of re-exports\n"
+        refused = self.run_gate(files, shared)
+        self.assertNotEqual(refused.returncode, 0, refused.stdout + refused.stderr)
+        self.assertIn("no `mod` declaration", refused.stderr)
+        self.assertIn(f"{tests}/runtime_tests/area/other.rs", refused.stderr)
+        for declared in ("runner.rs", "library/mod.rs", "sends.rs", "placed.rs"):
+            self.assertNotIn(declared, refused.stderr)
+
+        del files[f"{tests}/runtime_tests/area/other.rs"]
+        accepted = self.run_gate(files, shared)
+        self.assertEqual(accepted.returncode, 0, accepted.stdout + accepted.stderr)
+        # A file with tests that two programs declare would run them twice.
+        self.assertIn("declared twice", self.run_gate(files).stderr)
+
     def test_test_only_include_does_not_wire_production(self) -> None:
         result = self.run_gate(self.wiring_fixture(
             '#[cfg(test)]\nmod tests {\n    include!("bridge.rs");\n}'

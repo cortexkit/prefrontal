@@ -101,7 +101,7 @@ pub(crate) fn frozen_core_scope(error: &subc_protocol::ErrorBody) -> Option<Froz
     })
 }
 
-pub(crate) fn archived_session_gone(error: &subc_protocol::ErrorBody) -> bool {
+pub fn archived_session_gone(error: &subc_protocol::ErrorBody) -> bool {
     error.code == "session_released"
         || error.code == "plan_drift"
             && error

@@ -9,7 +9,7 @@ use cortexkit_bus_naming::AccountNames;
 use cortexkit_bus_trait::{BusError, StreamCursor};
 use std::{sync::Arc, time::Duration};
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     pub(crate) static CRASH_AFTER_PRODUCE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     pub(crate) static CRASH_BEFORE_PRODUCE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -107,7 +107,7 @@ pub(crate) async fn consume_one_at<C: StreamCursor>(
         };
     }
     let row = row.unwrap();
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if CRASH_BEFORE_PRODUCE.with(|flag| flag.replace(false)) {
         return Err(BusError::unavailable("simulated crash before peer produce"));
     }
@@ -123,7 +123,7 @@ pub(crate) async fn consume_one_at<C: StreamCursor>(
     if store.bus_produce_peer(agent, delivery).is_err() {
         return call(cursor.nak(backoff(count))).await;
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if CRASH_AFTER_PRODUCE.with(|flag| flag.replace(false)) {
         return Err(BusError::unavailable(
             "simulated crash after peer produce before ack",

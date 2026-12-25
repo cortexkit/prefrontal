@@ -180,7 +180,7 @@ impl ManagerRuntime {
     /// session, make that scope the head's here at a newer epoch, so that the
     /// refused send, which reached nothing, can go out again. Returns whether
     /// the scope changed.
-    pub(crate) fn take_scope_frozen_by_runner(
+    pub fn take_scope_frozen_by_runner(
         &self,
         binding: &RunnerHeadBinding,
         refusal: &ErrorBody,
@@ -277,8 +277,8 @@ impl ManagerRuntime {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) async fn runner_head_send_using(
+    #[cfg(any(test, feature = "test-support"))]
+    pub async fn runner_head_send_using(
         &self,
         agent_id: &str,
         request: Value,
@@ -289,8 +289,8 @@ impl ManagerRuntime {
             .await
     }
 
-    #[cfg(test)]
-    pub(crate) async fn runner_head_send_using_with_context(
+    #[cfg(any(test, feature = "test-support"))]
+    pub async fn runner_head_send_using_with_context(
         &self,
         agent_id: &str,
         request: Value,
@@ -315,7 +315,7 @@ impl ManagerRuntime {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) async fn runner_head_hire_note_using(
+    pub async fn runner_head_hire_note_using(
         &self,
         expected: &RunnerHeadBinding,
         request: Value,
@@ -338,8 +338,8 @@ impl ManagerRuntime {
         .await
     }
 
-    #[cfg(test)]
-    pub(crate) async fn runner_head_catalog_send_using(
+    #[cfg(any(test, feature = "test-support"))]
+    pub async fn runner_head_catalog_send_using(
         &self,
         agent: &str,
         request: Value,

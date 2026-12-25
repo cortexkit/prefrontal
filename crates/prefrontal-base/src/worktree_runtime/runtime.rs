@@ -19,7 +19,7 @@ macro_rules! worktree_runtime_methods {
     () => {
 /// Claim the per-task worktree-op slot; returns None (skip, retry next pass) when the other
     /// path holds it. RAII: dropping the guard releases the slot.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn try_claim_worktree_op(&self, task_id: &str) -> Option<WorktreeOpGuard> {
         claim_worktree_op_slot(&self.worktree_ops_in_flight, task_id)
     }
@@ -1125,7 +1125,7 @@ fn worktree_runtime_continue_cancel_worktree_cleanup_after_abort(&self, intent: 
         delete_branch: bool,
         reason: &'static str,
     ) {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         crate::task_lifecycle::closeout_ordering::scheduled(task_id);
         self.worktree_runtime_schedule_worktree_removal_at(task_id, wt, expected_worktree_version, delete_branch, reason, now_ms(), false);
     }
@@ -1200,7 +1200,7 @@ fn worktree_runtime_continue_cancel_worktree_cleanup_after_abort(&self, intent: 
         let ops = Arc::clone(&self.worktree_ops_in_flight);
         let store = Arc::clone(&self.store);
         let runtime = self.clone();
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let watched_task_id = task_id.clone();
         let removal = tokio::spawn(async move {
             let retry_refusal = Some(retry_attempt.as_ref().map(|attempt| attempt.refusal_handle())
@@ -1318,9 +1318,9 @@ fn worktree_runtime_continue_cancel_worktree_cleanup_after_abort(&self, intent: 
                 tokio::time::sleep(Duration::from_millis(25)).await;
             }
         });
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         record_scheduled_worktree_removal(&watched_task_id, removal);
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         drop(removal);
     }
 
@@ -1466,7 +1466,7 @@ fn worktree_runtime_continue_cancel_worktree_cleanup_after_abort(&self, intent: 
         if resume_branch_cleanup && !matches!(Path::new(&wt_try.path).try_exists(), Ok(false)) {
             return false;
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         crate::task_lifecycle::closeout_ordering::before_removal(&task_id_try, &wt_try);
         let res = if let Some(candidate) = broken.as_ref() {
             if crate::worktree_reclaim::admit_broken_checkout(&config, &task_id_try, &wt_try, Path::new(&wt_try.path)).is_err() { return false; }
@@ -2025,7 +2025,7 @@ pub async fn worktree_runtime_purge_terminal_candidate_caches(
         // only once a removal slot is free, and a busy slot skips to the next pass. The
         // retry record travels with the claim so that a skip records no backoff: the
         // removal never ran, and a backoff would make the next passes skip it too.
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let watched_task_id = candidate.task_id.clone();
         let removal = tokio::spawn(async move {
             let stopped = if admission.special == Some(crate::worktree_reclaim::SpecialReclaim::Detached) {
@@ -2069,9 +2069,9 @@ pub async fn worktree_runtime_purge_terminal_candidate_caches(
                     .await;
             }
         });
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         record_scheduled_worktree_removal(&watched_task_id, removal);
-        #[cfg(not(test))]
+        #[cfg(not(any(test, feature = "test-support")))]
         drop(removal);
     }
 
@@ -2578,7 +2578,7 @@ pub async fn worktree_runtime_purge_terminal_candidate_caches(
                     }
                 },
                 Err(error) => {
-                    #[cfg(test)]
+                    #[cfg(any(test, feature = "test-support"))]
                     {
                         let break_identity = {
                             let mut target = RECLAIM_BRANCH_READY_ERROR_IDENTITY_BREAK
@@ -2602,7 +2602,7 @@ pub async fn worktree_runtime_purge_terminal_candidate_caches(
                     if let Err(identity_error) =
                         crate::disk_truth::revalidate_candidate_identity(&candidate)
                     {
-                        #[cfg(test)]
+                        #[cfg(any(test, feature = "test-support"))]
                         RECLAIM_BRANCH_READY_IDENTITY_REFUSALS
                             .lock()
                             .expect("branch-ready identity refusals poisoned")
@@ -3315,7 +3315,7 @@ async fn requeue_pool_task(&self, task_id: &str) {
             .sum()
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub async fn audit_pool_repository(
         &self,
         repo_root: String,
@@ -3921,7 +3921,7 @@ macro_rules! worktree_runtime_items {
 $crate::worktree_removal_test_seam_items!();
 $crate::worktree_reclaim_test_seam_items!();
 pub use $crate::worktree_runtime::service_items::FinalizeVerdict;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub use $crate::worktree_runtime::service_items::PLAN_WORKTREE_THREAD_RECORDER;
 pub use $crate::worktree_runtime::service_items::{WorktreeMaterialization, WorktreeMaterializeError};
 pub use $crate::worktree_runtime::service_items::WorktreeOpGuard;
@@ -4777,29 +4777,29 @@ fn log_reclaim_stop_at(worktree_path: &str, reason: &str, line: &str, now: i64) 
 
 fn emit_reclaim_stop_log(line: String) {
     eprintln!("{line}");
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     WORKTREE_RECLAIM_STOP_LOGS
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .push(line);
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub static WORKTREE_CAS_INTERFERENCE: Mutex<std::collections::BTreeMap<String, usize>> =
     Mutex::new(std::collections::BTreeMap::new());
 
 $crate::worktree_reclaim_admission_log_items!();
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub static RECLAIM_WIP_COMMIT_FAILURE: Mutex<Option<ForcedReclaimWipCommitFailure>> = Mutex::new(None);
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub static RECLAIM_BRANCH_READY_ERROR_IDENTITY_BREAK: Mutex<Option<String>> = Mutex::new(None);
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub static RECLAIM_BRANCH_READY_IDENTITY_REFUSALS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub struct ForcedReclaimWipCommitFailure {
     pub path: String,
     pub remaining: usize,
@@ -4807,7 +4807,7 @@ pub struct ForcedReclaimWipCommitFailure {
 }
 
 fn commit_reclaim_worktree_changes(worktree_path: &str, task_id: &str, base_sha: &str) -> crate::worktree::WipCommitOutcome {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     {
         let mut forced = RECLAIM_WIP_COMMIT_FAILURE
             .lock()
@@ -4837,7 +4837,7 @@ fn commit_reclaim_worktree_changes(worktree_path: &str, task_id: &str, base_sha:
 /// Production builds compile this helper to a no-op, while focused tests can force a real Lost
 /// outcome without relying on scheduler timing.
 fn maybe_interfere_worktree_cas(_store: &AlfonsoCoreStore, _task_id: &str) {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if {
         let mut remaining = WORKTREE_CAS_INTERFERENCE.lock().unwrap();
         let count = remaining.get_mut(_task_id);
@@ -4883,7 +4883,7 @@ fn carry_recorded_worktree_tip(
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub static FAIL_AFTER_TASK_TIP_RECORD: Mutex<Option<String>> = Mutex::new(None);
 
 /// Commit the observed tip to the store, then keep the object reachable, before
@@ -4924,7 +4924,7 @@ fn preserve_task_tip_before_branch_deletion(
         WorktreeCasOutcome::Applied { new_version } => *expected_worktree_version = new_version,
         WorktreeCasOutcome::Lost { .. } => return Err("tip recording lost its worktree fence; branch retained".into()),
     }
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     {
         let mut target = FAIL_AFTER_TASK_TIP_RECORD.lock().expect("tip record hook poisoned");
         if target.as_deref() == Some(task_id) {
@@ -5268,7 +5268,7 @@ impl TerminalCachePass {
     /// Sample processes only after the caller has acquired the cleanup slot and moved off workers.
     fn begin(config: &crate::worktree::WorktreesConfig, slot: tokio::sync::OwnedSemaphorePermit) -> Self {
         let limits = &config.build_output_cleanup;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         observe_terminal_cache_pass(config);
         Self {
             _slot: slot,
@@ -5299,7 +5299,7 @@ impl TerminalCachePass {
         mode: TerminalCachePurgeMode,
     ) -> (CachePurgeAttempt, Option<crate::disk_truth::DiskTruthCandidate>) {
         self.visited += 1;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         observe_terminal_cache_pass(&config);
         let _guard = guard;
         // The task may have been restarted, and even finished again, after this pass chose
@@ -5321,7 +5321,7 @@ impl TerminalCachePass {
             mode,
             &self.processes,
         );
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         observe_terminal_cache_purge(&task_id, TerminalCachePurgeStage::Finished);
         (attempt, candidate)
     }
@@ -5330,7 +5330,7 @@ impl TerminalCachePass {
 #[derive(Default)]
 struct CachePurgeAttempt {
     bytes: u64,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     removed: usize,
     retry: Option<crate::worktree_runtime::cache_timer::CachePurgeRetry>,
 }
@@ -5392,7 +5392,7 @@ pub fn terminal_worktree_cache_purge_due(
             || now.saturating_sub(task.completed_at.unwrap_or(0).max(task.time_updated)) >= window)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 /// Return the number of removed roots so tests do not mistake a zero free-space delta for a skip.
 pub fn purge_terminal_worktree_caches_for_task(
     store: &AlfonsoCoreStore,
@@ -5519,7 +5519,7 @@ fn purge_terminal_worktree_cache_attempt(
             (inactive, review)
         }
     };
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     observe_terminal_cache_purge(task_id, TerminalCachePurgeStage::BeforeClaim);
     let claimed_version = match store.claim_terminal_worktree_cache_purge(
         task_id,
@@ -5534,7 +5534,7 @@ fn purge_terminal_worktree_cache_attempt(
         Ok(WorktreeCasOutcome::Applied { new_version }) => new_version,
         Ok(WorktreeCasOutcome::Lost { .. }) | Err(_) => return skipped("claim", "claim_cas_lost", "cache claim lost its version fence or store failed"),
     };
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     observe_terminal_cache_purge(task_id, TerminalCachePurgeStage::AfterClaim);
     if crate::disk_truth::revalidate_candidate_identity(candidate).is_err() {
         return skipped("identity", "identity_changed", "identity changed after cache claim");
@@ -5584,7 +5584,7 @@ fn purge_terminal_worktree_cache_attempt(
     }
     CachePurgeAttempt {
         bytes: result.bytes_reclaimed,
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         removed: result.deletions.len(),
         retry: result.retry.then_some(CachePurgeRetry::Backoff),
     }
@@ -6307,7 +6307,7 @@ pub fn should_log_changeable_worktree_reclaim_refusal(path: &Path, reason: &str)
 /// path/reason pair for `CHANGEABLE_REFUSAL_RELOG_AFTER_MS`.
 fn log_changeable_worktree_reclaim_refusal(path: &Path, task_id: Option<&str>, reason: &str) {
     if should_log_changeable_worktree_reclaim_refusal(path, reason) {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         WORKTREE_RECLAIM_DEFERRED_LOGS
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -6462,7 +6462,7 @@ fn log_worktree_reclaim_settled(
         worktree.path, task_id
     );
     eprintln!("[{PREFRONTAL_MODULE_ID}] INFO: {message}");
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     WORKTREE_RECLAIM_SETTLEMENT_LOGS
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -6674,11 +6674,11 @@ fn log_removed_checkout_files(task_id: &str, paths: &[String]) {
     let groups = directories.into_iter().map(|(directory, count)| format!("{directory} ({count} paths)")).collect::<Vec<_>>();
     let line = format!("[{PREFRONTAL_MODULE_ID}] INFO: removing uncommitted files of released task {task_id}: {}", listed_leftover_paths(&groups));
     eprintln!("{line}");
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     WORKTREE_REMOVED_CHECKOUT_FILES_LOGS.lock().unwrap().push(line);
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub static WORKTREE_REMOVED_CHECKOUT_FILES_LOGS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 fn save_leftovers_patch_for_task(

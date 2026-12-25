@@ -243,7 +243,7 @@ macro_rules! worker_liveness_items {
         use $crate::worker_liveness::service_items::DEAD_OPEN_SUSTAINED_MS;
         use $crate::worker_liveness::service_items::FAILURE_DETAIL_STALE_MS;
         use $crate::worker_liveness::service_items::LIVENESS_PROBE_CONCURRENCY;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         pub use $crate::worker_liveness::service_items::LIVENESS_TRANSCRIPT_TEST_GATES;
         use $crate::worker_liveness::service_items::MAX_STALL_NUDGE_ATTEMPTS;
         use $crate::worker_liveness::service_items::OPEN_ASSISTANT_DEFER_MAX_MS;

@@ -3,7 +3,7 @@ use prefrontal_core::manager::substrate::WorkerPlacement;
 use prefrontal_core_store::runner_head::RunnerHeadBinding;
 
 impl ManagerRuntime {
-    pub(crate) async fn runner_head_fresh_session_using(
+    pub async fn runner_head_fresh_session_using(
         &self,
         params: Value,
         backend: &dyn RunnerHeadStartBackend,

@@ -72,8 +72,6 @@ pub struct SubcPreflightPort {
     /// other's request with "route closed by close_handle"; the last user
     /// closes it instead.
     route_users: RouteUsers,
-    #[cfg(test)]
-    launch_nonce_override: Option<String>,
     #[cfg(any(test, feature = "test-support"))]
     pub test_scoped_call: Option<
         Box<
@@ -100,8 +98,6 @@ impl SubcPreflightPort {
             head_scope: None,
             startup_deadline: None,
             route_users: RouteUsers::default(),
-            #[cfg(test)]
-            launch_nonce_override: None,
             #[cfg(any(test, feature = "test-support"))]
             test_scoped_call: None,
             #[cfg(any(test, feature = "test-support"))]

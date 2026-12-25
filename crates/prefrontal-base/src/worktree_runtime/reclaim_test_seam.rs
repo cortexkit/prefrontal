@@ -6,15 +6,15 @@
 #[macro_export]
 macro_rules! worktree_reclaim_test_seam_items {
     () => {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         pub static RECLAIM_POST_CACHE_PURGE_EDIT: Mutex<Option<String>> = Mutex::new(None);
 
         /// Task id whose candidate gets a transient immediate entry (created, then deleted) after the
         /// sweep's witness, the way macOS Spotlight's importer touches a freshly written directory.
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         pub static RECLAIM_POST_WITNESS_TRANSIENT_ENTRY: Mutex<Option<String>> = Mutex::new(None);
 
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         fn inject_post_witness_transient_entry(
             candidates: &[crate::disk_truth::DiskTruthCandidate],
         ) {
@@ -46,7 +46,7 @@ macro_rules! worktree_reclaim_test_seam_items {
             );
         }
 
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         fn inject_post_cache_purge_edit(candidates: &[crate::disk_truth::DiskTruthCandidate]) {
             let mut target = RECLAIM_POST_CACHE_PURGE_EDIT.lock().unwrap();
             let Some(candidate) = candidates

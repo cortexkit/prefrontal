@@ -3975,11 +3975,6 @@ impl LlmRunnerConsumer {
         result
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn with_test_launch_nonce(self) -> Self {
-        self
-    }
-
     /// Find where a send went without treating queue admission as a run.
     /// Prefer read-only session.send_status when advertised. Older runners are queried
     /// by repeating the immutable send id and request; their WAL preserves it.

@@ -92,7 +92,7 @@ fn now_ms() -> i64 {
         .unwrap_or_default()
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// Set by a test to simulate core dying just before room delivery runs:
     /// the next handled announcement returns without being settled.
@@ -100,10 +100,10 @@ thread_local! {
 }
 
 /// Error returned when the simulated crash point is reached.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) const SIMULATED_CRASH: &str = "simulated crash before room delivery";
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     /// Set by a test to make the next room delivery take at least this long,
     /// standing in for a delivery that waits on slow prompt sends.
@@ -239,15 +239,15 @@ pub(crate) async fn consume_one_paced<C: StreamCursor>(
     };
     let caller = announced_caller(&msg_id, row.context_json.as_deref());
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if CRASH_BEFORE_DELIVERY.with(|crash| crash.replace(false)) {
         return Err(BusError::unavailable(SIMULATED_CRASH));
     }
     let room_id = event.room_id.clone();
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     let stall = DELIVERY_STALL.with(|stall| stall.replace(Duration::ZERO));
     let delivery = async {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if !stall.is_zero() {
             tokio::time::sleep(stall).await;
         }

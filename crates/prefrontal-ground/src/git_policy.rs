@@ -315,6 +315,7 @@ pub mod tests {
                     .or_else(|| test.strip_prefix("prefrontal_base::"))
                     .or_else(|| test.strip_prefix("prefrontal_runners::"))
                     .or_else(|| test.strip_prefix("prefrontal_ground::"))
+                    .or_else(|| test.strip_prefix("lifecycle::"))
                     .unwrap_or(test),
                 "--nocapture",
             ])

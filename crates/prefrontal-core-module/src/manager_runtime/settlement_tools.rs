@@ -7,7 +7,7 @@ impl ManagerRuntime {
     /// typed code directing the caller to `reject`. On success, stamp `finalized_at` to refuse future prompts,
     /// schedule the heavy worktree+branch removal in the background (the caller is not blocked on
     /// rm -rf of GBs), and record the evaluation. Mirrors TS `finalizeTask`.
-    pub(crate) async fn work_settle_op(&self, params: Value) -> Result<Value, ManagerOpError> {
+    pub async fn work_settle_op(&self, params: Value) -> Result<Value, ManagerOpError> {
         self.work_settle_as(params, None).await
     }
 
@@ -90,7 +90,7 @@ impl ManagerRuntime {
     /// Discard a terminal task the owner does not want to keep. This removes its
     /// checkout and branch, including unmerged commits, and prevents new prompts.
     /// The evaluation and result snapshot remain available.
-    pub(crate) async fn discard_op(&self, params: Value) -> Result<Value, ManagerOpError> {
+    pub async fn discard_op(&self, params: Value) -> Result<Value, ManagerOpError> {
         self.discard_as(params, None).await
     }
 
@@ -104,7 +104,7 @@ impl ManagerRuntime {
             .await
     }
 
-    pub(crate) async fn work_restamp_op(&self, params: Value) -> Result<Value, ManagerOpError> {
+    pub async fn work_restamp_op(&self, params: Value) -> Result<Value, ManagerOpError> {
         self.work
             .task_lifecycle_work_restamp_op(self.work_context().ports, params)
             .await

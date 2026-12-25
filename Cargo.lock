@@ -3581,6 +3581,60 @@ dependencies = [
 ]
 
 [[package]]
+name = "prefrontal-runtime-tests"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "blake3",
+ "chrono",
+ "cortexkit-bus-inmemory",
+ "cortexkit-bus-naming",
+ "cortexkit-bus-trait",
+ "cortexkit-claustrum-client",
+ "cortexkit-doctor-conformance",
+ "cortexkit-presence",
+ "cortexkit-push-seal",
+ "cortexkit-role-agent-data",
+ "cortexkit-role-agent-inbox",
+ "cortexkit-role-compaction",
+ "cortexkit-role-llm-runner",
+ "cortexkit-role-llm-runner-conformance",
+ "cortexkit-role-routing",
+ "cortexkit-role-step-transform-provider",
+ "cortexkit-role-tool-display",
+ "cortexkit-role-tool-provider",
+ "cortexkit-session-description",
+ "cortexkit-store-types",
+ "futures-util",
+ "glob",
+ "image",
+ "jsonschema",
+ "libc",
+ "prefrontal-base",
+ "prefrontal-campaign",
+ "prefrontal-core",
+ "prefrontal-core-module",
+ "prefrontal-core-store",
+ "prefrontal-process",
+ "prefrontal-test-support",
+ "proc-macro2",
+ "quote",
+ "rand_core 0.6.4",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "subc-client-rs",
+ "subc-protocol",
+ "subc-transport",
+ "syn 2.0.118",
+ "tempfile",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "prefrontal-test-support"
 version = "0.1.0"
 dependencies = [

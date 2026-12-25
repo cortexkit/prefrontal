@@ -20,7 +20,7 @@ The model selects relevant locations and reports gaps, while the module reads sn
 | Admission | The consult driver skips gather when the executed plan does not request it, when gathering is complete, or when fallback marked it failed. Included files are checked against the panel package ceiling before a gather attempt is prepared. (`crates/prefrontal-campaign/src/gather_evidence/runtime.rs`) |
 | Route | The module selects an explore-class Broca route with workload `sidekick.gather` and consumer `prefrontal-core.athena.gather`. (`crates/prefrontal-campaign/src/gather_evidence/runtime.rs`) |
 | Exploration | The module obtains the evidence read root and the Agent Foundational Toolkit (AFT) read-tool catalog. It refuses an empty catalog rather than launching without repository tools. Spec gathers use their pinned role material. (`crates/prefrontal-campaign/src/gather_evidence/runtime.rs`) |
-| Final decode | The gather reply supplies pointers, not pasted code. Ingestion resolves snippet bytes and publishes accepted Evidence IR with the gather-completion marker. (`crates/prefrontal-campaign/src/gather_prompt.rs`, `crates/prefrontal-core-module/src/runtime_tests/spec_campaign/gather_evidence.rs`) |
+| Final decode | The gather reply supplies pointers, not pasted code. Ingestion resolves snippet bytes and publishes accepted Evidence IR with the gather-completion marker. (`crates/prefrontal-campaign/src/gather_prompt.rs`, `crates/prefrontal-runtime-tests/tests/runtime_tests/spec_campaign/gather_evidence.rs`) |
 | Render | Superseded units are removed and live units are sorted before rendering provenance, evidence sections, and coverage. (`crates/prefrontal-core/src/evidence/render.rs`, `render_package`) |
 | Recovery | Failed or dead gather attempts may receive a rerouted successor while `attempt_n < 3`; otherwise the driver applies attempt fallback. (`crates/prefrontal-campaign/src/gather_evidence/runtime.rs`) |
 
@@ -79,18 +79,18 @@ Gather is a consult-driver phase, not an agent-facing gather tool. The model-fac
 
 ## Failure behavior
 
-- A pointed snippet outside the gather root, from an undeclared source tool, with the wrong head, or beyond input limits is refused before append. (`crates/prefrontal-campaign/src/gather_evidence/seams.rs`, `crates/prefrontal-core-module/src/runtime_tests/spec_campaign/gather_evidence.rs`)
+- A pointed snippet outside the gather root, from an undeclared source tool, with the wrong head, or beyond input limits is refused before append. (`crates/prefrontal-campaign/src/gather_evidence/seams.rs`, `crates/prefrontal-runtime-tests/tests/runtime_tests/spec_campaign/gather_evidence.rs`)
 - An unmeetable gather budget terminalizes the consult with `package_budget_unmeetable`. Failed or dead attempts follow the bounded successor/fallback path. (`crates/prefrontal-campaign/src/gather_evidence/runtime.rs`)
 
 ## Test evidence
 
 - `unit_wire_uses_snake_case_kind_and_camel_case_fields` pins the Evidence IR wire spellings. (`crates/prefrontal-core/src/evidence/types.rs`)
-- `consult_gather_final_json_publishes_atomically_and_replays_once` pins accepted Evidence IR publication and replay without a second append. (`crates/prefrontal-core-module/src/runtime_tests/spec_campaign/gather_evidence.rs`)
-- `pointed_single_oversize_line_is_truncated_once_with_marker` and `deterministic_snippet_reads_use_token_budget_with_a_hard_line_guard` pin mechanical clipping. (`crates/prefrontal-core-module/src/runtime_tests/spec_campaign/gather_evidence.rs`)
+- `consult_gather_final_json_publishes_atomically_and_replays_once` pins accepted Evidence IR publication and replay without a second append. (`crates/prefrontal-runtime-tests/tests/runtime_tests/spec_campaign/campaign_scaffolding.rs`)
+- `pointed_single_oversize_line_is_truncated_once_with_marker` and `deterministic_snippet_reads_use_token_budget_with_a_hard_line_guard` pin mechanical clipping. (`crates/prefrontal-runtime-tests/tests/runtime_tests/spec_campaign/gather_evidence.rs`)
 - `snippet_cut_by_mechanical_limit_renders_marker_and_uncut_snippet_does_not`, `trailing_newline_full_file_snippet_renders_complete_extent`, and `legacy_snippet_without_completeness_renders_unverified_extent` pin extent language. (`crates/prefrontal-core/src/evidence/render.rs`)
 - `degraded_render_names_failed_root_and_removes_trust_footer` pins degraded-package honesty. (`crates/prefrontal-core/src/evidence/render.rs`)
 - `active_prompt_uses_single_json_contract_without_record_tool` and `consult_gather_prompt_shows_a_shape_the_decoder_accepts` pin the final pointer-object contract. `consult_gather_prompt_states_the_ceiling_it_is_rendered_with` pins the prompt's budget statement. (`crates/prefrontal-campaign/src/gather_prompt.rs`)
-- `ingest_gather_final_output_merges_overlapping_snippets_into_one_unit` pins overlapping-range consolidation before render. (`crates/prefrontal-core-module/src/runtime_tests/spec_campaign/gather_evidence.rs`)
+- `ingest_gather_final_output_merges_overlapping_snippets_into_one_unit` pins overlapping-range consolidation before render. (`crates/prefrontal-runtime-tests/tests/runtime_tests/spec_campaign/gather_evidence.rs`)
 
 ## Operational notes
 

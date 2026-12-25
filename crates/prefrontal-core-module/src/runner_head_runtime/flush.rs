@@ -76,7 +76,7 @@ impl ManagerRuntime {
         self.runner_head_flush_using(params, operator, self).await
     }
 
-    pub(crate) async fn runner_head_flush_using(
+    pub async fn runner_head_flush_using(
         &self,
         params: Value,
         operator: bool,

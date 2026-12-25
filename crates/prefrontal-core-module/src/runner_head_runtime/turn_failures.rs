@@ -413,7 +413,7 @@ impl RunnerHeadSubscription {
                 .map_err(|e| e.to_string())?;
         }
         if let Some(message) = &result.final_message {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             self.turn_complete_stamps
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let decision = runtime

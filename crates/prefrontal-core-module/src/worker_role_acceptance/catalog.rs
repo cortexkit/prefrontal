@@ -11,15 +11,16 @@ use crate::catalog_consumer::{CatalogConsumer, CHECK_OP};
 use crate::catalog_generation::{CatalogPin, CatalogRefusal};
 use crate::manager_runtime::ManagerRuntime;
 
-pub(crate) const MASON: &str = "prefrontal/worker.swe@1";
+pub const MASON: &str = "prefrontal/worker.swe@1";
 pub(crate) const READER: &str = "prefrontal/reader@1";
+#[cfg(test)]
 pub(crate) const PANELIST: &str = "prefrontal/panelist@1";
 pub(crate) const READ: &str = "code.read/v1";
 pub(crate) const EDIT: &str = "code.edit/v1";
 pub(crate) const EXTRA: &str = "plugin:test.worker/v1";
 
 #[derive(Default)]
-pub(crate) struct Wire {
+pub struct Wire {
     install: Mutex<InstallReply>,
     blobs: BTreeMap<String, Vec<u8>>,
 }
@@ -50,7 +51,7 @@ impl CatalogWire for Wire {
 }
 
 impl Wire {
-    pub(crate) fn set_install(&self, id: &str, pins: &[CatalogPin]) {
+    pub fn set_install(&self, id: &str, pins: &[CatalogPin]) {
         let locked = pins
             .iter()
             .map(|pin| {
@@ -93,7 +94,7 @@ impl Wire {
         })).unwrap()
     }
 
-    pub(crate) fn worker(&mut self, name: &str, contract: &str, prompt: &str) -> CatalogPin {
+    pub fn worker(&mut self, name: &str, contract: &str, prompt: &str) -> CatalogPin {
         let mut tags = vec![READ, EXTRA];
         if contract == MASON {
             tags.push(EDIT);
@@ -109,7 +110,7 @@ impl Wire {
         )
     }
 
-    pub(crate) fn attach(
+    pub fn attach(
         self: &Arc<Self>,
         rt: &ManagerRuntime,
         root: &ScratchDir,
@@ -146,7 +147,7 @@ pub(crate) fn generation(id: &str, pins: &[CatalogPin]) -> Value {
         "pin_digest":digest(id.as_bytes()),"created_at_ms":100,"activated_at_ms":200})
 }
 
-pub(crate) async fn check_install(
+pub async fn check_install(
     consumer: &CatalogConsumer,
     pins: &[CatalogPin],
 ) -> Result<Value, CatalogRefusal> {

@@ -1,7 +1,5 @@
 use super::*;
-
-#[path = "runtime_tests/others/say_push.rs"]
-mod say;
+use crate::test_runtime::push_redispatch::plaintext;
 
 #[tokio::test]
 async fn system_stall_minute_pass_schedules_attention_and_resolves_without_withdrawal() {
@@ -299,10 +297,6 @@ fn notice(rig: &Rig, sender: &str, key: &str, severity: &str, title: &str, now: 
         .unwrap()
         .unwrap()
         .id
-}
-
-fn plaintext(submission: &PushSubmission) -> Value {
-    open_v2(submission, MAC_SENDER_PK)
 }
 
 fn mute(rig: &Rig, sender: &str) {

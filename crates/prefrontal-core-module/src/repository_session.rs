@@ -134,7 +134,7 @@ impl ManagerRuntime {
         )
     }
 
-    pub(crate) async fn repository_session_payload(
+    pub async fn repository_session_payload(
         &self,
         root: &Path,
         consumer: &LlmRunnerConsumer,
@@ -320,9 +320,28 @@ impl ManagerRuntime {
         })
     }
 
-    /// Asks providers under the attempt's own scope.
-    #[cfg(not(test))]
+    #[cfg(not(any(test, feature = "test-support")))]
     fn seat_port(
+        &self,
+        attempt: &LlmAttemptRecord,
+    ) -> Result<crate::fetch_plan::production::SubcPreflightPort, String> {
+        self.scoped_seat_port(attempt)
+    }
+
+    /// Tests have no daemon and read a recorded catalog. The built program asks
+    /// the providers even in a test build.
+    #[cfg(any(test, feature = "test-support"))]
+    fn seat_port(&self, attempt: &LlmAttemptRecord) -> Result<Arc<dyn PreflightPort>, String> {
+        if prefrontal_base::test_mode::active() {
+            return Ok(Arc::new(ReaderFixture(include_str!(
+                "../tests/fixtures/repository-reader-catalog.json"
+            ))));
+        }
+        Ok(Arc::new(self.scoped_seat_port(attempt)?))
+    }
+
+    /// Asks providers under the attempt's own scope.
+    fn scoped_seat_port(
         &self,
         attempt: &LlmAttemptRecord,
     ) -> Result<crate::fetch_plan::production::SubcPreflightPort, String> {
@@ -343,19 +362,12 @@ impl ManagerRuntime {
                 .attributes,
         }))
     }
-
-    #[cfg(test)]
-    fn seat_port(&self, _: &LlmAttemptRecord) -> Result<ReaderFixture, String> {
-        Ok(ReaderFixture(include_str!(
-            "../tests/fixtures/repository-reader-catalog.json"
-        )))
-    }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 struct ReaderFixture(&'static str);
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl PreflightPort for ReaderFixture {
     fn catalog<'a>(
         &'a self,
@@ -419,7 +431,7 @@ impl PreflightPort for ReaderFixture {
 
 /// Use only the provider's advertised reader preset. Provider-owned text and
 /// schemas come from that catalog; no fallback can grant editing or shell tools.
-pub(crate) async fn repository_item(
+pub async fn repository_item(
     port: &impl PreflightPort,
     provider: &str,
     root: &Path,

@@ -156,7 +156,7 @@ pub async fn ingest_canonical_event(
 
     /// The reply budget for one launch; tests that are not about launch latency raise it.
     fn launch_reply_budget_ms(&self) -> u64 {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         {
             let override_ms = self
                 .launch_reply_budget_ms

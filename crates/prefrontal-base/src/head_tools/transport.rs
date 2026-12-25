@@ -38,8 +38,6 @@ pub struct SubcPort {
     consumer: Arc<AsyncMutex<Option<Arc<CatalogConsumer>>>>,
     plugin_grants: Option<Box<PluginGrants>>,
     pub route_log: RouteLog,
-    #[cfg(any(test, feature = "test-support"))]
-    launch_nonce_override: Option<String>,
 }
 
 fn worker_run_refusal(module: &str, context: &RelayContext, mut refusal: ErrorBody) -> ErrorBody {
@@ -90,8 +88,6 @@ impl SubcPort {
             consumer: Arc::new(AsyncMutex::new(None)),
             plugin_grants: None,
             route_log: RouteLog::default(),
-            #[cfg(any(test, feature = "test-support"))]
-            launch_nonce_override: None,
         }
     }
 
@@ -111,12 +107,6 @@ impl SubcPort {
             + 'static,
     ) -> Self {
         self.plugin_grants = Some(Box::new(read));
-        self
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn with_launch_nonce(mut self, nonce: &str) -> Self {
-        self.launch_nonce_override = Some(nonce.into());
         self
     }
 

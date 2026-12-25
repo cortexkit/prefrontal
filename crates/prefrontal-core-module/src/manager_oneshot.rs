@@ -2,7 +2,7 @@ use super::ManagerRuntime;
 use crate::llm_runner_consumer::oneshot::{LlmOneshotOutcome, LlmOneshotParams};
 
 impl ManagerRuntime {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub async fn llm_oneshot<F>(&self, params: LlmOneshotParams, cancelled: F) -> LlmOneshotOutcome
     where
         F: std::future::Future<Output = ()>,

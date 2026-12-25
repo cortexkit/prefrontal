@@ -4,7 +4,7 @@ use crate::{manager_runtime::ManagerRuntime, scenario::refuse};
 
 impl ManagerRuntime {
     /// The runner binding of a scenario probe, also when its last start was refused.
-    pub(crate) fn scenario_probe(
+    pub fn scenario_probe(
         &self,
         agent_id: &str,
     ) -> Result<prefrontal_core_store::runner_head::RunnerHeadBinding, ErrorBody> {

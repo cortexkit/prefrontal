@@ -5,6 +5,6 @@
 //! can invoke only named operations; it cannot borrow the registry lock or
 //! inspect registrations directly.
 
-pub(crate) use prefrontal_campaign::spec::spend;
+pub use prefrontal_campaign::spec::spend;
 
-pub(crate) use prefrontal_campaign::spec::*;
+pub use prefrontal_campaign::spec::*;

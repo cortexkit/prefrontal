@@ -315,7 +315,7 @@ fn sources(path: &Path, files: &mut Vec<PathBuf>) {
         let path = entry.unwrap().path();
         let name = path.file_name().unwrap().to_string_lossy();
         if path.is_dir() {
-            if !matches!(name.as_ref(), "tests" | "runtime_tests") {
+            if !matches!(name.as_ref(), "tests" | "runtime_tests" | "test_runtime") {
                 sources(&path, files);
             }
         } else if path.extension().is_some_and(|ext| ext == "rs")

@@ -98,8 +98,7 @@ async fn serve(
 }
 
 fn port(path: &Path, scope: &HeadScope) -> SubcPreflightPort {
-    let mut port = SubcPreflightPort::new(path).with_head_scope(scope.clone());
-    port.launch_nonce_override = Some("nonce-core".into());
+    let port = SubcPreflightPort::new(path).with_head_scope(scope.clone());
     port
 }
 

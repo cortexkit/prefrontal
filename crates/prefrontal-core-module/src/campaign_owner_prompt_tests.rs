@@ -1365,7 +1365,7 @@ mod campaign_owner_prompt {
     /// Every production function in the workspace's `crates/*/src` trees that
     /// writes an ask, as sorted `<file>::<function>` keys. Files that hold only
     /// tests by naming convention (`tests.rs`, `*_tests.rs`, or anything under a
-    /// `tests` or `runtime_tests` directory) are skipped; a test file that breaks the convention
+    /// `tests`, `runtime_tests` or `test_runtime` directory) are skipped; a test file that breaks the convention
     /// surfaces as an unclassified writer rather than hiding one.
     fn discover_ask_writers(workspace: &Path) -> Vec<String> {
         fn walk(dir: &Path, files: &mut Vec<std::path::PathBuf>) {
@@ -1373,7 +1373,7 @@ mod campaign_owner_prompt {
                 let path = entry.unwrap().path();
                 let name = path.file_name().unwrap().to_string_lossy().into_owned();
                 if path.is_dir() {
-                    if !matches!(name.as_str(), "tests" | "runtime_tests") {
+                    if !matches!(name.as_str(), "tests" | "runtime_tests" | "test_runtime") {
                         walk(&path, files);
                     }
                 } else if name.ends_with(".rs") && name != "tests.rs" && !name.ends_with("_tests.rs") {

@@ -32,7 +32,7 @@ impl ManagerRuntime {
         .await
     }
 
-    pub(crate) async fn agent_set_persona_using<F>(
+    pub async fn agent_set_persona_using<F>(
         &self,
         params: Value,
         operator: Option<&str>,

@@ -132,7 +132,7 @@ A clean `FOLD_AND_MINT` with `mint: owner` opens the existing owner-loop ask rat
 
 ### Round member and aggregator contracts
 
-The member system role requires an independent, adversarial review of the frozen draft and evidence, and the reply contract is a typed finding set rather than an edited document. (`crates/prefrontal-campaign/src/spec/campaign/prompt_consts.rs`, `crates/prefrontal-core-module/src/runtime_tests/spec_campaign/spec.rs`)
+The member system role requires an independent, adversarial review of the frozen draft and evidence, and the reply contract is a typed finding set rather than an edited document. (`crates/prefrontal-campaign/src/spec/campaign/prompt_consts.rs`, `crates/prefrontal-runtime-tests/tests/runtime_tests/spec_campaign/spec.rs`)
 
 The aggregator receives the current fold, rulings, member replies, convergence instructions, and a machine slice-plan obligation; the stable role prompt and per-round user material are built separately. (`crates/prefrontal-campaign/src/spec/runtime.rs`)
 
@@ -276,13 +276,13 @@ The module's self-diagnosis operation, `diagnostics.findings`, reports failed co
 
 ## Test evidence
 
-- `draft_root_not_in_project_is_refused_at_fire`, `campaign_root_pins_evidence_and_gathers_in_that_root`, `campaign_root_governs_slice_cut_fence_and_settle`, and `spec_refire_inherits_the_source_campaign_root` pin the campaign root: fire admission, evidence and gather, fence, cut and settle, and refire inheritance. (`crates/prefrontal-core-module/src/runtime_tests/spec_campaign/spec.rs`)
-- `draft_evidence_include_freezes_an_ignored_reference_file_for_every_reader`, `draft_evidence_include_refusals_name_the_path_and_record_nothing`, and `spec_refire_inherits_or_replaces_the_evidence_include_list` pin `evidence.include`: frozen bytes for gather, aggregator reads, panel package and consult detail; the refusal cases; and refire inheritance and replacement through the rulings file. (`crates/prefrontal-core-module/src/runtime_tests/spec_campaign/spec.rs`)
-- `refire_inherits_predecessor_plan_facts_without_a_classify_llm_leg` pins deterministic spec refire intake. (`crates/prefrontal-core-module/src/runtime_tests/consult_worktree/consult.rs`)
-- `live_open_question_refuses_at_intake_and_names_the_section_rule` and `closed_question_record_with_ruling_and_answer_passes_intake` pin the no-live-question boundary. (`crates/prefrontal-core-module/src/runtime_tests/consult_worktree/consult.rs`, `crates/prefrontal-core-module/src/runtime_tests/spec_campaign/spec.rs`)
-- `partial_pin_publication_reuses_exact_original_records` and `boot_recovery_completes_committed_fire` pin publication and restart recovery. (`crates/prefrontal-core-module/src/runtime_tests/spec_campaign/campaign_scaffolding.rs`, named tests)
-- `legacy_incomplete_fire_is_not_driven_ready` pins that a fire quarantined for missing role pins doesn't run. (`crates/prefrontal-core-module/src/runtime_tests/spec_campaign/campaign_scaffolding.rs`)
-- `spec_merge_emissions_survive_a_fresh_runtime_and_replay_idempotently` and `emit_section_refuses_a_terminal_attempt_with_its_state` pin durable emission ingress and replay. (`crates/prefrontal-core-module/src/runtime_tests/spec_campaign/spec.rs`)
+- `draft_root_not_in_project_is_refused_at_fire`, `campaign_root_pins_evidence_and_gathers_in_that_root`, `campaign_root_governs_slice_cut_fence_and_settle`, and `spec_refire_inherits_the_source_campaign_root` pin the campaign root: fire admission, evidence and gather, fence, cut and settle, and refire inheritance. (`crates/prefrontal-runtime-tests/tests/runtime_tests/spec_campaign/campaign_scaffolding.rs`)
+- `draft_evidence_include_freezes_an_ignored_reference_file_for_every_reader`, `draft_evidence_include_refusals_name_the_path_and_record_nothing`, and `spec_refire_inherits_or_replaces_the_evidence_include_list` pin `evidence.include`: frozen bytes for gather, aggregator reads, panel package and consult detail; the refusal cases; and refire inheritance and replacement through the rulings file. (`crates/prefrontal-runtime-tests/tests/runtime_tests/spec_campaign/campaign_scaffolding.rs`)
+- `refire_inherits_predecessor_plan_facts_without_a_classify_llm_leg` pins deterministic spec refire intake. (`crates/prefrontal-runtime-tests/tests/runtime_tests/consult_worktree/consult.rs`)
+- `live_open_question_refuses_at_intake_and_names_the_section_rule` and `closed_question_record_with_ruling_and_answer_passes_intake` pin the no-live-question boundary. (`crates/prefrontal-runtime-tests/tests/runtime_tests/consult_worktree/consult.rs`, `crates/prefrontal-runtime-tests/tests/runtime_tests/spec_campaign/spec.rs`)
+- `partial_pin_publication_reuses_exact_original_records` and `boot_recovery_completes_committed_fire` pin publication and restart recovery. (`crates/prefrontal-runtime-tests/tests/runtime_tests/spec_campaign/campaign_scaffolding.rs`, named tests)
+- `legacy_incomplete_fire_is_not_driven_ready` pins that a fire quarantined for missing role pins doesn't run. (`crates/prefrontal-runtime-tests/tests/runtime_tests/spec_campaign/campaign_scaffolding.rs`)
+- `spec_merge_emissions_survive_a_fresh_runtime_and_replay_idempotently` and `emit_section_refuses_a_terminal_attempt_with_its_state` pin durable emission ingress and replay. (`crates/prefrontal-runtime-tests/tests/runtime_tests/spec_campaign/campaign_scaffolding.rs`)
 - `model_trajectory_diverging_from_the_ledger_reasks_naming_the_index` and the convergence trigger tests pin owner-loop authority to durable round facts. (`crates/prefrontal-core/src/campaign/convergence.rs`)
 - `one_live_successor_guard_refuses_second_pre_admitted_refire_naming_winner_mutation_proof` pins the transactional refire winner. (`crates/prefrontal-core-store/tests/it/spec_campaign_s2_store.rs`)
 - `settle_dispatch_accept_refuses_rejected_deliveries_and_superseded_eras` pins slice acceptance exclusions. (`crates/prefrontal-core-store/tests/it/work_graph_store.rs`)

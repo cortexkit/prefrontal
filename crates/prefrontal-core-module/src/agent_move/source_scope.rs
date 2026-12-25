@@ -8,7 +8,7 @@ use prefrontal_core_store::{
 use super::unavailable;
 
 #[subc_client_rs::async_trait]
-pub(crate) trait MoveScopeSync: Send + Sync {
+pub trait MoveScopeSync: Send + Sync {
     async fn removed(&self, stamp: &MoveScopeStamp) -> Result<(), ScopeWaitError>;
     async fn held(&self, stamp: &MoveScopeStamp) -> Result<(), ScopeWaitError>;
 }

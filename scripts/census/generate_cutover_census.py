@@ -214,6 +214,8 @@ def owner_for(file: str) -> str:
         return "prefrontal-core-store"
     if file.startswith("crates/prefrontal-core-module/"):
         return "prefrontal-core-module"
+    if file.startswith("crates/prefrontal-runtime-tests/"):
+        return "prefrontal-runtime-tests"
     if file.startswith("crates/prefrontal-ground/"):
         return "prefrontal-ground"
     if file.startswith("crates/prefrontal-runners/"):

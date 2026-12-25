@@ -24,7 +24,7 @@ fn critical_unsettled_past_floor(
 impl ManagerRuntime {
     /// `domain_health` against an explicit clock. The probe path uses the wall clock; tests
     /// inject one so snapshot-age and per-intent-age rendering are falsifiable without sleep.
-    pub(crate) fn domain_health_at(&self, now: i64) -> subc_client_rs::HealthReport {
+    pub fn domain_health_at(&self, now: i64) -> subc_client_rs::HealthReport {
         use subc_client_rs::{HealthReport, HealthStatus};
         const COMPLETING_BACKLOG: usize = 5;
 

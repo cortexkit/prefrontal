@@ -23,12 +23,12 @@ use crate::flow_relay::{FlowScopeDirectory, HeadScope};
 use crate::manager_runtime::ManagerRuntime;
 
 mod agent_move;
-#[cfg(all(test, feature = "test-support"))]
-pub(crate) use agent_move::check_move_providers;
+#[cfg(feature = "test-support")]
+pub use agent_move::check_move_providers;
 mod switch_harness;
 pub(crate) use agent_move::new_runner_session_id;
-#[cfg(test)]
-pub(crate) use agent_move::send_moved_plan;
+#[cfg(any(test, feature = "test-support"))]
+pub use agent_move::send_moved_plan;
 mod agent_persona;
 mod port;
 use crate::runner_head::{
@@ -99,7 +99,7 @@ pub fn prompt_delivery_result(reply: Result<Value, ErrorBody>) -> Result<(), Str
 }
 
 #[derive(Clone, PartialEq, Eq)]
-pub(crate) struct HistoryRouteKey {
+pub struct HistoryRouteKey {
     agent_id: String,
     session: String,
     runner_module: String,
@@ -154,12 +154,12 @@ impl HistoryRouteCache {
 }
 
 #[async_trait]
-pub(crate) trait HistoryPort: Send + Sync {
+pub trait HistoryPort: Send + Sync {
     async fn call(&self, method: &str, body: Value) -> Result<Value, CallError>;
 }
 
 #[async_trait]
-pub(crate) trait HistoryPortFactory: Send + Sync {
+pub trait HistoryPortFactory: Send + Sync {
     async fn open(
         &self,
         runtime: &ManagerRuntime,
@@ -299,7 +299,7 @@ impl SubcRunnerHeadPort {
     }
 }
 
-pub(crate) fn classify_start_call_error(
+pub fn classify_start_call_error(
     method: &str,
     error: CallError,
 ) -> crate::runner_head::StartFailure {
@@ -501,7 +501,7 @@ impl crate::attestation::TagReadPort for HeadAttestationPort {
     }
 }
 
-pub(crate) async fn fetch_system_text_from<F, Fut>(
+pub async fn fetch_system_text_from<F, Fut>(
     port: &dyn crate::fetch_plan::preflight::PreflightPort,
     root: &Path,
     head_scope: &HeadScope,
@@ -601,7 +601,7 @@ async fn classify_refresh_refusal(
     .with_detail(json!({"provider": provider, "runner_code": SYSTEM_TEXT_PRESET_REQUIRED}))
 }
 
-pub(crate) async fn compose_head_spec<P: crate::fetch_plan::preflight::PreflightPort>(
+pub async fn compose_head_spec<P: crate::fetch_plan::preflight::PreflightPort>(
     preflighter: &crate::fetch_plan::preflight::Preflighter<P>,
     modules: &[Value],
     root: &Path,
@@ -659,7 +659,7 @@ fn strip_ordered_delivery(object: &mut serde_json::Map<String, Value>) -> Result
     Ok(())
 }
 
-pub(crate) fn runner_capabilities(describe: &Value) -> RunnerCapabilities {
+pub fn runner_capabilities(describe: &Value) -> RunnerCapabilities {
     use cortexkit_role_llm_runner::capabilities as groups;
     RunnerCapabilities {
         declares_user_commands: declares_group(describe, groups::USER_COMMANDS),
@@ -705,7 +705,7 @@ pub(crate) fn runner_capabilities(describe: &Value) -> RunnerCapabilities {
     }
 }
 
-pub(crate) fn check_runner_head_describe(
+pub fn check_runner_head_describe(
     module: &str,
     reply: Result<Value, ErrorBody>,
 ) -> Result<Value, ErrorBody> {
@@ -764,8 +764,8 @@ pub(crate) fn import_broca_head_plan(
     ))
 }
 
-#[cfg(test)]
-pub(crate) fn check_contract_0085_describe(before: &Value, after: &Value) {
+#[cfg(any(test, feature = "test-support"))]
+pub fn check_contract_0085_describe(before: &Value, after: &Value) {
     assert_eq!(runner_capabilities(before), runner_capabilities(after));
     for group in before["capabilities"].as_array().unwrap() {
         let group = group.as_str().unwrap();
@@ -798,7 +798,7 @@ fn runner_head_tool_upfront_requires_the_describe_group() {
 /// The harness and native session a head's residence names, when a runner can
 /// host that session, including a history imported into Broca before adoption.
 /// Movable harnesses record the session under `session` in the residence address.
-pub(crate) fn movable_session(
+pub fn movable_session(
     agent_id: &str,
     residence: &prefrontal_core_store::agent_registry::AgentResidence,
 ) -> Result<(&'static str, String), ErrorBody> {
@@ -886,19 +886,19 @@ mod movable_session_tests {
 /// Everything an adopt or a prepare composes the head plan from: the head's
 /// scoped route to its runner, the runner's advertised capabilities, and the
 /// move's resolved addresses.
-pub(crate) struct RunnerHeadPlanTarget {
+pub struct RunnerHeadPlanTarget {
     /// The harness the head's residence names, hosted natively by its runner.
-    pub(crate) harness: &'static str,
-    pub(crate) native_session: String,
-    pub(crate) root: PathBuf,
-    pub(crate) port: Box<dyn RunnerHeadPort>,
-    pub(crate) head_scope: HeadScope,
-    pub(crate) describe: Value,
-    pub(crate) runner_capabilities: RunnerCapabilities,
+    pub harness: &'static str,
+    pub native_session: String,
+    pub root: PathBuf,
+    pub port: Box<dyn RunnerHeadPort>,
+    pub head_scope: HeadScope,
+    pub describe: Value,
+    pub runner_capabilities: RunnerCapabilities,
 }
 
 #[async_trait]
-pub(crate) trait RunnerHeadStartBackend: Send + Sync {
+pub trait RunnerHeadStartBackend: Send + Sync {
     async fn target(&self, request: &AdoptRequest) -> Result<RunnerHeadPlanTarget, ErrorBody>;
     async fn compose(
         &self,
@@ -1188,7 +1188,7 @@ impl ManagerRuntime {
             .await
     }
 
-    pub(crate) async fn runner_head_set_model_using(
+    pub async fn runner_head_set_model_using(
         &self,
         params: Value,
         operator: bool,
@@ -1409,7 +1409,7 @@ impl ManagerRuntime {
     /// Import and view installation reach the destination runner (its module,
     /// the project root and the session) on the head's existing core-owned scope. Neither operation moves the head or composes
     /// a plan: the operator flips residence only after both have succeeded.
-    pub(crate) async fn runner_head_history_using(
+    pub async fn runner_head_history_using(
         &self,
         params: Value,
         method: &str,
@@ -1584,7 +1584,7 @@ impl ManagerRuntime {
         tracing::debug!(agent_id = %key.agent_id, session = %key.session, method,
             reused, "runner head history route cache");
         let factory: &dyn HistoryPortFactory = &SubcHistoryPortFactory;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let factory = self
             .runner_head_history_factory
             .as_deref()
@@ -1633,7 +1633,7 @@ impl ManagerRuntime {
         unreachable!("the second route attempt always returns")
     }
 
-    pub(crate) async fn runner_head_start_using(
+    pub async fn runner_head_start_using(
         &self,
         params: Value,
         backend: &dyn RunnerHeadStartBackend,
@@ -1641,7 +1641,7 @@ impl ManagerRuntime {
         self.runner_head_start_inner(params, backend, None).await
     }
 
-    pub(crate) async fn runner_head_start_inner(
+    pub async fn runner_head_start_inner(
         &self,
         params: Value,
         backend: &dyn RunnerHeadStartBackend,
@@ -2510,7 +2510,7 @@ impl ManagerRuntime {
         self.runner_head_adopt_using(params, self).await
     }
 
-    pub(crate) async fn runner_head_adopt_using(
+    pub async fn runner_head_adopt_using(
         &self,
         params: Value,
         backend: &dyn RunnerHeadStartBackend,
@@ -3678,7 +3678,7 @@ impl ManagerRuntime {
 /// (when a runner head made the mutation) are awaited for at most `wait`;
 /// every other head's sends are followed in the background. Returns whether
 /// the awaited part finished within `wait` (true when nothing was awaited).
-pub(crate) async fn reconcile_queued_after_mutation(
+pub async fn reconcile_queued_after_mutation(
     background: crate::inbox::runner_head::RunnerHeadAdapter,
     caller: crate::inbox::runner_head::RunnerHeadAdapter,
     method: &str,
@@ -3719,7 +3719,7 @@ pub(crate) async fn reconcile_queued_after_mutation(
 /// How long a mutation's reply waits for the queued-notice recheck.
 pub(crate) const QUEUED_RECHECK_REPLY_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
-pub(crate) fn queue_control_advertised(describe: &Value, method: &str) -> bool {
+pub fn queue_control_advertised(describe: &Value, method: &str) -> bool {
     // A runner can report delivery without being able to take a message back.
     // In particular, Pi supports receipts but cannot retract a handed-over send.
     let group = match method {
@@ -3791,7 +3791,7 @@ struct RunnerHeadSubscription {
     /// position it failed at and how many times in a row. See
     /// [`FINISHED_RESULT_ATTEMPTS`].
     finish_failures: std::sync::Mutex<Option<(String, Option<Value>, u32)>>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     turn_complete_stamps: std::sync::atomic::AtomicUsize,
 }
 
@@ -3940,7 +3940,7 @@ impl RunnerHeadSubscription {
             reconciled_active_run: Default::default(),
             reconciled_terminal_run: Default::default(),
             finish_failures: Default::default(),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             turn_complete_stamps: std::sync::atomic::AtomicUsize::new(0),
         }
     }
@@ -4746,5 +4746,5 @@ mod observation_tests;
 #[path = "runner_head_cache.rs"]
 mod runner_head_cache;
 
-pub(crate) mod window_check;
+pub mod window_check;
 use runner_head_cache::{never_warm_probe_send, project_head_cache};

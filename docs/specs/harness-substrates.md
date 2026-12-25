@@ -53,7 +53,7 @@ The status line is a quick glance, not lifecycle authority: read an expired or a
 
 - `stored_placement_distinguishes_historical_host_rows_from_placed_workers` and `parses_only_canonical_substrate_names` pin which stored values name a runner. (`crates/prefrontal-core/src/manager/substrate.rs`)
 - The routing replay tests pin that a worker selection sends no `runners` or `harness`, and that the selected runner and harness reach the placement. (`crates/prefrontal-runners/src/routing_replay_core_tests.rs`)
-- The launch tests in `crates/prefrontal-core-module/src/runtime_tests/lifecycle/task_lifecycle.rs` pin `runner_capability_missing`. The consumer tests in `crates/prefrontal-core-module/src/runtime_tests/runner/llm_runner_consumer_thalamus.rs` and `crates/prefrontal-core-module/src/runtime_tests/runner/llm_runner_consumer_ephemeral_route.rs` exercise the Agent Runner path and ephemeral route cleanup.
+- The launch tests in `crates/prefrontal-runtime-tests/tests/runtime_tests/lifecycle/task_lifecycle.rs` pin `runner_capability_missing`. The consumer tests in `crates/prefrontal-runtime-tests/tests/runtime_tests/runner/llm_runner_consumer_thalamus.rs` and `crates/prefrontal-runtime-tests/tests/runtime_tests/runner/llm_runner_consumer_ephemeral_route.rs` exercise the Agent Runner path and ephemeral route cleanup.
 - `revision_supersede_and_reconnect_epoch_order_are_lexicographic`, `ttl_expiry_and_absence_render_identically` and `mutation_proves_whole_segment_tail_drop` pin status-line ordering and bounded composition. (`crates/prefrontal-ground/src/status_line.rs`)
 
 ## Operational notes

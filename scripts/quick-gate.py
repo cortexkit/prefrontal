@@ -23,6 +23,10 @@ GROUND = "crates/prefrontal-ground/"
 RUNNERS = "crates/prefrontal-runners/"
 BASE = "crates/prefrontal-base/"
 CAMPAIGN = "crates/prefrontal-campaign/"
+# The core library's tests that need its whole runtime: five programs, no library.
+RUNTIME_PACKAGE = "prefrontal-runtime-tests"
+RUNTIME = f"crates/{RUNTIME_PACKAGE}/"
+RUNTIME_AREAS = ("runner", "lifecycle", "spec_campaign", "consult_worktree")
 SOURCE_PACKAGES = {
     "prefrontal-core-module": CORE,
     "prefrontal-ground": GROUND,
@@ -33,6 +37,8 @@ SOURCE_PACKAGES = {
 # These files wire most of the runtime, or change the schema shared by tests.
 FULL_CORE = {CORE + "src/" + name for name in ("lib.rs", "main.rs", "manager_runtime.rs")}
 FULL_CORE.add("crates/prefrontal-core-store/src/lib.rs")
+# Fixtures hold no test of their own; tests all over the library use them.
+CORE_FIXTURES = (CORE + "src/test_runtime/", CORE + "src/runtime_tests/")
 # Repository checks run in the checkout being deployed before any remote lane,
 # so a boundary failure stops the deploy before the remote unit suites start.
 LOCAL_CHECKS = (
@@ -51,6 +57,7 @@ LOCAL_CHECKS = (
     ("census drift", ["python3", "scripts/census-drift.py"]),
     ("private-state boundary", ["python3", "scripts/private-state-boundary.py"]),
     ("test-support boundary", ["python3", "scripts/test-support-boundary.py"]),
+    ("test package features", ["python3", "scripts/test-package-features.py"]),
 )
 
 
@@ -95,6 +102,22 @@ def core_modules(crate=CORE):
     return owners
 
 
+def runtime_programs(paths):
+    """The programs of prefrontal-runtime-tests that `paths` belong to; none means all of them."""
+    programs = set()
+    for path in paths:
+        area = re.match(r"tests/runtime_tests/(\w+)", path.removeprefix(RUNTIME))
+        if area:
+            programs.add(area[1] if area[1] in RUNTIME_AREAS else "others")
+        elif path.startswith((RUNTIME + "tests/push_redispatch/", RUNTIME + "tests/manager_runtime/tests/")):
+            programs.add("others")
+        elif path.startswith(RUNTIME + "tests/manager_runtime/"):
+            programs.add("runner")
+        else:
+            return []
+    return sorted(programs)
+
+
 def output(*command):
     return subprocess.check_output(command, cwd=ROOT, text=True).strip()
 
@@ -109,16 +132,26 @@ def plan(metadata, paths):
         relative = Path(package["manifest_path"]).parent.relative_to(ROOT).as_posix() + "/"
         if global_rust or any(p.startswith(relative) for p in paths):
             selected.add(package["name"])
-    if FULL_CORE.intersection(paths):
+    whole_core = FULL_CORE.intersection(paths) or any(p.startswith(CORE_FIXTURES) for p in paths)
+    if whole_core:
         selected.add("prefrontal-core-module")
+    # Those tests can fail on any change of the library, so every program runs then.
+    library_changed = whole_core or any(p.startswith(CORE) and not p.startswith(CORE + "tests/") for p in paths)
+    if library_changed:
+        selected.add(RUNTIME_PACKAGE)
     targets = []
     for package in packages:
         if package["name"] not in selected:
             continue
-        has_lib = any("lib" in t["kind"] or "proc-macro" in t["kind"] for t in package["targets"])
-        target = {"package": package["name"], "target": "--lib" if has_lib else "--bins"}
+        kinds = {kind for t in package["targets"] for kind in t["kind"]}
+        target = {"package": package["name"],
+                  "target": "--lib" if kinds & {"lib", "proc-macro"} else "--bins" if "bin" in kinds else "--tests"}
+        if package["name"] == RUNTIME_PACKAGE and not global_rust and not library_changed:
+            programs = runtime_programs([p for p in paths if p.startswith(RUNTIME)])
+            if programs:
+                target["programs"] = programs
         source_package = SOURCE_PACKAGES.get(package["name"])
-        if source_package and not global_rust and not FULL_CORE.intersection(paths):
+        if source_package and not global_rust and not whole_core:
             owners = core_modules(source_package)
             changed = [p for p in paths if p.startswith(source_package)]
             if changed and all(p in owners for p in changed):
@@ -153,7 +186,8 @@ def execute(selection):
         # A binary-only crate may have no unit tests; "compile all targets" above
         # already proves it builds. Library targets must still contain tests.
         no_tests = "--no-tests=warn" if target["target"] == "--bins" else "--no-tests=fail"
-        command = ["cargo", "nextest", "run", "--locked", "-p", target["package"], target["target"],
+        selected = [flag for name in target.get("programs", ()) for flag in ("--test", name)] or [target["target"]]
+        command = ["cargo", "nextest", "run", "--locked", "-p", target["package"], *selected,
                    "--no-fail-fast", no_tests]
         if target.get("filter"):
             command += ["-E", target["filter"]]

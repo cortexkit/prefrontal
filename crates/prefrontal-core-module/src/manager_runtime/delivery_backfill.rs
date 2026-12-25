@@ -41,7 +41,7 @@ impl ManagerRuntime {
 
     /// Re-arm completed-delivery backfill for `task_id` after a result write that can make it
     /// a missing-delivery candidate.
-    pub(crate) fn mark_completed_delivery_backfill_due(&self, task_id: &str) {
+    pub fn mark_completed_delivery_backfill_due(&self, task_id: &str) {
         self.delivery_backfill_rearmed
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -69,7 +69,7 @@ impl ManagerRuntime {
     /// idle until a completion re-arms its task or DELIVERY_BACKFILL_BACKSTOP_MS elapses. A pass
     /// re-checks only the re-armed tasks unless the whole window is due, in which case the
     /// window scan covers the re-armed tasks too. The first tick after boot is eager.
-    pub(crate) fn spawn_completed_delivery_backfill_if_due(self: &Arc<Self>, now: i64) -> bool {
+    pub fn spawn_completed_delivery_backfill_if_due(self: &Arc<Self>, now: i64) -> bool {
         if !self.completed_delivery_backfill_due(now) {
             return false;
         }

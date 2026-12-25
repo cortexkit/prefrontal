@@ -133,7 +133,7 @@ impl ManagerRuntime {
             flows,
             persona,
             hydration_enrichment: _,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
                 test_head_sender: _,
             scope_kills: _,
             background_completion,
@@ -158,7 +158,7 @@ impl ManagerRuntime {
             fleet_share: _,
             runner_head_history_routes,
             runner_head_ports,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
                 runner_head_history_factory: _,
             harness_sessions,
             broca_run_steps,
@@ -169,17 +169,17 @@ impl ManagerRuntime {
             facts_boot_at: _,
             wake_probe_failures,
             sidekick_inflight,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
                 scripted_session_ownership: _,
             #[cfg(any(test, feature = "test-support"))]
                 llm_runner_resend_log: _,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
                 launch_reply_budget_ms: _,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
                 prompt_target_store_read_count: _,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
                 prompt_target_classification_skips: _,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
                 reconcile_tick_hold: _,
             push_sender,
             push_auth,
@@ -216,7 +216,7 @@ impl ManagerRuntime {
             product_recovery_completed: _,
             cadence_panics: _,
             first_recovery_pass: _,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
                 recovery_cadence_probe: _,
             last_worktree_reclaim_at: _,
             artifact_prune_schedule: _,

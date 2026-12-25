@@ -1,11 +1,11 @@
 //! Messages the agent sends to the user during a turn.
 
-#[cfg(test)]
-pub(crate) use prefrontal_base::say::diff;
-pub(crate) use prefrontal_base::say::error;
-pub(crate) use prefrontal_base::say::input;
-pub(crate) use prefrontal_base::say::media;
-pub(crate) use prefrontal_base::say::push;
+#[cfg(any(test, feature = "test-support"))]
+pub use prefrontal_base::say::diff;
+pub use prefrontal_base::say::error;
+pub use prefrontal_base::say::input;
+pub use prefrontal_base::say::media;
+pub use prefrontal_base::say::push;
 pub use prefrontal_base::say::tool;
 use prefrontal_core::held_memory::HeldBytes;
 
@@ -76,7 +76,7 @@ impl Calls {
     }
 }
 
-pub(crate) fn message_id(agent: &str, runner: Option<&str>, key: &str) -> String {
+pub fn message_id(agent: &str, runner: Option<&str>, key: &str) -> String {
     let mut digest = Sha256::new();
     digest.update(agent.len().to_be_bytes());
     digest.update(agent);
@@ -87,7 +87,7 @@ pub(crate) fn message_id(agent: &str, runner: Option<&str>, key: &str) -> String
     format!("say:{:x}", digest.finalize())
 }
 
-pub(crate) fn sent(warning: Option<QuoteWarning>, linked_to_voice: bool) -> Value {
+pub fn sent(warning: Option<QuoteWarning>, linked_to_voice: bool) -> Value {
     let mut text = "sent".to_owned();
     if linked_to_voice {
         text.push_str(
@@ -102,7 +102,7 @@ pub(crate) fn sent(warning: Option<QuoteWarning>, linked_to_voice: bool) -> Valu
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum QuoteWarning {
+pub enum QuoteWarning {
     ReplyUnverified { tag: i64 },
     ReplyNotPerson { tag: i64 },
     QuoteNeedsReply,
@@ -141,14 +141,14 @@ impl QuoteWarning {
 }
 
 #[derive(Debug)]
-pub(crate) struct ReplyIdentity {
-    pub(crate) mid: String,
-    pub(crate) source_id: String,
-    pub(crate) session: String,
+pub struct ReplyIdentity {
+    pub mid: String,
+    pub source_id: String,
+    pub session: String,
 }
 
 #[derive(Clone)]
-pub(crate) struct ReplyMessage {
+pub struct ReplyMessage {
     mid: String,
     source_id: String,
     text: Option<String>,
@@ -298,7 +298,7 @@ enum TagObservation<'a> {
 }
 
 impl ReplyMessage {
-    pub(crate) fn person(message: VerifiedUserMessage) -> Option<Self> {
+    pub fn person(message: VerifiedUserMessage) -> Option<Self> {
         let VerifiedUserMessage {
             mid,
             words: VerifiedWords::UserMessage {
@@ -339,7 +339,7 @@ fn handoff_stamp(reply: &TagReadReply) -> Option<(&str, &str)> {
     Some((entry.sender.as_deref()?, send_id))
 }
 
-pub(crate) fn quote(
+pub fn quote(
     tagged_message: Option<(i64, Result<ReplyMessage, QuoteWarning>)>,
     session: &str,
     quoted: Option<&str>,
