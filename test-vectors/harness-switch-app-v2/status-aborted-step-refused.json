@@ -1,0 +1,79 @@
+{
+  "consumers": [
+    "desktop",
+    "phone"
+  ],
+  "replies": [
+    {
+      "switch": {
+        "agentId": "switch-app-head",
+        "cancellable": false,
+        "endedAtMs": 1700000000003,
+        "from": {
+          "harness": "opencode2",
+          "model": {
+            "model": "claude",
+            "provider": "anthropic"
+          }
+        },
+        "startedAtMs": 1700000000000,
+        "state": "aborted",
+        "step": "translate",
+        "steps": [
+          {
+            "name": "hold",
+            "state": "done"
+          },
+          {
+            "name": "wrap_up",
+            "state": "done"
+          },
+          {
+            "name": "translate",
+            "state": "failed"
+          },
+          {
+            "name": "check",
+            "state": "pending"
+          },
+          {
+            "name": "move_memory",
+            "state": "pending"
+          },
+          {
+            "name": "first_view",
+            "state": "pending"
+          },
+          {
+            "name": "start",
+            "state": "pending"
+          }
+        ],
+        "stopped": {
+          "code": "owner_refused",
+          "detail": {
+            "call": "translate",
+            "code": "invalid_params",
+            "message": "no such model",
+            "module": "thalamus-harness"
+          },
+          "message": "Third-Party Harnesses refused a step of the move, so nothing moved. The Fonso goes on where it was."
+        },
+        "switchId": "00000000000000000000000000000001",
+        "to": {
+          "harness": "claude-code",
+          "model": {
+            "model": "claude",
+            "provider": "anthropic"
+          }
+        }
+      }
+    }
+  ],
+  "request": {
+    "method": "agent.switch_status",
+    "params": {
+      "agentId": "switch-app-head"
+    }
+  }
+}

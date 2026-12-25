@@ -1,0 +1,79 @@
+{
+  "consumers": [
+    "desktop",
+    "phone"
+  ],
+  "replies": [
+    {
+      "switch": {
+        "agentId": "switch-app-head",
+        "cancellable": false,
+        "endedAtMs": null,
+        "from": {
+          "harness": "opencode2",
+          "model": {
+            "model": "claude",
+            "provider": "anthropic"
+          }
+        },
+        "startedAtMs": 1700000000000,
+        "state": "stuck",
+        "step": "move_memory",
+        "steps": [
+          {
+            "name": "hold",
+            "state": "done"
+          },
+          {
+            "name": "wrap_up",
+            "state": "done"
+          },
+          {
+            "name": "translate",
+            "state": "done"
+          },
+          {
+            "name": "check",
+            "state": "done"
+          },
+          {
+            "name": "move_memory",
+            "state": "failed"
+          },
+          {
+            "name": "first_view",
+            "state": "pending"
+          },
+          {
+            "name": "start",
+            "state": "pending"
+          }
+        ],
+        "stopped": {
+          "code": "owner_refused",
+          "detail": {
+            "call": "move_run",
+            "code": "history_changed",
+            "message": "the old chat has newer messages",
+            "module": "magic-context"
+          },
+          "message": "Magic Context refused a step of the move, so the move couldn't finish."
+        },
+        "switchId": "00000000000000000000000000000001",
+        "to": {
+          "harness": "claude-code",
+          "model": {
+            "model": "claude",
+            "provider": "anthropic"
+          }
+        }
+      }
+    }
+  ],
+  "request": {
+    "method": "agent.switch_status",
+    "params": {
+      "agentId": "switch-app-head"
+    }
+  }
+}
