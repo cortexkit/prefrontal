@@ -426,6 +426,12 @@
     "reason": "Published Broca serializer bytes from stub-provider tests with fixture account labels; changing the labels would break the producer checksum."
   },
   {
+    "path": "test-vectors/ento-catalog-hire-lifted-v1.7/lifted-dependency.json",
+    "category": "execution-id",
+    "sha256": "3f725159c6413be0cfde70d4b8c517263340de6d8672b571e830bbd0308f16e6",
+    "reason": "Entorhinal's recorded hire review with a lifted dependency, kept byte for byte. The package IDs, digests and the Fonso are synthetic."
+  },
+  {
     "path": "test-vectors/harness-move-reverse-1203/wire/translate-reply.json",
     "category": "execution-id",
     "sha256": "de67380d8c33cf570ad689388becbce3a992b49d1ded821c952acf0bc23894cc",
