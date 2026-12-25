@@ -476,6 +476,7 @@ fn normal_end_clock_survives_polls_and_a_declaration_ends_idle_waiting() {
         notices(&store)[0].source["owned_execution"]["reason"],
         "idle_without_declaration"
     );
+    heard(&store);
     store.with_conn(|c| {
         c.execute("INSERT INTO manager_task_result(background_task_id,declaration_ordinal,result_text,snapshotted_at,source_session_id)
             VALUES(?1,1,'declaration',?2,?1)",params![TASK,OBSERVED+60*MINUTE+2])?;

@@ -1064,6 +1064,7 @@ fn scan_ignores_large_run_payload_and_views_read_only_stored_stalls() {
         })
         .unwrap();
     assert_eq!(store.scan_owned_execution_stalls(OBSERVED).unwrap(), 1);
+    heard(&store);
     finish_pending_waits(&store, OBSERVED + 1);
     store
         .record_owned_run_start(TASK, "resumed-view", OBSERVED + 1)
