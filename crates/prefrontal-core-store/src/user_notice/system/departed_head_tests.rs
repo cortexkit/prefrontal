@@ -104,6 +104,106 @@ fn notice(store: &AlfonsoCoreStore, key: &str) -> Option<UserNotice> {
 }
 
 #[test]
+fn fleet_last_turn_failure_tracks_the_streak_of_the_current_local_chat() {
+    use crate::entorhinal_residence::EntorhinalResidence;
+    use crate::{FleetGroup, FleetLastTurnFailure};
+    use std::collections::BTreeSet;
+
+    let (_scratch, store) = store("fleet-last-turn-failure");
+    let binding = bind(&store, "head-a");
+    store
+        .replace_agent_placement(
+            &serde_json::from_value(json!({
+                "watermark":"1", "last_success_ms":1, "lag_ms":0,
+                "projects":[{"project_id":"project-head-a", "workspace_id":null, "roots":["/fixture"]}]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    let groups = BTreeSet::from([FleetGroup::LastTurnFailure]);
+    let read = || {
+        store
+            .read_fleet_status(&groups, None)
+            .unwrap()
+            .last_turn_failures
+            .unwrap()
+            .remove(&binding.agent_id)
+    };
+    let alert = content("attention");
+    let end = |run, at, failure| {
+        store
+            .observe_runner_head_turn_end(&binding, run, failure, at, &alert, "fixture")
+            .unwrap();
+    };
+    let withdraw = |run| {
+        store
+            .withdraw_runner_head_turn_failure(&binding, run, 5, &alert, "fixture")
+            .unwrap();
+    };
+
+    assert_eq!(read(), None);
+    end("first", 1, Some(("first_code", "first message")));
+    let first = FleetLastTurnFailure {
+        at_ms: 1,
+        code: "first_code".into(),
+        message: "first message".into(),
+        in_a_row: 1,
+    };
+    assert_eq!(read().as_ref(), Some(&first));
+    end("second", 2, Some(("second_code", "second message")));
+    assert_eq!(
+        read(),
+        Some(FleetLastTurnFailure {
+            at_ms: 2,
+            code: "second_code".into(),
+            message: "second message".into(),
+            in_a_row: 2,
+        })
+    );
+    withdraw("second");
+    assert_eq!(read().as_ref(), Some(&first));
+    end("good", 6, None);
+    assert_eq!(read(), None);
+
+    end("latest", 7, Some(("first_code", "first message")));
+    let local_failure = read().unwrap();
+    for (epoch, status, holder) in [
+        (1, "held_elsewhere", Some("other-computer")),
+        (2, "archived", None),
+        (3, "held_here", Some("local-computer")),
+    ] {
+        store
+            .record_entorhinal_residence(&EntorhinalResidence {
+                agent_id: binding.agent_id.clone(),
+                status: status.into(),
+                holder: holder.map(str::to_owned),
+                holder_box: None,
+                holder_name: None,
+                epoch,
+                observed_at_ms: 7 + epoch,
+            })
+            .unwrap();
+        assert_eq!(
+            read().as_ref(),
+            (status == "held_here").then_some(&local_failure),
+            "{status}"
+        );
+    }
+    store
+        .register_inbox_test_head(&binding.agent_id, "broca", "replacement")
+        .unwrap();
+    store
+        .with_conn(|c| {
+            c.execute(
+                "UPDATE runner_head_binding SET native_session='replacement' WHERE agent_id=?1",
+                [&binding.agent_id],
+            )
+        })
+        .unwrap();
+    assert_eq!(read(), None);
+}
+
+#[test]
 fn successful_head_turn_writes_the_failure_notice_only_when_resolving_it() {
     let (_scratch, store) = store("turn-failure-recovery");
     let binding = bind(&store, "head-a");

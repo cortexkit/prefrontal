@@ -237,8 +237,8 @@ pub mod room_board_proposals;
 mod rooms;
 pub use fleet_status::{
     fleet_status_input_tables, FleetAgent, FleetAsksPart, FleetBoardLanes, FleetBoardPart,
-    FleetBoardStamp, FleetDndLayer, FleetGroup, FleetGroupFailure, FleetLaneSummary, FleetRead,
-    FleetStatusReadError,
+    FleetBoardStamp, FleetDndLayer, FleetGroup, FleetGroupFailure, FleetLaneSummary,
+    FleetLastTurnFailure, FleetRead, FleetStatusReadError,
 };
 pub use released_here::ReleasedHere;
 pub use residence_session::{

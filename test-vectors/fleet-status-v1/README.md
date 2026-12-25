@@ -1,5 +1,12 @@
 # Fleet status samples
 
+`last_turn_failed` says that the last turn of a Fonso's chat on this computer
+failed: when (`at_ms`), why (`code`, `message`) and how many turns failed one
+after another (`in_a_row`). The next turn that ends well clears it. A full row
+then leaves the member out, and a watch patch carries `last_turn_failed: null`.
+`response.last-turn-failed.json` and `response.last-turn-recovered.json` show the
+same row before and after a successful turn.
+
 `response.reporting-tree.json` comes from `fleet.status` on a paired app route.
 Workspace heads and project heads with a live workspace supervisor carry
 `reports_to: {agent_id, name}`. Hirees retain `supervisorAgentId` for their

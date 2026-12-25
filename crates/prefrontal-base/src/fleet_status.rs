@@ -53,7 +53,7 @@ pub const READY_WAIT: Duration = Duration::from_secs(10);
 const DRIFT_EVENTS_KEPT: usize = 20;
 
 /// The fields of an agent's row, in the order the arrays below use.
-const FIELDS: [&str; 24] = [
+const FIELDS: [&str; 25] = [
     "residence",
     "board",
     "work",
@@ -78,18 +78,19 @@ const FIELDS: [&str; 24] = [
     "waitingModules",
     "waitingModulesKnown",
     "status",
+    "last_turn_failed",
 ];
 /// Fields a full row carries even when absent (as null); the others are
 /// omitted when absent. A patch carries a field that became absent as null.
 const ALWAYS_PRESENT: [bool; FIELDS.len()] = [
     true, false, false, false, false, true, false, false, false, false, true, false, false, false,
-    false, false, false, false, false, false, false, false, true, false,
+    false, false, false, false, false, false, false, false, true, false, false,
 ];
 /// Activity comes from memory, and project information includes filesystem
 /// config. Neither is a store-only value the drift check can compare.
 const STORE_FIELDS: [bool; FIELDS.len()] = [
     true, true, true, true, true, false, false, true, true, true, true, false, true, true, true,
-    true, true, true, true, true, true, true, true, true,
+    true, true, true, true, true, true, true, true, true, true,
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -262,6 +263,7 @@ struct Inputs {
     notices: i64,
     switch: Value,
     plan: Value,
+    last_turn_failed: Value,
     unavailable: BTreeSet<FleetGroup>,
 }
 
@@ -277,6 +279,7 @@ impl Inputs {
             notices: 0,
             switch: Value::Null,
             plan: Value::Null,
+            last_turn_failed: Value::Null,
             unavailable: BTreeSet::new(),
         }
     }
@@ -394,6 +397,7 @@ impl Inputs {
                 .start_status
                 .as_ref()
                 .map_or(Value::Null, crate::agent_hire::start_status::value),
+            self.last_turn_failed.clone(),
         ]
     }
 }
@@ -898,6 +902,7 @@ impl FleetView {
                 notices,
                 switches,
                 plans,
+                last_turn_failures,
                 failures,
                 work_token: _,
             } = read;
@@ -962,6 +967,9 @@ impl FleetView {
                 }
                 if let Some(plans) = &plans {
                     entry.plan = json!(plans.get(&entry.agent.agent_id));
+                }
+                if let Some(last_turn_failures) = &last_turn_failures {
+                    entry.last_turn_failed = json!(last_turn_failures.get(&entry.agent.agent_id));
                 }
                 next.insert(entry.agent.agent_id.clone(), entry);
             }

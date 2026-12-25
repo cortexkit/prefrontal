@@ -43,6 +43,8 @@ pub enum FleetGroup {
     Switch,
     /// Runner-head plans accepted but not applied yet.
     Plan,
+    /// The latest failed turn for a head whose live chat is on this computer.
+    LastTurnFailure,
 }
 
 impl FleetGroup {
@@ -56,10 +58,11 @@ impl FleetGroup {
             Self::Notices => "notices",
             Self::Switch => "switch",
             Self::Plan => "plan",
+            Self::LastTurnFailure => "last_turn_failure",
         }
     }
 
-    pub const ALL: [FleetGroup; 8] = [
+    pub const ALL: [FleetGroup; 9] = [
         FleetGroup::Residence,
         FleetGroup::Board,
         FleetGroup::Work,
@@ -68,6 +71,7 @@ impl FleetGroup {
         FleetGroup::Notices,
         FleetGroup::Switch,
         FleetGroup::Plan,
+        FleetGroup::LastTurnFailure,
     ];
 
     /// Every table this group's read touches. A test runs each group's read
@@ -148,6 +152,13 @@ impl FleetGroup {
                 "agent_identity_replica_agent",
                 "agent_residence",
                 "agent_runtime",
+            ],
+            FleetGroup::LastTurnFailure => &[
+                "runner_head_turn_failures",
+                "runner_head_binding",
+                "entorhinal_residence",
+                "agent_identity_replica_agent",
+                "agent_residence",
             ],
         }
     }
@@ -246,6 +257,14 @@ pub struct FleetSwitchPart {
     pub target_harness: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct FleetLastTurnFailure {
+    pub at_ms: i64,
+    pub code: String,
+    pub message: String,
+    pub in_a_row: i64,
+}
+
 /// What one pass read. Groups not read are None; the view keeps its held
 /// values for them, which are current because none of their inputs changed.
 /// A failed agent/group is absent from its map and recorded in `failures`.
@@ -263,6 +282,7 @@ pub struct FleetRead {
     pub notices: Option<(BTreeMap<String, i64>, i64)>,
     pub switches: Option<BTreeMap<String, FleetSwitchPart>>,
     pub plans: Option<BTreeMap<String, FleetPlan>>,
+    pub last_turn_failures: Option<BTreeMap<String, FleetLastTurnFailure>>,
     pub failures: Vec<FleetGroupFailure>,
     /// The task-state token ([`AlfonsoCoreStore::fleet_work_token`]) read in the
     /// same transaction as `work`; `None` when this read did not count work.
@@ -302,6 +322,9 @@ impl FleetRead {
         }
         if self.plans.is_some() {
             groups.insert(FleetGroup::Plan);
+        }
+        if self.last_turn_failures.is_some() {
+            groups.insert(FleetGroup::LastTurnFailure);
         }
         groups
     }
@@ -501,6 +524,13 @@ pub(crate) fn fleet_status_in(
             })
         })
         .transpose()?;
+    let last_turn_failures = wants(FleetGroup::LastTurnFailure)
+        .then(|| {
+            time_group(store, "read_fleet_status:last_turn_failure", || {
+                last_turn_failures_in(c)
+            })
+        })
+        .transpose()?;
     Ok(FleetRead {
         agents,
         boards,
@@ -512,9 +542,51 @@ pub(crate) fn fleet_status_in(
         notices,
         switches,
         plans,
+        last_turn_failures,
         failures,
         work_token: None,
     })
+}
+
+fn last_turn_failures_in(
+    c: &Connection,
+) -> rusqlite::Result<BTreeMap<String, FleetLastTurnFailure>> {
+    // The newest entry owns the streak's visible error. Its run identity
+    // records the runner module and native session, but not the adoption time.
+    c.prepare_cached(
+        "WITH streaks AS (
+            SELECT f.agent_id, f.consecutive_errors,
+                   json_extract(f.failed_runs_json, '$[#-1]') AS failure,
+                   b.runner_module, b.native_session
+            FROM runner_head_turn_failures f
+            JOIN runner_head_binding b USING (agent_id)
+            JOIN agent_identity_replica_agent a USING (agent_id)
+            JOIN agent_residence r USING (agent_id)
+            LEFT JOIN entorhinal_residence e USING (agent_id)
+            WHERE f.consecutive_errors > 0 AND b.adopted_at_ms IS NOT NULL
+              AND a.terminal_reason IS NULL AND r.residence_state='live'
+              AND r.residence_harness=b.harness
+              AND json_extract(r.residence_address_json, '$.session')=b.native_session
+              AND COALESCE(e.status, '') NOT IN ('archived', 'held_elsewhere')
+         )
+         SELECT agent_id, json_extract(failure, '$.at'), json_extract(failure, '$.code'),
+                json_extract(failure, '$.message'), consecutive_errors
+         FROM streaks
+         WHERE json_extract(json_extract(failure, '$.run'), '$[0]')=runner_module
+           AND json_extract(json_extract(failure, '$.run'), '$[1]')=native_session",
+    )?
+    .query_map([], |r| {
+        Ok((
+            r.get(0)?,
+            FleetLastTurnFailure {
+                at_ms: r.get(1)?,
+                code: r.get(2)?,
+                message: r.get(3)?,
+                in_a_row: r.get(4)?,
+            },
+        ))
+    })?
+    .collect()
 }
 
 pub(crate) fn work_token_in(c: &Connection) -> rusqlite::Result<Option<Vec<u8>>> {

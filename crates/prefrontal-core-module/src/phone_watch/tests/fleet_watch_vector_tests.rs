@@ -3,6 +3,97 @@
 use super::*;
 
 #[tokio::test]
+async fn fleet_status_watch_sets_and_clears_the_last_turn_failure() {
+    let mut rig = Rig::new().await;
+    let state = rig.state();
+    let store = &state.store;
+    store
+        .register_inbox_test_head("agent-a", "opencode", "ses-a")
+        .unwrap();
+    store
+        .replace_agent_placement(
+            &serde_json::from_value(json!({
+                "watermark":"1", "last_success_ms":1, "lag_ms":0,
+                "projects":[{"project_id":"project-agent-a", "workspace_id":null, "roots":["/p1"]}]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    store
+        .with_board_write_for_test(|c| {
+            c.execute(
+        "INSERT INTO runner_head_binding(agent_id,runner_module,harness,native_session,project_root,
+            model_json,plan_json,plan_identity,adopted_at_ms,created_at_ms,updated_at_ms)
+         VALUES('agent-a','runner','opencode','ses-a','/p1','{}','{}','fixture',1,1,1)",
+        [],
+    )
+        })
+        .unwrap();
+    let binding = store.runner_head_binding("agent-a").unwrap().unwrap();
+    let content = prefrontal_core_store::user_notice::UserNoticeContent {
+        title: "fixture".into(),
+        body: None,
+        severity: "attention".into(),
+        key: None,
+        attachments: None,
+    };
+    let end = |run, at, failure| {
+        store
+            .observe_runner_head_turn_end(&binding, run, failure, at, &content, "fixture")
+            .unwrap();
+    };
+
+    let phone = rig.phone(189).await;
+    let desktop = rig.desktop(190).await;
+    let corr = rig.send(phone, "fleet.status_watch", json!({})).await;
+    let initial = rig.next(phone, corr).await.notice();
+    assert_eq!(initial["kind"], "resync");
+    assert_eq!(initial["agents"][0]["agentId"], "agent-a");
+    assert!(initial["agents"][0].get("last_turn_failed").is_none());
+
+    end(
+        "failed-run",
+        PLACEHOLDER_TIME,
+        Some(("model_error", "Fixture error")),
+    );
+    let set = rig.next(phone, corr).await.notice();
+    let failure = json!({"at_ms":PLACEHOLDER_TIME, "code":"model_error", "message":"Fixture error", "in_a_row":1});
+    assert_eq!(set["kind"], "changes");
+    assert_eq!(
+        set["agents"],
+        json!([{"agentId":"agent-a", "last_turn_failed":failure}])
+    );
+    let failed = rig.read(desktop, "fleet.status", json!({})).await.unwrap();
+    assert_eq!(failed["token"], set["cursor"]);
+    assert_eq!(failed["agents"][0]["last_turn_failed"], failure);
+    fleet_status_vector("response.last-turn-failed", &failed);
+
+    state.manager.fleet_view().refresh_now().await;
+    let unchanged = rig
+        .read(phone, "fleet.status", json!({"token":failed["token"]}))
+        .await
+        .unwrap();
+    assert_eq!(
+        unchanged,
+        json!({"token":failed["token"], "unchanged":true})
+    );
+
+    end("good-run", PLACEHOLDER_TIME + 1, None);
+    let clear = rig.next(phone, corr).await.notice();
+    assert_eq!(clear["kind"], "changes");
+    assert_eq!(
+        clear["agents"],
+        json!([{"agentId":"agent-a", "last_turn_failed":null}])
+    );
+    let recovered = rig.read(desktop, "fleet.status", json!({})).await.unwrap();
+    assert_ne!(recovered["token"], failed["token"]);
+    assert_eq!(recovered["token"], clear["cursor"]);
+    assert_eq!(recovered["agents"], initial["agents"]);
+    fleet_status_vector("response.last-turn-recovered", &recovered);
+    rig.module.shutdown().await;
+}
+
+#[tokio::test]
 async fn fleet_watch_vectors_capture_degraded_groups_and_recovery() {
     // A background refresh could publish an older read after refresh_now, so
     // this view refreshes only when the test asks.
