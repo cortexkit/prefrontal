@@ -497,18 +497,21 @@ async fn webp_attachments_read_as_images_and_large_webp_is_shown_smaller() {
         )
     );
 
-    // A truncated WebP with a valid-looking RIFF/WEBP header is refused cleanly.
-    let truncated = &large[..32];
-    std::fs::write(&path, truncated).unwrap();
-    let (_, updated) = call(
-        &mut module,
-        route,
-        "ask",
-        json!({
-            "action":"update", "id":ask, "attachments":[{"title":"Draft", "path":path}]
-        }),
-    )
-    .await;
+    let update = json!({
+        "action":"update", "id":ask, "attachments":[{"title":"Draft", "path":path}]
+    });
+    // Only its beginning: refused when it is attached, and the ask keeps the whole one.
+    let whole = current(&f, &ask);
+    std::fs::write(&path, &large[..32]).unwrap();
+    let (_, refused) = call(&mut module, route, "ask", update.clone()).await;
+    assert_eq!(refused["errorCode"], "ask_attachment_cut_off", "{refused}");
+    assert_eq!(current(&f, &ask), whole);
+
+    // As long as its header says, but without a picture: refused when it is read.
+    let mut unreadable = large[..32].to_vec();
+    unreadable[4..8].copy_from_slice(&24_u32.to_le_bytes());
+    std::fs::write(&path, &unreadable).unwrap();
+    let (_, updated) = call(&mut module, route, "ask", update).await;
     assert_eq!(updated["isError"], false, "{updated}");
     let (_, refused) = call(
         &mut module,
@@ -523,7 +526,7 @@ async fn webp_attachments_read_as_images_and_large_webp_is_shown_smaller() {
         refused["structuredContent"]["message"],
         format!(
             "Draft is a {mime} file of {} bytes; it couldn't be read as a picture.",
-            truncated.len()
+            unreadable.len()
         )
     );
 
