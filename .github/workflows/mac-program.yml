@@ -1,0 +1,58 @@
+name: Mac program
+
+# Builds only the macOS program, unsigned, with allocation stacks, so that a
+# maintainer can see on a busy Mac what holds the program's memory.
+on:
+  push:
+    branches: ['preview/**']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build darwin-arm64 with heap profiles
+    runs-on: macos-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: d0814899069e69d61c57c74aafcb12364edab0db
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: '1.100.0'
+      - name: Build
+        run: |
+          set -euo pipefail
+          cargo build --locked --profile release-heapprof --features heap-profile -p prefrontal-core-module --bin ck-prefrontal --bin heap-profile-smoke
+          target/release-heapprof/ck-prefrontal --version
+        env:
+          CK_BUILD_GIT_SHA: d0814899069e69d61c57c74aafcb12364edab0db
+          CK_BUILD_GIT_DIRTY: 'false'
+          CARGO_PROFILE_RELEASE_HEAPPROF_SPLIT_DEBUGINFO: packed
+          # Where memory is allocated doesn't depend on these, and the first build
+          # with them on hit its limit of 90 minutes.
+          CARGO_PROFILE_RELEASE_HEAPPROF_LTO: 'off'
+          CARGO_PROFILE_RELEASE_HEAPPROF_CODEGEN_UNITS: 16
+          CARGO_PROFILE_RELEASE_HEAPPROF_DEBUG: line-tables-only
+      - name: Check that a profile names functions
+        run: |
+          set -euo pipefail
+          mkdir -p target/smoke
+          target/release-heapprof/heap-profile-smoke target/smoke
+          gunzip -c target/smoke/heap-profiles/*.pb.gz | strings | grep -c allocate_known_heap_profile_structure
+      - name: Collect
+        if: always()
+        run: |
+          mkdir -p target/out
+          cp target/release-heapprof/ck-prefrontal target/out/ || true
+          cp -R target/release-heapprof/ck-prefrontal.dSYM target/out/ || true
+          cp target/smoke/heap-profiles/*.pb.gz target/out/smoke.pb.gz || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: ck-prefrontal-darwin-arm64-heap-profiles
+          path: target/out
+          if-no-files-found: error
+          retention-days: 3
