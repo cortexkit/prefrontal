@@ -1852,7 +1852,17 @@ pub fn read_core_file(
         .as_deref()
         .filter(|_| record.sealed && record.kind == ArtifactKind::File)
         .ok_or_else(|| not_byte_backed(artifact_id))?;
-    std::fs::read(cas_path(&artifact_store_location(), digest)).map_err(ArtifactOpError::store)
+    std::fs::read(cas_path(&artifact_store_location(), digest)).map_err(|error| {
+        // Asking again can't bring a missing file back, so it isn't a store error.
+        if error.kind() == std::io::ErrorKind::NotFound {
+            ArtifactOpError::new(
+                "artifact_not_found",
+                format!("the stored file of artifact {artifact_id} is gone"),
+            )
+        } else {
+            ArtifactOpError::store(error)
+        }
+    })
 }
 
 // Publication must hold this cross-process lock until its database reference

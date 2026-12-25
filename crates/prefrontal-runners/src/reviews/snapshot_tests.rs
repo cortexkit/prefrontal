@@ -325,6 +325,25 @@ fn attachment_rounds_reference_the_subject_and_discard_keeps_its_bytes() {
     assert_eq!(artifact_count(&rig), 1);
 }
 
+/// An app asks again after a store error. For a copy that is gone it says so.
+#[test]
+fn a_diff_whose_stored_copy_is_gone_is_refused_for_good() {
+    let rig = Rig::new("review-diff-copy-gone");
+    let repository = rig.dir.join("repo");
+    let (base, head) = super::tests::fixture_repository(&repository);
+    let params = super::tests::diff_create_params(&repository, &base, &head);
+    let created = rig.op(OP_CREATE, params, T0).unwrap();
+    let id = created["review"]["rounds"][0]["snapshot"]["artifactId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    std::fs::remove_file(blob_path(&rig, &id)).unwrap();
+    let refused = rig
+        .op(OP_DIFF, json!({"review": "rv_t1", "round": 1}), T0)
+        .unwrap_err();
+    assert_eq!(refused.code, "artifact_not_found");
+}
+
 #[test]
 fn pending_blob_collection_preserves_a_new_owner_of_the_same_bytes() {
     let rig = Rig::new("review-blob-republication");
