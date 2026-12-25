@@ -13,6 +13,7 @@
     "cli.github.com": "GitHub CLI documentation",
     "cloudcode-pa.googleapis.com": "Google Gemini Code Assist API",
     "codeload.github.com": "GitHub repository archives",
+    "cortexkit.io": "CortexKit website, which serves the installer",
     "crates.io": "Rust package registry",
     "dev.meta.ai": "Meta AI developer pricing",
     "developers.openai.com": "OpenAI developer documentation",
