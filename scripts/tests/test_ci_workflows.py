@@ -379,7 +379,7 @@ class CIWorkflows(unittest.TestCase):
         self.assertNotRegex(ci, r"(?m)^\s+- uses: \./")
 
     def test_external_actions_are_immutable(self):
-        for path in (CI, CI.with_name("release.yml")):
+        for path in (CI, CI.with_name("macos.yml"), CI.with_name("release.yml")):
             uses = re.findall(r"^\s+(?:- )?uses: (\S+)", path.read_text(), re.MULTILINE)
             self.assertTrue(uses)
             for action in uses:
@@ -513,6 +513,24 @@ class CIWorkflows(unittest.TestCase):
         self.assertEqual(failure.exception.code, 2)
         self.assertEqual(boundary.CHECKS, {"role-material-compile-boundary"})
         self.assertIn("python3 scripts/harness-boundary.py --lane rust", jobs(CI.read_text())["rust-checks"])
+
+
+class MacWorkflow(unittest.TestCase):
+    def test_lower_crates_are_tested_with_the_public_filter(self):
+        job = jobs(CI.with_name("macos.yml").read_text())["rust-macos"]
+        self.assertIn("runs-on: macos-15\n", job)
+        run = next(step for step in steps(job) if "cargo nextest run" in step)
+        self.assertCountEqual(re.findall(r"-p (\S+)", job), [
+            "prefrontal-ground", "prefrontal-core", "prefrontal-core-store", "prefrontal-process",
+            "cortexkit-cow", "prefrontal-build-slot",
+        ])
+        self.assertIn("cargo nextest run --locked --no-fail-fast ", run)
+        self.assertIn('-E "$(python3 scripts/ci/public-tests.py filter)"', run)
+
+    def test_the_cache_holds_no_workspace_crates_and_comes_from_main(self):
+        cache = step_using(jobs(CI.with_name("macos.yml").read_text())["rust-macos"], "Swatinem/rust-cache@")
+        self.assertNotIn("cache-workspace-crates: true", cache)
+        self.assertIn("save-if: ${{ github.ref == 'refs/heads/main' }}", cache)
 
 
 class ReleaseWorkflow(unittest.TestCase):

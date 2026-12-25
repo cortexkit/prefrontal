@@ -32,6 +32,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: ${{ steps.inputs.outputs.rust-toolchain }}
+      # Holds only the finished dependencies. Cargo compiles the workspace's own
+      # crates again in every fresh checkout, whatever a cache holds.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          prefix-key: public-rust-v2
+          shared-key: public-rust-macos
+          # Other branches can read only main's cache.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: ${{ steps.inputs.outputs.bun-version }}
