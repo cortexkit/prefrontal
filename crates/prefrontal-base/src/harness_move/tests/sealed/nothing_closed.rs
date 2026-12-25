@@ -32,7 +32,9 @@ impl Rig {
     fn is_free(&self) -> bool {
         let store = &self.store;
         let depends = store.runner_head_chat_depends_on_parts(&self.binding());
-        let behind = store.agent_move_leaves_messages_behind(HEAD).unwrap();
+        let behind = store
+            .agent_move_leaves_messages_behind(HEAD, false)
+            .unwrap();
         assert_eq!(depends.unwrap(), behind);
         !behind
     }

@@ -271,7 +271,7 @@ pub enum PrepareSource {
     Frozen(Box<MoveHeader>),
     Busy(&'static str),
     NotExportable(&'static str),
-    /// The chat's older messages are in sealed parts, which nothing carries yet.
+    /// The chat's older messages are in sealed parts that the move wouldn't take.
     SealedHistory,
     OtherRequest,
     Finished,
@@ -343,11 +343,21 @@ fn busy(c: &Connection, agent: &str) -> rusqlite::Result<bool> {
     )
 }
 
+/// What happens to a chat with sealed parts.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SealedParts {
+    Refuse,
+    /// Go on when Agents and Projects confirmed that it has all of them.
+    IfRegistered,
+    /// Go on anyway. Only tests do.
+    #[cfg(any(test, feature = "test-support"))]
+    Ignore,
+}
+
 struct SourceOptions {
     format: &'static str,
     answering: bool,
-    /// Move a chat with sealed parts anyway. Only tests do.
-    allow_sealed_parts: bool,
+    sealed_parts: SealedParts,
 }
 
 fn begin(
@@ -391,11 +401,16 @@ fn begin(
     if load_cut(tx, cut)?.is_some() {
         return Ok(Finished);
     }
-    // This refusal may go only when the parts are registered with Agents and
-    // Projects and both runners carry them. The package names the parts but
-    // doesn't hold their messages, and the release at the source deletes every
-    // part the package names. Without the refusal the messages would be lost.
-    if !options.allow_sealed_parts && sealed::leaves_messages_behind(tx, agent)? {
+    // The package names the parts but doesn't hold their messages, and the
+    // release at the source deletes every part the package names. If a part
+    // didn't travel on its own, its messages would be lost.
+    let stay_behind = match options.sealed_parts {
+        SealedParts::Refuse => sealed::leaves_messages_behind(tx, agent, false)?,
+        SealedParts::IfRegistered => sealed::leaves_messages_behind(tx, agent, true)?,
+        #[cfg(any(test, feature = "test-support"))]
+        SealedParts::Ignore => false,
+    };
+    if stay_behind {
         return Ok(SealedHistory);
     }
     let binding = tx.query_row(
@@ -585,7 +600,22 @@ impl AlfonsoCoreStore {
         request: &Value,
         now: i64,
     ) -> Result<PrepareSource, CoreStoreError> {
-        self.begin_agent_move_in_format(agent, cut, refs, request, now, (WRITE_FORMAT, false))
+        let rules = (WRITE_FORMAT, SealedParts::Refuse);
+        self.begin_agent_move_in_format(agent, cut, refs, request, now, rules)
+    }
+
+    /// `begin_agent_move` while Agents and Projects takes sealed parts: a chat
+    /// that has some moves once that module confirmed exactly today's list.
+    pub fn begin_agent_move_with_registered_parts(
+        &self,
+        agent: &str,
+        cut: &str,
+        refs: &Value,
+        request: &Value,
+        now: i64,
+    ) -> Result<PrepareSource, CoreStoreError> {
+        let rules = (WRITE_FORMAT, SealedParts::IfRegistered);
+        self.begin_agent_move_in_format(agent, cut, refs, request, now, rules)
     }
 
     /// `begin_agent_move` without the refusal of a chat whose older messages are
@@ -599,7 +629,14 @@ impl AlfonsoCoreStore {
         request: &Value,
         now: i64,
     ) -> Result<PrepareSource, CoreStoreError> {
-        self.begin_agent_move_in_format(agent, cut, refs, request, now, (WRITE_FORMAT, true))
+        self.begin_agent_move_in_format(
+            agent,
+            cut,
+            refs,
+            request,
+            now,
+            (WRITE_FORMAT, SealedParts::Ignore),
+        )
     }
 
     #[cfg(feature = "test-support")]
@@ -611,7 +648,14 @@ impl AlfonsoCoreStore {
         request: &Value,
         now: i64,
     ) -> Result<PrepareSource, CoreStoreError> {
-        self.begin_agent_move_in_format(agent, cut, refs, request, now, (FORMAT_V2, false))
+        self.begin_agent_move_in_format(
+            agent,
+            cut,
+            refs,
+            request,
+            now,
+            (FORMAT_V2, SealedParts::Refuse),
+        )
     }
 
     fn begin_agent_move_in_format(
@@ -621,7 +665,7 @@ impl AlfonsoCoreStore {
         refs: &Value,
         request: &Value,
         now: i64,
-        (format, allow_sealed_parts): (&'static str, bool),
+        (format, sealed_parts): (&'static str, SealedParts),
     ) -> Result<PrepareSource, CoreStoreError> {
         self.with_conn(|c| {
             let tx = Transaction::new_unchecked(c, TransactionBehavior::Immediate)?;
@@ -640,7 +684,7 @@ impl AlfonsoCoreStore {
                 SourceOptions {
                     format,
                     answering,
-                    allow_sealed_parts,
+                    sealed_parts,
                 },
             )?;
             tx.commit()?;

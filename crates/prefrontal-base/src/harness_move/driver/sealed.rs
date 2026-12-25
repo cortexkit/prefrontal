@@ -751,6 +751,7 @@ impl Driver<'_> {
                     .store()
                     .finish_runner_head_switch(self.id, self.now())?
                 {
+                    crate::sealed_part_registration::changed();
                     return Ok(());
                 }
             } else {

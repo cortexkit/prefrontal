@@ -36,6 +36,11 @@ pub trait MoveReceiver: Send + Sync {
     async fn compose(&self, binding: &RunnerHeadBinding) -> Result<MoveCheckoutPlan, ErrorBody>;
     async fn resume(&self, binding: &RunnerHeadBinding) -> Result<bool, ErrorBody>;
     async fn adopt(&self, binding: &RunnerHeadBinding) -> Result<MoveAdoption, ErrorBody>;
+    /// Whether Agents and Projects can have sealed parts on its list of a
+    /// Fonso's data right now.
+    async fn registry_takes_sealed_parts(&self) -> bool {
+        false
+    }
     /// The agent's head scope row changed; publish it before the next runner call.
     fn scope_changed(&self) {}
     async fn activated(&self, _binding: &RunnerHeadBinding) {}

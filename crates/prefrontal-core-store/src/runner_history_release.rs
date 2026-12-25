@@ -217,6 +217,7 @@ pub(crate) fn forget_arrived(
     sessions: &[(&str, &str, &str)],
     parts: &[HistoryPart],
 ) -> rusqlite::Result<()> {
+    crate::sealed_part_registration::forget_arrived(tx, agent)?;
     tx.execute(
         "DELETE FROM runner_history_part_release WHERE agent_id=?1",
         [agent],
@@ -304,7 +305,7 @@ fn mark_history_session(tx: &Transaction<'_>, session: &str, agent: &str) -> rus
 /// The agent and everyone merged into it: a survivor can keep the session of an
 /// agent that was merged into it, and then that agent's switches are the only
 /// record of the chat's older messages.
-fn with_merged_agents(c: &Connection, agent: &str) -> rusqlite::Result<Vec<String>> {
+pub(crate) fn with_merged_agents(c: &Connection, agent: &str) -> rusqlite::Result<Vec<String>> {
     c.prepare_cached(
         "WITH RECURSIVE same(id) AS (
            SELECT ?1 UNION SELECT a.agent_id FROM agent a JOIN same ON a.merged_into_agent_id=same.id)

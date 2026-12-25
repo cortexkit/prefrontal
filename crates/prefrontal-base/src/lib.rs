@@ -263,6 +263,7 @@ pub use prefrontal_ground::sidekick_answers;
 pub use prefrontal_ground::sidekick_task_progress;
 pub use prefrontal_ground::skill_inventory;
 pub use prefrontal_runners::scope_owner;
+pub use prefrontal_runners::sealed_part_registration;
 pub use prefrontal_runners::session_description;
 pub use prefrontal_runners::sidekick;
 pub use prefrontal_runners::sidekick_lane_plan;

@@ -124,10 +124,16 @@ pub const AFTER: &[(&str, &[Migration])] = &[
     ),
     (
         "runner_session_release",
-        &[Migration {
-            version: 6,
-            statements: include_str!("../migrations/901_history_part_release.sql"),
-        }],
+        &[
+            Migration {
+                version: 6,
+                statements: include_str!("../migrations/901_history_part_release.sql"),
+            },
+            Migration {
+                version: 7,
+                statements: include_str!("../migrations/925_sealed_part_registration.sql"),
+            },
+        ],
     ),
     (
         "stored_work_ownership",

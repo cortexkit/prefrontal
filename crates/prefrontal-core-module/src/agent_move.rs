@@ -45,7 +45,10 @@ const STORE: &str = "prefrontal-agent";
 /// The code of a chat whose older messages are in sealed parts. A runner answers
 /// its own part of the same move with it, so the person reads one reason.
 const SEALED_HISTORY: &str = cortexkit_role_llm_runner::errors::SEALED_HISTORY_NOT_CARRIED;
-const SEALED_HISTORY_TEXT: &str = "This Fonso switched harness with its older messages left in place. It can't be archived or moved to another computer until a later update.";
+// It passes by itself within seconds after a switch, once Agents and Projects has
+// the parts on its list (`sealed_part_registration`). An older version of that
+// module has no such list.
+const SEALED_HISTORY_TEXT: &str = "This Fonso switched harness, and its older messages aren't on the list of what a move or an archive takes along yet. Try again in a minute. If it stays this way, update CortexKit on this computer.";
 
 fn value(value: impl serde::Serialize) -> Value {
     serde_json::to_value(value).expect("agent-data types serialize")
@@ -208,6 +211,7 @@ pub(crate) async fn handle_with_scope_sync(
     match &request {
         Request::Describe(_) => Ok(value(describe())),
         Request::Busy(r) => {
+            let registry_takes_parts = registry_takes_parts(receiver).await;
             let mut entries = Vec::new();
             for reference in r.refs.iter() {
                 if reference.ref_kind != REF_KIND {
@@ -215,7 +219,7 @@ pub(crate) async fn handle_with_scope_sync(
                 }
                 // First, because it doesn't pass by waiting as the others do.
                 if store
-                    .agent_move_leaves_messages_behind(&reference.r#ref)
+                    .agent_move_leaves_messages_behind(&reference.r#ref, registry_takes_parts)
                     .map_err(unavailable)?
                 {
                     entries.push(
@@ -422,7 +426,20 @@ async fn change(
     match op {
         Op::Prepare => {
             let agent = source_agent(refs)?;
-            prepare(store, door, root, agent, cut, refs, &params, now).await
+            // Asked before the store is locked, because it can wait for the daemon.
+            let registry_takes_parts = registry_takes_parts(receiver).await;
+            prepare(
+                store,
+                door,
+                root,
+                agent,
+                cut,
+                refs,
+                &params,
+                now,
+                registry_takes_parts,
+            )
+            .await
         }
         Op::Export => {
             source_agent(refs)?;
@@ -622,6 +639,13 @@ fn source_agent(refs: &Refs) -> Result<&str, ErrorBody> {
     Ok(&first.r#ref)
 }
 
+async fn registry_takes_parts(receiver: Option<&dyn MoveReceiver>) -> bool {
+    match receiver {
+        Some(receiver) => receiver.registry_takes_sealed_parts().await,
+        None => false,
+    }
+}
+
 async fn prepare(
     store: Arc<AlfonsoCoreStore>,
     door: &dyn MoveDoor,
@@ -631,11 +655,15 @@ async fn prepare(
     refs: &Refs,
     params: &Value,
     now: i64,
+    registry_takes_parts: bool,
 ) -> Result<Value, ErrorBody> {
-    let header = match store
-        .begin_agent_move(agent, cut, &value(refs), params, now)
-        .map_err(unavailable)?
-    {
+    let refs = value(refs);
+    let begun = if registry_takes_parts {
+        store.begin_agent_move_with_registered_parts(agent, cut, &refs, params, now)
+    } else {
+        store.begin_agent_move(agent, cut, &refs, params, now)
+    };
+    let header = match begun.map_err(unavailable)? {
         PrepareSource::Frozen(header) => header,
         PrepareSource::Busy(reason) => {
             return Err(ErrorBody::with_typed_detail(

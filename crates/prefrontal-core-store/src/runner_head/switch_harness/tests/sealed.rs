@@ -615,7 +615,9 @@ fn a_chat_that_moved_without_parts_can_be_copied_and_moved_until_its_first_part(
     committed(&store, "whole", 2, "ses_a", Some(json!(empty)));
     assert_eq!(store.runner_head_sealed_parts(AGENT).unwrap(), Some(vec![]));
     assert!(!store.runner_head_chat_depends_on_parts(&source).unwrap());
-    assert!(!store.agent_move_leaves_messages_behind(AGENT).unwrap());
+    assert!(!store
+        .agent_move_leaves_messages_behind(AGENT, false)
+        .unwrap());
     assert!(!matches!(begin_move(&store), PrepareSource::SealedHistory));
 
     // A source that can't seal the chat this time still leaves the copy.

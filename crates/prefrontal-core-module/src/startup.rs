@@ -593,6 +593,17 @@ impl CoreHandler {
             Arc::clone(&state.store),
             closed.clone(),
         ));
+        let sealed_parts = tokio::spawn({
+            let store = Arc::clone(&state.store);
+            let service = state.manager.session_service();
+            let closed = closed.clone();
+            async move {
+                tokio::select! {
+                    _ = closed => {},
+                    _ = prefrontal_base::sealed_part_registration::follow(&store, &service) => {},
+                }
+            }
+        });
         let entorhinal_changes = state.manager.entorhinal_changes();
         let project_removal = crate::app_operation::project_removal::spawn_receipts(
             state,
@@ -711,6 +722,7 @@ impl CoreHandler {
         });
         vec![
             agent_move_sweep,
+            sealed_parts,
             spend_limits,
             ability_automations,
             project_files,

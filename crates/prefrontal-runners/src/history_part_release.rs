@@ -72,7 +72,10 @@ where
             Some(Ok(released)) => {
                 let outcome = if released { "released" } else { "absent" };
                 match store.finish_history_part_release(&part, outcome, now) {
-                    Ok(true) => pass.released += 1,
+                    Ok(true) => {
+                        pass.released += 1;
+                        crate::sealed_part_registration::changed();
+                    }
                     Ok(false) => {}
                     Err(error) => {
                         tracing::warn!(store = part.store, %error, "a sealed part was released but its row could not be finished; the release is repeated")

@@ -1065,6 +1065,7 @@ fn a_store_at_890_runs_only_the_later_migrations_and_matches_a_fresh_open() {
             ("runner_head", 28),
             ("runner_head_restart_prompt", 1),
             ("runner_session_release", 6),
+            ("runner_session_release", 7),
             ("session_description", 1),
             ("stored_work_ownership", 4),
             ("unshipped_work_told", 1),

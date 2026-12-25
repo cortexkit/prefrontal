@@ -264,6 +264,7 @@ mod closed_execution_reclaim;
 pub mod routing_report;
 mod routing_wait;
 mod scope_kill;
+pub mod sealed_part_registration;
 pub mod session_description;
 pub mod session_scope;
 mod tool_permission;

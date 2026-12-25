@@ -14,6 +14,8 @@ use crate::agent_move::{
 use crate::runner_session_release::reason;
 use crate::{dev_descriptor, open_cut_migrated_for_tests, AlfonsoCoreStore, ScratchDir};
 
+mod registered_parts;
+
 const HEAD: &str = "head";
 const FIRST_CUT: &str = "cut-there";
 const SECOND_CUT: &str = "cut-back";

@@ -241,6 +241,11 @@ pub(crate) async fn send_moved_plan(
 
 #[async_trait::async_trait]
 impl MoveReceiver for ManagerRuntime {
+    async fn registry_takes_sealed_parts(&self) -> bool {
+        use crate::entorhinal_sessions::SessionService as _;
+        self.session_service().data_refs_advertised().await
+    }
+
     fn prepared_plan(&self, agent: &str) -> Result<PathBuf, MoveError> {
         let dir = self
             .runner_head_data_dir()

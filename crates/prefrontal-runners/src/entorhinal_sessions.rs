@@ -609,6 +609,26 @@ impl SessionService for SubcSessionService {
             .await
     }
 
+    async fn data_refs_advertised(&self) -> bool {
+        use crate::sealed_part_registration::{advertised, CAPABILITY};
+        let read = async {
+            crate::catalog_follower::shared_daemon_catalog_consumer(
+                &self.connection_file,
+                &self.catalog_consumer,
+            )
+            .await
+            .ok()?
+            .catalog_for("", CAPABILITY)
+            .await
+            .ok()
+        };
+        tokio::time::timeout(Duration::from_secs(4), read)
+            .await
+            .ok()
+            .flatten()
+            .is_some_and(|catalog| advertised(&catalog))
+    }
+
     async fn session_role_advertised(&self) -> bool {
         self.catalog_consumer
             .lock()

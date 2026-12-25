@@ -352,7 +352,9 @@ async fn a_round_of_a_chat_without_a_summary_sends_an_empty_list_and_leaves_it_f
         assert_eq!(import.params["sealed"], json!({"parts":[]}));
         let store = &rig.state.store;
         assert_eq!(store.runner_head_sealed_parts(AGENT).unwrap(), Some(vec![]));
-        assert!(!store.agent_move_leaves_messages_behind(AGENT).unwrap());
+        assert!(!store
+            .agent_move_leaves_messages_behind(AGENT, false)
+            .unwrap());
         run.stop().await;
         rig.close().await;
     }

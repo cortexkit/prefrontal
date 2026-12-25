@@ -3,8 +3,10 @@
 
 use super::*;
 
+mod registered;
+
 const CODE: &str = "sealed_history_not_carried";
-const TEXT: &str = "This Fonso switched harness with its older messages left in place. It can't be archived or moved to another computer until a later update.";
+const TEXT: &str = "This Fonso switched harness, and its older messages aren't on the list of what a move or an archive takes along yet. Try again in a minute. If it stays this way, update CortexKit on this computer.";
 
 const PART: &str = r#"{"store":"thalamus-harness","locator":"part","incarnation":"one",
     "position":"end","first":1,"tag_before":0,"through":{"ordinal":5,"mid":"m5","tag_checkpoint":5}}"#;
