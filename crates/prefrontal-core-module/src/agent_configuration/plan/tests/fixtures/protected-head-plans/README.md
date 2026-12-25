@@ -38,3 +38,9 @@ the wire plan sorts the composition's tool lists by name.
 of `meeting` and `meeting_wait`, which became a persona tool group that built-in personas don't select. Every other byte is
 unchanged; the test `removed_tools_changed_only_their_program_route_rows` puts
 the five rows back and compares the result with the bytes recorded before.
+
+`stored-local-unsaved` gained the rows of Code Tools, Magic Context and
+Automations in `program_routes`. Its plan names those modules without choosing
+any of their tools, and the chat then gets their default tools. Programs used to
+get none of them. The prompt, the plan and the direct tools are unchanged, so an
+existing Fonso's prompt cache isn't affected.

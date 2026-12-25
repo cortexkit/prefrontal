@@ -224,7 +224,7 @@ async fn quota_wait_retained_send_effect_and_pause_count_once_and_later_admissio
         .body
         .as_ref()
         .unwrap()
-        .contains("routing again at 1970-01-01 00:15 UTC"));
+        .contains("The next check is at 1970-01-01 00:15 UTC"));
     conn.execute(
         "UPDATE manager_task SET substrate_run_json=?1",
         [json!({"last_account_admission_at":300,"latest_run_id":"new-run"}).to_string()],

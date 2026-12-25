@@ -458,6 +458,78 @@
   "program_routes": [
     {
       "capabilities": [
+        "code.callgraph/v1"
+      ],
+      "module": "aft",
+      "op": "aft_callgraph",
+      "tool": "aft_callgraph"
+    },
+    {
+      "capabilities": [
+        "aft:git.conflicts/v1"
+      ],
+      "module": "aft",
+      "op": "aft_conflicts",
+      "tool": "aft_conflicts"
+    },
+    {
+      "capabilities": [
+        "code.files/v1"
+      ],
+      "module": "aft",
+      "op": "aft_delete",
+      "tool": "aft_delete"
+    },
+    {
+      "capabilities": [
+        "code.diagnostics/v1"
+      ],
+      "module": "aft",
+      "op": "aft_inspect",
+      "tool": "aft_inspect"
+    },
+    {
+      "capabilities": [
+        "code.files/v1"
+      ],
+      "module": "aft",
+      "op": "aft_move",
+      "tool": "aft_move"
+    },
+    {
+      "capabilities": [
+        "code.outline/v1"
+      ],
+      "module": "aft",
+      "op": "aft_outline",
+      "tool": "aft_outline"
+    },
+    {
+      "capabilities": [
+        "code.search/v1"
+      ],
+      "module": "aft",
+      "op": "aft_search",
+      "tool": "aft_search"
+    },
+    {
+      "capabilities": [
+        "code.outline/v1"
+      ],
+      "module": "aft",
+      "op": "aft_zoom",
+      "tool": "aft_zoom"
+    },
+    {
+      "capabilities": [
+        "code.edit/v1"
+      ],
+      "module": "aft",
+      "op": "apply_patch",
+      "tool": "apply_patch"
+    },
+    {
+      "capabilities": [
         "prefrontal:runner_head_tools/v1",
         "prefrontal:head_program_tools/v1"
       ],
@@ -467,11 +539,60 @@
     },
     {
       "capabilities": [
+        "aft:code.ast_grep/v1"
+      ],
+      "module": "aft",
+      "op": "ast_grep_replace",
+      "tool": "ast_grep_replace"
+    },
+    {
+      "capabilities": [
+        "aft:code.ast_grep/v1"
+      ],
+      "module": "aft",
+      "op": "ast_grep_search",
+      "tool": "ast_grep_search"
+    },
+    {
+      "capabilities": [
         "prefrontal:head_program_tools/v1"
       ],
       "module": "prefrontal",
       "op": "athena",
       "tool": "athena"
+    },
+    {
+      "capabilities": [
+        "shell.exec/v1",
+        "call.yield/v1"
+      ],
+      "module": "aft",
+      "op": "bash",
+      "tool": "bash"
+    },
+    {
+      "capabilities": [
+        "shell.exec/v1"
+      ],
+      "module": "aft",
+      "op": "bash_kill",
+      "tool": "bash_kill"
+    },
+    {
+      "capabilities": [
+        "shell.exec/v1"
+      ],
+      "module": "aft",
+      "op": "bash_status",
+      "tool": "bash_status"
+    },
+    {
+      "capabilities": [
+        "shell.exec/v1"
+      ],
+      "module": "aft",
+      "op": "bash_write",
+      "tool": "bash_write"
     },
     {
       "capabilities": [
@@ -523,11 +644,43 @@
     },
     {
       "capabilities": [
+        "magic-context:context.reduce/v1"
+      ],
+      "module": "magic-context",
+      "op": "ctx_reduce",
+      "tool": "ctx_reduce"
+    },
+    {
+      "capabilities": [
         "magic-context:archive.search/v1"
       ],
       "module": "magic-context",
       "op": "ctx_search",
       "tool": "ctx_search"
+    },
+    {
+      "capabilities": [
+        "basal:flow.manage/v1"
+      ],
+      "module": "basal",
+      "op": "flow",
+      "tool": "flow"
+    },
+    {
+      "capabilities": [
+        "code.search/v1"
+      ],
+      "module": "aft",
+      "op": "glob",
+      "tool": "glob"
+    },
+    {
+      "capabilities": [
+        "code.search/v1"
+      ],
+      "module": "aft",
+      "op": "grep",
+      "tool": "grep"
     },
     {
       "capabilities": [
@@ -580,6 +733,22 @@
     },
     {
       "capabilities": [
+        "code.read/v1"
+      ],
+      "module": "aft",
+      "op": "read",
+      "tool": "read"
+    },
+    {
+      "capabilities": [
+        "magic-context:memory.write/v1"
+      ],
+      "module": "magic-context",
+      "op": "remember",
+      "tool": "remember"
+    },
+    {
+      "capabilities": [
         "prefrontal:review/v1",
         "prefrontal:head_program_tools/v1"
       ],
@@ -602,6 +771,14 @@
       "module": "prefrontal",
       "op": "room_wait",
       "tool": "room_wait"
+    },
+    {
+      "capabilities": [
+        "code.edit/v1"
+      ],
+      "module": "aft",
+      "op": "safety",
+      "tool": "safety"
     },
     {
       "capabilities": [
