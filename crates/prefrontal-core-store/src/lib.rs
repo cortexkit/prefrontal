@@ -939,11 +939,62 @@ pub fn copy_migrated_template_for_tests(
     copy_test_template(descriptor, TestTemplateMode::Default)
 }
 
+static TEST_STORES_SKIP_FLUSHES: AtomicBool = AtomicBool::new(false);
+
+/// Whether this process opened a throwaway test store, so that its stores don't
+/// wait for the disk. Always false in the released program.
+pub(crate) fn test_stores_skip_flushes() -> bool {
+    TEST_STORES_SKIP_FLUSHES.load(Ordering::Relaxed)
+}
+
+/// Turn off SQLite's flushes for every connection that this test process opens
+/// from now on. Opening one store flushes 23 times, and on a slow disk a test
+/// waits for them longer than it computes. Only a power failure could tell the
+/// difference: what a killed process has written stays in the system's cache.
+///
+/// SQLite itself calls the hook at each open. So it reaches connections that write
+/// before this crate gets them, as the claim of a store's owner does. A test of
+/// the flush settings opens its store with `AlfonsoCoreStore::open_cut_release`.
+#[cfg(any(test, feature = "test-support"))]
+fn skip_flushes_in_test_stores() {
+    use rusqlite::{auto_extension, ffi};
+    unsafe extern "C" fn skip_flushes(
+        db: *mut ffi::sqlite3,
+        message: *mut *mut std::ffi::c_char,
+        _: *const ffi::sqlite3_api_routines,
+    ) -> std::ffi::c_int {
+        // The setting reads the file, which a plain open doesn't. A damaged or locked
+        // file must fail where the test expects it, so forget the error here. SQLite
+        // would report it as the open's result; an empty statement clears it.
+        let code = auto_extension::init_auto_extension(db, message, |connection| {
+            let _ = connection.pragma_update(None, "synchronous", "OFF");
+            Ok(())
+        });
+        ffi::sqlite3_exec(
+            db,
+            c"".as_ptr(),
+            None,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        );
+        code
+    }
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        // SAFETY: the hook opens and closes no connection and changes no hooks.
+        unsafe { auto_extension::register_auto_extension(skip_flushes) }
+            .expect("turn off SQLite's flushes for test stores");
+        TEST_STORES_SKIP_FLUSHES.store(true, Ordering::Relaxed);
+    });
+}
+
 fn copy_test_template(
     descriptor: &StorageDescriptor,
     mode: TestTemplateMode,
 ) -> Result<bool, CoreStoreError> {
     enable_test_ambient_root();
+    #[cfg(any(test, feature = "test-support"))]
+    skip_flushes_in_test_stores();
     let StorageBackend::Sqlite { path } = &descriptor.backend else {
         return Ok(false);
     };

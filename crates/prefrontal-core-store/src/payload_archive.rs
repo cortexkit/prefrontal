@@ -254,7 +254,9 @@ fn open_archive(live: &Connection, writable: bool) -> rusqlite::Result<Connectio
     archive.pragma_update(None, "checkpoint_fullfsync", true)?;
     if writable {
         archive.pragma_update(None, "journal_mode", "WAL")?;
-        archive.pragma_update(None, "synchronous", "FULL")?;
+        if !crate::test_stores_skip_flushes() {
+            archive.pragma_update(None, "synchronous", "FULL")?;
+        }
         archive.execute_batch("CREATE TABLE IF NOT EXISTS blob(sha256 TEXT PRIMARY KEY, bytes BLOB NOT NULL) WITHOUT ROWID;")?;
     }
     for suffix in ["-wal", "-shm"] {

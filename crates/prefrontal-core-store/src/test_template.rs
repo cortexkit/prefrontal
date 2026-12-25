@@ -72,6 +72,61 @@ fn copied_template_is_standalone_and_matches_fresh_schema() {
 }
 
 #[test]
+fn only_test_stores_skip_flushes() {
+    let root = ScratchDir::new("test-store-flushes");
+    let synchronous = |store: &AlfonsoCoreStore| {
+        let level = |connection: &Connection| {
+            connection.pragma_query_value(None, "synchronous", |row| row.get::<_, i64>(0))
+        };
+        store
+            .with_conn(|writer| {
+                let archive = crate::payload_archive::open_archive_for_test(writer)?;
+                Ok((level(writer)?, level(&archive)?))
+            })
+            .unwrap()
+    };
+    let descriptor = |name: &str| {
+        dev_descriptor(
+            name,
+            root.path().join(name).join("store.db").to_string_lossy(),
+        )
+    };
+    // This process has opened no test store yet, so this is the released program's open.
+    let released = AlfonsoCoreStore::open_cut_release(&descriptor("released")).unwrap();
+    assert_eq!(
+        synchronous(&released),
+        (2, 2),
+        "FULL for the store and its archive"
+    );
+    let throwaway = crate::open_migrated_for_tests(&descriptor("throwaway")).unwrap();
+    assert_eq!(
+        synchronous(&throwaway),
+        (0, 0),
+        "OFF for the store and its archive"
+    );
+
+    // Neither a locked nor a damaged file may fail earlier than without the hook.
+    let locked = root.path().join("locked.db");
+    let holder = Connection::open(&locked).unwrap();
+    holder
+        .execute_batch("CREATE TABLE t(a); BEGIN EXCLUSIVE")
+        .unwrap();
+    let damaged = root.path().join("damaged.db");
+    std::fs::write(&damaged, "not a database ".repeat(100)).unwrap();
+    for (path, code) in [
+        (locked, rusqlite::ErrorCode::DatabaseBusy),
+        (damaged, rusqlite::ErrorCode::NotADatabase),
+    ] {
+        let connection = Connection::open(path).expect("SQLite opens a file without reading it");
+        connection.busy_timeout(std::time::Duration::ZERO).unwrap();
+        let error = connection
+            .query_row("SELECT count(*) FROM sqlite_schema", [], |_| Ok(()))
+            .unwrap_err();
+        assert_eq!(error.sqlite_error_code(), Some(code));
+    }
+}
+
+#[test]
 fn cut_release_template_does_not_copy_the_historical_schema() {
     let root = ScratchDir::new("template-cut-release");
     let historical = root.join("historical.db");
