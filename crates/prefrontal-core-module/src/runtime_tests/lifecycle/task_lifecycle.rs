@@ -19237,13 +19237,15 @@ async fn review_parent_answer_never_aborts_the_replacement_session() {
         let reply = prefrontal_base::tool_result_pages::result(
             message.clone(), Some(refusal.code), Some(json!({"code": refusal.code, "message": message})),
         ).to_string();
-        assert!(reply.len() < 4_096, "{} bytes: {message}", reply.len());
+        let path = message.split_whitespace().map(|word| word.trim_end_matches('.'))
+            .find(|word| word.contains("integration-comparisons")).unwrap_or_else(|| panic!("{message}"));
+        // How long the path of the test's folder is depends on the computer.
+        let length = reply.replace(path, "").len();
+        assert!(length < 3_900, "{length} bytes without the path: {message}");
         for expected in ["600 delivered files differ", "540 are changed (merged_with_changes)", "60 are missing",
             &format!("{LARGE_FOLDER} (540)"), "docs/generated/reference-pages-for-each-command/ (60)", omitted[0].as_str()] {
             assert!(message.contains(expected), "{expected:?} missing from {message}");
         }
-        let path = message.split_whitespace().map(|word| word.trim_end_matches('.'))
-            .find(|word| word.contains("integration-comparisons")).unwrap_or_else(|| panic!("{message}"));
         let report: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
         assert_eq!(report["detail"]["retry"], json!({"left_out": omitted, "merged_with_changes": changed}));
     }

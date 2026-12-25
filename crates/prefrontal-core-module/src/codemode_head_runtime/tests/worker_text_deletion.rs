@@ -214,8 +214,12 @@ async fn nothing_holds_a_finished_workers_brief_once_its_chat_is_gone() {
         "UPDATE effect_intent SET status='completed',settled_at=created_at
          WHERE effect_type='abort_session' AND status='sent_pending'",
     );
-    // The texts move to the archive once the row has been quiet.
-    edit("UPDATE manager_task SET time_updated=time_updated-3600000");
+    // The texts move to the archive once the row has been quiet. The cleanup above
+    // may have written a time that is still to come.
+    let quiet_since = now_ms() as i64 - 2 * HOUR_MS;
+    edit(&format!(
+        "UPDATE manager_task SET time_updated={quiet_since}"
+    ));
     store.prepare_archive_payload_indexes().unwrap();
     store.prepare_deferred_migration_indexes().unwrap();
     let mover = PayloadArchiveMover::new(Arc::clone(store));
