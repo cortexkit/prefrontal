@@ -1359,7 +1359,10 @@ mod fresh_start {
                 return Ok(plan);
             }
             if before % 2 == 1 {
-                return Err(refuse("configuration_changed", "a plugin's skills changed"));
+                return Err(ErrorBody::new(
+                    "configuration_changed",
+                    "a plugin's skills changed",
+                ));
             }
             plan.catalog_guard = Some(Guard {
                 inputs: Inputs {
