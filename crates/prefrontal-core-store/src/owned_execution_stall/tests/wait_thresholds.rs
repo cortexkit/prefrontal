@@ -292,6 +292,7 @@ fn movement_during_a_blocked_queue_keeps_one_episode_and_one_recovery() {
     execution.movement.at_ms = first + 1000;
     assert_eq!(run(&execution, first + 1000), 0);
     assert_eq!(run(&execution, first + REPEAT_MS), 1);
+    heard(&store);
     execution.queued_unadmitted = json!([]);
     execution.queued_at_ms = None;
     execution.movement.at_ms = first + REPEAT_MS + 1000;
@@ -375,6 +376,7 @@ fn observed_tool_wait_selects_the_long_tool_lane_and_result_clears_it() {
         notices(&store)[0].source["owned_execution"]["reason"],
         "tool_call_running_long"
     );
+    heard(&store);
     store
         .with_conn(|c| {
             c.execute(

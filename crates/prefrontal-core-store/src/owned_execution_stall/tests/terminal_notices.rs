@@ -132,7 +132,7 @@ fn terminal_transaction_retires_queued_stall_and_recovery_but_delivers_completio
     let (_dir, store) = fixture();
     specimen(&store);
     assert_eq!(store.scan_owned_execution_stalls(OBSERVED).unwrap(), 1);
-    let old = notices(&store).pop().unwrap();
+    heard(&store);
     let resumed = OBSERVED + 1;
     finish_pending_waits(&store, resumed);
     store
@@ -148,12 +148,13 @@ fn terminal_transaction_retires_queued_stall_and_recovery_but_delivers_completio
             VALUES(?1,'running','running',?2,?3,?3)", params![other, STARTED, CREATED])?;
         Ok(())
     }).unwrap();
+    let old = post_about(&store, OWNER, "task", TASK);
     let live_stall = post_about(&store, OWNER, "task", &other);
     let sidekick = post_about(&store, OWNER, "sidekick", TASK);
     let consult = post_about(&store, OWNER, "consult", TASK);
     let completion = finish(&store);
     assert_eq!(
-        item(&store, &old.item_id).retired_reason.as_deref(),
+        item(&store, &old).retired_reason.as_deref(),
         Some("obsolete")
     );
     assert_eq!(item(&store, &recovery.item_id).state, ItemState::Retired);
@@ -163,7 +164,7 @@ fn terminal_transaction_retires_queued_stall_and_recovery_but_delivers_completio
     let ClaimReply::Claimed(claimed) = claim(
         &store,
         OWNER,
-        &[&old.item_id, &recovery.item_id, &completion],
+        &[&old, &recovery.item_id, &completion],
         FINISHED + 1,
     ) else {
         panic!("completion was not claimable");

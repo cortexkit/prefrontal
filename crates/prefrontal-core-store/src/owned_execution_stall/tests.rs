@@ -343,6 +343,19 @@ fn finish_pending_waits(store: &AlfonsoCoreStore, at: i64) {
     }).unwrap();
 }
 
+/// The head has got every notice so far.
+fn heard(store: &AlfonsoCoreStore) {
+    store
+        .with_conn(|c| {
+            c.execute(
+                "UPDATE inbox_item SET state='landed',landing_kind='body',terminal_at_ms=created_at_ms
+                 WHERE family=?1 AND state='pending'",
+                [FAMILY],
+            )
+        })
+        .unwrap();
+}
+
 fn notices(store: &AlfonsoCoreStore) -> Vec<crate::inbox::InboxItem> {
     store
         .with_read(|c| {
@@ -407,6 +420,7 @@ fn specimen_alerts_once_repeats_hourly_and_recovers_once_across_restart() {
             .unwrap(),
         1
     );
+    heard(&store);
     let resumed = OBSERVED + REPEAT_MS + 1;
     finish_pending_waits(&store, resumed);
     store
@@ -519,6 +533,7 @@ fn active_run_status_polls_do_not_move_but_real_steps_do() {
         1,
         "replayed admission cannot renew a run"
     );
+    heard(&store);
     store
         .observe_owned_runner(
             TASK,
@@ -560,6 +575,28 @@ fn stale_run_reply_cannot_replace_a_newly_started_run() {
         .is_some());
 }
 
+/// A notice is held while the worker waits for a result of its own, so a stall can
+/// end before the head has heard of it.
+#[test]
+fn a_stall_that_the_head_never_heard_of_ends_without_a_notice() {
+    let (_dir, store) = fixture();
+    specimen(&store);
+    assert_eq!(store.scan_owned_execution_stalls(OBSERVED).unwrap(), 1);
+    let again = OBSERVED + REPEAT_MS;
+    assert_eq!(store.scan_owned_execution_stalls(again).unwrap(), 1);
+    finish_pending_waits(&store, again + 1);
+    store
+        .record_owned_run_start(TASK, "resumed", again + 1)
+        .unwrap();
+    assert_eq!(store.scan_owned_execution_stalls(again + 1).unwrap(), 0);
+    let notices = notices(&store);
+    assert_eq!(notices.len(), 2);
+    for notice in notices {
+        assert_eq!(notice.retired_reason.as_deref(), Some("obsolete"));
+    }
+    assert!(store.owned_task_stall(TASK, again + 1).unwrap().is_none());
+}
+
 #[test]
 fn declaration_is_movement_for_a_live_worker() {
     let (_dir, store) = fixture();
@@ -579,6 +616,7 @@ fn declaration_is_movement_for_a_live_worker() {
         notices(&store)[0].source["owned_execution"]["reason"],
         "idle_without_declaration"
     );
+    heard(&store);
     store.with_conn(|c| {
         c.execute("INSERT INTO manager_task_result(background_task_id,declaration_ordinal,result_text,snapshotted_at,source_session_id)
             VALUES(?1,1,'declaration',?2,?1)",params![TASK,OBSERVED+1])?;

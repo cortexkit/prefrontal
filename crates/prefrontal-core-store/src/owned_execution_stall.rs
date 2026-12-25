@@ -810,7 +810,16 @@ fn observe(
     let mut previous = previous;
     if let Some(old) = &previous {
         if execution.clears_stall(old, current.as_ref()) {
-            if execution.movement.at_ms > old.movement_at {
+            // A notice waits while the worker waits for a result of its own. If none
+            // of this stall's notices has reached the head, "moving again" would be
+            // news about something the head never heard of.
+            let unheard = if execution.kind == "task" {
+                let (head, task) = (&execution.owner, &execution.execution_id);
+                crate::inbox::retire_pending_task_stalls(tx, head, task, now)?
+            } else {
+                0
+            };
+            if execution.movement.at_ms > old.movement_at && (unheard as i64) < old.count {
                 if !post(tx, execution, task_run, &old.stall, old.count, true, now)? {
                     return Ok(0);
                 }

@@ -33,21 +33,23 @@ const PENDING_TASK_STALLS: &str = "SELECT item_id
       AND json_extract(source_json,'$.owned_execution.kind')='task'
       AND json_extract(source_json,'$.owned_execution.execution_id')=?2";
 
+/// Take back the stall notices of a worker that its head hasn't got yet, and say
+/// how many there were.
 pub(crate) fn retire_pending_task_stalls(
     tx: &Transaction<'_>,
     head: &str,
     task: &str,
     now: i64,
-) -> rusqlite::Result<()> {
+) -> rusqlite::Result<usize> {
     let ids = tx
         .prepare_cached(PENDING_TASK_STALLS)?
         .query_map(params![head, task], |row| row.get::<_, String>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    for id in ids {
-        let item = load_item(tx, &id)?.expect("selected pending stall exists");
+    for id in &ids {
+        let item = load_item(tx, id)?.expect("selected pending stall exists");
         attempt::retire(tx, &item, "obsolete", now)?;
     }
-    Ok(())
+    Ok(ids.len())
 }
 
 #[test]
