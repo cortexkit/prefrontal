@@ -1,0 +1,36 @@
+name: Mac program
+
+# Builds only the macOS program, unsigned, so that a repair can be tried on a
+# maintainer's Mac before the packages of all systems are built.
+on:
+  push:
+    branches: ['preview/**']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build darwin-arm64
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 4e3f26635c5e84a1ad3e575988053534fc1c8bd9
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: '1.100.0'
+      - name: Build and check ck-prefrontal
+        run: bash scripts/release-build.sh ""
+        env:
+          RELEASE_REVISION: 4e3f26635c5e84a1ad3e575988053534fc1c8bd9
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ck-prefrontal-darwin-arm64-unsigned
+          path: |
+            target/release/ck-prefrontal
+            target/release/prefrontal-build-slot
+          if-no-files-found: error
+          retention-days: 3
