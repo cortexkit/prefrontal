@@ -359,7 +359,7 @@ pub fn awaiting_delivery_receipt(reply: &Value) -> bool {
             && matches!(reply["state"].as_str(), Some("active" | "paused")))
 }
 
-fn delivery_receipt(reply: &Value) -> Option<ReceiptOutcome> {
+pub(crate) fn delivery_receipt(reply: &Value) -> Option<ReceiptOutcome> {
     use cortexkit_role_llm_runner::send::DeliveredAs;
     let delivered = &reply["delivered"];
     match delivered["as"].as_str().map(DeliveredAs::parse) {

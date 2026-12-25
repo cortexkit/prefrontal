@@ -9,8 +9,13 @@ use cortexkit_role_llm_runner::{read::HeadMeta, wire::read_reply};
 use std::path::PathBuf;
 
 fn recorded(suffix: &str) -> Vec<(String, Vec<u8>)> {
-    let folder =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../test-vectors/broca-send-promote-v1");
+    recorded_in("broca-send-promote-v1", suffix)
+}
+
+fn recorded_in(set: &str, suffix: &str) -> Vec<(String, Vec<u8>)> {
+    let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-vectors")
+        .join(set);
     let mut files: Vec<_> = std::fs::read_dir(folder)
         .unwrap()
         .map(|entry| entry.unwrap())
@@ -88,5 +93,57 @@ fn heads_pages_and_frames_of_a_promoted_message_decode() {
             parse_subscription_event("worker", line.as_bytes(), false)
                 .unwrap_or_else(|error| panic!("{name}: {error}: {line}"));
         }
+    }
+}
+
+/// Model Runner's receipts that name the stored message a step took, as other
+/// runners' do. Workers and heads still find the run and the delivery in them.
+#[test]
+fn a_receipt_that_names_the_stored_message_leaves_the_run_and_the_delivery_as_they_were() {
+    use crate::inbox::runner_head::{awaiting_delivery_receipt, delivery_receipt};
+    use prefrontal_core_store::inbox::ReceiptOutcome;
+    const SET: &str = "broca-delivered-message-v1";
+
+    let (mut waiting, mut delivered) = (0, 0);
+    for method in ["session.send", "session.send_status"] {
+        for (name, bytes) in recorded_in(SET, &format!(".{method}.reply.json")) {
+            let reply = super::super::decode_send_reply_envelope(method, &bytes)
+                .unwrap_or_else(|error| panic!("{name}: {error}"));
+            let value = serde_json::from_slice::<Value>(&bytes).unwrap()["result"].take();
+            if value.get("delivered").is_none() {
+                waiting += 1;
+                assert_eq!(reply.delivered, None, "{name}");
+                assert!(delivery_receipt(&value).is_none(), "{name}");
+                assert!(awaiting_delivery_receipt(&value), "{name}");
+                continue;
+            }
+            delivered += 1;
+            assert_eq!(reply.delivered, Some(LlmRunnerDeliveredAs::Step), "{name}");
+            assert_eq!(reply.response.run_id(), Some("run-of-opening"), "{name}");
+            assert_eq!(
+                receipted_run(&value),
+                LlmRunnerSendResponse::Active {
+                    run_id: "run-of-opening".into()
+                },
+                "{name}"
+            );
+            assert_ne!(value["delivered"]["ref"], value["run_id"], "{name}");
+            assert!(
+                matches!(delivery_receipt(&value), Some(ReceiptOutcome::Landed)),
+                "{name}"
+            );
+        }
+    }
+    assert_eq!((waiting, delivered), (4, 19));
+
+    // A queued message's own status names no run any more. Its reader keeps the
+    // id that it asked about, and never takes the stored message for a run.
+    let statuses = recorded_in(SET, ".run.status.reply.json");
+    assert_eq!(statuses.len(), 3);
+    for (name, bytes) in statuses {
+        let status: super::super::RunStatusEnvelope =
+            parse_envelope("run.status", &bytes).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(status.run_id, None, "{name}");
+        assert_eq!(status.undelivered_steers, Some(Vec::new()), "{name}");
     }
 }
