@@ -3985,10 +3985,10 @@ fn preservation_hydrated_evidence_node_modules_links_never_follow_targets() {
     }
     assert!(is_unmodified_hydrated_leaf(root, relative, Some(&manifest)));
     HYDRATION_FINGERPRINT_IO.with(|io| *io.borrow_mut() = HydrationFingerprintIo::default());
-    assert!(matches!(
+    assert_eq!(
         commit_worktree_changes(&worktree.path, "bg_preserve"),
         WipCommitOutcome::Clean
-    ));
+    );
     assert_eq!(
         HYDRATION_FINGERPRINT_IO.with(|io| io.borrow().content_reads),
         0
