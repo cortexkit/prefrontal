@@ -222,11 +222,13 @@ fn text<'a>(
     Ok(text)
 }
 
-/// A folder path is absolute on POSIX (`/…`) or on Windows (`C:\…`, `\\server\…`).
-fn absolute_folder(folder: &str) -> bool {
-    let bytes = folder.as_bytes();
-    folder.starts_with('/')
-        || folder.starts_with("\\\\")
+/// Whether a path that another module sent is written as an absolute one, on
+/// POSIX (`/…`) or on Windows (`C:\…`, `C:/…`, `\\server\…`). Goes by the form
+/// alone, so recorded messages of either system read the same everywhere.
+pub fn is_absolute_form(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    path.starts_with('/')
+        || path.starts_with("\\\\")
         || (bytes.len() >= 3
             && bytes[0].is_ascii_alphabetic()
             && bytes[1] == b':'
@@ -246,7 +248,7 @@ fn validate_request(params: &RequestParams) -> Result<Validated<'_>, Refusal> {
     let request_key = text(&params.request_key, "request_key", KEY_MAX_BYTES, false)?;
     let command = text(&params.command, "command", COMMAND_MAX_BYTES, false)?;
     let folder = text(&params.folder, "folder", FOLDER_MAX_BYTES, false)?;
-    if !absolute_folder(folder) {
+    if !is_absolute_form(folder) {
         return Err(Refusal::invalid("folder", "must be an absolute path"));
     }
     let reason = text(&params.reason, "reason", REASON_MAX_BYTES, true)?;

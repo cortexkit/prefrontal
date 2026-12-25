@@ -1745,6 +1745,25 @@ macro_rules! session_notice_manager_tests {
                 assert!(Notice::parse(refusal).is_ok());
             }
 
+            /// On a Windows computer a permission question names its files as Windows
+            /// writes them. Refusing it would keep the question from the agent.
+            #[test]
+            fn permission_questions_name_files_as_windows_writes_them() {
+                for raw in [HEAD_ASK, USER_ASK] {
+                    for path in ["D:\\garden\\report.txt", "D:/garden/report.txt", "\\\\server\\share\\garden\\plan.txt"] {
+                        let mut body = value(raw);
+                        body["fields"]["paths"] = json!([path]);
+                        let notice = Notice::parse(body).unwrap_or_else(|error| panic!("{path}: {}", error.message));
+                        assert!(notice.render().contains(&format!("paths: [\"{path}\"]")), "{}", notice.render());
+                    }
+                    for path in ["C:report.txt", "\\report.txt", "garden\\report.txt", "C:"] {
+                        let mut body = value(raw);
+                        body["fields"]["paths"] = json!([path]);
+                        assert_eq!(Notice::parse(body).unwrap_err().code, "invalid_params", "{path}");
+                    }
+                }
+            }
+
             #[tokio::test]
             async fn session_notice_refuses_non_cingulate_and_unknown_or_stale_sessions() {
                 let (rt, _) = fixture();

@@ -157,10 +157,10 @@ impl Notice {
                     .as_array()
                     .filter(|p| p.len() <= 16)
                     .ok_or_else(|| invalid("paths"))?;
-                if paths
-                    .iter()
-                    .any(|p| p.as_str().is_none_or(|p| !p.starts_with('/')))
-                {
+                if paths.iter().any(|path| {
+                    path.as_str()
+                        .is_none_or(|path| !prefrontal_base::worker_escape::is_absolute_form(path))
+                }) {
                     return Err(invalid("paths"));
                 }
                 if op == "exec" {
