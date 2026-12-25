@@ -259,6 +259,13 @@ pub const AFTER: &[(&str, &[Migration])] = &[
             },
         ],
     ),
+    (
+        "import_run",
+        &[Migration {
+            version: 4,
+            statements: include_str!("../migrations/924_import_run_converting.sql"),
+        }],
+    ),
 ];
 
 /// A namespace whose recorded version differs from what this build expects.

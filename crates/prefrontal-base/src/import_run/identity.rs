@@ -224,6 +224,7 @@ fn uncertain(code: &str) -> OwnerOutcome {
     OwnerOutcome::Retry {
         code: code.into(),
         retry_after: None,
+        progress: None,
     }
 }
 

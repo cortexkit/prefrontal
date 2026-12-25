@@ -21,6 +21,7 @@ fn busy() -> OwnerOutcome {
     OwnerOutcome::Retry {
         code: "busy".into(),
         retry_after: None,
+        progress: None,
     }
 }
 
@@ -408,6 +409,7 @@ async fn restart_after_preparation_expiry_replays_the_started_install_without_di
                 return Some(OwnerOutcome::Retry {
                     code: "transport".into(),
                     retry_after: None,
+                    progress: None,
                 });
             }
             None

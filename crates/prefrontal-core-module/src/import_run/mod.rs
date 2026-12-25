@@ -115,7 +115,9 @@ impl Clients {
 /// same key. Closing the call doesn't stop its work.
 fn still_running(reply: &Value) -> WireError {
     match reply["retry_after_ms"].as_u64() {
-        Some(delay) => WireError::Running(Duration::from_millis(delay)),
+        Some(delay) => {
+            WireError::Running(Duration::from_millis(delay), reply.get("progress").cloned())
+        }
         None => WireError::InvalidReply,
     }
 }

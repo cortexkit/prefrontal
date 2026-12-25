@@ -328,6 +328,7 @@ impl Owners for Owner {
             return OwnerOutcome::Retry {
                 code: "running".into(),
                 retry_after: Some(Duration::from_secs(2)),
+                progress: None,
             };
         }
         // The fake covers the stable row inputs, not the driver's attempted marks.

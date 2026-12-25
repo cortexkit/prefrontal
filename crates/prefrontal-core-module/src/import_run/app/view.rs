@@ -102,6 +102,19 @@ pub(super) fn row_view(
         {
             view["installing"] = json!({"package": pick.persona});
         }
+        // Conversion runs inside prepare; once preparation answers for real or
+        // the row leaves prepare, the driver clears `converting` from the row.
+        if row.state == ImportRowState::Running && row.step == ImportStep::Prepare {
+            if let Some(converting) = &row.converting {
+                view["converting"] = match &converting.progress {
+                    Some(progress) => json!({
+                        "done_messages": progress.done_messages,
+                        "all_messages": progress.all_messages,
+                    }),
+                    None => json!({}),
+                };
+            }
+        }
     }
     if let Some(brought) = row.brought {
         view["brought"] = json!({"memories": brought.memories, "notes": brought.notes});

@@ -630,6 +630,94 @@ fn earlier_phone_acknowledgements_stay_and_name_no_sealing_key() {
     c.execute(insert, ["ab".repeat(32)]).unwrap();
 }
 
+/// `converting_json` is added in place so running rows and their checkpoints
+/// survive the upgrade, and every pre-existing row starts without it.
+#[test]
+fn import_converting_migration_adds_a_nullable_column_without_rebuilding() {
+    let scratch = ScratchDir::new("import-converting-migration");
+    let path = scratch.path().join("store.db");
+    reconcile_only(&path);
+    execute(
+        &path,
+        "INSERT INTO import_run (import_id, request_key, body_digest, frozen_projects_json, state, started_at_ms)
+         VALUES ('imp', 'req', 'digest', '[]', 'running', 5)",
+        [],
+    );
+    execute(
+        &path,
+        "INSERT INTO import_run_row (import_id, ordinal, row_id, project_id, step, state, calls_json, revision)
+         VALUES ('imp', 0, 'row-1', 'pj', 'prepare', 'pending', '{\"check\":{}}', 7)",
+        [],
+    );
+    type Col = (i64, String, String, i64, Option<String>, i64);
+    let columns = |c: &Connection| -> Vec<Col> {
+        c.prepare(
+            "SELECT cid, name, type, \"notnull\", dflt_value, pk FROM pragma_table_info('import_run_row') ORDER BY cid",
+        )
+        .unwrap()
+        .query_map([], |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+            ))
+        })
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap()
+    };
+    let objects = |c: &Connection| -> Vec<(String, String, Option<String>)> {
+        c.prepare(
+            "SELECT type, name, sql FROM sqlite_schema WHERE tbl_name='import_run_row' AND type<>'table' ORDER BY name",
+        )
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap()
+    };
+    let c = Connection::open(&path).unwrap();
+    let before: (i64, String, i64, Option<String>) = c
+        .query_row(
+            "SELECT s.rootpage, r.calls_json, r.revision, NULL FROM import_run_row r
+             JOIN sqlite_schema s ON s.name = 'import_run_row' WHERE r.row_id = 'row-1'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .unwrap();
+    let before_cols = columns(&c);
+    let before_objects = objects(&c);
+    assert!(before_cols.iter().all(|col| col.1 != "converting_json"));
+    drop(c);
+
+    production_open(&path);
+    production_open(&path);
+    let c = Connection::open(&path).unwrap();
+    assert_eq!(recorded_versions(&c).unwrap().get("import_run"), Some(&4));
+    let after: (i64, String, i64, Option<String>) = c
+        .query_row(
+            "SELECT s.rootpage, r.calls_json, r.revision, r.converting_json FROM import_run_row r
+             JOIN sqlite_schema s ON s.name = 'import_run_row' WHERE r.row_id = 'row-1'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .unwrap();
+    assert_eq!(after.0, before.0, "table was rebuilt");
+    assert_eq!((&after.1, after.2), (&before.1, before.2));
+    assert_eq!(after.3, before.3);
+    assert_eq!(objects(&c), before_objects);
+    let after_cols = columns(&c);
+    assert_eq!(after_cols.len(), before_cols.len() + 1);
+    assert_eq!(after_cols[..before_cols.len()], before_cols);
+    let last = after_cols.last().unwrap();
+    assert_eq!(last.1, "converting_json");
+    assert_eq!(last.2, "TEXT");
+    assert_eq!((last.3, last.4.clone(), last.5), (0, None, 0));
+}
+
 /// Most stores hold no finished switch; their consults must not be touched.
 /// The migration's recorded time is the moment core began to prompt heads after a
 /// restart, so a later open must not move it.
@@ -963,6 +1051,7 @@ fn a_store_at_890_runs_only_the_later_migrations_and_matches_a_fresh_open() {
             ("flow_packages", 10),
             ("flows", 20),
             ("head_catalog_hold", 1),
+            ("import_run", 4),
             ("inbox_receipt_prune_floor", 1),
             ("module_hook_permission", 1),
             ("payload_archive", 9),

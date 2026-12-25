@@ -198,6 +198,12 @@ impl AlfonsoCoreStore {
         };
         let (failure_json, calls_json, binding_json) =
             payload().map_err(|e| CoreStoreError::new(e.to_string()))?;
+        let converting_json = next
+            .converting
+            .as_ref()
+            .map(encode_json)
+            .transpose()
+            .map_err(|e| CoreStoreError::new(e.to_string()))?;
         let mut inbox_changed = false;
         let result = self.with_conn(|c| {
             let tx = crate::board_generations::transaction_with_behavior(c, TransactionBehavior::Immediate)?;
@@ -260,11 +266,11 @@ impl AlfonsoCoreStore {
             }
             tx.execute("UPDATE import_run_row SET step=?3, state=?4, attempt=?5, agent_id=?6, waiting_on=?7,
                     failure_json=?8, calls_json=?9, binding_json=?10, recorded_plan_identity=?11,
-                    name_override=?12, tag_override=?13, revision=revision+1
+                    name_override=?12, tag_override=?13, converting_json=?14, revision=revision+1
                     WHERE import_id=?1 AND row_id=?2",
                 params![next.import_id, next.row_id, next.step.as_str(), next.state.as_str(), next.attempt,
                     next.agent_id, next.waiting_on, failure_json, calls_json, binding_json, recorded,
-                    next.name_override, next.tag_override])?;
+                    next.name_override, next.tag_override, converting_json])?;
             let new_head = next.agent_id.as_deref().filter(|_| {
                 current.role == Some(ImportRole::Head) && current.agent_id.is_none()
             });

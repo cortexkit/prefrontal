@@ -29,6 +29,7 @@ use tokio::{
 use super::*;
 use crate::agent_identity_relay::{IdentityRelay, RelayFailure};
 
+mod converting;
 mod knowledge;
 mod persona_install;
 mod prepare;
@@ -375,6 +376,7 @@ impl Owners for OwnersFake {
             OwnerOutcome::Retry {
                 code: "busy".into(),
                 retry_after: None,
+                progress: None,
             }
         } else {
             OwnerOutcome::Done {
@@ -976,6 +978,7 @@ fn running_history_fixture(retries: usize) -> Fixture {
                 return Some(OwnerOutcome::Retry {
                     code: "running".into(),
                     retry_after: Some(Duration::from_secs(2)),
+                    progress: None,
                 });
             }
             None
@@ -1051,6 +1054,7 @@ async fn owner_unavailable_at_fifteen_minutes_keeps_listing_and_install_attempt_
                 return Some(OwnerOutcome::Retry {
                     code: code.into(),
                     retry_after: None,
+                    progress: None,
                 });
             }
             None
@@ -1358,6 +1362,7 @@ async fn a_long_conversion_is_waited_for_and_its_refusal_is_shown_in_the_owners_
                 return Some(OwnerOutcome::Retry {
                     code: "running".into(),
                     retry_after: Some(Duration::from_secs(60)),
+                    progress: None,
                 });
             }
             stop(

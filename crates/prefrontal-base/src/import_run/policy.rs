@@ -216,6 +216,7 @@ fn bump_attempt(row: &mut ImportRow) -> Result<(), CoreStoreError> {
 pub(super) fn refresh_preparation(row: &mut ImportRow) -> Result<(), CoreStoreError> {
     bump_attempt(row)?;
     row.step = ImportStep::Prepare;
+    row.converting = None;
     row.calls.remove(OwnerCall::Prepare.as_str());
     row.calls.remove(OwnerCall::Install.as_str());
     row.calls.remove("discard");
@@ -233,6 +234,7 @@ pub(super) fn retiring_preparation(row: &ImportRow) -> bool {
 pub(super) fn start_fresh_check(row: &mut ImportRow) -> Result<(), CoreStoreError> {
     bump_attempt(row)?;
     row.step = ImportStep::Check;
+    row.converting = None;
     row.calls.remove(OwnerCall::Check.as_str());
     row.calls.remove(OwnerCall::Prepare.as_str());
     row.calls.remove("discard");
@@ -365,6 +367,7 @@ pub fn retry_row(
         let mut next = row.clone();
         next.state = ImportRowState::Pending;
         next.failure = None;
+        next.converting = None;
         next.calls.remove(RECOMPOSED);
         next.calls.remove(REINSTALLED);
         if let Some(name) = name {

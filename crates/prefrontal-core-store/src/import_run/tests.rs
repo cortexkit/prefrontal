@@ -884,3 +884,51 @@ fn repair_leaves_a_residence_naming_another_session() {
         ("opencode2".into(), other, 3, "live".into())
     );
 }
+
+#[test]
+fn import_row_converting_persists_with_the_row_and_clears() {
+    let s = store();
+    s.start_import_run(&request("first", "project-1", "session-1"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(row(&s, "first", "head").converting, None);
+
+    let numbers = ImportConverting {
+        recorded_at_ms: 19,
+        progress: Some(ImportMessageProgress {
+            done_messages: 12_400,
+            all_messages: 88_000,
+        }),
+    };
+    update(&s, "first", "head", |r| {
+        r.state = ImportRowState::Running;
+        r.step = ImportStep::Prepare;
+        r.waiting_on = None;
+        r.converting = Some(numbers);
+    });
+    assert_eq!(row(&s, "first", "head").converting, Some(numbers));
+    let run = s.import_run("first").unwrap().unwrap();
+    let from_run = run.rows.iter().find(|r| r.row_id == "head").unwrap();
+    assert_eq!(from_run.converting, Some(numbers));
+    assert_eq!(ImportRowSnapshot::from(from_run).converting, Some(numbers));
+
+    let waiting = ImportConverting {
+        recorded_at_ms: 24,
+        progress: None,
+    };
+    update(&s, "first", "head", |r| r.converting = Some(waiting));
+    assert_eq!(row(&s, "first", "head").converting, Some(waiting));
+
+    update(&s, "first", "head", |r| r.converting = None);
+    assert_eq!(row(&s, "first", "head").converting, None);
+    s.with_read(|c| {
+        let stored: Option<String> = c.query_row(
+            "SELECT converting_json FROM import_run_row WHERE import_id='first' AND row_id='head'",
+            [],
+            |r| r.get(0),
+        )?;
+        assert_eq!(stored, None);
+        Ok(())
+    })
+    .unwrap();
+}

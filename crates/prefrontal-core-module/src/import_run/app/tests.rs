@@ -1,3 +1,4 @@
+mod converting;
 mod knowledge;
 mod media;
 mod owners;
@@ -536,6 +537,7 @@ async fn real_handler_samples() {
     knowledge::capture(&mut samples).await;
     capture_sprouts_avatar(&mut samples).await;
     capture_installing_persona(&mut samples).await;
+    converting::capture(&mut samples).await;
     capture_create_stops(&mut samples).await;
     capture_retries(&mut samples).await;
     capture_route_refusals(&mut samples).await;

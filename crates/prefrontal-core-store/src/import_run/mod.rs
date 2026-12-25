@@ -224,6 +224,26 @@ pub struct ImportRow {
     recorded_plan_identity: Option<String>,
     pub name_override: Option<String>,
     pub tag_override: Option<String>,
+    /// Last `prepare` conversion snapshot stored for this row, if any.
+    pub converting: Option<ImportConverting>,
+}
+
+/// How far message conversion of a chat has got, in messages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImportMessageProgress {
+    pub done_messages: u64,
+    pub all_messages: u64,
+}
+
+/// Last stored `prepare` snapshot of a converting row. Keeping `recorded_at_ms`
+/// beside the counts lets a driver bound writes to once per five seconds across
+/// restarts without counting those writes as import progress.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImportConverting {
+    pub recorded_at_ms: i64,
+    /// `None` while `prepare` says `running` without usable message counts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<ImportMessageProgress>,
 }
 
 impl ImportRow {
@@ -315,6 +335,7 @@ fn read_row(row: &Row<'_>) -> rusqlite::Result<ImportRow> {
         recorded_plan_identity: row.get("recorded_plan_identity")?,
         name_override: row.get("name_override")?,
         tag_override: row.get("tag_override")?,
+        converting: read_optional_json(row, "converting_json")?,
     };
     #[cfg(any(test, feature = "test-support"))]
     checkpoint::count_body_decode(&checkpoint.row_id);

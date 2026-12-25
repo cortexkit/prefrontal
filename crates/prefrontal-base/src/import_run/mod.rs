@@ -163,6 +163,9 @@ pub enum OwnerOutcome {
     Retry {
         code: String,
         retry_after: Option<Duration>,
+        /// Raw `progress` object from a `running` reply, unvalidated because it
+        /// comes from another module; never affects retry timing.
+        progress: Option<Value>,
     },
     Stop {
         code: String,

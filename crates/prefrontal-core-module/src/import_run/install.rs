@@ -298,12 +298,28 @@ mod tests {
                 Err(WireError::InvalidReply)
             ));
         }
-        for progress in [Value::Null, json!({"done": 120, "total": 900})] {
+        for progress in [
+            Value::Null,
+            json!({"done": 120, "total": 900}),
+            // Nonsense counts from the converter still mean running, not a failed call.
+            json!({"done": 950, "total": 900}),
+            json!({"done": "many", "total": -1}),
+        ] {
             let running = json!({"state": "running", "retry_after_ms": 2000, "progress": progress});
-            assert!(matches!(
-                decode_thalamus_prepare(running),
-                Err(WireError::Running(delay)) if delay.as_secs() == 2
-            ));
+            let Err(wire_error) = decode_thalamus_prepare(running) else {
+                panic!("running reply must not decode as a finished preparation");
+            };
+            let OwnerOutcome::Retry {
+                code,
+                retry_after,
+                progress: carried,
+            } = wire_error.outcome()
+            else {
+                panic!("running reply must become a retry outcome");
+            };
+            assert_eq!(code, "running");
+            assert_eq!(retry_after, Some(std::time::Duration::from_secs(2)));
+            assert_eq!(carried.as_ref(), Some(&progress));
         }
         assert!(matches!(
             decode_thalamus_prepare(json!({"state": "running"})),

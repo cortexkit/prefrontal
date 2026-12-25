@@ -1,0 +1,92 @@
+{
+  "consumers": [
+    "desktop"
+  ],
+  "replies": [
+    {
+      "import": {
+        "endedAtMs": null,
+        "importId": "import-04040404040404040404040404040404",
+        "rows": [
+          {
+            "kind": "project",
+            "projectId": "pj-ada",
+            "rowId": "row-03030303030303030303030303030303",
+            "state": "done",
+            "step": "knowledge",
+            "steps": [
+              {
+                "name": "knowledge",
+                "state": "done"
+              }
+            ]
+          },
+          {
+            "agentId": null,
+            "chat": {
+              "harness": "pi",
+              "session": "chat-049"
+            },
+            "converting": {},
+            "kind": "chat",
+            "name": "Ada",
+            "projectId": "pj-ada",
+            "role": "head",
+            "rowId": "row-02020202020202020202020202020202",
+            "state": "running",
+            "step": "prepare",
+            "steps": [
+              {
+                "name": "check",
+                "state": "done"
+              },
+              {
+                "name": "prepare",
+                "state": "running"
+              },
+              {
+                "name": "create",
+                "state": "pending"
+              },
+              {
+                "name": "scope",
+                "state": "pending"
+              },
+              {
+                "name": "install",
+                "state": "pending"
+              },
+              {
+                "name": "code_history",
+                "state": "pending"
+              },
+              {
+                "name": "history",
+                "state": "pending"
+              },
+              {
+                "name": "first_view",
+                "state": "pending"
+              },
+              {
+                "name": "adopt",
+                "state": "pending"
+              }
+            ],
+            "supervisorAgentId": null,
+            "tag": "ADA",
+            "waitingOn": null
+          }
+        ],
+        "startedAtMs": 1800000000001,
+        "state": "running"
+      }
+    }
+  ],
+  "request": {
+    "method": "import.status",
+    "params": {
+      "importId": "import-04040404040404040404040404040404"
+    }
+  }
+}

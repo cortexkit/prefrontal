@@ -364,7 +364,7 @@ fn history_decodes_done_and_honors_the_running_delay() {
     assert_eq!(reply, done["result"]);
     let running = magic_context_reply(OwnerCall::History, wire::decode(parse(RUNNING)).unwrap());
     assert!(
-        matches!(running.unwrap_err().outcome(), OwnerOutcome::Retry { code, retry_after: Some(delay) }
+        matches!(running.unwrap_err().outcome(), OwnerOutcome::Retry { code, retry_after: Some(delay), .. }
         if code == "running" && delay == Duration::from_secs(2))
     );
 }

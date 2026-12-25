@@ -207,7 +207,7 @@ impl Effects for Clients {
                 if error.code == "persona_not_ready"
                     && self.persona_is_installed(&binding.agent_id).await =>
             {
-                return Err(WireError::Running(PERSONA_READ_POLL));
+                return Err(WireError::Running(PERSONA_READ_POLL, None));
             }
             Err(error) => return Err(runtime_error(error)),
         };

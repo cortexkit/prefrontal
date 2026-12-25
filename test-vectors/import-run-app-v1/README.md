@@ -41,9 +41,17 @@ nothing was created for that chat, and Try again repeats the install. Its
 Catalog asks what an import can't, and then Try again goes on. An older version
 sends the `reason` without the `package`.
 
+A chat from OpenCode 1 is converted during `prepare`, which can take minutes. Its
+row then has `converting`: `{"done_messages": …, "all_messages": …}` once the
+counts are known, `{}` before. They change at most every five seconds. The member
+is missing outside that, also after a refusal and after Try again.
+
 - `status-installing-persona.json`: a chat whose persona is being installed.
 - `status-persona-needs-the-person.json`: a persona that brings something from a
   publisher the person hasn't confirmed.
+- `status-converting.json`: a chat at `prepare` whose conversion reports counts.
+- `status-converting-waits.json`: the same without counts, such as while the chat
+  waits for another chat's conversion to end.
 - `start-knowledge-only.json`: one project with only its `projectId`; `hires`
   may be left out, too.
 - `status-knowledge-only-{running,done,stopped}.json`: that run under way,

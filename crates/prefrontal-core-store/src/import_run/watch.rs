@@ -26,6 +26,8 @@ pub struct ImportRowSnapshot {
     pub tag_override: Option<String>,
     /// Only for a finished project row.
     pub brought: Option<Brought>,
+    /// Last stored `prepare` conversion snapshot, shown while preparing.
+    pub converting: Option<ImportConverting>,
 }
 
 /// How many of a project's memories and notes are here after its import. An
@@ -71,6 +73,7 @@ impl From<&ImportRow> for ImportRowSnapshot {
             name_override: row.name_override.clone(),
             tag_override: row.tag_override.clone(),
             brought: Brought::of(row),
+            converting: row.converting,
         }
     }
 }

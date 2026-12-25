@@ -145,7 +145,7 @@ pub fn expected_schema_versions() -> BTreeMap<&'static str, i64> {
         ("hire_requests", 4),
         ("hires", 6),
         ("idle_checkin_retirement", 2),
-        ("import_run", 3),
+        ("import_run", 4),
         ("inbox_ask_adoption", 3),
         ("inbox_delivery_retention", 1),
         ("inbox_invalid_head_target_retirement", 1),

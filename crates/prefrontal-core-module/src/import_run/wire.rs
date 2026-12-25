@@ -17,7 +17,7 @@ pub(super) type Result<T> = std::result::Result<T, WireError>;
 pub(super) enum WireError {
     Refusal { code: String, detail: Value },
     Transport,
-    Running(Duration),
+    Running(Duration, Option<Value>),
     InvalidReply,
     MissingCheckpoint(&'static str),
 }
@@ -42,10 +42,11 @@ impl WireError {
 
     pub(super) fn outcome(self) -> OwnerOutcome {
         let code = match self {
-            Self::Running(delay) => {
+            Self::Running(delay, progress) => {
                 return OwnerOutcome::Retry {
                     code: "running".into(),
                     retry_after: Some(delay),
+                    progress,
                 };
             }
             Self::Refusal { code, detail } if code != "busy" => {
@@ -65,6 +66,7 @@ impl WireError {
         OwnerOutcome::Retry {
             code,
             retry_after: None,
+            progress: None,
         }
     }
 }

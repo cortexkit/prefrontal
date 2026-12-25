@@ -2,8 +2,9 @@ use std::{collections::HashSet, sync::Arc, time::Duration};
 
 use futures_util::{stream::FuturesUnordered, StreamExt};
 use prefrontal_core_store::import_run::{
-    ImportAdvance, ImportCall, ImportCheckpointCache, ImportHeadCreate, ImportRole, ImportRowState,
-    ImportRun, ImportRunState, ImportStep, HEAD_SLOT_TAKEN,
+    ImportAdvance, ImportCall, ImportCheckpointCache, ImportConverting, ImportHeadCreate,
+    ImportMessageProgress, ImportRole, ImportRowState, ImportRun, ImportRunState, ImportStep,
+    HEAD_SLOT_TAKEN,
 };
 use prefrontal_core_store::{
     hire_request::hire_create_relay_key, AlfonsoCoreStore, CoreStoreError,
@@ -25,6 +26,9 @@ const OWNER_BUDGET: Duration = Duration::from_secs(15 * 60);
 const PREPARE_BUDGET: Duration = Duration::from_secs(20 * 60);
 /// Other modules need a moment to take in the packages of the install before.
 const REINSTALL_PAUSE: Duration = Duration::from_secs(5);
+/// Conversion counts shown in the app change faster than they are worth writing
+/// to the store; one write per five seconds per row keeps watches calm.
+const CONVERTING_WRITE_INTERVAL_MS: i64 = 5_000;
 const LATE_REPLAY_TIMEOUT: Duration = Duration::from_secs(90);
 const STORE_RETRY_DELAYS: [Duration; 3] = [
     Duration::from_secs(1),
@@ -264,6 +268,7 @@ impl Driver {
         {
             let mut next = row.clone();
             next.step = ImportStep::Prepare;
+            next.converting = None;
             next.calls.remove(call.as_str());
             self.apply(row, &next, None)?;
             return Ok(true);
@@ -274,8 +279,45 @@ impl Driver {
     fn refresh_preparation(&self, row: &ImportRow) -> Result<(), CoreStoreError> {
         let mut next = row.clone();
         policy::refresh_preparation(&mut next)?;
+        next.converting = None;
         self.apply(row, &next, Some(Call::Owner(OwnerCall::Install)))?;
         Ok(())
+    }
+
+    /// Store the latest conversion counts while `prepare` says `running`.
+    /// The first snapshot of a preparation writes at once; later ones write only
+    /// when the counts changed and five seconds passed since the last write.
+    /// Returns `false` when the row moved on without this write.
+    fn record_converting(
+        &self,
+        row: &mut ImportRow,
+        raw_progress: Option<&Value>,
+    ) -> Result<bool, CoreStoreError> {
+        let progress = raw_progress.and_then(conversion_progress);
+        let now_ms = self.now();
+        let should_write = match &row.converting {
+            None => true,
+            Some(stored) => {
+                stored.progress != progress
+                    && now_ms.saturating_sub(stored.recorded_at_ms) >= CONVERTING_WRITE_INTERVAL_MS
+            }
+        };
+        if !should_write {
+            return Ok(true);
+        }
+        let call = Call::Owner(OwnerCall::Prepare);
+        let mut next = row.clone();
+        next.converting = Some(ImportConverting {
+            recorded_at_ms: now_ms,
+            progress,
+        });
+        if self.apply(row, &next, Some(call))? {
+            next.revision += 1;
+            *row = next;
+            Ok(true)
+        } else {
+            Ok(false)
+        }
     }
 
     async fn execute(
@@ -310,7 +352,11 @@ impl Driver {
         }
 
         let mark = &row.calls[name];
-        let key = mark.request_key.as_deref().unwrap_or(&derived_key);
+        // Owned key: polling `prepare` updates `row.converting` between sends.
+        let key = mark
+            .request_key
+            .clone()
+            .unwrap_or_else(|| derived_key.clone());
         let attempted_at = mark.attempted_at_ms;
         let budget = if call == Call::Owner(OwnerCall::Prepare) {
             PREPARE_BUDGET
@@ -348,7 +394,7 @@ impl Driver {
             if call == Call::Create && row.role == Some(ImportRole::Head) {
                 match self.store.replan_import_head(
                     &row,
-                    &hire_create_relay_key(key),
+                    &hire_create_relay_key(&key),
                     self.now(),
                 )? {
                     ImportHeadCreate::Proceed => (),
@@ -368,13 +414,14 @@ impl Driver {
                 OwnerOutcome::Retry {
                     code: "import_waiting_for_project_head".into(),
                     retry_after: None,
+                    progress: None,
                 }
             } else {
                 may_have_sent = true;
                 sent_calls += 1;
                 match tokio::time::timeout_at(
                     deadline,
-                    self.send(&row, inputs, call, key, is_resend),
+                    self.send(&row, inputs, call, &key, is_resend),
                 )
                 .await
                 {
@@ -430,12 +477,23 @@ impl Driver {
                         ),
                     );
                 }
-                OwnerOutcome::Retry { code, retry_after } => {
+                OwnerOutcome::Retry {
+                    code,
+                    retry_after,
+                    progress,
+                } => {
                     if !waiting_for_head {
                         last_retry_code = Some(code.clone());
                     }
                     if late_replay {
                         break;
+                    }
+                    if call == Call::Owner(OwnerCall::Prepare)
+                        && row.step == ImportStep::Prepare
+                        && code == "running"
+                        && !self.record_converting(&mut row, progress.as_ref())?
+                    {
+                        return Ok(());
                     }
                     if call == Call::Create
                         && row.role == Some(ImportRole::Head)
@@ -541,6 +599,7 @@ impl Driver {
         updated_binding: Option<ImportBinding>,
     ) -> Result<(), CoreStoreError> {
         let mut next = row.clone();
+        next.converting = None;
         match call {
             Call::Discard if reply["discarded"] == true => {
                 if row.step == ImportStep::Prepare {
@@ -610,6 +669,7 @@ impl Driver {
     fn start_fresh_check(&self, row: &ImportRow) -> Result<(), CoreStoreError> {
         let mut next = row.clone();
         policy::start_fresh_check(&mut next)?;
+        next.converting = None;
         self.apply(row, &next, None)?;
         Ok(())
     }
@@ -649,6 +709,7 @@ impl Driver {
             }
         }
         let mut next = row.clone();
+        next.converting = None;
         // A claimed install may have written the host session already. Keep
         // that fact through app Retry so we neither release nor replace it.
         if row.step == ImportStep::Install
@@ -688,6 +749,17 @@ fn claimed_install(row: &ImportRow) -> bool {
     row.calls
         .get(OwnerCall::Install.as_str())
         .is_some_and(|mark| mark.install_claimed)
+}
+
+/// Read `{done, total}` from another module leniently: negative, fractional or
+/// non-number counts, or `done > total`, mean no progress rather than a failure.
+fn conversion_progress(progress: &Value) -> Option<ImportMessageProgress> {
+    let done_messages = progress.get("done")?.as_u64()?;
+    let all_messages = progress.get("total")?.as_u64()?;
+    (done_messages <= all_messages).then_some(ImportMessageProgress {
+        done_messages,
+        all_messages,
+    })
 }
 
 fn prepared(row: &ImportRow) -> Option<&Value> {
@@ -796,6 +868,7 @@ fn binding_mut(row: &mut ImportRow) -> Result<&mut ImportBinding, CoreStoreError
 }
 
 fn enter_next_step(row: &mut ImportRow) {
+    row.converting = None;
     row.step = match row.step {
         ImportStep::Knowledge | ImportStep::Adopt => {
             row.state = ImportRowState::Done;
