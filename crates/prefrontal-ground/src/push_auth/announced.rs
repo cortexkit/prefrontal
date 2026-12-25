@@ -19,7 +19,10 @@ use crate::scope_record::CLAUSTRUM as VAULT_MODULE_ID;
 /// seals with a phone's secret.
 pub const VAULT_SECRETS: &str = "push-psk/v1";
 /// Connected Devices accepts an alert in version 3.
-pub const SUBMIT_V3: &str = "push-seal/v3";
+///
+/// This build looks for a name that nobody announces, so it goes on sealing in
+/// version 2. It is only the way back for the first version 3 alerts.
+pub const SUBMIT_V3: &str = "push-seal/v3-switched-off";
 
 /// The module list comes from memory; only the first read asks the daemon.
 const CATALOG_BUDGET: Duration = Duration::from_secs(3);
