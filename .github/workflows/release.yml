@@ -101,7 +101,8 @@ jobs:
     name: Build ${{ matrix.target }}
     needs: verify
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
+    # The macOS build alone takes 47 to 59 minutes on GitHub's machines.
+    timeout-minutes: 90
     # An environment can hold approval rules and limits on the branches it serves.
     environment: release
     strategy:
