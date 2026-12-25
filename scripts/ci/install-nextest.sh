@@ -21,11 +21,8 @@ matches() {
 if ! matches 2>/dev/null; then
   archive=$(mktemp)
   curl -LsSf --retry 3 -o "$archive" "https://get.nexte.st/$version/$platform"
-  if command -v sha256sum >/dev/null; then
-    echo "$sha256  $archive" | sha256sum --check --quiet
-  else
-    echo "$sha256  $archive" | shasum -a 256 --check --quiet
-  fi
+  # Both systems have this one. The sha256sum of macOS takes other options.
+  echo "$sha256  $archive" | shasum -a 256 --check --quiet
   # Cargo finds its subcommands in this folder even when it isn't in PATH. A
   # runner whose Rust came with the image may not have it yet.
   bin=${CARGO_HOME:-$HOME/.cargo}/bin
