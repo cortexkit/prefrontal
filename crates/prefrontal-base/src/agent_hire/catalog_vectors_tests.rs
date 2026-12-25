@@ -917,11 +917,11 @@ async fn incomplete_v1_complete_hire_reviews_still_decode() {
 #[test]
 fn a_hire_that_updates_a_shared_flow_says_so_with_the_flows_whole_access() {
     let recorded = include_bytes!(
-        "../../../../test-vectors/ento-catalog-hire-lifted-v1.7/lifted-dependency.json"
+        "../../../../test-vectors/ento-catalog-hire-lifted-v1.8/lifted-dependency.json"
     );
     check_sums(
         &[("lifted-dependency.json", recorded)],
-        include_str!("../../../../test-vectors/ento-catalog-hire-lifted-v1.7/SHA256SUMS"),
+        include_str!("../../../../test-vectors/ento-catalog-hire-lifted-v1.8/SHA256SUMS"),
     );
     let rows = parse(recorded);
     let prepared = rows
