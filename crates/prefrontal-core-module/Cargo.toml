@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 license = "MIT"
 publish = false
-build = "build.rs"
+build = "build_program.rs"
 description = "The Prefrontal module: coordinates Fonsos and the work, questions, notices, boards and rooms they share, under the CortexKit daemon."
 
 # Oldest core release this module supports. The release packager copies it into
