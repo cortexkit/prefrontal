@@ -86,16 +86,12 @@ fn result_detail(message: &CanonicalMessage, part: &CanonicalPart) -> String {
     else {
         unreachable!()
     };
-    let text = content
+    // Only the size: people send their logs along with a report, and a result can
+    // hold anything that a tool read.
+    let bytes = content
         .as_str()
-        .map(str::to_owned)
-        .unwrap_or_else(|| content.to_string());
-    let preview: String = text
-        .chars()
-        .take(80)
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect();
-    format!("result_message=({}) result_call_id={call_id:?} result_state=unavailable_canonical result_is_error={is_error} result_preview={preview:?}", message_label(message))
+        .map_or_else(|| content.to_string().len(), str::len);
+    format!("result_message=({}) result_call_id={call_id:?} result_state=unavailable_canonical result_is_error={is_error} result_bytes={bytes}", message_label(message))
 }
 
 /// Explain the same newest-message and result checks used by the tool parser without
@@ -240,7 +236,7 @@ mod tests {
     }
 
     #[test]
-    fn reports_parser_rejection_and_sanitizes_closing_result_preview() {
+    fn reports_parser_rejection_and_keeps_the_closing_result_out_of_the_log() {
         assert_eq!(transcript_outcome(None).0, "read_unknown");
         assert_eq!(transcript_outcome(Some(&[])).0, "read_empty");
         let mut messages = vec![message(vec![], 1)];
@@ -273,9 +269,11 @@ mod tests {
         assert_eq!(outcome, "newest_call_closed_by_later_result");
         assert!(detail.contains("call-1") && detail.contains("m2"));
         assert!(detail.contains("result_state=unavailable_canonical"));
-        assert!(detail.contains("still running "));
-        assert!(!detail.contains('\n') && !detail.contains('\t'));
-        assert!(!detail.contains(&"x".repeat(80)));
+        assert!(detail.contains("result_bytes=114"), "{detail}");
+        assert!(
+            !detail.contains("still") && !detail.contains('x'),
+            "{detail}"
+        );
         if let CanonicalPart::ToolCall { state, .. } = &mut messages[0].parts[0] {
             *state = Some(ToolCallState::Completed);
         }
