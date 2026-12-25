@@ -661,7 +661,7 @@ fn flush_wal(conn: &Connection) -> rusqlite::Result<()> {
         return Ok(());
     }
     let mut file: *mut rusqlite::ffi::sqlite3_file = std::ptr::null_mut();
-    // SAFETY: This connection opened its WAL when it read the schema. SQLite
+    // SAFETY: This connection opened its WAL when it was made. SQLite
     // owns the returned file and methods; the maintenance thread is the only
     // caller on this connection, and never retains the pointer across calls.
     let rc = unsafe {
@@ -697,17 +697,27 @@ fn flush_wal(conn: &Connection) -> rusqlite::Result<()> {
 
 fn passive_checkpoint(checkpoint: &CheckpointConnection) -> rusqlite::Result<(i32, i32)> {
     checkpoint.blocks.lock().unwrap().clear();
-    checkpoint
-        .conn
-        .query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |row| {
-            if row.get::<_, i32>(0)? != 0 {
-                return Err(rusqlite::Error::SqliteFailure(
-                    rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
-                    None,
-                ));
-            }
-            Ok((row.get(1)?, row.get(2)?))
-        })
+    let (mut frames, mut copied) = (0, 0);
+    // The checkpoint pragma would read the whole schema first, which takes
+    // milliseconds and megabytes that this connection has no other use for.
+    // SAFETY: the handle is open, the name is a C string, and SQLite writes to
+    // the two counters only during the call.
+    let rc = unsafe {
+        rusqlite::ffi::sqlite3_wal_checkpoint_v2(
+            checkpoint.conn.handle(),
+            c"main".as_ptr(),
+            rusqlite::ffi::SQLITE_CHECKPOINT_PASSIVE,
+            &mut frames,
+            &mut copied,
+        )
+    };
+    if rc != rusqlite::ffi::SQLITE_OK {
+        return Err(rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rc),
+            None,
+        ));
+    }
+    Ok((frames, copied))
 }
 
 // A checkpoint's returned backfill count is cumulative within a WAL generation,
@@ -838,8 +848,9 @@ fn checkpoint_connection(
     #[cfg(target_vendor = "apple")]
     conn.pragma_update(None, "checkpoint_fullfsync", true)?;
     conn.pragma_update(None, "journal_size_limit", WAL_WARNING_BYTES as i64)?;
-    // Establish the main database before the first checkpoint pragma.
-    conn.query_row("SELECT count(*) FROM sqlite_schema", [], |_| Ok(()))?;
+    // A first read opens the WAL, which flushes and checkpoints need. This one
+    // doesn't parse the schema.
+    conn.query_row("PRAGMA schema_version", [], |_| Ok(()))?;
     Ok(CheckpointConnection { conn, blocks })
 }
 pub(crate) fn sample(conn: &Connection, state: &WalState) {
