@@ -34,10 +34,9 @@ pub fn value(status: &CatalogHireStartStatus) -> Value {
 }
 
 fn reason(failure: &HireFailure) -> String {
-    if let Some(detail) = &failure.detail {
-        return format!("Couldn't start its chat. {detail}");
-    }
     let text = match failure.code.as_str() {
+        "note_failed" => "Its chat started, but its first message couldn't be sent.",
+        _ if failure.detail.is_some() => "Couldn't start its chat.",
         "start_failed" => "Couldn't start its chat.",
         "model_not_offered" => {
             "Couldn't start its chat: the model isn't offered on this computer any more."
@@ -67,10 +66,12 @@ fn reason(failure: &HireFailure) -> String {
         "workspace_root_not_on_this_computer" => {
             "Couldn't start its chat: the workspace's folder isn't on this computer."
         }
-        "note_failed" => "Its chat started, but its first message couldn't be sent.",
         code => return format!("Couldn't start its chat ({code})."),
     };
-    text.to_owned()
+    match &failure.detail {
+        Some(detail) => format!("{text} {detail}"),
+        None => text.to_owned(),
+    }
 }
 
 fn advice(code: &str, retrying: bool) -> &'static str {
@@ -136,6 +137,12 @@ mod tests {
                 None,
                 true,
                 "Its chat started, but its first message couldn't be sent. It's tried again automatically.",
+            ),
+            (
+                "note_failed",
+                Some("The team-rules module didn't answer in time."),
+                true,
+                "Its chat started, but its first message couldn't be sent. The team-rules module didn't answer in time. It's tried again automatically.",
             ),
         ] {
             assert_eq!(text(code, detail, retrying), expected);

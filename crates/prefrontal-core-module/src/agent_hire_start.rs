@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::path::Path;
 
+use cortexkit_role_llm_runner::errors::FETCH_UNAVAILABLE;
 use prefrontal_base::agent_hire::{
     failed, try_lock_hire_request, HireCheckFailure, HireChecks, HireHarness,
 };
@@ -223,8 +224,8 @@ impl ManagerRuntime {
                     self.start_hire(&request, &agent, &launch, checks, backend)
                         .await
                 }
-                HireStep::E => self
-                    .send_hire_note(
+                HireStep::E => {
+                    self.send_hire_note(
                         &request,
                         &agent,
                         &launch,
@@ -233,7 +234,7 @@ impl ManagerRuntime {
                         send.take().expect("only step E sends the hire note"),
                     )
                     .await
-                    .map_err(HireFailure::from),
+                }
                 HireStep::F => self
                     .notice_hire_supervisor(&request, &agent, proposer)
                     .map_err(HireFailure::from),
@@ -373,7 +374,7 @@ impl ManagerRuntime {
                 Ok(()) => self
                     .send_hire_note(request, agent, launch, checks, proposer, send)
                     .await
-                    .map_err(|code| (HireStep::E, code.into())),
+                    .map_err(|failure| (HireStep::E, failure)),
             },
         };
         let Err((step, failure)) = result else {
@@ -608,7 +609,7 @@ impl ManagerRuntime {
         checks: &dyn HireChecks,
         proposer: Option<&str>,
         send: F,
-    ) -> Result<(), &'static str>
+    ) -> Result<(), HireFailure>
     where
         F: FnOnce(RunnerHeadBinding, Value) -> Fut,
         Fut: Future<Output = Result<Value, ErrorBody>>,
@@ -649,7 +650,10 @@ impl ManagerRuntime {
             Verdict::Landed => Ok(()),
             Verdict::Refused(error) | Verdict::Unknown(error) => {
                 tracing::warn!(%error, "could not confirm admission of the hire note");
-                Err("note_failed")
+                Err(HireFailure {
+                    code: "note_failed".into(),
+                    detail: reply.as_ref().err().and_then(start_refusal_detail),
+                })
             }
         }
     }
@@ -741,14 +745,15 @@ impl ManagerRuntime {
     }
 }
 
-/// Why the start was refused, when a person can do something about it: a module
-/// that the persona needs doesn't serve it, a module didn't answer while the plan
-/// was composed, or what the plan is composed from didn't come to rest. It holds
-/// no advice, because each reader adds its own.
+/// Why the start or the first message was refused, when a person can do something
+/// about it: a module that the persona needs doesn't serve it, a module didn't
+/// answer while the plan was composed or the runner read it, or what the plan is
+/// composed from didn't come to rest. It holds no advice, because each reader adds
+/// its own.
 fn start_refusal_detail(error: &ErrorBody) -> Option<String> {
     match error.code.as_str() {
         UNSERVED_CODE => Some(Unserved::refusal_reason(error)),
-        PROVIDER_LATE => {
+        PROVIDER_LATE | FETCH_UNAVAILABLE => {
             let provider = error.detail.as_ref()?["provider"].as_str()?;
             Some(format!("The {provider} module didn't answer in time."))
         }

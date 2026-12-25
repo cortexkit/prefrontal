@@ -403,7 +403,7 @@ pub(super) async fn collect_avatars(f: &Fixture, samples: &mut Samples) {
 }
 
 pub(super) async fn collect(f: &Fixture, samples: &mut Samples) -> Hired {
-    use RunnerReply::{Accept, RefuseSend, RefuseStart};
+    use RunnerReply::{Accept, NoteWaitsForModule, RefuseSend, RefuseStart};
     let desktop = route("ck-desktop", true, false);
     let phone = route("ck-app", false, true);
     let fed = route("fed-phone:sample", false, true);
@@ -480,6 +480,20 @@ pub(super) async fn collect(f: &Fixture, samples: &mut Samples) -> Hired {
     )
     .await;
     assert_reply(&failed, "failed", "note_failed", "e");
+    let waits = capture(
+        f,
+        samples,
+        "hire-first-note-waits-for-module",
+        &fed,
+        hiree_params.clone(),
+        NoteWaitsForModule,
+    )
+    .await;
+    assert_reply(&waits, "failed", "note_failed", "e");
+    assert_eq!(
+        waits["detail"],
+        "The team-rules module didn't answer in time."
+    );
     let hired = capture(
         f,
         samples,

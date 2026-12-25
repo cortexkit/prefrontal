@@ -17,6 +17,8 @@ pub enum RunnerReply {
     WithoutHostStart,
     RefuseStart,
     RefuseSend,
+    /// A module doesn't answer the runner when the first message goes out.
+    NoteWaitsForModule,
     Busy,
     /// A module that the persona needs doesn't say what it checks.
     CapabilityUnserved,
@@ -343,6 +345,14 @@ impl RunnerHeadPort for Port {
                 "invalid_params",
                 "The runner refused this send.",
             )),
+            OP_SESSION_SEND if self.reply == RunnerReply::NoteWaitsForModule => {
+                let mut late = ErrorBody::new(
+                    FETCH_UNAVAILABLE,
+                    "provider team-rules gave no answer: timeout",
+                );
+                late.detail = Some(json!({"provider": "team-rules"}));
+                Err(late)
+            }
             OP_SESSION_SEND => Ok(json!({"state":"active", "run_id":"run-hire-note"})),
             _ => panic!("unexpected runner operation {method}"),
         }
