@@ -636,6 +636,12 @@
     "reason": "Model Catalog's served golden (release 1070) cites the public pricing pages it was curated from (DeepSeek's API docs, Ollama, gov.cn holiday notices and their web.archive.org copies) in its source_ref fields; the capture's bytes are pinned, so the citations stay."
   },
   {
+    "path": "test-vectors/broca-tool-error-code-v1/session.read.reply.json",
+    "category": "execution-id",
+    "sha256": "3d1c7711211c4831abd690019a07579346cc3a62f7b49b98b3e500447d723bb5",
+    "reason": "Recorded from Model Runner with a stand-in model and a synthetic tool; the runner made the run id for the recording."
+  },
+  {
     "path": "test-vectors/broca-call-outcomes-v1/finished/session.head.1-all-running.reply.json",
     "category": "execution-id",
     "sha256": "4db534d1f53edc3265a19e04da5d3d88a5caa1e254e43888c0e4566c6ccd7b4d",
