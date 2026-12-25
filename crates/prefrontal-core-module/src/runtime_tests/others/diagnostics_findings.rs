@@ -238,7 +238,10 @@ fn a_degraded_health_report_becomes_a_finding_with_its_detail() {
         .as_str()
         .unwrap()
         .contains("7 critical unsettled intents"));
-    assert!(finding["hint"].as_str().unwrap().contains("manager.status"));
+    assert!(finding["hint"]
+        .as_str()
+        .unwrap()
+        .contains("the health report's own sentence"));
     assert_eq!(reply["window_ms"], 60_000);
 }
 

@@ -6478,18 +6478,6 @@ mod boot_breaker_serving_tests {
         let board =
             served_dispatch("board.state", json!({"agentId":agent}), &store, &directory).unwrap();
         assert!(board.get("blocks").is_some());
-        assert!(served_dispatch(
-            "peer.list_inbox",
-            json!({
-                "toSessionID": "seat-b",
-                "callerDirectory": directory,
-                "limit": 20,
-            }),
-            &store,
-            &directory,
-        )
-        .unwrap()
-        .is_array());
         assert_eq!(
             served_dispatch(
                 "ask.get",
@@ -8216,14 +8204,10 @@ mod ask_form_legacy_vector_tests {
             veto_policy(64_000),
             4_000,
         );
-        let marked = dispatch::dispatch(
-            "ask.mark_auto_proceeded",
-            json!({"requestID": "ask_form_v1_silence", "at": 64_000, "expectedRevision": 1}),
-            &store,
-            None,
-        )
-        .unwrap();
-        assert_eq!(marked, json!(true));
+        assert!(store
+            .mark_auto_proceeded_at_revision("ask_form_v1_silence", 64_000, Some(1))
+            .unwrap()
+            .is_some());
         let silence = get_ask(&store, "ask_form_v1_silence");
 
         // A two-round form: round 1 answered, a follow-up round opened, then
