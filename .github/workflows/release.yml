@@ -3,11 +3,17 @@ name: Release
 on:
   push:
     tags: ['v*']
-  # A manual run is a maintainer's rehearsal: it builds, signs, notarizes and verifies
-  # without writing to GitHub Releases. Without the project's Apple credentials, which are
-  # GitHub secrets, it signs the macOS app ad hoc and skips the notarization. A tag run
-  # fails without them.
+  # A manual run makes a candidate: it builds, signs, notarizes and verifies without
+  # writing to GitHub Releases. Without the project's Apple credentials, which are GitHub
+  # secrets, it signs the macOS app ad hoc and skips the notarization. A tag run builds
+  # nothing. It publishes the files of the candidate that was made from its commit, so
+  # that people get exactly what was tested.
   workflow_dispatch:
+    inputs:
+      rehearse_tag:
+        description: Take this commit's candidate through a tag run's steps, up to the upload
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -61,18 +67,21 @@ jobs:
           fi
           printf 'revision=%s\nversion=%s\n' "$revision" "$version" >> "$GITHUB_OUTPUT"
 
-      - name: Require a core floor and green push CI for a publishable tag
-        if: github.event_name == 'push'
+      - name: Require a public core and green push CI for a publishable tag
+        if: github.event_name == 'push' || inputs.rehearse_tag
         shell: bash
         env:
           REVISION: ${{ steps.source.outputs.revision }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          floor=$(python3 scripts/release/assets.py check-floor)
-          # Setup refuses a module on a computer whose core is older than this.
-          if ! gh api "repos/cortexkit/subconscious/releases/tags/subc-core-v$floor" --silent; then
-            echo "::error::core $floor has no public release, so nobody could install this version"
-            exit 1
+          # Setup refuses a module on a computer whose core is older than its floor.
+          if ! gh api --paginate 'repos/cortexkit/subconscious/releases?per_page=100' \
+              --jq '.[] | select(.draft or .prerelease | not) | .tag_name' \
+              | python3 scripts/release/assets.py check-floor; then
+            if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+              exit 1
+            fi
+            echo '::warning::a tag run would stop here until such a core is public'
           fi
           # Push CI runs on main. The final rust job verifies all test reports.
           if ! git merge-base --is-ancestor "$REVISION" origin/main; then
@@ -99,6 +108,7 @@ jobs:
 
   build:
     name: Build ${{ matrix.target }}
+    if: github.event_name == 'workflow_dispatch' && !inputs.rehearse_tag
     needs: verify
     runs-on: ${{ matrix.runner }}
     # The macOS build alone takes 47 to 59 minutes on GitHub's machines.
@@ -233,9 +243,8 @@ jobs:
           DEVELOPER_ID_APPLICATION_CERTIFICATE_BASE64: ${{ secrets.DEVELOPER_ID_APPLICATION_CERTIFICATE_BASE64 }}
           DEVELOPER_ID_APPLICATION_CERTIFICATE_PASSWORD: ${{ secrets.DEVELOPER_ID_APPLICATION_CERTIFICATE_PASSWORD }}
         run: |
-          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && \
-                -z "$DEVELOPER_ID_APPLICATION_CERTIFICATE_BASE64$DEVELOPER_ID_APPLICATION_CERTIFICATE_PASSWORD" ]]; then
-            echo '::notice::no Developer ID certificate, so this rehearsal signs the app ad hoc'
+          if [[ -z "$DEVELOPER_ID_APPLICATION_CERTIFICATE_BASE64$DEVELOPER_ID_APPLICATION_CERTIFICATE_PASSWORD" ]]; then
+            echo '::notice::no Developer ID certificate, so this run signs the app ad hoc'
             echo 'identity=ad-hoc' >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -262,9 +271,8 @@ jobs:
           APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
           APP_STORE_CONNECT_API_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
         run: |
-          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && \
-                -z "$APP_STORE_CONNECT_API_KEY$APP_STORE_CONNECT_API_KEY_ID$APP_STORE_CONNECT_API_ISSUER_ID" ]]; then
-            echo '::notice::no App Store Connect API key, so this rehearsal skips the notarization'
+          if [[ -z "$APP_STORE_CONNECT_API_KEY$APP_STORE_CONNECT_API_KEY_ID$APP_STORE_CONNECT_API_ISSUER_ID" ]]; then
+            echo '::notice::no App Store Connect API key, so this run skips the notarization'
             exit 0
           fi
           : "${APP_STORE_CONNECT_API_KEY:?missing App Store Connect API key}"
@@ -310,8 +318,8 @@ jobs:
           mkdir -p target/release-assets
           mv "$ARCHIVE" "$CHECKSUM" target/release-assets/
 
-      # A tag run always asks for Apple's ticket and our team's signature. A rehearsal
-      # asks only for what its credentials allowed.
+      # A tag run asks for Apple's ticket and our team's signature. This run asks only for
+      # what its credentials allowed.
       - name: Check the finished macOS ZIP
         if: runner.os == 'macOS'
         uses: cortexkit/commons/.github/actions/macos-module-app@43dd56f680310f2eef22b11b272d2497ef17caf0
@@ -321,8 +329,8 @@ jobs:
           archive: target/release-assets/ck-prefrontal-${{ matrix.target }}.zip
           version: ${{ needs.verify.outputs.version }}
           notices: ${{ env.RELEASE_DIR }}/THIRD-PARTY-NOTICES.md
-          team-id: ${{ github.event_name == 'workflow_dispatch' && steps.certificate.outputs.identity || '5R5846NBPW' }}
-          notarized: ${{ github.event_name == 'workflow_dispatch' && steps.app.outputs.notarized || 'true' }}
+          team-id: ${{ steps.certificate.outputs.identity || '5R5846NBPW' }}
+          notarized: ${{ steps.app.outputs.notarized }}
 
       - name: Package the Linux and Windows archives
         if: runner.os == 'Linux' || runner.os == 'Windows'
@@ -352,9 +360,80 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
+  candidate:
+    name: Take the files of this commit's candidate
+    if: github.event_name == 'push' || inputs.rehearse_tag
+    needs: verify
+    # Only a Mac can check the signature and Apple's ticket.
+    runs-on: macos-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+    env:
+      RELEASE_REVISION: ${{ needs.verify.outputs.revision }}
+      RELEASE_VERSION: ${{ needs.verify.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.verify.outputs.revision }}
+          persist-credentials: false
+
+      - name: Download the one candidate
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          # A run that only rehearsed a tag built nothing and has no such files.
+          candidates=()
+          for run in $(gh run list --workflow release.yml --commit "$RELEASE_REVISION" --event workflow_dispatch \
+              --status success --limit 100 --json databaseId --jq '.[].databaseId'); do
+            built=$(gh api "repos/$GH_REPO/actions/runs/$run/artifacts?per_page=100" \
+              --jq '[.artifacts[] | select(.expired | not) | select(.name | startswith("build-"))] | length')
+            if [[ "$built" == 5 ]]; then
+              candidates+=("$run")
+            fi
+          done
+          if [[ "${#candidates[@]}" != 1 ]]; then
+            echo "::error::$RELEASE_REVISION has ${#candidates[@]} complete candidates (${candidates[*]:-none}); a tag publishes the only one, so delete the runs that weren't tested or make one"
+            exit 1
+          fi
+          echo "Publishing the files of run ${candidates[0]}"
+          for target in darwin-arm64 linux-x64 linux-arm64 windows-x64 windows-arm64; do
+            gh run download "${candidates[0]}" --name "build-$target" --dir target/release-assets
+          done
+          (cd target/release-assets && shasum -a 256 -c ./*.sha256)
+
+      - name: Require our signature and Apple's ticket
+        uses: cortexkit/commons/.github/actions/macos-module-app@43dd56f680310f2eef22b11b272d2497ef17caf0
+        with:
+          mode: check
+          module-id: prefrontal
+          archive: target/release-assets/ck-prefrontal-darwin-arm64.zip
+          version: ${{ needs.verify.outputs.version }}
+          team-id: 5R5846NBPW
+          notarized: 'true'
+
+      - name: Start the macOS program and compare its version and commit
+        run: |
+          python3 scripts/release/assets.py verify-target target/release-assets darwin-arm64 "$RELEASE_VERSION" "$RELEASE_REVISION"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: candidate-files
+          path: target/release-assets/
+          overwrite: true
+          if-no-files-found: error
+          compression-level: 0
+
   assemble:
     name: Verify all assets and generate the release manifest
-    needs: [verify, build]
+    needs: [verify, build, candidate]
+    # One of the two is always skipped, and that would skip this job, too.
+    if: >-
+      !cancelled() && needs.verify.result == 'success' &&
+      (needs.build.result == 'success' || needs.candidate.result == 'success')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -365,7 +444,7 @@ jobs:
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: build-*
+          pattern: ${{ needs.build.result == 'success' && 'build-*' || 'candidate-files' }}
           path: built-assets
           merge-multiple: true
 
@@ -407,8 +486,10 @@ jobs:
 
   publish:
     name: Verify uploaded draft and publish release
-    if: github.event_name == 'push' && github.ref_type == 'tag'
     needs: [verify, assemble]
+    if: >-
+      !cancelled() && needs.assemble.result == 'success' &&
+      github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

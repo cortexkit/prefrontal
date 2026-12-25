@@ -590,11 +590,46 @@ printf '%s\r\n' "$MOCK_HOST"
 
     def test_release_needs_a_published_core_and_an_unmoved_tag(self):
         release = jobs(CI.with_name("release.yml").read_text())
-        self.assertIn("repos/cortexkit/subconscious/releases/tags/subc-core-v$floor", release["verify"])
+        self.assertIn("| python3 scripts/release/assets.py check-floor; then\n", release["verify"])
         # checkout replaces an annotated tag by its commit, so only commits compare.
         self.assertNotIn("tag_object", release["verify"] + release["publish"])
         self.assertIn('commits/$GITHUB_REF_NAME" --jq .sha', release["publish"])
         self.assertIn('"$tag_revision" != "$RELEASE_REVISION"', release["publish"])
+
+    def test_a_tag_publishes_the_one_candidate_of_its_commit(self):
+        release = jobs(CI.with_name("release.yml").read_text())
+        self.assertIn("    if: github.event_name == 'workflow_dispatch' && !inputs.rehearse_tag\n", release["build"])
+        self.assertIn("    if: github.event_name == 'push' || inputs.rehearse_tag\n", release["candidate"])
+        # A skipped job also skips the ones behind it, unless their condition asks for its result.
+        for name in ("assemble", "publish"):
+            self.assertRegex(release[name], r"(?m)^    if: >-\n      !cancelled\(\) && ")
+        check = step_using(release["candidate"], "cortexkit/commons/.github/actions/macos-module-app")
+        self.assertIn("          team-id: 5R5846NBPW\n          notarized: 'true'\n", check)
+        download = next(step for step in steps(release["candidate"]) if "name: Download the one candidate" in step)
+        script = dedent(download.split("run: |\n", 1)[1])
+        gh = r'''#!/bin/sh
+case "$1 $2" in
+  'run list') printf '%s\n' $RUNS ;;
+  api\ */runs/*) test "$2" = "${2#*/90/}" && echo 5 || echo 0 ;;
+  'run download')
+    test "$3 $4 $6" = '11 --name --dir' && mkdir -p "$7" && cd "$7" || exit 2
+    file="ck-prefrontal-${5#build-}.zip"; echo "$5" > "$file"; shasum -a 256 "$file" > "$file.sha256" ;;
+  *) exit 2 ;;
+esac
+'''
+        # Run 90 only rehearsed a tag, so it holds no built files.
+        for runs, expected_exit in (("90 11", 0), ("90", 1), ("11 12", 1), ("", 1)):
+            with self.subTest(runs=runs), tempfile.TemporaryDirectory() as temporary:
+                program = Path(temporary) / "gh"
+                program.write_text(gh, encoding="utf-8")
+                program.chmod(0o755)
+                env = {"PATH": os.pathsep.join((temporary, os.environ["PATH"])), "RUNS": runs,
+                       "GH_REPO": "cortexkit/prefrontal", "RELEASE_REVISION": "commit"}
+                result = subprocess.run(["bash", "-eo", "pipefail", "-c", script], env=env, cwd=temporary,
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, expected_exit, result.stdout + result.stderr)
+                files = list(Path(temporary).glob("target/release-assets/*"))
+                self.assertEqual(len(files), 0 if expected_exit else 10)
 
     def test_the_release_uses_the_shared_title_and_text(self):
         release = jobs(CI.with_name("release.yml").read_text())
@@ -653,13 +688,10 @@ printf '%s\r\n' "$MOCK_HOST"
         self.assertIn("output: target/macos-app\n", release_steps[make])
         self.assertIn("mode: check\n", release_steps[check])
         self.assertIn("archive: target/release-assets/ck-prefrontal-${{ matrix.target }}.zip\n", release_steps[check])
-        # Only a manual run may pass without our certificate or Apple's ticket.
-        self.assertIn("team-id: ${{ github.event_name == 'workflow_dispatch' && steps.certificate.outputs.identity"
-                      " || '5R5846NBPW' }}\n", release_steps[check])
-        self.assertIn("notarized: ${{ github.event_name == 'workflow_dispatch' && steps.app.outputs.notarized"
-                      " || 'true' }}\n", release_steps[check])
+        self.assertIn("team-id: ${{ steps.certificate.outputs.identity || '5R5846NBPW' }}\n", release_steps[check])
+        self.assertIn("notarized: ${{ steps.app.outputs.notarized }}\n", release_steps[check])
 
-    def test_only_a_manual_run_works_without_apple_credentials(self):
+    def test_a_build_works_without_apple_credentials_but_not_with_some_of_them(self):
         release_steps = steps(jobs(CI.with_name("release.yml").read_text())["build"])
         for name, secrets, missing, rehearsal in (
             ("Import Developer ID certificate",
@@ -670,15 +702,12 @@ printf '%s\r\n' "$MOCK_HOST"
              "missing App Store Connect API key", ""),
         ):
             script = dedent(next(step for step in release_steps if f"name: {name}\n" in step).split("run: |\n", 1)[1])
-            for event, given, expected_exit in (
-                ("workflow_dispatch", (), 0), ("push", (), 1),
-                # A forgotten secret must not turn into a rehearsal without credentials.
-                ("workflow_dispatch", secrets[1:], 1),
-            ):
-                with self.subTest(step=name, event=event, given=given), tempfile.TemporaryDirectory() as temporary:
+            # One forgotten secret must not turn into a build without credentials.
+            for given, expected_exit in (((), 0), (secrets[1:], 1)):
+                with self.subTest(step=name, given=given), tempfile.TemporaryDirectory() as temporary:
                     output = Path(temporary) / "output"
                     output.touch()
-                    env = {"PATH": os.defpath, "GITHUB_EVENT_NAME": event, "GITHUB_OUTPUT": str(output),
+                    env = {"PATH": os.defpath, "GITHUB_OUTPUT": str(output),
                            "RUNNER_TEMP": temporary, **dict.fromkeys(secrets, ""),
                            **dict.fromkeys(given, "given")}
                     result = subprocess.run(["bash", "-eo", "pipefail", "-c", script], env=env,

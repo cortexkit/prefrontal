@@ -715,6 +715,13 @@ Version needs section '.gnu.version_r' contains 1 entry:
         self.assemble(release, dry_run=True)
         self.assertNotIn("requires_core", json.loads((release / "release-manifest.json").read_text()))
 
+    def test_a_release_needs_a_public_core_that_is_new_enough(self):
+        self.metadata_sources(floor="0.25.9")
+        for tags, missing in (((), "none"), (("subc-core-v0.24.99", "subc-daemon-v0.99.0"), "0.24.99")):
+            with self.subTest(tags=tags), self.assertRaisesRegex(ValueError, f"needs core 0.25.9.*one is {missing}$"):
+                assets.check_floor(tags, root=self.root)
+        assets.check_floor(("subc-core-v0.25.8", "subc-core-v0.25.10"), root=self.root)
+
     def test_assembly_refuses_an_empty_module_page(self):
         self.make_inventory()
         self.metadata_sources()

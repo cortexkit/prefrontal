@@ -249,6 +249,17 @@ def core_floor(root, *, dry_run=False):
     return floor
 
 
+def check_floor(released_tags, *, root=ROOT):
+    """Refuse a release that nobody could install, because no public core is new enough."""
+    floor = core_floor(root)
+    as_numbers = lambda version: tuple(map(int, version.split(".")))
+    public = [match[1] for match in (re.fullmatch(f"subc-core-v({TRIPLET})", tag) for tag in released_tags) if match]
+    newest = max(public, key=as_numbers, default=None)
+    if newest is None or as_numbers(newest) < as_numbers(floor):
+        raise ValueError(f"this version needs core {floor}, and the newest public one is {newest or 'none'}")
+    print(f"core {newest} is public, and this version needs {floor}")
+
+
 def store_formats(root):
     crate = root / STORE_CRATE
     migrations = set()
@@ -340,7 +351,7 @@ def main():
     assembly.add_argument("output", type=Path)
     assembly.add_argument("version")
     assembly.add_argument("--dry-run", action="store_true", help="allow an unverified core floor for a rehearsal")
-    commands.add_parser("check-floor")
+    commands.add_parser("check-floor", help="read the tags of the public core releases from standard input")
     args = parser.parse_args()
     try:
         if args.command == "pack":
@@ -356,7 +367,7 @@ def main():
         elif args.command == "assemble":
             assemble(args)
         elif args.command == "check-floor":
-            print(f"requires_core: {core_floor(ROOT)}")
+            check_floor(sys.stdin.read().split())
     except (AttributeError, BadZipFile, KeyError, OSError, TypeError, ValueError, subprocess.SubprocessError) as error:
         parser.exit(1, f"release assets: {error}\n")
 

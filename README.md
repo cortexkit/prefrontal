@@ -87,19 +87,21 @@ point to a commit on `main` with passing push CI. The release manifest's
 `requires_core` comes from `package.metadata.release.requires_core` in
 [prefrontal-core-module's Cargo.toml](crates/prefrontal-core-module/Cargo.toml),
 the oldest core release prefrontal supports. Raise it when prefrontal starts relying on a
-newer core; the release check refuses a value that isn't `MAJOR.MINOR.PATCH`, and a
-core version that has no public release.
+newer core; the release check refuses a value that isn't `MAJOR.MINOR.PATCH`, and one that
+no public core reaches yet.
 
-The [release workflow](.github/workflows/release.yml) packages macOS arm64,
-Linux x64 and arm64, and Windows x64 and arm64. A manual run is a maintainer's
-rehearsal: it builds and verifies all five archives without publishing. The macOS
-archive holds `CortexKit.app` with the program inside, because macOS names an app,
-and not a plain program, in its permission windows. The shared `macos-module-app`
-step of [commons](https://github.com/cortexkit/commons) makes, signs and notarizes
-it. A manual run without Apple credentials, such as in a fork, signs the app ad hoc
-and skips the notarization. The Windows programs aren't signed. Tag runs download
-and compare the uploaded draft assets and recheck the tag before making the
-release public.
+The [release workflow](.github/workflows/release.yml) packages macOS arm64, Linux
+x64 and arm64, and Windows x64 and arm64. A manual run makes a candidate: it
+builds and verifies all five archives without publishing. A tag run builds
+nothing. It publishes the files of the candidate that was made from its commit, so
+people get exactly what was tested. The macOS archive holds `CortexKit.app` with
+the program inside, because macOS names an app, and not a plain program, in its
+permission windows. The shared `macos-module-app` step of
+[commons](https://github.com/cortexkit/commons) makes, signs and notarizes it. A
+manual run without Apple credentials, such as in a fork, signs the app ad hoc and
+skips the notarization, and a tag refuses it. The Windows programs aren't signed.
+Tag runs download and compare the uploaded draft assets and recheck the tag before
+making the release public.
 
 Tag runs need a Developer ID Application certificate and password and an App
 Store Connect key, key ID and issuer ID. Configure these as secrets of the
