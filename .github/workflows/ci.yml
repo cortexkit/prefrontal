@@ -12,9 +12,9 @@ permissions:
 concurrency:
   # Each push to main has its own group. In a shared one GitHub keeps a single
   # waiting run, so quick merges would leave a commit without the run that a
-  # release tag needs.
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # release tag needs. A `next/` branch only needs the run of its newest commit.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || startsWith(github.ref, 'refs/heads/next/') && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || startsWith(github.ref, 'refs/heads/next/') }}
 
 jobs:
   rust-build:

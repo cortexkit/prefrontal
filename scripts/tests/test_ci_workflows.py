@@ -415,8 +415,8 @@ class CIWorkflows(unittest.TestCase):
     def test_superseded_prs_cancel_and_every_job_is_bounded(self):
         text = CI.read_text()
         concurrency = block(text, "concurrency")
-        self.assertIn("group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}", concurrency)
-        self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", concurrency)
+        self.assertIn("group: ${{ github.workflow }}-${{ github.event.pull_request.number || startsWith(github.ref, 'refs/heads/next/') && github.ref || github.sha }}", concurrency)
+        self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' || startsWith(github.ref, 'refs/heads/next/') }}", concurrency)
         for name, job in jobs(text).items():
             timeout = re.search(r"(?m)^    timeout-minutes: ([0-9]+)$", job)
             assert timeout is not None, "every CI job needs a timeout"
