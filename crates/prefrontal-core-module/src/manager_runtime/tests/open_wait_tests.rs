@@ -103,7 +103,7 @@ async fn a_call_held_for_consent_for_ten_hours_tells_its_owner_twice() {
             "its bash call",
             "since 2026-09-21 14:13 UTC",
             "reason: consent",
-            "work(action=\"cancel\"",
+            "cancel it with work(",
         ] {
             assert!(notice.text.contains(fact), "{fact}: {}", notice.text);
         }
