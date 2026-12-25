@@ -36654,6 +36654,72 @@ fn record_runtime_form(rt: &Arc<ManagerRuntime>, id: &str, policy: Option<prefro
         }
     }
 
+    /// The runner took the message into a run that sits in a held call. The answer
+    /// and work(show) both name the call from the status core already has.
+    #[tokio::test]
+    async fn a_message_accepted_into_a_held_run_names_the_held_call() {
+        use crate::runtime_tests::runner::llm_runner_consumer_ephemeral_route::ScriptedBroca;
+        use prefrontal_base::work_output_render as renderer;
+        const RUN: &str = "run_000000000000000000000001";
+
+        let rt = runtime();
+        let (task_id, session_id) = ("bg_prompt_held", "ses_prompt_held");
+        seed_running_broca_task(&rt, task_id, session_id);
+        rt.store.set_task_substrate_run_json(task_id, Some(&json!({
+            "active_run_id":RUN, "latest_run_id":RUN,
+            "plan":{"identity":"loaded","composition_digest":"composition","send_id":"initial","baseline":{},"granted_capabilities":[]}
+        }).to_string()), now_ms()).unwrap();
+        let mut held: Value = serde_json::from_slice(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),
+            "/../../test-vectors/thalamus-held-calls-v1/waiting-run-status.json"))).unwrap();
+        held["run_id"] = json!(RUN);
+        let runner = ScriptedBroca::new(Arc::new(move |_, request| {
+            let held = held.clone();
+            Box::pin(async move {
+                match request["method"].as_str().unwrap() {
+                    "run.status" => Ok(held),
+                    "session.send" => Ok(json!({"state":"active", "run_id":RUN})),
+                    "session.read" => Ok(json!({"history_version":1,"incarnation":"prompt-held","messages":[]})),
+                    other => panic!("unexpected runner call {other}"),
+                }
+            })
+        }));
+        *runner.description.lock().unwrap() = json!({"majors":[{"version":"llm-runner/v1"}],
+            "capabilities":["delivery_order", "step_boundary_cancel", "run_status", "held_calls"]});
+        rt.work.set_llm_runner_consumer_for_test(runner.consumer());
+        // An earlier status poll is what core remembers when it answers the prompt.
+        let task = rt.store.get_task(task_id).unwrap().unwrap();
+        let (_, polled) = rt.work.llm_runner_status_snapshot_for_task(rt.work_context().ports, &task, session_id)
+            .await.unwrap().unwrap();
+        assert_eq!(polled.held_calls.len(), 1, "{polled:?}");
+
+        let mut reply = queue_test_prompt(&rt, task_id, "held-steer").await;
+        assert_eq!(reply["delivery"], "accepted_into_run", "{reply}");
+        assert_eq!(reply["heldCalls"], json!([{"tool":"bash", "reason":"consent", "heldAtMs":1_000_000}]), "{reply}");
+        reply["view"] = json!("prompted");
+        reply["task_id"] = json!(task_id);
+        let rendered = renderer::dispatch(renderer::OP_RENDER_PROMPT, &reply).unwrap();
+        assert!(rendered["rendered_text"].as_str().unwrap().contains("its bash call since 1970-01-01 00:16 UTC"), "{rendered}");
+
+        let item = rt.store.create_item(&prefrontal_core::work_graph::types::CreateWorkItemInput::new(
+            WorkItemType::Task, "held steer")).unwrap();
+        // work(show) only finds an item whose execution came from the caller's directory.
+        rusqlite::Connection::open(&rt.core_ctx.sqlite_path).unwrap().execute(
+            "UPDATE manager_task SET parent_directory=?2 WHERE background_task_id=?1",
+            rusqlite::params![task_id, rt.core_ctx.project_root.to_string_lossy()]).unwrap();
+        rt.store.link_execution(&item.id, task_id).unwrap();
+        assert!(rt.work.persist_progress_key(task_id, "startupSteers", Some(json!([
+            {"effectId":"held-steer", "state":"accepted_into_run", "runId":RUN},
+            {"effectId":"earlier", "state":"accepted_into_run", "runId":"run-before"},
+        ])), now_ms()));
+        let shown = rt.work_surface_op("work.show_composite", json!({
+            "id":item.id, "callerDirectory":rt.core_ctx.project_root})).unwrap();
+        let steers = &shown["executions"][0]["startupSteers"];
+        let note = steers[0]["note"].as_str().unwrap_or_default();
+        assert!(note.contains("its bash call since 1970-01-01 00:16 UTC (reason consent)"), "{shown}");
+        assert!(note.contains(&format!("work(action=\"cancel\", id=\"{task_id}\")")), "{note}");
+        assert!(steers[1].get("note").is_none(), "another run's message says nothing about this call: {steers}");
+    }
+
     #[tokio::test]
     async fn broca_immediate_turn_work_prompt_is_not_a_joined_steer() {
         use crate::llm_runner_consumer::{parse_run_state, SendDelivery};

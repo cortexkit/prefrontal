@@ -24,6 +24,9 @@ fn waiting() -> OwnedExecution {
         broca_episode_reported: false,
         owner_parked: false,
         held_tool_wait: None,
+        open_wait: None,
+        question_closed_at: None,
+        parked_by_question: false,
         routing_clocks: Default::default(),
         oldest_queued_send: None,
         sidekick_tasks: Vec::new(),
@@ -64,6 +67,29 @@ fn assert_alert_boundary(execution: &OwnedExecution, deadline: i64, reason: &str
         };
         assert!(text.contains(sentence), "{text}");
     }
+}
+
+#[test]
+fn an_open_wait_is_the_only_reason_a_stall_can_have() {
+    let mut execution = waiting();
+    execution.runner_state = Some("completed".into());
+    execution.runner_ended_at_ms = Some(OBSERVED);
+    execution.queued_unadmitted = json!([{"send_id":"send"}]);
+    execution.queued_at_ms = Some(OBSERVED);
+    execution.tool_in_flight_since_ms = Some(OBSERVED);
+    execution.accepted_submission_ended_at = Some(OBSERVED);
+    let other = execution.wait_deadline().unwrap();
+    assert_eq!(other.reason, "accepted_submission_pending");
+    execution.open_wait = Some(OpenWait {
+        call: Some(HeldCallOfWait {
+            call_key: "msg_1/call_1".into(),
+            tool: "bash".into(),
+            awaits_parent: false,
+        }),
+        reason: Some("consent".into()),
+        started_at_ms: OBSERVED,
+    });
+    assert_alert_boundary(&execution, OBSERVED + 60 * MINUTE, "wait_without_known_end");
 }
 
 #[test]

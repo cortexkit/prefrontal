@@ -653,6 +653,7 @@ fn owned_stall_label(row: &Map<String, Value>) -> Option<String> {
         "runner_ended_without_new_run" => "its run was cut off",
         "tool_call_running_long" => "a tool call is running long",
         "idle_without_declaration" => "idle without reporting",
+        "wait_without_known_end" => "it waits, and nothing says until when",
         _ => "no movement",
     };
     Some(format!("stalled since {at}: {why}"))

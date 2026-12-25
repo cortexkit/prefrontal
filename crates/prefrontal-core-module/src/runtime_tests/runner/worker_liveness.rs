@@ -4150,9 +4150,9 @@ macro_rules! worker_liveness_manager_tests_items {
                     "held_calls":[{"call_key":"build", "tool":"bash", "provider":"aft",
                         "reason":"consent", "held_at_ms":now}]
                 }), true));
-            for minutes in [0, 15, 35, 75] {
+            for minutes in [0, 15, 35, 50] {
                 assert_eq!(rt.work.run_owned_execution_stalls(rt.work_context().ports, now + minutes * 60_000).await, 0,
-                    "a consent wait cannot stall after {minutes} minutes (tool={tool_in_flight})");
+                    "a consent wait has its first hour ({minutes} minutes, tool={tool_in_flight})");
             }
             let c = rusqlite::Connection::open(&rt.core_ctx.sqlite_path).unwrap();
             assert_eq!(c.query_row("SELECT count(*) FROM inbox_item WHERE family='owned_execution_stall'",
@@ -4160,7 +4160,7 @@ macro_rules! worker_liveness_manager_tests_items {
             assert_eq!(c.query_row("SELECT count(*) FROM owned_execution_movement WHERE kind='wait:task' AND execution_id=?1",
                 [id], |r| r.get::<_, i64>(0)).unwrap(), 1, "wait tracking must survive a core restart");
 
-            let ended = now + 80 * 60_000;
+            let ended = now + 59 * 60_000;
             *rt.work.llm_runner_status_override.lock().unwrap() = Some(
                 crate::llm_runner_consumer::decode_run_status_reply_for_test(json!({
                     "state":"active", "run_id":"run_model_progress", "held_calls":[]
@@ -4186,25 +4186,26 @@ macro_rules! worker_liveness_manager_tests_items {
     }
 
     #[tokio::test]
-    async fn broca_run_awaits_held_ask_skips_owned_execution_stall_scan() {
+    async fn broca_run_awaits_held_ask_without_a_question_tells_its_owner() {
         for body in crate::broca_run_awaits_samples::pair("held", "run.status") {
             let id = "bg_owned_broca_awaits";
             let rt = owned_runner_stall_fixture(id);
             let mut snapshot = crate::llm_runner_consumer::decode_run_status_with_held_calls_for_test(body, true);
             snapshot.run_id = Some("run_model_progress".into());
-            // Keep the real before/after status shapes, but exercise a tool that waits on a person.
+            // Keep the real before/after status shapes, but exercise a tool that waits on the
+            // parent. No question is recorded, so nothing else tells the owner about the call.
             assert_eq!(snapshot.held_calls.len(), 1);
             snapshot.held_calls[0].tool = "ask".into();
             snapshot.held_calls[0].held_at_ms = STALL_WATCH_NOW as u64;
             *rt.work.llm_runner_status_override.lock().unwrap() = Some(snapshot);
-            for minutes in [0, 15, 75, 24 * 60] {
+            for (minutes, told) in [(0, 0), (15, 0), (59, 0), (60, 1), (419, 0), (420, 1)] {
                 let at = STALL_WATCH_NOW + minutes * 60_000;
-                assert_eq!(rt.work.run_owned_execution_stalls(rt.work_context().ports, at).await, 0);
-                assert!(rt.store.owned_task_stall(id, at).unwrap().is_none());
+                assert_eq!(rt.work.run_owned_execution_stalls(rt.work_context().ports, at).await, told, "{minutes}");
+                assert_eq!(rt.store.owned_task_stall(id, at).unwrap().is_some(), minutes >= 60);
             }
             let connection = rusqlite::Connection::open(&rt.core_ctx.sqlite_path).unwrap();
             let notices: i64 = connection.query_row("SELECT count(*) FROM inbox_item WHERE family='owned_execution_stall'", [], |row| row.get(0)).unwrap();
-            assert_eq!(notices, 0, "a held ask cannot alarm its owner");
+            assert_eq!(notices, 2);
             let waits: i64 = connection.query_row("SELECT count(*) FROM owned_execution_movement WHERE kind='wait:task' AND execution_id=?1", [id], |row| row.get(0)).unwrap();
             assert_eq!(waits, 1, "the scan must actually record the held wait");
         }

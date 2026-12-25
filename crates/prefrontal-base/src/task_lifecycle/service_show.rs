@@ -1703,7 +1703,20 @@ impl WorkService {
                 newest_worktree = worktree.clone();
             }
             if let Some(task) = task.as_ref() {
-                if let Some(steers) = startup_steers_for_show_from(task, progress.as_ref()) {
+                if let Some(mut steers) = startup_steers_for_show_from(task, progress.as_ref()) {
+                    for steer in steers.as_array_mut().into_iter().flatten() {
+                        if steer["state"] != "accepted_into_run" {
+                            continue;
+                        }
+                        let calls = steer["runId"]
+                            .as_str()
+                            .and_then(|run| self.held_calls_of_run(ports, id, run, now_ms()));
+                        if let Some(calls) = calls {
+                            steer["note"] =
+                                json!(crate::work_output_render::waiting_message_note(id, &calls));
+                            steer["heldCalls"] = calls;
+                        }
+                    }
                     execution["startupSteers"] = steers;
                 }
                 for key in [

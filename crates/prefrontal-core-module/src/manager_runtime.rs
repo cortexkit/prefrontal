@@ -9642,12 +9642,6 @@ pub(crate) mod tests {
                  -- a fixture that fakes the cutover shape must carry them too (their
                  -- absence used to be folded into 'no identity' and silently stamped
                  -- a provisional one).
-                 
-                 
-                 
-                 
-                 
-                 
                  CREATE TRIGGER IF NOT EXISTS directory_to_project_nodark_identity_insert
                  BEFORE INSERT ON primary_session_evidence
                  WHEN EXISTS (SELECT 1 FROM directory_to_project_cutover_marker WHERE marker = 'directory_to_project_cutover_v1')
@@ -9687,6 +9681,7 @@ pub(crate) mod tests {
 
     mod board_primary_tests;
     mod identity_read_tests;
+    mod open_wait_tests;
     include!("manager_runtime/registry_placement_fixture.rs");
 
     pub(crate) fn usage_attempt(

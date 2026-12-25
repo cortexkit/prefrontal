@@ -19,7 +19,6 @@ use crate::op_error::ManagerOpError;
 use crate::routing_cooldown::RouteCooldownRecorder;
 use crate::routing_cooldown::RouteCooldownUpdate;
 use crate::task_lifecycle::broca_provider_retry::broca_provider_retry_at;
-use crate::task_lifecycle::broca_provider_retry::broca_retry_pending;
 use crate::task_lifecycle::work_delivery_items::slot_prompt;
 use crate::task_lifecycle::work_delivery_items::GateEvalResult;
 use crate::task_lifecycle::work_ports::WorkPorts;
@@ -1087,9 +1086,11 @@ impl WorkService {
         session_id: &str,
         now: i64,
     ) -> bool {
-        self.classify_worker_runner_wait(ports, task, session_id, now, false)
-            .await
-            != RunnerWait::None
+        !matches!(
+            self.classify_worker_runner_wait(ports, task, session_id, now, false)
+                .await,
+            RunnerWait::None | RunnerWait::Unread
+        )
     }
 
     async fn classify_worker_runner_wait(
@@ -1112,8 +1113,8 @@ impl WorkService {
             .ok()
             .flatten()
             .unwrap_or_else(|| task.clone());
-        if broca_retry_pending(&fresh) {
-            return RunnerWait::Runner;
+        if let Some(wait) = RunnerWait::from_retry(&fresh, now) {
+            return wait;
         }
         // Input held for the runner's model catalog is not a stalled worker.
         if matches!(
@@ -1122,7 +1123,7 @@ impl WorkService {
                 .inbox_worker_catalog_hold(&fresh.background_task_id),
             Ok(Some(_))
         ) {
-            return RunnerWait::Runner;
+            return RunnerWait::catalog(now);
         }
         if let Some(status) = ports
             .cached_broca_status(&fresh, session_id, now)
@@ -1140,12 +1141,12 @@ impl WorkService {
                 self.liveness_transcript_as(&fresh, "runner_availability")
                     .await;
             }
-            return if self.runner_outage_for_task(task)
-                || crate::task_lifecycle::runner_wait::spend_limit_for_task(&fresh).is_some()
-            {
+            return if self.runner_outage_for_task(task) {
+                RunnerWait::Outage
+            } else if crate::task_lifecycle::runner_wait::spend_limit_for_task(&fresh).is_some() {
                 RunnerWait::Runner
             } else {
-                RunnerWait::None
+                RunnerWait::Unread
             };
         };
         ports.remember_broca_status(&fresh, &status, now);
@@ -1632,9 +1633,14 @@ impl WorkService {
             };
             match wait {
                 RunnerWait::HeldTool(wait) => scan.watch_held_tool(&id, wait),
-                RunnerWait::Runner => {
+                RunnerWait::Open(wait) => scan.watch_open_wait(&id, wait),
+                // An unanswered status read doesn't show that an open wait ended.
+                // Its clock goes on, except that a runner outage has its own notice.
+                RunnerWait::Outage if scan.task_had_open_wait(&id) => scan.leave_task(&id),
+                RunnerWait::Unread if scan.task_had_open_wait(&id) => {}
+                RunnerWait::Runner | RunnerWait::Outage => {
                     scan.skip_task(&id);
-                    if !was_waiting || scan.task_had_held_tool(&id) {
+                    if !was_waiting || scan.task_had_notice_clock(&id) {
                         if let Err(error) =
                             self.ctx.store.record_owned_execution_wait("task", &id, now)
                         {
@@ -1643,7 +1649,7 @@ impl WorkService {
                         }
                     }
                 }
-                RunnerWait::None if was_waiting => {
+                RunnerWait::None | RunnerWait::Unread if was_waiting => {
                     if let Err(error) = self
                         .ctx
                         .store
@@ -1652,11 +1658,11 @@ impl WorkService {
                         tracing::error!(%error, id, "could not record execution wait ending");
                         return 0;
                     }
-                    if scan.task_had_held_tool(&id) {
+                    if scan.task_had_notice_clock(&id) {
                         scan.recheck_task(&id);
                     }
                 }
-                RunnerWait::None => {}
+                RunnerWait::None | RunnerWait::Unread => {}
             }
         }
         self.ctx

@@ -887,6 +887,11 @@ fn render_prompt(input: &Value) -> Result<String, RenderError> {
                 return Ok(format!("{task_id} steered · {note}{retry}"));
             }
             let run = nonempty(input, "runId");
+            if input["delivery"] == "accepted_into_run" {
+                if let Some((run, calls)) = run.zip(held_calls_text(&input["heldCalls"])) {
+                    return Ok(format!("{task_id} prompt: accepted into run {run}, but the worker reads it only when this is over: {calls}. Don't resend it. If you don't expect it to end, cancel the worker with work(action=\"cancel\", id=\"{task_id}\")."));
+                }
+            }
             let unconfirmed = || format!("{task_id} prompt: delivery is not confirmed yet; don't resend.");
             let receipt = match input["delivery"].as_str() {
                 Some("accepted_into_run") => Some(run.map_or_else(unconfirmed, |run| {
@@ -943,6 +948,30 @@ fn render_prompt(input: &Value) -> Result<String, RenderError> {
     }
 }
 
+/// Why a message the runner accepted into a run waits, for work(show).
+pub fn waiting_message_note(task_id: &str, held_calls: &Value) -> String {
+    let calls = held_calls_text(held_calls).unwrap_or_else(|| "a tool call".into());
+    format!("The worker reads this message only when this is over: {calls}. If you don't expect it to end, cancel the worker with work(action=\"cancel\", id=\"{task_id}\").")
+}
+
+/// The calls a run is held in, as "its bash call since ... (reason consent)".
+fn held_calls_text(calls: &Value) -> Option<String> {
+    let calls = calls
+        .as_array()?
+        .iter()
+        .filter_map(|call| {
+            let since = DateTime::from_timestamp_millis(call["heldAtMs"].as_i64()?)?;
+            Some(format!(
+                "its {} call since {} (reason {})",
+                nonempty(call, "tool")?,
+                since.format("%Y-%m-%d %H:%M UTC"),
+                call["reason"].as_str().unwrap_or("not given")
+            ))
+        })
+        .collect::<Vec<_>>();
+    (!calls.is_empty()).then(|| calls.join(" and "))
+}
+
 fn is_bash_task_id(id: &str) -> bool {
     let Some(rest) = id
         .strip_prefix("bash-")
@@ -985,6 +1014,23 @@ fn is_terminal(status: &str) -> bool {
 #[cfg(test)]
 mod prompt_receipt_tests {
     use super::*;
+    #[test]
+    fn a_message_accepted_into_a_held_run_names_the_call_and_the_way_out() {
+        let text = render_prompt(
+            &json!({"view":"prompted", "task_id":"bg_held", "action":"steered",
+            "state":"running", "delivery":"accepted_into_run", "runId":"run-held",
+            "heldCalls":[{"tool":"bash", "reason":"consent", "heldAtMs":1_790_000_000_000_i64}]}),
+        )
+        .unwrap();
+        for fact in [
+            "run run-held",
+            "its bash call since 2026-09-21 14:13 UTC (reason consent)",
+            "work(action=\"cancel\", id=\"bg_held\")",
+        ] {
+            assert!(text.contains(fact), "{fact}: {text}");
+        }
+    }
+
     #[test]
     fn a_held_steer_receipt_names_confirmed_run_admission_not_unconfirmed_delivery() {
         let text = render_prompt(&json!({"view":"prompted", "task_id":"bg_held", "action":"steered", "state":"running", "delivery":"accepted_into_run", "runId":"run-held"})).unwrap();

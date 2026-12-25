@@ -160,6 +160,54 @@ impl WorkService {
         params: Value,
     ) -> Result<Value, ManagerOpError> {
         let task_id = req_str(&params, "backgroundTaskId")?;
+        let mut reply = self
+            .route_task_prompt(Arc::clone(&ports), params, admitted)
+            .await?;
+        // The runner hands an accepted message over only once the calls it holds
+        // for that run have ended, so the answer names them.
+        if reply["delivery"] == "accepted_into_run" {
+            if let Some(calls) = reply["runId"]
+                .as_str()
+                .and_then(|run| self.held_calls_of_run(ports.as_ref(), &task_id, run, now_ms()))
+            {
+                reply["heldCalls"] = calls;
+            }
+        }
+        Ok(reply)
+    }
+
+    /// The tool calls the runner holds for `run_id`, oldest first, from the status
+    /// core remembers. None when core remembers no current status of that run, or
+    /// the run holds no call. This never asks the runner.
+    pub(crate) fn held_calls_of_run(
+        &self,
+        ports: &dyn WorkPorts,
+        task_id: &str,
+        run_id: &str,
+        now: i64,
+    ) -> Option<Value> {
+        let task = self.ctx.store.get_task(task_id).ok().flatten()?;
+        let status = ports.cached_broca_status(&task, task.session_id.as_deref()?, now)?;
+        if status.run_id.as_deref() != Some(run_id) || !status.runner_wait_at(now) {
+            return None;
+        }
+        let mut calls: Vec<_> = status.held_calls.iter().collect();
+        calls.sort_by_key(|call| (call.held_at_ms, call.call_key.as_str()));
+        (!calls.is_empty()).then(|| {
+            calls
+                .into_iter()
+                .map(|call| json!({"tool":call.tool, "reason":call.reason, "heldAtMs":call.held_at_ms}))
+                .collect()
+        })
+    }
+
+    async fn route_task_prompt(
+        self: &Arc<Self>,
+        ports: Arc<dyn WorkPorts>,
+        params: Value,
+        admitted: bool,
+    ) -> Result<Value, ManagerOpError> {
+        let task_id = req_str(&params, "backgroundTaskId")?;
         if task_id.starts_with("acc_") {
             return ports.answer_tool_permission(None, params).await;
         }

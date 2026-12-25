@@ -989,6 +989,7 @@ async fn steer(
         "delivery",
         "runId",
         "deliveryRef",
+        "heldCalls",
         "model",
         "position",
         "accountWait",

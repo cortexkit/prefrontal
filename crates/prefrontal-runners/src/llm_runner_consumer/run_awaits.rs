@@ -12,6 +12,8 @@ use super::{
 };
 
 const ACCOUNT_LIMIT_WAKE_GRACE_MS: u64 = 10 * 60_000;
+/// How long after its time a scheduled retry still counts as one.
+pub const RETRY_GRACE_MS: u64 = 10 * 60_000;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LlmRunnerRunAwaits {
@@ -126,13 +128,30 @@ impl LlmRunnerStatusSnapshot {
     }
 
     pub fn non_tool_runner_wait_at(&self, now: i64) -> bool {
-        let reason = self
-            .runner_owned_awaits()
-            .and_then(|awaits| awaits.reason.as_deref())
-            .or(self.reason.as_deref());
         self.is_spend_limit_pause()
             || self.account_limit_wait_at(now)
-            || (reason != Some("tool_held") && self.runner_wait_without_held_calls_at(now))
+            || (self.runner_wait_reason() != Some("tool_held")
+                && self.runner_wait_without_held_calls_at(now))
+    }
+
+    /// Whether the status says when the runner's current wait is over: a deadline,
+    /// the reset of an account limit or a scheduled retry. A retry time that
+    /// passed counts a while longer, because a status may be some minutes old.
+    pub fn runner_wait_end_known_at(&self, now: i64) -> bool {
+        let before = |at: u64| i128::from(now) < i128::from(at);
+        self.account_limit_wait_at(now)
+            || self.runner_wait_deadline().is_some_and(before)
+            || self
+                .runner_owned_awaits()
+                .and_then(|awaits| awaits.next_ms)
+                .is_some_and(|at| before(at.saturating_add(RETRY_GRACE_MS)))
+    }
+
+    /// The runner's own word for why it waits.
+    pub fn runner_wait_reason(&self) -> Option<&str> {
+        self.runner_owned_awaits()
+            .and_then(|awaits| awaits.reason.as_deref())
+            .or(self.reason.as_deref())
     }
 
     fn runner_wait_without_held_calls_at(&self, now: i64) -> bool {

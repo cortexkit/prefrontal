@@ -16,7 +16,12 @@ pub const QUEUED_MS: i64 = 5 * 60_000;
 pub const TOOL_RUNNING_MS: i64 = 35 * 60_000;
 pub const IDLE_MS: i64 = 60 * 60_000;
 pub const REPEAT_MS: i64 = 60 * 60_000;
+/// How long a wait without a known end lasts before the owner hears of it, and
+/// how often the owner hears of it again while it stays the same wait.
+pub const OPEN_WAIT_NOTICE_MS: i64 = 60 * 60_000;
+pub const OPEN_WAIT_REPEAT_MS: i64 = 6 * 60 * 60_000;
 const HELD_TOOL_OVERDUE: &str = "held_tool_reply_overdue";
+const OPEN_WAIT: &str = "wait_without_known_end";
 const ACCEPTED_SUBMISSION_PENDING: &str = "accepted_submission_pending";
 /// The runner-row movement `mark_owned_run_cancelled` writes.
 const CANCELLED_RUN: &str = "run_cancelled";
@@ -44,6 +49,7 @@ const CONSULT_CANDIDATES: &str = include_str!("owned_execution_stall/consult_can
 const CONSULT_SESSIONS: &str = "SELECT session_id FROM llm_attempt
     INDEXED BY llm_attempt_consult_session_idx WHERE consult_id=?1";
 
+mod open_wait;
 mod paused;
 mod retention;
 mod routing;
@@ -51,6 +57,7 @@ mod sidekick;
 #[cfg(test)]
 pub(crate) use retention::CONCATENATED_PAGE_SQL;
 
+pub use open_wait::{HeldCallOfWait, OpenWait};
 pub use retention::StallRowPrune;
 pub(crate) use retention::{clear_finished_task_tool_wait, StallRetentionCursor};
 
@@ -88,6 +95,14 @@ pub struct OwnedExecution {
     #[serde(skip)]
     held_tool_wait: Option<HeldToolWait>,
     #[serde(skip)]
+    open_wait: Option<OpenWait>,
+    /// When the worker's latest question to its owner was answered or withdrawn.
+    #[serde(skip)]
+    question_closed_at: Option<i64>,
+    /// An open question to the owner is the only thing that parks this execution.
+    #[serde(skip)]
+    parked_by_question: bool,
+    #[serde(skip)]
     routing_clocks: routing::Clocks,
     #[serde(skip)]
     oldest_queued_send: Option<String>,
@@ -115,7 +130,8 @@ pub struct OwnedExecutionScan {
     deadlines: Vec<OwnedExecution>,
     deadline_moves: Vec<(String, String, i64)>,
     removed: Vec<(String, String)>,
-    /// Tasks with a due transition or a wait recorded by an earlier pass.
+    /// Tasks with a due transition, a wait recorded by an earlier pass or a stall
+    /// that an open question to the owner hides.
     pub task_ids: Vec<String>,
     pub probe_task_ids: Vec<String>,
     skipped_task_ids: std::collections::HashSet<String>,
@@ -123,6 +139,9 @@ pub struct OwnedExecutionScan {
     task_runs: std::collections::HashMap<String, i64>,
     held_tool_waits: std::collections::HashMap<String, HeldToolWait>,
     held_tool_updates: std::collections::HashMap<String, HeldToolWait>,
+    open_waits: std::collections::HashMap<String, OpenWait>,
+    open_wait_updates: std::collections::HashMap<String, OpenWait>,
+    left_task_ids: std::collections::HashSet<String>,
     deferred_tasks: std::collections::HashMap<String, OwnedExecution>,
 }
 
@@ -131,17 +150,41 @@ impl OwnedExecutionScan {
     /// The caller owns the reason for waiting; the store only clears stall state.
     pub fn skip_task(&mut self, id: &str) {
         self.skipped_task_ids.insert(id.into());
-        if self.task_had_held_tool(id) {
+        if self.task_had_notice_clock(id) {
             self.recheck_task(id);
         }
+    }
+
+    /// Change nothing about a task in this pass: neither its wait nor its notices.
+    pub fn leave_task(&mut self, id: &str) {
+        self.left_task_ids.insert(id.into());
     }
 
     pub fn task_was_waiting(&self, id: &str) -> bool {
         self.waiting_task_ids.contains(id)
     }
 
-    pub fn task_had_held_tool(&self, id: &str) -> bool {
-        self.held_tool_waits.contains_key(id)
+    /// Whether the recorded wait has a time at which the owner hears of it.
+    /// Any other recorded wait only silences the task.
+    pub fn task_had_notice_clock(&self, id: &str) -> bool {
+        self.held_tool_waits.contains_key(id) || self.task_had_open_wait(id)
+    }
+
+    pub fn task_had_open_wait(&self, id: &str) -> bool {
+        self.open_waits.contains_key(id)
+    }
+
+    /// Record a wait without a known end. Seeing the recorded wait again keeps
+    /// its start and its notices; any other wait starts anew.
+    pub fn watch_open_wait(&mut self, id: &str, wait: OpenWait) {
+        if self
+            .open_waits
+            .get(id)
+            .is_none_or(|old| !old.is_same(&wait))
+        {
+            self.open_wait_updates.insert(id.into(), wait);
+            self.recheck_task(id);
+        }
     }
 
     pub fn watch_held_tool(&mut self, id: &str, wait: HeldToolWait) {
@@ -189,7 +232,16 @@ impl WorkerAskWait {
     }
 
     fn apply(&self, execution: &mut OwnedExecution) {
-        execution.owner_parked |= self.open;
+        // The owner has an open question as its own notice, so it silences the
+        // task, except while a call waits for something other than that answer.
+        let other_call = execution
+            .open_wait
+            .as_ref()
+            .and_then(|wait| wait.call.as_ref())
+            .is_some_and(|call| !call.awaits_parent);
+        execution.parked_by_question = self.open && !other_call && !execution.owner_parked;
+        execution.owner_parked |= execution.parked_by_question;
+        execution.question_closed_at = self.resolved_at;
         if let Some(at) = self.resolved_at {
             execution.resume_at(at, "ask_resolved");
         }
@@ -216,6 +268,15 @@ fn prior_stall(c: &Connection, kind: &str, id: &str) -> rusqlite::Result<Option<
     .optional()
 }
 
+/// How long after a notice the same stall is reported again, if ever.
+fn repeat_ms(reason: &str) -> Option<i64> {
+    match reason {
+        HELD_TOOL_OVERDUE => None,
+        OPEN_WAIT => Some(OPEN_WAIT_REPEAT_MS),
+        _ => Some(REPEAT_MS),
+    }
+}
+
 fn change_due(execution: &OwnedExecution, previous: Option<&PriorStall>, now: i64) -> bool {
     if execution.broca_owns_notice() || execution.owner_parked {
         return previous.is_some();
@@ -227,8 +288,8 @@ fn change_due(execution: &OwnedExecution, previous: Option<&PriorStall>, now: i6
         }
         current.is_some_and(|current| {
             current != old.stall
-                || (current.reason != HELD_TOOL_OVERDUE
-                    && now.saturating_sub(old.last_notice_at) >= REPEAT_MS)
+                || repeat_ms(&current.reason)
+                    .is_some_and(|repeat| now.saturating_sub(old.last_notice_at) >= repeat)
         })
     } else {
         execution.stall(now).is_some()
@@ -286,6 +347,13 @@ impl OwnedExecution {
                 .filter_map(|task| task.deadline.as_ref())
                 .max_by_key(|stall| stall.since_ms)
                 .cloned();
+        }
+        // No other reason may be reported beside a wait without a known end.
+        if let Some(since_ms) = self.open_wait_deadline() {
+            return Some(Stall {
+                since_ms,
+                reason: OPEN_WAIT.into(),
+            });
         }
         if let Some(at) = self.accepted_submission_ended_at {
             return Some(Stall {
@@ -349,6 +417,16 @@ impl OwnedExecution {
             since_ms: at.saturating_add(limit),
             reason: reason.into(),
         })
+    }
+
+    /// Whether this execution would be stalled if its question were closed. A call
+    /// beside the question can wait for something else, which only the runner knows.
+    fn question_hides_stall(&self, now: i64) -> bool {
+        self.parked_by_question && {
+            let mut unparked = self.clone();
+            unparked.owner_parked = false;
+            unparked.stall(now).is_some()
+        }
     }
 
     pub fn stall(&self, now: i64) -> Option<Stall> {
@@ -418,6 +496,7 @@ fn movement_label(kind: &str) -> &str {
         "tool_result" => "a tool result",
         "ask_resolved" => "the end of its wait on a question to you",
         "commit" => "a commit",
+        "wait_ended" => "the end of its wait",
         other => other,
     }
 }
@@ -497,7 +576,10 @@ fn post(
 ) -> rusqlite::Result<bool> {
     if !moving
         && execution.kind == "task"
-        && stall.reason != ACCEPTED_SUBMISSION_PENDING
+        && !matches!(
+            stall.reason.as_str(),
+            ACCEPTED_SUBMISSION_PENDING | OPEN_WAIT
+        )
         && crate::awaited_work::holds::reminders_held_conn(tx, &execution.execution_id, now)?
     {
         return Ok(false);
@@ -517,6 +599,13 @@ fn post(
         .filter(|_| reason == HELD_TOOL_OVERDUE && !moving);
     if let Some(wait) = held_tool {
         facts["held_tool"] = json!(wait);
+    }
+    let open_wait = execution
+        .open_wait
+        .as_ref()
+        .filter(|_| reason == OPEN_WAIT && !moving);
+    if let Some(wait) = open_wait {
+        facts["open_wait"] = json!(wait);
     }
     let movement = &execution.movement.kind;
     let at = execution.movement.at_ms;
@@ -554,6 +643,8 @@ fn post(
         sidekick::next_step(show_id, asker)
     } else if consult {
         consult_next_step(tx, id, show_id)?
+    } else if open_wait.is_some_and(|wait| wait.call.is_some()) {
+        open_wait::held_call_step(show_id)
     } else {
         next_step(show_id)
     };
@@ -569,6 +660,8 @@ fn post(
             utc(at),
             utc(since)
         )
+    } else if let Some(wait) = open_wait {
+        execution.open_wait_text(wait, label, count, &closing, now)
     } else if let Some(seat) = seat {
         let mut sentences = vec![format!(
             "Your {label} {id} has a seat that hasn't started: {} has waited since {} for the runner to admit its message, over 5 minutes.",
@@ -667,6 +760,10 @@ fn post(
         family: FAMILY,
         idempotency_key: if let Some(wait) = held_tool {
             format!("{kind}:{id}:held-tool:{}", wait.call_key)
+        } else if open_wait.is_some() {
+            // The stall row commits with the notice and decides when the next one
+            // is due. A key that repeats would swallow a notice that is due.
+            format!("{kind}:{id}:open-wait:{since}:{now}")
         } else {
             format!("{kind}:{id}:{since}:{at}:{count}:{moving}")
         },
@@ -731,6 +828,7 @@ fn observe(
     };
     let count = match previous {
         Some(_) if stall.reason == HELD_TOOL_OVERDUE => 0,
+        Some(old) if stall.reason == OPEN_WAIT && old.stall.reason != OPEN_WAIT => 0,
         // The earlier idle notice told the owner there was no declaration. An
         // accepted submission changes what the owner needs to know immediately.
         Some(old)
@@ -738,7 +836,10 @@ fn observe(
         {
             old.count
         }
-        Some(old) if now.saturating_sub(old.last_notice_at) < REPEAT_MS => {
+        Some(old)
+            if repeat_ms(&stall.reason)
+                .is_some_and(|repeat| now.saturating_sub(old.last_notice_at) < repeat) =>
+        {
             if old.stall != stall {
                 tx.execute("UPDATE owned_execution_stall SET stalled_since_ms=?3,reason=?4 WHERE kind=?1 AND execution_id=?2",
                     params![execution.kind,execution.execution_id,stall.since_ms,stall.reason])?;
@@ -1029,7 +1130,8 @@ fn execution(
     if let Some(initial) = initial.filter(|m| m.at_ms > base.at_ms) {
         base = initial;
     }
-    // Both unbounded runner waits and held tool deadlines use the same wait row.
+    // Silent runner waits, held tool deadlines and waits without a known end use
+    // the same wait row.
     let wait: Option<String> = if kind == "task" {
         c.query_row(
             "SELECT movement FROM owned_execution_movement WHERE kind=?1 AND execution_id=?2",
@@ -1043,6 +1145,7 @@ fn execution(
     let held_tool_wait: Option<HeldToolWait> = wait
         .as_deref()
         .and_then(|raw| serde_json::from_str(raw).ok());
+    let open_wait = wait.as_deref().and_then(OpenWait::decode);
     let (consult_retry, review_model_hold) = if kind == "consult" && !terminal {
         routing::consult_retry(c, id)?
     } else {
@@ -1068,10 +1171,13 @@ fn execution(
             && (crate::spec_decision::spec_owner_park_wait_conn(c, id)?.is_some()
                 || review_model_hold
                 || consult_retry.is_some_and(|at| at > now)))
-            // Unbounded runner waits suppress on-demand stall reads. Held tool waits
+            // Silent runner waits suppress on-demand stall reads. The other waits
             // instead supply a deadline that remains visible until the wait ends.
-            || (wait.is_some() && held_tool_wait.is_none()),
+            || (wait.is_some() && held_tool_wait.is_none() && open_wait.is_none()),
         held_tool_wait,
+        open_wait,
+        question_closed_at: None,
+        parked_by_question: false,
         routing_clocks: routing::Clocks {
             whole_execution: consult_retry,
             ..Default::default()
@@ -1184,10 +1290,18 @@ fn execution(
             execution.routing_clocks.unstarted = None;
         }
     }
-    if let Some(wait) = &execution.held_tool_wait {
-        if wait.started_at_ms > execution.movement.at_ms {
+    let held_call_at = execution
+        .held_tool_wait
+        .as_ref()
+        .map(|wait| wait.started_at_ms)
+        .or_else(|| {
+            let wait = execution.open_wait.as_ref()?;
+            wait.call.as_ref().map(|_| wait.started_at_ms)
+        });
+    if let Some(at_ms) = held_call_at {
+        if at_ms > execution.movement.at_ms {
             execution.movement = Movement {
-                at_ms: wait.started_at_ms,
+                at_ms,
                 kind: "tool_call".into(),
             };
         }
@@ -1452,6 +1566,9 @@ impl AlfonsoCoreStore {
                     .collect::<rusqlite::Result<_>>()?,
                 held_tool_waits: Default::default(),
                 held_tool_updates: Default::default(),
+                open_waits: Default::default(),
+                open_wait_updates: Default::default(),
+                left_task_ids: Default::default(),
                 deferred_tasks: Default::default(),
             };
             let mut deadlines = c
@@ -1471,11 +1588,17 @@ impl AlfonsoCoreStore {
                 let due = change_due(&execution, previous.as_ref(), now);
                 let watch_task = execution.kind == "task"
                     && !execution.terminal
-                    && (due || scan.task_was_waiting(&execution.execution_id));
+                    && (due
+                        || scan.task_was_waiting(&execution.execution_id)
+                        || execution.question_hides_stall(now));
                 if watch_task {
                     scan.task_ids.push(execution.execution_id.clone());
                     if let Some(wait) = &execution.held_tool_wait {
                         scan.held_tool_waits
+                            .insert(execution.execution_id.clone(), wait.clone());
+                    }
+                    if let Some(wait) = &execution.open_wait {
+                        scan.open_waits
                             .insert(execution.execution_id.clone(), wait.clone());
                     }
                 }
@@ -1528,6 +1651,9 @@ impl AlfonsoCoreStore {
     ) -> Result<usize, CoreStoreError> {
         let mut sent = 0;
         for candidate in scan.changes.into_iter().chain(scan.deadlines) {
+            if candidate.kind == "task" && scan.left_task_ids.contains(&candidate.execution_id) {
+                continue;
+            }
             // Ask predicates belong on a read connection, not inside the writer
             // transaction used to recheck movement and publish a stall notice.
             let ask_wait = self
@@ -1573,6 +1699,20 @@ impl AlfonsoCoreStore {
                         &serde_json::to_string(wait).expect("held tool wait serializes"),
                     )?;
                 }
+                let open_update = if candidate.kind == "task" {
+                    scan.open_wait_updates.get(&candidate.execution_id)
+                } else {
+                    None
+                };
+                if let Some(wait) = open_update {
+                    record_wait(
+                        &tx,
+                        "task",
+                        &candidate.execution_id,
+                        wait.started_at_ms,
+                        &wait.encode(),
+                    )?;
+                }
                 let fresh = execution(
                     &tx,
                     &candidate.kind,
@@ -1586,13 +1726,18 @@ impl AlfonsoCoreStore {
                     fresh.owner_parked |=
                         fresh.kind == "task" && scan.skipped_task_ids.contains(&fresh.execution_id);
                     store_deadline(&tx, &fresh)?;
+                    let ended = if held_update.is_some() || open_update.is_some() {
+                        open_wait::settle_replaced(&tx, &fresh, task_run, now)?
+                    } else {
+                        0
+                    };
                     let previous = prior_stall(&tx, &fresh.kind, &fresh.execution_id)?;
                     if change_due(&fresh, previous.as_ref(), now)
                         || (held_update.is_some() && fresh.stall(now).is_some())
                     {
-                        observe(&tx, &fresh, task_run, now)?
+                        ended + observe(&tx, &fresh, task_run, now)?
                     } else {
-                        0
+                        ended
                     }
                 } else {
                     tx.execute(
