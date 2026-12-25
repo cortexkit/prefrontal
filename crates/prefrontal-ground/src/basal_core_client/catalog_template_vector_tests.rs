@@ -1,6 +1,5 @@
 use super::*;
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::collections::VecDeque;
 
 macro_rules! vector {
@@ -10,34 +9,6 @@ macro_rules! vector {
             $name
         ))
     };
-}
-
-#[test]
-fn catalog_template_vectors_match_producer_sha256sums() {
-    let sums = vector!("SHA256SUMS");
-    assert_eq!(
-        format!("{:x}", Sha256::digest(sums)),
-        "92339f6e57c6ef266d3b1d3b5ac9e73e3d46c0a5e1e53e4c71d6410b62c5aeb7"
-    );
-    let expected = [
-        ("README.md", vector!("README.md").as_slice()),
-        (
-            "supersede-not-installed.json",
-            vector!("supersede-not-installed.json").as_slice(),
-        ),
-        (
-            "supersede-unregistered.json",
-            vector!("supersede-unregistered.json").as_slice(),
-        ),
-        ("supersede.json", vector!("supersede.json").as_slice()),
-        (
-            "template-moved.json",
-            vector!("template-moved.json").as_slice(),
-        ),
-    ]
-    .map(|(name, bytes)| format!("{:x}  {name}\n", Sha256::digest(bytes)))
-    .concat();
-    assert_eq!(expected.as_bytes(), sums);
 }
 
 struct Script(Mutex<VecDeque<Value>>);

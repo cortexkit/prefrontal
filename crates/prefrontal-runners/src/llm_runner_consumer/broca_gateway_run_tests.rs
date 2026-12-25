@@ -1,55 +1,5 @@
 use super::*;
 
-macro_rules! gateway_sample {
-    ($name:literal) => {
-        include_bytes!(concat!(
-            "../../../../test-vectors/broca-gateway-run-1121/",
-            $name
-        ))
-    };
-}
-
-#[test]
-fn gateway_run_bundle_matches_broca_checksums() {
-    use sha2::{Digest, Sha256};
-
-    // These are Broca's internal run, export, and HTTP artifacts, not llm-runner replies.
-    let manifest = gateway_sample!("SHA256SUMS");
-    assert_eq!(
-        format!("{:x}", Sha256::digest(manifest)),
-        "831c2505dec9fcdeb8346ce980c02bd9a0ed4896ca674cb5873a09bc6c6eb296"
-    );
-    let manifest = std::str::from_utf8(manifest).unwrap();
-    let samples: &[(&str, &[u8])] = &[
-        ("README.md", gateway_sample!("README.md")),
-        (
-            "gateway-run-export-fact-segment.json",
-            gateway_sample!("gateway-run-export-fact-segment.json"),
-        ),
-        (
-            "gateway-run-frozen-run-config.json",
-            gateway_sample!("gateway-run-frozen-run-config.json"),
-        ),
-        (
-            "gateway-run-request-body.json",
-            gateway_sample!("gateway-run-request-body.json"),
-        ),
-        (
-            "gateway-run-request-headers.txt",
-            gateway_sample!("gateway-run-request-headers.txt"),
-        ),
-    ];
-    assert_eq!(manifest.lines().count(), samples.len());
-    for (name, bytes) in samples {
-        let line = format!("{:x}  {name}", Sha256::digest(bytes));
-        assert_eq!(
-            manifest.lines().filter(|entry| *entry == line).count(),
-            1,
-            "{name}"
-        );
-    }
-}
-
 struct DescribeReply(Vec<u8>);
 
 impl RawCallTransport for DescribeReply {

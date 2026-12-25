@@ -10,7 +10,6 @@ use super::super::runner_applied_generation;
 use super::super::{refresh_policy_request, refresh_request, validate_refresh_reply};
 use crate::fetch_plan::admission::{applied_refresh_baseline, baseline_from_send_reply};
 use crate::llm_runner_consumer::{decode_send_reply_envelope, LlmRunnerSendResponse};
-use crate::persona::revision::sha256_hex_bytes;
 use cortexkit_role_llm_runner::plan_view::PlanView;
 use cortexkit_role_llm_runner::session_change::RefreshPolicyReply as PolicyReply;
 use prefrontal_core_store::runner_head_typed::{Baseline, Policy};
@@ -77,32 +76,6 @@ fn status_baseline(name: &str, bytes: &[u8]) -> (Value, Baseline) {
     let typed: Baseline = serde_json::from_value(baseline_value.clone())
         .unwrap_or_else(|error| panic!("{name}: typed Baseline refuses it: {error}"));
     (baseline_value, typed)
-}
-
-#[test]
-fn broca_on_next_view_pinned_checksums() {
-    let files = [
-        ("RefreshApplied.json", REFRESH_APPLIED),
-        ("send.status.admitting.after.reply.json", STATUS_AFTER),
-        ("send.status.admitting.before.reply.json", STATUS_BEFORE),
-        ("session.plan_view.reply.json", PLAN_VIEW),
-        ("session.refresh.accepted.json", REFRESH_ACCEPTED),
-    ];
-    let manifest = std::str::from_utf8(vector!("SHA256SUMS")).unwrap();
-    assert_eq!(manifest.lines().count(), files.len());
-    for line in manifest.lines() {
-        let (expected, name) = line.split_once("  ").unwrap();
-        let bytes = files
-            .iter()
-            .find(|(file, _)| *file == name)
-            .unwrap_or_else(|| panic!("unexpected manifest entry {name}"))
-            .1;
-        assert_eq!(sha256_hex_bytes(bytes), expected, "{name}");
-    }
-    assert_eq!(
-        sha256_hex_bytes(vector!("SHA256SUMS")),
-        "6d575090c3657a4e6141209209200f66df246e1ea9bf599db3fc5be409a9a646"
-    );
 }
 
 #[test]

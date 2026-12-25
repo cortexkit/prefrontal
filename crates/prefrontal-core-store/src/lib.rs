@@ -90,7 +90,6 @@ pub use consult::{ConsultNotifyScope, NOTIFY_STATUS_NO_LONGER_RETAINED};
 pub mod consent_card;
 mod consult_usage;
 mod dead_graph_dispatch;
-mod dead_store_tables;
 mod delivery_currentness;
 pub mod delivery_snapshot;
 mod effects;
@@ -98,11 +97,9 @@ pub mod foreign_keys;
 mod fresh_session;
 pub mod payload_archive;
 pub use fresh_session::FreshSessionHeadMessage;
-mod elicitation_migrations;
 pub mod entorhinal_head_registration;
 pub mod entorhinal_residence;
 pub mod entorhinal_session_sync;
-mod external_events;
 pub mod fed_handoff;
 pub mod flow_install;
 pub mod flow_instance;
@@ -159,8 +156,6 @@ mod read_pool_tests;
 pub mod request;
 #[cfg(test)]
 mod slow_read_plans_tests;
-#[cfg(test)]
-mod writer_holder_profile;
 #[cfg(feature = "test-support")]
 pub use read_pool_hold::ReadPoolHold;
 mod delivery_scope_retention;
@@ -3000,6 +2995,3 @@ mod sqlite_compile_options_tests {
 
 mod board_idle;
 pub mod write_ledger;
-
-#[cfg(all(test, target_os = "macos"))]
-mod writer_flush_bench;

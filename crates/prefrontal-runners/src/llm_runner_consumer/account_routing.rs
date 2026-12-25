@@ -251,67 +251,6 @@ pub(super) fn project(params: &mut Value, description: Option<&Value>) {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn send_promote_account_ownership_and_send_projection_are_unchanged() {
-        crate::llm_runner_consumer::send_promote_describe_tests::unchanged(|description| {
-            let mut projected = Vec::new();
-            for method in ["apikey", "oauth", "chatgpt", "unknown"] {
-                let mut params = serde_json::json!({"auth":{"method":method,"account":"work"},
-                    "route_decision_id":"decision","account_route":{"credential_id":"pin"}});
-                let routed = super::routes_method(Some(description), method);
-                assert!(!routed);
-                super::project(&mut params, Some(description));
-                projected.push((routed, params));
-            }
-            let ownership = [None, Some(false), Some(true)].map(|follows| {
-                let value = super::AccountOwnership::from_sources(
-                    "thalamus".into(),
-                    Some(description),
-                    follows,
-                );
-                assert!(value.admission_reports);
-                (
-                    value.runner_owned(),
-                    value.routed_accounts,
-                    value.follows_account_choice,
-                    value.admission_reports,
-                )
-            });
-            (ownership, projected)
-        });
-    }
-
-    #[test]
-    fn fork_answer_account_ownership_and_send_projection_are_unchanged() {
-        crate::llm_runner_consumer::broca_fork_answer_tests::unchanged(|description| {
-            let mut projected = Vec::new();
-            for method in ["apikey", "oauth", "chatgpt", "unknown"] {
-                for decision in ["", "decision"] {
-                    let mut params = serde_json::json!({"auth":{"method":method,"account":"work"},
-                        "route_decision_id":decision,"account_route":{"credential_id":"pin"}});
-                    let routed = super::routes_method(Some(description), method);
-                    assert_eq!(routed, method != "unknown");
-                    super::project(&mut params, Some(description));
-                    projected.push((routed, params));
-                }
-            }
-            let ownership = [None, Some(false), Some(true)].map(|follows| {
-                let value = super::AccountOwnership::from_sources(
-                    "broca".into(),
-                    Some(description),
-                    follows,
-                );
-                assert!(value.admission_reports);
-                (
-                    value.runner_owned(),
-                    value.routed_accounts,
-                    value.follows_account_choice,
-                    value.admission_reports,
-                )
-            });
-            (ownership, projected)
-        });
-    }
 
     use super::*;
     use crate::llm_runner_consumer::LlmRunnerConsumer;

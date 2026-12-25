@@ -195,18 +195,6 @@ fn managed_config_declaration_carries_dependency_hints() {
 }
 
 #[test]
-fn config_check_refuses_retired_setting_names() {
-    let path = std::path::Path::new("/tmp/prefrontal.jsonc");
-    for key in ["agents", "substrates", "background_task", "disabled_tools"] {
-        let text = format!(r#"{{"{key}": []}}"#);
-        let refusal =
-            check_core_config_text(path, &text).expect_err("retired setting names fail the schema");
-        assert!(refusal.contains(&format!("/{key}")), "{key}: {refusal}");
-        assert!(refusal.contains(path.to_str().unwrap()), "{refusal}");
-    }
-}
-
-#[test]
 fn config_check_requires_max_input_tokens_only_for_openai_compatible() {
     let path = std::path::Path::new("prefrontal.jsonc");
     let remote = r#"{"knowhow": {

@@ -19,8 +19,18 @@ fn store(name: &str) -> (crate::ScratchDir, AlfonsoCoreStore) {
 /// is landed unless `state` names another state.
 fn item(store: &AlfonsoCoreStore, id: &str, source: &str, state: &str, ended: Option<i64>) {
     store
-        .with_conn(|conn| {
-            conn.execute(
+        .with_conn(|conn| insert_item(conn, id, source, state, ended))
+        .unwrap();
+}
+
+fn insert_item(
+    conn: &Connection,
+    id: &str,
+    source: &str,
+    state: &str,
+    ended: Option<i64>,
+) -> rusqlite::Result<()> {
+    conn.execute(
                 "INSERT INTO inbox_item(item_id,principal,delegated_source,target_kind,target_id,family,
                    source_json,idempotency_key,notice_json,attention,deliver_after_ms,state,retired_reason,
                    landing_kind,created_at_ms,terminal_at_ms)
@@ -28,15 +38,13 @@ fn item(store: &AlfonsoCoreStore, id: &str, source: &str, state: &str, ended: Op
                    CASE WHEN ?3='retired' THEN 'withdrawn' END,CASE WHEN ?3='landed' THEN 'body' END,1,?4)",
                 params![id, source, state, ended],
             )?;
-            conn.execute(
-                "INSERT INTO inbox_receipt(principal,delegated_source,target_kind,target_id,
+    conn.execute(
+        "INSERT INTO inbox_receipt(principal,delegated_source,target_kind,target_id,
                    idempotency_key,equality_hash,item_id,result_json)
                  VALUES('core',?2,'head','head',?1,'hash',?1,'{}')",
-                params![id, source],
-            )?;
-            Ok(())
-        })
-        .unwrap();
+        params![id, source],
+    )?;
+    Ok(())
 }
 
 fn receipts(store: &AlfonsoCoreStore) -> Vec<String> {
@@ -173,23 +181,18 @@ fn a_large_backlog_is_deleted_in_bounded_batches_over_passes() {
     let (_scratch, store) = store("inbox-receipt-batches");
     store.prepare_inbox_receipt_indexes().unwrap();
     let per_pass = BATCH * BATCHES_PER_PASS;
-    for i in 0..per_pass + 10 {
-        // Kept room posts between the due items: the scan steps over them.
-        item(
-            &store,
-            &format!("due-{i:05}"),
-            "worker_notice",
-            "landed",
-            Some(DUE),
-        );
-        item(
-            &store,
-            &format!("room-{i:05}"),
-            ROOM_POST,
-            "landed",
-            Some(DUE),
-        );
-    }
+    store
+        .with_conn(|conn| {
+            let tx = conn.unchecked_transaction()?;
+            for i in 0..per_pass + 10 {
+                // Kept room posts between the due items: the scan steps over them.
+                let due = format!("due-{i:05}");
+                insert_item(&tx, &due, "worker_notice", "landed", Some(DUE))?;
+                insert_item(&tx, &format!("room-{i:05}"), ROOM_POST, "landed", Some(DUE))?;
+            }
+            tx.commit()
+        })
+        .unwrap();
     let ample_time = Duration::from_secs(60);
     assert_eq!(
         store

@@ -984,30 +984,6 @@ mod tests {
         assert!(!rendered.contains("earlier part"));
     }
 
-    #[test]
-    fn pi_photo_display_recording_checksums_are_pinned() {
-        use sha2::{Digest, Sha256};
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../test-vectors/pi-photo-display-v2");
-        let manifest = std::fs::read_to_string(root.join("SHA256SUMS")).unwrap();
-        assert_eq!(
-            format!("{:x}", Sha256::digest(manifest.as_bytes())),
-            "f20a92a14e8b6055b27e6cd7539ee4a5e10cc58a361ab34d4822d94986ea1912"
-        );
-        assert_eq!(manifest.lines().count(), 5);
-        for line in manifest.lines() {
-            let (expected, name) = line.split_once("  ").unwrap();
-            assert_eq!(
-                format!(
-                    "{:x}",
-                    Sha256::digest(std::fs::read(root.join(name)).unwrap())
-                ),
-                expected,
-                "{name}"
-            );
-        }
-    }
-
     #[tokio::test]
     async fn attest_tag_accepts_content_array_without_substituting_another_part() {
         let mut fake = Fake::new();

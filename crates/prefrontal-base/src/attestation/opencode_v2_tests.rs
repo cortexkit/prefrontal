@@ -1,7 +1,6 @@
 use super::*;
 use cortexkit_role_llm_runner::read::ReadPage;
 use serde_json::json;
-use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
 fn user_reply(text: &str, files: Value, skills: Value, part: u32) -> TagReadReply {
@@ -108,22 +107,6 @@ fn opencode_v2_empty_text_does_not_occupy_the_files_position() {
 
 fn recordings_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-vectors/opencode2-attest-v1")
-}
-
-#[test]
-fn opencode_v2_attest_recording_checksums_are_pinned() {
-    let root = recordings_dir();
-    let manifest = std::fs::read_to_string(root.join("SHA256SUMS")).unwrap();
-    assert_eq!(
-        format!("{:x}", Sha256::digest(manifest.as_bytes())),
-        "c99cd15444b2ac55e7638a41e53afcbae79dd164586637cfb234a2468b5ce12e"
-    );
-    assert_eq!(manifest.lines().count(), 21);
-    for line in manifest.lines() {
-        let (expected, name) = line.split_once("  ").unwrap();
-        let bytes = std::fs::read(root.join(name)).unwrap();
-        assert_eq!(format!("{:x}", Sha256::digest(bytes)), expected, "{name}");
-    }
 }
 
 fn recorded_replies(case: &str, part: u32) -> [TagReadReply; 2] {

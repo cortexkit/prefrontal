@@ -30,7 +30,7 @@ fn open(dir: &ScratchDir) -> AlfonsoCoreStore {
     if path.exists() {
         // The fixture switches from a local registry to an identity replica
         // before testing. Reopen with the production migration chain for replicas.
-        AlfonsoCoreStore::open_cut_release(&descriptor).unwrap()
+        prefrontal_core_store::open_cut_migrated_for_tests(&descriptor).unwrap()
     } else {
         prefrontal_core_store::open_migrated_for_tests(&descriptor).unwrap()
     }

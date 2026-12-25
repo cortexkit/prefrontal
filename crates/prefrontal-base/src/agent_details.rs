@@ -1179,7 +1179,7 @@ mod tests {
             "agent-details-hiree",
             dir.path().join("store.db").to_string_lossy(),
         );
-        let store = AlfonsoCoreStore::open_cut_release(&descriptor).unwrap();
+        let store = prefrontal_core_store::open_cut_migrated_for_tests(&descriptor).unwrap();
         store
             .with_board_write_for_test(|conn| {
                 conn.execute_batch(

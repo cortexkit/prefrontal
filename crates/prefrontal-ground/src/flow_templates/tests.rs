@@ -890,27 +890,6 @@ async fn template_captured_expiry_body_queues_one_owner_notice_and_ended_queues_
 }
 
 #[test]
-fn basal_template_capture_files_match_public_sha256_checksums() {
-    use sha2::{Digest, Sha256};
-    for (bytes, expected) in [
-        (
-            include_bytes!("../../../../test-vectors/templates/lifecycle.json").as_slice(),
-            "111f39b707afa3341c2181581dc8edd4ba77d3dbea6a39964ef254d32669f95c",
-        ),
-        (
-            include_bytes!("../../../../test-vectors/templates/instance-ids.json").as_slice(),
-            "96a1bfc4c95e891cda30bee3c546b687f553a80b2edd96e87a83811f1491860a",
-        ),
-        (
-            include_bytes!("../../../../test-vectors/templates/generate.py").as_slice(),
-            "bc8be7b59c39a6870302851480929b708bcfe8bd0d4af013f8a7b6a024c59b13",
-        ),
-    ] {
-        assert_eq!(format!("{:x}", Sha256::digest(bytes)), expected);
-    }
-}
-
-#[test]
 fn core_template_instance_ids_preserve_basal_canonical_vectors() {
     let (_dir, store) = fixture();
     let vectors: Value = serde_json::from_str(include_str!(

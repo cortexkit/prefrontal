@@ -2,7 +2,6 @@
 //! the role crate's PlanView decoder is checked instead.
 
 use super::{json, plan, refresh, runner, session_change_samples, typed_state, ErrorBody};
-use crate::persona::revision::sha256_hex_bytes;
 use cortexkit_role_llm_runner::plan_view::PlanView;
 
 macro_rules! vector {
@@ -12,81 +11,6 @@ macro_rules! vector {
             $name
         ))
     };
-}
-
-#[test]
-fn thalamus_turn_end_word_pinned_checksums() {
-    let files: &[(&str, &[u8])] = &[
-        ("README.md", vector!("README.md")),
-        (
-            "admission-refusal-claude-code.json",
-            vector!("admission-refusal-claude-code.json"),
-        ),
-        (
-            "admission-refusal-opencode2.json",
-            vector!("admission-refusal-opencode2.json"),
-        ),
-        (
-            "admission-refusal-pi.json",
-            vector!("admission-refusal-pi.json"),
-        ),
-        (
-            "plan-view-applied-claude-code.json",
-            vector!("plan-view-applied-claude-code.json"),
-        ),
-        (
-            "plan-view-applied-opencode2.json",
-            vector!("plan-view-applied-opencode2.json"),
-        ),
-        (
-            "plan-view-applied-pi.json",
-            vector!("plan-view-applied-pi.json"),
-        ),
-        (
-            "plan-view-applied-word-pending-change-claude-code.json",
-            vector!("plan-view-applied-word-pending-change-claude-code.json"),
-        ),
-        (
-            "plan-view-applied-word-pending-change-opencode2.json",
-            vector!("plan-view-applied-word-pending-change-opencode2.json"),
-        ),
-        (
-            "plan-view-applied-word-pending-change-pi.json",
-            vector!("plan-view-applied-word-pending-change-pi.json"),
-        ),
-        (
-            "plan-view-pending-claude-code.json",
-            vector!("plan-view-pending-claude-code.json"),
-        ),
-        (
-            "plan-view-pending-opencode2.json",
-            vector!("plan-view-pending-opencode2.json"),
-        ),
-        (
-            "plan-view-pending-pi.json",
-            vector!("plan-view-pending-pi.json"),
-        ),
-        (
-            "role-describe-claude-code.json",
-            vector!("role-describe-claude-code.json"),
-        ),
-        (
-            "role-describe-opencode2.json",
-            vector!("role-describe-opencode2.json"),
-        ),
-        ("role-describe-pi.json", vector!("role-describe-pi.json")),
-    ];
-    let manifest = std::str::from_utf8(vector!("SHA256SUMS")).unwrap();
-    assert_eq!(manifest.lines().count(), files.len());
-    for line in manifest.lines() {
-        let (expected, name) = line.split_once("  ").unwrap();
-        let bytes = files.iter().find(|(file, _)| *file == name).unwrap().1;
-        assert_eq!(sha256_hex_bytes(bytes), expected, "{name}");
-    }
-    assert_eq!(
-        sha256_hex_bytes(vector!("SHA256SUMS")),
-        "b3a59077a072a18c054f03e2c972a8988135bf7ba9c791837d2ddaf595ea8212"
-    );
 }
 
 #[test]

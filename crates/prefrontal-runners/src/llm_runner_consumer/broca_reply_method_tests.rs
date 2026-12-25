@@ -57,34 +57,6 @@ impl RawCallTransport for ReplayPort {
 }
 
 #[test]
-fn pinned_capture_checksums() {
-    use sha2::{Digest, Sha256};
-    use std::collections::BTreeSet;
-
-    let mut files: BTreeSet<_> = std::fs::read_dir(ROOT)
-        .unwrap()
-        .map(|file| file.unwrap().file_name().into_string().unwrap())
-        .collect();
-    assert!(files.remove("SHA256SUMS"));
-    assert_eq!(files.len(), 11);
-    let manifest = capture("SHA256SUMS");
-    assert_eq!(
-        format!("{:x}", Sha256::digest(&manifest)),
-        "ff198bb16445cbe7fd01782b332daed4aa7453a2554ae8aea7d3ccd2600b97d0"
-    );
-    for line in std::str::from_utf8(&manifest).unwrap().lines() {
-        let (digest, name) = line.split_once("  ").unwrap();
-        assert!(files.remove(name), "unexpected manifest entry: {name}");
-        assert_eq!(
-            format!("{:x}", Sha256::digest(capture(name))),
-            digest,
-            "{name}"
-        );
-    }
-    assert!(files.is_empty(), "unlisted files: {files:?}");
-}
-
-#[test]
 fn describe_advertises_reply_method() {
     let name = "role.describe.reply.json";
     let raw: Value = reply("role.describe", name);

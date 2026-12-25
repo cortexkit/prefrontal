@@ -113,34 +113,6 @@ fn runner_head_plan_refusal_logs_only_provider_sets() {
     );
 }
 
-#[test]
-fn fork_answer_head_admission_preserves_unrelated_plan_capabilities() {
-    use crate::llm_runner_consumer::broca_fork_answer_tests as samples;
-    samples::unchanged(|description| {
-        let checked = super::check_runner_head_describe("broca", Ok(description.clone())).unwrap();
-        assert_eq!(&checked, description);
-        let mut caps = super::runner_capabilities(&checked);
-        assert_eq!(
-            caps.declares_fork_answer,
-            crate::runner_head::declares_group(
-                &checked,
-                cortexkit_role_llm_runner::capabilities::FORK_ANSWER
-            )
-        );
-        assert!(
-            caps.declares_delivery_order
-                && caps.declares_optional_tools
-                && caps.declares_sender_succession
-        );
-        assert!(!caps.declares_app_readers && !caps.declares_tool_upfront);
-        let queue_controls = ["session.retract", "session.send_status", "send.status"]
-            .map(|method| super::queue_control_advertised(&checked, method));
-        // Fork admission is now consumed; the other capability projections stay stable.
-        caps.declares_fork_answer = false;
-        (caps, queue_controls)
-    });
-}
-
 use super::runner_capabilities;
 use serde_json::json;
 

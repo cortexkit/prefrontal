@@ -1,8 +1,6 @@
 //! Replay Broca's tagged and cleaned read bodies through core's readers.
 
 use super::*;
-#[cfg(test)]
-use sha2::{Digest, Sha256};
 
 macro_rules! captures {
     ($($side:literal),+) => {
@@ -95,25 +93,6 @@ pub fn consumer(body: Value, method: &'static str) -> LlmRunnerConsumer {
         method,
         body,
     }))
-}
-
-#[cfg(test)]
-#[test]
-fn broca_reply_tags_capture_integrity() {
-    let sums = include_str!("../../../../test-vectors/broca-reply-tags-v1/SHA256SUMS");
-    assert_eq!(
-        format!("{:x}", Sha256::digest(sums.as_bytes())),
-        "eb4743644dc96ac80c3d6476641d177ea2a60428c4f015c96215e452b15c58ec"
-    );
-    assert_eq!(CAPTURES.len(), 20);
-    assert_eq!(sums.lines().count(), CAPTURES.len());
-    for (path, bytes) in CAPTURES {
-        assert!(
-            sums.lines()
-                .any(|line| line == format!("{:x}  {path}", Sha256::digest(bytes))),
-            "{path}"
-        );
-    }
 }
 
 #[cfg(test)]

@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn migration_keeps_reviews_and_erases_their_items_at_expiry() {
-    let scratch = prefrontal_test_support::ScratchDir::new("project-removal-migration");
+    let scratch = crate::ScratchDir::new("project-removal-migration");
     let descriptor = crate::dev_descriptor(
         "prefrontal",
         scratch.path().join("core.db").display().to_string(),
@@ -11,7 +11,7 @@ fn migration_keeps_reviews_and_erases_their_items_at_expiry() {
     let created = 100;
     let expires = created + REVIEW_LIFETIME_MS;
     {
-        let store = AlfonsoCoreStore::open(&descriptor).unwrap();
+        let store = crate::open_migrated_for_tests(&descriptor).unwrap();
         store
             .keep_project_removal_review("digest", "project", created, created, saved)
             .unwrap();
@@ -71,8 +71,8 @@ fn migration_keeps_reviews_and_erases_their_items_at_expiry() {
 
 #[test]
 fn removal_records_are_written_once_and_expired_digests_keep_a_marker() {
-    let scratch = prefrontal_test_support::ScratchDir::new("project-removal-records");
-    let store = AlfonsoCoreStore::open(&crate::dev_descriptor(
+    let scratch = crate::ScratchDir::new("project-removal-records");
+    let store = crate::open_migrated_for_tests(&crate::dev_descriptor(
         "prefrontal",
         scratch.path().join("core.db").display().to_string(),
     ))

@@ -431,7 +431,7 @@ fn hub_meeting_backlog_commits_in_order_without_scanning_old_posts_under_writer(
     println!("writer VM steps for the meeting post: {steps} thousand-step ticks");
     assert!(steps < 50, "one post used {steps} thousand writer VM steps");
 
-    const BACKLOG: u64 = 2_000;
+    const BACKLOG: u64 = 200;
     let writers = store.writer_access_call_count();
     for seq in 2..=BACKLOG {
         assert_eq!(

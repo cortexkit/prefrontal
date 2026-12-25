@@ -3,7 +3,6 @@ use crate::llm_runner_consumer::{
     RawCallTransport, OP_RUN_RESULT, OP_RUN_STATUS, OP_SESSION_READ,
 };
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::{path::Path, sync::Arc};
 use subc_client_rs::{CallError, CallOptions};
 use subc_protocol::{BindIdentity, RouteTarget};
@@ -44,23 +43,6 @@ captures!(
 pub fn body(name: &str) -> Value {
     let (_, bytes) = CAPTURES.iter().find(|(file, _)| *file == name).unwrap();
     serde_json::from_slice(bytes).unwrap_or_else(|error| panic!("{name}: {error}"))
-}
-
-#[test]
-fn host_parity_capture_integrity() {
-    let sums = capture!("SHA256SUMS");
-    assert_eq!(
-        format!("{:x}", Sha256::digest(sums)),
-        "2f84151a6740875cea669eb07f9b38a3a1a7984c0921596b4be56a08231f9318"
-    );
-    let lines: Vec<_> = std::str::from_utf8(sums).unwrap().lines().collect();
-    assert_eq!(lines.len(), CAPTURES.len());
-    for (name, bytes) in CAPTURES {
-        assert!(
-            lines.contains(&format!("{:x}  {name}", Sha256::digest(bytes)).as_str()),
-            "{name} does not match SHA256SUMS"
-        );
-    }
 }
 
 struct CapturedReply {

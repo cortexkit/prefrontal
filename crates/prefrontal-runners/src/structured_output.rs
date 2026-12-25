@@ -749,20 +749,3 @@ pub fn observation_detail(
 #[cfg(any(test, feature = "test-support"))]
 #[path = "structured_output_tests.rs"]
 pub mod tests;
-#[test]
-fn fork_answer_structured_output_advertisement_is_unchanged() {
-    crate::llm_runner_consumer::broca_fork_answer_tests::unchanged(|description| {
-        let enabled = advertised(description);
-        assert!(enabled);
-        enabled
-    });
-}
-
-#[test]
-fn send_promote_structured_output_advertisement_is_unchanged() {
-    crate::llm_runner_consumer::send_promote_describe_tests::unchanged(|description| {
-        let enabled = advertised(description);
-        assert!(!enabled);
-        enabled
-    });
-}

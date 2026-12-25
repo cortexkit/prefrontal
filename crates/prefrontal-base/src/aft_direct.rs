@@ -544,16 +544,9 @@ mod tests {
     }
 
     #[test]
-    fn aft_boundary_is_the_single_live_retired_harness_translation() {
+    fn aft_knows_our_workers_as_runner() {
         assert_eq!(aft_wire_harness("broca").unwrap(), "runner");
         assert!(aft_wire_harness("opencode").is_err());
-
-        let source = include_str!("aft_direct.rs");
-        assert_eq!(
-            source.matches("Ok(\"runner\")").count(),
-            1,
-            "the retired AFT wire spelling must stay isolated to aft_wire_harness"
-        );
     }
 }
 

@@ -2843,7 +2843,7 @@ mod tests {
             "runner-head-cut-bindings",
             scratch.join("store.db").to_string_lossy(),
         );
-        let store = AlfonsoCoreStore::open_cut_release(&descriptor).unwrap();
+        let store = crate::open_cut_migrated_for_tests(&descriptor).unwrap();
         assert!(store.is_agent_identity_cut());
         assert_live_bindings_seek_session_index(&store, "agent_residence_session");
     }
@@ -3017,7 +3017,7 @@ mod tests {
             "runner-head-cut-summaries",
             scratch.join("store.db").to_string_lossy(),
         );
-        let store = AlfonsoCoreStore::open_cut_release(&descriptor).unwrap();
+        let store = crate::open_cut_migrated_for_tests(&descriptor).unwrap();
         assert!(store.is_agent_identity_cut());
         assert_summaries_never_read_the_plan(&store);
     }

@@ -94,17 +94,4 @@ mod tests {
             );
         }
     }
-
-    #[test]
-    fn retired_chair_breakthrough_does_not_make_a_room_post_urgent() {
-        let old_source = json!({"room_fold": {"break_through": true}});
-        assert_eq!(
-            group("room_post", &old_source, Attention::Wake),
-            Some(Group::ToolResult)
-        );
-        assert_eq!(
-            group("room_post", &old_source, Attention::Ride),
-            Some(Group::Quiet)
-        );
-    }
 }

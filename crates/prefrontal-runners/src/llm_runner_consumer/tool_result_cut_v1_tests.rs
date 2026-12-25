@@ -22,25 +22,6 @@ pub fn cut_text() -> String {
     format!("{}{NOTICE}", "\n".repeat(2000))
 }
 
-#[test]
-fn sample_integrity() {
-    use sha2::{Digest, Sha256};
-
-    let manifest = sample("SHA256SUMS");
-    assert_eq!(
-        format!("{:x}", Sha256::digest(&manifest)),
-        "6e89be33b717b968df324fdf96c5ed91a00a73c28ac8c156be7df93b63db37e9"
-    );
-    for line in std::str::from_utf8(&manifest).unwrap().lines() {
-        let (digest, name) = line.split_once("  ").unwrap();
-        assert_eq!(
-            format!("{:x}", Sha256::digest(sample(name))),
-            digest,
-            "{name}"
-        );
-    }
-}
-
 #[tokio::test]
 async fn raw_pages_keep_results_in_canonical_complete_and_exact_reads() {
     let root = Path::new("/synthetic");

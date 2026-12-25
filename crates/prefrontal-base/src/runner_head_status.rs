@@ -30,27 +30,6 @@ pub trait RunnerHeadCapabilitySource: Send + Sync {
     async fn describe(&self, binding: &RunnerHeadBinding) -> Result<Value, ErrorBody>;
 }
 
-#[test]
-fn fork_answer_status_line_describe_gate_is_unchanged() {
-    crate::llm_runner_consumer::broca_fork_answer_tests::unchanged(|description| {
-        // Status-line delivery checks the role contract before reading ToolResult.
-        let checked = cortexkit_role_llm_runner::describe::check_describe(description).unwrap();
-        let declared = Mode::ToolResult.is_declared_by(&checked);
-        assert!(declared);
-        declared
-    });
-}
-
-#[test]
-fn send_promote_status_line_describe_gate_is_unchanged() {
-    crate::llm_runner_consumer::send_promote_describe_tests::unchanged(|description| {
-        let checked = cortexkit_role_llm_runner::describe::check_describe(description).unwrap();
-        let declared = Mode::ToolResult.is_declared_by(&checked);
-        assert!(declared);
-        declared
-    });
-}
-
 /// What one pass did.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct StatusPass {

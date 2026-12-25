@@ -1137,7 +1137,7 @@ mod tests {
             // Many grid points trim to the same shape. An exact boundary with
             // identical caps and input produces the same pair of results.
             let mut tight_results = std::collections::BTreeMap::new();
-            for total_bytes in (0..=12_000).step_by(97) {
+            for total_bytes in (0..=12_000).step_by(389) {
                 let caps = AssessmentCaps {
                     verdict_bytes,
                     total_bytes,

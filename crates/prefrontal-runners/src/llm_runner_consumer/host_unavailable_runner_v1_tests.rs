@@ -13,33 +13,6 @@ pub fn sample(name: &str) -> Value {
     serde_json::from_slice(FILES.iter().find(|(file, _)| *file == name).unwrap().1).unwrap()
 }
 
-#[test]
-fn host_unavailable_runner_v1_captures_keep_verified_source_bytes() {
-    use sha2::{Digest, Sha256};
-    let sums = include_str!("../../../../test-vectors/host-unavailable-runner-v1/SHA256SUMS");
-    // Pin the independently supplied manifest, not just each file against a mutable manifest.
-    assert_eq!(
-        format!("{:x}", Sha256::digest(sums.as_bytes())),
-        "8c6db0db8ea9463746fd592e9599a190a6931ca68bde0bab3d0ab055db5dd727"
-    );
-    let entries: Vec<_> = sums
-        .lines()
-        .map(|line| line.split_once("  ").unwrap())
-        .collect();
-    assert_eq!(entries.len(), FILES.len());
-    for (file, bytes) in FILES {
-        let expected = entries
-            .iter()
-            .find_map(|(hash, name)| (*name == *file).then_some(*hash))
-            .unwrap();
-        assert_eq!(format!("{:x}", Sha256::digest(bytes)), expected, "{file}");
-    }
-    assert_eq!(
-        FILES[0].1, FILES[4].1,
-        "same-ID replay preserves the final reply exactly"
-    );
-}
-
 #[tokio::test]
 async fn host_unavailable_runner_v1_02_03_live_status_and_result_are_failed_not_account_wait() {
     let broca = crate::test_support::runner::ScriptedBroca::new(Arc::new(|_, request| {

@@ -441,13 +441,13 @@ mod tests {
 
     #[test]
     fn board_agent_read_wire_addresses_agents_and_preserves_index_refusals() {
-        use prefrontal_core_store::{AlfonsoCoreStore, ScratchDir};
+        use prefrontal_core_store::ScratchDir;
         let scratch = ScratchDir::new("board-agent-read-wire");
         let descriptor = dev_descriptor(
             "board-agent-read-wire",
             scratch.join("store.db").to_string_lossy(),
         );
-        let store = Arc::new(AlfonsoCoreStore::open(&descriptor).unwrap());
+        let store = Arc::new(prefrontal_core_store::open_migrated_for_tests(&descriptor).unwrap());
         store
             .seed_board_boot_agent_for_tests("ag_head", "head", AgentRole::Head)
             .unwrap();

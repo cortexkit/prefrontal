@@ -48,11 +48,39 @@ debug = "line-tables-only"
 [profile.test]
 debug = "line-tables-only"
 
-# A store test spends half its processor time in SQLite's parser: opening a store
-# reads the whole schema on several connections and creates triggers. Without
-# optimization such a test takes almost half as much processor time again. The
-# test profile inherits this setting.
+# Tests spend much of their time in these crates, and without optimization they
+# are much slower: SQLite parses the store's 640 KB schema on every
+# connection, sha2 hashes the whole program before a test starts it, syn reads
+# all our sources for the source checks, and the others decode images. They come
+# from the cache in every build after the first. Release builds ignore this.
 [profile.dev.package.libsqlite3-sys]
+opt-level = 3
+
+[profile.dev.package.sha2]
+opt-level = 3
+
+[profile.dev.package.syn]
+opt-level = 3
+
+[profile.dev.package.proc-macro2]
+opt-level = 3
+
+[profile.dev.package.image]
+opt-level = 3
+
+[profile.dev.package.image-webp]
+opt-level = 3
+
+[profile.dev.package.png]
+opt-level = 3
+
+[profile.dev.package.fdeflate]
+opt-level = 3
+
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+
+[profile.dev.package.zune-jpeg]
 opt-level = 3
 
 # Our large crates are built for size. Measured on Linux x64 on 24 December 2026

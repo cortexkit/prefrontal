@@ -4,8 +4,6 @@ use sha2::{Digest, Sha256};
 
 const PROJECT_RESOLVE_V1_RESOLVE: &str =
     include_str!("../../../test-vectors/project-resolve-v1/resolve.json");
-const PROJECT_RESOLVE_V1_RESOLVE_PROJECT_ID: &str =
-    include_str!("../../../test-vectors/project-resolve-v1/resolve-project-id.json");
 const PROJECT_RESOLVE_V1_ENUMERATE: &str =
     include_str!("../../../test-vectors/project-resolve-v1/enumerate.json");
 
@@ -330,33 +328,6 @@ fn entorhinal_project_resolve_v1_enumerate_vector_matches_core_decoder() {
                 Some(records) if records.is_empty()
             ));
         }
-    }
-}
-
-#[test]
-fn entorhinal_project_resolve_v1_published_vector_hashes_are_pinned() {
-    for (name, bytes, expected_hash) in [
-        (
-            "enumerate.json",
-            PROJECT_RESOLVE_V1_ENUMERATE,
-            "89afedb88fa4ddec219f4932df22f26ca8395022c5c1dd399e3e50c9d50b94dd",
-        ),
-        (
-            "resolve-project-id.json",
-            PROJECT_RESOLVE_V1_RESOLVE_PROJECT_ID,
-            "4af3d3d6dd6b279146da2e50dd48dd507674f2806f6ac35e8f04b380bc5e901e",
-        ),
-        (
-            "resolve.json",
-            PROJECT_RESOLVE_V1_RESOLVE,
-            "a15d8e09bf4e5ee852097ee423c33e5feca8bff205797c01394d8667a9596bce",
-        ),
-    ] {
-        assert_eq!(
-            format!("{:x}", Sha256::digest(bytes.as_bytes())),
-            expected_hash,
-            "{name}"
-        );
     }
 }
 

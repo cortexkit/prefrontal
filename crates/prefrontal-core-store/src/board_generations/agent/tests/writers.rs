@@ -144,7 +144,7 @@ fn permission_notice_release_and_close_each_publish_for_a_waiter() {
 
 #[test]
 fn work_fence_writer_publishes_for_subscribers() {
-    let store = fixture_with(|descriptor| AlfonsoCoreStore::open_cut_release(descriptor));
+    let store = fixture_with(|descriptor| crate::open_cut_migrated_for_tests(descriptor));
     let owner = "ag_owner";
     write(&store, |tx| {
         tx.execute("INSERT INTO agent_identity_replica_agent(agent_id,name,name_version,name_normalization_version,tag,labels_json,role,project_id,created_at_ms,updated_at_ms,generation,row_json)

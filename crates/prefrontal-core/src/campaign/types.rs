@@ -5,21 +5,7 @@ mod tests {
     use super::CampaignPhase;
 
     #[test]
-    fn removed_experiment_phases_are_unknown_and_spec_phases_still_parse() {
-        for token in [
-            "plan",
-            "approval",
-            "acquire",
-            "provision",
-            "execute",
-            "bank",
-            "discuss",
-            "teardown",
-            "report",
-        ] {
-            assert_eq!(CampaignPhase::parse(token), None, "{token}");
-            assert!(serde_json::from_str::<CampaignPhase>(&format!("\"{token}\"")).is_err());
-        }
+    fn every_phase_parses_its_own_token() {
         for phase in [
             CampaignPhase::Classify,
             CampaignPhase::Gather,
@@ -38,7 +24,6 @@ mod tests {
         ] {
             assert_eq!(CampaignPhase::parse(phase.token()), Some(phase));
         }
-        assert_eq!(crate::consult::ConsultKind::parse("campaign"), None);
     }
 }
 

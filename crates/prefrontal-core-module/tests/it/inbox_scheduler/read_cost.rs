@@ -4,7 +4,6 @@ use prefrontal_core_store::inbox::{
     read_cache::with_inbox_pass_reads,
     read_metrics::{measure_inbox_reads, InboxReadMetrics},
 };
-use std::time::Instant;
 
 fn measure_shared_pass(
     scheduler: &InboxScheduler,
@@ -471,84 +470,6 @@ fn pending_signals_preserve_order_and_classification_without_notice_bodies() {
         assert_eq!(signal.principal, item.principal);
         assert_eq!(signal.source, item.source);
         assert_eq!(signal.attention, item.notice.attention);
-    }
-}
-
-#[test]
-#[ignore = "requires an explicitly supplied disposable store snapshot"]
-fn scheduler_snapshot_read_cost() {
-    let path = std::env::var("INBOX_PROBE_STORE").expect("INBOX_PROBE_STORE");
-    let path = std::path::Path::new(&path).canonicalize().unwrap();
-    let scratch = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../target/scratch")
-        .canonicalize()
-        .unwrap();
-    assert!(path.starts_with(scratch), "probe requires a scratch clone");
-    let store = Arc::new(
-        AlfonsoCoreStore::open_cut_release(&dev_descriptor(
-            "inbox-read-probe",
-            path.to_string_lossy(),
-        ))
-        .unwrap(),
-    );
-    let scheduler = InboxScheduler::new(
-        store.clone(),
-        Arc::new(Observer::default()),
-        Arc::new(EmptyTemplateCatalog),
-        Arc::new(prefrontal_core_module::inbox::scheduler::NoFamilyRules),
-    );
-    let tracker = SessionActivityTracker::default();
-    let state = SchedulerState::default();
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap();
-    let now = std::env::var("INBOX_PROBE_NOW")
-        .unwrap()
-        .parse::<i64>()
-        .unwrap();
-    let targets = store.inbox_scheduler_targets().unwrap();
-    for pass in 0..1000 {
-        let events: usize = targets
-            .iter()
-            .map(|target| store.inbox_backfill_room_facts(target).unwrap())
-            .sum();
-        println!("backfill_pass={pass} events={events}");
-        if events == 0 {
-            break;
-        }
-        assert!(pass < 999, "backfill did not drain");
-    }
-    for pass in 0..3 {
-        let start = Instant::now();
-        let (result, metrics) = measure_inbox_reads(|| {
-            runtime.block_on(scheduler.run_shared_pass(&state, &tracker, now + pass * 1000))
-        });
-        let report = result.unwrap();
-        println!(
-            "pass={pass} total_us={} claimed={} sent={} failures={}",
-            start.elapsed().as_micros(),
-            report.claimed,
-            report.sent,
-            report.failures
-        );
-        let mut totals = std::collections::BTreeMap::<&str, (usize, u128)>::new();
-        let mut targets = std::collections::BTreeMap::new();
-        for ((target, operation), metric) in metrics {
-            let next = targets.len();
-            let index = *targets.entry(target).or_insert(next);
-            println!(
-                "pass={pass} target={index} op={operation} calls={} us={}",
-                metric.calls,
-                metric.elapsed.as_micros()
-            );
-            let total = totals.entry(operation).or_default();
-            total.0 += metric.calls;
-            total.1 += metric.elapsed.as_micros();
-        }
-        for (operation, (calls, us)) in totals {
-            println!("pass={pass} op={operation} calls={calls} us={us}");
-        }
     }
 }
 

@@ -185,11 +185,12 @@ mod quick_session_tests {
     fn quick_sessions_are_outside_worktree_marker_and_seed_pruning() {
         let scratch = prefrontal_test_support::ScratchDir::new("quick-sessions-janitor");
         let root = scratch.path().canonicalize().unwrap();
-        let store = AlfonsoCoreStore::open(&prefrontal_core_store::dev_descriptor(
-            "prefrontal",
-            root.join("store.db").to_string_lossy(),
-        ))
-        .unwrap();
+        let store =
+            prefrontal_core_store::open_migrated_for_tests(&prefrontal_core_store::dev_descriptor(
+                "prefrontal",
+                root.join("store.db").to_string_lossy(),
+            ))
+            .unwrap();
         let chat = root.join("quick-sessions/qs_session");
         let checkout_container = root.join("0123456789abcdef");
         for dir in [&chat, &checkout_container] {

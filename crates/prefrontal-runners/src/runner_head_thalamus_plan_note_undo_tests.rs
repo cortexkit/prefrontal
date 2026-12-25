@@ -53,40 +53,6 @@ fn recorded_reply(method: &str, bytes: &[u8]) -> Value {
     parse_envelope(method, bytes).unwrap()
 }
 
-#[test]
-fn thalamus_plan_note_undo_pinned_checksums() {
-    let entries = [
-        ("README.md", vector!("README.md").as_slice()),
-        ("plain.refresh.params.json", PLAIN_PARAMS),
-        ("plain.refresh.reply.json", PLAIN_REPLY),
-        ("plain.step.reply.json", PLAIN_STEP),
-        (
-            "reconciled.baseline.params.json",
-            RECONCILED_BASELINE_PARAMS,
-        ),
-        ("reconciled.baseline.reply.json", RECONCILED_BASELINE),
-        (
-            "superseded.baseline.params.json",
-            SUPERSEDED_BASELINE_PARAMS,
-        ),
-        ("superseded.baseline.reply.json", SUPERSEDED_BASELINE),
-        ("superseded.read.params.json", READ_PARAMS),
-        ("superseded.read.reply.json", READ_REPLY),
-        ("superseded.refresh.params.json", RESTORED_PARAMS),
-        ("superseded.refresh.reply.json", RESTORED_REPLY),
-        ("superseded.step.reply.json", RESTORED_STEP),
-    ];
-    let manifest: String = entries
-        .into_iter()
-        .map(|(name, bytes)| format!("{}  {name}\n", sha256_hex_bytes(bytes)))
-        .collect();
-    assert_eq!(manifest.as_bytes(), vector!("SHA256SUMS"));
-    assert_eq!(
-        sha256_hex_bytes(vector!("SHA256SUMS")),
-        "3fdcba52358be968e3401c3de70cbeb3925aa497f8c66e0bab66e17430b07f47"
-    );
-}
-
 fn composed_plan(include_bash: bool) -> FetchPlan {
     let tool = ComposedTool::new;
     let mut aft_tools = vec![

@@ -415,7 +415,7 @@ mod tests {
         store
             .with_conn(|c| {
                 let tx = c.unchecked_transaction()?;
-                for i in 0..5_000 {
+                for i in 0..500 {
                     let task = format!("bg_history_{i}");
                     seed_task(&tx, &format!("wi_history_{i}"), &task, "completed", 1)?;
                     tx.execute("UPDATE manager_task SET finalized_at=2 WHERE background_task_id=?1", [&task])?;

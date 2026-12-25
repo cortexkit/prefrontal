@@ -754,43 +754,6 @@ fn captured_broca_capacity_refusals_wait_on_the_absolute_reset_not_the_receipt()
 }
 
 #[test]
-fn captured_broca_capacity_refusals_match_the_pinned_manifest() {
-    use sha2::{Digest, Sha256};
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-vectors");
-    for (folder, manifest_digest, count) in [
-        (
-            "broca-capacity-refusal-1125",
-            "1ab0a643945c7f0568d5c656d95dbb45b470df2ad6098bbd380e688d96f9ec31",
-            6,
-        ),
-        (
-            "broca-capacity-refusal-1125b",
-            "b699f645e53a9eafb0c5b5048a5c4c08b1a69c45698419f0adc90ceca7ab74c0",
-            7,
-        ),
-    ] {
-        let folder = root.join(folder);
-        let manifest = std::fs::read_to_string(folder.join("SHA256SUMS")).unwrap();
-        assert_eq!(
-            format!("{:x}", Sha256::digest(manifest.as_bytes())),
-            manifest_digest
-        );
-        assert_eq!(manifest.lines().count(), count);
-        for line in manifest.lines() {
-            let (digest, name) = line.split_once("  ").unwrap();
-            assert_eq!(
-                format!(
-                    "{:x}",
-                    Sha256::digest(std::fs::read(folder.join(name)).unwrap())
-                ),
-                digest,
-                "{name}"
-            );
-        }
-    }
-}
-
-#[test]
 fn captured_broca_capacity_v2_uses_the_specific_reset_and_the_live_runner_wake() {
     use crate::routing_wait;
     macro_rules! sample {

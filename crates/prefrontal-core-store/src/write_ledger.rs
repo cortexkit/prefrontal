@@ -1973,7 +1973,7 @@ mod tests {
     fn health_top_retains_store_operation_labels() {
         let _isolated = IsolatedRegistry::install();
         let scratch = crate::ScratchDir::new("write-ledger-top-labels");
-        let store = AlfonsoCoreStore::open(&crate::dev_descriptor(
+        let store = crate::open_migrated_for_tests(&crate::dev_descriptor(
             "ledger-top-labels",
             scratch.path().join("top.db").to_string_lossy(),
         ))
@@ -2079,7 +2079,7 @@ mod tests {
 
         let scratch = crate::ScratchDir::new("checkpoint-pinned-store-reader");
         let path = scratch.join("store.db");
-        let store = &AlfonsoCoreStore::open_cut_release(&crate::dev_descriptor(
+        let store = &crate::open_cut_migrated_for_tests(&crate::dev_descriptor(
             "checkpoint-pinned-store-reader",
             path.to_string_lossy(),
         ))
@@ -2147,7 +2147,7 @@ mod tests {
     fn health_read_does_not_block_writer_or_cached_health() {
         let _isolated = IsolatedRegistry::install();
         let scratch = crate::ScratchDir::new("write-ledger-top-reader");
-        let store = AlfonsoCoreStore::open(&crate::dev_descriptor(
+        let store = crate::open_migrated_for_tests(&crate::dev_descriptor(
             "ledger-top-reader",
             scratch.join("store.db").to_string_lossy(),
         ))
@@ -2301,7 +2301,7 @@ mod tests {
         // A per-test scratch store: the store opens its path as a file, so a
         // literal ":memory:" would be a shared file in the crate directory.
         let dir = crate::ScratchDir::new("ledger-gate");
-        let store = AlfonsoCoreStore::open(&crate::dev_descriptor(
+        let store = crate::open_migrated_for_tests(&crate::dev_descriptor(
             "ledger-gate",
             dir.join("store.db").to_string_lossy(),
         ))

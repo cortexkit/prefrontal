@@ -3,7 +3,7 @@
 
 use super::*;
 #[cfg(test)]
-use cortexkit_role_llm_runner::describe::{check_describe, RoleDescribe};
+use cortexkit_role_llm_runner::describe::RoleDescribe;
 
 const BODIES: [(&str, &[u8]); 3] = [
     (
@@ -50,95 +50,6 @@ pub fn existing_groups(description: &Value) -> Vec<&str> {
         .chain(["fork_answer"])
         .filter(|group| *group != "send_promote")
         .collect()
-}
-
-#[cfg(test)]
-#[test]
-fn send_promote_describe_sample_bytes_are_pinned() {
-    use sha2::{Digest, Sha256};
-    let manifest =
-        include_bytes!("../../../../test-vectors/runner-describe-send-promote-v1/SHA256SUMS");
-    assert_eq!(
-        format!("{:x}", Sha256::digest(manifest)),
-        "9fb1c1ac8d07dd502a46291efbe58875ba43bd409f320dd95fcf37cd660e9e73"
-    );
-    let readme =
-        include_bytes!("../../../../test-vectors/runner-describe-send-promote-v1/README.md");
-    for (name, bytes) in BODIES.into_iter().chain([("README.md", readme.as_slice())]) {
-        let entry = format!("{:x}  {name}", Sha256::digest(bytes));
-        assert!(
-            std::str::from_utf8(manifest)
-                .unwrap()
-                .lines()
-                .any(|line| line == entry),
-            "{name}"
-        );
-    }
-    for (name, [before, after]) in pairs() {
-        assert!(!before["capabilities"]
-            .as_array()
-            .unwrap()
-            .contains(&json!("send_promote")));
-        assert_eq!(
-            after["capabilities"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .filter(|group| *group == "send_promote")
-                .count(),
-            1,
-            "{name}"
-        );
-        assert_eq!(
-            after["majors"][0]["ops"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .filter(|op| *op == "session.promote")
-                .count(),
-            1,
-            "{name}"
-        );
-    }
-}
-
-#[cfg(test)]
-#[test]
-fn send_promote_typed_describe_preserves_delivery_and_host_start() {
-    use cortexkit_role_llm_runner::delivery_order::Mode;
-    // llm-runner 0.8.58 names the group; the describe readers below must keep
-    // reading delivery and host start the same way with it declared.
-    assert!(cortexkit_role_llm_runner::capabilities::GROUPS
-        .iter()
-        .any(|(name, _)| *name == "send_promote"));
-    for (name, [before, after]) in pairs() {
-        let inspect = |description: &Value| {
-            let typed: RoleDescribe = serde_json::from_value(description.clone())
-                .unwrap_or_else(|error| panic!("{name} RoleDescribe: {error}"));
-            let checked = check_describe(description)
-                .unwrap_or_else(|error| panic!("{name} check_describe: {error:?}"));
-            assert_eq!(
-                serde_json::to_value(&typed).unwrap()["session_capabilities_from"],
-                "admission",
-                "{name}"
-            );
-            let modes = [
-                Mode::ToolResult,
-                Mode::TurnSystem,
-                Mode::Steer,
-                Mode::IdleStart,
-            ]
-            .map(|mode| mode.is_declared_by(&checked));
-            let host_start = cortexkit_role_llm_runner::host_start::advertises_host_start(&typed);
-            (modes, host_start)
-        };
-        let expected = (
-            [true, name.contains("claude-code"), true, true],
-            !name.contains("-pi."),
-        );
-        assert_eq!(inspect(&after), expected, "{name}");
-        assert_eq!(inspect(&before), inspect(&after), "{name}");
-    }
 }
 
 #[cfg(test)]

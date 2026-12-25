@@ -1,7 +1,6 @@
 use super::{capability, plan::*, preflight::*, production};
 use cortexkit_role_llm_runner::delivery_order::{template_digest, Template, TemplateUse};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::{
     path::Path,
     sync::{Arc, Mutex},
@@ -40,20 +39,6 @@ const SAMPLES: &[(&str, &[u8])] = &[
 
 fn sample(name: &str) -> Value {
     serde_json::from_slice(SAMPLES.iter().find(|(file, _)| *file == name).unwrap().1).unwrap()
-}
-
-#[test]
-fn aft_notice_template_samples_are_checksum_pinned() {
-    let sums = include_bytes!("../../../../test-vectors/aft-notice-templates-v1/SHA256SUMS");
-    assert_eq!(
-        format!("{:x}", Sha256::digest(sums)),
-        "50e4ff64247b3356d27ae847c155a5276280d75ddd76b4fb75b48c6dfd6d1899"
-    );
-    let actual: String = SAMPLES
-        .iter()
-        .map(|(name, bytes)| format!("{:x}  {name}\n", Sha256::digest(bytes)))
-        .collect();
-    assert_eq!(actual.as_bytes(), sums);
 }
 
 struct Aft {

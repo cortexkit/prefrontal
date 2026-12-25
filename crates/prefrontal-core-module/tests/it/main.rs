@@ -12,7 +12,6 @@ mod campaign_export_persona;
 mod changed_text;
 mod cli_help;
 mod core_config_startup;
-mod cutover_grep;
 mod delivery_compat;
 mod disclaimed_responsibility;
 mod doctor;
@@ -69,7 +68,6 @@ mod role_inventory;
 mod role_migration_calls;
 #[path = "role_migration_host_prompts/main.rs"]
 mod role_migration_host_prompts;
-mod routing_wire_persistence;
 mod routing_wire_shapes;
 mod runner_head_provider_contract;
 mod sidekick_lanes;

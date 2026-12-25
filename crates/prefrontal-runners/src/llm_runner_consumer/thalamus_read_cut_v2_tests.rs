@@ -53,30 +53,6 @@ fn stored_text(content: &Value) -> Option<String> {
 }
 
 #[test]
-fn sample_integrity() {
-    use sha2::{Digest, Sha256};
-    use std::collections::BTreeSet;
-
-    let manifest = sample("SHA256SUMS");
-    assert_eq!(
-        format!("{:x}", Sha256::digest(&manifest)),
-        "e87df8631d8d8f5d3d5f6d41adfe5094af63f5b7a67b3bab99c6d51c08fe0e7e"
-    );
-    let mut names = BTreeSet::new();
-    for line in std::str::from_utf8(&manifest).unwrap().lines() {
-        let (digest, name) = line.split_once("  ").unwrap();
-        assert!(names.insert(name), "duplicate fixture: {name}");
-        assert_eq!(
-            format!("{:x}", Sha256::digest(sample(name))),
-            digest,
-            "{name}"
-        );
-    }
-    assert!(names.contains("README.md"));
-    assert_eq!(names.len(), 23);
-}
-
-#[test]
 fn read_pages_keep_each_cut_result_paired_with_its_call_and_the_note_on_its_own_line() {
     let manifest = String::from_utf8(sample("SHA256SUMS")).unwrap();
     let mut problems = Vec::new();

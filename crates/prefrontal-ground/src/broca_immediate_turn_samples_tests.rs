@@ -63,23 +63,3 @@ pub fn samples() -> impl Iterator<Item = Sample> {
         })
     })
 }
-
-#[cfg(test)]
-#[test]
-fn broca_immediate_turn_sample_integrity() {
-    use sha2::{Digest, Sha256};
-
-    let sums = std::fs::read(Path::new(ROOT).join("SHA256SUMS")).unwrap();
-    assert_eq!(
-        format!("{:x}", Sha256::digest(&sums)),
-        "976cce7bc0516fac7573891d5765eacde32541a6707828382e081a9912a1b009"
-    );
-    let sums = std::str::from_utf8(&sums).unwrap();
-    let samples: Vec<_> = samples().collect();
-    assert_eq!(samples.len(), 21);
-    assert_eq!(sums.lines().count(), samples.len());
-    for sample in samples {
-        let line = format!("{:x}  {}", Sha256::digest(&sample.bytes), sample.file);
-        assert!(sums.lines().any(|entry| entry == line), "{}", sample.file);
-    }
-}

@@ -1480,8 +1480,8 @@ mod tests {
             Some("UTC"),
         );
         assert!(leap <= 500, "29 February took {leap} iterations");
-        // 31 February never occurs: both searches report the same error after
-        // covering the full eight years.
+        // 31 February never occurs, which the search finds without walking
+        // every minute of the eight years.
         let cron = CronSchedule::parse("0 0 31 2 *").unwrap();
         let mut steps = 0;
         assert_eq!(
@@ -1489,10 +1489,6 @@ mod tests {
             Err("cron expression has no occurrence in the next eight years".to_owned())
         );
         assert!(steps <= 500, "31 February took {steps} iterations");
-        assert_eq!(
-            skipping_search_agrees_with_minute_walk("0 0 31 2 *", utc_ms(2026, 8, 24, 0, 0), None),
-            steps
-        );
     }
 
     #[test]

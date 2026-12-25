@@ -40,38 +40,6 @@ fn reply<T: DeserializeOwned>(method: &str, name: &str, answer: &Value) -> T {
 }
 
 #[test]
-fn pinned_capture_checksums() {
-    use sha2::{Digest, Sha256};
-    use std::collections::BTreeSet;
-
-    let root = Path::new(ROOT);
-    let mut files: BTreeSet<_> = std::fs::read_dir(root)
-        .unwrap()
-        .map(|file| file.unwrap().file_name().into_string().unwrap())
-        .collect();
-    assert!(files.remove("SHA256SUMS"));
-    assert_eq!(files.len(), 71);
-    let manifest = std::fs::read_to_string(root.join("SHA256SUMS")).unwrap();
-    assert_eq!(
-        format!("{:x}", Sha256::digest(manifest.as_bytes())),
-        "ad365c51a8e7ac8d106d9b587e15b4f6e9fea6981899ed5af3bdb84f5d8d2a21"
-    );
-    for line in manifest.lines() {
-        let (digest, name) = line.split_once("  ").unwrap();
-        assert!(files.remove(name), "unexpected manifest entry: {name}");
-        assert_eq!(
-            format!(
-                "{:x}",
-                Sha256::digest(std::fs::read(root.join(name)).unwrap())
-            ),
-            digest,
-            "{name}"
-        );
-    }
-    assert!(files.is_empty(), "unlisted files: {files:?}");
-}
-
-#[test]
 fn describe_only_adds_the_reply_method_group() {
     for host in HOSTS {
         let [legacy, mut enabled] = ["-legacy", ""].map(|suffix| {

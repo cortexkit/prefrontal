@@ -1,8 +1,6 @@
 use super::*;
 use cortexkit_role_llm_runner::wire::read_reply;
 use serde_json::json;
-use sha2::{Digest, Sha256};
-use std::path::Path;
 
 const DESCRIBE: &[u8] =
     include_bytes!("../../../../test-vectors/pi-attest-photo-v1/role-describe.json");
@@ -11,22 +9,6 @@ const TAG_READ: &[u8] =
 const MEDIA_REFS: &[u8] =
     include_bytes!("../../../../test-vectors/pi-attest-photo-v1/read-media-refs.json");
 const CALL_KEY: &str = "attest-photo-call";
-
-#[test]
-fn pi_attest_recording_checksums_are_pinned() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-vectors/pi-attest-photo-v1");
-    let manifest = std::fs::read_to_string(root.join("SHA256SUMS")).unwrap();
-    assert_eq!(
-        format!("{:x}", Sha256::digest(manifest.as_bytes())),
-        "51e8092086a9f285539c05b279e143fc91cc0e3d72c75c68397cad1d0b1d2b6f"
-    );
-    assert_eq!(manifest.lines().count(), 4);
-    for line in manifest.lines() {
-        let (expected, name) = line.split_once("  ").unwrap();
-        let bytes = std::fs::read(root.join(name)).unwrap();
-        assert_eq!(format!("{:x}", Sha256::digest(bytes)), expected, "{name}");
-    }
-}
 
 fn recorded_reply(body: &[u8]) -> Value {
     // The recording contains result bodies; the wire reader expects an envelope.

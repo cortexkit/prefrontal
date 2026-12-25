@@ -5845,7 +5845,7 @@ mod boot_breaker_serving_tests {
             ).unwrap();
         }
         let store = Arc::new(
-            AlfonsoCoreStore::open(&descriptor)
+            prefrontal_core_store::open_migrated_for_tests(&descriptor)
                 .expect("untouched foreign key violations must not block start"),
         );
         assert_eq!(store.pre_start_foreign_key_report().checks, 0);

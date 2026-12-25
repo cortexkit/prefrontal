@@ -27,7 +27,8 @@ impl Fixture {
             "reports-check-in",
             dir.join("store.db").to_string_lossy(),
         );
-        let store = Arc::new(AlfonsoCoreStore::open_cut_release(&descriptor).unwrap());
+        let store =
+            Arc::new(prefrontal_core_store::open_cut_migrated_for_tests(&descriptor).unwrap());
         let (revoked, delivery) = ready_cache().await;
         let fixture = Self {
             store,

@@ -8,7 +8,7 @@ fn boot() -> AlfonsoCoreStore {
     let dir = ScratchDir::new("native-board-owner");
     let descriptor =
         crate::dev_descriptor("native-board-owner", dir.join("store.db").to_string_lossy());
-    AlfonsoCoreStore::open(&descriptor)
+    crate::open_migrated_for_tests(&descriptor)
         .unwrap()
         .with_test_scratch(dir)
 }

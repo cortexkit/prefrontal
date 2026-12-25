@@ -201,17 +201,6 @@ impl Fixture {
 }
 
 #[test]
-fn manifest_keeps_room_posts_and_lifecycle_without_the_retired_seat_transport() {
-    use prefrontal_core_module::inbox::manifest::{self, Status};
-    let rows = manifest::rows();
-    let room_post = rows.iter().find(|r| r.family == "room_post").unwrap();
-    assert_eq!(room_post.status, Status::Moved);
-    let lifecycle = rows.iter().find(|r| r.family == "room_lifecycle").unwrap();
-    assert_eq!(lifecycle.status, Status::Moved);
-    assert!(!rows.iter().any(|row| row.family == "room_seat_reminder"));
-}
-
-#[test]
 fn lifecycle_notice_renders_without_reserving_a_post_snapshot() {
     let f = Fixture::new();
     f.head("head-a", "opencode", "session-a");

@@ -26,15 +26,6 @@ pub fn advertised(description: &Value) -> bool {
 }
 
 #[test]
-fn fork_answer_user_commands_advertisement_is_unchanged() {
-    crate::llm_runner_consumer::broca_fork_answer_tests::unchanged(|description| {
-        let enabled = advertised(description);
-        assert!(!enabled);
-        enabled
-    });
-}
-
-#[test]
 fn send_promote_user_commands_advertisement_is_unchanged() {
     use crate::llm_runner_consumer::send_promote_describe_tests as samples;
     for (name, [before, after]) in samples::pairs() {

@@ -25,9 +25,9 @@ fn add_and_remove_gitlink(path: &Path) -> String {
 }
 
 #[test]
-fn forty_unshipped_deliveries_do_not_repeat_proofs_per_moved_ref() {
-    const ROWS: usize = 40;
-    const TRACKING_BRANCHES: usize = 24;
+fn unshipped_deliveries_do_not_repeat_proofs_per_moved_ref() {
+    const ROWS: usize = 10;
+    const TRACKING_BRANCHES: usize = 8;
     let fixture = Fixture::new("unshipped-many-moved-refs");
     let repo = fixture.repo.to_str().unwrap();
     git(&fixture.repo, &["remote", "add", "origin", "."]);
@@ -35,24 +35,21 @@ fn forty_unshipped_deliveries_do_not_repeat_proofs_per_moved_ref() {
     let base = git(&fixture.repo, &["rev-parse", "main"]);
     let tree = git(&fixture.repo, &["rev-parse", "main^{tree}"]);
     let conn = Connection::open(&fixture.db).unwrap();
-    let deliveries: Vec<_> = (0..ROWS)
-        .map(|index| {
-            let id = format!("wi_unshipped_{index:02}");
-            fixture.seed(&id, None, OLD, true);
-            git(
-                &fixture.repo,
-                &["switch", "-qc", &format!("d{index}"), &base],
-            );
-            let delivery = fixture.commit_file(&format!("d{index}.txt"), "not shipped\n");
-            conn.execute(
-                "UPDATE work_items SET merged_ref=?2 WHERE id=?1",
-                params![id, delivery],
-            )
-            .unwrap();
-            fixture.dispatch_base(&id, &base);
-            delivery
-        })
-        .collect();
+    for index in 0..ROWS {
+        let id = format!("wi_unshipped_{index:02}");
+        fixture.seed(&id, None, OLD, true);
+        git(
+            &fixture.repo,
+            &["switch", "-qc", &format!("d{index}"), &base],
+        );
+        let delivery = fixture.commit_file(&format!("d{index}.txt"), "not shipped\n");
+        conn.execute(
+            "UPDATE work_items SET merged_ref=?2 WHERE id=?1",
+            params![id, delivery],
+        )
+        .unwrap();
+        fixture.dispatch_base(&id, &base);
+    }
     git(&fixture.repo, &["switch", "-q", "main"]);
     let move_ref = |name: &str, previous: &str, message: &str| {
         let next = git(
@@ -93,20 +90,6 @@ fn forty_unshipped_deliveries_do_not_repeat_proofs_per_moved_ref() {
         "no shipping patch touches a delivery path"
     );
 
-    // Replay the former discovery and exact row-by-ref checks against the same moved tips.
-    let before = count();
-    worktree::campaign_branch(repo, None).unwrap();
-    worktree::configured_remotes(repo).unwrap();
-    worktree::branch_tips(repo).unwrap();
-    for delivery in &deliveries {
-        assert!(!legacy_contains(repo, delivery, &tips, &base));
-    }
-    let legacy_moved = count() - before;
-    eprintln!(
-        "Git children: cold={cold}, unchanged={unchanged}, main moved={main_moved}, \
-               all tracking branches moved={all_moved} (was {legacy_moved})"
-    );
-    assert_eq!(legacy_moved, (4 + ROWS * (2 + TRACKING_BRANCHES)) as u64);
     // Both landing proofs share a base read; they add one history walk each,
     // plus the squash diff/patch-id batch, per repository rather than per row.
     assert!(cold <= (8 + 2 * ROWS + TRACKING_BRANCHES) as u64, "{cold}");

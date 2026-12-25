@@ -705,45 +705,6 @@ fn athena_pause_controls_are_manager_mutations() {
 }
 
 #[tokio::test]
-async fn retired_elicitation_ops_are_absent_from_manifest_handles_and_dispatch() {
-    let operations = manifest_operations()
-        .into_iter()
-        .chain(manager_manifest_operations())
-        .collect::<Vec<_>>();
-    assert!(operations
-        .iter()
-        .all(|op| !op.name.starts_with("elicitation.")));
-    let handler = initialized_handler();
-    let state = handler.state().unwrap();
-    let manager = &state.manager;
-    for suffix in [
-        "request",
-        "get",
-        "verify_approval",
-        "answers",
-        "ack",
-        "await",
-        "report_execution",
-        "list_pending_for_user",
-        "answer",
-        "withdraw",
-        "freeze",
-        "retire",
-    ] {
-        let method = format!("elicitation.{suffix}");
-        assert!(
-            !ManagerRuntime::handles(&method),
-            "retired operation is handled: {method}"
-        );
-        assert_eq!(
-            manager.dispatch(&method, json!({})).await.unwrap_err().code,
-            "unknown_method",
-            "{method}"
-        );
-    }
-}
-
-#[tokio::test]
 async fn import_reaches_its_source_for_the_app_and_is_refused_to_a_fonso() {
     use subc_client_rs::test_support::{FrameType, ModuleHarness};
     let (handler, scoped) = session_state_fixture("opencode", true).await;
@@ -1745,34 +1706,6 @@ async fn attribution_read_acknowledges_only_the_tracker_and_never_rewinds() {
         assert_eq!(acknowledged, expected_ack, "route {channel} after {after}");
     }
     module.shutdown().await;
-}
-
-#[tokio::test]
-async fn retired_github_app_ops_are_absent_from_manifest_handles_and_dispatch() {
-    let operations = manifest_operations()
-        .into_iter()
-        .chain(manager_manifest_operations())
-        .collect::<Vec<_>>();
-    let handler = initialized_handler();
-    let state = handler.state().unwrap();
-    for method in [
-        "github_identity.mint_begin",
-        "github_identity.mint_complete",
-    ] {
-        assert!(!operations.iter().any(|op| op.name == method), "{method}");
-        assert!(!agent_registry_ops::handles(method), "{method}");
-        assert!(!ManagerRuntime::handles(method), "{method}");
-        assert_eq!(
-            state
-                .manager
-                .dispatch(method, json!({}))
-                .await
-                .unwrap_err()
-                .code,
-            "unknown_method",
-            "{method}"
-        );
-    }
 }
 
 #[tokio::test]

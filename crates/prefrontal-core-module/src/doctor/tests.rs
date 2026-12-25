@@ -374,7 +374,7 @@ fn sqlite_uri_escaping_preserves_real_path_delimiters() {
 }
 
 fn open_store(paths: &DoctorPaths) -> prefrontal_core_store::AlfonsoCoreStore {
-    prefrontal_core_store::AlfonsoCoreStore::open_cut_release(
+    prefrontal_core_store::open_cut_migrated_for_tests(
         &prefrontal_core_store::production_descriptor(paths.store.to_string_lossy()),
     )
     .unwrap()

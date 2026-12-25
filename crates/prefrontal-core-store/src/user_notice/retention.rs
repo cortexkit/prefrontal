@@ -3,11 +3,8 @@ use super::*;
 const DAY: i64 = 86_400_000;
 const BATCH: usize = 100;
 
-#[cfg(test)]
-thread_local! { static MAX_HOLD: std::cell::Cell<std::time::Duration> = const { std::cell::Cell::new(std::time::Duration::ZERO) }; }
-// The most rows one writer transaction changed. Tests assert this bound,
-// because it is what keeps each write short; wall-clock holds also measure
-// the machine's disk and load, so they are reported, not asserted.
+// The most rows one writer transaction changed: this bound is what keeps each
+// write short.
 #[cfg(test)]
 thread_local! { static MAX_ROWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 
@@ -15,15 +12,6 @@ fn note_rows(_rows: usize) {
     #[cfg(test)]
     MAX_ROWS.with(|max| max.set(max.get().max(_rows)));
 }
-#[cfg(test)]
-struct WriteTimer(std::time::Instant);
-#[cfg(test)]
-impl Drop for WriteTimer {
-    fn drop(&mut self) {
-        MAX_HOLD.with(|max| max.set(max.get().max(self.0.elapsed())));
-    }
-}
-
 // Discover on a reader; each short writer rechecks clocks after any concurrent send.
 const EXPIRES: &str = "expired_at IS NULL AND ((resolved_at IS NOT NULL AND resolved_at<=?1-7*86400000)
     OR (resolved_at IS NULL AND updated_at<=?1-CASE WHEN delivered_severity='info' THEN 7 ELSE 30 END*86400000))";
@@ -56,8 +44,6 @@ impl AlfonsoCoreStore {
             })?;
             for batch in ids.chunks(BATCH) {
                 self.with_conn(|conn| {
-                    #[cfg(test)]
-                    let _timer = WriteTimer(std::time::Instant::now());
                     let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
                     let mut rows = 0;
                     for id in batch {
@@ -95,8 +81,6 @@ impl AlfonsoCoreStore {
         let sql = format!("{action} WHERE id=?2 AND {predicate}");
         for batch in ids.chunks(BATCH) {
             self.with_conn(|conn| {
-                #[cfg(test)]
-                let _timer = WriteTimer(std::time::Instant::now());
                 let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
                 let mut rows = 0;
                 for id in batch {
@@ -149,53 +133,47 @@ mod tests {
     use super::*;
 
     #[test]
-    fn seeded_copy_retention_writes_in_bounded_batches() {
+    fn retention_writes_in_bounded_batches() {
         let scratch = crate::ScratchDir::new("notice-retention-holds");
-        let descriptor = crate::dev_descriptor(
+        let store = crate::open_migrated_for_tests(&crate::dev_descriptor(
             "notice-retention-holds",
-            scratch.join("seed.db").to_string_lossy(),
-        );
-        let seed = crate::open_migrated_for_tests(&descriptor).unwrap();
-        seed.with_conn(|c| c.execute_batch("BEGIN;
-            WITH RECURSIVE n(x) AS (VALUES(0) UNION ALL SELECT x+1 FROM n WHERE x<23999)
+            scratch.join("store.db").to_string_lossy(),
+        ))
+        .unwrap();
+        // Half of the notices are resolved, and a quarter expired long ago.
+        store.with_conn(|c| c.execute_batch("BEGIN;
+            WITH RECURSIVE n(x) AS (VALUES(0) UNION ALL SELECT x+1 FROM n WHERE x<4799)
             INSERT INTO user_notice(sender_kind,sender_id,subject_agent_id,requested_severity,delivered_severity,title,created_at,updated_at,resolved_at,expired_at)
             SELECT 'agent','head-'||(x%20),'head-'||(x%20),'attention','attention','fixture',0,
-                (x%30)*86400000,CASE WHEN x>=12000 THEN 20*86400000 END,CASE WHEN x>=18000 THEN 10*86400000 END FROM n;
+                (x%30)*86400000,CASE WHEN x>=2400 THEN 20*86400000 END,CASE WHEN x>=3600 THEN 10*86400000 END FROM n;
             INSERT INTO user_notice_send_charge SELECT sender_kind,sender_id,NULL,id,'daily',0,updated_at FROM user_notice;
             INSERT INTO user_notice_mute(sender_kind,sender_id,scope,until) VALUES ('agent','head-0','sender',86400000);
             COMMIT;" )).unwrap();
-        let mut expiry_max = std::time::Duration::ZERO;
-        let mut deletion_max = std::time::Duration::ZERO;
-        let mut rows_max = 0;
-        for _ in 0..5 {
-            let copy_dir = crate::ScratchDir::new("notice-retention-copy");
-            let copy = copy_dir.join("store.db");
-            seed.with_conn(|c| c.execute("VACUUM INTO ?1", [copy.to_string_lossy().as_ref()]))
-                .unwrap();
-            let descriptor = crate::dev_descriptor(&descriptor.module_id, copy.to_string_lossy());
-            let store = AlfonsoCoreStore::open(&descriptor).unwrap();
-            let count = |sql: &str| -> i64 {
-                store
-                    .with_read(|c| c.query_row(sql, [], |r| r.get(0)))
-                    .unwrap()
+        let count = |sql: &str| -> i64 {
+            store
+                .with_read(|c| c.query_row(sql, [], |r| r.get(0)))
+                .unwrap()
+        };
+        let open = "SELECT count(*) FROM user_notice WHERE expired_at IS NULL";
+        for pass in ["expire", "delete"] {
+            let table = if pass == "expire" {
+                open
+            } else {
+                "SELECT count(*) FROM user_notice"
             };
-            let before = count("SELECT count(*) FROM user_notice");
-            MAX_HOLD.with(|max| max.set(std::time::Duration::ZERO));
+            let before = count(table);
             MAX_ROWS.with(|max| max.set(0));
-            store.expire_user_notices(45 * DAY).unwrap();
-            expiry_max = expiry_max.max(MAX_HOLD.with(|max| max.get()));
-            MAX_HOLD.with(|max| max.set(std::time::Duration::ZERO));
-            store.delete_expired_user_notices(45 * DAY).unwrap();
-            deletion_max = deletion_max.max(MAX_HOLD.with(|max| max.get()));
-            rows_max = rows_max.max(MAX_ROWS.with(|max| max.get()));
-            // The passes changed thousands of rows, so a single-transaction
-            // rewrite would exceed the batch bound below.
-            assert!(before - count("SELECT count(*) FROM user_notice") > 10 * BATCH as i64);
+            if pass == "expire" {
+                store.expire_user_notices(45 * DAY).unwrap();
+            } else {
+                store.delete_expired_user_notices(45 * DAY).unwrap();
+            }
+            // Each pass changed many batches of rows, so one that writes them
+            // all in a single transaction breaks the bound.
+            let changed = before - count(table);
+            assert!(changed > 10 * BATCH as i64, "{pass}: {changed}");
+            let rows = MAX_ROWS.with(|max| max.get());
+            assert!(rows > 0 && rows <= BATCH, "{pass}: {rows} rows in a write");
         }
-        eprintln!("seeded VACUUM copies (20 heads, 30 days x 20/day plus 12000 tail rows and 24000 charges), 5 runs: expiry max={expiry_max:?}; deletion max={deletion_max:?}; rows per write max={rows_max}");
-        assert!(
-            rows_max > 0 && rows_max <= BATCH,
-            "rows per write {rows_max}"
-        );
     }
 }

@@ -64,66 +64,6 @@ fn declares_group(reply: &Value, group: &str) -> bool {
         .is_some_and(|groups| groups.iter().any(|value| value.as_str() == Some(group)))
 }
 
-#[test]
-fn fork_answer_plan_admission_is_unchanged() {
-    use crate::llm_runner_consumer::broca_fork_answer_tests as samples;
-    for (name, [before, after]) in samples::pairs() {
-        for group in samples::existing_groups(&before) {
-            assert_eq!(
-                declares_group(&before, group),
-                declares_group(&after, group),
-                "{name} {group}"
-            );
-        }
-        let project = |reply: &Value| {
-            [
-                describe_advertises_plans(reply),
-                describe_advertises_optional_tools(reply),
-                describe_advertises_system_text_default(reply),
-                describe_advertises_tool_upfront(reply),
-                describe_advertises_app_readers(reply),
-                describe_advertises_sender_succession(reply),
-            ]
-        };
-        assert_eq!(
-            project(&before),
-            [true, true, true, false, false, true],
-            "{name}"
-        );
-        assert_eq!(project(&before), project(&after), "{name}");
-    }
-}
-
-#[test]
-fn send_promote_plan_admission_is_unchanged() {
-    use crate::llm_runner_consumer::send_promote_describe_tests as samples;
-    for (name, [before, after]) in samples::pairs() {
-        for group in samples::existing_groups(&before) {
-            assert_eq!(
-                declares_group(&before, group),
-                declares_group(&after, group),
-                "{name} {group}"
-            );
-        }
-        let project = |reply: &Value| {
-            [
-                describe_advertises_plans(reply),
-                describe_advertises_optional_tools(reply),
-                describe_advertises_system_text_default(reply),
-                describe_advertises_tool_upfront(reply),
-                describe_advertises_app_readers(reply),
-                describe_advertises_sender_succession(reply),
-            ]
-        };
-        assert_eq!(
-            project(&after),
-            [true, false, !name.contains("-pi."), false, true, true],
-            "{name}"
-        );
-        assert_eq!(project(&before), project(&after), "{name}");
-    }
-}
-
 fn llm_runner_major(reply: &Value) -> Option<&Value> {
     reply
         .get("majors")

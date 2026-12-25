@@ -181,7 +181,7 @@ fn announcement_backfill_plans_only_walk_pending_indexes() {
     use crate::bus_outbox::{BACKFILL_ROOM_SQL, BACKFILL_WAKE_SQL};
 
     let scratch = crate::ScratchDir::new("announcement-backfill-plans");
-    let store = crate::AlfonsoCoreStore::open_cut_release(&crate::dev_descriptor(
+    let store = crate::open_cut_migrated_for_tests(&crate::dev_descriptor(
         "announcement-backfill-plans",
         scratch.join("store.db").to_string_lossy(),
     ))

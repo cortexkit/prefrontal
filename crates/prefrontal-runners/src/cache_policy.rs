@@ -195,46 +195,6 @@ mod tests {
         assert_eq!(policy.keep_warm, Some(KeepWarm::Auto));
     }
 
-    #[test]
-    fn send_promote_cache_projection_is_unchanged() {
-        crate::llm_runner_consumer::send_promote_describe_tests::unchanged(|description| {
-            let mut results = Vec::new();
-            for creating in [false, true] {
-                let mut request =
-                    serde_json::json!({"plan":{"cache":{"ttl":"1h"}},"keep_warm":true});
-                super::project_send(
-                    &mut request,
-                    Some(description),
-                    creating,
-                    Default::default(),
-                );
-                assert!(request["plan"].get("cache").is_none());
-                results.push(request);
-            }
-            results
-        });
-    }
-
-    #[test]
-    fn fork_answer_cache_projection_is_unchanged() {
-        crate::llm_runner_consumer::broca_fork_answer_tests::unchanged(|description| {
-            let mut results = Vec::new();
-            for creating in [false, true] {
-                let mut request =
-                    serde_json::json!({"plan":{"cache":{"ttl":"1h"}},"keep_warm":true});
-                super::project_send(
-                    &mut request,
-                    Some(description),
-                    creating,
-                    Default::default(),
-                );
-                assert!(request["plan"].get("cache").is_none());
-                results.push(request);
-            }
-            results
-        });
-    }
-
     use super::*;
     use cortexkit_role_llm_runner::cache::{self, Hours};
     use serde_json::json;

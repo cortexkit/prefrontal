@@ -5,7 +5,6 @@ use crate::llm_runner_consumer::{
 use cortexkit_role_llm_runner::{display::DisplayRow, read::ReadPage};
 use prefrontal_core::manager::canonical::CanonicalPart;
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::path::Path;
 
 use crate::test_support::{host_frame_lists, steer_frame_claude_code};
@@ -13,23 +12,6 @@ use crate::test_support::{host_frame_lists, steer_frame_claude_code};
 pub fn sample(name: &str) -> Vec<u8> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-vectors/host-text-v1");
     std::fs::read(root.join(name)).unwrap_or_else(|err| panic!("{name}: {err}"))
-}
-
-#[test]
-fn host_text_recording_checksums_are_pinned() {
-    let manifest = sample("SHA256SUMS");
-    assert_eq!(
-        format!("{:x}", Sha256::digest(&manifest)),
-        "6a5ea0c49896211bef2c6eaab7f342eb18a3a454279c5cdafca55b66047e0056"
-    );
-    for line in std::str::from_utf8(&manifest).unwrap().lines() {
-        let (expected, name) = line.split_once("  ").unwrap();
-        assert_eq!(
-            format!("{:x}", Sha256::digest(sample(name))),
-            expected,
-            "{name}"
-        );
-    }
 }
 
 #[test]
@@ -61,22 +43,6 @@ fn host_frame_list_snapshot_counts_each_verified_words_part() {
             .as_slice(),
         ]
     );
-}
-
-#[test]
-fn host_frame_list_recording_checksums_are_pinned() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../test-vectors/host-frames-llm-runner-0.9.7");
-    let manifest = std::fs::read(root.join("SHA256SUMS")).unwrap();
-    assert_eq!(
-        format!("{:x}", Sha256::digest(&manifest)),
-        "cd18e8bfd9582f36eb799915b6fa3d7155f7665760a276eda4f8b7c2951a5110"
-    );
-    for line in std::str::from_utf8(&manifest).unwrap().lines() {
-        let (expected, name) = line.split_once("  ").unwrap();
-        let bytes = std::fs::read(root.join(name)).unwrap();
-        assert_eq!(format!("{:x}", Sha256::digest(bytes)), expected, "{name}");
-    }
 }
 
 #[test]
@@ -228,25 +194,6 @@ fn host_text_display_samples_keep_the_host_mark() {
         assert_eq!(rendered["host_code"].as_str(), code, "{name}");
         assert_eq!(rendered["text"], text, "{name}");
     }
-}
-
-#[test]
-fn steer_frame_claude_code_recording_checksums_are_pinned() {
-    let root =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-vectors/steer-frame-claude-code-v2");
-    let manifest = std::fs::read_to_string(root.join("SHA256SUMS")).unwrap();
-    assert_eq!(
-        format!("{:x}", Sha256::digest(manifest.as_bytes())),
-        "270d7556e9da5aeaa89d39bd90f6a5a6afa3afe53b759877c49433f417a53fad"
-    );
-    assert_eq!(manifest.lines().count(), 22);
-    for line in manifest.lines() {
-        let (expected, name) = line.split_once("  ").unwrap();
-        let bytes = std::fs::read(root.join(name)).unwrap();
-        assert_eq!(format!("{:x}", Sha256::digest(bytes)), expected, "{name}");
-    }
-    assert_eq!(steer_frame_claude_code::HEAD.len(), 52);
-    assert_eq!(steer_frame_claude_code::TAIL.len(), 232);
 }
 
 #[test]

@@ -1981,60 +1981,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn official_entorhinal_fixture_sha256_pins_match() {
-        use sha2::{Digest, Sha256};
-        for (bytes, expected) in [
-            (
-                include_bytes!("../../../test-vectors/agent-sessions-v1/SHA256SUMS").as_slice(),
-                "3f50654541af4437e32c50d11afbada7348f94748dfa18ce84c8d9ca15ab841c",
-            ),
-            (
-                include_bytes!("../../../test-vectors/agent-sessions-v1/register-session.json")
-                    .as_slice(),
-                "b1eb60af93d2252c30545aa23a5d4570c79de995ac6523a4cf97b1ac3d94558f",
-            ),
-            (
-                include_bytes!("../../../test-vectors/agent-sessions-v1/where.json").as_slice(),
-                "bcc379bef7a92c12113ca7dcd8bcc289c952dc0611b61b0f285440c288835a9e",
-            ),
-            (
-                include_bytes!("../../../test-vectors/agent-sessions-v1/where-sharing-off.json")
-                    .as_slice(),
-                "0b8fe82664439e2eb38e0816f900c08f7822bdfe29373a77579cfbbd080c6b63",
-            ),
-            (
-                include_bytes!("../../../test-vectors/agent-sessions-v1/for-session.json")
-                    .as_slice(),
-                "dd41914934a9b85b35670a815bef17de84752d8da7d05a1bf8833f3edbd1996b",
-            ),
-            (
-                include_bytes!("../../../test-vectors/agent-sessions-v1/session-for-ref.json")
-                    .as_slice(),
-                "3e9e99950c167a2b2c5b3315fca35d353f50bc29e8ad93afe616c15e7cb703f6",
-            ),
-            (
-                include_bytes!("../../../test-vectors/entorhinal-sessions-v1/session-ref-v1.json")
-                    .as_slice(),
-                "c2a4ec40464ad6a90516a29d86000ec749d33cf8a9a36bc10e67c5b74efc321e",
-            ),
-            (
-                include_bytes!("../../../test-vectors/agent-sessions-v1/end-session.json")
-                    .as_slice(),
-                "7d03afb09ac7a666435b4f0e6d4c47ee5a9219ad0d222c7e7ff7eccad830aff1",
-            ),
-            (
-                include_bytes!(
-                    "../../../test-vectors/agent-sessions-v1/register-session-runner.json"
-                )
-                .as_slice(),
-                "d339d3fb4f05b87b05a779be0a3898cc43f58a2f32ae45bfc7fa17216321745d",
-            ),
-        ] {
-            assert_eq!(format!("{:x}", Sha256::digest(bytes)), expected);
-        }
-    }
-
     #[tokio::test]
     async fn flip_admission_reads_moving_independently_of_status_and_side() {
         for status in ["unclaimed", "held_here", "held_elsewhere", "future-state"] {

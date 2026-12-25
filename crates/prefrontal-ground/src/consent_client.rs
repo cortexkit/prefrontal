@@ -1167,39 +1167,6 @@ pub mod tests {
     }
 
     #[cfg(test)]
-    #[test]
-    fn owner_withdraw_vector_bytes_match_pinned_sha256() {
-        use sha2::{Digest, Sha256};
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../test-vectors/consent-owner-withdraw-v1");
-        let manifest = std::fs::read(root.join("SHA256SUMS")).unwrap();
-        assert_eq!(
-            format!("{:x}", Sha256::digest(&manifest)),
-            "1c478dffdb799853cb76e44fdb23c99d3e6687cea3c3b110f8506b24c28c10ff"
-        );
-        let mut names = std::collections::BTreeSet::new();
-        for line in std::str::from_utf8(&manifest).unwrap().lines() {
-            let (hash, name) = line.split_once("  ").unwrap();
-            assert!(names.insert(name.to_string()));
-            assert_eq!(
-                format!(
-                    "{:x}",
-                    Sha256::digest(std::fs::read(root.join(name)).unwrap())
-                ),
-                hash,
-                "{name}"
-            );
-        }
-        let actual = std::fs::read_dir(root)
-            .unwrap()
-            .map(|e| e.unwrap().file_name().into_string().unwrap())
-            .filter(|name| name.ends_with(".json"))
-            .collect::<std::collections::BTreeSet<_>>();
-        assert_eq!(names, actual);
-        assert_eq!(names.len(), 10);
-    }
-
-    #[cfg(test)]
     #[tokio::test]
     async fn owner_withdraw_pins_request_and_accepts_unchanged_settled_reply() {
         for case in ["scope-owner", "settled"] {

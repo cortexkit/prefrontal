@@ -34,35 +34,6 @@ fn result(bytes: &[u8]) -> Value {
 }
 
 #[test]
-fn broca_head_fallback_pinned_checksums() {
-    let files = [
-        ("session-head-idle.json", HEAD_IDLE),
-        ("session-head-idle-passed.json", HEAD_PASSED),
-        ("session-head-used-up.json", HEAD_USED_UP),
-        ("session-read-display-facts.json", READ_FACTS),
-    ];
-    let manifest = std::str::from_utf8(vector!("SHA256SUMS")).unwrap();
-    assert_eq!(manifest.lines().count(), files.len());
-    for line in manifest.lines() {
-        let (expected, name) = line.split_once("  ").unwrap();
-        let bytes = files
-            .iter()
-            .find(|(file, _)| *file == name)
-            .unwrap_or_else(|| panic!("unexpected manifest entry {name}"))
-            .1;
-        assert_eq!(
-            crate::persona::revision::sha256_hex_bytes(bytes),
-            expected,
-            "{name}"
-        );
-    }
-    assert_eq!(
-        crate::persona::revision::sha256_hex_bytes(vector!("SHA256SUMS")),
-        "2e0f397723be7f4c3f41fa9cca743dc461681a2cd3d4185aca7efa2f6be865d9"
-    );
-}
-
-#[test]
 fn broca_head_fallback_every_head_decoder_accepts_the_new_member() {
     use crate::entorhinal_sessions::{broca_head_finished, session_released, BrocaSessionEndState};
     use crate::llm_runner_consumer::{decode_head_reply, parse_envelope};

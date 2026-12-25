@@ -165,25 +165,6 @@ fn fresh_store() -> (ScratchDir, AlfonsoCoreStore) {
     (dir, store)
 }
 
-#[test]
-fn migration_removes_finalized_session_sweep_storage_only() {
-    let (dir, _store) = fresh_store();
-    let conn = rusqlite::Connection::open(dir.join("mgr.db")).unwrap();
-    let names: Vec<String> = conn
-        .prepare(
-            "SELECT name FROM sqlite_schema WHERE name IN (
-                 'manager_finalized_session_sweep_disposition',
-                 'manager_task_finalized_session_sweep_idx',
-                 'manager_completed_delivery_backfill_disposition')",
-        )
-        .unwrap()
-        .query_map([], |row| row.get(0))
-        .unwrap()
-        .collect::<Result<_, _>>()
-        .unwrap();
-    assert_eq!(names, ["manager_completed_delivery_backfill_disposition"]);
-}
-
 fn fixture_worktree(raw: String) -> String {
     let mut value: serde_json::Value = serde_json::from_str(&raw).unwrap();
     let object = value.as_object_mut().unwrap();

@@ -726,73 +726,6 @@ fn unreviewed_delivery_query_lists_a_failed_undeclared_run_flagged() {
 }
 
 #[test]
-fn unreviewed_delivery_query_is_plan_pinned_and_bounded_on_live_copy_when_present() {
-    assert!(
-        LIST_UNREVIEWED_DELIVERIES_SQL.contains("INDEXED BY work_item_executions_reviewable_idx")
-    );
-    assert!(LIST_UNREVIEWED_DELIVERIES_SQL
-        .contains("INDEXED BY manager_task_result_newest_declaration_idx"));
-    assert!(
-        LIST_UNREVIEWED_DELIVERIES_SQL.contains("INDEXED BY effect_intent_target_type_status_idx")
-    );
-
-    let repository = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .and_then(std::path::Path::parent)
-        .unwrap()
-        .to_path_buf();
-    let source = repository.join(".cortexkit/prefrontal/backups/core-store.db");
-    if !source.is_file() {
-        return;
-    }
-    let copy = crate::scratch_root().join(format!(
-        "unreviewed-delivery-live-copy-{}-{}.db",
-        std::process::id(),
-        N.fetch_add(1, Ordering::Relaxed)
-    ));
-    std::fs::copy(&source, &copy).unwrap();
-    let connection = rusqlite::Connection::open(&copy).unwrap();
-    let directory = connection
-        .query_row(
-            "SELECT origin_directory FROM work_item_executions
-             WHERE origin_directory IS NOT NULL LIMIT 1",
-            [],
-            |row| row.get::<_, String>(0),
-        )
-        .optional()
-        .unwrap()
-        .or_else(|| {
-            connection
-                .query_row(
-                    "SELECT caller_directory FROM consult
-                     WHERE caller_directory IS NOT NULL LIMIT 1",
-                    [],
-                    |row| row.get::<_, String>(0),
-                )
-                .optional()
-                .unwrap()
-        });
-    let Some(directory) = directory else {
-        let _ = std::fs::remove_file(copy);
-        return;
-    };
-    let mut statement = connection.prepare(LIST_UNREVIEWED_DELIVERIES_SQL).unwrap();
-    let count = statement
-        .query_map(params![directory, 0, now_ms()], |_| Ok(()))
-        .unwrap()
-        .count();
-    assert!(count < 10_000, "a project reminder must remain bounded");
-    let steps = statement.get_status(rusqlite::StatementStatus::VmStep);
-    assert!(
-        steps < 2_000_000,
-        "project-scoped unreviewed delivery query took {steps} VM steps"
-    );
-    drop(statement);
-    drop(connection);
-    let _ = std::fs::remove_file(copy);
-}
-
-#[test]
 fn standalone_work_is_origin_scoped_and_legacy_origins_backfill_fail_closed() {
     let (dir, store) = fresh_store();
     let fixtures = [
@@ -1552,38 +1485,6 @@ fn owner_fold_and_mint_then_park_on_the_same_campaign_refuses_mint() {
         .spec_graph_projection(campaign_id, 4)
         .unwrap()
         .is_none());
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn gate_write_excision_post_migration_spec_mint_needs_no_dispatch_gate_tables() {
-    let (dir, store) = fresh_store();
-    let campaign_id = "ct_mint_without_release_gate";
-    prepare_spec_mint(&store, campaign_id);
-    store
-        .mint_spec_graph(
-            &mint_input_for_campaign(campaign_id),
-            CampaignFence {
-                phase: CampaignPhase::Mint,
-                round: -1,
-                phase_epoch: 7,
-                lease_generation: 3,
-            },
-            now_ms(),
-        )
-        .unwrap();
-
-    let gate_rows: i64 = store
-        .with_conn(|connection| {
-            connection.query_row(
-                "SELECT COUNT(*) FROM sqlite_schema WHERE type='table'
-                 AND name IN ('campaign_dispatch_gate','campaign_dispatch_release_ask')",
-                [],
-                |row| row.get(0),
-            )
-        })
-        .unwrap();
-    assert_eq!(gate_rows, 0);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

@@ -290,7 +290,9 @@ async fn until(
 ) {
     let reached = async {
         while !reached() {
-            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            // Each look reads the store, and a paused clock takes every step of
+            // the wait at once: at 5 ms, a retry after 30 s read it 6,000 times.
+            tokio::time::sleep(RENEWAL_RETRY / 100).await;
         }
     };
     tokio::select! {

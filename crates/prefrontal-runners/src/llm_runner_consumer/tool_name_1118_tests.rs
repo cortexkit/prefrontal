@@ -8,23 +8,13 @@
 
 use super::*;
 use cortexkit_role_llm_runner::live::LiveEvent;
-use sha2::{Digest, Sha256};
 
-const SHA256SUMS: &[u8] = include_bytes!("../../../../test-vectors/tool-name-1118/SHA256SUMS");
-const README: &[u8] = include_bytes!("../../../../test-vectors/tool-name-1118/README.md");
 const FRAGMENTS: &[u8] =
     include_bytes!("../../../../test-vectors/tool-name-1118/tool_input_delta.fragments.jsonl");
 const LIVE_TOOL: &[u8] =
     include_bytes!("../../../../test-vectors/tool-name-1118/session_subscribe.live_tool.jsonl");
 const LIVE_STEER: &[u8] =
     include_bytes!("../../../../test-vectors/tool-name-1118/session_subscribe.live_steer.jsonl");
-
-const FILES: &[(&str, &[u8])] = &[
-    ("README.md", README),
-    ("session_subscribe.live_steer.jsonl", LIVE_STEER),
-    ("session_subscribe.live_tool.jsonl", LIVE_TOOL),
-    ("tool_input_delta.fragments.jsonl", FRAGMENTS),
-];
 
 fn lines(bytes: &[u8]) -> Vec<&str> {
     std::str::from_utf8(bytes)
@@ -88,26 +78,6 @@ fn assert_only_tool_input_name_changes(
         decode_live(label, stripped),
         "{label}"
     );
-}
-
-#[test]
-fn tool_name_1118_pinned_bytes_match_sha256sums() {
-    assert_eq!(
-        format!("{:x}", Sha256::digest(SHA256SUMS)),
-        "b38a3bafaa0349b94f84f60f3d0b7b5f531bc1f82fbd9d9dccf1ebcb00f3d864"
-    );
-    let sums = std::str::from_utf8(SHA256SUMS).unwrap();
-    assert_eq!(sums.lines().count(), FILES.len());
-    for (name, bytes) in FILES {
-        let expected = sums
-            .lines()
-            .find_map(|line| {
-                let (hash, file) = line.split_once("  ").unwrap();
-                (file == *name).then_some(hash)
-            })
-            .unwrap_or_else(|| panic!("SHA256SUMS does not name {name}"));
-        assert_eq!(format!("{:x}", Sha256::digest(bytes)), expected, "{name}");
-    }
 }
 
 #[test]

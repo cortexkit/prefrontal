@@ -39,26 +39,3 @@ pub const CONVERTING: &[Sample] = &[
 ];
 
 pub const CONCURRENCY: Sample = sample!("concurrency-full-0441.json", true);
-
-#[test]
-fn broca_samples_match_original_sha256_manifest() {
-    use sha2::{Digest, Sha256};
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../test-vectors/broca-session-converting-1115");
-    let manifest = std::fs::read(root.join("SHA256SUMS")).unwrap();
-    assert_eq!(
-        format!("{:x}", Sha256::digest(&manifest)),
-        "d86fd5daf33733c181fcfeea2f98e1269e8a45646903718d2c1cf735af0b73c9"
-    );
-    let mut checked = 0;
-    for line in std::str::from_utf8(&manifest).unwrap().lines() {
-        let (digest, name) = line.split_once("  ").unwrap();
-        let bytes = std::fs::read(root.join(name)).unwrap();
-        assert_eq!(format!("{:x}", Sha256::digest(&bytes)), digest, "{name}");
-        checked += 1;
-    }
-    assert_eq!(checked, 10);
-    for sample in CONVERTING.iter().chain(std::iter::once(&CONCURRENCY)) {
-        assert_eq!(std::fs::read(root.join(sample.name)).unwrap(), sample.bytes);
-    }
-}

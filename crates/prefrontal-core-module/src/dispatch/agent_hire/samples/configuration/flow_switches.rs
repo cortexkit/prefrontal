@@ -50,7 +50,7 @@ async fn assert_flow_switches(
             )
             .unwrap();
             conn.execute("VACUUM INTO ?1", [path]).unwrap();
-            AlfonsoCoreStore::open_cut_release(descriptor)
+            prefrontal_core_store::open_cut_migrated_for_tests(descriptor)
         },
         |manager| manager.persona = fixture.manager.persona.clone(),
     );

@@ -5,7 +5,7 @@ use prefrontal_core::ask::store::AskStore;
 use prefrontal_core::ask::types::RecordAskInput;
 
 fn boot(fixture: &Fixture) -> AlfonsoCoreStore {
-    AlfonsoCoreStore::open(&fixture.descriptor).unwrap()
+    crate::open_migrated_for_tests(&fixture.descriptor).unwrap()
 }
 
 fn seed(store: &AlfonsoCoreStore, agent: &str, session: &str, role: AgentRole) {

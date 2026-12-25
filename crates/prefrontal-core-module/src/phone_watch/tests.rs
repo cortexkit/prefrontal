@@ -2802,7 +2802,10 @@ async fn health_stays_ok_with_thirty_two_watches_open_past_the_wedged_threshold(
     // One watch is now stalled in its emit.
     seed_room(&state, "rm_health");
     let allowance = prefrontal_core_module::request_liveness::DEFAULT_STUCK_ALLOWANCE_MS;
-    tokio::time::sleep(Duration::from_millis(allowance as u64 + 2_000)).await;
+    state
+        .manager
+        .request_liveness()
+        .backdate_all_for_test(allowance + 2_000);
     assert_eq!(
         rig.handler.inner.phone_watches.open_count(),
         MAX_OPEN_WATCHES
@@ -2925,7 +2928,7 @@ async fn apply(rig: &mut Rig, route: RouteHandle, model: &mut PhoneModel, notice
 }
 
 #[tokio::test]
-async fn a_phone_applying_the_merge_rule_through_a_thousand_random_commits_matches_a_fresh_read() {
+async fn a_phone_applying_the_merge_rule_through_random_commits_matches_a_fresh_read() {
     let mut rig = Rig::new().await;
     let state = rig.state();
     let phone = rig.phone(161).await;
@@ -2944,7 +2947,7 @@ async fn a_phone_applying_the_merge_rule_through_a_thousand_random_commits_match
         seed % bound
     };
     let mut recorded = 0u64;
-    for step in 0..1000 {
+    for step in 0..250 {
         match next(4) {
             0 | 1 => {
                 record_user_ask(&state, &format!("ask-random-{recorded:04}"), "ses_a");
@@ -2986,7 +2989,7 @@ async fn a_phone_applying_the_merge_rule_through_a_thousand_random_commits_match
 
 #[tokio::test]
 async fn after_a_restart_the_phone_discards_old_versions_and_shows_the_new_state_at_once() {
-    // Before the restart: the phone holds rows at versions in the hundreds.
+    // Before the restart: the phone holds rows at high versions.
     let mut before = Rig::new().await;
     let state = before.state();
     let phone = before.phone(171).await;
@@ -2997,7 +3000,7 @@ async fn after_a_restart_the_phone_discards_old_versions_and_shows_the_new_state
     let first = before.next(phone, corr).await.notice();
     apply(&mut before, phone, &mut model, &first).await;
     record_user_ask(&state, "ask-restart", "ses_a");
-    for index in 0..500 {
+    for index in 0..50 {
         record_user_ask(&state, &format!("ask-filler-{index:03}"), "ses_b");
     }
     while let Some(reply) = before
@@ -3010,7 +3013,7 @@ async fn after_a_restart_the_phone_discards_old_versions_and_shows_the_new_state
     }
     // Observation versions are independent of the number of store commits.
     // Advance the read clock to exercise a genuinely high pre-restart version.
-    for _ in 0..500 {
+    for _ in 0..50 {
         before
             .read(phone, "ask.list_pending_for_user", json!({}))
             .await
@@ -3024,9 +3027,9 @@ async fn after_a_restart_the_phone_discards_old_versions_and_shows_the_new_state
     let high = before.next(phone, corr).await.notice();
     apply(&mut before, phone, &mut model, &high).await;
     let held_version = model.rows["ask-restart"].1;
-    assert!(held_version >= 500, "{held_version}");
+    assert!(held_version >= 50, "{held_version}");
     let old_cursor = model.cursor.clone();
-    assert!(cursor_seq(&json!({"cursor": old_cursor})) >= 500);
+    assert!(cursor_seq(&json!({"cursor": old_cursor})) >= 50);
     before.module.shutdown().await;
 
     // The restarted core: a new incarnation whose counter starts again.

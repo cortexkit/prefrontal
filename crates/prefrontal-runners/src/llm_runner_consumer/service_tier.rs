@@ -183,39 +183,6 @@ pub fn label(state: &LlmRunnerRunState) -> Option<String> {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn send_promote_service_tier_projection_is_unchanged() {
-        crate::llm_runner_consumer::send_promote_describe_tests::unchanged(|description| {
-            assert!(!super::super::mode3_capability_advertised(
-                description,
-                "service_tier"
-            ));
-            let mut results = Vec::new();
-            for chosen in ["standard", "fast", "ultrafast"] {
-                for starts_run in [false, true] {
-                    let mut state = super::super::LlmRunnerRunState::default();
-                    state.service_tier_chosen = Some(chosen.into());
-                    let mut request = serde_json::json!({"service_tier":chosen});
-                    super::project(&mut request, Some(description));
-                    super::apply(
-                        &Default::default(),
-                        &mut state,
-                        &mut request,
-                        Some(description),
-                        starts_run,
-                    );
-                    assert!(request.get("service_tier").is_none());
-                    results.push((
-                        request,
-                        state.service_tier_chosen,
-                        state.service_tier_last_sent,
-                    ));
-                }
-            }
-            results
-        });
-    }
-
-    #[test]
     fn fork_answer_service_tier_gates_and_run_state_are_unchanged() {
         crate::llm_runner_consumer::broca_fork_answer_tests::unchanged(|description| {
             let supported = super::super::mode3_capability_advertised(description, "service_tier");

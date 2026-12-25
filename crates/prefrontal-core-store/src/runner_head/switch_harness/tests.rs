@@ -1080,7 +1080,7 @@ fn antigravity_passes_every_head_harness_check_and_an_unknown_harness_does_not()
 fn a_cut_store_accepts_an_antigravity_residence_and_refuses_an_unknown_one() {
     let dir = ScratchDir::new("antigravity-cut-store");
     let path = dir.join("store.db");
-    let _store = AlfonsoCoreStore::open(&dev_descriptor(
+    let _store = crate::open_migrated_for_tests(&dev_descriptor(
         "antigravity-cut-store",
         path.to_string_lossy(),
     ))

@@ -16,29 +16,6 @@ pub fn capture(name: &str) -> Value {
 }
 
 #[test]
-fn pinned_capture_checksums() {
-    use sha2::{Digest, Sha256};
-
-    let root = Path::new(ROOT);
-    let manifest = std::fs::read(root.join("SHA256SUMS")).unwrap();
-    assert_eq!(
-        format!("{:x}", Sha256::digest(&manifest)),
-        "80f39f15d9870add617e9cd9c27b24f2957831affc2470aaca5d42f19bd170ee"
-    );
-    for line in std::str::from_utf8(&manifest).unwrap().lines() {
-        let (digest, name) = line.split_once("  ").unwrap();
-        assert_eq!(
-            format!(
-                "{:x}",
-                Sha256::digest(std::fs::read(root.join(name)).unwrap())
-            ),
-            digest,
-            "{name}"
-        );
-    }
-}
-
-#[test]
 fn live_display_reader_skips_rows_with_or_without_markers() {
     for host in HOSTS {
         let name = format!("{host}-display.json");

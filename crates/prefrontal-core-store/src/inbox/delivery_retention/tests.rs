@@ -944,69 +944,6 @@ fn an_expired_peer_item_stops_waiting_for_its_undelivered_message() {
     );
 }
 
-#[cfg(feature = "test-support")]
-#[test]
-#[ignore = "large disk-backed retention rehearsal"]
-fn synthetic_store_writer_hold() {
-    let (dir, store) = fixture();
-    let items = 350_000_i64;
-    let attempts = 150_000_i64;
-    store.with_conn(|conn| {
-        for start in (0..items).step_by(5_000) {
-            let end = (start + 5_000).min(items);
-            let tx = conn.unchecked_transaction()?;
-            tx.execute("WITH RECURSIVE seq(n) AS (SELECT ?1 UNION ALL SELECT n+1 FROM seq WHERE n+1<?2)
-                INSERT INTO inbox_item(item_id,principal,delegated_source,target_kind,target_id,family,
-                   idempotency_key,notice_json,attention,deliver_after_ms,state,landing_kind,created_at_ms,terminal_at_ms)
-                SELECT 'item-'||n,'core','regular','head','head',CASE WHEN n%3=0 THEN 'room_post' ELSE 'regular' END,
-                   'item-'||n,json_object('text',printf('%01024d',n)),'wake',0,'landed','body',1,?3+n/100
-                FROM seq", params![start,end,OLD])?;
-            if start < attempts {
-                let end = end.min(attempts);
-                tx.execute("WITH RECURSIVE seq(n) AS (SELECT ?1 UNION ALL SELECT n+1 FROM seq WHERE n+1<?2)
-                    INSERT INTO inbox_attempt(attempt_id,send_id,target_kind,target_id,trigger,adapter,address_json,
-                        residence_epoch,delivery_mode,phase,bytes,bytes_hash,wire_request_json,created_at_ms,settled_at_ms)
-                    SELECT 'inbox-'||n,'send-'||n,'head','head','wake','pi','{}',1,'idle','settled',
-                        zeroblob(2700),'hash',json_object('text',printf('%03400d',n)),1,?3+n/100 FROM seq", params![start,end,OLD])?;
-                tx.execute("WITH RECURSIVE seq(n) AS (SELECT ?1 UNION ALL SELECT n+1 FROM seq WHERE n+1<?2)
-                    INSERT INTO inbox_attempt_member(attempt_id,item_id,ordinal,kept,classification)
-                    SELECT 'inbox-'||n,'item-'||n,0,1,'body' FROM seq", params![start,end])?;
-            }
-            tx.execute("WITH RECURSIVE seq(n) AS (SELECT ?1 UNION ALL SELECT n+1 FROM seq WHERE n+1<?2)
-                INSERT INTO inbox_receipt(principal,delegated_source,target_kind,target_id,
-                   idempotency_key,equality_hash,item_id,result_json)
-                SELECT 'core','regular','head','head','item-'||n,'hash','item-'||n,'{}' FROM seq", params![start,end])?;
-            tx.commit()?;
-        }
-        Ok(())
-    }).unwrap();
-    let bytes = std::fs::metadata(dir.join("store.db")).unwrap().len();
-    println!(
-        "synthetic retention rehearsal: items={items} attempts={attempts} store_bytes={bytes}"
-    );
-    for pass in 1..=5 {
-        for (prune, label) in [
-            (
-                AlfonsoCoreStore::prune_inbox_sent_copies
-                    as fn(&AlfonsoCoreStore, i64) -> Result<usize, CoreStoreError>,
-                "sent",
-            ),
-            (AlfonsoCoreStore::prune_inbox_finished_items, "finished"),
-        ] {
-            store.take_max_writer_hold_for_rehearsal();
-            let writers = store.writer_access_call_count();
-            let started = Instant::now();
-            let changed = prune(&store, NOW).unwrap();
-            let elapsed = started.elapsed();
-            let max_writer_hold = store.take_max_writer_hold_for_rehearsal();
-            let writer_calls = store.writer_access_call_count() - writers;
-            assert!((1..=CHANGES_PER_PASS).contains(&changed));
-            assert!(max_writer_hold > Duration::ZERO);
-            println!("pass={pass} kind={label} changed={changed} writer_calls={writer_calls} elapsed_us={} max_writer_hold_us={}", elapsed.as_micros(), max_writer_hold.as_micros());
-        }
-    }
-}
-
 /// The peer items carrying message `id`, oldest first: item id, state, retired
 /// reason and expiry.
 fn peer_items(

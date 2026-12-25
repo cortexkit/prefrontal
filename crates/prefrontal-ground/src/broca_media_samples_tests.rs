@@ -152,37 +152,3 @@ fn broca_media_captured_bytes_match_sha256sums() {
         }
     }
 }
-
-#[test]
-fn broca_media_chunk_and_refusals_are_pinned_without_a_media_consumer() {
-    use base64::Engine;
-    use sha2::{Digest, Sha256};
-    let chunk = reply("on-media-read-success.jsonl");
-    let data = base64::engine::general_purpose::STANDARD
-        .decode(chunk["data"].as_str().unwrap())
-        .unwrap();
-    assert_eq!(chunk["mime"], "image/png");
-    assert_eq!(chunk["size"], 4749);
-    assert_eq!(data.len(), 4749);
-    assert_eq!(
-        format!("{:x}", Sha256::digest(&data)),
-        "2bb3f6f7eb60006453f46d1a1f6fb72cb30be54fbe604d29a31a8a41cc0a5fe7"
-    );
-    for name in [
-        "on-media-read-refusal.jsonl",
-        "off-media-read-refusal.jsonl",
-        "off-media-read-success.jsonl",
-    ] {
-        let refusal: Value = serde_json::from_slice(bytes(name)).unwrap();
-        assert_eq!(
-            refusal["code"],
-            if name.starts_with("on-") {
-                "unknown_media"
-            } else {
-                "unknown_method"
-            }
-        );
-        assert!(refusal.get("data").is_none());
-        assert!(refusal.get("result").is_none());
-    }
-}

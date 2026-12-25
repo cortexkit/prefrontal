@@ -6,7 +6,6 @@ include!("../../campaign_owner_prompt_tests.rs");
 include!("../../ask_form_dispatch_tests.rs");
 include!("../../ask_evidence_dispatch_tests.rs");
 include!("../../ask_route_project_tests.rs");
-include!("../../work_prompt_copy_profile_tests.rs");
 
 /// The parse the ask paths ran before inline attachments stopped being
 /// decoded in full: the decoded length when the standard engine accepts

@@ -325,7 +325,7 @@ fn closing_is_idempotent_and_freezes_the_record() {
 #[test]
 fn fresh_store_consult_deletion_removes_verdict_and_recording_rows() {
     let dir = crate::ScratchDir::new("seat-recording-fresh");
-    let store = AlfonsoCoreStore::open_cut_release(&crate::dev_descriptor(
+    let store = crate::open_cut_migrated_for_tests(&crate::dev_descriptor(
         "seat-recording-fresh",
         dir.join("store.db").to_string_lossy(),
     ))

@@ -4447,10 +4447,6 @@ mod tests;
 #[cfg(test)]
 mod list_cover_tests;
 
-#[cfg(test)]
-#[path = "agent_registry_expiry_timing.rs"]
-mod expiry_timing;
-
 pub(crate) fn pending_wake_agents_sql() -> String {
     format!(
         "SELECT agent_row.*

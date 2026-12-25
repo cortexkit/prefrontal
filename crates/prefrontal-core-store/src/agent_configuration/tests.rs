@@ -6,7 +6,7 @@ mod head_persona_options;
 mod replay;
 
 fn store(dir: &ScratchDir) -> AlfonsoCoreStore {
-    AlfonsoCoreStore::open_cut_release(&dev_descriptor(
+    crate::open_cut_migrated_for_tests(&dev_descriptor(
         "agent-configuration",
         dir.join("store.db").to_string_lossy(),
     ))

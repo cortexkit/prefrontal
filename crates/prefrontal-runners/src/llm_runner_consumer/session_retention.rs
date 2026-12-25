@@ -491,11 +491,6 @@ pub fn log_core_defect(session: &str, code: &str, detail: Option<&Value>) -> boo
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::llm_runner_consumer::LlmRunnerConsumer;
-    use serde_json::json;
-    use subc_client_rs::CallError;
-
     #[test]
     fn send_promote_retention_policy_and_projection_are_unchanged() {
         crate::llm_runner_consumer::send_promote_describe_tests::unchanged(|description| {
@@ -526,6 +521,11 @@ mod tests {
             projected
         });
     }
+
+    use super::*;
+    use crate::llm_runner_consumer::LlmRunnerConsumer;
+    use serde_json::json;
+    use subc_client_rs::CallError;
 
     /// A runner that declares the old §9.1 `retention` group and, when
     /// `session_retention` is set, the new group too.

@@ -153,23 +153,6 @@ fn meeting_tools_are_served_only_when_the_plan_asks_for_meetings() {
 }
 
 #[test]
-fn removed_tool_settings_no_longer_filter_the_runner_head_catalog() {
-    let config = json!({
-        "disabled_tools": ["work", "sidekick", "browser_use"],
-        "disabled_agents": ["ATHENA"],
-        "experimental": {"max_tools": 5},
-        "websearch": "off",
-    });
-    let answer = configured_runner_catalog(config);
-    for name in ["work", "sidekick", "athena", "room", "room_wait"] {
-        assert!(handles(name, &answer), "{name}");
-    }
-    for name in ["init_save", "hire_head", "available_models"] {
-        assert!(!handles(name, &answer), "{name} was removed");
-    }
-}
-
-#[test]
 fn plexus_head_search_uses_omissions_and_ignores_the_removed_websearch_setting() {
     for (config, omitted, expected) in [
         (

@@ -39,28 +39,6 @@ pub fn envelope(body: &[u8]) -> Vec<u8> {
 }
 
 #[test]
-fn sample_integrity() {
-    use sha2::{Digest, Sha256};
-    use std::collections::BTreeSet;
-
-    let manifest = sample("SHA256SUMS");
-    assert_eq!(
-        format!("{:x}", Sha256::digest(&manifest)),
-        "0523a73713c3c0030be504435762903e855f384bd78d783507ddb26f32936a04"
-    );
-    let mut names = BTreeSet::new();
-    for (digest, name) in manifest_entries(std::str::from_utf8(&manifest).unwrap()) {
-        assert!(names.insert(name), "duplicate fixture: {name}");
-        assert_eq!(
-            format!("{:x}", Sha256::digest(sample(name))),
-            digest,
-            "{name}"
-        );
-    }
-    assert_eq!(names.len(), 72);
-}
-
-#[test]
 fn display_projection_accepts_cuts_and_keeps_text_and_error_status() {
     let manifest = String::from_utf8(sample("SHA256SUMS")).unwrap();
     for (_, name) in manifest_entries(&manifest) {

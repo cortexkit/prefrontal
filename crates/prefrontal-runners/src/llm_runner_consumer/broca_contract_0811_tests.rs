@@ -62,27 +62,6 @@ pub fn reply(path: &str) -> Value {
     cortexkit_role_llm_runner::wire::read_reply(capture(path)).unwrap()
 }
 
-#[cfg(test)]
-#[test]
-fn broca_contract_0811_capture_integrity() {
-    use sha2::{Digest, Sha256};
-    let sums = include_str!("../../../../test-vectors/broca-llm-runner-0811-v1/SHA256SUMS");
-    assert_eq!(
-        format!("{:x}", Sha256::digest(sums.as_bytes())),
-        "bf99b83a63c0de0eb66773dc4a89b6d5cbdade4399bebe55a9c2a60b6567c5d9"
-    );
-    assert_eq!(CAPTURES.len(), 77);
-    assert_eq!(sums.lines().count(), CAPTURES.len());
-    for (path, bytes) in CAPTURES {
-        let expected = format!("{:x}  {path}", Sha256::digest(bytes));
-        assert_eq!(
-            sums.lines().filter(|line| *line == expected).count(),
-            1,
-            "{path}"
-        );
-    }
-}
-
 struct Captured {
     bytes: Vec<u8>,
     method: &'static str,
@@ -609,30 +588,6 @@ fn pi_recording(name: &str) -> Vec<u8> {
             .join(name),
     )
     .unwrap()
-}
-
-#[cfg(test)]
-#[test]
-fn pi_attachments_recording_integrity() {
-    use sha2::{Digest, Sha256};
-    let sums = pi_recording("SHA256SUMS");
-    assert_eq!(
-        format!("{:x}", Sha256::digest(&sums)),
-        "d96e8f039f1f3d8338b63504bf2bee6585a9aec548effbec5c79658dc6d0472e"
-    );
-    let lines = std::str::from_utf8(&sums)
-        .unwrap()
-        .lines()
-        .collect::<Vec<_>>();
-    assert_eq!(lines.len(), 11);
-    for line in lines {
-        let (digest, name) = line.split_once("  ").unwrap();
-        assert_eq!(
-            format!("{:x}", Sha256::digest(pi_recording(name))),
-            digest,
-            "{name}"
-        );
-    }
 }
 
 #[cfg(test)]

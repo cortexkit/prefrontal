@@ -15,7 +15,7 @@ fn input(id: &str) -> NewOwnedRunScope {
 }
 
 #[test]
-fn fresh_scratch_store_drops_execution_and_schema_cache_tables() {
+fn a_run_scope_always_has_an_expiry() {
     let dir = ScratchDir::new("codemode-scope-migration");
     let path = dir.path().join("core.db");
     let store = open_migrated_for_tests(&dev_descriptor(
@@ -24,8 +24,6 @@ fn fresh_scratch_store_drops_execution_and_schema_cache_tables() {
     ))
     .unwrap();
     let conn = Connection::open(&path).unwrap();
-    let old: i64 = conn.query_row("SELECT count(*) FROM sqlite_schema WHERE name IN ('codemode_runs','codemode_schema_cache')", [], |r| r.get(0)).unwrap();
-    assert_eq!(old, 0);
     let scope = store.insert_owned_run_scope(&input("run")).unwrap();
     assert!(scope.inserted);
     assert_eq!(scope.row.scope_ref, "run:run");

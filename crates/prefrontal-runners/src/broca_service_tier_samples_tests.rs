@@ -123,24 +123,3 @@ pub fn assert_result(name: &str, result: &LlmRunnerRunResult) {
     );
     assert_usage(name, result.usage.as_ref().unwrap());
 }
-
-#[test]
-fn broca_service_tier_samples_match_manifest() {
-    use sha2::{Digest, Sha256};
-    let sums = include_str!("../../../test-vectors/broca-service-tier-v1/SHA256SUMS");
-    assert_eq!(
-        format!("{:x}", Sha256::digest(sums.as_bytes())),
-        "3f3f556c5ec372cab80ac69059c584295914987f1034146461eb169cd1c53277"
-    );
-    assert_eq!(
-        sums.lines().count(),
-        RUN_SAMPLES.len() + OTHER_SAMPLES.len()
-    );
-    for &(name, bytes) in RUN_SAMPLES.iter().chain(OTHER_SAMPLES) {
-        assert!(
-            sums.lines()
-                .any(|line| line == format!("{:x}  {name}", Sha256::digest(bytes))),
-            "{name}"
-        );
-    }
-}

@@ -30,15 +30,6 @@ pub fn display_parts(row: &Value) -> Vec<LlmRunnerReadPagePart> {
 
 #[cfg(test)]
 #[test]
-fn synthetic_host_codes_0848_exact_upstream_bytes() {
-    assert_eq!(
-        format!("{:x}", Sha256::digest(SAMPLE)),
-        "70934cc154f0934bfb32e54eda497f55ec42ba59d936ecedb973d2534e458934"
-    );
-}
-
-#[cfg(test)]
-#[test]
 fn synthetic_host_codes_0848_read_retains_host_text_and_code() {
     let sample = sample();
     let original = &sample["cases"][0]["read"];

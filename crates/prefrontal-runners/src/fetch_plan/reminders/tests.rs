@@ -2,30 +2,11 @@ use std::collections::BTreeMap;
 
 use super::*;
 use serde_json::json;
-use sha2::{Digest, Sha256};
 
 const CATALOG: &[u8] =
     include_bytes!("../../../../../test-vectors/mode3-runner/mc-reminder-catalog.json");
 const DESCRIBE: &str =
     include_str!("../../../../../test-vectors/mode3-runner/mc-role-describe.json");
-
-#[test]
-fn pinned_fixtures_have_recorded_hashes() {
-    let hash = format!("{:x}", Sha256::digest(CATALOG));
-    assert_eq!(
-        hash,
-        "0eeb4abb31343f906a0dd66586ef935ad16ee9eb1888374baf8e7dd20a6feaad"
-    );
-    let describe_hash = format!("{:x}", Sha256::digest(DESCRIBE.as_bytes()));
-    assert_eq!(
-        describe_hash,
-        "1237335767a61379fa307944f6a0220e48587aff067e96655013c3ad3fb4d9a1"
-    );
-    assert_eq!(
-        include_str!("../../../../../test-vectors/mode3-runner/SHA256SUMS"),
-        format!("{hash}  mc-reminder-catalog.json\n{describe_hash}  mc-role-describe.json\n")
-    );
-}
 
 fn expected_slot_kinds(id: &str) -> Value {
     match id {

@@ -370,47 +370,6 @@ async fn expiry_during_location_lookup_rederives_without_a_revision_change() {
     }
 }
 
-/// Run explicitly against a disposable clone; ordinary test runs never need a
-/// live-store fixture. The clock stays fixed so every measured pass is unchanged.
-// The benchmark needs user + kernel process CPU time, not elapsed time.
-#[cfg(unix)]
-#[tokio::test]
-#[ignore = "requires SCOPE_BENCH_STORE pointing to a disposable store clone"]
-async fn store_copy_sync_pass_cpu_benchmark() {
-    let path = std::env::var("SCOPE_BENCH_STORE").expect("disposable clone required");
-    let passes = 100;
-    let store =
-        Arc::new(AlfonsoCoreStore::open_cut_release(&dev_descriptor("scope-bench", path)).unwrap());
-    let port = Arc::new(FakePort::default());
-    let mut owner = ScopeOwner::new(store.clone(), port.clone(), CORE)
-        .with_flow_catalog_port(port)
-        .with_withdraw_port(Arc::new(NoWithdraw))
-        .with_scope_apply_supported(true)
-        .with_worker_runs_supported(true);
-    owner.scope_workdir_supported = true;
-    let now = now_ms();
-    owner.clock = Arc::new(move |_| now);
-    for _ in 0..3 {
-        assert!(matches!(
-            owner.sync_once(now).await,
-            SyncOutcome::Sent { .. } | SyncOutcome::Unchanged
-        ));
-    }
-    fn cpu_seconds() -> f64 {
-        prefrontal_process::self_cpu_time().unwrap().as_secs_f64()
-    }
-    let derives = derivations(&owner);
-    let writers = store.writer_access_call_count();
-    let started = cpu_seconds();
-    for _ in 0..passes {
-        assert_eq!(owner.sync_once(now).await, SyncOutcome::Unchanged);
-    }
-    let cpu = cpu_seconds() - started;
-    println!("scope-sync benchmark: passes={passes} cpu_seconds={cpu:.9} cpu_ms_per_pass={:.6} derivations_per_pass={} writer_entries_per_pass={}",
-        cpu * 1000.0 / passes as f64, (derivations(&owner) - derives) / passes,
-        (store.writer_access_call_count() - writers) / passes);
-}
-
 #[test]
 fn worker_scope_set_does_not_load_full_tasks() {
     let fixture = Fixture::new("narrow-worker-substrates");

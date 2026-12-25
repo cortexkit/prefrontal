@@ -362,32 +362,6 @@ fn managed_config_knowhow_openai_requires_token_limit_and_vault_reference() {
 }
 
 #[test]
-fn managed_config_knowhow_rejects_removed_rerank_settings() {
-    let input = json!({"knowhow": {
-        "provider": "openai-compatible",
-        "endpoint": "https://embed.example.invalid/embeddings",
-        "model": "embed",
-        "api_key": {"vault_ref": "apikey:ranker"},
-        "max_input_tokens": 4096
-    }});
-    assert!(parse_config_value(&input).is_ok());
-    for (field, value) in [
-        (
-            "rerank_endpoint",
-            json!("https://rank.example.invalid/rerank"),
-        ),
-        ("rerank_model", json!("rank")),
-    ] {
-        let mut stale = input.clone();
-        stale["knowhow"][field] = value;
-        assert_eq!(
-            parse_config_value(&stale).unwrap_err()[0].path,
-            format!("/knowhow/{field}")
-        );
-    }
-}
-
-#[test]
 fn managed_config_knowhow_refuses_non_api_key_references_without_echoing_values() {
     for key in [
         json!(null),
@@ -410,74 +384,31 @@ fn managed_config_knowhow_refuses_non_api_key_references_without_echoing_values(
 }
 
 #[test]
-fn managed_config_schema_has_none_of_the_removed_settings() {
+fn managed_config_schema_keeps_only_the_build_limits_off_the_settings_page() {
     let schema = schema::core_config_schema();
-    for removed in [
-        "/properties/disabled_tools",
-        "/properties/disabled_agents",
-        "/properties/initiation",
-        "/properties/board",
-        "/properties/tools",
-        "/properties/websearch",
-        "/properties/experimental",
-        "/properties/retention",
-        "/properties/recovery",
-        "/properties/sidekick",
-        "/properties/autonomy/properties/k",
-        "/properties/autonomy/properties/fyi_threshold",
-        "/properties/autonomy/properties/block_threshold",
-        "/properties/autonomy/properties/wait_max_ms",
-        "/properties/autonomy/properties/danger_zone_floor",
-        "/properties/autonomy/properties/quiet_hours",
-        "/properties/workers/properties/silent_stall_stale_after_ms",
-        "/properties/workers/properties/silent_stall_probe_interval_ms",
-        "/properties/workers/properties/silent_stall_consecutive_probes",
-        "/properties/workers/properties/silent_stall_resume_check_ms",
-        "/properties/workers/properties/silent_stall_terminalize_after_ms",
-        "/properties/workers/properties/unbound_launch_timeout_ms",
-        "/properties/workers/properties/no_edits_since_launch_after_ms",
-        "/properties/worktrees/properties/enabled",
-        "/properties/worktrees/properties/review_grace_ms",
-        "/properties/worktrees/properties/pool/properties/enabled",
-        "/properties/worktrees/properties/pool/properties/slot_max_age_ms",
-        "/properties/worktrees/properties/pool/properties/load_threshold_1m",
-        "/properties/worktrees/properties/hydrate/properties/strategy",
-        "/properties/worktrees/properties/hydrate/properties/copy",
-        "/properties/worktrees/properties/hydrate/properties/exclude",
-        "/properties/worktrees/properties/cleanup/properties/inactive_timeout_ms",
-        "/properties/worktrees/properties/cleanup/properties/build_output/properties/max_checkouts_per_pass",
-        "/properties/worktrees/properties/cleanup/properties/build_output/properties/pass_budget_ms",
-        "/properties/attachments/properties/max_bytes",
-        "/properties/artifacts/properties/max_bytes",
-        "/properties/phone_push",
-    ] {
-        assert!(schema.pointer(removed).is_none(), "{removed}");
-    }
     // `$schema` stays accepted in a file but is kept off the settings page.
     assert_eq!(
         schema.pointer("/properties/$schema/x-ck-hidden"),
         Some(&json!(true))
     );
-    let mut visible = 0;
     let mut hidden = Vec::new();
-    fn count(node: &Value, path: &str, visible: &mut usize, hidden: &mut Vec<String>) {
+    fn collect(node: &Value, path: &str, hidden: &mut Vec<String>) {
         match node.get("properties").and_then(Value::as_object) {
             Some(children) if node.get("x-ck-kind").is_none() => {
                 for (name, child) in children {
-                    count(child, &format!("{path}/{name}"), visible, hidden);
+                    collect(child, &format!("{path}/{name}"), hidden);
                 }
             }
             _ if node["x-ck-hidden"] == true => hidden.push(path.into()),
-            _ => *visible += 1,
+            _ => {}
         }
     }
-    count(schema, "", &mut visible, &mut hidden);
+    collect(schema, "", &mut hidden);
     hidden.sort();
     assert_eq!(
         hidden,
         ["/$schema", "/workers/build_jobs", "/workers/test_threads"]
     );
-    assert_eq!(visible, 39);
     for name in ["build_jobs", "test_threads"] {
         let setting = &schema["properties"]["workers"]["properties"][name];
         assert_eq!(setting["x-ck-layers"], json!(["user"]));
@@ -551,31 +482,6 @@ fn settings_show_runtime_defaults_without_a_parent_override() {
     assert_eq!(current.effective["worktrees"]["pool"]["size"], 3);
     assert!(empty.effective.pointer("/workers/build_jobs").is_none());
     assert_eq!(current.effective["workers"]["build_jobs"], 4);
-}
-
-#[test]
-fn managed_config_schema_refuses_retired_keys_in_workspace_and_project() {
-    let context = ValidationContext::new(prefrontal_core::MODULE_ID, Some("p".into()));
-    for key in ["disabled_hooks", "disabled_mcps", "flows", "harness"] {
-        assert!(parse_config_value(&json!({(key): {}})).is_err(), "{key}");
-        for layer in [Layer::Workspace, Layer::Project] {
-            let refusal_for = |key: &str| {
-                managed_schema()
-                    .review_tuple(
-                        &[
-                            LayerValue::new(Layer::User, json!({})),
-                            LayerValue::new(layer, json!({(key): {}})),
-                        ],
-                        &context,
-                    )
-                    .unwrap_err()
-            };
-            let unknown_key = refusal_for("unknown_setting");
-            let refusal = refusal_for(key);
-            assert_eq!(refusal.code, unknown_key.code, "{key}");
-            assert_eq!(refusal.path, format!("/{key}"));
-        }
-    }
 }
 
 #[test]

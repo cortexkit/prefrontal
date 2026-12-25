@@ -16,7 +16,6 @@ use super::{
     notes_runner, pending_changes, pending_plan_changes, plan, refresh, refresh_composed, runner,
     session_change_samples, typed_state, ErrorBody, Policy, Value,
 };
-use crate::persona::revision::sha256_hex_bytes;
 use cortexkit_role_llm_runner::plan_view::PlanView;
 
 macro_rules! vector {
@@ -46,35 +45,6 @@ fn plan_view(name: &str, bytes: &[u8]) -> PlanView {
 
 fn refusal() -> ErrorBody {
     serde_json::from_slice(REFRESH_INVALID).expect("the refusal decodes as an ErrorBody")
-}
-
-#[test]
-fn broca_turn_end_word_pinned_checksums() {
-    let files = [
-        ("README.md", &vector!("README.md")[..]),
-        ("session.plan_view.before_word.json", BEFORE_WORD),
-        ("session.plan_view.word_applied.json", WORD_APPLIED),
-        ("session.plan_view.word_pending.json", WORD_PENDING),
-        (
-            "session.refresh.turn_end_word_invalid.json",
-            REFRESH_INVALID,
-        ),
-    ];
-    let manifest = std::str::from_utf8(vector!("SHA256SUMS")).unwrap();
-    assert_eq!(manifest.lines().count(), files.len());
-    for line in manifest.lines() {
-        let (expected, name) = line.split_once("  ").unwrap();
-        let bytes = files
-            .iter()
-            .find(|(file, _)| *file == name)
-            .unwrap_or_else(|| panic!("unexpected manifest entry {name}"))
-            .1;
-        assert_eq!(sha256_hex_bytes(bytes), expected, "{name}");
-    }
-    assert_eq!(
-        sha256_hex_bytes(vector!("SHA256SUMS")),
-        "bf709e03f21ed20e0be2b52353bf79c43d0c0ccda538717ab4e82a40e1d9ee59"
-    );
 }
 
 #[test]

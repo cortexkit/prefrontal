@@ -1,6 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
-use std::sync::{Mutex, OnceLock};
 
 use prefrontal_core::rooms::{
     CreateRoomInput, EnterRoomInput, JoinPolicy, RoomEventKind, RoomIdentity, RoomInviteeInput,
@@ -51,7 +50,6 @@ struct ReplayPost {
     created_at: i64,
 }
 
-#[derive(Debug, Clone)]
 struct MemberSummary {
     /// How many room fold items this member holds; the inbox keeps one.
     fold_items: usize,
@@ -66,13 +64,10 @@ struct MemberSummary {
     expected: BTreeSet<i64>,
 }
 
-#[derive(Debug)]
 struct ReplaySummary {
     members: HashMap<String, MemberSummary>,
     replay_was_noop: bool,
 }
-
-static REPLAY: OnceLock<Mutex<Option<ReplaySummary>>> = OnceLock::new();
 
 fn fixture() -> ReplayFixture {
     // These tests exercise room behaviour, not announcement scoping; attribute
@@ -398,101 +393,49 @@ fn replay_once() -> ReplaySummary {
     }
 }
 
-fn with_summary<T>(f: impl FnOnce(&ReplaySummary) -> T) -> T {
-    let slot = REPLAY.get_or_init(|| Mutex::new(None));
-    let mut guard = slot.lock().unwrap();
-    if guard.is_none() {
-        *guard = Some(replay_once());
-    }
-    f(guard.as_ref().unwrap())
-}
-
+/// One replay takes most of a minute, and nextest runs every test in a process of
+/// its own, so all the checks share this one.
 #[test]
-fn fleet_notices_replay_has_exactly_one_representation_per_eligible_post() {
-    with_summary(|summary| {
-        for (name, member) in &summary.members {
-            if member.expected.len() < 40 {
-                // A member with a handful of eligible posts still carries a
-                // single fold item covering every one of them.
-                assert_eq!(
-                    member.covered, member.expected,
-                    "{name} must reach every eligible post exactly once"
-                );
-            }
-        }
-    });
-}
-
-#[test]
-fn fleet_notices_replay_keeps_unaddressed_posts_in_the_fold() {
-    with_summary(|summary| {
-        // Every recipient keeps exactly one room fold item; unaddressed posts
-        // and non-urgent broadcasts live in it rather than in per-post rows.
-        for (name, member) in &summary.members {
-            assert!(
-                member.fold_items <= 1,
-                "{name} has {} fold items, not one",
-                member.fold_items
-            );
-            assert!(
-                !member.covered.is_empty() || member.expected.is_empty(),
-                "{name} covers no post at all"
-            );
-        }
-        assert_eq!(
-            summary.members["Gardener16"].fold_items, 1,
-            "unaddressed posts and non-urgent broadcasts must remain in Gardener16's fold"
-        );
-        assert_eq!(summary.members["Gardener13"].fold_items, 1);
-    });
-}
-
-#[test]
-fn fleet_notices_replay_never_mints_per_seq_rows_for_unaddressed_posts() {
-    with_summary(|summary| {
-        for (name, member) in &summary.members {
-            assert!(
-                member
-                    .original_waking
-                    .is_subset(&member.covered.union(&member.expected).copied().collect()),
-                "{name} woke a post it does not reach"
-            );
+fn fleet_notices_replay_keeps_one_fold_item_that_covers_every_post_and_repeats_nothing() {
+    let summary = replay_once();
+    for (name, member) in &summary.members {
+        if member.expected.len() < 40 {
+            // A member with a handful of eligible posts still carries a
+            // single fold item covering every one of them.
             assert_eq!(
-                member.fold_items, 1,
-                "{name} keeps one fold item, never a row per post"
+                member.covered, member.expected,
+                "{name} must reach every eligible post exactly once"
             );
         }
-    });
-}
-
-#[test]
-fn fleet_notices_replay_wakes_only_named_and_direct_reply_recipients() {
-    with_summary(|summary| {
-        // The waking set is bounded by the named and direct-reply recipients:
-        // Gardener16 wakes only for the reply to its own post, and every member's
-        // A newer post replaces the earlier pending edition, so a member's
-        // single item is the wake only of its newest post; every older post
-        // still reaches the member through that item's generation. What
-        // stays bounded is how often a member wakes: only a post addressed to
-        // them (a name or a direct reply) can be the waking edition.
-        let plex = &summary.members["Gardener16"];
-        assert!(
-            plex.original_waking.len() <= 1,
-            "Gardener16 woke {:?}; only a direct reply may open a turn",
-            plex.original_waking
+        // Unaddressed posts and non-urgent broadcasts live in the fold item
+        // rather than in per-post rows.
+        assert_eq!(
+            member.fold_items, 1,
+            "{name} keeps one fold item, never a row per post"
         );
-        for (name, member) in &summary.members {
-            assert!(
-                member.original_waking.len() <= member.expected.len(),
-                "{name} woke more posts than it can receive"
-            );
-        }
-    });
-}
-
-#[test]
-fn fleet_notices_replay_is_idempotent_across_identical_reprocessing() {
-    with_summary(|summary| assert!(summary.replay_was_noop));
+        assert!(
+            !member.covered.is_empty() || member.expected.is_empty(),
+            "{name} covers no post at all"
+        );
+        assert!(
+            member
+                .original_waking
+                .is_subset(&member.covered.union(&member.expected).copied().collect()),
+            "{name} woke a post it does not reach"
+        );
+    }
+    // A newer post replaces the earlier pending edition, so a member's single
+    // item is the wake only of its newest post.
+    let plex = &summary.members["Gardener16"];
+    assert!(
+        plex.original_waking.len() <= 1,
+        "Gardener16 woke {:?}; only a direct reply may open a turn",
+        plex.original_waking
+    );
+    assert!(
+        summary.replay_was_noop,
+        "processing the same room again must change nothing"
+    );
 }
 
 #[test]

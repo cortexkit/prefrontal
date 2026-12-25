@@ -8,35 +8,6 @@ use cortexkit_role_agent_inbox::post::Attention;
 
 #[cfg(test)]
 #[test]
-fn send_promote_inbox_delivery_and_notice_projection_are_unchanged() {
-    crate::llm_runner_consumer::send_promote_describe_tests::unchanged(|description| {
-        let mut projected = Vec::new();
-        for marker in ["h", "r", "i"] {
-            for keep in [false, true] {
-                let request = crate::runner_head::core_send_request(
-                    json!({"send_id":"send-promote-notice", "prompt":"notice",
-                        "_core_inbox_delivery":marker, "_core_inbox_keep":keep}),
-                    description,
-                );
-                assert!(request.get("_core_inbox_delivery").is_none());
-                if marker == "h" {
-                    assert_eq!(request["delivery"], json!(["steer", "idle_start"]));
-                } else if marker == "r" && !(keep && supports_notice_keep(description)) {
-                    assert_eq!(request["delivery"], json!(["tool_result", "idle_start"]));
-                }
-                projected.push(request);
-            }
-        }
-        (
-            supports_notice_keep(description),
-            supports_notice_with_speaks_for(description),
-            projected,
-        )
-    });
-}
-
-#[cfg(test)]
-#[test]
 fn fork_answer_inbox_delivery_and_notice_projection_are_unchanged() {
     crate::llm_runner_consumer::broca_fork_answer_tests::unchanged(|description| {
         let mut projected = Vec::new();

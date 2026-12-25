@@ -1372,56 +1372,6 @@ mod tests {
         assert_eq!(health.last_quarantined_at, Some(now));
     }
 
-    #[test]
-    fn full_migration_sequence_keeps_flow_packages_placement_and_wake_tombstones() {
-        let nonce = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let path = crate::scratch_root().join(format!(
-            "merged-migrations-{}-{nonce}.sqlite",
-            std::process::id()
-        ));
-        assert!(!path.exists(), "rehearse against a fresh database");
-        let descriptor =
-            crate::dev_descriptor("merged-migrations", path.to_string_lossy().into_owned());
-        // Use the production opener's full namespace ordering, then repeat it to
-        // prove reopening does not reapply or lose either migration lineage.
-        for _ in 0..2 {
-            let store = crate::open_migrated_for_tests(&descriptor).unwrap();
-            store
-                .with_conn(|c| {
-                    for table in [
-                        "flow_package",
-                        "flow_instance",
-                        "flow_scope",
-                        "board_item",
-                        "flow_wait_end",
-                        "agent_placement",
-                        "wake_fire_tombstone",
-                    ] {
-                        let count: i64 = c.query_row(
-                            "SELECT count(*) FROM sqlite_schema WHERE type='table' AND name=?1",
-                            [table],
-                            |r| r.get(0),
-                        )?;
-                        assert_eq!(count, 1, "{table} must survive the full sequence");
-                    }
-                    let integrity: String =
-                        c.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
-                    assert_eq!(integrity, "ok");
-                    let violations: i64 =
-                        c.query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |r| {
-                            r.get(0)
-                        })?;
-                    assert_eq!(violations, 0);
-                    Ok(())
-                })
-                .unwrap();
-        }
-        std::fs::remove_file(path).unwrap();
-    }
-
     fn conn() -> Connection {
         crate::baseline::test_connection()
     }

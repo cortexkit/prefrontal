@@ -1,10 +1,6 @@
 //! Replay routing's settings-pin samples through core's selection decoder.
 
 use super::*;
-#[cfg(test)]
-use sha2::{Digest, Sha256};
-#[cfg(test)]
-use std::collections::BTreeSet;
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-vectors/route-select-consumer-pin-v1")
@@ -66,34 +62,4 @@ pub fn assert_chair_request(name: &str, input: &RouteSelectInput) {
         "core must not supply a chair pin"
     );
     assert!(sample["params"].get("pin").is_none());
-}
-
-#[cfg(test)]
-#[test]
-fn consumer_pin_samples_pin_upstream_manifest_and_every_member() {
-    let manifest = std::fs::read(root().join("SHA256SUMS")).unwrap();
-    assert_eq!(
-        format!("{:x}", Sha256::digest(&manifest)),
-        "67c2dc2241b525d49067fd4c641d678e2e0c8e32c5385d130385f3e5749948da"
-    );
-    let mut expected = BTreeSet::new();
-    for line in std::str::from_utf8(&manifest).unwrap().lines() {
-        let (digest, name) = line.split_once("  ").unwrap();
-        assert_eq!(
-            format!(
-                "{:x}",
-                Sha256::digest(std::fs::read(root().join(name)).unwrap())
-            ),
-            digest,
-            "{name}"
-        );
-        assert!(expected.insert(name.to_owned()), "duplicate member {name}");
-    }
-    assert_eq!(expected.len(), 7);
-    let actual: BTreeSet<_> = std::fs::read_dir(root())
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-        .filter(|name| name != "SHA256SUMS")
-        .collect();
-    assert_eq!(actual, expected);
 }

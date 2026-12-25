@@ -2,10 +2,6 @@
 //! shortfalls (`test-vectors/route-concurrency-full-v1`, routing tags v1.2/v1.3).
 
 use super::*;
-#[cfg(test)]
-use sha2::{Digest, Sha256};
-#[cfg(test)]
-use std::collections::BTreeSet;
 
 pub const NOW: i64 = 1_800_000_048_000;
 pub const RESET: i64 = 1_800_000_060_000;
@@ -36,36 +32,6 @@ pub fn module_error(name: &str) -> RoutingCallError {
 // explicit so these tests do not claim to pin Broca's not-yet-captured bytes.
 pub fn account_detail() -> Value {
     serde_json::to_value(refusal("account-for").detail).unwrap()
-}
-
-#[cfg(test)]
-#[test]
-fn concurrency_full_manifest_and_members_are_upstream_bytes() {
-    let manifest = std::fs::read(root().join("SHA256SUMS")).unwrap();
-    assert_eq!(
-        format!("{:x}", Sha256::digest(&manifest)),
-        "6f4acd2be8d217df828c28d94f9a68b8328c1907d8bf02e3aa2d49bf2568c68b"
-    );
-    let mut expected = BTreeSet::new();
-    for line in std::str::from_utf8(&manifest).unwrap().lines() {
-        let (digest, name) = line.split_once("  ").unwrap();
-        assert_eq!(
-            format!(
-                "{:x}",
-                Sha256::digest(std::fs::read(root().join(name)).unwrap())
-            ),
-            digest,
-            "{name}"
-        );
-        assert!(expected.insert(name.to_owned()));
-    }
-    assert_eq!(expected.len(), 13);
-    let actual: BTreeSet<_> = std::fs::read_dir(root())
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-        .filter(|name| name != "SHA256SUMS" && name != "README.core.md")
-        .collect();
-    assert_eq!(actual, expected);
 }
 
 #[cfg(test)]

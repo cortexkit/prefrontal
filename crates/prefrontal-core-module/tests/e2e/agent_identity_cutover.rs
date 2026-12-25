@@ -34,7 +34,7 @@ impl Rig {
         Self { dir, descriptor }
     }
     fn cut(&self) -> AlfonsoCoreStore {
-        AlfonsoCoreStore::open_cut_release(&self.descriptor).unwrap()
+        prefrontal_core_store::open_cut_migrated_for_tests(&self.descriptor).unwrap()
     }
     fn operator(&self, s: &AlfonsoCoreStore) {
         s.seed_board_agent_for_tests(

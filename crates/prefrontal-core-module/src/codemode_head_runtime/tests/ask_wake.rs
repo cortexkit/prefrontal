@@ -1086,7 +1086,7 @@ async fn broca_immediate_turn_ask_wake_checks_the_call_in_the_started_run() {
 /// order by finding that call open in the run that carried the wake, which is
 /// the turn receipt's `ref` or, for a step receipt, `run_id` (a step's `ref`
 /// names a stored message row). Agent Runner proves order by construction.
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn work_prompt_reads_llm_runner_0_10_40_receipt_samples() {
     let mut samples = Vec::new();
     for (group, broca_seen, provider_seen) in [
@@ -1147,7 +1147,7 @@ async fn work_prompt_reads_llm_runner_0_10_40_receipt_samples() {
 /// turn receipt counts while run R is active and after it ended. Agent Runner
 /// can't start R while an earlier call is open, so a direct call needs no
 /// open-call read.
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn work_prompt_reads_thalamus_turn_receipt_v1_samples() {
     for (file, steps) in thalamus_turn_receipts() {
         for (step, status) in steps {

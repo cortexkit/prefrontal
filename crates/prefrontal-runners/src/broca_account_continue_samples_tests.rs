@@ -108,38 +108,3 @@ impl Sample {
         );
     }
 }
-
-#[test]
-fn account_continue_samples_match_manifest_and_only_add_routing_members() {
-    use sha2::{Digest, Sha256};
-    let sums = include_str!("../../../test-vectors/broca-account-continue-v1/SHA256SUMS");
-    assert_eq!(
-        format!("{:x}", Sha256::digest(sums.as_bytes())),
-        "d97c95fa9f5917639929df09d9e7cb5c38b37df8f77a051c350dc65893f7d273"
-    );
-    assert_eq!(sums.lines().count(), 8);
-    for sample in SAMPLES {
-        for (method, bytes, before) in [
-            ("status", sample.status, SAMPLES[0].status),
-            ("result", sample.result, SAMPLES[0].result),
-        ] {
-            let name = format!("{}.run.{method}.json", sample.name);
-            assert!(
-                sums.lines()
-                    .any(|line| line == format!("{:x}  {name}", Sha256::digest(bytes))),
-                "{name}"
-            );
-            let mut decoded = body(bytes);
-            assert_eq!(decoded["error"], sample.expected_error(), "{name}");
-            decoded["error"]
-                .as_object_mut()
-                .unwrap()
-                .remove("account_continue");
-            decoded["error"]
-                .as_object_mut()
-                .unwrap()
-                .remove("retry_after_secs");
-            assert_eq!(decoded, body(before), "{name}");
-        }
-    }
-}

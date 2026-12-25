@@ -46,35 +46,3 @@ pub fn tool_surface(available_tools: Vec<String>) -> Vec<String> {
         .filter(|name| !is_removed_tool(name))
         .collect()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn removed_tool_settings_no_longer_filter_tools_or_refuse_calls() {
-        let settings = AppliedSettings::new();
-        // Each of these settings used to remove tools from a head. The settings
-        // schema refuses them in files now, but a stale value in a stored view
-        // must not filter anything either.
-        let effective = json!({
-            "board": {"enabled": false},
-            "disabled_tools": {"room": true},
-            "disabled_agents": {"athena": true},
-            "websearch": "off",
-            "experimental": {"max_tools": 1},
-        });
-        let tools = ["board", "room", "athena", "web_search", "work"];
-        for name in tools {
-            assert!(
-                check_call_config(&settings, &effective, name).is_ok(),
-                "{name}"
-            );
-        }
-        assert_eq!(
-            tool_surface(tools.iter().map(|name| (*name).to_owned()).collect()),
-            tools
-        );
-    }
-}

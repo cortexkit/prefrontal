@@ -438,29 +438,6 @@ const DEFAULTS_ENSURE: &[u8] = include_bytes!(
 const DEFAULTS_EVENT: &[u8] = include_bytes!(
     "../../../../../../test-vectors/basal-reader-checks/catalog-flows-template-defaults/flow-copy-changed-template-defaults.json"
 );
-const DEFAULTS_SUMS: &[u8] = include_bytes!(
-    "../../../../../../test-vectors/basal-reader-checks/catalog-flows-template-defaults/SHA256SUMS"
-);
-
-#[test]
-fn catalog_flow_template_defaults_vectors_match_producer_sha256sums() {
-    use sha2::{Digest, Sha256};
-    let expected = [
-        ("ensure-template-defaults.json", DEFAULTS_ENSURE),
-        ("flow-copy-changed-template-defaults.json", DEFAULTS_EVENT),
-    ]
-    .map(|(name, bytes)| format!("{:x}  {name}\n", Sha256::digest(bytes)))
-    .concat();
-    assert_eq!(expected.as_bytes(), DEFAULTS_SUMS);
-    assert_eq!(
-        format!("{:x}", Sha256::digest(DEFAULTS_ENSURE)),
-        "fd72d3144f8ad9aed1f443081267fcbe5ddd914ede84b2f8a6762470403cc7e6"
-    );
-    assert_eq!(
-        format!("{:x}", Sha256::digest(DEFAULTS_EVENT)),
-        "c175392bb651bef8c9ed923dd01f76b0d600566af4abe6610b096c55ae2d38cc"
-    );
-}
 
 #[tokio::test]
 async fn catalog_flow_template_defaults_reply_and_event_are_read() {

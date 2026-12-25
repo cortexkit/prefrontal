@@ -756,8 +756,8 @@ impl AlfonsoCoreStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ScratchDir;
     use crate::{dev_descriptor, CoreConnection};
-    use prefrontal_test_support::ScratchDir;
     use proc_macro2::{TokenStream, TokenTree};
     use std::{fs, path::Path};
 
@@ -1320,7 +1320,7 @@ mod tests {
             "fk-scan-result",
             scratch.path().join("store.db").to_string_lossy(),
         );
-        let store = AlfonsoCoreStore::open(&descriptor).unwrap();
+        let store = crate::open_migrated_for_tests(&descriptor).unwrap();
         store.deny_sql_table_read("pragma_foreign_key_check", &DENIED);
         assert!(
             store.scan_foreign_keys().is_err(),
@@ -1358,7 +1358,7 @@ mod tests {
             "fk-scan-own-connection",
             scratch.path().join("store.db").to_string_lossy(),
         );
-        let store = std::sync::Arc::new(AlfonsoCoreStore::open(&descriptor).unwrap());
+        let store = std::sync::Arc::new(crate::open_migrated_for_tests(&descriptor).unwrap());
         // The first scan learns the store's file path from a pooled reader.
         assert_eq!(store.scan_foreign_keys().unwrap(), ForeignKeyScan::Clean);
         // A scan on a pooled reader would now be refused as a busy store.
@@ -1374,7 +1374,7 @@ mod tests {
             "fk-reader",
             scratch.path().join("store.db").to_string_lossy(),
         );
-        let store = AlfonsoCoreStore::open(&descriptor).unwrap();
+        let store = crate::open_migrated_for_tests(&descriptor).unwrap();
         let before = store.writer_access_call_count();
         store.check_foreign_keys().unwrap();
         assert_eq!(store.writer_access_call_count(), before);

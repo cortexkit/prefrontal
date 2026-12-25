@@ -161,7 +161,8 @@ async fn head_reader_board_compact_reply_survives_native_store_reopen() {
     let dir = ScratchDir::new("head-reader-board-boot");
     let path = dir.join("store.sqlite");
     let descriptor = dev_descriptor("head-reader-board-boot", path.to_string_lossy());
-    let initial = Arc::new(AlfonsoCoreStore::open_cut_release(&descriptor).unwrap());
+    let initial =
+        Arc::new(prefrontal_core_store::open_cut_migrated_for_tests(&descriptor).unwrap());
     initial
         .seed_board_boot_agent_for_tests(HEAD, SESSION, AgentRole::Head)
         .unwrap();

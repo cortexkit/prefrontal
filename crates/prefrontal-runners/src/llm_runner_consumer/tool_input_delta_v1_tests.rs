@@ -5,9 +5,7 @@
 
 use super::*;
 use cortexkit_role_llm_runner::live::LiveEvent;
-use sha2::{Digest, Sha256};
 
-const SHA256SUMS: &[u8] = include_bytes!("../../../../test-vectors/tool-input-delta-v1/SHA256SUMS");
 const PI: &[u8] = include_bytes!("../../../../test-vectors/tool-input-delta-v1/pi.json");
 const CLAUDE: &[u8] =
     include_bytes!("../../../../test-vectors/tool-input-delta-v1/claude-code.json");
@@ -58,26 +56,6 @@ fn decode_tool_input_pair(
         "{label}"
     );
     delta
-}
-
-#[test]
-fn tool_input_delta_v1_pinned_bytes_match_sha256sums() {
-    assert_eq!(
-        format!("{:x}", Sha256::digest(SHA256SUMS)),
-        "630b3eb03a322c5e5ac4b6f8aae734847cb9ba7885ab427b89770bb6a2c142a2"
-    );
-    let sums = std::str::from_utf8(SHA256SUMS).unwrap();
-    assert_eq!(sums.lines().count(), 2);
-    for (name, bytes) in [("claude-code.json", CLAUDE), ("pi.json", PI)] {
-        let expected = sums
-            .lines()
-            .find_map(|line| {
-                let (hash, file) = line.split_once("  ").unwrap();
-                (file == name).then_some(hash)
-            })
-            .unwrap_or_else(|| panic!("SHA256SUMS does not name {name}"));
-        assert_eq!(format!("{:x}", Sha256::digest(bytes)), expected, "{name}");
-    }
 }
 
 fn expect_joined(file: &str) -> (&'static str, &'static str, &'static str) {

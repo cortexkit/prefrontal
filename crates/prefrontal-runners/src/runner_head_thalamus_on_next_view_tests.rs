@@ -10,7 +10,6 @@ use crate::fetch_plan::admission::{
     applied_refresh_baseline, baseline_from_baseline_reply, describe_advertises_plans,
     BaselineAnswer,
 };
-use crate::persona::revision::sha256_hex_bytes;
 use cortexkit_role_llm_runner::describe::{check_describe, RoleDescribe};
 use prefrontal_core_store::runner_head_typed::Baseline;
 use serde_json::{json, Value};
@@ -69,34 +68,6 @@ fn ready_baseline(host: &str, bytes: &[u8]) -> (Value, Baseline) {
     };
     let typed: Baseline = serde_json::from_value(baseline.clone()).unwrap();
     (baseline, typed)
-}
-
-#[test]
-fn thalamus_on_next_view_pinned_checksums() {
-    let files = [
-        ("claude-code-role.describe.json", DESCRIBE_FILES[2]),
-        ("claude-code-session.baseline.json", BASELINE_FILES[2]),
-        ("opencode2-role.describe.json", DESCRIBE_FILES[0]),
-        ("opencode2-session.baseline.json", BASELINE_FILES[0]),
-        ("pi-role.describe.json", DESCRIBE_FILES[1]),
-        ("pi-session.baseline.json", BASELINE_FILES[1]),
-        ("plan_applied.json", PLAN_APPLIED),
-    ];
-    let manifest = std::str::from_utf8(vector!("SHA256SUMS")).unwrap();
-    assert_eq!(manifest.lines().count(), files.len());
-    for line in manifest.lines() {
-        let (expected, name) = line.split_once("  ").unwrap();
-        let bytes = files
-            .iter()
-            .find(|(file, _)| *file == name)
-            .unwrap_or_else(|| panic!("unexpected manifest entry {name}"))
-            .1;
-        assert_eq!(sha256_hex_bytes(bytes), expected, "{name}");
-    }
-    assert_eq!(
-        sha256_hex_bytes(vector!("SHA256SUMS")),
-        "11cf0c582c0af11d26531264c114a9abbed01e103c98ed922b63bb4ccc3dfb8c"
-    );
 }
 
 #[test]

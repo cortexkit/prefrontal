@@ -1148,38 +1148,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires an explicit disposable live-store clone"]
-    fn source_path_live_copy_migration_rehearsal() {
-        let path = std::env::var("ARTIFACT_MIGRATION_REHEARSAL_DB").unwrap();
-        let before = Connection::open(&path).unwrap();
-        let snapshot = |connection: &Connection| -> (i64, i64, i64) {
-            connection.query_row("SELECT (SELECT count(*) FROM artifact), (SELECT count(*) FROM artifact_blob), (SELECT COALESCE(sum(refcount),0) FROM artifact_blob)", [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))).unwrap()
-        };
-        let expected = snapshot(&before);
-        assert!(before.prepare("SELECT source_path FROM artifact").is_err());
-        drop(before);
-        let started = std::time::Instant::now();
-        let store = crate::open_production_copy(&path, crate::open_migrated_for_tests).unwrap();
-        let elapsed = started.elapsed();
-        store
-            .with_conn(|connection| {
-                assert_eq!(snapshot(connection), expected);
-                let known: i64 = connection.query_row(
-                    "SELECT count(*) FROM artifact WHERE source_path IS NOT NULL",
-                    [],
-                    |row| row.get(0),
-                )?;
-                assert_eq!(known, 0);
-                let check: String =
-                    connection.query_row("PRAGMA quick_check", [], |row| row.get(0))?;
-                assert_eq!(check, "ok");
-                Ok(())
-            })
-            .unwrap();
-        println!("full store open (including migrations): {elapsed:?}; rows/blobs/refs={expected:?}; old paths NULL; quick_check ok");
-    }
-
-    #[test]
     fn source_path_survives_reload_seal_and_dedup_without_crossing_sources() {
         let store = store("source-path");
         let digest = "a".repeat(64);

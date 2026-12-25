@@ -11486,8 +11486,6 @@ pub mod send_promote_describe_tests;
 mod session_open_refusal_tests;
 #[cfg(any(test, feature = "test-support"))]
 pub mod synthetic_host_codes_0848_tests;
-#[cfg(any(test, feature = "test-support"))]
-pub mod thalamus_describe_retract_tests;
 
 #[cfg(test)]
 mod broca_media_tests;

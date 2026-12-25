@@ -15,17 +15,6 @@ async fn run_inbox_pass_is_refused_with_diagnostics_disabled() {
     assert!(error.message.contains("diagnostic-only"), "{error:?}");
 }
 
-#[tokio::test]
-async fn retired_wake_delivery_op_is_unknown_and_unadvertised() {
-    let (handler, _) = bind_identity_tests::initialized_handler_at();
-    let state = handler.state().unwrap();
-    let op = "manager.run_wake_delivery_pass";
-    let error = state.manager.dispatch(op, json!({})).await.unwrap_err();
-    assert_eq!(error.code, "unknown_method");
-    assert!(!ManagerRuntime::handles(op));
-    assert!(!served_operations().iter().any(|row| row.name == op));
-}
-
 #[test]
 fn restart_resolves_the_remote_head_retirement_breaker_notice() {
     const KEY: &str = "remote-head-retirement:breaker";

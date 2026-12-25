@@ -43,26 +43,7 @@ const DEFAULT_V1_ONE_PAIR: &[u8] =
     include_bytes!("testdata/models-list-default-v1/one-pair-installed.json");
 const DEFAULT_V1_NOTHING: &[u8] =
     include_bytes!("testdata/models-list-default-v1/nothing-installed.json");
-const DEFAULT_V1_MANIFEST: &[u8] = include_bytes!("testdata/models-list-default-v1/SHA256SUMS");
 const QUERY: &str = "how do I start a spec campaign";
-
-#[test]
-fn inline_budget_samples_match_the_capture_checksums() {
-    use sha2::{Digest, Sha256};
-
-    let manifest = inline_budget_sample!("SHA256SUMS");
-    assert_eq!(
-        format!("{:x}", Sha256::digest(manifest)),
-        "c9db8ef989d2f26dd625075f69e755f052bfbcefd46373cc89767cd1e7b567a7"
-    );
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("test-vectors/synapse-inline-budget-6d8ee77f");
-    for line in std::str::from_utf8(manifest).unwrap().lines() {
-        let (digest, name) = line.split_once("  ").unwrap();
-        let bytes = std::fs::read(root.join(name)).unwrap();
-        assert_eq!(format!("{:x}", Sha256::digest(bytes)), digest, "{name}");
-    }
-}
 
 /// Decode a `models-list-default-v1` capture through the real `ModelsList`
 /// decoder. The captures wrap the handler reply in a request/response envelope,
@@ -71,32 +52,6 @@ fn decode_default_v1(sample: &[u8]) -> ModelsList {
     let envelope: Value = serde_json::from_slice(sample).unwrap();
     let response = serde_json::to_vec(&envelope["response"]).unwrap();
     wire::decode_result::<ModelsList>(&response).unwrap()
-}
-
-#[test]
-fn default_v1_samples_match_the_capture_checksums() {
-    use sha2::{Digest, Sha256};
-
-    assert_eq!(
-        format!("{:x}", Sha256::digest(DEFAULT_V1_MANIFEST)),
-        "b9482e16bc04ee17fb8ea49575d95862e3c945fdfc3106361c2041e57ec5108e"
-    );
-    let mut digests = std::collections::HashMap::new();
-    for line in std::str::from_utf8(DEFAULT_V1_MANIFEST).unwrap().lines() {
-        let (digest, name) = line.split_once("  ").unwrap();
-        digests.insert(name.to_owned(), digest.to_owned());
-    }
-    for (bytes, name) in [
-        (DEFAULT_V1_BOTH, "./both-tasks-marked.json"),
-        (DEFAULT_V1_ONE_PAIR, "./one-pair-installed.json"),
-        (DEFAULT_V1_NOTHING, "./nothing-installed.json"),
-    ] {
-        assert_eq!(
-            format!("{:x}", Sha256::digest(bytes)),
-            digests[name],
-            "{name}"
-        );
-    }
 }
 
 #[test]

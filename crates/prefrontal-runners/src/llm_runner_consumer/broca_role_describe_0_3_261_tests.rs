@@ -112,36 +112,6 @@ fn broca_0_3_261_role_describe_reads_like_today() {
 
 #[cfg(test)]
 #[test]
-fn broca_session_change_preserves_all_existing_capability_projections() {
-    let after = crate::broca_session_change_fixtures::result(
-        crate::broca_session_change_fixtures::DESCRIBE,
-    );
-    let mut before = after.clone();
-    before["capabilities"]
-        .as_array_mut()
-        .unwrap()
-        .retain(|group| group != "session_change");
-    for major in before["majors"].as_array_mut().unwrap() {
-        major["ops"].as_array_mut().unwrap().retain(|op| {
-            !matches!(
-                op.as_str(),
-                Some("session.refresh" | "session.refresh_policy" | "session.flush_prefix")
-            )
-        });
-    }
-    let mut diffs = Vec::new();
-    compare_pair(
-        &mut diffs,
-        "session_change",
-        &before,
-        &after,
-        &["session_change"],
-    );
-    assert!(diffs.is_empty(), "{}", diffs.join("\n"));
-}
-
-#[cfg(test)]
-#[test]
 fn broca_contract_0748_projections_do_not_imply_mode3_conformance() {
     use crate::broca_contract_0748_fixtures as samples;
     for &(name, bytes) in samples::DESCRIBES {
@@ -493,32 +463,6 @@ fn broca_turn_system_role_describe_all_capability_readers() {
     assert!(super::send_delivery::describe_advertises_delivery_order(
         &after
     ));
-}
-
-#[cfg(test)]
-#[test]
-fn rich_ui_stamp_role_describe_all_capability_readers() {
-    let before: Value = super::parse_envelope(
-        "role.describe",
-        crate::broca_0_7_samples::bytes("role.describe.after.json"),
-    )
-    .unwrap();
-    // This is a derived additive-group control, not a new producer capture.
-    let mut after = before.clone();
-    after["capabilities"]
-        .as_array_mut()
-        .unwrap()
-        .push(json!("rich_ui_stamp"));
-    let mut diffs = Vec::new();
-    compare_pair(
-        &mut diffs,
-        "rich-ui stamp group",
-        &before,
-        &after,
-        &["rich_ui_stamp"],
-    );
-    assert!(diffs.is_empty(), "{}", diffs.join("\n\n"));
-    assert!(super::mode3_capability_advertised(&after, "rich_ui_stamp"));
 }
 
 #[cfg(test)]

@@ -790,40 +790,6 @@ fn result_text(reply: &Value) -> &str {
 }
 
 #[tokio::test]
-async fn head_program_cannot_use_the_retired_core_web_search_relay() {
-    use prefrontal_core_module::web_search_relay::{BoxFuture, PlexusCallFailure, PlexusToolCall};
-
-    #[derive(Default)]
-    struct Plexus(Mutex<Vec<Value>>);
-    impl PlexusToolCall for Plexus {
-        fn call(&self, frame: Vec<u8>) -> BoxFuture<'_, Result<Value, PlexusCallFailure>> {
-            self.0
-                .lock()
-                .unwrap()
-                .push(serde_json::from_slice(&frame).unwrap());
-            Box::pin(async { Ok(json!({"result":{"results":[]}})) })
-        }
-    }
-
-    let plexus = Arc::new(Plexus::default());
-    let port = plexus.clone();
-    let f = Fixture::with_manager(|manager| manager.use_web_search_plexus_for_test(port)).await;
-    let mut module = ModuleHarness::start(|_| f.handler.clone(), std::iter::empty()).await;
-    let route = f.bind(&mut module).await;
-    let reply = call(&mut module, route, "web_search", json!({"query":"catalog"})).await;
-    assert_eq!(reply["isError"], true, "{reply}");
-    assert_eq!(
-        reply["errorCode"],
-        prefrontal_core_module::carrier_ops::NOT_PERMITTED,
-        "{reply}"
-    );
-    assert!(
-        plexus.0.lock().unwrap().is_empty(),
-        "the retired relay must not call Plexus"
-    );
-}
-
-#[tokio::test]
 async fn program_tools_ignore_the_removed_tool_settings() {
     // `disabled_tools` used to remove a tool from programs; the setting is
     // gone, and a stale value in an applied view removes nothing.

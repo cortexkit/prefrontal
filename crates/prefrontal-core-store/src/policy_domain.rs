@@ -681,7 +681,7 @@ mod tests {
             std::process::id()
         ));
         let _ = std::fs::remove_file(&path);
-        AlfonsoCoreStore::open(&dev_descriptor(
+        crate::open_migrated_for_tests(&dev_descriptor(
             &format!("policy-domain-test-{}-{serial}", std::process::id()),
             path.to_string_lossy(),
         ))

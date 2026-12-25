@@ -2600,60 +2600,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires a disposable local clone supplied by IDENTITY_PAGE_BENCH_DB"]
-    fn identity_page_clone_timing() {
-        let path = std::env::var("IDENTITY_PAGE_BENCH_DB").unwrap();
-        let mode = std::env::var("IDENTITY_PAGE_BENCH_MODE").unwrap();
-        let s = crate::open_production_copy(
-            path,
-            AlfonsoCoreStore::open_store_copy_unmigrated_for_timing,
-        )
-        .unwrap();
-        let (mut page, epoch) = s.with_read(|c| {
-            let pair = applied_pair(c)?.unwrap();
-            let agents = c.prepare("SELECT row_json FROM agent_identity_replica_agent ORDER BY agent_id")?.query_map([], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
-            let mut entries = Vec::new();
-            for (i, raw) in agents.iter().enumerate() {
-                let a: IdentityAgent = serde_json::from_str(raw).unwrap();
-                let claims = c.prepare("SELECT claim_id,agent_id,namespace_kind,namespace_key,normalized_name,name_normalization_version,display_name,claimed_at_ms,released_at_ms FROM agent_identity_replica_claim WHERE agent_id=?1 ORDER BY claim_id")?.query_map([&a.agent_id], |r| Ok(IdentityClaim { claim_id: r.get(0)?, agent_id: r.get(1)?, namespace_kind: r.get(2)?, namespace_key: r.get(3)?, normalized_name: r.get(4)?, name_normalization_version: r.get(5)?, display_name: r.get(6)?, claimed_at_ms: r.get(7)?, released_at_ms: r.get(8)? }))?.collect::<rusqlite::Result<Vec<_>>>()?;
-                entries.push(entry(pair.generation + i as i64 + 1, "agent.import", a, claims));
-            }
-            let cursor = pair.generation + entries.len() as i64;
-            let epoch = c.query_row("SELECT sync_epoch FROM agent_identity_replica_state", [], |r| r.get::<_, i64>(0))?;
-            Ok((IdentityPage { incarnation: pair.incarnation, generation: cursor, cursor, entries }, epoch))
-        }).unwrap();
-        if mode.contains("changed") {
-            page.entries
-                .iter_mut()
-                .find(|e| e.row.status == "live")
-                .unwrap()
-                .row
-                .tag
-                .push_str("-benchmark");
-        }
-        s.set_approval_observer(std::sync::Arc::new(|_| {}));
-        let before = total_changes(&s);
-        let start = std::time::Instant::now();
-        let hold = if mode.starts_with("before") {
-            full_page_apply(&s, &page, epoch, 1793901911656)
-        } else {
-            let encoded = encode_page(&page).unwrap();
-            let plan = s
-                .with_read(|c| plan_page(c, &page, &encoded, epoch))
-                .unwrap();
-            s.with_conn(|c| {
-                let acquired = std::time::Instant::now();
-                assert!(apply_page_plan(c, &page, &encoded, &plan, 1793901911656)?);
-                Ok(acquired.elapsed())
-            })
-            .unwrap()
-        };
-        let wall = start.elapsed();
-        let written = total_changes(&s) - before;
-        println!("identity-page-clone mode={mode} agents={} claims={} rows_written={written} longest_hold_ms={:.3} wall_ms={:.3}", page.entries.len(), page.entries.iter().map(|e| e.claims.len()).sum::<usize>(), hold.as_secs_f64()*1000.0, wall.as_secs_f64()*1000.0);
-    }
-
-    #[test]
     fn placement_survives_a_reopen_before_the_replica_syncs() {
         let (dir, s) = store();
         let placement = PlacementSnapshot {

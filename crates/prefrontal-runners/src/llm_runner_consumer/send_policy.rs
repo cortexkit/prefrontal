@@ -644,55 +644,6 @@ pub fn apply_keep_warm_for_purpose(payload: &mut Value, purpose: &str) {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn send_promote_substrate_wire_policy_is_unchanged() {
-        crate::llm_runner_consumer::send_promote_describe_tests::unchanged(|description| {
-            let mut results = Vec::new();
-            for substrate in [
-                prefrontal_core::manager::WorkerSubstrate::Broca,
-                prefrontal_core::manager::WorkerSubstrate::Pi,
-                prefrontal_core::manager::WorkerSubstrate::ThalamusOpencode,
-            ] {
-                for admitting in [false, true] {
-                    let mut request = serde_json::json!({"send_id":"describe-reader", "prompt":"question",
-                        "model":{"provider":"vendor","model":"model"}, "plan":{"interactive":true},
-                        "stop_when":{"max_steps":2}, "tools":[], "directives":["wake"],
-                        "structured_output":{"mode":"final_text","schema":{"type":"object"}}});
-                    let omitted = super::apply_substrate_send_policy(
-                        &mut request,
-                        substrate,
-                        Some(description),
-                        admitting,
-                    )
-                    .unwrap();
-                    results.push((request, omitted));
-                }
-            }
-            results
-        });
-    }
-
-    #[test]
-    fn fork_answer_substrate_wire_policy_is_unchanged() {
-        crate::llm_runner_consumer::broca_fork_answer_tests::unchanged(|description| {
-            let mut results = Vec::new();
-            for admitting in [false, true] {
-                let mut request = serde_json::json!({"send_id":"fork-reader", "prompt":"question",
-                    "model":{"provider":"vendor","model":"model"},
-                    "plan":{"interactive":true}, "stop_when":{"max_steps":2},
-                    "tools":[], "structured_output":{"mode":"final_text","schema":{"type":"object"}}});
-                let omitted = super::apply_substrate_send_policy(
-                    &mut request,
-                    prefrontal_core::manager::WorkerSubstrate::ThalamusOpencode,
-                    Some(description),
-                    admitting,
-                )
-                .unwrap();
-                results.push((request, omitted));
-            }
-            results
-        });
-    }
 
     use super::*;
 

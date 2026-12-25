@@ -15,8 +15,8 @@ fn quick_session_for_chat_sql() -> String {
 
 #[test]
 fn quick_session_for_chat_uses_the_unique_session_index() {
-    let scratch = prefrontal_test_support::ScratchDir::new("quick-session-chat-index");
-    let store = AlfonsoCoreStore::open(&crate::dev_descriptor(
+    let scratch = crate::ScratchDir::new("quick-session-chat-index");
+    let store = crate::open_migrated_for_tests(&crate::dev_descriptor(
         "prefrontal",
         scratch.path().join("store.db").to_string_lossy(),
     ))

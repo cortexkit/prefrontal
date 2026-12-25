@@ -154,46 +154,6 @@ fn post_lane(store: &AlfonsoCoreStore, owner: &RoomIdentity, id: &str, props: Va
         .unwrap();
 }
 
-#[test]
-#[ignore = "requires BOARD_DUE_BENCH_DB pointing to a disposable live-store clone"]
-fn board_due_live_copy_benchmark() {
-    let path = std::env::var("BOARD_DUE_BENCH_DB").unwrap();
-    assert!(path.ends_with("board-due-bench.db"));
-    let path = std::fs::canonicalize(path).unwrap();
-    let descriptor = dev_descriptor("board-due-bench", path.to_string_lossy());
-    let boot = std::time::Instant::now();
-    let store = AlfonsoCoreStore::open_cut_release(&descriptor).unwrap();
-    println!(
-        "migration_boot_ms={:.3}",
-        boot.elapsed().as_secs_f64() * 1000.0
-    );
-    let agents = store.board_agent_watch_ids().unwrap();
-    assert!(!agents.is_empty());
-    for pass in 0..5 {
-        let start = std::time::Instant::now();
-        let mut items = 0;
-        for agent in &agents {
-            let (_, state) = store
-                .board_agent_state_with_change_seq(agent, now_ms())
-                .unwrap();
-            items += state
-                .lane_blocks
-                .iter()
-                .filter_map(|lane| match lane {
-                    BoardLaneElement::Lane(lane) => Some(lane.items.len()),
-                    _ => None,
-                })
-                .sum::<usize>();
-            std::hint::black_box(state);
-        }
-        println!(
-            "board_due_read pass={pass} boards={} items={items} elapsed_ms={:.3}",
-            agents.len(),
-            start.elapsed().as_secs_f64() * 1000.0
-        );
-    }
-}
-
 fn due_item(store: &AlfonsoCoreStore, owner: &RoomIdentity) -> BoardLaneItem {
     let state = store.board_agent_show(owner, 10_000).unwrap();
     match &state.lane_blocks[0] {

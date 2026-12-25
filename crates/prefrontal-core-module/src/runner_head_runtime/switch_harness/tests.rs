@@ -56,7 +56,7 @@ impl Rig {
     }
 
     fn open(dir: &ScratchDir) -> Arc<AlfonsoCoreStore> {
-        Arc::new(AlfonsoCoreStore::open(&Self::descriptor(dir)).unwrap())
+        Arc::new(prefrontal_core_store::open_migrated_for_tests(&Self::descriptor(dir)).unwrap())
     }
 
     fn conn(&self) -> Connection {

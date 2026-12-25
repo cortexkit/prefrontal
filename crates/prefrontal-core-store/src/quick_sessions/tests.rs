@@ -1,10 +1,10 @@
 use super::*;
 
-use prefrontal_test_support::ScratchDir;
+use crate::ScratchDir;
 
 pub(super) fn fixture() -> (ScratchDir, AlfonsoCoreStore) {
     let scratch = ScratchDir::new("quick-sessions-store");
-    let store = AlfonsoCoreStore::open(&descriptor(&scratch)).unwrap();
+    let store = crate::open_migrated_for_tests(&descriptor(&scratch)).unwrap();
     (scratch, store)
 }
 

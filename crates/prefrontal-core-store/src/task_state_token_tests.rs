@@ -461,6 +461,8 @@ fn stranded_repair_prefilter_preserves_candidates_and_pagination() {
                 }
                 Ok(())
             };
+            // One transaction, so that seeding does not wait for the disk per row.
+            connection.execute_batch("BEGIN")?;
             for n in 0..500 {
                 insert(
                     &format!("history-{n:03}"),
@@ -485,6 +487,7 @@ fn stranded_repair_prefilter_preserves_candidates_and_pagination() {
             insert("unfinalized-completed", &completed, None, Some(40), "open")?;
             insert("settled", &running, None, Some(40), "done")?;
             insert("mismatch", &mismatch, Some(40), None, "open")?;
+            connection.execute_batch("COMMIT")?;
             let query = |sql: &str,
                          limit: i64,
                          cursor: Option<&str>|

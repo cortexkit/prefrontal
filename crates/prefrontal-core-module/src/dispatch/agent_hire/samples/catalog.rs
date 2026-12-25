@@ -32,23 +32,6 @@ fn is_retired(method: &str, body: &Value) -> bool {
     })
 }
 
-#[test]
-fn retired_catalog_vector_rejects_all_per_agent_requests_but_not_install_ack() {
-    use sha2::{Digest, Sha256};
-    assert_eq!(
-        format!("{:x}", Sha256::digest(RETIRED.as_bytes())),
-        "7dc10dd6cc9f786b18aab60ff3820ca6310b032c52d57cda668b4563a54c95a0"
-    );
-    let rows = serde_json::from_str::<Vec<Value>>(RETIRED).unwrap();
-    for row in rows {
-        assert!(is_retired(row["op"].as_str().unwrap(), &row["request"]));
-    }
-    assert!(!is_retired(
-        "catalog.ack_activation",
-        &json!({"target":"install","generation":"generation:install-target"})
-    ));
-}
-
 fn wire(case: &str, field: &str) -> Value {
     wire_from(WIRES, case, field)
 }

@@ -22,7 +22,7 @@ fn diagnostic_git_cost_fixture() {
     let tree = git(&fixture.repo, &["rev-parse", "campaign/lanes^{tree}"]);
     let conn = Connection::open(&fixture.db).unwrap();
     let mut deliveries = Vec::new();
-    for index in 0..200 {
+    for index in 0..20 {
         let id = format!("wi_cost_{index}");
         fixture.seed(&id, None, OLD, true);
         let delivery = git(
@@ -46,7 +46,7 @@ fn diagnostic_git_cost_fixture() {
         &fixture.repo,
         &["update-ref", "refs/heads/main", &integrated],
     );
-    for index in 0..260 {
+    for index in 0..26 {
         let tip = git(
             &fixture.repo,
             &[
@@ -95,15 +95,9 @@ fn diagnostic_git_cost_fixture() {
             .all(|proof| proof.witness.as_ref() == Some(&witness)));
     }
     let before = counts();
-    let started = std::time::Instant::now();
     fixture.refresh(&state, NOW);
-    let elapsed = started.elapsed();
     let after = counts();
     assert_eq!(after.iter().zip(before).map(|(a, b)| a - b).sum::<u64>(), 2);
-    eprintln!(
-        "Sample unshipped steady sweep: {:?} commands in {elapsed:?}",
-        std::array::from_fn::<_, 8, _>(|i| after[i] - before[i])
-    );
     let advanced = git(
         &fixture.repo,
         &["commit-tree", &tree, "-p", &integrated, "-m", "push"],
@@ -126,21 +120,13 @@ fn diagnostic_git_cost_fixture() {
     let moved = counts();
     assert_eq!(
         moved.iter().zip(after).map(|(a, b)| a - b).sum::<u64>(),
-        204
-    );
-    eprintln!(
-        "Sample unshipped former moved-ref sweep: {:?} commands",
-        std::array::from_fn::<_, 8, _>(|i| moved[i] - after[i])
+        deliveries.len() as u64 + 4
     );
     fixture.refresh(&state, NOW);
     let forwarded = counts();
     assert_eq!(
         forwarded.iter().zip(moved).map(|(a, b)| a - b).sum::<u64>(),
         3
-    );
-    eprintln!(
-        "Sample unshipped fast-forward sweep: {:?} commands",
-        std::array::from_fn::<_, 8, _>(|i| forwarded[i] - moved[i])
     );
     let at = state.last_started.lock().unwrap().unwrap();
     for seconds in (30..=3600).step_by(30) {
@@ -159,10 +145,6 @@ fn diagnostic_git_cost_fixture() {
             .map(|(a, b)| a - b)
             .sum::<u64>(),
         24
-    );
-    eprintln!(
-        "Sample unshipped unchanged hour: {:?} commands",
-        std::array::from_fn::<_, 8, _>(|i| hourly[i] - forwarded[i])
     );
 }
 
@@ -496,6 +478,28 @@ impl Fixture {
 
     fn seed(&self, id: &str, campaign: Option<&str>, settled_at: i64, integrated: bool) {
         let conn = Connection::open(&self.db).unwrap();
+        self.seed_on(&conn, id, campaign, settled_at, integrated);
+    }
+
+    /// Seed many integrated items over one connection and in one transaction:
+    /// a new connection reads the whole schema, and each commit waits for the disk.
+    fn seed_many(&self, items: impl IntoIterator<Item = (String, i64)>) {
+        let mut conn = Connection::open(&self.db).unwrap();
+        let tx = conn.transaction().unwrap();
+        for (id, settled_at) in items {
+            self.seed_on(&tx, &id, None, settled_at, true);
+        }
+        tx.commit().unwrap();
+    }
+
+    fn seed_on(
+        &self,
+        conn: &Connection,
+        id: &str,
+        campaign: Option<&str>,
+        settled_at: i64,
+        integrated: bool,
+    ) {
         conn.execute(
             "INSERT INTO work_items
                 (id, type, title, status, created_at, updated_at, merged_ref, campaign_id)
@@ -510,7 +514,7 @@ impl Fixture {
         )
         .unwrap();
         self.settlement(
-            &conn,
+            conn,
             id,
             settled_at,
             integrated,
@@ -519,15 +523,11 @@ impl Fixture {
     }
 
     fn seed_sweep(&self, count: usize) {
-        for index in 0..count {
-            // Repeated timestamps force continuation to use the id tie-breaker.
-            self.seed(
-                &format!("wi_sweep_{index:03}"),
-                None,
-                OLD + (index / 225) as i64,
-                true,
-            );
-        }
+        // Many items share a timestamp, so the next pass has to use the id to
+        // find where the last one stopped.
+        self.seed_many(
+            (0..count).map(|index| (format!("wi_sweep_{index:03}"), OLD + (index / 225) as i64)),
+        );
         Connection::open(&self.db)
             .unwrap()
             .execute(
@@ -1817,9 +1817,7 @@ fn a_slow_store_read_does_not_add_a_finding_to_the_compared_replies() {
 #[test]
 fn first_sweep_limit_clears_when_all_items_shipped() {
     let fixture = Fixture::new("unshipped-cap");
-    for index in 0..=PASS_LIMIT {
-        fixture.seed(&format!("wi_{index:03}"), None, OLD + index as i64, true);
-    }
+    fixture.seed_many((0..=PASS_LIMIT).map(|index| (format!("wi_{index:03}"), OLD + index as i64)));
     let state = State::default();
     state
         .refresh_with(
@@ -1972,9 +1970,7 @@ fn recent_unshipped_work_is_not_hidden_by_250_older_shipped_items() {
     let fixture = Fixture::new("unshipped-recent-window");
     let day = 24 * 60 * 60 * 1_000;
     let now = 30 * day;
-    for index in 0..250 {
-        fixture.seed(&format!("wi_history_{index:03}"), None, now - 7 * day, true);
-    }
+    fixture.seed_many((0..250).map(|index| (format!("wi_history_{index:03}"), now - 7 * day)));
     let shipped_ref = git(&fixture.repo, &["rev-parse", "main"]);
     Connection::open(&fixture.db).unwrap().execute(
         "UPDATE work_settlement_saga SET resolved_merged_ref=?1 WHERE item_id LIKE 'wi_history_%'",

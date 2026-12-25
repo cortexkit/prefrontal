@@ -2,12 +2,12 @@
 # One row per file: repo-relative path, line ceiling, and what the file holds.
 # The ceiling is the file's current length and only goes down. Never add a row:
 # split a file that would cross the cap instead.
-crates/prefrontal-runners/src/llm_runner_consumer/mod.rs 11752 connects worker sessions to the Broca runner
+crates/prefrontal-runners/src/llm_runner_consumer/mod.rs 11750 connects worker sessions to the Broca runner
 crates/prefrontal-ground/src/worktree.rs 12761 manages task worktree creation, hydration, and reclamation
 crates/prefrontal-base/src/worktree_runtime/runtime.rs 7245 coordinates task worktree preparation and operation slots
 crates/prefrontal-core-module/src/dispatch.rs 9366 routes wire operations to their domain handlers
 crates/prefrontal-core-module/src/main.rs 8350 wires the core module and admits requests before dispatch
 crates/prefrontal-core-module/src/manager_runtime.rs 15022 holds ManagerRuntime's fields, constructors and manager-op dispatch
 crates/prefrontal-core-store/src/consult.rs 6376 stores consult attempts, validation runs, and snapshots
-crates/prefrontal-core-store/src/rooms.rs 9856 persists room mutations, deadlines, and flow boards
+crates/prefrontal-core-store/src/rooms.rs 9791 persists room mutations, deadlines, and flow boards
 crates/prefrontal-core-store/src/work_graph.rs 7362 stores work dependencies, execution state, and campaign dispatch

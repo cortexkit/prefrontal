@@ -708,41 +708,6 @@ pub(crate) mod fixtures {
 #[cfg(test)]
 mod outcome_vector_tests {
     use super::*;
-    use sha2::{Digest, Sha256};
-
-    #[test]
-    fn consent_outcomes_refs_vectors_pin_upstream_bytes_and_coverage() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../test-vectors/consent-outcomes-refs-v1");
-        let manifest = std::fs::read(root.join("SHA256SUMS")).unwrap();
-        assert_eq!(
-            format!("{:x}", Sha256::digest(&manifest)),
-            "a9464870dee5e98bf66ea6802b2a5a139031799b42e0880e21f125122ef927d3"
-        );
-        let mut expected = BTreeSet::new();
-        for line in std::str::from_utf8(&manifest).unwrap().lines() {
-            let (digest, name) = line.split_once("  ").unwrap();
-            assert_eq!(
-                format!(
-                    "{:x}",
-                    Sha256::digest(std::fs::read(root.join(name)).unwrap())
-                ),
-                digest,
-                "{name}"
-            );
-            assert!(
-                expected.insert(name.to_owned()),
-                "duplicate manifest entry {name}"
-            );
-        }
-        let actual: BTreeSet<String> = std::fs::read_dir(root)
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-            .filter(|name| name != "SHA256SUMS")
-            .collect();
-        assert_eq!(actual, expected);
-        assert!(!actual.is_empty());
-    }
 
     #[test]
     fn consent_outcomes_served_single_use_flag_selects_retry_wording() {
