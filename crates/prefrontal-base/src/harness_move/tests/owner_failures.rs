@@ -139,6 +139,10 @@ async fn an_undo_goes_on_when_the_new_chat_cannot_be_deleted() {
         assert!(!f.held());
         f.no_call();
         assert_refusal(&f, SwitchCall::Import, "broca");
+        assert_eq!(
+            f.app().stopped.unwrap().message,
+            "Model Runner refused a step of the move, so nothing moved. The Fonso goes on where it was."
+        );
         let left = f.store.list_runner_session_releases().unwrap();
         assert_eq!(left.len(), 1);
         assert_eq!(left[0].session_id, request.destination.session);
@@ -165,6 +169,10 @@ async fn owner_refusals_during_abort_and_after_cutover_hold_and_notify() {
     assert_eq!(f.row().state, SwitchState::Stuck);
     assert!(f.held());
     assert_refusal(&f, SwitchCall::AbortSource, "thalamus-harness");
+    assert_eq!(
+        f.app().stopped.unwrap().message,
+        "Third-Party Harnesses refused a step of the move, so the move couldn't finish."
+    );
     let abort = f.app().abort.unwrap();
     assert_eq!(abort.reason.detail.unwrap()["call"], "freeze");
 
@@ -227,6 +235,10 @@ async fn route_open_refusal_logs_each_minute_and_rolls_back_after_ten_minutes() 
     assert!(!f.held());
     let stopped = f.app().stopped.unwrap();
     assert_eq!(stopped.code, SwitchStopCode::OwnerUnreachable);
+    assert_eq!(
+        stopped.message,
+        "Third-Party Harnesses didn't answer for ten minutes, so nothing moved. The Fonso goes on where it was."
+    );
     assert_eq!(
         stopped.detail.unwrap(),
         json!({

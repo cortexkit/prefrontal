@@ -6,8 +6,32 @@ use serde_json::json;
 
 const WARN_INTERVAL: Duration = Duration::from_secs(60);
 const UNREACHABLE_AFTER: Duration = Duration::from_secs(600);
-const OWNER_STOP_MESSAGE: &str =
-    "A module the move needs failed or stopped answering, so the move stopped.";
+
+/// Why the switch stopped, for the person. The owner's own words are in the
+/// stop's detail, because they are often technical.
+fn owner_stop_message(module: &str, code: SwitchStopCode, path: Path) -> String {
+    let title = match module {
+        "broca" => "Model Runner",
+        "thalamus-harness" => "Third-Party Harnesses",
+        "magic-context" => "Magic Context",
+        AFT_MODULE => "Code Tools",
+        "prefrontal" => "Agent Coordination",
+        module => module,
+    };
+    let happened = match code {
+        SwitchStopCode::OwnerUnreachable => format!("{title} didn't answer for ten minutes"),
+        SwitchStopCode::OwnerReplyUnreadable => {
+            format!("{title} gave an answer that this version of CortexKit can't read")
+        }
+        _ => format!("{title} refused a step of the move"),
+    };
+    match path {
+        Path::Forward => {
+            format!("{happened}, so nothing moved. The Fonso goes on where it was.")
+        }
+        Path::Abort | Path::Postpoint => format!("{happened}, so the move couldn't finish."),
+    }
+}
 
 #[derive(Default)]
 pub(super) struct CallHealth {
@@ -188,7 +212,7 @@ impl Driver<'_> {
             }
             CallFailure::OwnerRefused { code, message } => (
                 SwitchStopCode::OwnerRefused,
-                OWNER_STOP_MESSAGE.into(),
+                owner_stop_message(module, SwitchStopCode::OwnerRefused, path),
                 json!({ "module": module, "call": call, "code": code, "message": message }),
             ),
             CallFailure::RefusedForNow {
@@ -202,7 +226,7 @@ impl Driver<'_> {
             ),
             CallFailure::UnreadableReply => (
                 SwitchStopCode::OwnerReplyUnreadable,
-                OWNER_STOP_MESSAGE.to_owned(),
+                owner_stop_message(module, SwitchStopCode::OwnerReplyUnreadable, path),
                 json!({ "module": module, "call": call, "code": "owner_reply_unreadable" }),
             ),
         };
@@ -311,7 +335,11 @@ impl Driver<'_> {
             self.id,
             progress(&row).step,
             SwitchStopCode::OwnerUnreachable,
-            OWNER_STOP_MESSAGE,
+            &owner_stop_message(
+                owner_module(&row, call),
+                SwitchStopCode::OwnerUnreachable,
+                Path::Forward,
+            ),
             &detail,
             settled,
             not_dispatched,
