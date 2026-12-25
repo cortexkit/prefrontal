@@ -578,3 +578,7 @@ fn tool_call_with_step_start(mut part: CanonicalPart, step_at: Option<i64>) -> C
     }
     part
 }
+
+#[cfg(test)]
+#[path = "broca_tool_error_code_tests.rs"]
+mod broca_tool_error_code_tests;
