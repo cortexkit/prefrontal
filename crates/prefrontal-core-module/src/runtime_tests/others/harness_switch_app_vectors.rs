@@ -859,6 +859,55 @@ const LISTED_UNDO_HISTORY: &[&str] = &[
     "switch-status-watch.json",
 ];
 
+/// A module refused a step. The sentences are the driver's
+/// (`harness_move/driver/owner.rs`), whose tests hold them as well.
+fn capture_refused_step(samples: &mut Samples) {
+    for undone in [true, false] {
+        let (handler, _) = initialized_handler_at();
+        let state = handler.state().unwrap();
+        let store = &state.store;
+        seed_source(store, "opencode2");
+        begin(store, "claude-code");
+        reach_wrap_up(store);
+        advance(store, SwitchStep::WrapUp, SwitchStep::Translate);
+        let refused = SwitchStopCode::OwnerRefused;
+        if undone {
+            assert!(store
+                .begin_app_runner_head_switch_owner_abort(
+                    ID,
+                    SwitchStep::Translate,
+                    refused,
+                    "Third-Party Harnesses refused a step of the move, so nothing moved. The Fonso goes on where it was.",
+                    &json!({"module": "thalamus-harness", "call": SwitchCall::Translate,
+                        "code": "invalid_params", "message": "no such model"}),
+                    Some(SwitchCall::Translate),
+                    false,
+                    AT + 2,
+                )
+                .unwrap());
+            assert!(store.abort_runner_head_switch(ID, AT + 3).unwrap());
+            samples.status("status-aborted-step-refused", store);
+        } else {
+            advance(store, SwitchStep::Translate, SwitchStep::Check);
+            enter_postpoint(store);
+            advance(store, SwitchStep::CodeHistory, SwitchStep::MoveMemory);
+            assert!(store
+                .mark_app_runner_head_switch_stuck_with_detail(
+                    ID,
+                    refused,
+                    "Magic Context refused a step of the move, so the move couldn't finish.",
+                    Some(
+                        &json!({"module": "magic-context", "call": SwitchCall::MoveRun,
+                        "code": "history_changed", "message": "the old chat has newer messages"})
+                    ),
+                    AT + 4,
+                )
+                .unwrap());
+            samples.status("status-stuck-step-refused", store);
+        }
+    }
+}
+
 async fn capture_app_replies() -> Samples {
     let mut samples = Samples::default();
     capture_start(&mut samples).await;

@@ -196,6 +196,7 @@ async fn harness_switch_sealed_real_handler_samples() {
     capture_stopped_seal(&mut samples);
     capture_leave(&mut samples);
     capture_without_memory(&mut samples);
+    capture_refused_step(&mut samples);
     let mut copies = capture_app_replies().await.0;
     copies.retain(|name, _| LISTED_UNDO_HISTORY.contains(&name.as_str()));
     samples.0.extend(copies);

@@ -37,6 +37,17 @@ step; `status-code-history.json` is the moment of the copy.
 - `status-leave.json`: the new chat runs; the old session is being closed.
 - `status-sealed-done.json`: finished.
 
+A part of CortexKit can refuse a step, not answer for ten minutes, or give an
+answer that this version can't read. `stopped.code` is then `owner_refused`,
+`owner_unreachable` or `owner_reply_unreadable`, `stopped.message` names the part
+and says what becomes of the Fonso, and `stopped.detail` has the part's own words
+in `message`, which are often technical. Show the first, and the second only on
+request.
+
+- `status-aborted-step-refused.json`: refused before anything moved, so the move
+  was undone.
+- `status-stuck-step-refused.json`: refused after the point of no return.
+
 ## `agent.switch_harness`
 
 - `start-invalid-params.json`: a harness that doesn't exist. The v1 file of this
