@@ -154,6 +154,8 @@ class CIWorkflows(unittest.TestCase):
         self.assertIn("if-no-files-found: error", upload)
         self.assertIn("compression-level: 0", upload)
         self.assertIn("retention-days: 1", upload)
+        # The documentation tests reuse the archive's libraries.
+        self.assertLess(build.index("cargo nextest archive"), build.index("run: cargo test --locked --workspace --doc\n"))
         self.assertIn("stat -c %s", build)
         self.assertIn('tee -a "$GITHUB_STEP_SUMMARY"', build)
         self.assertIn("fallocate -l 8G /ci-swapfile", build)
@@ -161,7 +163,7 @@ class CIWorkflows(unittest.TestCase):
         self.assertIn("sleep 60", build)
         for fixture in ("mkfs.xfs -q -m reflink=1", 'echo "TMPDIR=/mnt/reflink"', "scripts/ci/install-nats-server.sh", "bun install --frozen-lockfile"):
             self.assertIn(fixture, run)
-        for check in ("cargo fmt --all -- --check", "scripts/unreachable-modules.py", "cargo test --locked --workspace --doc", "scripts/tests/test_deploy_config.py", "scripts/harness-boundary.py --lane rust"):
+        for check in ("cargo fmt --all -- --check", "scripts/unreachable-modules.py", "scripts/tests/test_deploy_config.py", "scripts/harness-boundary.py --lane rust"):
             self.assertIn(check, checks)
 
     def test_partial_reruns_reuse_unexpired_artifacts_and_replace_only_their_own(self):
@@ -466,7 +468,7 @@ class CIWorkflows(unittest.TestCase):
             self.assertLess(job.index("dtolnay/rust-toolchain@"), job.index("uses: Swatinem/rust-cache@"))
         self.assertNotIn("save-if: false", step_using(lanes["rust-build"], "Swatinem/rust-cache@"))
         # rust-checks restores rust-build's cache but doesn't save its own: its
-        # doctest and binary build made the post-step save run out of disk.
+        # binary build made the post-step save run out of disk.
         self.assertIn("save-if: false", step_using(lanes["rust-checks"], "Swatinem/rust-cache@"))
 
     def test_workspace_install_is_not_repeated(self):
