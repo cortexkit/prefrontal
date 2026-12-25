@@ -3,11 +3,13 @@
 
 import argparse
 from collections import defaultdict, deque
+from concurrent.futures import ProcessPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass
 from hashlib import sha256
 import ipaddress
 import json
+import multiprocessing
 import os
 from pathlib import Path
 import re
@@ -19,6 +21,7 @@ from urllib.parse import unquote, urlsplit
 POLICY = "scripts/check-public-tree"
 EXCEPTIONS = POLICY + ".exceptions"
 REGULAR = {b"100644", b"100755"}
+PATHS_PER_PROCESS = 100
 OID = re.compile(rb"(?:[0-9a-f]{40}|[0-9a-f]{64})")
 CARRIED = (".cortexkit/internal-docs", ".cortexkit/scripts")
 PUBLIC_LAYOUT = (
@@ -685,16 +688,13 @@ def captured_data(path):
             or Path(path).suffix.lower() in {".json", ".jsonl", ".txt", ".log", ".sql"})
 
 
-def scan(entries, read, rules, exceptions, in_scope):
-    selected = sorted(path for path in entries if in_scope(path))
-    findings = set(check_ignores(entries, read, selected))
-    links = {
-        path: decode(read(entry)) for path, entry in entries.items() if entry.mode == b"120000"
-    }
+def scan_files(paths, entries, read, rules, exceptions, links):
+    """What the content and the names of these files show, to be merged with other files' results."""
+    findings = set()
     used = set()
     contextual_values = set()
     displays = {}
-    for path in selected:
+    for path in paths:
         entry = entries[path]
         # Captures can contain IDs copied from live stores and logs; authored
         # code and prose use IDs as placeholders. Known private names still
@@ -742,6 +742,42 @@ def scan(entries, read, rules, exceptions, in_scope):
                             used.add(key)
                             continue
                     findings.add((category, path, line_no))
+    return findings, used, contextual_values, displays
+
+
+def scan_share(*share):
+    # Each process needs its own `git cat-file`.
+    paths, entries, rules, exceptions, links = share
+    with blob_reader() as read:
+        return scan_files(paths, entries, read, rules, exceptions, links)
+
+
+def scan(entries, read, rules, exceptions, in_scope):
+    selected = sorted(path for path in entries if in_scope(path))
+    findings = set(check_ignores(entries, read, selected))
+    links = {
+        path: decode(read(entry)) for path, entry in entries.items() if entry.mode == b"120000"
+    }
+    # The whole tree takes one processor half a minute, and no file depends on
+    # another, so the processors share a large tree.
+    shares = min(os.cpu_count() or 1, len(selected) // PATHS_PER_PROCESS)
+    if shares > 1 and "fork" in multiprocessing.get_all_start_methods():
+        with ProcessPoolExecutor(shares, mp_context=multiprocessing.get_context("fork")) as pool:
+            running = [
+                pool.submit(scan_share, selected[first::shares], entries, rules, exceptions, links)
+                for first in range(shares)
+            ]
+            results = [share.result() for share in running]
+    else:
+        results = [scan_files(selected, entries, read, rules, exceptions, links)]
+    used = set()
+    contextual_values = set()
+    displays = {}
+    for share_findings, share_used, share_values, share_displays in results:
+        findings |= share_findings
+        used |= share_used
+        contextual_values |= share_values
+        displays |= share_displays
     for path, category in exceptions.keys() - used:
         # Without the private deny list, a deny-list exception has nothing to
         # match, so it isn't stale; CI runs this public-only scan.

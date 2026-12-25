@@ -395,6 +395,21 @@ class PublicTreeTests(unittest.TestCase):
         self.git("add", "--", POLICY + ".exceptions.json")
         self.gate("--index", error="policy-read")
 
+    def test_processors_that_share_a_large_tree_report_everything(self):
+        address = ".".join(["203", "0", "114", "7"])
+        for number in range(240):
+            self.put(f"docs/{number:03}.txt", f"text\nThe server is {address}\n" if number % 40 == 7 else "text\n")
+        excepted = self.repo / "docs/007.txt"
+        self.put(POLICY + ".exceptions.json", json.dumps([
+            {"path": "docs/007.txt", "category": "ip", "reason": "An address in one share of the files",
+             "sha256": hashlib.sha256(excepted.read_bytes()).hexdigest()},
+        ]))
+        self.commit()
+        self.gate(hits=[f"ip docs/{number:03}.txt:2" for number in range(47, 240, 40)], forbidden=[address])
+        missing = "a" * len(self.git("rev-parse", "HEAD").strip())
+        self.git("update-index", "--add", "--cacheinfo", f"100644,{missing},docs/120.txt")
+        self.gate("--index", error="blob-read")
+
 
 if __name__ == "__main__":
     unittest.main()
