@@ -433,7 +433,7 @@ async fn a_fonso_whose_persona_needs_the_module_waits_for_the_person() {
     assert_eq!(
         state().unwrap(),
         json!({"state":"waiting","code":"not_allowed","text":
-            "This Fonso needs the module key-guard, and you haven't allowed it in your chats. You can change that on the Permissions page."})
+            "This Fonso needs key-guard, and you haven't allowed it in your chats. You can change that on the Permissions page."})
     );
     // Another refresh, as after a restart, leaves it held.
     chat.refresh().await;

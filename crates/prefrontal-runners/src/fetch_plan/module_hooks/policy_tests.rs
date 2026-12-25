@@ -294,7 +294,7 @@ fn a_persona_s_need_is_missing_only_for_the_person_s_answer() {
     assert_eq!(missing.reason, Some(UnservedReason::NotAllowed));
     assert_eq!(
         missing.message(),
-        "This Fonso needs the module key-guard, and you haven't allowed it in your chats. You can change that on the Permissions page."
+        "This Fonso needs key-guard, and you haven't allowed it in your chats. You can change that on the Permissions page."
     );
     assert!(policy
         .missing_permission(&modules, "other:mask_keys/v1")
@@ -313,7 +313,7 @@ fn a_persona_s_need_is_missing_only_for_the_person_s_answer() {
     let missing = policy.missing_permission(&modules, tag).unwrap();
     assert_eq!(
         missing.message(),
-        "This Fonso needs the module key-guard in its chat. Allow it on the card in Approvals."
+        "This Fonso needs key-guard in its chat. Allow it on the card in Approvals."
     );
     assert_eq!(
         missing.detail(),

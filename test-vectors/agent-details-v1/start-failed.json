@@ -18,10 +18,10 @@
       "start_folder": "/work/hire-app/project",
       "status": {
         "code": "start_failed",
-        "detail": "A capability this Fonso's persona requires isn't served by any module on this computer, so its plan can't be built. The team-rules module offers it but doesn't answer right now.",
+        "detail": "It needs team-rules, which isn't answering right now.",
         "retrying": true,
         "state": "failed",
-        "text": "Couldn't start its chat. A capability this Fonso's persona requires isn't served by any module on this computer, so its plan can't be built. The team-rules module offers it but doesn't answer right now. It's tried again automatically."
+        "text": "Couldn't start its chat. It needs team-rules, which isn't answering right now. CortexKit tries again by itself."
       },
       "statusHistory": [],
       "supervisorAgentId": "agent_00000002",

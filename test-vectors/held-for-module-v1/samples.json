@@ -37,7 +37,7 @@
         "status": {
           "code": "not_allowed",
           "state": "waiting",
-          "text": "This Fonso needs the module key-guard, and you haven't allowed it in your chats. You can change that on the Permissions page."
+          "text": "This Fonso needs key-guard, and you haven't allowed it in your chats. You can change that on the Permissions page."
         },
         "statusHistory": [],
         "timeline": {
@@ -143,7 +143,7 @@
           "card_id": "el_00000000000000000001",
           "code": "waiting_for_permission",
           "state": "waiting",
-          "text": "This Fonso needs the module key-guard in its chat. Allow it on the card in Approvals."
+          "text": "This Fonso needs key-guard in its chat. Allow it on the card in Approvals."
         },
         "statusHistory": [],
         "timeline": {
@@ -187,7 +187,7 @@
             "status": {
               "code": "not_allowed",
               "state": "waiting",
-              "text": "This Fonso needs the module key-guard, and you haven't allowed it in your chats. You can change that on the Permissions page."
+              "text": "This Fonso needs key-guard, and you haven't allowed it in your chats. You can change that on the Permissions page."
             },
             "unreadNoticeCount": 1,
             "waitingModulesKnown": false,
@@ -281,7 +281,7 @@
               "card_id": "el_00000000000000000001",
               "code": "waiting_for_permission",
               "state": "waiting",
-              "text": "This Fonso needs the module key-guard in its chat. Allow it on the card in Approvals."
+              "text": "This Fonso needs key-guard in its chat. Allow it on the card in Approvals."
             },
             "unreadNoticeCount": 1,
             "waitingModulesKnown": false,

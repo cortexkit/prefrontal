@@ -3,7 +3,7 @@ use prefrontal_core_store::hire_request::HireReply;
 use super::catalog::{deferred_details_status, deferred_operator_hire, publish_persona};
 use super::*;
 
-const UNSERVED: &str = "A capability this Fonso's persona requires isn't served by any module on this computer, so its plan can't be built. The team-rules module offers it but doesn't answer right now.";
+const UNSERVED: &str = "It needs team-rules, which isn't answering right now.";
 const LATE: &str = "The team-rules module didn't answer in time.";
 
 /// The first Fonso of a project fails to start because of a module its persona
@@ -77,19 +77,19 @@ async fn a_deferred_start_says_which_module_held_it_until_it_fails_otherwise() {
             RunnerReply::CapabilityUnserved,
             "start_failed",
             Some(UNSERVED),
-            format!("Couldn't start its chat. {UNSERVED} It's tried again automatically."),
+            format!("Couldn't start its chat. {UNSERVED} CortexKit tries again by itself."),
         ),
         (
             RunnerReply::ProviderLate,
             "start_failed",
             Some(LATE),
-            format!("Couldn't start its chat. {LATE} It's tried again automatically."),
+            format!("Couldn't start its chat. {LATE} CortexKit tries again by itself."),
         ),
         (
             RunnerReply::RefuseStart,
             "start_failed",
             None,
-            "Couldn't start its chat. It's tried again automatically.".to_owned(),
+            "Couldn't start its chat. CortexKit tries again by itself.".to_owned(),
         ),
     ] {
         now = sample_runner::resume_deferred(f.manager(), &checks, runner, &mut retries, now)
@@ -138,7 +138,7 @@ async fn a_failed_direct_start_shows_in_the_fleet_and_in_the_details() {
     let failed = hire("failed", RunnerReply::CapabilityUnserved).await;
     let agent = failed["agent_id"].as_str().unwrap();
     let expected = json!({"state":"failed","code":"start_failed","retrying":true,"detail":UNSERVED,
-        "text":format!("Couldn't start its chat. {UNSERVED} It's tried again automatically.")});
+        "text":format!("Couldn't start its chat. {UNSERVED} CortexKit tries again by itself.")});
 
     let view = f.manager().fleet_view();
     view.refresh_now().await;

@@ -176,7 +176,7 @@ async fn hooks_that_cannot_be_planned_refuse_the_plan_with_their_reason() {
                     })
                     .await,
                 detail("not_installed"),
-                "No module on this computer offers it.",
+                "It needs a module that isn't installed on this computer.",
             );
             assert_refused(
                 &head
@@ -186,17 +186,17 @@ async fn hooks_that_cannot_be_planned_refuse_the_plan_with_their_reason() {
                     })
                     .await,
                 detail("runner_has_no_hooks"),
-                "The Fonso's runner can't run a module's checks.",
+                "It needs checks that the program running its chat can't do.",
             );
             assert_refused(
                 &head.refused(with(Declares::Refuses)).await,
                 detail("declaration_refused"),
-                "The team-rules module offers it but refused to say what it checks.",
+                "It needs team-rules, which refused to say what it checks.",
             );
             assert_refused(
                 &head.refused(with(Declares::Answer(declaration(&[])))).await,
                 detail("nothing_declared"),
-                "The team-rules module offers it but declares no checks for this kind of session.",
+                "It needs team-rules, which has no checks for this kind of chat.",
             );
             for unusable in [json!({}), declaration(&[json!({"hook":"x"})])] {
                 let error = head.refused(with(Declares::Answer(unusable))).await;
@@ -219,7 +219,7 @@ async fn hooks_that_cannot_be_planned_refuse_the_plan_with_their_reason() {
                     })
                     .await,
                 detail("hook_not_run"),
-                "The team-rules module offers it, but the Fonso's runner doesn't run one of its checks.",
+                "It needs team-rules, but the program running its chat leaves out one of its checks.",
             );
             assert_eq!(
                 before.elapsed(),
@@ -235,7 +235,7 @@ async fn hooks_that_cannot_be_planned_refuse_the_plan_with_their_reason() {
                 assert_refused(
                     &head.refused(with(declares)).await,
                     detail,
-                    "The team-rules module offers it but doesn't answer right now. Try again in a minute.",
+                    "It needs team-rules, which isn't answering right now. Try again in a minute.",
                 );
                 if starting {
                     assert_eq!(before.elapsed(), Duration::from_secs(75));
@@ -308,7 +308,7 @@ async fn a_plan_with_the_hooks_meets_the_capability_and_changes_no_tool() {
 
 #[tokio::test]
 async fn an_unmet_tool_capability_refuses_an_untouched_fonso() {
-    let not_installed = "No module on this computer offers it.";
+    let not_installed = "It needs a module that isn't installed on this computer.";
     for head in [
         untouched(&[TOOL_TAG]).await,
         untouched_private(TOOL_TAG).await,
@@ -590,12 +590,12 @@ async fn a_worker_that_acts_on_files_needs_the_hooks_of_its_fonso() {
         assert_refused(
             &refused(compose(None, tools, worker, None, PRE_TOOL).await),
             detail("not_installed"),
-            "No module on this computer offers it.",
+            "It needs a module that isn't installed on this computer.",
         );
         assert_refused(
             &refused(compose(rules(checks()), tools, worker, None, StepHooks::default()).await),
             detail("runner_has_no_hooks"),
-            "The Fonso's runner can't run a module's checks.",
+            "It needs checks that the program running its chat can't do.",
         );
     }
     let nothing = || rules(Declares::Answer(declaration(&[])));

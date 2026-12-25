@@ -76,8 +76,8 @@ fn reason(failure: &HireFailure) -> String {
 
 fn advice(code: &str, retrying: bool) -> &'static str {
     match (code, retrying) {
-        ("model_not_offered", true) => "It's tried again automatically. If the model is gone for good, retire this Fonso and hire it with another one.",
-        (_, true) => "It's tried again automatically.",
+        ("model_not_offered", true) => "CortexKit tries again by itself. If the model is gone for good, retire this Fonso and hire it with another one.",
+        (_, true) => "CortexKit tries again by itself.",
         ("runner_unsupported" | "harness_not_supported", false) => "Update it, then retire this Fonso and hire it again.",
         (_, false) => "Retire this Fonso and hire it again.",
     }
@@ -101,7 +101,7 @@ mod tests {
     #[test]
     fn the_advice_follows_from_the_code_and_whether_core_goes_on() {
         for (code, detail, retrying, expected) in [
-            ("start_failed", None, true, "Couldn't start its chat. It's tried again automatically."),
+            ("start_failed", None, true, "Couldn't start its chat. CortexKit tries again by itself."),
             (
                 "start_failed",
                 Some("The team-rules module didn't answer in time."),
@@ -112,7 +112,7 @@ mod tests {
                 "model_not_offered",
                 None,
                 true,
-                "Couldn't start its chat: the model isn't offered on this computer any more. It's tried again automatically. If the model is gone for good, retire this Fonso and hire it with another one.",
+                "Couldn't start its chat: the model isn't offered on this computer any more. CortexKit tries again by itself. If the model is gone for good, retire this Fonso and hire it with another one.",
             ),
             (
                 "model_not_offered",
@@ -136,13 +136,13 @@ mod tests {
                 "note_failed",
                 None,
                 true,
-                "Its chat started, but its first message couldn't be sent. It's tried again automatically.",
+                "Its chat started, but its first message couldn't be sent. CortexKit tries again by itself.",
             ),
             (
                 "note_failed",
                 Some("The team-rules module didn't answer in time."),
                 true,
-                "Its chat started, but its first message couldn't be sent. The team-rules module didn't answer in time. It's tried again automatically.",
+                "Its chat started, but its first message couldn't be sent. The team-rules module didn't answer in time. CortexKit tries again by itself.",
             ),
         ] {
             assert_eq!(text(code, detail, retrying), expected);

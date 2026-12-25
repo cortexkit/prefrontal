@@ -83,19 +83,20 @@ impl UnservedReason {
         matches!(self, Self::WaitingForPermission | Self::NotAllowed)
     }
 
+    /// What a person reads. A model reads it after [`UNSERVED`].
     fn sentence(self, module: &str) -> String {
         match self {
-            Self::NotInstalled => "No module on this computer offers it.".into(),
-            Self::RunnerHasNoHooks => "The Fonso's runner can't run a module's checks.".into(),
-            Self::NotAnswering => format!("The {module} module offers it but doesn't answer right now."),
-            Self::DeclarationRefused => format!("The {module} module offers it but refused to say what it checks."),
-            Self::NothingDeclared => format!("The {module} module offers it but declares no checks for this kind of session."),
-            Self::AnswerUnusable => format!("The {module} module offers it, but its description of its own checks is faulty, so nobody can tell what it checks. Only another version of the module changes that."),
-            Self::RunnerLacksGroup => format!("The {module} module offers it, but needs something that the Fonso's runner can't do. A newer version of that runner can change that."),
-            Self::DeclaresLess => format!("The {module} module checks less now than when this session started, so the session keeps the plan it has."),
-            Self::HookNotRun => format!("The {module} module offers it, but the Fonso's runner doesn't run one of its checks."),
-            Self::WaitingForPermission => format!("This Fonso needs the module {module} in its chat. Allow it on the card in Approvals."),
-            Self::NotAllowed => format!("This Fonso needs the module {module}, and you haven't allowed it in your chats. You can change that on the Permissions page."),
+            Self::NotInstalled => "It needs a module that isn't installed on this computer.".into(),
+            Self::RunnerHasNoHooks => "It needs checks that the program running its chat can't do.".into(),
+            Self::NotAnswering => format!("It needs {module}, which isn't answering right now."),
+            Self::DeclarationRefused => format!("It needs {module}, which refused to say what it checks."),
+            Self::NothingDeclared => format!("It needs {module}, which has no checks for this kind of chat."),
+            Self::AnswerUnusable => format!("It needs {module}, whose description of its own checks is faulty. Only another version of {module} changes that."),
+            Self::RunnerLacksGroup => format!("It needs {module}, which needs something that the program running its chat can't do. A newer version of that program can change that."),
+            Self::DeclaresLess => format!("The module {module} checks less now than when this chat started, so the chat keeps the setup it has."),
+            Self::HookNotRun => format!("It needs {module}, but the program running its chat leaves out one of its checks."),
+            Self::WaitingForPermission => format!("This Fonso needs {module} in its chat. Allow it on the card in Approvals."),
+            Self::NotAllowed => format!("This Fonso needs {module}, and you haven't allowed it in your chats. You can change that on the Permissions page."),
         }
     }
 
@@ -176,7 +177,12 @@ impl Unserved {
 
     /// What a caller that tries again itself reads.
     pub fn message(&self) -> String {
-        let reason = self.reason_text();
+        let reason = match self.reason {
+            Some(reason) if !reason.is_permission() && !self.is_allowed_module() => {
+                format!("{UNSERVED} {}", self.reason_text())
+            }
+            _ => self.reason_text(),
+        };
         if self.retryable() {
             format!("{reason} Try again in a minute.")
         } else {
@@ -184,21 +190,23 @@ impl Unserved {
         }
     }
 
-    /// The message without its advice, for a person who is told separately
-    /// whether Prefrontal tries the start again.
+    /// The reason alone, for a person who is told separately whether Prefrontal
+    /// tries the start again.
     pub fn reason_text(&self) -> String {
         let module = self.module.as_deref().unwrap_or_default();
         match self.reason {
-            Some(reason) if reason.is_permission() => reason.sentence(module),
-            Some(reason)
-                if super::module_hooks::policy::module_of_required_tag(&self.capability)
-                    .is_some() =>
-            {
-                reason.allowed_module_sentence(module)
+            Some(reason) if reason.is_permission() || !self.is_allowed_module() => {
+                reason.sentence(module)
             }
-            Some(reason) => format!("{UNSERVED} {}", reason.sentence(module)),
+            Some(reason) => reason.allowed_module_sentence(module),
             None => UNSERVED.to_owned(),
         }
+    }
+
+    /// The chat needs the module because the person allowed it, not because its
+    /// persona asks for it.
+    fn is_allowed_module(&self) -> bool {
+        super::module_hooks::policy::module_of_required_tag(&self.capability).is_some()
     }
 
     /// What a person reads when a quick session doesn't start, and a model when

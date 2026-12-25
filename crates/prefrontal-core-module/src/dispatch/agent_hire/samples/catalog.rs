@@ -1052,11 +1052,11 @@ async fn assert_deferred_waiting(f: &Fixture, agent: &str, code: &str) {
     assert!(status.get("detail").is_none(), "{status}");
     let text = match code {
         "folder_not_approved" => {
-            "Couldn't start its chat: the start folder isn't approved for this project. It's tried again automatically."
+            "Couldn't start its chat: the start folder isn't approved for this project. CortexKit tries again by itself."
         }
-        "model_not_offered" => "Couldn't start its chat: the model isn't offered on this computer any more. It's tried again automatically. If the model is gone for good, retire this Fonso and hire it with another one.",
+        "model_not_offered" => "Couldn't start its chat: the model isn't offered on this computer any more. CortexKit tries again by itself. If the model is gone for good, retire this Fonso and hire it with another one.",
         "runner_busy" => {
-            "Couldn't start its chat: the program that runs it is busy. It's tried again automatically."
+            "Couldn't start its chat: the program that runs it is busy. CortexKit tries again by itself."
         }
         _ => panic!("no text expected for {code}"),
     };

@@ -4057,7 +4057,7 @@
       "result": {
         "agent_id": "agent_00000002",
         "code": "start_failed",
-        "detail": "A capability this Fonso's persona requires isn't served by any module on this computer, so its plan can't be built. The team-rules module offers it but doesn't answer right now.",
+        "detail": "It needs team-rules, which isn't answering right now.",
         "state": "failed",
         "step": "d"
       }
