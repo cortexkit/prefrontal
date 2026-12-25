@@ -422,6 +422,11 @@ async fn a_refresh_that_would_lose_the_hooks_is_refused_and_sends_nothing() {
         .unwrap();
     assert_eq!(kept.plan, plan.value);
     unchanged(services(Declares::Answer(full))).await;
+
+    let requiring = |module| crate::module_permissions::fonsos_requiring(&head.runtime, module);
+    let agent = head.runtime.store.get_agent_row(&head.agent).unwrap();
+    assert_eq!(requiring("team-rules"), Some(vec![agent.unwrap().name]));
+    assert_eq!(requiring("key-guard"), Some(vec![]));
 }
 
 /// The person took their yes for the module away. A running chat's plan is

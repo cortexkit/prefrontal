@@ -288,12 +288,13 @@ impl AlfonsoCoreStore {
         })
     }
 
-    /// Tell the person once that the chats go on without a module that they
-    /// expect in them, or with `None` that this is over.
+    /// Tell the person once that a module which they expect in their chats is
+    /// gone, or with `None` that this is over. `notice` is asked for its words
+    /// only when nobody was told yet.
     pub fn note_module_gone(
         &self,
         module: &str,
-        notice: Option<&UserNoticeContent>,
+        notice: Option<&dyn Fn() -> UserNoticeContent>,
         now: i64,
     ) -> Result<(), CoreStoreError> {
         let key = SystemNoticePrefix::ModuleStopped.key(module);
@@ -303,17 +304,20 @@ impl AlfonsoCoreStore {
         if open == notice.is_some() {
             return Ok(());
         }
-        let empty = UserNoticeContent {
-            severity: String::new(),
-            key: None,
-            title: String::new(),
-            body: None,
-            attachments: None,
-        };
+        let gone = notice.is_some();
+        let content = notice.map_or_else(
+            || UserNoticeContent {
+                severity: String::new(),
+                key: None,
+                title: String::new(),
+                body: None,
+                attachments: None,
+            },
+            |notice| notice(),
+        );
         self.with_conn(|conn| {
             let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
-            let content = notice.unwrap_or(&empty);
-            reconcile_conn(&tx, &key, None, notice.is_some(), content, now)?;
+            reconcile_conn(&tx, &key, None, gone, &content, now)?;
             tx.commit()
         })
     }

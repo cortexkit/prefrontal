@@ -89,11 +89,14 @@ struct Changed {
     returned: BTreeSet<String>,
 }
 
-/// Where a module's program is, as the service knows it.
+/// What this computer knows about a module.
 #[async_trait]
-trait Programs: Send + Sync {
-    /// `None` when the service doesn't say.
+trait Known: Send + Sync {
+    /// Where its program is. `None` when the service doesn't say.
     async fn path(&self, module: &str) -> Result<Option<String>, String>;
+    /// The names of the live Fonsos whose persona requires it. `None` when that
+    /// can't be said of each of them.
+    fn required_by(&self, module: &str) -> Option<Vec<String>>;
 }
 
 fn unavailable(error: impl std::fmt::Display) -> ErrorBody {
@@ -109,7 +112,7 @@ fn computer_name() -> String {
 struct Pass<'a> {
     store: &'a AlfonsoCoreStore,
     approvals: Option<&'a ConsentClient>,
-    programs: &'a dyn Programs,
+    known: &'a dyn Known,
     computer: &'a str,
     now: i64,
 }
@@ -295,7 +298,7 @@ impl Pass<'_> {
         {
             return Err(format!("Approvals doesn't declare {missing}"));
         }
-        let program = self.programs.path(module).await?;
+        let program = self.known.path(module).await?;
         let filing = Asked {
             module,
             computer: self.computer,
@@ -315,8 +318,9 @@ impl Pass<'_> {
             .ok_or_else(|| "Approvals filed a card without an id".into())
     }
 
-    /// Chats would wait for this module, but it was stopped or uninstalled and
-    /// they go on. The service can't say who did it, so the person is told.
+    /// Chats would wait for this module, but it was stopped or uninstalled, and
+    /// they go on unless their persona requires it. The service can't say who
+    /// did it, so the person is told.
     fn note_gone(&self, module: &str, foreign: &ForeignModule) -> Result<(), CoreStoreError> {
         let what = match foreign.presence {
             _ if !foreign.may_hold_up_chats() => None,
@@ -326,16 +330,38 @@ impl Pass<'_> {
             // A crash or a restart: the chats wait for it.
             Presence::Starting | Presence::NotAnswering => return Ok(()),
         };
-        let notice = what.map(|what| UserNoticeContent {
+        let notice = |what: &str| UserNoticeContent {
             severity: "attention".into(),
             key: None,
             title: format!("{module} has been {what} {}.", self.computer),
-            body: Some("Your chats go on without it: what it would have checked or changed now goes to the model as it is.".into()),
+            body: Some(gone_text(self.known.required_by(module).as_deref())),
             attachments: None,
-        });
-        self.store
-            .note_module_gone(module, notice.as_ref(), self.now)
+        };
+        let told = what.map(|what| move || notice(what));
+        let told = told.as_ref().map(|told| told as &dyn Fn() -> _);
+        self.store.note_module_gone(module, told, self.now)
     }
+}
+
+/// What it means that a module is gone. `required_by` as in [`Known`].
+fn gone_text(required_by: Option<&[String]>) -> String {
+    const NAMED: usize = 3;
+    let who = match required_by {
+        Some([]) => {
+            return "Your chats go on without it: what it would have checked or changed now goes to the model as it is.".into()
+        }
+        Some([one]) => format!("{one} needs it and"),
+        Some(names) if names.len() <= NAMED => {
+            let (last, first) = names.split_last().expect("more than one name");
+            format!("{} and {last} need it and", first.join(", "))
+        }
+        Some(names) => {
+            let more = names.len() - NAMED;
+            format!("{} and {more} more Fonsos need it and", names[..NAMED].join(", "))
+        }
+        None => "A Fonso that needs it".into(),
+    };
+    format!("{who} can't use the tools it checks until it's back. Your other chats go on without it: what it would have checked or changed there goes to the model as it is.")
 }
 
 fn is_unknown_card(error: &ErrorBody) -> bool {
@@ -348,7 +374,7 @@ fn is_unknown_card(error: &ErrorBody) -> bool {
 struct Daemon<'a>(&'a ManagerRuntime);
 
 #[async_trait]
-impl Programs for Daemon<'_> {
+impl Known for Daemon<'_> {
     async fn path(&self, module: &str) -> Result<Option<String>, String> {
         let slot = self.0.catalog_consumer();
         let read = async {
@@ -378,6 +404,31 @@ impl Programs for Daemon<'_> {
             .await
             .unwrap_or_else(|_| Err("The service didn't say where the program is".into()))
     }
+
+    fn required_by(&self, module: &str) -> Option<Vec<String>> {
+        fonsos_requiring(self.0, module)
+    }
+}
+
+/// The names of the live Fonsos whose persona requires a capability of
+/// `module`, or `None` when one of them can't be read.
+pub(crate) fn fonsos_requiring(manager: &ManagerRuntime, module: &str) -> Option<Vec<String>> {
+    let store = &manager.store;
+    let mut names = Vec::new();
+    for head in store.live_runner_head_binding_summaries().ok()? {
+        let root = std::path::Path::new(&head.project_root);
+        let input = manager.capture_head_plan_input(&head.agent_id, root);
+        let Some(input) = input.ok()? else { continue };
+        let requires = input
+            .mandatory_capabilities()
+            .filter_map(|tag| tag.split_once(':'))
+            .any(|(owner, _)| owner == module);
+        if requires {
+            names.push(store.get_agent_row(&head.agent_id).ok()??.name);
+        }
+    }
+    names.sort();
+    Some(names)
 }
 
 fn entry<'a>(entries: &'a Value, module: &str) -> &'a Value {
@@ -518,7 +569,7 @@ pub(crate) async fn pass(
     let changed = Pass {
         store,
         approvals: approvals.as_deref(),
-        programs: &Daemon(manager),
+        known: &Daemon(manager),
         computer,
         now: crate::clock::now_ms(),
     }

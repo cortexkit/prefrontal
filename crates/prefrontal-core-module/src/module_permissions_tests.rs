@@ -122,9 +122,13 @@ impl ConsentTransport for Approvals {
 struct Installed;
 
 #[async_trait]
-impl Programs for Installed {
+impl Known for Installed {
     async fn path(&self, module: &str) -> Result<Option<String>, String> {
         Ok(Some(format!("/Applications/{module}")))
+    }
+
+    fn required_by(&self, _: &str) -> Option<Vec<String>> {
+        Some(Vec::new())
     }
 }
 
@@ -173,7 +177,7 @@ impl Computer {
         Pass {
             store: &self.store,
             approvals: Some(&self.client),
-            programs: &Installed,
+            known: &Installed,
             computer: "example-mac",
             now: 10_000,
         }
@@ -573,6 +577,31 @@ async fn the_person_hears_once_that_chats_go_on_without_a_module() {
         computer.notice().unwrap().title,
         "key-guard has been removed from example-mac."
     );
+}
+
+/// A Fonso whose persona requires the module keeps its checks, and what they
+/// can't check is refused. Its person must not read that the protection is gone.
+#[test]
+fn the_notice_names_the_fonsos_that_dont_go_on_without_the_module() {
+    let text = |names: &[&str]| {
+        let names: Vec<_> = names.iter().map(|name| (*name).to_owned()).collect();
+        gone_text(Some(&names))
+    };
+    let rest = " can't use the tools it checks until it's back. Your other chats go on without it: what it would have checked or changed there goes to the model as it is.";
+    assert_eq!(text(&["Ada"]), format!("Ada needs it and{rest}"));
+    assert_eq!(
+        text(&["Ada", "Nora"]),
+        format!("Ada and Nora need it and{rest}")
+    );
+    assert_eq!(
+        text(&["Ada", "Nora", "Olga"]),
+        format!("Ada, Nora and Olga need it and{rest}")
+    );
+    assert_eq!(
+        text(&["Ada", "Nora", "Olga", "Sami", "Tilda"]),
+        format!("Ada, Nora, Olga and 2 more Fonsos need it and{rest}")
+    );
+    assert_eq!(gone_text(None), format!("A Fonso that needs it{rest}"));
 }
 
 #[test]

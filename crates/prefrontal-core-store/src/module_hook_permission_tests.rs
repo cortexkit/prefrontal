@@ -211,13 +211,19 @@ fn a_module_that_goes_brings_one_notice_each_time() {
     };
     store.note_module_gone(GUARD, None, 5).unwrap();
     assert_eq!(row(), None);
-    store.note_module_gone(GUARD, Some(&notice), 10).unwrap();
+    store
+        .note_module_gone(GUARD, Some(&|| notice.clone()), 10)
+        .unwrap();
     let first = row().unwrap();
     assert_eq!(first.0, None);
-    store.note_module_gone(GUARD, Some(&notice), 20).unwrap();
+    store
+        .note_module_gone(GUARD, Some(&|| notice.clone()), 20)
+        .unwrap();
     assert_eq!(row(), Some(first));
     store.note_module_gone(GUARD, None, 30).unwrap();
     assert_eq!(row().unwrap().0, Some(30));
-    store.note_module_gone(GUARD, Some(&notice), 40).unwrap();
+    store
+        .note_module_gone(GUARD, Some(&|| notice.clone()), 40)
+        .unwrap();
     assert_eq!(row(), Some((None, first.1 + 1)));
 }
