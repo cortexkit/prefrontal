@@ -28,7 +28,7 @@ def parse(tree):
 
 def resolve(package, root=ROOT):
     return parse(subprocess.check_output(
-        ["cargo", "tree", "--locked", "--package", package, "--edges", "normal,build,dev",
+        ["cargo", "tree", "--color=never", "--locked", "--package", package, "--edges", "normal,build,dev",
          "--target", "all", "--prefix", "none", "--format", "{p}|{f}"], cwd=root, text=True))
 
 
