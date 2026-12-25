@@ -19,6 +19,10 @@
 //! a sealed part, and it goes once `history_part_release` had the part deleted.
 //! A runner that doesn't know a session the chat left has nothing to delete, so
 //! that ends the row like `absent`.
+//! The hidden copy of an archived or moved chat is released once its agent has
+//! ended. A runner version that can't delete such a copy yet refuses
+//! `session_held_elsewhere`, so the row stays and is asked again until an
+//! updated runner deletes the copy.
 //! A crash between the intent and the call, or between the call and marking
 //! the row done, only repeats the call, and a repeated release answers
 //! `absent`. An intent for a session that may not be released (an earlier
@@ -102,7 +106,8 @@ pub enum ReleaseTarget {
     Workflow,
     FormerHead,
     PublishedSwitchSource,
-    /// A session that a chat left when it switched harness. It runs nothing.
+    /// A session that a chat left when it switched harness, or the hidden copy
+    /// that an archive or a move left. It runs nothing.
     LeftSession,
 }
 
@@ -244,7 +249,7 @@ where
             reason::AGENT_TERMINAL | reason::PROBE_REPLACED | reason::UNUSED_DESTINATION => {
                 ReleaseTarget::FormerHead
             }
-            reason::LEFT_SESSION => ReleaseTarget::LeftSession,
+            reason::LEFT_SESSION | reason::HIDDEN_COPY => ReleaseTarget::LeftSession,
             _ => ReleaseTarget::Workflow,
         };
         let release = target != ReleaseTarget::Workflow

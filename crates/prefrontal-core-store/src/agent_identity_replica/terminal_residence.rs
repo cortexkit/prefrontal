@@ -4,6 +4,16 @@ use rusqlite::{params, Connection, OptionalExtension};
 use crate::runner_session_release::{insert_placed_release_intent, reason};
 use crate::{AlfonsoCoreStore, CoreStoreError};
 
+/// The session of an ended agent that this computer still has.
+struct EndedSession {
+    harness: String,
+    address: String,
+    session: String,
+    /// The runner, when the record of the session names it.
+    runner: Option<String>,
+    reason: &'static str,
+}
+
 pub(super) fn end(tx: &rusqlite::Transaction<'_>, agent: &str, now: i64) -> rusqlite::Result<()> {
     let local = tx
         .prepare_cached(
@@ -15,22 +25,31 @@ pub(super) fn end(tx: &rusqlite::Transaction<'_>, agent: &str, now: i64) -> rusq
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         })
         .optional()?;
-    let current = local.and_then(|(harness, address)| {
-        let session = crate::residence_session::address_session_text(&address)?;
-        Some((harness, address, session))
-    });
-    if let Some((harness, address, session)) = &current {
-        queue_release(tx, agent, (harness, address, session), now)?;
-    }
-    // A survivor that keeps the session keeps the whole chat with it.
+    let current = match local {
+        Some((harness, address)) => {
+            crate::residence_session::address_session_text(&address).map(|session| EndedSession {
+                harness,
+                address,
+                session,
+                runner: None,
+                reason: reason::AGENT_TERMINAL,
+            })
+        }
+        None => hidden_copy(tx, agent)?,
+    };
+    // A merge or a rebind can leave a survivor using the same runner session. It
+    // keeps the whole chat then.
     let kept = match &current {
-        Some((harness, _, session)) => session_has_live_residence(tx, harness, session)?,
+        Some(current) => session_has_live_residence(tx, &current.harness, &current.session)?,
         None => false,
     };
     if !kept {
+        if let Some(current) = &current {
+            queue_release(tx, agent, current, now)?;
+        }
         let current = current
             .as_ref()
-            .map(|(harness, _, session)| (harness.as_str(), session.as_str()));
+            .map(|current| (current.harness.as_str(), current.session.as_str()));
         crate::runner_history_release::record(tx, agent, current, now)?;
     }
     tx.execute(
@@ -42,12 +61,43 @@ pub(super) fn end(tx: &rusqlite::Transaction<'_>, agent: &str, now: i64) -> rusq
     Ok(())
 }
 
+/// The session that this computer gave up when the agent was archived or moved
+/// away. The runner keeps it as a hidden second copy of the chat, and nobody
+/// needs that copy once the agent has ended. The row in `agent_move_tombstone` is
+/// deleted when the agent comes back, so it always names the latest departure.
+fn hidden_copy(
+    tx: &rusqlite::Transaction<'_>,
+    agent: &str,
+) -> rusqlite::Result<Option<EndedSession>> {
+    tx.prepare_cached(
+        "SELECT c.header_json->>'$.harness', c.header_json->>'$.native_session',
+                COALESCE(c.header_json->>'$.residence_address','{}'),
+                NULLIF(c.header_json->>'$.runner_module','')
+         FROM agent_move_tombstone t JOIN agent_move_cut c USING(cut_id,agent_id)
+         WHERE t.agent_id=?1 AND c.header_json->>'$.harness'<>''
+           AND c.header_json->>'$.native_session'<>''",
+    )?
+    .query_row([agent], |row| {
+        Ok(EndedSession {
+            harness: row.get(0)?,
+            session: row.get(1)?,
+            address: row.get(2)?,
+            runner: row.get(3)?,
+            reason: reason::HIDDEN_COPY,
+        })
+    })
+    .optional()
+}
+
 fn queue_release(
     tx: &rusqlite::Transaction<'_>,
     agent: &str,
-    (harness, address, session): (&str, &str, &str),
+    ended: &EndedSession,
     now: i64,
 ) -> rusqlite::Result<()> {
+    let EndedSession {
+        harness, session, ..
+    } = ended;
     let (runner, root): (Option<String>, Option<String>) = tx
         .prepare_cached(
             "SELECT COALESCE(NULLIF(b.runner_module,''),NULLIF(r.runner,'')),
@@ -62,13 +112,14 @@ fn queue_release(
         .query_row(params![agent, harness, session], |row| {
             Ok((row.get(0)?, row.get(1)?))
         })?;
-    let runner = runner.as_deref().or(match harness {
+    let runner = ended.runner.as_deref().or(runner.as_deref());
+    let runner = runner.or(match harness.as_str() {
         "opencode2" | "claude-code" | "antigravity" => Some("thalamus-harness"),
         "broca" => Some("broca"),
         _ => None,
     });
     let Some(runner) = runner else { return Ok(()) };
-    let Some(root) = super::project_working_root(Some(address), root) else {
+    let Some(root) = super::project_working_root(Some(&ended.address), root) else {
         tracing::warn!(
             agent_id = agent,
             session_id = session,
@@ -76,18 +127,14 @@ fn queue_release(
         );
         return Ok(());
     };
-    // A merge or a rebind can leave the survivor using the same runner session.
-    if !session_has_live_residence(tx, harness, session)? {
-        insert_placed_release_intent(
-            tx,
-            &root,
-            session,
-            reason::AGENT_TERMINAL,
-            now,
-            &WorkerPlacement::new(runner, Some(harness)),
-        )?;
-    }
-    Ok(())
+    insert_placed_release_intent(
+        tx,
+        &root,
+        session,
+        ended.reason,
+        now,
+        &WorkerPlacement::new(runner, Some(harness)),
+    )
 }
 
 fn session_has_live_residence(
