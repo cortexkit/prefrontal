@@ -212,7 +212,7 @@ async fn transform_declare_uses_the_ports_session_scope() {
             serde_json::from_value(params.clone()).unwrap();
         json!({"subscriptions":[]})
     }));
-    port.transform_declare("transform-provider", project.path(), "worker")
+    port.step_declaration("transform-provider", project.path(), "worker")
         .await
         .unwrap();
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);

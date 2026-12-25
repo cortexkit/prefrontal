@@ -3,7 +3,7 @@ use super::*;
 use crate::{bind_identity_tests::initialized_handler_at, desktop_operator_vectors::exchange};
 use prefrontal_base::fetch_plan::{
     module_hooks::HookPolicy,
-    preflight::{ManifestCache, PreflightError, PreflightPort, Preflighter},
+    preflight::{ManifestCache, PreflightError, PreflightPort, Preflighter, StepDeclaration},
 };
 use sha2::{Digest, Sha256};
 use std::{
@@ -31,16 +31,27 @@ struct Fixture {
     omit_editor: bool,
     omit_keep: bool,
     /// The one module that isn't CortexKit's own on this computer.
-    hook_module: Option<HookModule>,
+    hook_module: Mutex<Option<HookModule>>,
     hold_erase: Option<tokio::sync::Notify>,
     scope_release_file: Option<PathBuf>,
 }
 
 /// A module that masks keys in what the model reads.
+#[derive(Clone, Copy)]
 struct HookModule {
     state: &'static str,
     allowed: bool,
-    answers: bool,
+    answers: Answers,
+}
+
+#[derive(Clone, Copy)]
+enum Answers {
+    Nothing,
+    ItsHooks,
+    /// Its hooks, and that it needs a group which the runner doesn't declare.
+    NeedsAGroup,
+    /// Something that isn't a declaration.
+    Unusable,
 }
 
 const GUARD: &str = "key-guard";
@@ -132,25 +143,29 @@ impl PreflightPort for &Fixture {
         })
     }
 
-    fn transform_declare<'a>(
+    fn step_declaration<'a>(
         &'a self,
         module: &'a str,
         _: &'a Path,
         preset: &'a str,
-    ) -> CatalogReply<'a> {
+    ) -> Pin<Box<dyn Future<Output = Result<StepDeclaration, PreflightError>> + Send + 'a>> {
         Box::pin(async move {
             assert_eq!((module, preset), (GUARD, "head"));
-            if self
-                .hook_module
-                .as_ref()
-                .is_some_and(|module| module.answers)
-            {
-                return Ok(json!({"subscriptions":[
+            let answers = self.hook_module.lock().unwrap().unwrap().answers;
+            if let Answers::Unusable = answers {
+                return Ok(json!({"hooks":[]}).into());
+            }
+            if let Answers::ItsHooks | Answers::NeedsAGroup = answers {
+                let mut declared = StepDeclaration::from(json!({"subscriptions":[
                     {"hook":"pre_user","ops":["replace"],"on_unavailable":"refuse","budget_ms":900},
                     {"hook":"post_tool","ops":["replace"],"reads_structured":true,
                         "on_unavailable":"refuse","budget_ms":900},
                     {"hook":"post_assistant","ops":["append"],"on_unavailable":"pass","budget_ms":900},
                 ]}));
+                if let Answers::NeedsAGroup = answers {
+                    declared.runner_groups = vec!["delivery_order".into(), "example_group".into()];
+                }
+                return Ok(declared);
             }
             Err(live::hook_request_error(
                 module,
@@ -363,7 +378,8 @@ impl SessionPort for Fixture {
         let mut describe = json!({"capabilities":["delivery_order","app_readers","call_yield"]});
         let mut preflighter =
             Preflighter::new(Arc::new(ManifestCache::new()), self, "test-machine");
-        if let Some(module) = &self.hook_module {
+        let hook_module = *self.hook_module.lock().unwrap();
+        if let Some(module) = hook_module {
             if module.state == "running" {
                 modules.push(module.entry());
             }
@@ -374,7 +390,7 @@ impl SessionPort for Fixture {
                 .extend([json!("pre_user_replace"), json!("hook_structured")]);
             preflighter = preflighter.with_hook_policy(Arc::new(module.policy()));
         }
-        let plan = plan::compose(&preflighter, row, &modules, &describe).await?;
+        let plan = plan::compose(preflighter, row, &modules, &describe).await?;
         let tools: std::collections::BTreeSet<&str> = plan["composition"]["providers"]
             .as_array()
             .unwrap()
@@ -883,6 +899,24 @@ async fn quick_sessions_vectors_match_serving_handlers() {
     let reused = exchange(&mut module, desktop, &local_label, OPEN, different).await;
     assert_eq!(reused["reply"]["code"], "request_key_reused", "{reused}");
     refusals.push(reused);
+    // A module that the person allowed holds this one up, and trying again
+    // doesn't help.
+    for (answers, reason) in [
+        (Answers::Unusable, "answer_unusable"),
+        (Answers::NeedsAGroup, "runner_lacks_group"),
+    ] {
+        *fixture.hook_module.lock().unwrap() = Some(HookModule {
+            state: "running",
+            allowed: true,
+            answers,
+        });
+        let request = picked_request(&format!("refusal-{reason}"), &root);
+        let mut refused = exchange(&mut module, paired, &paired_label, OPEN, request).await;
+        assert_eq!(refused["reply"]["detail"]["reason"], reason, "{refused}");
+        refused["request"]["params"]["folder"] = json!("/Projects/Example");
+        refusals.push(refused);
+    }
+    *fixture.hook_module.lock().unwrap() = None;
     samples.insert("refusals.json", json!(refusals));
 
     // One session works, one is idle again, and no event told of the third.
@@ -1721,7 +1755,7 @@ async fn plan_with(hook_module: Option<HookModule>) -> Result<Value, ErrorBody> 
     let state = handler.state().unwrap();
     let catalog = install_session_catalog(&state, &root).await;
     let fixture = Fixture {
-        hook_module,
+        hook_module: Mutex::new(hook_module),
         ..Default::default()
     };
     let opened = service(&state)
@@ -1737,7 +1771,7 @@ async fn quick_sessions_have_the_hooks_of_an_allowed_module_and_of_no_other() {
     let module = |allowed| HookModule {
         state: "running",
         allowed,
-        answers: true,
+        answers: Answers::ItsHooks,
     };
     let plan = plan_with(Some(module(true))).await.unwrap();
     let [item] = plan["step_transform_items"].as_array().unwrap().as_slice() else {
@@ -1789,7 +1823,7 @@ async fn a_quick_session_is_refused_without_an_allowed_module_that_chats_wait_fo
         Some(HookModule {
             state,
             allowed: true,
-            answers: false,
+            answers: Answers::Nothing,
         })
     };
     let refused = plan_with(silent("running")).await.unwrap_err();
@@ -1804,6 +1838,31 @@ async fn a_quick_session_is_refused_without_an_allowed_module_that_chats_wait_fo
     // The person stopped it.
     let plan = plan_with(silent("disabled")).await.unwrap();
     assert_eq!(plan["step_transform_items"], json!([]));
+}
+
+#[tokio::test]
+async fn a_quick_session_is_refused_for_a_module_it_can_never_have_like_this() {
+    for (answers, reason, groups) in [
+        (Answers::Unusable, "answer_unusable", Value::Null),
+        (
+            Answers::NeedsAGroup,
+            "runner_lacks_group",
+            json!(["example_group"]),
+        ),
+    ] {
+        let module = HookModule {
+            state: "running",
+            allowed: true,
+            answers,
+        };
+        let refused = plan_with(Some(module)).await.unwrap_err();
+        assert_eq!(refused.code, "persona_capability_unserved");
+        assert!(refused.message.contains(GUARD), "{}", refused.message);
+        let detail = refused.detail.unwrap();
+        assert_eq!(detail["reason"], reason);
+        assert_eq!(detail["groups"], groups);
+        assert!(detail.get("retryable").is_none(), "{detail}");
+    }
 }
 
 #[tokio::test]

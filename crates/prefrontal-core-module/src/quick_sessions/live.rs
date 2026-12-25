@@ -8,6 +8,7 @@ use prefrontal_base::{
         admission,
         preflight::{
             refusal_retry_class, ManifestCache, PreflightError, PreflightPort, Preflighter,
+            StepDeclaration,
         },
         step_transform,
     },
@@ -129,12 +130,12 @@ impl PreflightPort for CatalogPort<'_> {
         Box::pin(self.request(module, "role.describe", json!({})))
     }
 
-    fn transform_declare<'a>(
+    fn step_declaration<'a>(
         &'a self,
         module: &'a str,
         _: &'a Path,
         preset: &'a str,
-    ) -> CatalogReply<'a> {
+    ) -> Pin<Box<dyn Future<Output = Result<StepDeclaration, PreflightError>> + Send + 'a>> {
         Box::pin(step_transform::ask(
             module,
             preset,
@@ -409,7 +410,7 @@ impl SessionPort for QuickRuntime<'_> {
             &computer,
         )
         .with_hook_policy(hook_policy);
-        plan::compose(&preflighter, row, &modules, describe).await
+        plan::compose(preflighter, row, &modules, describe).await
     }
 
     async fn send(&self, row: &StoredSession, params: Value) -> Result<Value, FirstSendError> {

@@ -44,8 +44,15 @@ pub enum UnservedReason {
     RunnerHasNoHooks,
     NotAnswering,
     DeclarationRefused,
+    /// It answered as the contract asks, and names no hook that this session may
+    /// have.
     NothingDeclared,
+    /// Its answer breaks the contract, so nobody knows what it does. It answers
+    /// the same until it's replaced.
+    AnswerUnusable,
     HookNotRun,
+    /// The module needs a capability group that the runner doesn't declare.
+    RunnerLacksGroup,
     /// The provider declares less than the running session's plan holds.
     DeclaresLess,
     /// The person hasn't answered yet whether the module may work in chats.
@@ -62,7 +69,9 @@ impl UnservedReason {
             Self::NotAnswering => "not_answering",
             Self::DeclarationRefused => "declaration_refused",
             Self::NothingDeclared => "nothing_declared",
+            Self::AnswerUnusable => "answer_unusable",
             Self::HookNotRun => "hook_not_run",
+            Self::RunnerLacksGroup => "runner_lacks_group",
             Self::DeclaresLess => "declares_less",
             Self::WaitingForPermission => "waiting_for_permission",
             Self::NotAllowed => "not_allowed",
@@ -81,6 +90,8 @@ impl UnservedReason {
             Self::NotAnswering => format!("The {module} module offers it but doesn't answer right now."),
             Self::DeclarationRefused => format!("The {module} module offers it but refused to say what it checks."),
             Self::NothingDeclared => format!("The {module} module offers it but declares no checks for this kind of session."),
+            Self::AnswerUnusable => format!("The {module} module offers it, but its description of its own checks is faulty, so nobody can tell what it checks. Only another version of the module changes that."),
+            Self::RunnerLacksGroup => format!("The {module} module offers it, but needs something that the Fonso's runner can't do. A newer version of that runner can change that."),
             Self::DeclaresLess => format!("The {module} module checks less now than when this session started, so the session keeps the plan it has."),
             Self::HookNotRun => format!("The {module} module offers it, but the Fonso's runner doesn't run one of its checks."),
             Self::WaitingForPermission => format!("This Fonso needs the module {module} in its chat. Allow it on the card in Approvals."),
@@ -93,7 +104,26 @@ impl UnservedReason {
     fn allowed_module_sentence(self, module: &str) -> String {
         match self {
             Self::HookNotRun | Self::RunnerHasNoHooks => format!("You allowed the module {module} in your chats, but the program that runs this chat is too old for it. The chat waits until that program is updated, or until you turn the module off or remove it on the Permissions page."),
+            Self::AnswerUnusable => format!("You allowed the module {module} in your chats, but its description of what it does there is faulty. The chat waits until you install another version of the module, or until you turn it off or remove it on the Permissions page."),
+            Self::RunnerLacksGroup => format!("You allowed the module {module} in your chats, but it needs something that the program running this chat can't do. The chat waits until you update that program or the module, or until you turn the module off or remove it on the Permissions page."),
             _ => format!("You allowed the module {module} in your chats, and it doesn't answer right now. The chat waits until it runs, or until you turn it off or remove it on the Permissions page."),
+        }
+    }
+}
+
+/// Why a provider's hooks aren't in a plan.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Omission {
+    pub reason: UnservedReason,
+    /// With [`UnservedReason::RunnerLacksGroup`], the groups that are missing.
+    pub groups: Vec<String>,
+}
+
+impl From<UnservedReason> for Omission {
+    fn from(reason: UnservedReason) -> Self {
+        Self {
+            reason,
+            groups: Vec::new(),
         }
     }
 }
@@ -109,6 +139,9 @@ pub struct Unserved {
     /// The card on which the person can allow the module.
     #[serde(default)]
     pub card_id: Option<String>,
+    /// The groups that the module needs and the runner doesn't declare.
+    #[serde(default)]
+    pub groups: Vec<String>,
 }
 
 impl Unserved {
@@ -118,6 +151,7 @@ impl Unserved {
             module: None,
             reason: None,
             card_id: None,
+            groups: Vec::new(),
         }
     }
 
@@ -173,6 +207,8 @@ impl Unserved {
         let module = self.module.as_deref().unwrap_or_default();
         match self.reason {
             Some(UnservedReason::HookNotRun | UnservedReason::RunnerHasNoHooks) => format!("This session didn't start. The module {module} is allowed in chats, but the program that runs this session is too old for it. Update that program, or turn the module off or remove it on the Permissions page."),
+            Some(UnservedReason::AnswerUnusable) => format!("This session didn't start. The module {module} is allowed in chats, but its description of what it does there is faulty. Install another version of the module, or turn it off or remove it on the Permissions page."),
+            Some(UnservedReason::RunnerLacksGroup) => format!("This session didn't start. The module {module} is allowed in chats, but it needs something that the program running this session can't do. Update that program or the module, or turn the module off or remove it on the Permissions page."),
             _ => format!("This session didn't start. The module {module} is allowed in chats, and it doesn't answer right now. Start the session again when the module runs, or turn the module off or remove it on the Permissions page."),
         }
     }
@@ -190,6 +226,9 @@ impl Unserved {
         }
         if let Some(card) = &self.card_id {
             detail["card_id"] = json!(card);
+        }
+        if !self.groups.is_empty() {
+            detail["groups"] = json!(self.groups);
         }
         detail
     }
@@ -248,16 +287,17 @@ pub fn hooks_meet(spec: &PlanSpec, modules: &[Value], tag: &str) -> Option<Resul
     {
         return Some(Ok(()));
     }
-    let reason = spec
+    let Omission { reason, groups } = spec
         .step_transform_omissions
         .get(module)
-        .copied()
-        .unwrap_or(UnservedReason::NothingDeclared);
+        .cloned()
+        .unwrap_or(UnservedReason::NothingDeclared.into());
     let policy = spec.module_hooks.policy.as_ref();
     let card = policy
         .and_then(|policy| policy.card(module))
         .filter(|_| reason == UnservedReason::WaitingForPermission);
-    let unserved = Unserved::new(tag).by(module).because(reason);
+    let mut unserved = Unserved::new(tag).by(module).because(reason);
+    unserved.groups = groups;
     Some(Err(unserved.with_card(card)))
 }
 

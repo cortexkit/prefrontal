@@ -194,7 +194,7 @@ pub struct PlanSpec {
     pub fork_callers: Vec<String>,
     pub step_transform_items: Vec<StepItem>,
     /// Step-transform providers whose hooks aren't in the plan, with the reason.
-    pub step_transform_omissions: BTreeMap<String, super::required::UnservedReason>,
+    pub step_transform_omissions: BTreeMap<String, super::required::Omission>,
     /// Whose hooks the plan may hold, and what they may replace.
     pub module_hooks: super::module_hooks::PlanHooks,
     /// The capabilities the runner declares in `role.describe`.

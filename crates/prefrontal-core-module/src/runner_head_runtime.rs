@@ -63,6 +63,7 @@ mod tool_refetch;
 use crate::runner_head_refresh::{scope_parking, wait_for_conversion};
 use plan_control_binding::PlanControl;
 pub use plan_refresh::spawn_watcher;
+pub(crate) use plan_refresh::Returns;
 use plan_refresh::{admission_error, RESIDENCE_CHANGED};
 
 /// A host start launches an OpenCode instance and loads the head's history,
@@ -3186,6 +3187,7 @@ impl ManagerRuntime {
             head_scope.clone(),
         )
         .with_hook_policy(hook_policy)
+        .with_runner_groups(crate::runner_head::declared_groups(describe))
         .with_app_server_state(app_server_state)
         .with_accepted_head(accepted_head)
         .with_catalog_model(model.plan_model())

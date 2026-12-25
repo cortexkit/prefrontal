@@ -3,10 +3,12 @@
 //!
 //! One loop compares the service's list of modules with the saved answers. It
 //! files and withdraws the cards in Approvals and has the plans of all chats
-//! composed again when an answer or a module changed what they may hold. Nothing
-//! else waits for it: without Approvals a module stays out of the plans.
+//! composed again when an answer or a module changed what they may hold. When an
+//! allowed module comes back, for example in a new version, the running Fonsos
+//! that work without its hooks are asked to compose again too. Nothing else
+//! waits for the loop: without Approvals a module stays out of the plans.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
@@ -29,6 +31,7 @@ use crate::fetch_plan::module_hooks::{
 };
 use crate::fetch_plan::required::Unserved;
 use crate::manager_runtime::ManagerRuntime;
+use crate::runner_head_runtime::Returns;
 
 /// Prefrontal lists and removes the answers itself.
 pub const CAPABILITY: &str = "permissions/v1";
@@ -56,7 +59,7 @@ const DAEMON_WAIT: Duration = Duration::from_secs(5);
 
 /// What the loop knows between its passes.
 #[derive(Default)]
-struct State {
+pub(crate) struct State {
     known: Mutex<Known>,
     /// Woken when an answer was removed.
     changed: Notify,
@@ -68,8 +71,20 @@ static STATE: LazyLock<State> = LazyLock::new(State::default);
 struct Known {
     policy: HookPolicy,
     effect: BTreeMap<String, Value>,
+    /// The service's entry of each allowed module when it last ran and took
+    /// requests. It names the running process, so a restart changes it.
+    entries: BTreeMap<String, Value>,
     /// Why no card can be filed.
     approvals: Option<String>,
+}
+
+/// What a pass found that concerns the plans of running Fonsos.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Changed {
+    /// What plans may hold is different, so all are composed again.
+    policy: bool,
+    /// Allowed modules that came back, or whose entry changed otherwise.
+    returned: BTreeSet<String>,
 }
 
 /// Where a module's program is, as the service knows it.
@@ -98,9 +113,9 @@ struct Pass<'a> {
 }
 
 impl Pass<'_> {
-    /// Bring cards, answers and notices up to date. Answers whether the plans
-    /// of the chats have to be composed again.
-    async fn run(&self, state: &State, catalog: &RawCatalog) -> Result<bool, CoreStoreError> {
+    /// Bring cards, answers and notices up to date. Answers what changed for the
+    /// plans of the chats.
+    async fn run(&self, state: &State, catalog: &RawCatalog) -> Result<Changed, CoreStoreError> {
         if catalog.complete == Some(true) {
             let installed: Vec<String> = catalog
                 .modules
@@ -128,10 +143,29 @@ impl Pass<'_> {
         let policy = HookPolicy::new(self.store.module_hook_permissions()?, catalog);
         let mut known = state.known.lock().expect("module permissions poisoned");
         let effect = policy.effect(&known.effect);
-        let changed = effect != known.effect;
+        let mut entries = std::mem::take(&mut known.entries);
+        entries.retain(|module, _| policy.allows(module));
+        let running: BTreeSet<&str> = policy.running().collect();
+        let mut returned = BTreeSet::new();
+        for entry in &catalog.modules {
+            let module = entry["module_id"].as_str().unwrap_or_default();
+            if !running.contains(module) || entry["ready"] == false {
+                continue;
+            }
+            let before = entries.insert(module.to_owned(), entry.clone());
+            // A module that is seen for the first time changes the policy.
+            if before.is_some_and(|before| before != *entry) {
+                returned.insert(module.to_owned());
+            }
+        }
+        let changed = Changed {
+            policy: effect != known.effect,
+            returned,
+        };
         *known = Known {
             policy,
             effect,
+            entries,
             approvals: approvals.err(),
         };
         Ok(changed)
@@ -348,6 +382,7 @@ fn entry<'a>(entries: &'a Value, module: &str) -> &'a Value {
 pub(crate) async fn watch<T>(manager: &ManagerRuntime, mut lists: tokio::sync::watch::Receiver<T>) {
     let computer = computer_name();
     let state = &*STATE;
+    let mut returns = Returns::default();
     let mut rest = Duration::ZERO;
     loop {
         tokio::select! {
@@ -358,7 +393,7 @@ pub(crate) async fn watch<T>(manager: &ManagerRuntime, mut lists: tokio::sync::w
             }
         }
         lists.borrow_and_update();
-        rest = match pass(manager, &computer).await {
+        rest = match pass(manager, state, &computer, &mut returns).await {
             Ok(rest) => rest,
             Err(error) => {
                 tracing::warn!(%error, "couldn't compare the installed modules with the person's answers");
@@ -378,7 +413,36 @@ impl ManagerRuntime {
     }
 }
 
-async fn pass(manager: &ManagerRuntime, computer: &str) -> Result<Duration, String> {
+/// The live Fonsos whose accepted plan has no hooks of one of `modules`.
+fn heads_without(
+    store: &AlfonsoCoreStore,
+    modules: &BTreeSet<String>,
+) -> Result<Vec<String>, CoreStoreError> {
+    let mut heads = Vec::new();
+    for head in store.live_runner_head_binding_summaries()? {
+        let Some(binding) = store.runner_head_binding(&head.agent_id)? else {
+            continue;
+        };
+        let items = binding.plan["step_transform_items"].as_array();
+        let has = |module: &String| {
+            items.is_some_and(|items| items.iter().any(|item| item["provider"] == *module))
+        };
+        if !modules.iter().all(has) {
+            heads.push(head.agent_id);
+        }
+    }
+    Ok(heads)
+}
+
+/// Compare once, and ask for new plans where that can change them. `returns`
+/// keeps a module that restarts in a loop from asking each time; what it holds
+/// back is asked for in a later pass.
+pub(crate) async fn pass(
+    manager: &ManagerRuntime,
+    state: &State,
+    computer: &str,
+    returns: &mut Returns,
+) -> Result<Duration, String> {
     let store = &manager.store;
     let text = |error: CoreStoreError| error.to_string();
     let asked = !store.module_hook_permissions().map_err(text)?.is_empty();
@@ -393,7 +457,6 @@ async fn pass(manager: &ManagerRuntime, computer: &str) -> Result<Duration, Stri
         .await
         .map_err(|error| error.message)?;
     let approvals = manager.consent_client();
-    let state = &*STATE;
     let changed = Pass {
         store,
         approvals: approvals.as_deref(),
@@ -404,9 +467,14 @@ async fn pass(manager: &ManagerRuntime, computer: &str) -> Result<Duration, Stri
     .run(state, &catalog)
     .await
     .map_err(text)?;
-    if changed {
+    let returned = returns.due(changed.returned, tokio::time::Instant::now());
+    if changed.policy {
         for head in store.live_runner_head_binding_summaries().map_err(text)? {
             manager.request_runner_head_recompose(&head.agent_id);
+        }
+    } else if !returned.is_empty() {
+        for agent in heads_without(store, &returned).map_err(text)? {
+            manager.request_runner_head_recompose(&agent);
         }
     }
     Ok(WATCHED)

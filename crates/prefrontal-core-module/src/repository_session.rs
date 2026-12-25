@@ -298,7 +298,8 @@ impl ManagerRuntime {
                 .map(|binding| binding.machine_id)
                 .unwrap_or_default(),
         )
-        .with_hook_policy(allowed.policy);
+        .with_hook_policy(allowed.policy)
+        .with_runner_groups(consumer.declared_groups().await);
         production::add_allowed_modules(
             &preflighter,
             &allowed.modules,
@@ -382,7 +383,7 @@ impl PreflightPort for ReaderFixture {
             Ok(answer)
         })
     }
-    fn transform_declare<'a>(
+    fn step_declaration<'a>(
         &'a self,
         module: &'a str,
         _: &'a Path,
@@ -390,7 +391,10 @@ impl PreflightPort for ReaderFixture {
     ) -> std::pin::Pin<
         Box<
             dyn std::future::Future<
-                    Output = Result<Value, crate::fetch_plan::preflight::PreflightError>,
+                    Output = Result<
+                        crate::fetch_plan::preflight::StepDeclaration,
+                        crate::fetch_plan::preflight::PreflightError,
+                    >,
                 > + Send
                 + 'a,
         >,

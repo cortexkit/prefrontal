@@ -20,7 +20,7 @@ type Reply<'a> =
     std::pin::Pin<Box<dyn std::future::Future<Output = Result<Value, PreflightError>> + Send + 'a>>;
 
 #[derive(Clone)]
-struct Module(Arc<Mutex<bool>>);
+struct Module(Arc<Mutex<bool>>, Arc<Mutex<Option<Value>>>);
 
 impl PreflightPort for Module {
     fn catalog<'a>(&'a self, _: &'a str, _: &'a Path, _: Value) -> Reply<'a> {
@@ -31,7 +31,11 @@ impl PreflightPort for Module {
     }
     fn transform_declare<'a>(&'a self, module: &'a str, _: &'a Path, _: &'a str) -> Reply<'a> {
         let answers = *self.0.lock().unwrap();
+        let instead = self.1.lock().unwrap().clone();
         Box::pin(async move {
+            if let Some(instead) = instead.filter(|_| answers) {
+                return Ok(instead);
+            }
             if answers {
                 return Ok(
                     json!({"subscriptions":[{"hook":"pre_user","ops":["replace"],
@@ -171,7 +175,7 @@ impl Chat {
                 fixture,
                 runner: ChatPlanRunner::default(),
                 listed: Mutex::default(),
-                module: Module(Arc::default()),
+                module: Module(Arc::default(), Arc::default()),
                 persona_needs_it: false,
             },
             heads: heads.into_iter().collect(),
@@ -221,7 +225,9 @@ impl Chat {
             .map(|agent| {
                 let binding = self.manager.store.runner_head_binding(agent).unwrap();
                 let plan = binding.unwrap().plan;
-                let items = plan["step_transform_items"].as_array().unwrap().clone();
+                // The plan that a Fonso starts with here has no such list.
+                let items = plan["step_transform_items"].as_array().cloned();
+                let items = items.unwrap_or_default();
                 let granted = plan.get("user_grants").is_some();
                 assert_eq!(!items.is_empty(), granted, "{plan}");
                 items.iter().any(|item| item["provider"] == GUARD)
@@ -286,6 +292,54 @@ async fn a_module_that_runs_but_does_not_answer_yet_is_asked_again() {
     *chat.backend.module.0.lock().unwrap() = true;
     chat.refresh().await;
     assert!(chat.hooked());
+}
+
+/// The person allows the module while its running version answers nonsense. The
+/// Fonsos keep the plan they have. The next version offers the same hooks, so
+/// only its entry in the service's list tells that they can have it now.
+#[tokio::test(start_paused = true)]
+async fn a_fixed_module_comes_into_the_plans_of_the_fonsos_that_lack_it() {
+    use crate::module_permissions::{pass, State};
+    use crate::runner_head_runtime::Returns;
+
+    let chat = Chat::new();
+    let (state, mut returns) = (State::default(), Returns::default());
+    let mut process = async |spawn: u64| {
+        chat.backend.list(Some("running"));
+        chat.backend.listed.lock().unwrap()[0]["spawn"] = json!(spawn);
+        crate::fetch_plan::module_hooks::policy::list_for_tests(
+            chat.manager.connection_file(),
+            chat.backend.catalog(),
+        );
+        pass(&chat.manager, &state, "example-mac", &mut returns)
+            .await
+            .unwrap();
+        chat.manager.take_runner_head_recompose_requests_for_test()
+    };
+    *chat.backend.module.1.lock().unwrap() = Some(json!({"hooks":[]}));
+    assert_eq!(process(1).await, chat.heads, "it was just allowed");
+    let passes = chat.refresh().await;
+    assert!(passes.unreachable.is_empty(), "nobody asks it again");
+    assert!(!chat.hooked());
+    assert!(process(1).await.is_empty(), "nothing changed");
+
+    // It restarts, still broken: asked once, and refused again.
+    assert_eq!(process(2).await, chat.heads);
+    chat.refresh().await;
+    assert!(!chat.hooked());
+    assert!(process(2).await.is_empty());
+
+    // The next version comes at once, so its turn is a little later.
+    *chat.backend.module.1.lock().unwrap() = None;
+    assert!(process(3).await.is_empty());
+    tokio::time::advance(Duration::from_secs(15)).await;
+    assert_eq!(process(3).await, chat.heads);
+    assert_eq!(chat.refresh().await.refreshed, chat.heads);
+    assert!(chat.hooked());
+
+    // Every plan has its hooks now, so its restarts concern nobody here.
+    tokio::time::advance(Duration::from_secs(600)).await;
+    assert!(process(4).await.is_empty());
 }
 
 #[tokio::test]

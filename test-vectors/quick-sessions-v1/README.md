@@ -16,6 +16,9 @@ daemon and runners; it does not open a chat or change a live store.
 - `open-private.json` opens a private persona using its exact
   `local:persona-<slug>@<digest>` selector.
 - `refusals.json` shows the named open refusals, including a picked folder that is missing, too broad, or unavailable.
+  The two `persona_capability_unserved` refusals are for a session that a module holds up which the person allowed.
+  Their `detail` names the `module` and the `reason`: `answer_unusable` for a module whose answer breaks the contract,
+  and `runner_lacks_group` for one that needs capability groups the runner doesn't declare. `groups` lists those.
 - `list.json` shows a snapshot of the computer's sessions, including the row
   from `open-code.json` for a catalog-persona example. The first session is
   working and the second is idle again after a run.

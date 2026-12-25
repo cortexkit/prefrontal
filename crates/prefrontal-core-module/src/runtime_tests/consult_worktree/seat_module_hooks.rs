@@ -3,7 +3,9 @@
 
 use super::consult::{repository_scope_broca, repository_scope_fixture};
 use crate::manager_runtime::ManagerRuntime;
-use crate::module_hook_fixture::{allow, assert_guarded, list, runs_hooks, GUARD, SILENT};
+use crate::module_hook_fixture::{
+    allow, assert_guarded, list, runs_hooks, GUARD, NEEDED_GROUP, NEEDY, SILENT,
+};
 use prefrontal_core::consult::{
     ConsultKind, ConsultPhase, ConsultStore, LlmAttemptRecord, LlmAttemptState,
 };
@@ -232,6 +234,31 @@ async fn a_runner_that_cannot_run_an_allowed_modules_hooks_gets_no_seat() {
     assert_eq!(failed.state, LlmAttemptState::Failed);
     assert!(failed.error_json.unwrap().contains(GUARD));
     assert!(sends(&broca).is_empty());
+}
+
+#[tokio::test]
+async fn a_seat_needs_a_runner_with_the_groups_that_an_allowed_module_needs() {
+    for declared in [false, true] {
+        let (rt, attempt, broca) = seat(ConsultKind::Verdict, ConsultPhase::Classify, "");
+        if declared {
+            broca.description.lock().unwrap()["capabilities"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!(NEEDED_GROUP));
+        }
+        allow(&rt, NEEDY);
+        list(&rt, &[(NEEDY, "running")], &[]);
+        let driven = drive(&rt, &attempt).await;
+        if declared {
+            assert_eq!(driven.state, LlmAttemptState::Sent);
+            let plan = sends(&broca)[0]["plan"].clone();
+            assert_eq!(plan["step_transform_items"][0]["provider"], NEEDY);
+        } else {
+            assert_eq!(driven.state, LlmAttemptState::Failed);
+            assert!(driven.error_json.unwrap().contains(NEEDY));
+            assert!(sends(&broca).is_empty());
+        }
+    }
 }
 
 #[tokio::test]

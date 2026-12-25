@@ -294,8 +294,20 @@ impl HookPolicy {
     /// Whether the service lists a module that the person allowed. One that
     /// they stopped or uninstalled doesn't count.
     pub fn allows_any(&self) -> bool {
-        let mut modules = self.foreign.keys();
-        modules.any(|module| matches!(self.verdict(module), Verdict::Allowed { .. }))
+        self.foreign.keys().any(|module| self.allows(module))
+    }
+
+    /// Whether the person allowed this module and didn't stop or uninstall it.
+    pub fn allows(&self, module: &str) -> bool {
+        matches!(self.verdict(module), Verdict::Allowed { .. })
+    }
+
+    /// The allowed modules that run now, so that a plan can ask them.
+    pub fn running(&self) -> impl Iterator<Item = &str> {
+        self.foreign.iter().filter_map(|(module, foreign)| {
+            (self.allows(module) && foreign.presence == Presence::Running)
+                .then_some(module.as_str())
+        })
     }
 
     /// When the person allowed the module. CortexKit's own come before all.

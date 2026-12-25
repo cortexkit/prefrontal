@@ -1,4 +1,9 @@
-use std::{collections::BTreeMap, future::Future, sync::Mutex, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    future::Future,
+    sync::Mutex,
+    time::Duration,
+};
 use tokio::{sync::Notify, time::Instant};
 
 const BACKSTOP: Duration = Duration::from_secs(60 * 60);
@@ -51,6 +56,56 @@ impl Retries {
             if retry.due <= now {
                 retry.due = now + retry.delay;
                 due.push(head.clone());
+            }
+        }
+        due
+    }
+}
+
+/// Modules that came back, by id. Each return can put the module into the plan
+/// of every Fonso that lacks it, but one that restarts in a loop must not have
+/// them all composed again every time. The first return counts at once. Those
+/// after it count together, when a delay has passed that doubles like that of
+/// [`Retries`], from [`RETRY_FIRST`] up to [`RETRY_MAX`].
+#[derive(Default)]
+pub(crate) struct Returns(BTreeMap<String, Return>);
+
+struct Return {
+    /// The next return counts from here on.
+    next: Instant,
+    delay: Duration,
+    last: Instant,
+    /// A return that didn't count yet.
+    waits: bool,
+}
+
+impl Returns {
+    /// The modules whose return counts now. `returned` came back since the last
+    /// call. A module that stayed for [`RETRY_MAX`] starts over.
+    pub(crate) fn due(
+        &mut self,
+        returned: impl IntoIterator<Item = String>,
+        now: Instant,
+    ) -> BTreeSet<String> {
+        self.0
+            .retain(|_, module| module.waits || now < module.last + RETRY_MAX);
+        for module in returned {
+            let module = self.0.entry(module).or_insert(Return {
+                next: now,
+                delay: RETRY_FIRST,
+                last: now,
+                waits: true,
+            });
+            module.last = now;
+            module.waits = true;
+        }
+        let mut due = BTreeSet::new();
+        for (id, module) in &mut self.0 {
+            if module.waits && module.next <= now {
+                module.waits = false;
+                module.next = now + module.delay;
+                module.delay = (module.delay * 2).min(RETRY_MAX);
+                due.insert(id.clone());
             }
         }
         due

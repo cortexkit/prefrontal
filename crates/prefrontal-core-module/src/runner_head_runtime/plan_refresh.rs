@@ -24,6 +24,7 @@ pub(super) mod schedule;
 mod tests;
 
 pub(super) use compositions::Compositions;
+pub(crate) use schedule::Returns;
 
 static REMOTE_PROVIDERS_CHANGED: Notify = Notify::const_new();
 

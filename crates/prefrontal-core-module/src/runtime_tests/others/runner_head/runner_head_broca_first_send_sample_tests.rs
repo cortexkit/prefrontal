@@ -115,17 +115,22 @@ impl preflight::PreflightPort for SampleProviders {
         Box::pin(async move { self.port(module, false).describe(module, cwd).await })
     }
 
-    fn transform_declare<'a>(
+    fn step_declaration<'a>(
         &'a self,
         module: &'a str,
         cwd: &'a Path,
         preset: &'a str,
     ) -> std::pin::Pin<
-        Box<dyn std::future::Future<Output = Result<Value, preflight::PreflightError>> + Send + 'a>,
+        Box<
+            dyn std::future::Future<
+                    Output = Result<preflight::StepDeclaration, preflight::PreflightError>,
+                > + Send
+                + 'a,
+        >,
     > {
         Box::pin(async move {
             self.port(module, true)
-                .transform_declare(module, cwd, preset)
+                .step_declaration(module, cwd, preset)
                 .await
         })
     }

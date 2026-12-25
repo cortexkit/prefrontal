@@ -385,5 +385,82 @@
       "principal": "direct",
       "surface": "management"
     }
+  },
+  {
+    "frame": "error",
+    "reply": {
+      "code": "persona_capability_unserved",
+      "detail": {
+        "capability": "key-guard:step_transform_provider/v2",
+        "module": "key-guard",
+        "reason": "answer_unusable"
+      },
+      "message": "This session didn't start. The module key-guard is allowed in chats, but its description of what it does there is faulty. Install another version of the module, or turn it off or remove it on the Permissions page."
+    },
+    "request": {
+      "method": "session.open",
+      "params": {
+        "folder": "/Projects/Example",
+        "host": {
+          "harness": "broca",
+          "runner": "broca"
+        },
+        "message": {
+          "client_message_id": "message-example",
+          "text": "Hello"
+        },
+        "model": {
+          "model": "example-model",
+          "provider": "example"
+        },
+        "persona": "@cortexkit/persona-session-chat",
+        "request_key": "refusal-answer_unusable"
+      }
+    },
+    "route": {
+      "harness": "fed-app:example",
+      "principal": "reserved:callosum",
+      "surface": "management"
+    }
+  },
+  {
+    "frame": "error",
+    "reply": {
+      "code": "persona_capability_unserved",
+      "detail": {
+        "capability": "key-guard:step_transform_provider/v2",
+        "groups": [
+          "example_group"
+        ],
+        "module": "key-guard",
+        "reason": "runner_lacks_group"
+      },
+      "message": "This session didn't start. The module key-guard is allowed in chats, but it needs something that the program running this session can't do. Update that program or the module, or turn the module off or remove it on the Permissions page."
+    },
+    "request": {
+      "method": "session.open",
+      "params": {
+        "folder": "/Projects/Example",
+        "host": {
+          "harness": "broca",
+          "runner": "broca"
+        },
+        "message": {
+          "client_message_id": "message-example",
+          "text": "Hello"
+        },
+        "model": {
+          "model": "example-model",
+          "provider": "example"
+        },
+        "persona": "@cortexkit/persona-session-chat",
+        "request_key": "refusal-runner_lacks_group"
+      }
+    },
+    "route": {
+      "harness": "fed-app:example",
+      "principal": "reserved:callosum",
+      "surface": "management"
+    }
   }
 ]

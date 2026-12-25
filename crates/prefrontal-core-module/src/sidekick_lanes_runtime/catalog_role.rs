@@ -117,7 +117,7 @@ impl BrocaLanesBackend {
             })
             .await??;
         let plan = self
-            .build_lane(draft, allowed, Some(&scope), session_id, root)
+            .build_lane(draft, consumer, allowed, Some(&scope), session_id, root)
             .await?;
         let network = crate::entorhinal_sessions::network_for_plan(Some(&plan.plan.value));
         Ok((Vec::new(), network, Some(scope), Some(plan), Some(material)))

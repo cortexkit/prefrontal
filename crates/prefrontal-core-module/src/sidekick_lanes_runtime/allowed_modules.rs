@@ -82,6 +82,7 @@ impl BrocaLanesBackend {
     pub(super) async fn build_lane(
         &self,
         mut draft: lane_plan::LaneDraft,
+        consumer: &LlmRunnerConsumer,
         allowed: Option<&AllowedInChats>,
         scope: Option<&session_scope::SessionScope>,
         session_id: &str,
@@ -93,21 +94,24 @@ impl BrocaLanesBackend {
                 .wait("lane_plan_unavailable", session_id, HOOKS_TIMEOUT, async {
                     let deadline = launch_preflight_deadline();
                     let (policy, modules) = (allowed.policy.clone(), &allowed.modules);
+                    let runner_groups = consumer.declared_groups().await;
                     match &shared.modules {
                         ToolModules::Daemon => {
                             let preflighter = self
                                 .lane_preflighter(scope, None)
                                 .await
                                 .map_err(unavailable)?
-                                .with_hook_policy(policy);
+                                .with_hook_policy(policy)
+                                .with_runner_groups(runner_groups);
                             draft
                                 .add_allowed_modules(&preflighter, modules, root, deadline)
                                 .await
                         }
                         #[cfg(test)]
                         ToolModules::Fixed(_) => {
-                            let preflighter =
-                                lane_tests::lane_catalog_preflighter().with_hook_policy(policy);
+                            let preflighter = lane_tests::lane_catalog_preflighter()
+                                .with_hook_policy(policy)
+                                .with_runner_groups(runner_groups);
                             draft
                                 .add_allowed_modules(&preflighter, modules, root, deadline)
                                 .await
@@ -142,7 +146,7 @@ impl BrocaLanesBackend {
         };
         let draft = lane_plan::compose_review(&allowed.modules, runner, true)
             .expect("a review that needs a plan has one");
-        self.build_lane(draft, Some(allowed), scope, session_id, root)
+        self.build_lane(draft, consumer, Some(allowed), scope, session_id, root)
             .await
             .map(Some)
     }

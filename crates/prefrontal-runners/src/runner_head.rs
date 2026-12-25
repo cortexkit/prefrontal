@@ -288,6 +288,15 @@ pub fn declares_group(describe: &Value, group: &str) -> bool {
         .is_some_and(|groups| groups.iter().any(|value| value.as_str() == Some(group)))
 }
 
+/// Every group that the runner's `role.describe` answer lists. `None` when
+/// `describe` is no answer at all; one without a list declares no group.
+pub fn declared_groups(describe: &Value) -> Option<Vec<String>> {
+    let answer = describe.as_object()?;
+    let listed = answer.get("capabilities").and_then(Value::as_array);
+    let groups = listed.into_iter().flatten().filter_map(Value::as_str);
+    Some(groups.map(str::to_owned).collect())
+}
+
 pub fn select_plan_model(
     plan: &mut crate::fetch_plan::plan::FetchPlan,
     describe: &Value,

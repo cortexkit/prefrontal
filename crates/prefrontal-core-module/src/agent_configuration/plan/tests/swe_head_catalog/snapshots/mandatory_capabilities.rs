@@ -193,17 +193,21 @@ async fn hooks_that_cannot_be_planned_refuse_the_plan_with_their_reason() {
                 detail("declaration_refused"),
                 "The team-rules module offers it but refused to say what it checks.",
             );
-            for nothing in [
-                declaration(&[]),
-                json!({}),
-                declaration(&[json!({"hook":"x"})]),
-            ] {
-                assert_refused(
-                    &head.refused(with(Declares::Answer(nothing))).await,
-                    detail("nothing_declared"),
-                    "The team-rules module offers it but declares no checks for this kind of session.",
-                );
+            assert_refused(
+                &head.refused(with(Declares::Answer(declaration(&[])))).await,
+                detail("nothing_declared"),
+                "The team-rules module offers it but declares no checks for this kind of session.",
+            );
+            for unusable in [json!({}), declaration(&[json!({"hook":"x"})])] {
+                let error = head.refused(with(Declares::Answer(unusable))).await;
+                assert_eq!(error.detail, Some(detail("answer_unusable")));
             }
+            let mut needy = with(checks());
+            needy.rules.as_mut().unwrap().needs = vec!["plans".into(), "later_group".into()];
+            needy.runner_groups = Some(vec!["plans".into()]);
+            let mut lacks = detail("runner_lacks_group");
+            lacks["groups"] = json!(["later_group"]);
+            assert_eq!(head.refused(needy).await.detail, Some(lacks));
             assert_refused(
                 &head
                     .refused(Services {
@@ -593,6 +597,11 @@ async fn a_worker_that_acts_on_files_needs_the_hooks_of_its_fonso() {
     assert_eq!(
         refused(compose(nothing(), SHELL, worker, None, PRE_TOOL).await).detail,
         Some(detail("nothing_declared"))
+    );
+    let unusable = rules(Declares::Answer(json!({})));
+    assert_eq!(
+        refused(compose(unusable, SHELL, worker, None, PRE_TOOL).await).detail,
+        Some(detail("answer_unusable"))
     );
     forget_declarations();
     let before = tokio::time::Instant::now();

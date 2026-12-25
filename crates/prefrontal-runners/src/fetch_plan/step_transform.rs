@@ -16,8 +16,10 @@ use serde_json::{json, Map, Value};
 
 use super::module_hooks::{policy::Verdict, wire, HookPolicy};
 use super::plan::{PlanItem, SessionKind, StepHooks, StepItem};
-use super::preflight::{PreflightError, PreflightPort, Preflighter};
-use super::required::UnservedReason;
+use super::preflight::{
+    bounded_diagnostic, PreflightError, PreflightPort, Preflighter, StepDeclaration,
+};
+use super::required::{Omission, UnservedReason};
 
 /// The capability a module lists in its manifest's `capabilities.provides`
 /// to offer step transforms.
@@ -91,16 +93,16 @@ fn holds(declared: &[Value], accepted: &Value) -> bool {
     }
 }
 
-/// The planned subscriptions for a declaration: each declared subscription
+/// The planned subscriptions for a declaration, or `None` when it has no list of
+/// subscriptions or one of them isn't well formed: each declared subscription
 /// as declared, with `on_unavailable` filled in. A declaration may omit it,
 /// which means `refuse`, except on `post_assistant`, which always passes.
 /// The composer copies `on_unavailable` and `budget_ms` into every planned
 /// subscription so they are frozen with the plan.
-pub(super) fn planned_subscriptions(declaration: &Value) -> Vec<Value> {
-    let planned: Option<Vec<Value>> = declaration["subscriptions"]
-        .as_array()
-        .into_iter()
-        .flatten()
+pub(super) fn planned_subscriptions(declaration: &Value) -> Option<Vec<Value>> {
+    declaration["subscriptions"]
+        .as_array()?
+        .iter()
         .map(|subscription| {
             let mut planned = subscription.as_object()?.clone();
             if !planned.contains_key("on_unavailable") {
@@ -114,8 +116,7 @@ pub(super) fn planned_subscriptions(declaration: &Value) -> Vec<Value> {
             }
             Some(Value::Object(planned)).filter(wire::is_well_formed)
         })
-        .collect();
-    planned.unwrap_or_default()
+        .collect()
 }
 
 /// Log a step-transform outcome once per provider, preset and outcome in this
@@ -134,11 +135,26 @@ fn log_once(module: &str, preset: &str, outcome: &str) {
     }
 }
 
+/// What a provider declared for a preset.
+#[derive(Clone)]
+struct Declared {
+    subscriptions: Vec<Value>,
+    /// The capability groups it needs from the runner.
+    runner_groups: Vec<String>,
+}
+prefrontal_core::held_bytes!(Declared {
+    subscriptions,
+    runner_groups
+});
+
+type LastDeclarations = HashMap<(String, String), Declared>;
+
 /// The last declaration each provider answered for a preset in this process.
 /// A transient failure on a later composition reuses it, so a provider that
-/// is briefly unreachable does not drop its hooks from a refreshed plan.
-fn last_declarations() -> &'static Mutex<HashMap<(String, String), Vec<Value>>> {
-    static LAST: OnceLock<Mutex<HashMap<(String, String), Vec<Value>>>> = OnceLock::new();
+/// is briefly unreachable does not drop its hooks from a refreshed plan. An
+/// answer that can't be used removes it.
+fn last_declarations() -> &'static Mutex<LastDeclarations> {
+    static LAST: OnceLock<Mutex<LastDeclarations>> = OnceLock::new();
     prefrontal_core::held_memory::once("plan.step_transforms", &LAST)
 }
 
@@ -151,7 +167,11 @@ pub fn forget_declarations() {
 /// Ask a provider for its declaration at `preset` through `call`, one
 /// `{method, params}` request on the provider's own route. A provider that
 /// doesn't describe itself by the contract isn't asked.
-pub async fn ask<F, Fut>(module: &str, preset: &str, call: F) -> Result<Value, PreflightError>
+pub async fn ask<F, Fut>(
+    module: &str,
+    preset: &str,
+    call: F,
+) -> Result<StepDeclaration, PreflightError>
 where
     F: Fn(&'static str, Value) -> Fut,
     Fut: std::future::Future<Output = Result<Value, PreflightError>>,
@@ -165,10 +185,14 @@ where
         message: format!("step-transform-provider/v2: {problem}"),
     };
     let description = call("role.describe", json!({})).await?;
-    check_describe(&description).map_err(|problems| malformed(format!("{problems:?}")))?;
+    let description =
+        check_describe(&description).map_err(|problems| malformed(format!("{problems:?}")))?;
     let request = serde_json::to_value(DeclareRequest::new(Map::new()).with_preset(preset))
         .map_err(|error| malformed(format!("declaration request: {error}")))?;
-    call(TRANSFORM_DECLARE, request).await
+    Ok(StepDeclaration {
+        declaration: call(TRANSFORM_DECLARE, request).await?,
+        runner_groups: description.runner_groups,
+    })
 }
 
 /// What a session needs from the step-transform providers.
@@ -196,7 +220,7 @@ pub(super) struct Needs<'a> {
 #[derive(Debug, Default)]
 pub(super) struct Composed {
     pub items: Vec<StepItem>,
-    pub omissions: BTreeMap<String, UnservedReason>,
+    pub omissions: BTreeMap<String, Omission>,
 }
 
 /// Providers that didn't answer although the session doesn't depend on them.
@@ -221,6 +245,7 @@ pub(super) async fn compose<P: PreflightPort>(
 ) -> Composed {
     let preset = kind.role_preset();
     let policy = &*preflighter.hook_policy;
+    let runner_groups = preflighter.runner_groups.as_deref();
     let mut composed = Composed::default();
     let mut listed = providers(modules);
     // A module without the person's yes isn't even asked what it would do.
@@ -228,7 +253,9 @@ pub(super) async fn compose<P: PreflightPort>(
         Verdict::Own | Verdict::Allowed { .. } => true,
         Verdict::Out(reason) => {
             log_once(module, preset, &format!("skipped rule={}", reason.as_str()));
-            composed.omissions.insert((*module).to_owned(), reason);
+            composed
+                .omissions
+                .insert((*module).to_owned(), reason.into());
             false
         }
     });
@@ -237,7 +264,7 @@ pub(super) async fn compose<P: PreflightPort>(
             log_once(module, preset, "skipped rule=runner_lists_no_step_hooks");
             composed
                 .omissions
-                .insert(module.to_owned(), UnservedReason::RunnerHasNoHooks);
+                .insert(module.to_owned(), UnservedReason::RunnerHasNoHooks.into());
         }
         return composed;
     }
@@ -269,21 +296,21 @@ pub(super) async fn compose<P: PreflightPort>(
         }
         let limit = needs.limit.filter(|_| !awaited);
         let answer = preflighter
-            .transform_declare(module, cwd, preset, limit)
+            .step_declaration(module, cwd, preset, limit)
             .await;
         (module, Some(answer))
     }))
     .await;
     for (module, answer) in answers {
         let unanswered = matches!(&answer, Some(Err(error)) if error.is_retryable());
-        let subscriptions = if answer.is_none() && preflighter.left_out.contains(module) {
+        let declared = if answer.is_none() && preflighter.left_out.contains(module) {
             // The plan goes without this module, so not even hooks that it
             // declared before are planned.
             Err(UnservedReason::NotAnswering)
         } else {
             declared(module, preset, answer)
         };
-        let missing = subscriptions == Err(UnservedReason::NotAnswering);
+        let missing = matches!(&declared, Err(UnservedReason::NotAnswering));
         if needs.awaited.contains(module) {
             preflighter.finish_fetch(module, TRANSFORM_DECLARE, unanswered);
         } else if dependent(module) {
@@ -291,10 +318,23 @@ pub(super) async fn compose<P: PreflightPort>(
         } else if unanswered {
             left_out.lock().unwrap().insert(module.to_owned());
         }
-        let planned = subscriptions.and_then(|subscriptions| {
-            let subscriptions = permitted(policy, module, preset, subscriptions);
+        let planned = declared.map_err(Omission::from).and_then(|declared| {
+            let subscriptions = permitted(policy, module, preset, declared.subscriptions);
             if subscriptions.is_empty() {
-                return Err(UnservedReason::NothingDeclared);
+                return Err(UnservedReason::NothingDeclared.into());
+            }
+            let groups = unmet_groups(&declared.runner_groups, runner_groups);
+            if !groups.is_empty() {
+                let named = bounded_diagnostic(&groups.join(","));
+                log_once(
+                    module,
+                    preset,
+                    &format!("skipped rule=runner_lacks_group groups={named}"),
+                );
+                return Err(Omission {
+                    reason: UnservedReason::RunnerLacksGroup,
+                    groups,
+                });
             }
             let subscriptions = for_older_runner(module, preset, runner, subscriptions)?;
             if !step_hooks.covers(&subscriptions) {
@@ -303,7 +343,7 @@ pub(super) async fn compose<P: PreflightPort>(
                     preset,
                     "skipped rule=runner_does_not_run_a_subscribed_hook",
                 );
-                return Err(UnservedReason::HookNotRun);
+                return Err(UnservedReason::HookNotRun.into());
             }
             let weaker = offers(module)
                 && needs
@@ -321,7 +361,7 @@ pub(super) async fn compose<P: PreflightPort>(
                     preset,
                     "skipped rule=declares_less_than_the_accepted_plan",
                 );
-                return Err(UnservedReason::DeclaresLess);
+                return Err(UnservedReason::DeclaresLess.into());
             }
             Ok(subscriptions)
         });
@@ -333,8 +373,8 @@ pub(super) async fn compose<P: PreflightPort>(
                     subscriptions,
                 });
             }
-            Err(reason) => {
-                composed.omissions.insert(module.to_owned(), reason);
+            Err(omission) => {
+                composed.omissions.insert(module.to_owned(), omission);
             }
         }
     }
@@ -370,6 +410,20 @@ fn permitted(policy: &HookPolicy, module: &str, preset: &str, declared: Vec<Valu
     declared
         .iter()
         .flat_map(|subscription| covered(policy, module, subscription))
+        .collect()
+}
+
+/// The groups in `needed` that the runner doesn't declare. None while its groups
+/// aren't known.
+fn unmet_groups(needed: &[String], declared: Option<&[String]>) -> Vec<String> {
+    use cortexkit_role_step_transform_provider::describe::RoleDescribe;
+
+    let description = RoleDescribe::default().with_runner_groups(needed.to_vec());
+    declared
+        .map(|declared| description.unmet_runner_groups(declared))
+        .into_iter()
+        .flatten()
+        .map(str::to_owned)
         .collect()
 }
 
@@ -410,28 +464,36 @@ fn for_older_runner(
     Ok(subscriptions)
 }
 
-/// The subscriptions to plan for a provider's answer, or why it has none. `None`
+/// What a provider's answer declares, or why it can't be planned. `None`
 /// is a provider that wasn't asked again.
 fn declared(
     module: &str,
     preset: &str,
-    answer: Option<Result<Value, PreflightError>>,
-) -> Result<Vec<Value>, UnservedReason> {
+    answer: Option<Result<StepDeclaration, PreflightError>>,
+) -> Result<Declared, UnservedReason> {
     let key = (module.to_owned(), preset.to_owned());
     let mut last = last_declarations()
         .lock()
         .expect("step-transform declarations poisoned");
     match answer {
-        Some(Ok(declaration)) => {
-            let planned = planned_subscriptions(&declaration);
-            last.insert(key, planned.clone());
-            Ok(planned)
+        Some(Ok(answer)) => {
+            let Some(subscriptions) = planned_subscriptions(&answer.declaration) else {
+                last.remove(&key);
+                log_once(module, preset, "skipped rule=declaration_malformed");
+                return Err(UnservedReason::AnswerUnusable);
+            };
+            let declared = Declared {
+                subscriptions,
+                runner_groups: answer.runner_groups,
+            };
+            last.insert(key, declared.clone());
+            Ok(declared)
         }
         Some(Err(error)) if !error.is_retryable() && !error.is_temporary_refusal() => {
             last.remove(&key);
             log_once(module, preset, &format!("skipped declare_refused {error}"));
             Err(match error {
-                PreflightError::Malformed { .. } => UnservedReason::NothingDeclared,
+                PreflightError::Malformed { .. } => UnservedReason::AnswerUnusable,
                 _ => UnservedReason::DeclarationRefused,
             })
         }
@@ -451,3 +513,7 @@ fn declared(
 #[cfg(any(test, feature = "test-support"))]
 #[path = "step_transform_tests.rs"]
 pub mod tests;
+
+#[cfg(test)]
+#[path = "step_answer_tests.rs"]
+mod answer_tests;

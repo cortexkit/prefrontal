@@ -1392,7 +1392,14 @@ impl BrocaLanesBackend {
                 };
                 let (draft, provider, catalog) = draft;
                 let mut plan = self
-                    .build_lane(draft, allowed, scope.as_ref(), &session_id, &root)
+                    .build_lane(
+                        draft,
+                        &consumer,
+                        allowed,
+                        scope.as_ref(),
+                        &session_id,
+                        &root,
+                    )
                     .await?;
                 lane_plan::freeze_program_tools(&mut plan, &provider, &catalog)
                     .map_err(allowed_modules::unavailable)?;

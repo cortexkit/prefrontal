@@ -1,4 +1,5 @@
 use super::*;
+use crate::fetch_plan::preflight::StepDeclaration;
 use crate::manager_runtime::head_persona_identity::head_persona_context_inputs;
 use crate::runner_head_runtime::{compose_head_spec, HeadPersonaOptions};
 use prefrontal_base::agent_hire::persona as hire_persona;
@@ -48,6 +49,8 @@ struct Services {
     /// The provider of the ability tool stops answering just before it is asked for it.
     ability_unread: bool,
     rules: Option<Rules>,
+    /// The groups the head's runner declares, when its description is known.
+    runner_groups: Option<Vec<String>>,
     /// The hooks the head's runner runs.
     step_hooks: prefrontal_base::fetch_plan::plan::StepHooks,
     /// Compose for a new session, which waits for the providers it needs.
@@ -58,6 +61,8 @@ struct Services {
 #[derive(Clone)]
 struct Rules {
     declares: Declares,
+    /// The groups it needs from the runner.
+    needs: Vec<String>,
     asked: Arc<Mutex<usize>>,
 }
 
@@ -75,6 +80,7 @@ impl Rules {
     fn new(declares: Declares) -> Self {
         Self {
             declares,
+            needs: Vec::new(),
             asked: Default::default(),
         }
     }
@@ -124,13 +130,19 @@ impl SnapshotPort {
 }
 
 impl PreflightPort for SnapshotPort {
-    fn transform_declare<'a>(
+    fn step_declaration<'a>(
         &'a self,
         module: &'a str,
         _: &'a Path,
         _: &'a str,
-    ) -> Pin<Box<dyn Future<Output = Result<Value, PreflightError>> + Send + 'a>> {
-        Box::pin(async move { self.2.as_ref().unwrap().declare(module).await })
+    ) -> Pin<Box<dyn Future<Output = Result<StepDeclaration, PreflightError>> + Send + 'a>> {
+        Box::pin(async move {
+            let rules = self.2.as_ref().unwrap();
+            Ok(StepDeclaration {
+                declaration: rules.declare(module).await?,
+                runner_groups: rules.needs.clone(),
+            })
+        })
     }
 
     fn describe<'a>(
@@ -368,6 +380,7 @@ impl Head {
                 .hook_policy
                 .unwrap_or_else(crate::fetch_plan::module_hooks::HookPolicy::everyone),
         )
+        .with_runner_groups(services.runner_groups)
         .with_required_fetches(services.starting)
         .with_required_capabilities(required)
         .with_accepted_head(services.accepted);

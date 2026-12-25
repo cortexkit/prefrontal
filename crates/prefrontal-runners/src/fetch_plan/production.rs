@@ -17,7 +17,7 @@ use super::plan::{
 };
 use super::preflight::{
     manifest_from_answer, Discovery, ManifestCache, PreflightError, PreflightPort, Preflighter,
-    SpawnPosition, PREFLIGHT_DEADLINE,
+    SpawnPosition, StepDeclaration, PREFLIGHT_DEADLINE,
 };
 
 // Leave time for authentication and route admission before the wire request.
@@ -889,20 +889,19 @@ impl PreflightPort for SubcPreflightPort {
         ))
     }
 
-    fn transform_declare<'a>(
+    fn step_declaration<'a>(
         &'a self,
         module: &'a str,
         cwd: &'a Path,
         preset: &'a str,
     ) -> std::pin::Pin<
-        Box<dyn std::future::Future<Output = Result<Value, PreflightError>> + Send + 'a>,
+        Box<dyn std::future::Future<Output = Result<StepDeclaration, PreflightError>> + Send + 'a>,
     > {
-        Box::pin(async move {
-            super::step_transform::ask(module, preset, |method, params| {
-                self.module_call(module, cwd, method, params)
-            })
-            .await
-        })
+        Box::pin(super::step_transform::ask(
+            module,
+            preset,
+            move |method, params| self.module_call(module, cwd, method, params),
+        ))
     }
 
     /// The same call a port built `with_head_scope(scope)` makes: bound to
@@ -1105,15 +1104,15 @@ impl PreflightPort for Arc<SubcPreflightPort> {
         self.as_ref().scoped_catalog(module, cwd, request, scope)
     }
 
-    fn transform_declare<'a>(
+    fn step_declaration<'a>(
         &'a self,
         module: &'a str,
         cwd: &'a Path,
         preset: &'a str,
     ) -> std::pin::Pin<
-        Box<dyn std::future::Future<Output = Result<Value, PreflightError>> + Send + 'a>,
+        Box<dyn std::future::Future<Output = Result<StepDeclaration, PreflightError>> + Send + 'a>,
     > {
-        self.as_ref().transform_declare(module, cwd, preset)
+        self.as_ref().step_declaration(module, cwd, preset)
     }
 }
 
@@ -1448,7 +1447,8 @@ async fn add_step_transforms<P: PreflightPort>(
     // the hooks of one that doesn't.
     for module in super::step_transform::providers(providers) {
         if !super::preflight::catalog_claims_tool_provider(modules, module) {
-            let observation = match composed.omissions.get(module) {
+            let reason = composed.omissions.get(module).map(|left| left.reason);
+            let observation = match reason {
                 Some(super::required::UnservedReason::NotAnswering) => {
                     super::provider::ProviderObservation::Unavailable {
                         stage: super::step_transform::TRANSFORM_DECLARE,

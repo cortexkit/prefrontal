@@ -13,7 +13,7 @@ use prefrontal_base::fetch_plan::{
 };
 use prefrontal_base::{
     catalog_install::revision_capabilities, fetch_plan::head_tool_groups::is_prefrontal_tag,
-    persona::manifest::PersonaNeed,
+    persona::manifest::PersonaNeed, runner_head::declared_groups,
 };
 use serde_json::{json, Value};
 use std::{collections::BTreeSet, path::Path};
@@ -24,11 +24,12 @@ use super::{personas, refusal, row_model};
 pub(super) const PRESET: &str = "session";
 
 pub(super) async fn compose<P: PreflightPort>(
-    preflighter: &Preflighter<P>,
+    preflighter: Preflighter<P>,
     session: &super::StoredSession,
     modules: &[Value],
     describe: &Value,
 ) -> Result<Value, ErrorBody> {
+    let preflighter = &preflighter.with_runner_groups(declared_groups(describe));
     let reader = app_server::select(modules).ok_or_else(|| refusal("host_unavailable"))?;
     let root = Path::new(&session.folder);
     let context = context_provider::select(

@@ -1,7 +1,9 @@
 //! The hooks of allowed modules in sidekick sessions.
 
 use super::*;
-use crate::module_hook_fixture::{allow, assert_guarded, list, runs_hooks, GUARD, SILENT};
+use crate::module_hook_fixture::{
+    allow, assert_guarded, list, runs_hooks, GUARD, NEEDED_GROUP, NEEDY, SILENT,
+};
 use crate::runtime_tests::runner::llm_runner_consumer_ephemeral_route::EventBroca;
 
 struct OneTask {
@@ -155,6 +157,36 @@ async fn a_sidekick_does_not_start_without_an_allowed_module_that_chats_wait_for
             .await
             .unwrap_or_else(|error| panic!("{}", message(&error)));
         assert_eq!(session.scope.is_some(), kind != Lane::Review);
+    }
+}
+
+#[tokio::test]
+async fn a_sidekick_does_not_start_on_a_runner_without_a_group_that_a_module_needs() {
+    for kind in LANES {
+        let lane = lane(kind, &[]);
+        allow(&lane.manager, NEEDY);
+        list(&lane.manager, &[(NEEDY, "running")], &[]);
+        let Err(refused) = lane.open().await else {
+            panic!("{kind:?} must not open on this runner");
+        };
+        assert_eq!(refused.code, "lane_plan_unavailable");
+        assert!(refused.message.contains(NEEDY), "{}", refused.message);
+        assert!(lane.sends().is_empty());
+    }
+    for kind in LANES {
+        let lane = lane(kind, &[]);
+        lane.runner.description.lock().unwrap()["capabilities"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!(NEEDED_GROUP));
+        allow(&lane.manager, NEEDY);
+        list(&lane.manager, &[(NEEDY, "running")], &[]);
+        let session = lane
+            .open()
+            .await
+            .unwrap_or_else(|error| panic!("{}", message(&error)));
+        let plan = &session.plan.as_ref().unwrap().value;
+        assert_eq!(plan["step_transform_items"][0]["provider"], NEEDY);
     }
 }
 

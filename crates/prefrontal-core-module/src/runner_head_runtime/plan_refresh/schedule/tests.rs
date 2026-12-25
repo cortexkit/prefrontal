@@ -30,3 +30,32 @@ fn postponing_reactive_heads_preserves_stagger_and_does_not_move_peers() {
     assert_eq!(schedule.next(), Some(("a", now + BACKSTOP)));
     assert_eq!(schedule.0["b"] - schedule.0["a"], BACKSTOP / 3);
 }
+
+#[test]
+fn a_module_that_restarts_in_a_loop_counts_less_and_less_often() {
+    let mut returns = Returns::default();
+    let start = Instant::now();
+    let mut counted = Vec::new();
+    // It comes back every 10 seconds for 20 minutes.
+    for second in (0..1200).step_by(10) {
+        let now = start + Duration::from_secs(second);
+        if !returns.due(["guard".to_owned()], now).is_empty() {
+            counted.push(second);
+        }
+    }
+    assert_eq!(counted, [0, 20, 50, 110, 230, 470, 770, 1070]);
+
+    // Its last return still counts, and once.
+    let later = |seconds: u64| start + Duration::from_secs(1190 + seconds);
+    assert!(returns.due([], later(60)).is_empty());
+    let guard = BTreeSet::from(["guard".to_owned()]);
+    assert_eq!(returns.due([], later(200)), guard);
+    assert!(returns.due([], later(600)).is_empty());
+    // After it stayed for a while, its next return counts at once.
+    assert_eq!(returns.due(["guard".to_owned()], later(601)), guard);
+    assert_eq!(
+        returns.due(["other".to_owned()], later(602)),
+        BTreeSet::from(["other".to_owned()]),
+        "each module has its own delay"
+    );
+}

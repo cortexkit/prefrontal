@@ -5,7 +5,8 @@ use serde_json::{json, Value};
 
 use crate::catalog_follower::RawCatalog;
 use crate::fetch_plan::{
-    module_hooks::policy::list_for_tests, preflight::PreflightError,
+    module_hooks::policy::list_for_tests,
+    preflight::{PreflightError, StepDeclaration},
     step_transform::STEP_TRANSFORM_PROVIDES,
 };
 use crate::manager_runtime::ManagerRuntime;
@@ -13,6 +14,9 @@ use crate::manager_runtime::ManagerRuntime;
 pub(crate) const GUARD: &str = "key-guard";
 /// Never answers what it would do.
 pub(crate) const SILENT: &str = "silent-guard";
+/// Declares the hooks of [`GUARD`] and needs [`NEEDED_GROUP`] for them.
+pub(crate) const NEEDY: &str = "needy-guard";
+pub(crate) const NEEDED_GROUP: &str = "needed_by_a_test";
 
 /// What both manifests ask for, and what a yes covers.
 fn hooks() -> Value {
@@ -48,16 +52,20 @@ pub(crate) fn allow(rt: &ManagerRuntime, module: &str) {
         .unwrap());
 }
 
-/// The `transform.declare` answer of a listed module. It names one hook more
-/// than the yes.
-pub(crate) fn declare(module: &str) -> Result<Value, PreflightError> {
-    if module == GUARD {
-        return Ok(json!({"subscriptions":[
+/// What a listed module declares: the hooks that [`allow`] permits and one more.
+pub(crate) fn declare(module: &str) -> Result<StepDeclaration, PreflightError> {
+    if matches!(module, GUARD | NEEDY) {
+        let declaration = json!({"subscriptions":[
             {"hook":"pre_user","ops":["replace"],"on_unavailable":"refuse","budget_ms":900},
             {"hook":"post_tool","ops":["replace"],"reads_structured":true,
                 "on_unavailable":"refuse","budget_ms":900},
             {"hook":"post_assistant","ops":["append"],"on_unavailable":"pass","budget_ms":900},
-        ]}));
+        ]});
+        let mut declared = StepDeclaration::from(declaration);
+        if module == NEEDY {
+            declared.runner_groups.push(NEEDED_GROUP.into());
+        }
+        return Ok(declared);
     }
     Err(PreflightError::Transport {
         module: module.into(),

@@ -4477,7 +4477,7 @@ impl crate::fetch_plan::preflight::PreflightPort for LaneCatalogPort {
         })
     }
 
-    fn transform_declare<'a>(
+    fn step_declaration<'a>(
         &'a self,
         module: &'a str,
         _: &'a Path,
@@ -4485,7 +4485,10 @@ impl crate::fetch_plan::preflight::PreflightPort for LaneCatalogPort {
     ) -> std::pin::Pin<
         Box<
             dyn std::future::Future<
-                    Output = Result<Value, crate::fetch_plan::preflight::PreflightError>,
+                    Output = Result<
+                        crate::fetch_plan::preflight::StepDeclaration,
+                        crate::fetch_plan::preflight::PreflightError,
+                    >,
                 > + Send
                 + 'a,
         >,

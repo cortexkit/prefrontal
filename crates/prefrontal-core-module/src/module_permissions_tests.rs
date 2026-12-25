@@ -151,7 +151,12 @@ impl Computer {
         self.client = ConsentClient::new(self.store.clone(), self.approvals.clone()).unwrap();
     }
 
+    /// Whether all plans have to be composed again.
     async fn pass(&self, modules: Vec<Value>) -> bool {
+        self.changes(modules).await.policy
+    }
+
+    async fn changes(&self, modules: Vec<Value>) -> Changed {
         let catalog = RawCatalog {
             modules,
             complete: Some(true),
@@ -276,6 +281,45 @@ async fn a_yes_counts_once_and_only_with_the_check() {
     assert_eq!(computer.row(), row);
     assert!(computer.approvals.open().is_empty());
     assert!(computer.checks().is_empty());
+}
+
+#[tokio::test]
+async fn an_allowed_module_that_comes_back_is_named_once() {
+    let computer = Computer::new("module-permissions-returned");
+    let process = |spawn: u64, state: &str| {
+        let mut entry = guard(masks());
+        entry["spawn"] = json!(spawn);
+        entry["state"] = json!(state);
+        vec![entry]
+    };
+    let none = Changed::default();
+    let returned = Changed {
+        policy: false,
+        returned: [GUARD.to_owned()].into(),
+    };
+    // Nobody allowed it yet.
+    computer.pass(process(1, "running")).await;
+    assert_eq!(computer.changes(process(2, "running")).await, none);
+
+    computer.approvals.answer(card::ALLOW, true);
+    assert_eq!(
+        computer.changes(process(2, "running")).await,
+        Changed {
+            policy: true,
+            returned: BTreeSet::new(),
+        }
+    );
+    assert_eq!(computer.changes(process(2, "running")).await, none);
+    // The list may show the restart, or only the next process.
+    assert_eq!(computer.changes(process(2, "restarting")).await, none);
+    assert_eq!(computer.changes(process(3, "running")).await, returned);
+    assert_eq!(computer.changes(process(3, "running")).await, none);
+    assert_eq!(computer.changes(process(4, "running")).await, returned);
+    // It runs, but doesn't take requests yet.
+    let mut warming = process(5, "running");
+    warming[0]["ready"] = json!(false);
+    assert_eq!(computer.changes(warming).await, none);
+    assert_eq!(computer.changes(process(5, "running")).await, returned);
 }
 
 #[tokio::test]

@@ -848,6 +848,26 @@ impl std::fmt::Display for PreflightError {
     }
 }
 
+/// What a step-transform provider answered for one preset.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StepDeclaration {
+    /// Its `transform.declare` answer.
+    pub declaration: Value,
+    /// The capability groups it needs from the runner, from its
+    /// `role.describe`.
+    pub runner_groups: Vec<String>,
+}
+
+/// A declaration of a module that needs nothing special from the runner.
+impl From<Value> for StepDeclaration {
+    fn from(declaration: Value) -> Self {
+        Self {
+            declaration,
+            runner_groups: Vec::new(),
+        }
+    }
+}
+
 /// Where a preflight goes: a `tool.catalog` call on the provider's tool
 /// route in production, a table in tests. `request` is the `tool.catalog`
 /// arguments; the answer is the provider's catalog answer.
@@ -903,6 +923,20 @@ pub trait PreflightPort: Send + Sync {
                 message: "this preflight port does not call step-transform providers".into(),
             })
         })
+    }
+
+    /// The module's declaration for `preset`, with what it needs from the
+    /// runner. Composition asks only this. A port that reads the module's
+    /// `role.describe` implements it in place of [`Self::transform_declare`].
+    fn step_declaration<'a>(
+        &'a self,
+        module: &'a str,
+        cwd: &'a Path,
+        preset: &'a str,
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<StepDeclaration, PreflightError>> + Send + 'a>>
+    {
+        let declaration = self.transform_declare(module, cwd, preset);
+        Box::pin(async move { declaration.await.map(StepDeclaration::from) })
     }
 
     /// The module's `tool.catalog` answer on a route bound to `scope`: the
@@ -962,6 +996,15 @@ impl<T: PreflightPort> PreflightPort for Arc<T> {
         preset: &'a str,
     ) -> std::pin::Pin<Box<dyn Future<Output = Result<Value, PreflightError>> + Send + 'a>> {
         self.as_ref().transform_declare(module, cwd, preset)
+    }
+    fn step_declaration<'a>(
+        &'a self,
+        module: &'a str,
+        cwd: &'a Path,
+        preset: &'a str,
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<StepDeclaration, PreflightError>> + Send + 'a>>
+    {
+        self.as_ref().step_declaration(module, cwd, preset)
     }
     fn scoped_catalog<'a>(
         &'a self,
@@ -1265,6 +1308,9 @@ pub struct Preflighter<P> {
     /// Whose hooks may be in the plan. Without an answer of the person that is
     /// CortexKit's own modules alone.
     pub(super) hook_policy: Arc<super::module_hooks::HookPolicy>,
+    /// The capability groups that the session's runner declares. `None` while
+    /// they aren't known; then no module is checked against them.
+    pub(super) runner_groups: Option<Vec<String>>,
     required_fetches: RequiredFetches,
     /// The modules that a new session's plan is composed without.
     pub(super) left_out: super::new_session::LeftOut,
@@ -1305,6 +1351,7 @@ impl<P: PreflightPort> Preflighter<P> {
             system_text_preset_required: None,
             required_capabilities: Default::default(),
             hook_policy: Default::default(),
+            runner_groups: None,
             required_fetches: RequiredFetches::default(),
             left_out: Default::default(),
         }
@@ -1361,6 +1408,13 @@ impl<P: PreflightPort> Preflighter<P> {
 
     pub fn with_hook_policy(mut self, policy: Arc<super::module_hooks::HookPolicy>) -> Self {
         self.hook_policy = policy;
+        self
+    }
+
+    /// The groups of the runner that the plan is for, see
+    /// [`declared_groups`](crate::runner_head::declared_groups).
+    pub fn with_runner_groups(mut self, groups: Option<Vec<String>>) -> Self {
+        self.runner_groups = groups;
         self
     }
 
@@ -1965,16 +2019,16 @@ impl<P: PreflightPort> Preflighter<P> {
 
     /// A step-transform provider's declaration for `preset`, under the same
     /// deadline as a catalog preflight, or under `limit` when that is shorter.
-    pub async fn transform_declare(
+    pub async fn step_declaration(
         &self,
         module: &str,
         cwd: &Path,
         preset: &str,
         limit: Option<Duration>,
-    ) -> Result<Value, PreflightError> {
+    ) -> Result<StepDeclaration, PreflightError> {
         let started = tokio::time::Instant::now();
         let deadline = limit.map_or(self.deadline, |limit| limit.min(self.deadline));
-        tokio::time::timeout(deadline, self.port.transform_declare(module, cwd, preset))
+        tokio::time::timeout(deadline, self.port.step_declaration(module, cwd, preset))
             .await
             .unwrap_or_else(|_| {
                 Err(PreflightError::Timeout {

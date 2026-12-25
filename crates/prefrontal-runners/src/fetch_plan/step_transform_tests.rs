@@ -322,7 +322,8 @@ fn a_declaration_without_on_unavailable_plans_refuse_except_on_post_assistant() 
     let planned = planned_subscriptions(&json!({"subscriptions": [
         {"hook": "pre_user", "ops": ["prepend"], "budget_ms": 900},
         {"hook": "post_assistant", "ops": ["append"], "budget_ms": 900},
-    ]}));
+    ]}))
+    .unwrap();
     assert_eq!(planned[0]["on_unavailable"], "refuse");
     assert_eq!(planned[1]["on_unavailable"], "pass");
     assert_eq!(planned[0]["budget_ms"], 900);
@@ -413,7 +414,7 @@ fn mode3_published_step_items_build_with_their_reduction_owner() {
     )
     .unwrap();
     for row in samples["declarations"].as_array().unwrap() {
-        let subscriptions = planned_subscriptions(&row["declaration"]);
+        let subscriptions = planned_subscriptions(&row["declaration"]).unwrap();
         let spec = PlanSpec {
             compaction_item: Some(PlanItem::new("owner", "head", json!({}))),
             step_transform_items: vec![StepItem {

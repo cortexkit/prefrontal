@@ -30,6 +30,13 @@ impl LlmRunnerConsumer {
             .is_some_and(|reply| mode3_capability_advertised(&reply, capability))
     }
 
+    /// Every group the runner declares, or `None` while its description can't
+    /// be read.
+    pub async fn declared_groups(&self) -> Option<Vec<String>> {
+        let reply = self.role_description(self.connection_epoch()).await?;
+        crate::runner_head::declared_groups(&reply)
+    }
+
     /// Whether the runner honours a plan's `readers`, so an app named there can
     /// open the session.
     pub async fn app_readers_advertised(&self) -> bool {
