@@ -631,6 +631,42 @@ esac
                 files = list(Path(temporary).glob("target/release-assets/*"))
                 self.assertEqual(len(files), 0 if expected_exit else 10)
 
+    def test_a_rehearsal_deletes_its_draft_and_publishes_nothing(self):
+        publish = jobs(CI.with_name("release.yml").read_text())["publish"]
+        script = dedent(steps(publish)[-1].split("run: |\n", 1)[1])
+        gh = r'''#!/bin/sh
+echo "$1 $2 $3" >> calls
+case "$1 $2" in
+  'release download') test "$DIFFERENT" && echo other > file || cp release-assets/file file
+                      mkdir "$7" && mv file "$7" ;;
+  api\ */commits/*) echo "$TAGGED" ;;
+esac
+'''
+        made = ["release create {0}", "release download {0}"]
+        for event, tagged, different, expected in (
+            ("workflow_dispatch", "", "", (0, [*made, "release delete {0}"])),
+            ("workflow_dispatch", "", "1", (1, [*made, "release delete {0}"])),
+            ("push", "commit", "", (0, [*made, "api repos/cortexkit/prefrontal/commits/{0} --jq", "release edit {0}"])),
+            ("push", "moved", "", (1, [*made, "api repos/cortexkit/prefrontal/commits/{0} --jq"])),
+            ("push", "commit", "1", (1, made)),
+        ):
+            with self.subTest(event=event, tagged=tagged, different=different), \
+                    tempfile.TemporaryDirectory() as temporary:
+                folder = Path(temporary)
+                for name, text in (("gh", gh), ("release-assets/file", "tested\n"), ("release-text/title.txt", "Title")):
+                    (folder / name).parent.mkdir(exist_ok=True)
+                    (folder / name).write_text(text, encoding="utf-8")
+                (folder / "gh").chmod(0o755)
+                env = {"PATH": os.pathsep.join((temporary, os.defpath)), "GITHUB_EVENT_NAME": event,
+                       "GITHUB_REF_NAME": "v0.1.0", "GITHUB_RUN_ID": "7", "GITHUB_REPOSITORY": "cortexkit/prefrontal",
+                       "RELEASE_REVISION": "commit", "TAGGED": tagged, "DIFFERENT": different}
+                result = subprocess.run(["bash", "-eo", "pipefail", "-c", script], env=env, cwd=folder,
+                                        capture_output=True, text=True)
+                name = "v0.1.0" if event == "push" else "rehearsal-7"
+                calls = (folder / "calls").read_text().splitlines()
+                self.assertEqual((result.returncode, calls),
+                                 (expected[0], [call.format(name) for call in expected[1]]), result.stderr)
+
     def test_the_release_uses_the_shared_title_and_text(self):
         release = jobs(CI.with_name("release.yml").read_text())
         self.assertRegex(release["assemble"],

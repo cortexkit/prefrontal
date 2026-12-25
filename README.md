@@ -1,9 +1,7 @@
 # Prefrontal
 
-> [!WARNING]
-> **Alpha.** Prefrontal is in early development and is not yet released for general use.
-> Breaking changes will happen between versions, including changes to its settings,
-> stored data and interfaces. Pin an exact version if you depend on it.
+> **Alpha.** Agent Coordination is part of the CortexKit alpha, which is open to everybody.
+> It works, but expect rough edges and changes between versions.
 
 Prefrontal coordinates Fonsos: coding agents that stay with a project for months, remember it, and hand work to other agents. It decides what each agent's prompt and tool list contain, delivers what arrives for an agent, and keeps the lasting record of delegated work, questions to you, notices, boards and rooms. The [user page](docs/module/prefrontal.md) explains what you can do with it.
 
@@ -11,7 +9,19 @@ Prefrontal is one module of [CortexKit](https://github.com/cortexkit). It runs u
 
 ## Installation
 
-There is no public installation yet: several modules it needs haven't been released. You can build and test this repository on its own.
+It comes with CortexKit, under the name Agent Coordination. On macOS and Linux:
+
+```sh
+curl -fsSL https://cortexkit.io/install | bash
+```
+
+On Windows, in PowerShell:
+
+```powershell
+irm https://cortexkit.io/install/win | iex
+```
+
+You can also build and test this repository on its own.
 
 ## Build and test from a fresh clone
 

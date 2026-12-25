@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       rehearse_tag:
-        description: Take this commit's candidate through a tag run's steps, up to the upload
+        description: Take this commit's candidate through a tag run's steps, with a draft that is deleted
         type: boolean
         default: false
 
@@ -489,7 +489,7 @@ jobs:
     needs: [verify, assemble]
     if: >-
       !cancelled() && needs.assemble.result == 'success' &&
-      github.event_name == 'push' && github.ref_type == 'tag'
+      (github.ref_type == 'tag' && github.event_name == 'push' || inputs.rehearse_tag)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -512,10 +512,22 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          gh release create "$GITHUB_REF_NAME" release-assets/* --draft --verify-tag \
+          release=$GITHUB_REF_NAME
+          existing_tag=(--verify-tag)
+          if [[ "$GITHUB_EVENT_NAME" != push ]]; then
+            # Nobody outside sees a draft, and it makes no tag.
+            release=rehearsal-$GITHUB_RUN_ID
+            existing_tag=()
+            trap 'gh release delete "$release" --yes' EXIT
+          fi
+          gh release create "$release" release-assets/* --draft "${existing_tag[@]}" \
             --title "$(cat release-text/title.txt)" --notes-file release-text/text.md
-          gh release download "$GITHUB_REF_NAME" --pattern '*' --dir draft-assets
+          gh release download "$release" --pattern '*' --dir draft-assets
           diff -r release-assets draft-assets
+          if [[ "$GITHUB_EVENT_NAME" != push ]]; then
+            echo 'The draft holds the tested files. A tag run would publish it now.'
+            exit 0
+          fi
           tag_revision=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)
           if [[ "$tag_revision" != "$RELEASE_REVISION" ]]; then
             echo "::error::tag $GITHUB_REF_NAME moved; leaving the release as a draft"
