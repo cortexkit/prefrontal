@@ -338,7 +338,7 @@ pub async fn scan(
     }
     store.reconcile_quota_wait_notices(&waits, now, &UserNoticeContent {
         title: "Work waits for quota on {model}".into(),
-        body: Some("Waiting since {oldest_wait_start}: {counts}. Prefrontal asks routing again at {next_check_time}. This notice clears when the work runs.".into()),
+        body: Some("Waiting since {oldest_wait_start}: {counts}. The next check is at {next_check_time}. This notice clears when the work runs.".into()),
         severity: "attention".into(), key: None, attachments: None,
     })
 }

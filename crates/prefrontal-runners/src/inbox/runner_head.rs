@@ -500,7 +500,7 @@ fn session_refusal(body: &ErrorBody) -> bool {
 fn owner_hold_notice() -> prefrontal_core_store::user_notice::UserNoticeContent {
     prefrontal_core_store::user_notice::UserNoticeContent {
         title: "{name}'s messages are on hold".into(),
-        body: Some("The runner refused prefrontal's messages to {name} with a reason only its owner can clear ({code}: {message}). Prefrontal keeps all {waiting} waiting messages and doesn't retry them until {name}'s session changes. Send nothing more for now; tell ALF if this doesn't clear.".into()),
+        body: Some("The program that runs {name}'s chat refused its messages, and trying again doesn't help: {message} ({code}). All {waiting} waiting messages are kept. They go out once {name}'s chat is set up anew, for example after CortexKit restarts or {name} switches its harness. Don't send them again.".into()),
         ..refusal_notice()
     }
 }
@@ -509,8 +509,8 @@ fn refusal_notice() -> prefrontal_core_store::user_notice::UserNoticeContent {
     prefrontal_core_store::user_notice::UserNoticeContent {
         severity: "attention".into(),
         key: None,
-        title: "{name} isn't receiving prefrontal's messages".into(),
-        body: Some("The runner has refused prefrontal's messages to {name} for at least 5 minutes ({code}: {message}). Prefrontal keeps all {waiting} waiting messages and keeps retrying: every few seconds while the runner looks to be restarting, otherwise less often, up to every 30 minutes. This notice clears when a message gets through.".into()),
+        title: "{name} isn't receiving messages".into(),
+        body: Some("The program that runs {name}'s chat has refused its messages for at least 5 minutes: {message} ({code}). All {waiting} waiting messages are kept and tried again, at least every 30 minutes. This notice clears when a message gets through.".into()),
         attachments: None,
     }
 }
@@ -519,8 +519,8 @@ fn host_refusal_notice() -> prefrontal_core_store::user_notice::UserNoticeConten
     prefrontal_core_store::user_notice::UserNoticeContent {
         severity: "attention".into(),
         key: None,
-        title: "{name}'s host refuses its messages".into(),
-        body: Some("{name}'s host refused a message for good ({message}). If an attachment couldn't be read, only that message is dropped. For any other cause, all {waiting} waiting messages are held and not retried until {name}'s host restarts or its setup changes. This notice clears then.".into()),
+        title: "{name}'s chat refuses its messages".into(),
+        body: Some("The program that runs {name}'s chat refused a message for good: {message}. If a file of the message couldn't be read, only that message is dropped. For any other cause, all {waiting} waiting messages are kept, and not tried again until that program restarts or {name}'s setup changes. This notice clears then.".into()),
         attachments: None,
     }
 }
@@ -529,8 +529,8 @@ fn creating_refusal_notice() -> prefrontal_core_store::user_notice::UserNoticeCo
     prefrontal_core_store::user_notice::UserNoticeContent {
         severity: "attention".into(),
         key: None,
-        title: "{name} couldn't start its session".into(),
-        body: Some("Broca refused the first message that starts {name}'s session: {reason}. Prefrontal holds {name}'s waiting messages and tries again once an hour, or right away when the head's model or project folder changes.".into()),
+        title: "{name}'s chat didn't start".into(),
+        body: Some("The first message that starts {name}'s chat was refused: {reason}. {name}'s waiting messages are kept. The next try is in an hour, or at once when you change {name}'s model or project folder.".into()),
         attachments: None,
     }
 }
@@ -1554,7 +1554,7 @@ impl RunnerHeadAdapter {
             return self.store.inbox_runner_head_account_refusal(id, (&body.code, nested), retry_at_ms, now,
                 &prefrontal_core_store::user_notice::UserNoticeContent {
                     title: "{name} can't run: no model account is available".into(),
-                    body: Some("Routing refused every account {name} could use ({code}: {reason}). Prefrontal keeps {name}'s messages waiting and tries again at least every 15 minutes. They go out as soon as an account is free or {name}'s model changes. This notice clears when {name} runs again.".into()),
+                    body: Some("None of the accounts that {name} can use is free: {reason} ({code}). {name}'s messages are kept and tried again at least every 15 minutes. They go out as soon as an account is free or you change {name}'s model. This notice clears when {name} runs again.".into()),
                     ..refusal_notice()
                 },
             );

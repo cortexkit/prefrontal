@@ -375,7 +375,7 @@ pub(crate) fn stalled_move(
     let content = UserNoticeContent {
         title: format!("{name}'s move to another computer has not finished"),
         body: Some(format!(
-            "{name} now runs on another computer, but that computer has not confirmed that it has the agent's data, one hour after the move started (move {cut}). The copy on this computer stays as it is and isn't deleted."
+            "{name} now runs on another computer, but that computer has not confirmed that it has all of {name}'s data, one hour after the move started. The copy on this computer stays as it is and isn't deleted."
         )),
         severity: "attention".into(),
         key: None,
