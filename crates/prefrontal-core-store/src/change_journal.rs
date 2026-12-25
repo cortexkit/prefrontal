@@ -1555,6 +1555,17 @@ impl JournalWatch {
         self.writer.lock().journal.entries.iter().cloned().collect()
     }
 
+    /// `AlfonsoCoreStore::set_journal_snapshot_pause` for a journal that no
+    /// background writer drives.
+    #[cfg(test)]
+    pub(crate) fn set_snapshot_pause(&self, pause: Option<SnapshotPause>) {
+        *self
+            .writer
+            .snapshot_pause
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = pause;
+    }
+
     /// The writer's current baseline: each entity's row digest.
     #[cfg(test)]
     pub(crate) fn baseline_digests(&self) -> Option<HashMap<String, blake3::Hash>> {
@@ -1578,10 +1589,19 @@ impl Drop for JournalWatch {
 
 impl AlfonsoCoreStore {
     /// Drive a journal on the test thread, with no background reader competing
-    /// for the subscription's wakes.
+    /// for the subscription's wakes. A background writer started by
+    /// `watch_journal` evaluates once at any later moment, even with a long
+    /// `min_interval`. If that falls between a commit and its publication, the
+    /// change is journaled at the previous label, which a replay includes but a
+    /// test that looks for newer entries misses.
     #[cfg(test)]
     pub(crate) fn watch_journal_manually(self: &Arc<Self>, op: JournalOp) -> JournalWatch {
-        let writer = Arc::new(JournalWriter::new(self, op, JournalConfig::default()));
+        let config = *self
+            .journals
+            .config
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let writer = Arc::new(JournalWriter::new(self, op, config));
         writer.lock().watches = 1;
         JournalWatch {
             store: Arc::clone(self),

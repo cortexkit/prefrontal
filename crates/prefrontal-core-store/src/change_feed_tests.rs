@@ -517,7 +517,7 @@ fn the_room_list_journal_refuses_non_operator_callers() {
     assert!(JournalOp::PendingAsks.serves_caller(false));
     let store = fresh_store("journal-non-operator");
     store.set_journal_config(paused_config());
-    let watch = store.watch_journal(JournalOp::RoomList);
+    let watch = store.watch_journal_manually(JournalOp::RoomList);
     let floor = watch.evaluate_now(|e| e.floor()).unwrap().unwrap();
     // An unrelated commit moves the shared counter up to the floor.
     store
@@ -543,7 +543,7 @@ fn the_first_evaluation_starts_the_journal_with_a_floor_above_its_label() {
     let store = fresh_store("journal-start");
     store.set_journal_config(paused_config());
     record_ask(&store, "journal-start", "session-a");
-    let watch = store.watch_journal(JournalOp::PendingAsks);
+    let watch = store.watch_journal_manually(JournalOp::PendingAsks);
     let (label, before) = watch
         .evaluate_now(|e| (e.label(), e.replay(e.label())))
         .unwrap();
@@ -564,7 +564,7 @@ fn eviction_raises_the_floor_past_evicted_entries() {
         max_entries: 2,
         ..paused_config()
     });
-    let watch = store.watch_journal(JournalOp::PendingAsks);
+    let watch = store.watch_journal_manually(JournalOp::PendingAsks);
     record_ask(&store, "evict-0", "session-a");
     watch.evaluate_now(|_| ()).unwrap();
     record_ask(&store, "evict-1", "session-a");
@@ -618,7 +618,7 @@ fn entries_older_than_the_age_limit_are_evicted() {
         max_age: Duration::from_millis(200),
         ..paused_config()
     });
-    let watch = store.watch_journal(JournalOp::PendingAsks);
+    let watch = store.watch_journal_manually(JournalOp::PendingAsks);
     watch.evaluate_now(|_| ()).unwrap();
     record_ask(&store, "age-1", "session-a");
     let label = watch.evaluate_now(|e| e.label()).unwrap();
@@ -633,26 +633,17 @@ fn a_paused_writer_replays_changes_committed_while_it_was_paused() {
     let store = fresh_store("journal-paused");
     store.set_journal_config(paused_config());
     record_ask(&store, "paused-answered", "session-a");
-    let watch = store.watch_journal(JournalOp::PendingAsks);
+    let watch = store.watch_journal_manually(JournalOp::PendingAsks);
     watch.evaluate_now(|_| ()).unwrap();
     record_ask(&store, "paused-unrelated", "session-b");
     // The phone's watch read this cursor, then closed.
     let cursor = store.change_feed().current_seq();
-    let label_before = watch.evaluate_now(|e| e.label()).unwrap();
-    // While no watch evaluates and the writer is paused, one ask is answered
-    // and another is filed.
+    watch.evaluate_now(|_| ()).unwrap();
+    // While nothing evaluates, one ask is answered and another is filed.
     store
         .persist_answer("paused-answered", "done", 5_000)
         .unwrap();
     record_ask(&store, "paused-new", "session-a");
-    std::thread::sleep(Duration::from_millis(100));
-    assert!(
-        watch
-            .entries()
-            .iter()
-            .all(|entry| entry.seq <= label_before),
-        "the paused writer journaled nothing new"
-    );
     let (label, replay, baseline) = watch
         .evaluate_now(|e| {
             let baseline = e
@@ -691,7 +682,7 @@ fn a_paused_writer_replays_changes_committed_while_it_was_paused() {
 fn labels_follow_the_snapshot_under_a_fault_seam() {
     let store = fresh_store("journal-label-order");
     store.set_journal_config(paused_config());
-    let watch = store.watch_journal(JournalOp::PendingAsks);
+    let watch = store.watch_journal_manually(JournalOp::PendingAsks);
     watch.evaluate_now(|_| ()).unwrap();
     let cursor = Arc::new(AtomicU64::new(0));
     let watch_saw_missed = Arc::new(AtomicBool::new(true));
@@ -701,34 +692,31 @@ fn labels_follow_the_snapshot_under_a_fault_seam() {
         let cursor = Arc::clone(&cursor);
         let watch_saw_missed = Arc::clone(&watch_saw_missed);
         let used = Arc::clone(&used);
-        store.set_journal_snapshot_pause(
-            JournalOp::PendingAsks,
-            Some(Arc::new(move || {
-                if used.swap(true, Ordering::SeqCst) {
-                    return;
-                }
-                // Between the evaluation's two steps: one commit, then a
-                // watch reads its cursor and its snapshot, then a commit
-                // that watch's snapshot misses.
-                record_ask(&store_for_pause, "label-before", "session-a");
-                cursor.store(
-                    store_for_pause.change_feed().current_seq(),
-                    Ordering::SeqCst,
-                );
-                let pending = store_for_pause
-                    .with_snapshot(|s| s.pending_asks_for_user(None).unwrap())
-                    .unwrap();
-                watch_saw_missed.store(
-                    pending.iter().any(|ask| ask.request_id == "label-missed"),
-                    Ordering::SeqCst,
-                );
-                record_ask(&store_for_pause, "label-missed", "session-a");
-            })),
-        );
+        watch.set_snapshot_pause(Some(Arc::new(move || {
+            if used.swap(true, Ordering::SeqCst) {
+                return;
+            }
+            // Between the evaluation's two steps: one commit, then a
+            // watch reads its cursor and its snapshot, then a commit
+            // that watch's snapshot misses.
+            record_ask(&store_for_pause, "label-before", "session-a");
+            cursor.store(
+                store_for_pause.change_feed().current_seq(),
+                Ordering::SeqCst,
+            );
+            let pending = store_for_pause
+                .with_snapshot(|s| s.pending_asks_for_user(None).unwrap())
+                .unwrap();
+            watch_saw_missed.store(
+                pending.iter().any(|ask| ask.request_id == "label-missed"),
+                Ordering::SeqCst,
+            );
+            record_ask(&store_for_pause, "label-missed", "session-a");
+        })));
     }
     watch.evaluate_now(|_| ()).unwrap();
     assert!(used.load(Ordering::SeqCst), "the seam ran");
-    store.set_journal_snapshot_pause(JournalOp::PendingAsks, None);
+    watch.set_snapshot_pause(None);
     assert!(!watch_saw_missed.load(Ordering::SeqCst));
     let cursor = cursor.load(Ordering::SeqCst);
     let replay = watch.evaluate_now(|e| e.replay(cursor)).unwrap();
@@ -813,7 +801,7 @@ fn a_review_round_replays_the_new_ask_revision_and_current_attachment() {
         .unwrap()
         .unwrap();
 
-    let watch = store.watch_journal(JournalOp::PendingAsks);
+    let watch = store.watch_journal_manually(JournalOp::PendingAsks);
     let cursor = watch
         .evaluate_now(|e| {
             let ask = e.snapshot().ask("review-ask").unwrap().unwrap();
@@ -933,7 +921,7 @@ fn pending_asks_refresh_when_a_landed_wakes_attempt_changes() {
             )
         })
         .unwrap();
-    let watch = store.watch_journal(JournalOp::PendingAsks);
+    let watch = store.watch_journal_manually(JournalOp::PendingAsks);
     let cursor = watch
         .evaluate_now(|e| {
             let row = e.snapshot().ask_wire_projection(&ask).unwrap();
@@ -1156,7 +1144,7 @@ fn op_1_entries_carry_the_old_and_new_recipient_keys() {
     let store = fresh_store("journal-ask-keys");
     store.set_journal_config(paused_config());
     record_ask(&store, "keys-moved", "session-old");
-    let watch = store.watch_journal(JournalOp::PendingAsks);
+    let watch = store.watch_journal_manually(JournalOp::PendingAsks);
     watch.evaluate_now(|_| ()).unwrap();
     store
         .with_conn(|c| {
@@ -1326,7 +1314,7 @@ fn an_operator_permission_change_marks_exactly_its_room() {
     store.set_journal_config(paused_config());
     active_meeting_with_operator(&store, "rm_perm_a", 1_000);
     let chair_b = active_meeting_with_operator(&store, "rm_perm_b", 2_000);
-    let watch = store.watch_journal(JournalOp::RoomList);
+    let watch = store.watch_journal_manually(JournalOp::RoomList);
     let baseline = watch.evaluate_now(|e| e.label()).unwrap();
     let can_post = |room: &str| {
         store
