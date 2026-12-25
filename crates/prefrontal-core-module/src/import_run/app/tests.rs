@@ -11,7 +11,9 @@ use std::{fs, future};
 
 use prefrontal_base::import_run::{Driver, OwnerCall, Owners};
 use prefrontal_core_module::projects_consumer::{EnumeratedProject, ProjectsEnumerateResult};
-use prefrontal_core_store::import_run::{ImportAdvance, ImportCall, ImportRowState, ImportStep};
+use prefrontal_core_store::import_run::{
+    ImportAdvance, ImportCall, ImportFailure, ImportRowState, ImportStep,
+};
 use prefrontal_test_support::ScratchDir;
 use sha2::{Digest, Sha256};
 use subc_client_rs::test_support::{FrameType, ModuleHarness};
@@ -625,6 +627,23 @@ async fn capture_installing_persona(samples: &mut Samples) {
     let missing: MissingPersona = Arc::new(|_| true);
     samples.add(
         "status-installing-persona",
+        "import.status",
+        json!({"importId": id}),
+        vec![json!({"import": run_view(&run, &missing)})],
+        &f.root,
+    );
+    let row = run.rows.iter_mut().find(|row| row.row_id == head).unwrap();
+    row.state = ImportRowState::Failed;
+    row.failure = Some(ImportFailure {
+        code: "persona_install_failed".into(),
+        message: String::new(),
+        detail: json!({"reason": "publisher_trust_required", "package": "@cortexkit/persona-swe-head"}),
+        retryable: true,
+        failed_call: Some("agent.create".into()),
+        retry_keeps_attempt: false,
+    });
+    samples.add(
+        "status-persona-needs-the-person",
         "import.status",
         json!({"importId": id}),
         vec![json!({"import": run_view(&run, &missing)})],

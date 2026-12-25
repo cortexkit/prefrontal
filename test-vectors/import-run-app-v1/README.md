@@ -34,9 +34,16 @@ persona's package on the computer. Creating the first Fonso installs it, which
 can take a minute, and the other chats wait for that. Such a row has
 `installing: {"package": …}` until its Fonso exists; otherwise the member
 is missing. When the install fails, the row stops with `persona_install_failed`,
-nothing was created for that chat, and Try again repeats the install.
+nothing was created for that chat, and Try again repeats the install. Its
+`stopped.detail` has the `package` and the `reason`, the refusal's own code.
+`publisher_trust_required`, `publisher_not_trusted`, `hire_catalog_pick_required`,
+`pick_invalid` and `review_too_large` need the person: the package's review in the
+Catalog asks what an import can't, and then Try again goes on. An older version
+sends the `reason` without the `package`.
 
 - `status-installing-persona.json`: a chat whose persona is being installed.
+- `status-persona-needs-the-person.json`: a persona that brings something from a
+  publisher the person hasn't confirmed.
 - `start-knowledge-only.json`: one project with only its `projectId`; `hires`
   may be left out, too.
 - `status-knowledge-only-{running,done,stopped}.json`: that run under way,

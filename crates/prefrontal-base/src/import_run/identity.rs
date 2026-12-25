@@ -96,7 +96,7 @@ pub(super) async fn create(
         )
         .await
         {
-            return Ok(install_failed(&error.code, Some(&error.message)));
+            return Ok(install_failed(&pick.persona, &error.code, &error.message));
         }
     }
     let outcome = dispatch_hire_create(
@@ -119,8 +119,9 @@ pub(super) async fn create(
         {
             tracing::warn!(detail = ?error.detail, "the catalog refused an import's install");
             install_failed(
+                &pick.persona,
                 error.upstream_code.as_deref().unwrap_or(error.code),
-                Some(&error.message),
+                &error.message,
             )
         }
         Err(error) if is_head && error.upstream_code.as_deref() == Some(HEAD_SLOT_TAKEN) => {
@@ -147,11 +148,20 @@ pub(super) async fn create(
     })
 }
 
-fn install_failed(reason: &str, owner_message: Option<&str>) -> OwnerOutcome {
-    tracing::warn!(reason, "an import could not install its Fonso's persona");
+/// The app opens the package's own review from these two members, where the
+/// person can answer what the import can't ask.
+fn install_failed(package: &str, reason: &str, owner_message: &str) -> OwnerOutcome {
+    tracing::warn!(
+        package,
+        reason,
+        "an import could not install its Fonso's persona"
+    );
     OwnerOutcome::Stop {
         code: PERSONA_INSTALL_FAILED.into(),
-        detail: super::detail_with_owner_message(json!({"reason": reason}), owner_message),
+        detail: super::detail_with_owner_message(
+            json!({"reason": reason, "package": package}),
+            Some(owner_message),
+        ),
     }
 }
 

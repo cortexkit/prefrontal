@@ -8,6 +8,7 @@ use prefrontal_core_store::{AlfonsoCoreStore, CoreStoreError};
 use serde_json::json;
 
 use super::{ImportRow, OwnerCall, Value};
+use crate::agent_hire::catalog::PREPARE_PENDING;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Disposition {
@@ -87,12 +88,29 @@ const RETRY_CODE_HISTORY_MESSAGE: &str = "The import stopped while copying this 
 const RETRY_HISTORY_MESSAGE: &str = "The import stopped while copying this chat's summaries. The Fonso stays, and Try again continues from this step without creating another Fonso.";
 
 const RETRY_PERSONA_INSTALL_MESSAGE: &str = "This Fonso's persona couldn't be installed, so nothing was created for this chat yet. Use Try again. If it stops here once more, check the internet connection.";
+const UNCONFIRMED_PUBLISHER_MESSAGE: &str = "This Fonso's persona brings skills from a publisher that you haven't confirmed yet, so nothing was created for this chat. Install the persona on the Catalog page, where you can look at them and confirm, then use Try again.";
+const PERSONA_CHOICES_MESSAGE: &str = "This Fonso's persona asks you to choose options, which an import can't show, so nothing was created for this chat. Install the persona on the Catalog page first, then use Try again.";
+const REFUSED_PERSONA_INSTALL_MESSAGE: &str = "A part of CortexKit refused this Fonso's persona, so nothing was created for this chat yet. Use Try again. If it stops here once more, update CortexKit, or install the persona on the Catalog page, which says what is wrong with it.";
 const UNREADABLE_CHAT_MESSAGE: &str = "This chat comes from a version of its program that CortexKit can't read yet. Nothing was created for it. After an update of CortexKit, Try again checks it again.";
 const RETRY_PERSONA_NOT_READY_MESSAGE: &str = "This Fonso's persona isn't installed on this computer. Install it on the Packages page, then use Try again. The Fonso and the chat stay as they are.";
 
-fn retry_message(call: Option<&str>, code: &str) -> Option<&'static str> {
+/// Only an unanswered request can be the internet connection's fault.
+fn persona_install_message(reason: Option<&str>) -> &'static str {
+    match reason {
+        None | Some(PREPARE_PENDING) => RETRY_PERSONA_INSTALL_MESSAGE,
+        Some("publisher_trust_required" | "publisher_not_trusted") => UNCONFIRMED_PUBLISHER_MESSAGE,
+        Some("hire_catalog_pick_required" | "pick_invalid" | "review_too_large") => {
+            PERSONA_CHOICES_MESSAGE
+        }
+        Some(_) => REFUSED_PERSONA_INSTALL_MESSAGE,
+    }
+}
+
+fn retry_message(call: Option<&str>, code: &str, detail: &Value) -> Option<&'static str> {
     match call {
-        _ if code == super::identity::PERSONA_INSTALL_FAILED => Some(RETRY_PERSONA_INSTALL_MESSAGE),
+        _ if code == super::identity::PERSONA_INSTALL_FAILED => {
+            Some(persona_install_message(detail["reason"].as_str()))
+        }
         _ if code == "persona_not_ready" => Some(RETRY_PERSONA_NOT_READY_MESSAGE),
         Some(call) if call == OwnerCall::CodeHistory.as_str() => Some(RETRY_CODE_HISTORY_MESSAGE),
         Some(call) if call == OwnerCall::History.as_str() && code == "invalid_params" => {
@@ -116,7 +134,12 @@ fn owner_sentence<'a>(code: &str, detail: &'a Value) -> Option<&'a str> {
 pub fn failure_view(stopped: &ImportFailure) -> (&str, bool) {
     let retryable = retry_disposition(stopped) != Disposition::Final;
     let message = if retryable {
-        retry_message(stopped.failed_call.as_deref(), &stopped.code).unwrap_or(&stopped.message)
+        retry_message(
+            stopped.failed_call.as_deref(),
+            &stopped.code,
+            &stopped.detail,
+        )
+        .unwrap_or(&stopped.message)
     } else {
         &stopped.message
     };
@@ -158,7 +181,7 @@ pub(super) fn failure(
             .to_owned()
     } else if code == super::identity::SUPERVISOR_GONE {
         "This chat was going to join as a hire under the project's Fonso, but that Fonso was retired before the hire was created. Nothing was created for this chat. Import it again to place it under the project's current Fonso.".to_owned()
-    } else if let Some(message) = retry_message(call_name, &code).filter(|_| retryable) {
+    } else if let Some(message) = retry_message(call_name, &code, &detail).filter(|_| retryable) {
         message.into()
     } else if disposition == Disposition::Final && row.agent_id.is_some() {
         format!("The import stopped ({code}) after this chat's Fonso was created. The Fonso stays, but this chat can't be imported again in this version.")

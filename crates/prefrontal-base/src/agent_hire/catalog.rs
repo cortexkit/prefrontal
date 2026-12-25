@@ -531,6 +531,9 @@ pub(super) fn refusal(code: &str, detail: Option<Value>) -> Option<ErrorBody> {
         "publisher_not_trusted" => {
             "Hires can't install packages from this publisher yet; only CortexKit personas can be hired from the catalog."
         }
+        "publisher_trust_required" => {
+            "This persona brings skills from a publisher that the person hasn't confirmed yet, so no Fonso was hired. They confirm it by installing the persona on the Catalog page in Alfonso; then propose the hire again."
+        }
         "pick_invalid" => {
             "The install choices didn't match the review's options, so no Fonso was hired. Propose the hire again."
         }

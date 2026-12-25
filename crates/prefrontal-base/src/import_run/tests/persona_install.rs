@@ -188,3 +188,37 @@ async fn a_lost_creation_reply_repeats_the_same_install() {
     );
     assert_eq!(sends[1].1, sends[2].1);
 }
+
+#[test]
+fn only_an_unanswered_install_names_the_internet_connection() {
+    let message = |reason: Option<&str>| {
+        let stopped = ImportFailure {
+            code: "persona_install_failed".into(),
+            message: "stored by an older version".into(),
+            detail: reason.map_or(Value::Null, |reason| json!({ "reason": reason })),
+            retryable: true,
+            failed_call: Some("agent.create".into()),
+            retry_keeps_attempt: false,
+        };
+        let (message, retryable) = failure_view(&stopped);
+        assert!(retryable, "{reason:?}");
+        message.to_owned()
+    };
+    for reason in [None, Some("hire_catalog_prepare_pending")] {
+        assert!(
+            message(reason).contains("internet connection"),
+            "{reason:?}"
+        );
+    }
+    for (reason, says) in [
+        ("publisher_trust_required", "haven't confirmed yet"),
+        ("publisher_not_trusted", "haven't confirmed yet"),
+        ("hire_catalog_pick_required", "choose options"),
+        ("consumer_refused", "A part of CortexKit refused"),
+    ] {
+        let message = message(Some(reason));
+        assert!(message.contains(says), "{message}");
+        assert!(message.contains("Catalog page"), "{message}");
+        assert!(!message.contains("internet"), "{message}");
+    }
+}
