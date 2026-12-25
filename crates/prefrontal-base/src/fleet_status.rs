@@ -427,6 +427,9 @@ pub struct FleetView {
     /// Bumped on every publish (a new version or a readiness change).
     published: watch::Sender<u64>,
     inputs: Mutex<HeldInputs>,
+    /// Held from a pass's read until its result is applied. Two passes at once
+    /// could put the older read over the newer one.
+    pass: tokio::sync::Mutex<()>,
     started: AtomicBool,
     drift: Mutex<DriftLog>,
     logged_failures: Mutex<BTreeSet<(String, FleetGroup, String)>>,
@@ -475,6 +478,7 @@ impl FleetView {
             epoch,
             published: watch::channel(0).0,
             inputs: Mutex::default(),
+            pass: tokio::sync::Mutex::default(),
             started: AtomicBool::new(false),
             drift: Mutex::default(),
             logged_failures: Mutex::default(),
@@ -724,6 +728,7 @@ impl FleetView {
         drift_check: bool,
         board_local: bool,
     ) -> bool {
+        let _pass = self.pass.lock().await;
         let (held, board_stamp) = if full {
             (None, None)
         } else {
