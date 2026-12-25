@@ -122,7 +122,7 @@ impl ConsentTransport for Approvals {
 struct Installed;
 
 #[async_trait]
-impl Known for Installed {
+impl ModuleFacts for Installed {
     async fn path(&self, module: &str) -> Result<Option<String>, String> {
         Ok(Some(format!("/Applications/{module}")))
     }

@@ -11,14 +11,13 @@ use prefrontal_core::manager::task_record::ManagerTaskRecord;
 use prefrontal_core::work_graph::store::{WorkGraphStore, WorkGraphStoreError};
 use prefrontal_core::work_graph::types::{
     dispatch_intent_id_for_rearm, dispatch_task_id, CampaignDeliveryRejectionOutcome,
-    CampaignWorkItem, ClaimDispatchInput, ClaimDispatchSuccessorInput, ClaimResult,
-    CreateWorkItemInput, DispatchFailureOutcome, DispatchIntentState, FenceWaitRecord,
-    MintFenceWait, MintGraphInput, MintGraphResult, RearmContinuation, RearmSliceInput,
-    RearmSliceOutcome, RescoreWorkItemInput, RestampWorkItemInput, RestampWorkItemOutcome,
-    RigorLevel, SettleWorkItemInput, SettleWorkItemOutcome, StampMergedInput, WorkDispatchIntent,
-    WorkEpicFailure, WorkItemDepRecord, WorkItemDepType, WorkItemRecord, WorkItemStatus,
-    WorkItemType, WorkScoreCorrection, WorkSettlementContext, WorkStampCorrection,
-    MAX_DISPATCH_ATTEMPTS,
+    CampaignWorkItem, ClaimDispatchSuccessorInput, ClaimResult, CreateWorkItemInput,
+    DispatchFailureOutcome, DispatchIntentState, FenceWaitRecord, MintFenceWait, MintGraphInput,
+    MintGraphResult, RearmContinuation, RearmSliceInput, RearmSliceOutcome, RescoreWorkItemInput,
+    RestampWorkItemInput, RestampWorkItemOutcome, RigorLevel, SettleWorkItemInput,
+    SettleWorkItemOutcome, StampMergedInput, WorkDispatchIntent, WorkEpicFailure,
+    WorkItemDepRecord, WorkItemDepType, WorkItemRecord, WorkItemStatus, WorkItemType,
+    WorkScoreCorrection, WorkSettlementContext, WorkStampCorrection, MAX_DISPATCH_ATTEMPTS,
 };
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use sha2::{Digest, Sha256};
@@ -5266,7 +5265,7 @@ impl AlfonsoCoreStore {
     #[cfg(any(test, feature = "test-support"))]
     pub fn claim_dispatch(
         &self,
-        input: &ClaimDispatchInput,
+        input: &prefrontal_core::work_graph::types::ClaimDispatchInput,
     ) -> Result<WorkDispatchIntent, WorkGraphStoreError> {
         self.with_conn(|c| {
             let tx = crate::board_generations::transaction(c)?;

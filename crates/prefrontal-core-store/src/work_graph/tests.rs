@@ -8,7 +8,7 @@ use prefrontal_core::effects::store::EffectStore;
 use prefrontal_core::effects::types::{EffectStatus, RecordIntentInput};
 use prefrontal_core::manager::store::ManagerTaskStore;
 use prefrontal_core::manager::task_record::RecordTaskInput;
-use prefrontal_core::work_graph::types::MintSliceInput;
+use prefrontal_core::work_graph::types::{ClaimDispatchInput, MintSliceInput};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 

@@ -91,7 +91,7 @@ struct Changed {
 
 /// What this computer knows about a module.
 #[async_trait]
-trait Known: Send + Sync {
+trait ModuleFacts: Send + Sync {
     /// Where its program is. `None` when the service doesn't say.
     async fn path(&self, module: &str) -> Result<Option<String>, String>;
     /// The names of the live Fonsos whose persona requires it. `None` when that
@@ -112,7 +112,7 @@ fn computer_name() -> String {
 struct Pass<'a> {
     store: &'a AlfonsoCoreStore,
     approvals: Option<&'a ConsentClient>,
-    known: &'a dyn Known,
+    known: &'a dyn ModuleFacts,
     computer: &'a str,
     now: i64,
 }
@@ -343,7 +343,7 @@ impl Pass<'_> {
     }
 }
 
-/// What it means that a module is gone. `required_by` as in [`Known`].
+/// What it means that a module is gone. `required_by` as in [`ModuleFacts`].
 fn gone_text(required_by: Option<&[String]>) -> String {
     const NAMED: usize = 3;
     let who = match required_by {
@@ -374,7 +374,7 @@ fn is_unknown_card(error: &ErrorBody) -> bool {
 struct Daemon<'a>(&'a ManagerRuntime);
 
 #[async_trait]
-impl Known for Daemon<'_> {
+impl ModuleFacts for Daemon<'_> {
     async fn path(&self, module: &str) -> Result<Option<String>, String> {
         let slot = self.0.catalog_consumer();
         let read = async {
