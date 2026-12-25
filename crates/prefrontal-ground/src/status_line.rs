@@ -69,10 +69,8 @@ pub fn append_flow_status_counts(existing: String, counts: &[(String, String, i6
     let mut groups =
         std::collections::BTreeMap::<&str, std::collections::BTreeMap<&str, i64>>::new();
     for (group, tag, count) in counts {
-        // Core's GitHub event consumer already supplies GH counts in the existing
-        // text. Keep those counts authoritative until that consumer is removed,
-        // rather than double-counting notifications also emitted as flow digests.
-        // The same precedence applies to any group already present in the text.
+        // A group that a publisher already counts in the text keeps that count: the
+        // digests can be about the same events.
         if *count > 0 && !existing.split_whitespace().any(|token| token == group) {
             *groups.entry(group).or_default().entry(tag).or_default() += count;
         }
