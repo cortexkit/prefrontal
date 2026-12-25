@@ -1,6 +1,6 @@
 use super::*;
 use prefrontal_core::rooms::types::RoomEventKind;
-use prefrontal_core_store::AppRoomRead;
+use prefrontal_core_store::{AppRoomRead, RoomPostComputer};
 use std::collections::BTreeMap;
 
 fn app_watch_caller(
@@ -44,6 +44,7 @@ pub(crate) fn dispatch_room_posts_read<T>(
                     &room.members,
                     post.event,
                     post.event_id.as_deref(),
+                    post.computer.as_ref(),
                     Some(&post.seat_agent_names),
                 )
             });
@@ -91,7 +92,7 @@ pub(super) fn read_value(
     read: RoomRead,
     caller_member: Option<&RoomMemberRecord>,
 ) -> Result<Value, OpError> {
-    read_value_with_ids(read, caller_member, |_| None, None)
+    read_value_with_ids(read, caller_member, |_| None, |_| None, None)
 }
 
 pub(super) fn app_read_value(store: &SharedStore, app: AppRoomRead) -> Result<Value, OpError> {
@@ -99,6 +100,7 @@ pub(super) fn app_read_value(store: &SharedStore, app: AppRoomRead) -> Result<Va
         app.read,
         None,
         |seq| app.event_ids.get(&seq).map(String::as_str),
+        |seq| app.computers.get(&seq),
         Some(&app.seat_agent_names),
     )?;
     if !app.pending.is_empty() {
@@ -144,6 +146,7 @@ pub(crate) fn app_posts_value(
         posts.mode,
         &posts.members,
         |seq| posts.event_ids.get(&seq).map(String::as_str),
+        |seq| posts.computers.get(&seq),
         Some(&posts.seat_agent_names),
     )?;
     let mut value = app_posts_state(store, posts.permissions, posts.pending, posts.hub_room)?;
@@ -255,6 +258,7 @@ fn read_value_with_ids<'a>(
     read: RoomRead,
     caller_member: Option<&RoomMemberRecord>,
     event_id: impl Fn(i64) -> Option<&'a str>,
+    computer: impl Fn(i64) -> Option<&'a RoomPostComputer>,
     seat_agent_names: Option<&BTreeMap<String, String>>,
 ) -> Result<Value, OpError> {
     let events = events_value(
@@ -262,6 +266,7 @@ fn read_value_with_ids<'a>(
         read.snapshot.room.mode,
         &read.snapshot.members,
         event_id,
+        computer,
         seat_agent_names,
     )?;
     Ok(json!({
@@ -272,12 +277,14 @@ fn read_value_with_ids<'a>(
 }
 
 /// Each event as the reads serve it: its actionability in `mode`, its app
-/// event id when it has one, and for a flow's post the author's member name.
+/// event id when it has one, the computer of a post by an agent when it is
+/// known, and for a flow's post the author's member name.
 fn events_value<'a>(
     events: &[RoomEventRecord],
     mode: RoomKind,
     members: &[RoomMemberRecord],
     event_id: impl Fn(i64) -> Option<&'a str>,
+    computer: impl Fn(i64) -> Option<&'a RoomPostComputer>,
     seat_agent_names: Option<&BTreeMap<String, String>>,
 ) -> Result<Vec<Value>, OpError> {
     events
@@ -285,7 +292,8 @@ fn events_value<'a>(
         .cloned()
         .map(|event| {
             let id = event_id(event.seq);
-            event_value_with_id(mode, members, event, id, seat_agent_names)
+            let computer = computer(event.seq);
+            event_value_with_id(mode, members, event, id, computer, seat_agent_names)
         })
         .collect()
 }
@@ -295,6 +303,7 @@ fn event_value_with_id(
     members: &[RoomMemberRecord],
     event: RoomEventRecord,
     event_id: Option<&str>,
+    computer: Option<&RoomPostComputer>,
     seat_agent_names: Option<&BTreeMap<String, String>>,
 ) -> Result<Value, OpError> {
     let label = event
@@ -324,6 +333,9 @@ fn event_value_with_id(
     let mut value = read_event_value(mode, event)?;
     if let Some(id) = event_id {
         value["eventId"] = json!(id);
+    }
+    if let Some(computer) = computer {
+        value["author"]["computer"] = to_value(computer)?;
     }
     if let Some(label) = label {
         value["authorLabel"] = json!(label);

@@ -19,6 +19,10 @@ mod hub_state_vectors {
     include!("room_hub_state_vectors_tests.rs");
 }
 
+mod post_computers {
+    include!("room_post_computer_tests.rs");
+}
+
 const ROOM: &str = "rm_shared_release";
 const AT: i64 = 1_800_000_000_000;
 

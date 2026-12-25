@@ -253,7 +253,7 @@ pub use rooms::{board_agent_read::reports_check_in, fleet_waits};
 pub use rooms::{
     flow_post::FlowRoomPost, wait_reads::RoomWaitPost, AgentBoardState, AgentBoardStateReply,
     AppRoomPost, AppRoomPostsSnapshot, AppRoomRead, BoardNoticeWaiters, FlowBoardStoreError,
-    RoomListWatchRow,
+    RoomListWatchRow, RoomPostComputer,
 };
 mod closed_execution_reclaim;
 pub mod routing_report;

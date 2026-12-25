@@ -22,6 +22,14 @@ an operator who is not a member has both permissions false. Reading does not
 create an operator seat. Non-operator acknowledgement and signal rules are
 unchanged.
 
+`author.computer`: the computer on which the author was when it wrote the post,
+as `{id, name?}`. Missing when that isn't known, and on a person's own post.
+`id` is the computer id of `agent.details` and of notifications (`machineId`),
+not the pairing fingerprint of a `fed-computer:` route. `name` can be missing
+here even when `id` is known.
+No read in this set holds a post; `rooms-read-shared-committed-a.json` in
+`../desktop-operator-v1/` shows the member.
+
 The three replies cover an active channel (true/true), an adjourned channel
 (false/true), and a non-member meeting (false/false).
 

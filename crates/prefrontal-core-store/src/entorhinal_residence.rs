@@ -180,6 +180,23 @@ fn head_retirements(
         }))?.collect()
 }
 
+/// The name last seen for each computer that holds an agent, by computer id.
+pub(crate) fn computer_names(
+    connection: &Connection,
+) -> rusqlite::Result<std::collections::BTreeMap<String, String>> {
+    let mut rows = connection.prepare_cached(
+        "SELECT status,holder_box,holder_name FROM entorhinal_residence
+         WHERE holder_box IS NOT NULL ORDER BY observed_at_ms",
+    )?;
+    let mut names = std::collections::BTreeMap::new();
+    for computer in rows.query_map([], |row| HoldingComputer::from_row(row, 0))? {
+        if let Some(computer) = computer? {
+            names.insert(computer.id, computer.name);
+        }
+    }
+    Ok(names)
+}
+
 pub(crate) fn held_elsewhere(connection: &Connection, agent_id: &str) -> rusqlite::Result<bool> {
     connection.query_row(
         "SELECT EXISTS(SELECT 1 FROM entorhinal_residence WHERE agent_id=?1 AND status='held_elsewhere')",

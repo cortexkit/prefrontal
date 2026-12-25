@@ -120,6 +120,11 @@ at the time of the invite. Absent fields are omitted, not set to `null`.
   the same order. The gap belongs to a post that failed the room's checks on
   arrival. It keeps its number but is hidden on both stores. A's post now
   appears once in `events` with the same `eventId` it had in `pending`.
+  `author.computer`: the computer on which the author was when it wrote the post,
+  as `{id, name?}`. Missing when that isn't known, and on a person's own post.
+  `id` is the computer id of `agent.details` and of notifications (`machineId`),
+  not the pairing fingerprint of a `fed-computer:` route. `name` can be missing
+  here even when `id` is known.
 - `rooms-mark-shared-read-offline.json`: A marks through an oversized sequence
   while B has a post A has not seen. A immediately marks through its own head,
   not through B's new post. The phone watch capture in `../phone-watch-v1/`

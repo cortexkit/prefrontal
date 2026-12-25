@@ -41,7 +41,6 @@ pub(crate) mod board_owner;
 #[cfg(any(test, feature = "test-support"))]
 mod create_fixture;
 pub mod fleet_waits;
-#[path = "rooms/leave_presence.rs"]
 mod leave_presence;
 #[path = "room_person_mentions.rs"]
 mod person_mentions;
@@ -74,6 +73,7 @@ pub use app_reads::AppRoomPostsRead;
 use app_reads::{decode_room_hub_fault, require_observer_room, ROOM_HUB_FAULT_SQL};
 pub use app_reads::{
     room_list_rows_listed, AppRoomPost, AppRoomPostsSnapshot, AppRoomRead, RoomListWatchRow,
+    RoomPostComputer,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use listing::list_rooms_for_user_sql;

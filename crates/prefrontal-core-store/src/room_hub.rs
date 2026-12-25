@@ -391,6 +391,61 @@ pub fn hub_room_event_id(
     framed_room_effect_id("ev", &[room_id, origin_box, namespace, counter])
 }
 
+/// The computer that wrote the post with this stored event id.
+///
+/// The id is read because `room_events` has no column for the computer, and a
+/// column filled from a record's `origin_box` would be wrong after a hub was
+/// replaced: the computer that seeds the new hub sends everyone's posts again
+/// under its own `origin_box`, while each post keeps its event id.
+///
+/// Only an id that is exactly what a live write mints names its writer, either
+/// by itself or inside the id of a post that was carried over to a new hub. An
+/// id of copied history (`h`) names the computer that did the copying.
+pub(crate) fn event_writer_box<'a>(room_id: &str, event_id: &'a str) -> Option<&'a str> {
+    let mut event_id = event_id;
+    loop {
+        match event_id_components(event_id)?[..] {
+            [_, origin_box, "l", counter] => {
+                let counted = counter
+                    .parse::<i64>()
+                    .is_ok_and(|n| n > 0 && n.to_string() == counter);
+                let live = counted
+                    && is_box_id(origin_box)
+                    && event_id == hub_room_event_id(room_id, origin_box, "l", counter);
+                return live.then_some(origin_box);
+            }
+            [_, hub_id, "carry", original]
+                if reseed::valid_hub_id(hub_id)
+                    && event_id == reseed::carried_id(room_id, hub_id, original) =>
+            {
+                event_id = original;
+            }
+            _ => return None,
+        }
+    }
+}
+
+/// The components `framed_room_effect_id` joined into an `ev` id.
+fn event_id_components(event_id: &str) -> Option<Vec<&str>> {
+    let mut rest = event_id.strip_prefix("ev")?;
+    let mut components = Vec::new();
+    while !rest.is_empty() {
+        let (length, tail) = rest.strip_prefix(':')?.split_once(':')?;
+        let (component, after) = tail.split_at_checked(length.parse().ok()?)?;
+        components.push(component);
+        rest = after;
+    }
+    Some(components)
+}
+
+/// The daemon's id of a computer: 32 lowercase hex digits.
+pub(crate) fn is_box_id(id: &str) -> bool {
+    id.len() == 32
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
 pub(crate) fn history_ordinal(room_id: &str, origin_box: &str, event_id: &str) -> Option<i64> {
     let (_, counter) = event_id.rsplit_once(':')?;
     let ordinal: i64 = counter.parse().ok()?;
@@ -398,3 +453,7 @@ pub(crate) fn history_ordinal(room_id: &str, origin_box: &str, event_id: &str) -
     (ordinal > 0 && event_id == hub_room_event_id(room_id, origin_box, "h", &ordinal.to_string()))
         .then_some(ordinal)
 }
+
+#[cfg(test)]
+#[path = "room_hub/event_writer_tests.rs"]
+mod event_writer_tests;

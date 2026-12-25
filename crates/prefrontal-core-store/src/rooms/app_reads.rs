@@ -3,6 +3,10 @@ use super::*;
 use crate::room_hub::{outbox, pending, HubRoomPayload, RoomPendingCreate, RoomPendingWrite};
 use std::collections::{BTreeSet, HashMap};
 
+mod post_computers;
+use post_computers::PostComputers;
+pub use post_computers::RoomPostComputer;
+
 /// An admitted app can read every room that the user-scoped listing can show.
 /// Management route admission checks access before dispatch; there is no extra
 /// membership check here. A phone install is not itself a room member.
@@ -99,6 +103,8 @@ pub(crate) fn room_permissions_in(
 pub struct AppRoomRead {
     pub read: RoomRead,
     pub event_ids: BTreeMap<i64, String>,
+    /// The computers of the posts by an agent, where they are known.
+    pub computers: BTreeMap<i64, RoomPostComputer>,
     pub seat_agent_names: BTreeMap<String, String>,
     pub pending: Vec<RoomPendingWrite>,
     pub hub_room: bool,
@@ -114,6 +120,8 @@ pub struct AppRoomPostsRead {
     pub events: Vec<RoomEventRecord>,
     pub served_seq: i64,
     pub event_ids: BTreeMap<i64, String>,
+    /// The computers of the posts by an agent, where they are known.
+    pub computers: BTreeMap<i64, RoomPostComputer>,
     pub seat_agent_names: BTreeMap<String, String>,
     pub pending: Vec<RoomPendingWrite>,
     pub hub_room: bool,
@@ -133,6 +141,7 @@ pub struct AppRoomPostsSnapshot {
 pub struct AppRoomPost {
     pub event: RoomEventRecord,
     pub event_id: Option<String>,
+    pub computer: Option<RoomPostComputer>,
     pub seat_agent_names: BTreeMap<String, String>,
 }
 
@@ -192,13 +201,21 @@ fn read_limit(input: &ReadRoomInput) -> usize {
         .clamp(1, DEFAULT_READ_LIMIT) as usize
 }
 
-fn app_event_ids(
+/// What a page's stored event ids give an app, by sequence number.
+#[derive(Default)]
+struct EventFacts {
+    ids: BTreeMap<i64, String>,
+    computers: BTreeMap<i64, RoomPostComputer>,
+}
+
+fn app_event_facts(
     conn: &Connection,
     room_id: &str,
     events: &[RoomEventRecord],
     served_seq: i64,
-) -> rusqlite::Result<BTreeMap<i64, String>> {
-    let mut event_ids = BTreeMap::new();
+    mut computers: PostComputers,
+) -> rusqlite::Result<EventFacts> {
+    let mut facts = EventFacts::default();
     if let Some(first) = events.first() {
         let mut stmt = conn.prepare_cached(
             "SELECT e.seq,e.event_id,r.mode,coalesce(r.hub_origin_box,h.box_id)
@@ -206,17 +223,23 @@ fn app_event_ids(
               WHERE e.room_id=?1 AND e.seq BETWEEN ?2 AND ?3 AND e.hub_state IS NULL",
         )?;
         let mut rows = stmt.query(params![room_id, first.seq, served_seq])?;
+        let by_seq: BTreeMap<_, _> = events.iter().map(|event| (event.seq, event)).collect();
         while let Some(row) = rows.next()? {
             let seq = row.get(0)?;
             let id: Option<String> = row.get(1)?;
             let mode: String = row.get(2)?;
             let origin: Option<String> = row.get(3)?;
+            if let Some(event) = by_seq.get(&seq) {
+                if let Some(computer) = computers.of(conn, event, id.as_deref())? {
+                    facts.computers.insert(seq, computer);
+                }
+            }
             if let Some(id) = read_event_id(room_id, seq, id, origin.as_deref(), mode == "board") {
-                event_ids.insert(seq, id);
+                facts.ids.insert(seq, id);
             }
         }
     }
-    Ok(event_ids)
+    Ok(facts)
 }
 
 fn read_event_id(
@@ -344,7 +367,13 @@ impl AlfonsoCoreStore {
         // Observe both in the same snapshot so a read cannot lose or double it.
         self.with_read(|conn| {
             let read = self.read_observer_room(conn, room_id, input)?;
-            let event_ids = app_event_ids(conn, room_id, &read.events, read.served_seq)?;
+            let computers = PostComputers::load(
+                conn,
+                room_id,
+                &read.snapshot.members,
+                self.local_machine_id_source(),
+            )?;
+            let facts = app_event_facts(conn, room_id, &read.events, read.served_seq, computers)?;
             let mut seat_agent_names = BTreeMap::new();
             for event in &read.events {
                 collect_seat_agent_names(conn, event, &mut seat_agent_names)?;
@@ -352,7 +381,8 @@ impl AlfonsoCoreStore {
             let state = app_read_state(conn, room_id, caller, operator)?;
             Ok(AppRoomRead {
                 read,
-                event_ids,
+                event_ids: facts.ids,
+                computers: facts.computers,
                 seat_agent_names,
                 pending: state.pending,
                 hub_room: state.hub_room,
@@ -388,6 +418,8 @@ impl AlfonsoCoreStore {
                 )?
                 .query_row([room_id], |row| row.get(0))
                 .optional()?;
+            let mut computers =
+                PostComputers::load(conn, room_id, &members, self.local_machine_id_source())?;
             let mut decode = room_event_decoder_with(conn, room_id, false)?;
             let mut stmt = conn.prepare_cached(ROOM_EVENT_PAGE_SQL)?;
             let mut count = 0;
@@ -397,21 +429,27 @@ impl AlfonsoCoreStore {
                     |row| {
                         count += 1;
                         let event = decode(row)?;
-                        let event_id = match &origin {
-                            Some(origin) => read_event_id(
-                                room_id,
-                                event.seq,
-                                row.get("event_id")?,
-                                origin.as_deref(),
-                                room.mode == RoomKind::Board,
-                            ),
-                            None => None,
+                        let (event_id, computer) = match &origin {
+                            Some(origin) => {
+                                let stored: Option<String> = row.get("event_id")?;
+                                let computer = computers.of(conn, &event, stored.as_deref())?;
+                                let id = read_event_id(
+                                    room_id,
+                                    event.seq,
+                                    stored,
+                                    origin.as_deref(),
+                                    room.mode == RoomKind::Board,
+                                );
+                                (id, computer)
+                            }
+                            None => (None, None),
                         };
                         let mut seat_agent_names = BTreeMap::new();
                         collect_seat_agent_names(conn, &event, &mut seat_agent_names)?;
                         Ok(AppRoomPost {
                             event,
                             event_id,
+                            computer,
                             seat_agent_names,
                         })
                     },
@@ -449,7 +487,9 @@ impl AlfonsoCoreStore {
             // Members name the authors of flow posts in the rendered events.
             let members = load_members(conn, room_id)?;
             let served_seq = events.last().map_or(0, |event| event.seq);
-            let event_ids = app_event_ids(conn, room_id, &events, served_seq)?;
+            let computers =
+                PostComputers::load(conn, room_id, &members, self.local_machine_id_source())?;
+            let facts = app_event_facts(conn, room_id, &events, served_seq, computers)?;
             let mut seat_agent_names = BTreeMap::new();
             for event in &events {
                 collect_seat_agent_names(conn, event, &mut seat_agent_names)?;
@@ -460,7 +500,8 @@ impl AlfonsoCoreStore {
                 members,
                 events,
                 served_seq,
-                event_ids,
+                event_ids: facts.ids,
+                computers: facts.computers,
                 seat_agent_names,
                 pending: state.pending,
                 hub_room: state.hub_room,

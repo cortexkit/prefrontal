@@ -12,7 +12,7 @@ use super::super::{
 };
 use crate::rooms::{hub_apply, row_to_event};
 
-fn carried_id(room: &str, hub: &str, event: &str) -> String {
+pub(in crate::room_hub) fn carried_id(room: &str, hub: &str, event: &str) -> String {
     framed_room_effect_id("ev", &[room, hub, "carry", event])
 }
 

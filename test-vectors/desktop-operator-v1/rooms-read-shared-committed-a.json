@@ -8,6 +8,9 @@
         {
           "actionable": true,
           "author": {
+            "computer": {
+              "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            },
             "harness": "opencode",
             "kind": "member",
             "sessionId": "shared-room-host"

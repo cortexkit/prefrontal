@@ -7,6 +7,7 @@ mod carry;
 pub(super) mod publish;
 mod verify;
 pub(crate) use carry::apply_post;
+pub(super) use carry::carried_id;
 pub(crate) use verify::intake;
 
 pub(super) const CARRY_READY: &str = "m.carrying
@@ -79,7 +80,7 @@ pub(crate) fn health(conn: &Connection) -> rusqlite::Result<Option<String>> {
     Ok((count > 0).then(|| format!("seeding the new hub: {count} rooms left")))
 }
 
-fn valid_hub_id(id: &str) -> bool {
+pub(super) fn valid_hub_id(id: &str) -> bool {
     id.len() == 64
         && id
             .bytes()
