@@ -115,7 +115,7 @@ pub(super) async fn serve(
             let opening = method == OPEN;
             let quick = Arc::clone(quick);
             let manager = state.manager.clone();
-            tokio::spawn(async move {
+            let work = tokio::spawn(async move {
                 let live = QuickRuntime(&manager);
                 let port: &dyn SessionPort = &live;
                 #[cfg(test)]
@@ -141,15 +141,29 @@ pub(super) async fn serve(
                     }
                     reply
                 }
-            })
-            .await
-            .unwrap_or_else(|_| Err(refusal("session_store_unavailable")))
+            });
+            if opening {
+                work.await
+                    .unwrap_or_else(|_| Err(refusal("session_store_unavailable")))
+            } else {
+                deleted_in_time(work).await
+            }
         }
         _ => unreachable!("quick session operation"),
     };
     match reply {
         Ok(body) => result_outcome(body),
         Err(error) => error_body_outcome(error),
+    }
+}
+
+/// Answer a deletion before the app stops waiting. The deletion goes on without
+/// the app, also after a restart, and the session watch tells when it's done.
+async fn deleted_in_time(deletion: tokio::task::JoinHandle<Reply>) -> Reply {
+    const APP_WAITS: Duration = Duration::from_secs(8);
+    match tokio::time::timeout(APP_WAITS, deletion).await {
+        Ok(reply) => reply.unwrap_or_else(|_| Err(refusal("session_store_unavailable"))),
+        Err(_) => Err(refusal("session_delete_waiting")),
     }
 }
 
@@ -188,6 +202,7 @@ fn refusal(code: &str) -> ErrorBody {
         }
         "not_a_session" => "Magic Context doesn't treat this chat as a quick session, so it erased nothing.",
         "chat_live" => "The released chat is still finishing its work. Its deletion completes on its own.",
+        "session_delete_waiting" => "The program that runs this chat doesn't answer. The chat is deleted as soon as it does. You don't need to delete it again.",
         "session_unknown" => "This session doesn't exist anymore.",
         "invalid_cursor" => "This list cursor isn't valid. Read the list again from the start.",
         "invalid_params" => "The request has missing or invalid fields.",

@@ -1,6 +1,7 @@
 use super::{model::ChangeError, *};
 use std::{future::Future, path::Path, pin::Pin};
 
+use cortexkit_role_llm_runner::session_retention::ReleaseState;
 use prefrontal_base::{
     agent_hire::head_choices,
     catalog_follower::shared_daemon_catalog_consumer,
@@ -494,20 +495,16 @@ impl SessionPort for QuickRuntime<'_> {
     }
 
     async fn release_runner(&self, row: &StoredSession) -> Result<(), ErrorBody> {
-        let answer = self
-            .call(
+        read_release(
+            self.call(
                 row,
                 &row.runner,
                 json!({"method":"session.release","params":{}}),
                 true,
                 false,
             )
-            .await
-            .map_err(|_| refusal("host_unavailable"))?;
-        match answer["result"]["state"].as_str() {
-            Some("deleted" | "absent") => Ok(()),
-            _ => Err(refusal("host_unavailable")),
-        }
+            .await,
+        )
     }
 
     async fn erase_context(&self, row: &StoredSession) -> Result<(), ErrorBody> {
@@ -526,6 +523,21 @@ impl SessionPort for QuickRuntime<'_> {
         wait_next_sync_pass(SCOPE_SYNC_WAIT)
             .await
             .map_err(|_| refusal("session_store_unavailable"))
+    }
+}
+
+/// Whether the runner took the release. After `pending` it deletes the chat by
+/// itself, as soon as nothing needs the files any more, and refuses every
+/// message until then. No further call is needed.
+pub(super) fn read_release(answer: Result<Value, CallError>) -> Result<(), ErrorBody> {
+    let state = match answer {
+        Ok(answer) => serde_json::from_value(answer["result"]["state"].clone()),
+        Err(CallError::Module(error)) => return Err(error),
+        Err(_) => return Err(refusal("host_unavailable")),
+    };
+    match state {
+        Ok(ReleaseState::Pending | ReleaseState::Deleted | ReleaseState::Absent) => Ok(()),
+        _ => Err(refusal("host_unavailable")),
     }
 }
 

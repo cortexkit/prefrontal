@@ -144,6 +144,9 @@ async fn retry_delete<F: std::future::Future<Output = Result<(), ErrorBody>>>(
     step: DeleteStep,
     mut perform: impl FnMut() -> F,
 ) {
+    // Failures in the first seconds are ordinary: the runner may be restarting.
+    const HANGING_AFTER: u32 = 6;
+    let mut failures = 0;
     let mut delay = Duration::from_millis(250);
     loop {
         match perform().await {
@@ -155,7 +158,12 @@ async fn retry_delete<F: std::future::Future<Output = Result<(), ErrorBody>>>(
                 return;
             }
             Err(error) => {
-                tracing::debug!(session_id = %id, code = %error.code, ?step, "quick session delete deferred");
+                failures += 1;
+                if failures == HANGING_AFTER {
+                    tracing::warn!(session_id = %id, code = %error.code, message = %error.message, ?step, "a quick session can't be deleted yet; trying again until it can");
+                } else {
+                    tracing::debug!(session_id = %id, code = %error.code, ?step, "quick session delete deferred");
+                }
                 tokio::time::sleep(delay).await;
                 delay = (delay * 2).min(Duration::from_secs(30));
             }

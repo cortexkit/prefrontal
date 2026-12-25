@@ -1694,6 +1694,33 @@ async fn quick_sessions_freeze_and_retain_catalog_prompt_layers_until_deleted() 
     assert!(catalog.consumer.cache.read(manifest).unwrap().is_none());
 }
 
+/// Third-Party Harnesses keeps the files of a Claude Code chat for an hour after
+/// its release and answers `pending`. The person's deletion doesn't wait for it.
+#[test]
+fn a_release_that_the_runner_recorded_is_enough() {
+    let answer = |state: &str| Ok(json!({"result":{"state":state}}));
+    for state in ["pending", "deleted", "absent"] {
+        assert!(live::read_release(answer(state)).is_ok(), "{state}");
+    }
+    let unread = live::read_release(answer("something-new")).unwrap_err();
+    assert_eq!(unread.code, "host_unavailable");
+    let refused = ErrorBody::new("scope_owner_mismatch", "not yours");
+    let refused = live::read_release(Err(subc_client_rs::CallError::Module(refused)));
+    assert_eq!(refused.unwrap_err().code, "scope_owner_mismatch");
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_app_hears_that_a_deletion_goes_on_without_it() {
+    let hangs = tokio::spawn(std::future::pending());
+    let waiting = deleted_in_time(hangs).await.unwrap_err();
+    assert_eq!(waiting.code, "session_delete_waiting");
+    let done = tokio::spawn(async { Ok(json!({"deleted":true})) });
+    assert_eq!(
+        deleted_in_time(done).await.unwrap(),
+        json!({"deleted":true})
+    );
+}
+
 #[tokio::test]
 async fn quick_sessions_delete_replays_magic_context_erase_samples() {
     for (sample, steps) in [
