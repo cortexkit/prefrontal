@@ -758,6 +758,53 @@ async fn runner_head_program_catalog_uses_the_applied_magic_context_preset() {
     }
 }
 
+/// The Assistant persona chooses nothing of Code Tools, so its chat has their default
+/// tools and the selection doesn't name the module. Programs had none of them.
+#[tokio::test]
+async fn a_program_gets_the_default_tools_of_a_module_that_nothing_was_chosen_of() {
+    let f = Fixture::new();
+    f.store
+        .record_typed_runner_head_plan_mode(
+            &RunnerHeadBinding {
+                agent_id: "agent_head".into(),
+                runner_module: "replaceable-head-runner".into(),
+                harness: "opencode".into(),
+                native_session: "ses_head".into(),
+                project_root: PROJECT_ROOT.into(),
+                model: json!({}),
+                plan: json!({
+                    "tool_items":[
+                        {"provider":PREFRONTAL_MODULE_ID,"preset":"runner_head"},
+                        {"provider":MAGIC_CONTEXT,"preset":"head","params":{
+                            "compacting":true,"tools":["ctx_expand"],"direct":["ctx_expand"]
+                        }}
+                    ],
+                    "system_text_items":[{"provider":PREFRONTAL_MODULE_ID,"params":{
+                        "head_selection":{"version":1,"providers":{"entorhinal":{}},"capabilities":{}}
+                    }}],
+                    "composition":{"providers":[{"provider":MAGIC_CONTEXT,"tools":[
+                        {"name":"ctx_expand"},{"name":"ctx_reduce"},{"name":"ctx_search"}
+                    ]}]}
+                }),
+                plan_identity: "nothing-chosen".into(),
+                host_started_at_ms: None,
+                adopted_at_ms: None,
+            },
+            false,
+            NOW,
+        )
+        .unwrap();
+    let catalog = RunCatalog(Arc::new(HeadTools::with_port(
+        f.store.clone(),
+        Arc::new(ProviderCatalog::MagicContext),
+    )));
+    let answer = f.open_on(&catalog, f.request()).await.unwrap();
+    // `ctx_reduce` doesn't run in programs, and the chat has neither of the others.
+    let expected = ["ctx_expand", "ctx_search"]
+        .map(|tool| json!({"tool":tool,"module":MAGIC_CONTEXT,"op":tool}));
+    assert_eq!(answer["catalog"], json!(expected));
+}
+
 #[tokio::test]
 async fn runner_head_program_catalog_marks_only_the_applied_compaction_provider() {
     for compacting in [true, false] {

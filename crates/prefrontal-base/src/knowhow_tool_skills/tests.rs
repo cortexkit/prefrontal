@@ -728,7 +728,7 @@ async fn a_fonso_without_choices_can_open_the_guide_of_a_direct_tool() {
         dir.path().join("store.db").to_string_lossy(),
     ))
     .unwrap();
-    let load = |runner_providers_only: bool| {
+    let load = |runner_providers_only: bool, providers: Value| {
         let binding = RunnerHeadBinding {
             agent_id: "agent-unlisted-guide".into(),
             runner_module: "runner".into(),
@@ -741,6 +741,7 @@ async fn a_fonso_without_choices_can_open_the_guide_of_a_direct_tool() {
                 "system_text_items":[{"provider":prefrontal_core::MODULE_ID,"params":{"head_selection":{
                     "version":1,
                     "runner_providers_only":runner_providers_only,
+                    "providers":providers,
                     "capabilities":{"code.search/v1":{"delivery":"direct","provider":"runner","tools":["find_code"]}}
                 }}}],
                 "composition":{"providers":[
@@ -751,7 +752,7 @@ async fn a_fonso_without_choices_can_open_the_guide_of_a_direct_tool() {
                     ]}
                 ]}
             }),
-            plan_identity: format!("unlisted-guide-{runner_providers_only}"),
+            plan_identity: format!("unlisted-guide-{runner_providers_only}-{providers}"),
             host_started_at_ms: None,
             adopted_at_ms: None,
         };
@@ -771,7 +772,7 @@ async fn a_fonso_without_choices_can_open_the_guide_of_a_direct_tool() {
         )
     };
     let preflighter = guide(json!({"profile":"fixture"}), "Provider browser guide.");
-    let plan = load(true);
+    let plan = load(true, json!({}));
     assert_eq!(plan.configured_tag(ID), Some(TAG));
     let skill = plan
         .fetch(TAG, Some(&preflighter), dir.path(), no_live_lookup())
@@ -804,6 +805,10 @@ async fn a_fonso_without_choices_can_open_the_guide_of_a_direct_tool() {
         .unwrap();
     assert!(skill.body.contains("Guide for named tools."));
 
-    // Once somebody has chosen, what isn't in the choices is off.
-    assert_eq!(load(false).configured_tag(ID), None);
+    // Once somebody has chosen among a module's abilities, the others of it are off.
+    // A module that nothing was chosen of keeps its default tools and their guides.
+    let chosen = load(false, json!({ (PROVIDER): {} }));
+    assert_eq!(chosen.configured_tag(ID), None);
+    let untouched = load(false, json!({}));
+    assert_eq!(untouched.configured_tag(ID), Some(TAG));
 }

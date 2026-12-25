@@ -179,7 +179,9 @@ fn decide<'a>(run: &Run<'a>, module: &Value) -> Ask<'a> {
         (!selection.runner_providers_only || selection.providers.contains_key(id))
             && !prefrontal_core::is_self(id)
     }) {
-        let Some(provider) = selection.providers.get(id) else {
+        // A provider that neither the persona nor the person chose anything of keeps
+        // its default tools in the chat. The selection doesn't name it, the plan does.
+        let Some(provider) = selection.providers.get(id).or(planned.as_ref()) else {
             return nothing("provider_not_selected");
         };
         Some(provider)

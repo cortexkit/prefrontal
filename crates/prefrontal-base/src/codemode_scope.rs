@@ -204,6 +204,12 @@ fn catalog_with_head_plan_and_plugins(
                 .map(|plan| {
                     crate::fetch_plan::head_selection::runner_provider_tools(plan, selection, id)
                 });
+        // What the chat itself calls of a module that the selection doesn't name.
+        let default_tools: BTreeSet<_> = runner_head_plan
+            .filter(|_| !prefrontal_core::is_self(id))
+            .into_iter()
+            .flat_map(|plan| crate::fetch_plan::plan::composed_tool_names(plan, id))
+            .collect();
         for role in module["roles"].as_array().into_iter().flatten() {
             if role["role"] != "tool_provider" {
                 continue;
@@ -286,6 +292,7 @@ fn catalog_with_head_plan_and_plugins(
                                 || selection.providers.contains_key(id))
                                 && !native
                                 && !selection.contains_tool(id, name)
+                                && !default_tools.contains(name)
                         }))
                 {
                     continue;

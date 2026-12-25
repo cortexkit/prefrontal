@@ -41,19 +41,20 @@ pub struct ToolSkillPlan {
     definitions: ToolDefinitions,
 }
 
-/// Until somebody changes a Fonso's abilities, its selection lists only the ones its
-/// runner serves. Its other tools stand in the plan with their capability tags, and
-/// their guides must open all the same. Returns the tags this added.
+/// A selection doesn't list every tool of a Fonso. Until somebody changes the Fonso's
+/// abilities, it has only the ones that the runner serves, and later it leaves out the
+/// modules that nothing was chosen of. Those tools stand in the plan with their
+/// capability tags, and their guides must open all the same. Returns the tags this added.
 fn add_unlisted_capabilities(plan: &Value, selection: &mut HeadSelection) -> BTreeSet<String> {
     let mut added = BTreeMap::<String, SelectedCapability>::new();
-    if !selection.runner_providers_only {
-        return BTreeSet::new();
-    }
     let providers = plan["composition"]["providers"].as_array();
     for provider in providers.into_iter().flatten() {
         let Some(module) = provider["provider"].as_str() else {
             continue;
         };
+        if !selection.runner_providers_only && selection.providers.contains_key(module) {
+            continue;
+        }
         for tool in provider["tools"].as_array().into_iter().flatten() {
             let Some(name) = tool["name"].as_str() else {
                 continue;
