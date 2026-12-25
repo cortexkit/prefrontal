@@ -9,6 +9,9 @@ can use both operations.
   include installed session personas, a catalog fork of Code, a catalog persona
   with no base, and a private persona. They exclude the persona-base chain,
   the private persona on the embedded base, and dependency-only packages.
+  Beside them, `without_project` says that a session can start without a
+  project, and `set_model` that `session.set_model` changes the model of a
+  running one. A computer that can't leaves the member out.
 - `set-accepted.json` and `read-stored.json`: The computer stores exactly three
   names, in the submitted order. The reply returns their current metadata,
   including the custom package's optional title.

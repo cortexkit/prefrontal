@@ -1,0 +1,201 @@
+{
+  "changed": {
+    "frame": "response",
+    "reply": {
+      "result": {
+        "changed": true,
+        "session": {
+          "activity": "idle",
+          "computer": {
+            "id": "example-computer",
+            "name": "Example Computer"
+          },
+          "created_at_ms": 1800000000000,
+          "folder": "/Projects/Example",
+          "harness": "broca",
+          "id": "qs_code",
+          "last_activity_at_ms": 1800000061000,
+          "model": {
+            "model": "second-model",
+            "provider": "example",
+            "service_tier": "fast",
+            "variant": "high"
+          },
+          "open_request_key": "open-code",
+          "persona": "@cortexkit/persona-session-code",
+          "persona_incarnation": "41414141414141414141414141414141",
+          "persona_version": "1.0.0",
+          "project_id": "proj_example",
+          "runner": "broca",
+          "session": "quick-session-code",
+          "title": "Hello"
+        }
+      }
+    },
+    "request": {
+      "method": "session.set_model",
+      "params": {
+        "id": "qs_code",
+        "model": {
+          "model": "second-model",
+          "provider": "example",
+          "service_tier": "fast",
+          "variant": "high"
+        }
+      }
+    },
+    "route": {
+      "harness": "fed-app:example",
+      "principal": "reserved:callosum",
+      "surface": "management"
+    }
+  },
+  "notice": {
+    "changed": [
+      "qs_code"
+    ],
+    "version": 12
+  },
+  "refusals": [
+    {
+      "frame": "error",
+      "reply": {
+        "code": "session_unknown",
+        "message": "This session doesn't exist anymore."
+      },
+      "request": {
+        "method": "session.set_model",
+        "params": {
+          "id": "qs_gone",
+          "model": {
+            "model": "second-model",
+            "provider": "example",
+            "service_tier": "fast",
+            "variant": "high"
+          }
+        }
+      },
+      "route": {
+        "harness": "fed-app:example",
+        "principal": "reserved:callosum",
+        "surface": "management"
+      }
+    },
+    {
+      "frame": "error",
+      "reply": {
+        "code": "model_unavailable",
+        "message": "The chosen model isn't offered for this runner."
+      },
+      "request": {
+        "method": "session.set_model",
+        "params": {
+          "id": "qs_code",
+          "model": {
+            "model": "unavailable",
+            "provider": "example"
+          }
+        }
+      },
+      "route": {
+        "harness": "fed-app:example",
+        "principal": "reserved:callosum",
+        "surface": "management"
+      }
+    },
+    {
+      "frame": "error",
+      "reply": {
+        "code": "host_unavailable",
+        "message": "This session can't take another model right now, so it keeps the one it has. Try again after its next answer."
+      },
+      "request": {
+        "method": "session.set_model",
+        "params": {
+          "id": "qs_code",
+          "model": {
+            "model": "second-model",
+            "provider": "example",
+            "service_tier": "fast",
+            "variant": "high"
+          }
+        }
+      },
+      "route": {
+        "harness": "fed-app:example",
+        "principal": "reserved:callosum",
+        "surface": "management"
+      }
+    },
+    {
+      "frame": "error",
+      "reply": {
+        "code": "invalid_params",
+        "message": "The request has missing or invalid fields."
+      },
+      "request": {
+        "method": "session.set_model",
+        "params": {
+          "id": "qs_code",
+          "model": "example/second-model"
+        }
+      },
+      "route": {
+        "harness": "fed-app:example",
+        "principal": "reserved:callosum",
+        "surface": "management"
+      }
+    }
+  ],
+  "same_model": {
+    "frame": "response",
+    "reply": {
+      "result": {
+        "changed": false,
+        "session": {
+          "activity": "idle",
+          "computer": {
+            "id": "example-computer",
+            "name": "Example Computer"
+          },
+          "created_at_ms": 1800000000000,
+          "folder": "/Projects/Example",
+          "harness": "broca",
+          "id": "qs_code",
+          "last_activity_at_ms": 1800000061000,
+          "model": {
+            "model": "second-model",
+            "provider": "example",
+            "service_tier": "fast",
+            "variant": "high"
+          },
+          "open_request_key": "open-code",
+          "persona": "@cortexkit/persona-session-code",
+          "persona_incarnation": "41414141414141414141414141414141",
+          "persona_version": "1.0.0",
+          "project_id": "proj_example",
+          "runner": "broca",
+          "session": "quick-session-code",
+          "title": "Hello"
+        }
+      }
+    },
+    "request": {
+      "method": "session.set_model",
+      "params": {
+        "id": "qs_code",
+        "model": {
+          "model": "second-model",
+          "provider": "example",
+          "service_tier": "fast",
+          "variant": "high"
+        }
+      }
+    },
+    "route": {
+      "harness": "fed-app:example",
+      "principal": "reserved:callosum",
+      "surface": "management"
+    }
+  }
+}
