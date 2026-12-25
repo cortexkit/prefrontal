@@ -50,6 +50,10 @@ pub fn shared_scratch_root() -> PathBuf {
             metadata.is_dir() && !metadata.is_symlink(),
             "test scratch root must be a real directory"
         );
+        // A Mac's temporary folder is behind a link. Core reports real folders, so
+        // tests that compare paths need the real name from the start.
+        #[cfg(target_os = "macos")]
+        let root = root.canonicalize().expect("resolve test scratch root");
         sweep(&root);
         root
     })
