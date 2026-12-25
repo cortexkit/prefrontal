@@ -264,6 +264,19 @@ impl Store {
         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("prefrontal-core/feature", result.stderr)
 
+    def test_public_module_used_only_by_a_private_one_follows_it(self) -> None:
+        files = self.library_root_fixture("mod inner;\npub use inner::run;\n")
+        files["crates/ck-prefrontal-harness/src/inner.rs"] = (
+            "pub fn run() { prefrontal_core::feature::run(); }\n"
+        )
+        result = self.run_gate(files)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        # Nothing names the private module any more, so it wires nothing.
+        files["crates/ck-prefrontal-harness/src/lib.rs"] = "mod inner;\npub fn run() {}\n"
+        result = self.run_gate(files)
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("prefrontal-core/feature", result.stderr)
+
     def test_library_root_does_not_reach_all_declared_modules(self) -> None:
         files = self.library_root_fixture(
             "pub fn run() { prefrontal_core::feature::run(); }\n"

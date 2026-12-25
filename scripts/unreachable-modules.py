@@ -739,11 +739,9 @@ def main() -> int:
                 | local_module_path_references(root_text, crate, root_modules)
             )
         for declaration in declarations_by_file.get(lib, []):
-            if not (
-                declaration.public
-                and declaration.top_level
-                and declaration.production_eligible
-            ):
+            # A private module is a node, too: a public one may be used only
+            # through it. Only public modules are reported below.
+            if not (declaration.top_level and declaration.production_eligible):
                 continue
             node = (crate, declaration.name)
             files = (
