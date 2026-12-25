@@ -4,6 +4,7 @@ mod retry_carry;
 mod retry_ignored;
 mod settlement_ref;
 mod virtual_merge;
+use super::delivery_diff::{normalized_digest, LinesDigest};
 use super::fixture::*;
 use super::*;
 
