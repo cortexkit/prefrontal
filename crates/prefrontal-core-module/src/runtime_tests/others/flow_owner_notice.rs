@@ -129,19 +129,24 @@ fn owner_notice_basal_vectors_are_accepted_and_rendered() {
         };
 
         let (_dir, store, conn) = fixture();
+        conn.execute(
+            "INSERT INTO agent(agent_id,name,tag,role,created_at_ms,updated_at_ms)
+             VALUES('agent-example','EXAMPLE','example','assistant',1,1)",
+            [],
+        )
+        .unwrap();
+        // The owner that the notice names, else the one of the installed flow.
+        let owner = request["owner"]["agent_id"].as_str().unwrap_or("ag_owner");
+        let owner = prefrontal_core_store::inbox::InboxTarget::Head(owner.into());
         install(&conn, "flow-example", 2, Some("ag_owner"));
         assert_eq!(
             send(&store, request).unwrap_or_else(|error| panic!("{name}: {error:?}")),
             json!({"accepted":true}),
             "{name}"
         );
-        let items = pending(&store);
+        let items = store.inbox_pending_items(&owner).unwrap();
         assert_eq!(items.len(), 1, "{name}");
-        assert_eq!(
-            items[0].target,
-            prefrontal_core_store::inbox::InboxTarget::Head("ag_owner".into()),
-            "{name}"
-        );
+        assert_eq!(items[0].family, "flow_owner_notice", "{name}");
         assert_eq!(items[0].source["flow_version"], 2, "{name}");
         let rendered = notice_body(&items[0]);
         assert_eq!(rendered, expected_body, "{name}");

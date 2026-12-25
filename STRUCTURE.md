@@ -15,14 +15,12 @@ crates/
   prefrontal-core-module/    ManagerRuntime and the ck-prefrontal binary with its wire ops
   prefrontal-test-support/   shared test scratch and helpers
   prefrontal-bus-rig/        NATS acceptance rig
-  ...                        small helpers
 test-vectors/                published wire samples, pinned by tests
 docs/                        specifications and configuration reference
 assets/, licenses/           example settings; licences of copied code
 script/                      deploy, signing and operator scripts
 scripts/                     repository gates, CI, release
-rigs/broca/                  test of the Broca runner
-rigs/word-guard/             a small module to try a plugin's checks with
+rigs/                        Broca runner test; module to try plugin checks
 test-fixtures/               samples for scripts/census-drift.py
 tests/{bus,docker,grants}/   bus tests, CI tool versions, bus grants
 ```
@@ -39,7 +37,7 @@ tests/{bus,docker,grants}/   bus tests, CI tool versions, bus grants
 - **Prompt text:** heads use personas installed from the catalog. Worker roles are in `crates/prefrontal-core-module/role_base` with a row in `crates/prefrontal-runners/src/persona/role/inventory/rows`, and code-owned worker contract sections are in `contract/sections` beside `inventory`.
 - **Migration:** the next free number in `crates/prefrontal-core-store/migrations`, tested with a representative fixture database first.
 - **New code:** in the lowest crate that can hold it, from `prefrontal-ground` up: campaign code in `prefrontal-campaign`, and only runtime wiring in `prefrontal-core-module`.
-- **A test that needs the whole runtime** (the `runtime()` fixture): `crates/prefrontal-core-module/src/runtime_tests/`, under its area's group. A base test that follows one behaviour through several modules goes in `crates/prefrontal-base/src/cross_module_tests/`. Every other unit test stays beside its code.
+- **A test that needs the whole runtime** (the `runtime()` fixture): `crates/prefrontal-core-module/src/runtime_tests/`, under its area's group. A base test across several modules: `crates/prefrontal-base/src/cross_module_tests/`.
 - **Integration test:** a file in the crate's shared `it` test binary (for core, `crates/prefrontal-core-module/tests/it`) with a `mod` line in its `main.rs`. `scripts/test-binary-fold.py` refuses new standalone test binaries.
 - **Specification:** a page in `docs/specs`, linked from `docs/README.md`.
 
@@ -54,5 +52,5 @@ tests/{bus,docker,grants}/   bus tests, CI tool versions, bus grants
 
 - [Build and test from a fresh clone](README.md#build-and-test-from-a-fresh-clone) lists tools and commands; [the CI workflow](.github/workflows/ci.yml) runs the same tests and checks.
 - `QUICK_GATE_PUBLIC_TREE_ONLY=1 python3 scripts/quick-gate.py --local-checks` runs the repository checks without a server.
-- `bash scripts/rust-test-gate.sh` runs the public Rust tests and doctests. One run per checkout.
+- `bash scripts/rust-test-gate.sh` runs the public Rust tests and doctests.
 - `script/deploy-module.sh core` builds, signs and installs the module on a Mac and restarts it.

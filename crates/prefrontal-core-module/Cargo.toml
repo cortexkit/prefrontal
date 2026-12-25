@@ -10,9 +10,9 @@ description = "The Prefrontal module: coordinates Fonsos and the work, questions
 # Oldest core release this module supports. The release packager copies it into
 # `release-manifest.json` as `requires_core`, so setup refuses an older core.
 # The macOS package holds the program inside CortexKit.app, which cores from
-# 0.25.36 on can place.
+# 0.25.37 on place and recognise as CortexKit's own.
 [package.metadata.release]
-requires_core = "0.25.36"
+requires_core = "0.25.37"
 
 [lib]
 name = "prefrontal_core_module"
