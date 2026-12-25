@@ -106,6 +106,8 @@ pub fn broca_run_usage_facts(
 
 /// Resolve served identity without guessing between providers. The generation
 /// model is normally bare; qualified provider/model entries are also accepted.
+/// A bare name can hold a slash itself (`hf:zai-org/GLM-5.3` of `synthetic`), so
+/// it is split only when neither the run nor the task knows it as a whole.
 fn generation_model(
     task: &ManagerTaskRecord,
     usage: &Value,
@@ -125,9 +127,13 @@ fn generation_model(
     };
     let requested_provider = field(&["providerID", "providerId", "provider_id"]);
     let requested_model = field(&["modelID", "modelId", "model_id"]);
+    let bare = requested_model == Some(model)
+        || usage["by_model"]
+            .as_array()
+            .is_some_and(|rows| rows.iter().any(|row| row["model"] == model));
     let (explicit_provider, model) = match model.split_once('/') {
-        Some((provider, model)) => (Some(provider.trim()), model.trim()),
-        None => (None, model),
+        Some((provider, model)) if !bare => (Some(provider.trim()), model.trim()),
+        _ => (None, model),
     };
     let rows: Vec<_> = usage
         .get("by_model")
@@ -652,6 +658,31 @@ mod tests {
         assert_eq!(
             broca_run_usage_facts(&task(Some("mason"), Some("not json")), "run", &usage(), 1),
             None
+        );
+    }
+
+    #[test]
+    fn a_slash_in_a_models_own_name_is_not_its_provider() {
+        let named = |task_model: &str, served: &str, by_model: serde_json::Value| {
+            let task = task(Some("mason"), Some(task_model));
+            let usage = serde_json::json!({
+                "by_model": by_model,
+                "generation": [{"model": served, "output_tokens": 9, "sent_to_last_content_ms": 30}]
+            });
+            let facts = broca_run_generation_facts(&task, "run", &usage, 100);
+            (facts[0].provider_id.clone(), facts[0].model_id.clone())
+        };
+        let glm = "hf:zai-org/GLM-5.3";
+        let asked = r#"{"providerID":"synthetic","modelID":"hf:zai-org/GLM-5.3"}"#;
+        let expected = ("synthetic".to_owned(), glm.to_owned());
+        assert_eq!(named(asked, glm, serde_json::json!([])), expected);
+        // Another model answered than the one that was asked for.
+        let row = serde_json::json!([{"provider": "synthetic", "model": glm}]);
+        let other = r#"{"providerID":"openai","modelID":"gpt-6"}"#;
+        assert_eq!(named(other, glm, row), expected);
+        assert_eq!(
+            named(other, "openai/gpt-6.1", serde_json::json!([])),
+            ("openai".to_owned(), "gpt-6.1".to_owned())
         );
     }
 
