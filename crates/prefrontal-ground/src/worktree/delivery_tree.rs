@@ -114,7 +114,7 @@ pub(super) fn compare_delivery_tree_with_paths(
     let delivery_base = base.as_deref().unwrap_or(&fork);
     let branch_paths = branch_paths(delivery_base)?;
     let delivered: BTreeSet<_> = branch_paths.iter().map(String::as_str).collect();
-    let conflicts = if merge.clean {
+    let mut conflicts = if merge.clean {
         BTreeMap::new()
     } else {
         match merge.conflicts {
@@ -151,8 +151,15 @@ pub(super) fn compare_delivery_tree_with_paths(
             .filter(|path| delivered.contains(path.as_str()))
             .chain(conflicts.keys().cloned())
             .collect();
+    let remaining: Vec<_> = remaining.into_iter().collect();
+    // Git also reports a conflict where both sides ended the same way: a file
+    // that the delivery deletes conflicts with a new file on the other side that
+    // Git takes for its rename. A path that is equal in both trees, or in
+    // neither, owes nothing.
+    let remaining = differing_delivered_blobs(repo_path, delivery_tip, merged, &remaining)?;
+    conflicts.retain(|path, _| remaining.contains(path));
     Ok(DeliveryTreeComparison {
-        remaining: remaining.into_iter().collect(),
+        remaining,
         conflicts,
     })
 }

@@ -1083,6 +1083,48 @@ fn campaign_settlement_retry_follows_the_refusal_command_in_the_live_repository(
     assert_eq!(fixture_git(&old_repo, &["rev-parse", local_ref]), base);
 }
 
+/// Git reports a rename/delete conflict for a file that both sides removed when the
+/// other side also added a similar one.
+#[test]
+fn settle_counts_a_file_that_both_sides_deleted_as_merged() {
+    if !isolated_git_identity_process(
+        "worktree::tests::settlement_ref::settle_counts_a_file_that_both_sides_deleted_as_merged",
+    ) {
+        return;
+    }
+    let repo = unique_tmp("wt-settlement-both-deleted");
+    init_repo(&repo);
+    let samples = |last: &str| {
+        let mut text: String = (0..40)
+            .map(|line| format!("sample line {line}\n"))
+            .collect();
+        text.push_str(last);
+        text
+    };
+    fixture_commit(&repo, "old_samples.rs", &samples("old\n"));
+    let base = fixture_commit(&repo, "notes.txt", "before\n");
+
+    fixture_git(&repo, &["checkout", "-qb", "delivery"]);
+    fixture_git(&repo, &["rm", "-q", "old_samples.rs"]);
+    let tip = fixture_commit(&repo, "notes.txt", "after\n");
+
+    fixture_git(&repo, &["checkout", "-qb", "merged", &base]);
+    fixture_git(&repo, &["mv", "old_samples.rs", "new_samples.rs"]);
+    fixture_commit(&repo, "new_samples.rs", &samples("new\n"));
+    let merged = fixture_commit(&repo, "notes.txt", "after\n");
+
+    let repo_path = repo.to_string_lossy();
+    let compared = compare_delivery_tree(&repo_path, &tip, &merged, Some(&base)).unwrap();
+    assert_eq!(compared.remaining, Vec::<String>::new());
+    assert!(compared.conflicts.is_empty());
+    verify_only_from_base(&repo_path, &merged, &merged, &tip, Some(&base)).unwrap();
+
+    // One side that still has the file owes the deletion.
+    let kept = fixture_commit(&repo, "old_samples.rs", &samples("old\n"));
+    let compared = compare_delivery_tree(&repo_path, &tip, &kept, Some(&base)).unwrap();
+    assert_eq!(compared.remaining, ["old_samples.rs"]);
+}
+
 #[test]
 fn settlement_refuses_file_relocated_by_directory_conflict() {
     let repo = unique_tmp("wt-settle-file-directory-conflict");
