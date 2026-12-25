@@ -195,6 +195,10 @@ fn owner_notice_each_kind_uses_the_normal_owner_digest_path() {
             "flow-x was turned off after repeated failures (runner.timeout).",
         ),
         ("recovered", "flow-x is running again."),
+        (
+            "undecided",
+            "A step of flow-x was cut off, and nobody answered in time whether it took effect. That run has ended, and the automation goes on with its next run. Check whether the step happened.",
+        ),
     ] {
         let (_dir, store, conn) = fixture();
         assert_eq!(

@@ -64,6 +64,7 @@ pub(crate) fn capability_declarations(projects_registry_enabled: bool) -> Capabi
             "flow-room-post/v1".to_string(),
             "flow-notice/v1".to_string(),
             "flow-owner-notice/v1".to_string(),
+            prefrontal_core_module::flow_owner_notice::UNDECIDED_CAPABILITY.to_string(),
             // A module may create artifacts for the Alfonso on its route's head scope.
             prefrontal_core_module::artifacts_v2::MODULE_MAKER_CAPABILITY.to_string(),
             prefrontal_core_module::artifacts_v2::MODULE_READER_CAPABILITY.to_string(),

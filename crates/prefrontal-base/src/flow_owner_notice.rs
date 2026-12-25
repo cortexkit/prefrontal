@@ -11,6 +11,9 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 pub const OP: &str = "flow.owner_notice";
+/// Prefrontal reads the kind `undecided`. Automations sends it only to a build
+/// that says so, because an older one refuses the whole notice.
+pub const UNDECIDED_CAPABILITY: &str = "flow-owner-notice-undecided/v1";
 
 #[derive(Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -18,6 +21,9 @@ enum Kind {
     Failing,
     AutoDisabled,
     Recovered,
+    /// A run was cut off in a step that changes something outside, and nobody said
+    /// in time whether the step took effect. Automations ended that run.
+    Undecided,
 }
 impl Kind {
     fn as_str(&self) -> &'static str {
@@ -25,6 +31,7 @@ impl Kind {
             Self::Failing => "failing",
             Self::AutoDisabled => "auto_disabled",
             Self::Recovered => "recovered",
+            Self::Undecided => "undecided",
         }
     }
 }
@@ -123,10 +130,7 @@ impl Request {
             return Err(invalid("at_ms/failing_since_ms", "must not be negative"));
         }
         if self.kind != Kind::Failing && self.phase.is_some() {
-            return Err(invalid(
-                "phase",
-                "must be null for auto_disabled and recovered",
-            ));
+            return Err(invalid("phase", "must be null for every kind but failing"));
         }
         if self.error_kind.as_deref().is_some_and(|error| {
             error.is_empty()
@@ -172,6 +176,9 @@ impl Request {
                 format!("{flow} was turned off after repeated failures ({error}).")
             }
             Kind::Recovered => format!("{flow} is running again."),
+            Kind::Undecided => format!(
+                "A step of {flow} was cut off, and nobody answered in time whether it took effect. That run has ended, and the automation goes on with its next run. Check whether the step happened."
+            ),
         }
     }
 }
