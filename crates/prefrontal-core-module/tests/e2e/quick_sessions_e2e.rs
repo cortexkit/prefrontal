@@ -1224,7 +1224,10 @@ async fn the_person_changes_the_model_of_a_running_session() {
     assert_eq!(listed["result"]["sessions"][0]["model"], model, "{listed}");
 
     let after = quick.runner.admissions.lock().unwrap()[0].clone();
-    assert_eq!(after.plan["model"], model, "{}", after.plan);
+    // A plan always names the tier, also when the person chose none.
+    let mut planned = model.clone();
+    planned["service_tier"] = json!("standard");
+    assert_eq!(after.plan["model"], planned, "{}", after.plan);
     let text = &after.catalogs[MODULE_ID]["system_text"]["text"];
     assert!(text.as_str().unwrap().contains(CODE_TEXT), "{text}");
     let names = |plan: &Value| {
