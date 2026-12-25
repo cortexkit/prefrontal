@@ -913,3 +913,31 @@ async fn incomplete_v1_complete_hire_reviews_still_decode() {
         assert!(review.incomplete.is_empty(), "{name}");
     }
 }
+
+#[test]
+fn a_hire_that_updates_a_shared_flow_says_so_with_the_flows_whole_access() {
+    let recorded = include_bytes!(
+        "../../../../test-vectors/ento-catalog-hire-lifted-v1.7/lifted-dependency.json"
+    );
+    check_sums(
+        &[("lifted-dependency.json", recorded)],
+        include_str!("../../../../test-vectors/ento-catalog-hire-lifted-v1.7/SHA256SUMS"),
+    );
+    let rows = parse(recorded);
+    let prepared = rows
+        .iter()
+        .find(|row| row["case"] == "hire-prepare-lifted-dependency")
+        .unwrap();
+    let value = result(prepared);
+    let review = serde_json::from_value::<V2Review>(value.clone()).unwrap();
+    let review = review.into_review(ReviewSnapshot {
+        packages: value["packages"].clone(),
+        sections: value["sections"].clone(),
+    });
+    for line in [
+        "Updates @cortexkit/flow-remind-at 1.0.1 from 1.0.0",
+        "Web requests to new.example (POST)",
+    ] {
+        assert!(review.sections.contains(line), "{}", review.sections);
+    }
+}
