@@ -479,26 +479,19 @@ async fn local_checks_precede_owner_reads_and_app_and_operator_ids_never_coalesc
         );
         assert_eq!(*reads.calls.lock().unwrap(), [Read::Where]);
     }
-    let reads = FakeReads {
-        served: false,
-        ..FakeReads::new()
-    };
-    assert_eq!(
-        ops.start(start_params("claude-code"), &reads)
-            .await
-            .unwrap_err()
-            .0,
-        "model_not_served"
-    );
-    assert_eq!(*reads.calls.lock().unwrap(), [Read::Where, Read::Choices]);
-    let mut wrong_provider = start_params("claude-code");
-    wrong_provider["model"]["provider"] = json!("openai");
-    let reads = FakeReads::new();
-    assert_eq!(
-        ops.start(wrong_provider, &reads).await.unwrap_err().0,
-        "model_not_served"
-    );
-    assert_eq!(*reads.calls.lock().unwrap(), [Read::Where]);
+    // Which providers a harness can use is for routing to say: Claude Code also
+    // runs through a company's gateway, whose provider has a name of its own.
+    for provider in ["anthropic", "company-gateway"] {
+        let mut params = start_params("claude-code");
+        params["model"]["provider"] = json!(provider);
+        let reads = FakeReads {
+            served: false,
+            ..FakeReads::new()
+        };
+        let refused = ops.start(params, &reads).await.unwrap_err();
+        assert_eq!(refused.0, "model_not_served");
+        assert_eq!(*reads.calls.lock().unwrap(), [Read::Where, Read::Choices]);
+    }
     assert_no_switch_or_hold(store);
 
     let source = store.runner_head_binding(AGENT).unwrap().unwrap();
