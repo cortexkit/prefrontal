@@ -1,0 +1,274 @@
+{
+  "last_run_error": {
+    "class": "transient",
+    "provider_code": "catalog_withdrawn"
+  },
+  "last_run_state": {
+    "awaits": {
+      "party": "caller",
+      "since_ms": 1798207638958
+    },
+    "reason": "error",
+    "run_id": "r1",
+    "state": "error"
+  },
+  "result": {
+    "auth_selection": "apikey:deepseek",
+    "awaits": {
+      "party": "caller",
+      "since_ms": 1798207638958
+    },
+    "error": {
+      "class": "transient",
+      "message": "The model list was withdrawn. The next request was not sent.",
+      "provider_code": "catalog_withdrawn"
+    },
+    "finish": "tool_calls",
+    "run_id": "r1",
+    "state": "error",
+    "usage": {
+      "by_model": [
+        {
+          "input_tokens": 1,
+          "model": "listed",
+          "output_tokens": 1,
+          "provider": "deepseek",
+          "steps": 1,
+          "unreported_steps": 0
+        }
+      ],
+      "generation": [
+        {
+          "first_to_last_content_ms": 0,
+          "model": "listed",
+          "model_calls": 1,
+          "output_tokens": 1,
+          "sent_to_last_content_ms": 12
+        }
+      ],
+      "input_tokens": 1,
+      "output_tokens": 1,
+      "steps": 1,
+      "unreported_steps": 0
+    }
+  },
+  "status": {
+    "auth_selection": "apikey:deepseek",
+    "awaits": {
+      "party": "caller",
+      "since_ms": 1798207638958
+    },
+    "error": {
+      "class": "transient",
+      "message": "The model list was withdrawn. The next request was not sent.",
+      "provider_code": "catalog_withdrawn"
+    },
+    "final_step_finish_reason": "tool_calls",
+    "finish": "tool_calls",
+    "retries_used": 0,
+    "state": "error",
+    "undelivered_steers": [],
+    "usage": {
+      "by_model": [
+        {
+          "input_tokens": 1,
+          "model": "listed",
+          "output_tokens": 1,
+          "provider": "deepseek",
+          "steps": 1,
+          "unreported_steps": 0
+        }
+      ],
+      "generation": [
+        {
+          "first_to_last_content_ms": 0,
+          "model": "listed",
+          "model_calls": 1,
+          "output_tokens": 1,
+          "sent_to_last_content_ms": 12
+        }
+      ],
+      "input_tokens": 1,
+      "output_tokens": 1,
+      "steps": 1,
+      "unreported_steps": 0
+    }
+  },
+  "units": [
+    [
+      [
+        3,
+        0
+      ],
+      {
+        "run_id": "r1",
+        "type": "run_started"
+      }
+    ],
+    [
+      [
+        5,
+        0
+      ],
+      {
+        "mid": "gab3c898055f7df2d.5",
+        "type": "message_boundary"
+      }
+    ],
+    [
+      [
+        5,
+        1
+      ],
+      {
+        "mid": "gab3c898055f7df2d.5",
+        "type": "message_boundary"
+      }
+    ],
+    [
+      [
+        6,
+        0
+      ],
+      {
+        "step_id": 1,
+        "type": "step_started"
+      }
+    ],
+    [
+      [
+        9,
+        0
+      ],
+      {
+        "message": {
+          "content": [
+            {
+              "input": {},
+              "tool_call_id": "call",
+              "tool_name": "not_offered",
+              "type": "tool_call"
+            }
+          ],
+          "message_id": "c"
+        },
+        "type": "assistant_message"
+      }
+    ],
+    [
+      [
+        9,
+        1
+      ],
+      {
+        "call": {
+          "input": {},
+          "tool_call_id": "call",
+          "tool_name": "not_offered"
+        },
+        "type": "tool_call"
+      }
+    ],
+    [
+      [
+        9,
+        2
+      ],
+      {
+        "finish_reason": "tool_calls",
+        "step_id": 1,
+        "type": "step_finished",
+        "usage": {
+          "input_tokens": 1,
+          "output_tokens": 1
+        }
+      }
+    ],
+    [
+      [
+        11,
+        0
+      ],
+      {
+        "mid": "gab3c898055f7df2d.11",
+        "type": "message_boundary"
+      }
+    ],
+    [
+      [
+        13,
+        0
+      ],
+      {
+        "result": {
+          "is_error": true,
+          "output": {
+            "kind": "error",
+            "message": "tool 'not_offered' is not in this run's capability manifest"
+          },
+          "tool_call_id": "call"
+        },
+        "type": "tool_result"
+      }
+    ],
+    [
+      [
+        13,
+        1
+      ],
+      {
+        "mid": "gab3c898055f7df2d.6",
+        "type": "message_boundary"
+      }
+    ],
+    [
+      [
+        16,
+        0
+      ],
+      {
+        "mid": "gab3c898055f7df2d.11",
+        "type": "message_boundary"
+      }
+    ],
+    [
+      [
+        17,
+        0
+      ],
+      {
+        "awaits": {
+          "party": "caller",
+          "since_ms": 1798207638958
+        },
+        "error": {
+          "class": "transient",
+          "message": "The model list was withdrawn. The next request was not sent.",
+          "provider_code": "catalog_withdrawn"
+        },
+        "type": "error"
+      }
+    ],
+    [
+      [
+        17,
+        1
+      ],
+      {
+        "awaits": {
+          "party": "caller",
+          "since_ms": 1798207638958
+        },
+        "final_step_finish_reason": "tool_calls",
+        "reason": "error",
+        "retries_used": 0,
+        "run_id": "r1",
+        "type": "run_finished",
+        "usage": {
+          "input_tokens": 1,
+          "output_tokens": 1
+        }
+      }
+    ]
+  ]
+}

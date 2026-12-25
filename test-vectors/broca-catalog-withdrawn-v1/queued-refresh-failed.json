@@ -1,0 +1,198 @@
+{
+  "last_run_error": {
+    "cause": "model_list_refresh_failed",
+    "class": "transient",
+    "provider_code": "catalog_withdrawn"
+  },
+  "last_run_state": {
+    "awaits": {
+      "party": "caller",
+      "since_ms": 1798207652618
+    },
+    "reason": "error",
+    "run_id": "due",
+    "state": "error"
+  },
+  "result": {
+    "awaits": {
+      "party": "caller",
+      "since_ms": 1798207652618
+    },
+    "error": {
+      "cause": "model_list_refresh_failed",
+      "class": "transient",
+      "message": "The new model list could not be read. Nothing was sent.",
+      "provider_code": "catalog_withdrawn"
+    },
+    "run_id": "due",
+    "state": "error",
+    "usage": {
+      "by_model": [],
+      "steps": 0,
+      "unreported_steps": 0
+    }
+  },
+  "send": {
+    "reason": "catalog_withdrawn",
+    "state": "not_delivered",
+    "submission_id": "sub-due"
+  },
+  "status": {
+    "awaits": {
+      "party": "caller",
+      "since_ms": 1798207652618
+    },
+    "error": {
+      "cause": "model_list_refresh_failed",
+      "class": "transient",
+      "message": "The new model list could not be read. Nothing was sent.",
+      "provider_code": "catalog_withdrawn"
+    },
+    "retries_used": 0,
+    "state": "error",
+    "undelivered_steers": [],
+    "usage": {
+      "by_model": [],
+      "steps": 0,
+      "unreported_steps": 0
+    }
+  },
+  "units": [
+    [
+      [
+        3,
+        0
+      ],
+      {
+        "run_id": "r1",
+        "type": "run_started"
+      }
+    ],
+    [
+      [
+        5,
+        0
+      ],
+      {
+        "mid": "g1fd25ebcf44cde53.5",
+        "type": "message_boundary"
+      }
+    ],
+    [
+      [
+        5,
+        1
+      ],
+      {
+        "mid": "g1fd25ebcf44cde53.5",
+        "type": "message_boundary"
+      }
+    ],
+    [
+      [
+        6,
+        0
+      ],
+      {
+        "step_id": 1,
+        "type": "step_started"
+      }
+    ],
+    [
+      [
+        10,
+        0
+      ],
+      {
+        "message": {
+          "content": [
+            {
+              "text": "done",
+              "type": "text"
+            }
+          ],
+          "message_id": "c"
+        },
+        "type": "assistant_message"
+      }
+    ],
+    [
+      [
+        10,
+        1
+      ],
+      {
+        "finish_reason": "stop",
+        "step_id": 1,
+        "type": "step_finished",
+        "usage": {
+          "input_tokens": 1,
+          "output_tokens": 1
+        }
+      }
+    ],
+    [
+      [
+        12,
+        0
+      ],
+      {
+        "final_step_finish_reason": "stop",
+        "reason": "completed",
+        "retries_used": 0,
+        "run_id": "r1",
+        "type": "run_finished",
+        "usage": {
+          "input_tokens": 1,
+          "output_tokens": 1
+        }
+      }
+    ],
+    [
+      [
+        14,
+        0
+      ],
+      {
+        "run_id": "due",
+        "submission_id": "sub-due",
+        "type": "run_started"
+      }
+    ],
+    [
+      [
+        14,
+        1
+      ],
+      {
+        "awaits": {
+          "party": "caller",
+          "since_ms": 1798207652618
+        },
+        "error": {
+          "cause": "model_list_refresh_failed",
+          "class": "transient",
+          "message": "The new model list could not be read. Nothing was sent.",
+          "provider_code": "catalog_withdrawn"
+        },
+        "type": "error"
+      }
+    ],
+    [
+      [
+        14,
+        2
+      ],
+      {
+        "awaits": {
+          "party": "caller",
+          "since_ms": 1798207652618
+        },
+        "reason": "error",
+        "retries_used": 0,
+        "run_id": "due",
+        "type": "run_finished"
+      }
+    ]
+  ]
+}

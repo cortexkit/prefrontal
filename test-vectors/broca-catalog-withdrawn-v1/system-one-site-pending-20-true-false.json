@@ -1,0 +1,8 @@
+{
+  "code": "provider_error",
+  "detail": {
+    "class": "transient",
+    "no_spend": true
+  },
+  "message": "The model list changed while this run was active."
+}

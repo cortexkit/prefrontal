@@ -1,0 +1,7 @@
+{
+  "code": "catalog_withdrawn",
+  "detail": {
+    "cause": "model_list_replaced"
+  },
+  "message": "The model list changed. Prepare a new base from a head request served under the current list."
+}

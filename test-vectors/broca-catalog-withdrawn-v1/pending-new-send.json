@@ -1,0 +1,7 @@
+{
+  "code": "transient",
+  "detail": {
+    "class": "transient"
+  },
+  "message": "transient admission failure: broca could not start a run for your message right now. Try again."
+}

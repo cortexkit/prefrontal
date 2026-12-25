@@ -177,6 +177,116 @@ fn recorded_catalog_wire_fragments_through_locked_readers() {
     }
 }
 
+/// What Model Runner's own session actor and runner wrote when the list was
+/// withdrawn under them.
+#[test]
+fn a_withdrawal_recorded_by_model_runner_holds_the_turn_and_the_waiting_send() {
+    macro_rules! sample {
+        ($name:literal) => {
+            serde_json::from_slice::<Value>(include_bytes!(concat!(
+                "../../../../../../test-vectors/broca-catalog-withdrawn-v1/",
+                $name
+            )))
+            .unwrap()
+        };
+    }
+    let (policy, _) = test_policy(vec![], "synthetic continuation");
+    let read = |run: &Value, run_id: &str| {
+        let sent = send("synthetic-queried-id");
+        let status: RunStatusEnvelope = serde_json::from_value(run["status"].clone()).unwrap();
+        let result =
+            decode_run_result(serde_json::from_value(run["result"].clone()).unwrap()).unwrap();
+        let facts = policy
+            .full_run_status(&sent.session_id, run_id, &status)
+            .unwrap();
+        assert_eq!(
+            Some(facts.clone()),
+            policy.full_run_result(&sent.session_id, run_id, &result)
+        );
+        assert!(policy.observes_run_code(run["last_run_error"]["provider_code"].as_str()));
+        facts
+    };
+
+    // A turn that had sent a request: it goes on once the list is trusted. Only a list
+    // that is already there again is asked about at once.
+    for (run, cause, first_look) in [
+        (
+            sample!("started-withdrawn.json"),
+            CatalogCause::Withdrawn,
+            30_000,
+        ),
+        (
+            sample!("started-replaced.json"),
+            CatalogCause::ModelListReplaced,
+            0,
+        ),
+        (
+            sample!("started-unreadable.json"),
+            CatalogCause::TrustRecordUnreadable,
+            30_000,
+        ),
+    ] {
+        let facts = read(&run, "r1");
+        assert_eq!(facts.withdrawal_cause(), Some(&cause));
+        assert_eq!(facts.completed_steps(), Some(1));
+        let sent = send("synthetic-queried-id");
+        let block = policy
+            .stopped_turn(&sent, &sent, &delivered("r1"), &facts)
+            .unwrap();
+        let hold = CatalogHold::new("hold".into(), block, 0);
+        assert_eq!(hold.next_check_at_ms(), Some(first_look), "{cause:?}");
+        assert!(
+            matches!(hold.kind(), CatalogHoldKind::Continuation { stopped_run_id } if stopped_run_id == "r1")
+        );
+    }
+
+    // A message whose turn came while the list was away: nothing ran, so the message
+    // itself is held and goes out again.
+    let refresh_failed = sample!("queued-refresh-failed.json");
+    let mut replaced = sample!("pending-frozen-due.json");
+    let replaced_send = replaced["send"].take();
+    for (run, queued, cause) in [
+        (
+            &refresh_failed,
+            &refresh_failed["send"],
+            CatalogCause::Other("model_list_refresh_failed".into()),
+        ),
+        (
+            &replaced["run"],
+            &replaced_send,
+            CatalogCause::ModelListReplaced,
+        ),
+    ] {
+        let facts = read(run, "due");
+        assert_eq!(facts.withdrawal_cause(), Some(&cause));
+        assert_eq!(facts.completed_steps(), Some(0));
+        let sent = send("synthetic-queried-id");
+        let reply = receipt(queued.clone());
+        let block = policy.queued_refusal(&sent, &sent, &reply).unwrap();
+        assert!(block.proof().spends_send_id());
+        assert_eq!(block.send().submission_id.as_deref(), Some("sub-due"));
+        assert!(policy.stopped_turn(&sent, &sent, &reply, &facts).is_none());
+        let hold = CatalogHold::new("hold".into(), block, 0);
+        assert_eq!(hold.kind(), &CatalogHoldKind::Input);
+    }
+
+    let refusal =
+        |body: Value| mapped_module_error(OP_SESSION_SEND, serde_json::from_value(body).unwrap());
+    let new_send = refusal(sample!("withdrawn-new-send.json"));
+    let block = policy
+        .direct_send_refusal(&send("synthetic-direct-id"), &new_send)
+        .unwrap();
+    assert!(!block.proof().spends_send_id());
+    // While the runner still loads the new list, the ordinary retry is right.
+    let loading = refusal(sample!("pending-new-send.json"));
+    assert!(policy
+        .direct_send_refusal(&send("synthetic-direct-id"), &loading)
+        .is_none());
+    assert!(
+        matches!(&loading, LlmRunnerConsumerError::Module { code, .. } if retryable_refusal_code(code))
+    );
+}
+
 #[test]
 fn synthetic_controls_require_typed_evidence_and_matching_ids() {
     let (policy, _) = test_policy(vec![], "synthetic continuation");

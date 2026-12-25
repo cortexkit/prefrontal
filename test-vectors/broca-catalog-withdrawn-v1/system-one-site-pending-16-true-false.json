@@ -1,0 +1,32 @@
+{
+  "batch_id": "batch",
+  "cost_usd": 5e-9,
+  "items": [
+    {
+      "answers": {
+        "q": {
+          "noul": 0.9,
+          "type": "noul"
+        }
+      },
+      "index": 0,
+      "usage": {
+        "input_tokens": 5,
+        "output_tokens": 0
+      }
+    },
+    {
+      "error": {
+        "class": "transient",
+        "code": "provider_error",
+        "message": "The model list changed while this run was active."
+      },
+      "index": 1
+    }
+  ],
+  "model": "typesafe/jev-1.13.0",
+  "usage": {
+    "input_tokens": 5,
+    "output_tokens": 0
+  }
+}
