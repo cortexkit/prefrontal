@@ -156,7 +156,7 @@ cortexkit-role-harness = "0.1.0"
 cortexkit-session-description = "=0.1.0"
 # The routing/v1 wire contract used by core's routing consumers. The provider
 # lives in Striatum and continues to serve the same wire contract.
-cortexkit-role-routing = "=0.10.9"
+cortexkit-role-routing = "=0.10.10"
 # Reads the trust file Fusiform writes beside its catalog. Its default feature
 # changes how every crate in the build reads JSON numbers, so it stays off.
 fusiform-protocol = { version = "=0.110.0", default-features = false }
