@@ -221,8 +221,12 @@ pub(crate) fn forget_arrived(
         "DELETE FROM runner_history_part_release WHERE agent_id=?1",
         [agent],
     )?;
+    // The index by agent holds only the open rows. The finished ones are found by
+    // the sessions that the chat's switches on this computer name, because reading
+    // the whole table would hold the store's writer for seconds.
     tx.execute(
-        "DELETE FROM runner_session_release WHERE history_agent_id=?1 AND run_id=''",
+        "DELETE FROM runner_session_release
+         WHERE history_agent_id=?1 AND run_id='' AND finished_at_ms IS NULL",
         [agent],
     )?;
     let mut session_rows = tx.prepare_cached(
@@ -231,6 +235,13 @@ pub(crate) fn forget_arrived(
     )?;
     for (runner, harness, session) in sessions {
         session_rows.execute([runner, harness, session])?;
+    }
+    for LeftSession { binding, .. } in left_sessions(tx, agent)? {
+        session_rows.execute([
+            &binding.runner_module,
+            &binding.harness,
+            &binding.native_session,
+        ])?;
     }
     // Another agent's row can name the same part.
     let mut part_rows = tx.prepare_cached(
