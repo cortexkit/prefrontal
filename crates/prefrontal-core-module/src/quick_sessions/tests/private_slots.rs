@@ -127,7 +127,7 @@ async fn quick_sessions_private_edits_freeze_bound_revision_without_head_tools()
     };
     assert_eq!(render("qs_private-b"), "Short replies only.");
     let row_a = state.store.quick_session("qs_private-a").unwrap().unwrap();
-    let a_plan = fixture.prepare(&row_a).await.unwrap();
+    let a_plan = fixture.prepare(&row_a, &[]).await.unwrap();
     let a_text = render("qs_private-a");
     assert_eq!(a_text.as_str().unwrap().trim_end(), "Reply directly.");
     dispatch(
@@ -136,7 +136,7 @@ async fn quick_sessions_private_edits_freeze_bound_revision_without_head_tools()
     )
     .unwrap();
     let row_a = state.store.quick_session("qs_private-a").unwrap().unwrap();
-    assert_eq!(fixture.prepare(&row_a).await.unwrap(), a_plan);
+    assert_eq!(fixture.prepare(&row_a, &[]).await.unwrap(), a_plan);
     assert_eq!(render("qs_private-a"), a_text);
     // Frozen private revisions own their templates; they aren't catalog blob references.
     assert!(state.store.quick_session_catalog_pins().unwrap().is_empty());

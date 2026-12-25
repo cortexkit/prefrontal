@@ -22,6 +22,7 @@ use crate::{error_body_outcome, operator_app_authority, result_outcome, CoreStat
 
 mod activity;
 pub(super) mod live;
+mod model;
 mod own_folder;
 mod personas;
 mod picked_folder;
@@ -37,11 +38,12 @@ pub(crate) const WATCH: &str = "session.watch";
 const DELETE: &str = "session.delete";
 const PERSONAS: &str = "session.personas";
 const SET_PERSONAS: &str = "session.set_personas";
+const SET_MODEL: &str = "session.set_model";
 
 pub(super) fn handles(method: &str) -> bool {
     matches!(
         method,
-        OPEN | LIST | WATCH | DELETE | PERSONAS | SET_PERSONAS
+        OPEN | LIST | WATCH | DELETE | PERSONAS | SET_PERSONAS | SET_MODEL
     )
 }
 
@@ -53,6 +55,7 @@ pub(super) fn operations() -> impl Iterator<Item = ManagementOperation> {
         (DELETE, ManagementOperationKind::Mutate),
         (PERSONAS, ManagementOperationKind::Query),
         (SET_PERSONAS, ManagementOperationKind::Mutate),
+        (SET_MODEL, ManagementOperationKind::Mutate),
     ]
     .into_iter()
     .map(|(name, kind)| ManagementOperation {
@@ -92,6 +95,20 @@ pub(super) async fn serve(
         LIST => quick.list(params, port),
         PERSONAS => quick.personas(params, state.manager.persona.catalog_consumer()),
         SET_PERSONAS => quick.set_personas(params, state.manager.persona.catalog_consumer()),
+        SET_MODEL => {
+            // As below: the change goes on when the app's route closes.
+            let quick = Arc::clone(quick);
+            let manager = state.manager.clone();
+            tokio::spawn(async move {
+                let live = QuickRuntime(&manager);
+                let port: &dyn SessionPort = &live;
+                #[cfg(test)]
+                let port = quick.fixture.get().map_or(port, |fixture| fixture.as_ref());
+                quick.set_model(params, port).await
+            })
+            .await
+            .unwrap_or_else(|_| Err(refusal("session_store_unavailable")))
+        }
         OPEN | DELETE => {
             // A disconnected app can recover the answer or find the opened
             // chat in a list. Do not cancel a mutation with the app's route.
@@ -171,12 +188,13 @@ fn refusal(code: &str) -> ErrorBody {
         }
         "not_a_session" => "Magic Context doesn't treat this chat as a quick session, so it erased nothing.",
         "chat_live" => "The released chat is still finishing its work. Its deletion completes on its own.",
+        "session_unknown" => "This session doesn't exist anymore.",
         "invalid_cursor" => "This list cursor isn't valid. Read the list again from the start.",
         "invalid_params" => "The request has missing or invalid fields.",
         "watch_capacity" => "Too many session watches are open. Close one and try again.",
         "session_watch_lagged" => "This watch fell behind. Reconnect it and read the session list again.",
         "scope_not_owned" => "This route doesn't hold this quick session's scope.",
-        _ => "Prefrontal couldn't finish this quick-session request. Try again.",
+        _ => "This quick-session request couldn't be finished. Try again.",
     };
     ErrorBody::new(code, meaning)
 }
@@ -325,7 +343,7 @@ impl Service {
             Some(bytes) => serde_json::from_str::<Value>(&bytes)
                 .map_err(|_| refusal("session_store_unavailable"))?,
             None => {
-                let plan = match port.prepare(&row).await {
+                let plan = match port.prepare(&row, &[]).await {
                     Ok(plan) => plan,
                     Err(error) => return self.abandon_open(&key, &row, error),
                 };
@@ -501,7 +519,12 @@ trait SessionPort: Send + Sync {
         key: &str,
         request: &Open,
     ) -> Result<StoredSession, ErrorBody>;
-    async fn prepare(&self, row: &StoredSession) -> Result<Value, ErrorBody>;
+    /// Whether routing offers the row's model for the row's runner.
+    async fn offered(&self, row: &StoredSession) -> Result<(), ErrorBody>;
+    /// The session's plan. The runner has to declare every group in `needs`.
+    async fn prepare(&self, row: &StoredSession, needs: &[&str]) -> Result<Value, ErrorBody>;
+    /// Send the open session's runner another plan for its next message.
+    async fn change(&self, row: &StoredSession, params: Value) -> Result<(), model::ChangeError>;
     async fn send(&self, row: &StoredSession, params: Value) -> Result<Value, FirstSendError>;
     async fn release_runner(&self, row: &StoredSession) -> Result<(), ErrorBody>;
     async fn erase_context(&self, row: &StoredSession) -> Result<(), ErrorBody>;
@@ -558,6 +581,17 @@ pub(super) fn row_model(row: &StoredSession) -> ModelRef {
             .as_deref()
             .and_then(|tier| serde_json::from_value(json!(tier)).ok()),
     }
+}
+
+/// How the store spells the service tier of `model`.
+fn stored_tier(model: &ModelRef) -> Option<String> {
+    model.service_tier.as_ref().map(|tier| {
+        serde_json::to_value(tier)
+            .expect("quick session service tier serializes")
+            .as_str()
+            .expect("service tier serializes as a string")
+            .to_owned()
+    })
 }
 
 fn session_value(row: &StoredSession, computer: &Value) -> Value {

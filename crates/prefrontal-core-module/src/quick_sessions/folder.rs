@@ -51,7 +51,7 @@ fn unavailable(error: impl std::fmt::Debug) -> ErrorBody {
     tracing::warn!(?error, "quick session folder lookup failed");
     ErrorBody::new(
         "session_store_unavailable",
-        "Prefrontal couldn't finish this quick-session request. Try again.",
+        "This quick-session request couldn't be finished. Try again.",
     )
 }
 

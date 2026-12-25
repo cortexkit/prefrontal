@@ -1,4 +1,4 @@
-use super::*;
+use super::{model::ChangeError, *};
 use std::{future::Future, path::Path, pin::Pin};
 
 use prefrontal_base::{
@@ -15,6 +15,7 @@ use prefrontal_base::{
     inbox::runner_head::{verdict, Verdict},
     llm_runner_consumer::session_retention,
     outbound_scope::{core_scope_selector, open_core_route_scoped_raw},
+    runner_head::declared_groups,
     scope_owner::{
         quick_sessions::quick_session_scope, scope_set_changed, wait_next_sync_pass,
         wait_scope_held, SCOPE_SYNC_WAIT,
@@ -250,6 +251,23 @@ impl QuickRuntime<'_> {
 }
 
 impl QuickRuntime<'_> {
+    async fn offers(&self, runner: &str, harness: &str, model: &ModelRef) -> Result<(), ErrorBody> {
+        match head_choices::offered_for_host(
+            self.0.connection_file(),
+            &self.0.catalog_consumer(),
+            runner,
+            harness,
+            model,
+            Duration::from_secs(3),
+        )
+        .await
+        {
+            Ok(Some(true)) => Ok(()),
+            Ok(Some(false)) => Err(refusal("model_unavailable")),
+            _ => Err(refusal("host_unavailable")),
+        }
+    }
+
     async fn project_folder(
         &self,
         project_id: &str,
@@ -315,20 +333,7 @@ impl SessionPort for QuickRuntime<'_> {
         if !request.model.is_valid() {
             return Err(refusal("model_unavailable"));
         }
-        match head_choices::offered_for_host(
-            self.0.connection_file(),
-            &self.0.catalog_consumer(),
-            runner,
-            harness,
-            &request.model,
-            std::time::Duration::from_secs(3),
-        )
-        .await
-        {
-            Ok(Some(true)) => {}
-            Ok(Some(false)) => return Err(refusal("model_unavailable")),
-            _ => return Err(refusal("host_unavailable")),
-        }
+        self.offers(runner, harness, &request.model).await?;
         let now = prefrontal_base::clock::now_ms();
         let id = format!("qs_{}", fresh_id()?);
         let own_folder = folder.is_none();
@@ -350,13 +355,7 @@ impl SessionPort for QuickRuntime<'_> {
             model_provider: request.model.provider.clone(),
             model_id: request.model.model.clone(),
             model_variant: request.model.variant.clone(),
-            model_service_tier: request.model.service_tier.as_ref().map(|tier| {
-                serde_json::to_value(tier)
-                    .expect("quick session service tier serializes")
-                    .as_str()
-                    .expect("service tier serializes as a string")
-                    .to_owned()
-            }),
+            model_service_tier: stored_tier(&request.model),
             runner: runner.into(),
             harness: harness.into(),
             session: format!("quick-session-{}", fresh_id()?),
@@ -368,7 +367,12 @@ impl SessionPort for QuickRuntime<'_> {
         })
     }
 
-    async fn prepare(&self, row: &StoredSession) -> Result<Value, ErrorBody> {
+    async fn offered(&self, row: &StoredSession) -> Result<(), ErrorBody> {
+        self.offers(&row.runner, &row.harness, &row_model(row))
+            .await
+    }
+
+    async fn prepare(&self, row: &StoredSession, needs: &[&str]) -> Result<Value, ErrorBody> {
         let modules = self
             .0
             .daemon_catalog_modules()
@@ -391,6 +395,14 @@ impl SessionPort for QuickRuntime<'_> {
                 runner = %row.runner,
                 "the runner doesn't declare what a quick session needs"
             );
+            return Err(refusal("host_unavailable"));
+        }
+        let declared = declared_groups(describe).unwrap_or_default();
+        let missing = needs
+            .iter()
+            .find(|need| !declared.iter().any(|group| group == *need));
+        if let Some(group) = missing {
+            tracing::warn!(runner = %row.runner, group, "the runner can't change an open session");
             return Err(refusal("host_unavailable"));
         }
         let computer = self
@@ -465,6 +477,22 @@ impl SessionPort for QuickRuntime<'_> {
         }
     }
 
+    async fn change(&self, row: &StoredSession, params: Value) -> Result<(), ChangeError> {
+        personas::check_archive(row, self.0.persona.catalog_consumer())
+            .map_err(ChangeError::Refused)?;
+        let generation = params["generation"].clone();
+        let result = self
+            .call(
+                row,
+                &row.runner,
+                json!({"method":"session.refresh","params":params}),
+                true,
+                false,
+            )
+            .await;
+        read_change(row, &generation, result)
+    }
+
     async fn release_runner(&self, row: &StoredSession) -> Result<(), ErrorBody> {
         let answer = self
             .call(
@@ -499,6 +527,49 @@ impl SessionPort for QuickRuntime<'_> {
             .await
             .map_err(|_| refusal("session_store_unavailable"))
     }
+}
+
+/// What the runner's answer to a changed plan says about the session.
+pub(super) fn read_change(
+    row: &StoredSession,
+    generation: &Value,
+    answer: Result<Value, CallError>,
+) -> Result<(), ChangeError> {
+    use cortexkit_role_llm_runner::{
+        errors::GENERATION_STALE,
+        head_selection::{UNSUPPORTED_MODEL, UNSUPPORTED_TIER},
+        session_change::GenerationStaleDetail,
+    };
+    let error = match answer {
+        Ok(answer) if answer["result"]["accepted_generation"] == *generation => return Ok(()),
+        Err(CallError::Module(error)) => error,
+        Err(CallError::NotSent(_)) => {
+            return Err(ChangeError::Refused(refusal("host_unavailable")))
+        }
+        _ => return Err(ChangeError::Uncertain),
+    };
+    if error.code == GENERATION_STALE {
+        let detail = error.detail.clone().unwrap_or_default();
+        if let Ok(stale) = serde_json::from_value::<GenerationStaleDetail>(detail) {
+            return Err(ChangeError::Stale(stale.accepted));
+        }
+    }
+    tracing::warn!(
+        runner = %row.runner,
+        harness = %row.harness,
+        code = %error.code,
+        message = %error.message,
+        "the runner refused another model for a quick session"
+    );
+    let reason = error
+        .detail
+        .as_ref()
+        .and_then(|detail| detail["reason"].as_str());
+    let code = match reason {
+        Some(UNSUPPORTED_MODEL | UNSUPPORTED_TIER) => "model_unavailable",
+        _ => "host_unavailable",
+    };
+    Err(ChangeError::Refused(refusal(code)))
 }
 
 pub(super) fn erase_request(row: &StoredSession) -> Value {

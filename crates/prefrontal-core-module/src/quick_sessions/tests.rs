@@ -26,6 +26,10 @@ struct Fixture {
     cleanup: Mutex<Vec<&'static str>>,
     erase_samples: Mutex<std::collections::VecDeque<EraseSample>>,
     lose_first_reply: std::sync::atomic::AtomicBool,
+    /// Every `session.refresh` that reached the runner.
+    changes: Mutex<Vec<Value>>,
+    /// What the runner answers to the next ones, instead of taking them.
+    change_answers: Mutex<std::collections::VecDeque<Result<Value, subc_client_rs::CallError>>>,
     picked_unavailable: std::sync::atomic::AtomicBool,
     reject_backup: bool,
     omit_editor: bool,
@@ -345,7 +349,35 @@ impl SessionPort for Fixture {
         })
     }
 
-    async fn prepare(&self, row: &StoredSession) -> Result<Value, ErrorBody> {
+    async fn offered(&self, row: &StoredSession) -> Result<(), ErrorBody> {
+        match (row.model_provider.as_str(), row.model_id.as_str()) {
+            ("example", "example-model" | "second-model") => Ok(()),
+            _ => Err(refusal("model_unavailable")),
+        }
+    }
+
+    async fn change(
+        &self,
+        row: &StoredSession,
+        params: Value,
+    ) -> Result<(), super::model::ChangeError> {
+        // The contract's own strict reader.
+        let request: cortexkit_role_llm_runner::session_change::RefreshRequest =
+            serde_json::from_value(params.clone()).unwrap();
+        assert_eq!(request.policy, "immediately");
+        assert_eq!(request.plan["compaction_item"]["provider"], CONTEXT);
+        self.changes.lock().unwrap().push(params.clone());
+        let answer = self.change_answers.lock().unwrap().pop_front();
+        let answer = answer.unwrap_or_else(|| {
+            Ok(json!({"result":{"accepted_generation":request.generation,
+                "pending":{"generation":request.generation,"policy":"immediately"},
+                "run_in_progress":false,"applies_from_next_run":true}}))
+        });
+        live::read_change(row, &params["generation"], answer)
+    }
+
+    async fn prepare(&self, row: &StoredSession, needs: &[&str]) -> Result<Value, ErrorBody> {
+        assert!(needs.is_empty() || needs == ["head_selection", "session_change"]);
         if row.own_folder {
             assert!(Path::new(&row.folder).is_dir());
         }
@@ -418,6 +450,7 @@ impl SessionPort for Fixture {
         }
         assert_eq!(tools, expected);
         assert_eq!(plan["compaction_item"]["provider"], CONTEXT);
+        assert_eq!(plan["model"], row_model(row).selection());
         if matches!(row.persona.as_str(), SESSION_CODE | SESSION_WEB) && !self.omit_editor {
             let editor = plan["tool_items"]
                 .as_array()
@@ -559,6 +592,7 @@ const SESSION_WEB: &str = "@cortexkit/persona-session-code-web";
 const ALFONSO: &str = "@example/persona-alfonso";
 
 mod activity;
+mod model;
 mod private_slots;
 mod workspaces;
 
@@ -1244,6 +1278,11 @@ async fn quick_sessions_vectors_match_serving_handlers() {
     value["folder"] = json!("/Projects/Picked");
     opened["request"]["params"]["folder"] = json!("/Projects/Picked");
     samples.insert("open-picked-folder.json", opened);
+
+    samples.insert(
+        "set-model.json",
+        model::samples(&mut module, paired, &paired_label, &fixture).await,
+    );
 
     let desktop_folder = exchange(
         &mut module,

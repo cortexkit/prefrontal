@@ -98,7 +98,7 @@ fn store_unavailable(error: impl std::fmt::Display) -> ErrorBody {
     tracing::warn!(%error, "quick session could not bind its persona");
     ErrorBody::new(
         "session_store_unavailable",
-        "Prefrontal couldn't finish this quick-session request. Try again.",
+        "This quick-session request couldn't be finished. Try again.",
     )
 }
 

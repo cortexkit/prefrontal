@@ -165,6 +165,7 @@ const OPERATION_TITLES: &[(&str, &str)] = &[
     ("session.delete", "Delete a quick session"),
     ("session.personas", "Read quick-session personas"),
     ("session.set_personas", "Choose quick-session personas"),
+    ("session.set_model", "Change a quick session's model"),
 ];
 
 // Groups for the device-access screens; every titled operation is in exactly one.
@@ -335,7 +336,7 @@ const OPERATION_GROUPS: &[(&str, &str, &str, &[&str])] = &[
     (
         "quick_sessions",
         "Quick sessions",
-        "Start, read and delete quick sessions on this computer.",
+        "Start, read, change and delete quick sessions on this computer.",
         &[
             "session.open",
             "session.list",
@@ -343,6 +344,7 @@ const OPERATION_GROUPS: &[(&str, &str, &str, &[&str])] = &[
             "session.delete",
             "session.personas",
             "session.set_personas",
+            "session.set_model",
             "quick_session.folder",
         ],
     ),

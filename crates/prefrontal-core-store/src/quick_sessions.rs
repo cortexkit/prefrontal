@@ -341,6 +341,32 @@ impl AlfonsoCoreStore {
         })
     }
 
+    /// Save the model that `row` names now. The version is for the notice of
+    /// `session.watch`; `None` when the session is gone.
+    pub fn set_quick_session_model(
+        &self,
+        row: &StoredSession,
+    ) -> Result<Option<i64>, CoreStoreError> {
+        self.with_conn(|conn| {
+            let tx = transaction(conn)?;
+            let saved = tx.execute(
+                "UPDATE quick_sessions SET model_provider=?2, model_id=?3, model_variant=?4,
+                     model_service_tier=?5
+                 WHERE id=?1 AND opened=1 AND delete_step=0",
+                params![
+                    row.id,
+                    row.model_provider,
+                    row.model_id,
+                    row.model_variant,
+                    row.model_service_tier,
+                ],
+            )?;
+            let version = (saved == 1).then(|| next_version(&tx)).transpose()?;
+            tx.commit()?;
+            Ok(version)
+        })
+    }
+
     pub fn list_quick_sessions(
         &self,
         project: Option<&str>,

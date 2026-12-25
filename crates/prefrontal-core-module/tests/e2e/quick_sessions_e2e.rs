@@ -17,9 +17,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use cortexkit_role_compaction::COMPACTION_PROVIDES;
+use cortexkit_role_llm_runner::baseline::PendingChange;
 use cortexkit_role_llm_runner::delivery_order::{
     self, plan_senders, template_digest, Mode, PlanSender, Template, TemplateUse,
 };
+use cortexkit_role_llm_runner::session_change::{RefreshReply, RefreshRequest};
 use cortexkit_role_tool_provider::SESSION_NOTICES_V1;
 use prefrontal_core_module::persona_selection_test_support::package_pin;
 use serde_json::{json, Value};
@@ -619,16 +621,48 @@ impl Runner {
         Ok(json!({"result": {"state": "active", "run_id": "run-quick-session-2"}}))
     }
 
+    /// Another plan for a chat that runs. Like a real runner, it takes this only
+    /// from the chat's owner, and reads the new plan's providers first.
+    async fn change(&self, route: BoundRoute, params: &Value) -> Reply {
+        if !matches!(&route.principal, Some(Principal::Reserved { module_id }) if module_id == MODULE_ID)
+        {
+            return Err(refusal(
+                "scope_owner_mismatch",
+                "only the owner may do this",
+            ));
+        }
+        let request: RefreshRequest = serde_json::from_value(params.clone())
+            .map_err(|error| refused_field("invalid_params", "plan", error.to_string()))?;
+        let scope = route
+            .scope
+            .ok_or_else(|| refusal("scope_required", "a chat changes under its scope"))?;
+        let plan = json!(request.plan);
+        let catalogs = self.read_providers(&scope, &route.identity, &plan).await?;
+        let mut admissions = self.admissions.lock().unwrap();
+        let admission = admissions
+            .iter_mut()
+            .find(|admission| admission.identity.session == route.identity.session)
+            .ok_or_else(|| refusal("session_not_found", &route.identity.session))?;
+        admission.plan = plan;
+        admission.catalogs = catalogs;
+        let pending = PendingChange {
+            generation: request.generation,
+            policy: request.policy,
+        };
+        Ok(json!({"result": RefreshReply::new(pending, false, true)}))
+    }
+
     async fn answer(self: Arc<Self>, route: BoundRoute, request: Value) -> Reply {
         match request["method"].as_str() {
             Some("role.describe") => Ok(json!({"result": {
                 "majors": [{
                     "version": "llm-runner/v1",
-                    "ops": ["role.describe", "session.baseline", "session.send", "session.release"],
+                    "ops": ["role.describe", "session.baseline", "session.send", "session.refresh", "session.release"],
                     "stability": "alpha",
                 }],
                 "implementation_version": "0.0.0",
-                "capabilities": ["plans", "delivery_order", "app_readers", "call_yield", "session_retention"],
+                "capabilities": ["plans", "delivery_order", "app_readers", "call_yield", "session_retention",
+                    "head_selection", "session_change"],
                 "session_retention": {"max_days": 3650, "max_unreleased_hold_ms": 60_000, "required": false},
             }})),
             Some("session.send") => {
@@ -641,6 +675,7 @@ impl Runner {
                 }
                 reply
             }
+            Some("session.refresh") => self.change(route, &request["params"]).await,
             Some("session.release") => Ok(json!({"result": {"state": "deleted"}})),
             _ => Err(refusal("unknown_operation", request.to_string())),
         }
@@ -864,6 +899,7 @@ impl QuickRig {
                     ROUTING_PROVIDER_MODULE_ID if request["method"] == "route.head_choices" => {
                         Ok(json!({"result": {"models": [
                             {"provider": "anthropic", "model": "claude-fixture", "variants": []},
+                            {"provider": "openai", "model": "gpt-fixture", "variants": ["high"]},
                         ]}}))
                     }
                     _ => Err(refusal("unknown_operation", request.to_string())),
@@ -1165,6 +1201,42 @@ async fn chat_and_code_start_on_model_runner_and_end_with_their_scope() {
     quick
         .open_check_and_delete(CODE, CODE_TEXT, &CONTEXT_TOOLS)
         .await;
+}
+
+/// The change goes to the runner under the chat's own scope, and the runner then
+/// reads Prefrontal and the chat's other providers for the new plan.
+#[tokio::test]
+#[ignore = "builds subc-core in ../subconscious and binds loopback ports"]
+async fn the_person_changes_the_model_of_a_running_session() {
+    let mut quick = QuickRig::start("quick-session-model", "broca", "broca").await;
+    let (session, chat) = quick.open(CODE).await;
+    let model = json!({"provider": "openai", "model": "gpt-fixture", "variant": "high"});
+    let reply = quick
+        .call(
+            "session.set_model",
+            json!({"id": session["id"], "model": model}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(reply["result"]["changed"], true, "{reply}");
+    assert_eq!(reply["result"]["session"]["model"], model, "{reply}");
+    let listed = quick.call("session.list", json!({})).await.unwrap();
+    assert_eq!(listed["result"]["sessions"][0]["model"], model, "{listed}");
+
+    let after = quick.runner.admissions.lock().unwrap()[0].clone();
+    assert_eq!(after.plan["model"], model, "{}", after.plan);
+    let text = &after.catalogs[MODULE_ID]["system_text"]["text"];
+    assert!(text.as_str().unwrap().contains(CODE_TEXT), "{text}");
+    let names = |plan: &Value| {
+        let mut tools = composed_names(&plan["composition"], CODE_TOOLS)
+            .into_iter()
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        tools.sort();
+        tools
+    };
+    assert_eq!(names(&after.plan), names(&chat.plan));
+    quick.send_again(&chat).await;
 }
 
 /// Every Fonso's scope lists the external harness module as a carrier that
