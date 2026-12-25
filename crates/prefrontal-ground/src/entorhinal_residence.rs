@@ -13,7 +13,7 @@ use prefrontal_core_store::{
     room_hub::HubWakeResidence,
     AlfonsoCoreStore,
 };
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Deserializer};
 use serde_json::{json, Map, Value};
 use std::{
     collections::{HashMap, HashSet},
@@ -368,8 +368,7 @@ struct Notice {
     claims: Vec<WhereEntry>,
 }
 
-#[derive(Clone, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Deserialize)]
 struct WatchCursor {
     incarnation: String,
     seq: u64,
@@ -384,7 +383,9 @@ impl WatchPosition {
         // Entorhinal watches.rs:169 and 586–600: an old incarnation or
         // sequence receives a resync on the installed watch, not a refusal.
         match &*self.0.lock().unwrap() {
-            Some(cursor) => json!({"cursor": cursor}),
+            Some(cursor) => {
+                json!({"cursor": {"incarnation": cursor.incarnation, "seq": cursor.seq}})
+            }
             None => json!({}),
         }
     }
@@ -926,6 +927,16 @@ mod reopen_tests {
         drop(original);
         let old_request = json!({"cursor": notice["cursor"]});
         assert_eq!(reopened.params(), old_request);
+
+        let mut additive = notice;
+        prefrontal_test_support::add_unknown_members(&mut additive);
+        let additive_cursor = serde_json::from_value::<Notice>(additive).unwrap().cursor;
+        let additive_position = WatchPosition::default();
+        additive_position
+            .resync(additive_cursor, async { Ok(()) })
+            .await
+            .unwrap();
+        assert_eq!(additive_position.params(), old_request);
 
         // Replacement Entorhinal has a different incarnation, so it answers
         // the saved cursor with resync after installing the replacement watch.

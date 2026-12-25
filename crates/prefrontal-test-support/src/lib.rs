@@ -10,6 +10,8 @@ pub use prefrontal_core_store::{
 pub use test_daemon::{current_test_exe, stage_disclaimed_binary};
 
 mod fake_tool;
+mod reply_fixture;
+pub use reply_fixture::add_unknown_members;
 
 /// Give an absolute mock path (a slash-prefixed literal) a drive on Windows.
 /// Use scratch directories instead if the test needs to access the filesystem.

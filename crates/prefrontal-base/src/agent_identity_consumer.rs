@@ -91,13 +91,8 @@ impl IdentityBinding for SubcIdentityBinding {
                 .map_err(call_error)?;
             let envelope: Value =
                 serde_json::from_slice(&reply).map_err(|e| PullError::Decode(e.to_string()))?;
-            if envelope
-                .as_object()
-                .is_none_or(|o| o.len() != 1 || !o.contains_key("result"))
-            {
-                return Err(PullError::Decode("expected a result envelope".into()));
-            }
-            Ok(envelope["result"].clone())
+            crate::agent_identity_relay::take_result_member(envelope)
+                .ok_or_else(|| PullError::Decode("expected a result envelope".into()))
         })
     }
 }
@@ -430,6 +425,85 @@ mod tests {
             11
         );
     }
+
+    #[test]
+    fn snapshot_and_change_page_ignore_additive_members() {
+        let f = fixture();
+        let mut snapshot = f["snapshot"].clone();
+        let mut page = f["page"].clone();
+        prefrontal_test_support::add_unknown_members(&mut snapshot);
+        prefrontal_test_support::add_unknown_members(&mut page);
+
+        let snapshot: IdentitySnapshot = serde_json::from_value(snapshot).unwrap();
+        let page: IdentityPage = serde_json::from_value(page).unwrap();
+        assert_eq!(serde_json::to_value(snapshot).unwrap(), f["snapshot"]);
+        assert_eq!(serde_json::to_value(page).unwrap(), f["page"]);
+    }
+
+    #[tokio::test]
+    async fn unreadable_github_identity_does_not_block_replication_and_can_be_replaced() {
+        let (_dir, s) = store(true);
+        let p = pull(s.clone());
+        let mut snapshot = fixture()["snapshot"].clone();
+        let readable = json!({
+            "kind":"user_token", "login":"ada", "credential_ref":"example-ref", "coauthor_line":null
+        });
+        let mut unreadable = readable.clone();
+        prefrontal_test_support::add_unknown_members(&mut unreadable);
+        let mut other = readable.clone();
+        other["login"] = json!("old");
+        snapshot["agents"][0]["github_identity"] = unreadable.clone();
+        snapshot["agents"][1]["github_identity"] = other.clone();
+
+        let epoch = s.begin_agent_identity_sync("wire").unwrap();
+        p.snapshot(&Script::new(vec![snapshot.clone()]), epoch)
+            .await
+            .unwrap();
+        let agent = || s.get_agent_row("agent_00000001").unwrap().unwrap();
+        let other_agent = || s.get_agent_row("agent_00000002").unwrap().unwrap();
+        assert_eq!(agent().name, "Ada");
+        assert!(agent().github_identity.is_none());
+        assert_eq!(
+            serde_json::to_value(other_agent().github_identity).unwrap(),
+            other
+        );
+
+        let mut row = snapshot["agents"][0].clone();
+        for (seq, wire, expected) in [
+            (8, readable.clone(), readable.clone()),
+            (9, unreadable, Value::Null),
+            (10, readable.clone(), readable),
+        ] {
+            let tag = format!("at-{seq}");
+            row["agent_generation"] = json!(seq);
+            row["tag"] = json!(tag);
+            row["github_identity"] = wire;
+            let page = json!({
+                "incarnation":snapshot["incarnation"], "generation":seq, "cursor":seq,
+                "entries":[{
+                    "seq":seq, "op":"agent.set_github_identity", "agent_id":row["agent_id"],
+                    "agent_generation":seq, "row":row, "claims":[], "old_display_name":null,
+                    "new_display_name":null, "status":null, "merged_into":null
+                }]
+            });
+            assert!(p.page(&Script::new(vec![page]), epoch).await.unwrap());
+            let read = agent();
+            assert_eq!(read.tag, tag);
+            assert_eq!(
+                serde_json::to_value(read.github_identity).unwrap(),
+                expected
+            );
+        }
+        assert_eq!(
+            s.agent_identity_applied_pair().unwrap().unwrap().generation,
+            10
+        );
+        assert_eq!(
+            serde_json::to_value(other_agent().github_identity).unwrap(),
+            other
+        );
+    }
+
     #[tokio::test]
     async fn malformed_and_late_snapshot_responses_preserve_the_committed_revision() {
         let (_dir, s) = store(true);
@@ -450,7 +524,7 @@ mod tests {
             .await
             .is_err());
         let mut bad = f["snapshot"].clone();
-        bad["extra"] = json!(true);
+        bad.as_object_mut().unwrap().remove("generation");
         assert!(matches!(
             p.snapshot(&Script::new(vec![bad]), newer).await,
             Err(PullError::Decode(_))

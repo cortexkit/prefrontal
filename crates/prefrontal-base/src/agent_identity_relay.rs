@@ -155,15 +155,8 @@ impl IdentityRelay for SubcIdentityRelay {
             })?;
         let envelope: Value = serde_json::from_slice(&bytes)
             .map_err(|e| RelayFailure::OutcomeUnknown(e.to_string()))?;
-        if envelope
-            .as_object()
-            .is_none_or(|o| o.len() != 1 || !o.contains_key("result"))
-        {
-            return Err(RelayFailure::OutcomeUnknown(
-                "unreadable relay result envelope".into(),
-            ));
-        }
-        Ok(envelope["result"].clone())
+        take_result_member(envelope)
+            .ok_or_else(|| RelayFailure::OutcomeUnknown("unreadable relay result envelope".into()))
     }
 
     async fn network_advertised(&self) -> bool {
@@ -171,6 +164,13 @@ impl IdentityRelay for SubcIdentityRelay {
             .advertised(&self.connection_file, &self.catalog_consumer)
             .await
     }
+}
+
+pub(crate) fn take_result_member(envelope: Value) -> Option<Value> {
+    let Value::Object(mut members) = envelope else {
+        return None;
+    };
+    members.remove("result")
 }
 
 pub fn handles(op: &str) -> bool {
@@ -766,29 +766,16 @@ fn validate_reply(
     let object = v
         .as_object()
         .ok_or_else(|| RegistryOpError::invalid("relay result must be an object"))?;
-    if object.len() != keys.len() + 2 || keys.iter().any(|k| !object.contains_key(*k)) {
+    if keys.iter().any(|k| !object.contains_key(*k)) {
         return Err(RegistryOpError::invalid("invalid relay reply keys"));
     }
-    if let Some(a) = object.get("agent") {
-        let allowed = [
-            "agent_id",
-            "name",
-            "name_version",
-            "tag",
-            "labels",
-            "role",
-            "project_id",
-            "workspace_id",
-            "created_at",
-            "agent_generation",
-        ];
-        let a = a
+    if keys.contains(&"agent") {
+        let a = object["agent"]
             .as_object()
             .ok_or_else(|| RegistryOpError::invalid("invalid relay digest"))?;
-        if a.keys().any(|k| !allowed.contains(&k.as_str()))
-            || ["agent_id", "name", "tag", "role"]
-                .iter()
-                .any(|k| !a.get(*k).is_some_and(Value::is_string))
+        if ["agent_id", "name", "tag", "role"]
+            .iter()
+            .any(|k| !a.get(*k).is_some_and(Value::is_string))
             || ["name_version", "agent_generation"]
                 .iter()
                 .any(|k| a.get(*k).and_then(Value::as_i64).is_none_or(|n| n <= 0))
@@ -813,14 +800,16 @@ fn validate_reply(
             return Err(RegistryOpError::invalid("invalid relay digest fields"));
         }
     }
-    if let Some(gone) = object.get("gone") {
+    if keys.contains(&"gone") {
+        let gone = &object["gone"];
         let merged = gone["reason"] == "merged";
         if gone["reason"] != "deleted" && !merged
             || gone["at"].as_i64().is_none_or(|n| n < 0)
-            || gone
-                .as_object()
-                .is_none_or(|o| o.len() != if merged { 3 } else { 2 })
-            || merged && !gone["into_agent_id"].is_string()
+            || if merged {
+                !gone["into_agent_id"].is_string()
+            } else {
+                gone.get("into_agent_id").is_some()
+            }
         {
             return Err(RegistryOpError::invalid("invalid relay gone"));
         }
@@ -836,8 +825,6 @@ fn validate_reply(
             .as_object()
             .ok_or_else(|| RegistryOpError::invalid("invalid avatar reply"))?;
         if !a.get("genome").is_some_and(Value::is_string)
-            || a.keys()
-                .any(|k| !["genome", "type", "version"].contains(&k.as_str()))
             || a.get("type").is_some_and(|v| !v.is_string())
             || a.get("version").is_some_and(|v| v.as_i64().is_none())
         {
@@ -1686,6 +1673,33 @@ mod tests {
     fn upstream_digest(name: &str) -> Value {
         json!({"agent":{"agent_id":"agent_00000001","name":name,"name_version":1,"tag":"upstream tag","role":"head","project_id":"project-a","workspace_id":"ws-a","labels":[],"created_at":100,"agent_generation":4},"incarnation":"0123456789abcdef","generation":7})
     }
+
+    #[test]
+    fn identity_mutation_replies_ignore_additive_members() {
+        let base = json!({"incarnation":"0123456789abcdef","generation":7});
+        let mut removed = base.clone();
+        removed["gone"] = json!({"reason":"deleted","at":80});
+        let mut merged = base.clone();
+        merged["gone"] = json!({"reason":"merged","at":42,"into_agent_id":"agent_00000002"});
+        let mut avatar = base;
+        avatar["avatar"] = json!({"genome":"abc","type":"creature.classic","version":1});
+        avatar["applied"] = json!(true);
+
+        for (op, reply) in [
+            (ops::OP_CREATE, upstream_digest("Ada")),
+            (ops::OP_DISPOSE, removed),
+            (ops::OP_MERGE, merged),
+            (ops::OP_SET_AVATAR, avatar),
+        ] {
+            let expected = validate_reply(op, &reply, false).unwrap();
+            let mut envelope = json!({"result":reply});
+            prefrontal_test_support::add_unknown_members(&mut envelope);
+            let reply = take_result_member(envelope).unwrap();
+            assert_eq!(validate_reply(op, &reply, false).unwrap(), expected, "{op}");
+        }
+        assert!(take_result_member(json!({"code":"invalid_request"})).is_none());
+    }
+
     /// The identity registry (Entorhinal) replies to a create for a head that
     /// has a project and no workspace with `"workspace_id": null`. That create
     /// already happened upstream, so treating the null as a malformed reply

@@ -564,7 +564,6 @@ where
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct IdentityAvatar {
     pub genome: String,
     #[serde(rename = "type")]
@@ -574,7 +573,6 @@ pub struct IdentityAvatar {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct IdentityAgent {
     pub agent_id: String,
     pub name: String,
@@ -605,8 +603,45 @@ pub struct IdentityAgent {
     pub agent_generation: i64,
 }
 
+#[derive(Deserialize)]
+struct WireAgent(#[serde(deserialize_with = "read_wire_agent")] IdentityAgent);
+
+fn read_snapshot_agents<'de, D>(d: D) -> Result<Vec<IdentityAgent>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Vec::<WireAgent>::deserialize(d)?
+        .into_iter()
+        .map(|wire| wire.0)
+        .collect())
+}
+
+fn read_wire_agent<'de, D>(d: D) -> Result<IdentityAgent, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let mut row = Value::deserialize(d)?;
+    // A GitHub binding may grant use of a credential. Never use a binding we
+    // cannot read in full, but still apply the rest of the agent's record.
+    let mut unreadable_github_identity = false;
+    if let Some(identity) = row.get_mut("github_identity") {
+        if !identity.is_null() && GithubIdentity::deserialize(&*identity).is_err() {
+            *identity = Value::Null;
+            unreadable_github_identity = true;
+        }
+    }
+    let agent: IdentityAgent = serde_json::from_value(row).map_err(serde::de::Error::custom)?;
+    if unreadable_github_identity {
+        tracing::warn!(
+            agent_id = %agent.agent_id,
+            agent_name = ?agent.name,
+            "Ignoring an unreadable GitHub identity from Entorhinal"
+        );
+    }
+    Ok(agent)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct IdentityClaim {
     pub claim_id: i64,
     pub agent_id: String,
@@ -637,21 +672,21 @@ impl IdentityClaim {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct IdentitySnapshot {
     pub incarnation: String,
     pub generation: i64,
+    #[serde(deserialize_with = "read_snapshot_agents")]
     pub agents: Vec<IdentityAgent>,
     pub claims: Vec<IdentityClaim>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct IdentityEntry {
     pub seq: i64,
     pub op: String,
     pub agent_id: String,
     pub agent_generation: i64,
+    #[serde(deserialize_with = "read_wire_agent")]
     pub row: IdentityAgent,
     pub claims: Vec<IdentityClaim>,
     #[serde(deserialize_with = "required_option")]
@@ -665,7 +700,6 @@ pub struct IdentityEntry {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct IdentityPage {
     pub incarnation: String,
     pub generation: i64,
@@ -3956,7 +3990,7 @@ mod tests {
     }
 
     #[test]
-    fn wire_post_images_require_null_optional_keys_and_reject_unknown_fields() {
+    fn wire_agent_records_require_nullable_keys_and_ignore_additive_members() {
         let row = serde_json::to_value(agent("agent_00000001", "Closed")).unwrap();
         for key in [
             "project_id",
@@ -3975,9 +4009,11 @@ mod tests {
                 "missing {key}"
             );
         }
+        let expected = EncodedAgent::new(&serde_json::from_value(row.clone()).unwrap()).row;
         let mut extra = row;
-        extra["residence"] = json!({});
-        assert!(serde_json::from_value::<IdentityAgent>(extra).is_err());
+        prefrontal_test_support::add_unknown_members(&mut extra);
+        let decoded: IdentityAgent = serde_json::from_value(extra).unwrap();
+        assert_eq!(EncodedAgent::new(&decoded).row, expected);
         let mut c = serde_json::to_value(claim(1, "agent_00000001", "Closed", None)).unwrap();
         c.as_object_mut().unwrap().remove("released_at_ms");
         assert!(serde_json::from_value::<IdentityClaim>(c).is_err());

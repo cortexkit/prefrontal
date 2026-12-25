@@ -2977,6 +2977,23 @@ mod cerebellum_head_tests {
         assert_eq!(refused["code"], "invalid_request");
     }
 
+    #[test]
+    fn cerebellum_catalog_digest_probe_ignores_additive_members() {
+        let is_probe = super::super::preflight::is_digest_only_answer;
+        let (_, mut digest) = recording("digest-only.json");
+        assert!(is_probe(&digest));
+        prefrontal_test_support::add_unknown_members(&mut digest);
+        assert!(is_probe(&digest));
+
+        let (_, mut full) = recording("empty-direct.json");
+        full["generation"] = digest["generation"].clone();
+        full["catalog_digest"] = digest["catalog_digest"].clone();
+        prefrontal_test_support::add_unknown_members(&mut full);
+        assert!(!is_probe(&full));
+        digest["code"] = json!("plan_param_refused");
+        assert!(!is_probe(&digest));
+    }
+
     #[tokio::test]
     async fn cerebellum_head_uses_the_same_scoped_selection_as_the_runner() {
         let root = tempfile::tempdir_in(prefrontal_test_support::scratch_root()).unwrap();

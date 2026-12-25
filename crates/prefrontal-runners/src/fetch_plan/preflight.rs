@@ -1121,7 +1121,9 @@ pub fn presets_from_answer(
 
 pub fn is_digest_only_answer(answer: &Value) -> bool {
     answer.as_object().is_some_and(|fields| {
-        fields.len() == 2
+        // Full catalogs carry tools (even if empty); refusals carry a code.
+        !fields.contains_key("tools")
+            && !fields.contains_key("code")
             && fields.contains_key("generation")
             && fields.get("catalog_digest").is_some_and(Value::is_string)
     })
