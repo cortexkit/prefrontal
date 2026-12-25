@@ -268,6 +268,9 @@ type DirectoryListings = std::collections::HashMap<PathBuf, std::sync::Arc<Cache
 /// can still be reused.
 const INPUTS_RACY_WINDOW: Duration = Duration::from_secs(2);
 const INPUTS_CACHE_ROOTS: usize = 64;
+/// A worker's checkout is walked a few times while it's prepared and never after
+/// that, and one listing of a large repository takes over half a megabyte.
+const INPUTS_CACHE_TASK_ROOTS: usize = 8;
 const INPUTS_CACHE_MAX_DIRECTORIES: usize = 200_000;
 
 type InputsCache = std::collections::HashMap<PathBuf, std::sync::Arc<CachedInputs>>;
@@ -289,7 +292,12 @@ fn remember_inputs(
     let role = if let Some(previous) = cache.get(root) {
         role.max(previous.role)
     } else {
-        if cache.len() >= INPUTS_CACHE_ROOTS {
+        let tasks = cache
+            .values()
+            .filter(|cached| cached.role == InputRoot::Task)
+            .count();
+        let too_many_tasks = role == InputRoot::Task && tasks >= INPUTS_CACHE_TASK_ROOTS;
+        if too_many_tasks || cache.len() >= INPUTS_CACHE_ROOTS {
             // Task checkouts churn; do not displace a primary to remember one.
             let Some(victim) = cache
                 .iter()
@@ -3044,7 +3052,13 @@ mod tests {
             remember_inputs(&mut cache, &task, InputRoot::Task, Default::default());
             assert!(cache.contains_key(&task));
             assert!(std::sync::Arc::ptr_eq(&cache[primary], &listing));
-            assert!(cache.len() <= INPUTS_CACHE_ROOTS);
+            assert!(cache.len() <= 1 + INPUTS_CACHE_TASK_ROOTS);
+        }
+        assert_eq!(cache.len(), 1 + INPUTS_CACHE_TASK_ROOTS);
+        for index in 0..(2 * INPUTS_CACHE_ROOTS) {
+            let root = PathBuf::from(format!("primary-{index}"));
+            remember_inputs(&mut cache, &root, InputRoot::Primary, Default::default());
+            assert!(cache.contains_key(&root));
         }
         assert_eq!(cache.len(), INPUTS_CACHE_ROOTS);
     }
