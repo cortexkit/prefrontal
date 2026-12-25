@@ -218,7 +218,10 @@ async fn retirement_retries_startup_sweep_when_indexes_arrive_without_an_identit
 
 #[tokio::test]
 async fn retirement_completion_matches_only_the_receipt_it_cleaned() {
-    let rt = setup();
+    // No open work here: ending it writes in the background, and this test counts
+    // the store's writes.
+    let rt = runtime();
+    rt.store.prepare_deferred_migration_indexes().unwrap();
     let drivers = crate::harness_move_clients::registry(&rt);
     apply_terminal(&rt, false).await;
     assert!(rt.sweep_retired_agents(&drivers).await.unwrap().is_empty());
