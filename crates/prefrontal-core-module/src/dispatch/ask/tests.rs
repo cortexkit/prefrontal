@@ -2582,19 +2582,12 @@ fn missing_caller_directory_param_falls_back_to_route_project_root_for_ask_recor
 
 /// The artifact root is a process-global environment variable; tests
 /// that scope it run one at a time.
-static ARTIFACT_ROOT_ENV: Mutex<()> = Mutex::new(());
-
 /// Reads on this arm are authorized from the ask. The operator's device is never an agent,
 /// so the artifact caller gate would refuse the one reader an operator-addressed ask exists
 /// for.
 #[test]
 fn operator_device_reads_the_evidence_of_an_ask_addressed_to_the_operator() {
-    let _serialized = ARTIFACT_ROOT_ENV
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let store = fresh_store("operator-evidence.db");
-    let artifact_root = temp_path("operator-evidence-artifacts");
-    let _root = ScopedEnvVar::set("PREFRONTAL_ARTIFACT_STORE_DIR", &artifact_root);
     let owner = prefrontal_core_module::artifacts_v2::ArtifactCaller {
         agent_id: "ag_asker".to_string(),
         project_id: None,
@@ -2653,12 +2646,7 @@ fn operator_device_reads_the_evidence_of_an_ask_addressed_to_the_operator() {
 /// a worker's ask to its parent keeps the artifact caller gate.
 #[test]
 fn operator_attestation_does_not_open_a_parent_session_ask() {
-    let _serialized = ARTIFACT_ROOT_ENV
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let store = fresh_store("operator-parent-ask.db");
-    let artifact_root = temp_path("operator-parent-ask-artifacts");
-    let _root = ScopedEnvVar::set("PREFRONTAL_ARTIFACT_STORE_DIR", &artifact_root);
     let owner = prefrontal_core_module::artifacts_v2::ArtifactCaller {
         agent_id: "ag_worker".to_string(),
         project_id: None,

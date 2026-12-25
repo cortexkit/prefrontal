@@ -22,7 +22,6 @@ struct Rig {
     module: ModuleHarness,
     phone: RouteHandle,
     root: PathBuf,
-    previous_artifact_root: Option<std::ffi::OsString>,
 }
 
 #[derive(Clone)]
@@ -73,15 +72,6 @@ impl ModuleHandler for ReadGateHarness {
     }
 }
 
-impl Drop for Rig {
-    fn drop(&mut self) {
-        match &self.previous_artifact_root {
-            Some(previous) => std::env::set_var("PREFRONTAL_ARTIFACT_STORE_DIR", previous),
-            None => std::env::remove_var("PREFRONTAL_ARTIFACT_STORE_DIR"),
-        }
-    }
-}
-
 impl Rig {
     async fn new() -> Self {
         Self::with_read_gate(true).await
@@ -89,8 +79,6 @@ impl Rig {
 
     async fn with_read_gate(internal_reads: bool) -> Self {
         let (handler, root) = crate::bind_identity_tests::initialized_handler_at();
-        let previous_artifact_root = std::env::var_os("PREFRONTAL_ARTIFACT_STORE_DIR");
-        std::env::set_var("PREFRONTAL_ARTIFACT_STORE_DIR", root.join("artifacts"));
         let module = ModuleHarness::start(
             |_| ReadGateHarness {
                 core: handler.clone(),
@@ -104,7 +92,6 @@ impl Rig {
             module,
             phone: RouteHandle::detached(7, 1),
             root,
-            previous_artifact_root,
         };
         rig.phone = rig
             .bind(7, "fed-phone:range-fixture", "ckios-range", true)
