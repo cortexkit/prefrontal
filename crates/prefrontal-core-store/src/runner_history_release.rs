@@ -415,17 +415,6 @@ fn chat_has_ended(c: &Connection, agent: &str) -> rusqlite::Result<bool> {
     Ok(false)
 }
 
-/// `{arriving}` stands for `ARRIVING`.
-const DUE: &str = "SELECT * FROM runner_history_part_release AS p
-    WHERE p.finished_at_ms IS NULL AND p.next_attempt_at_ms<=?1
-      AND NOT EXISTS (SELECT 1 FROM runner_session_release r
-        WHERE r.history_agent_id=p.agent_id AND r.finished_at_ms IS NULL
-          AND r.reason<>?3 AND r.last_error IS NOT ?4)
-      AND NOT EXISTS (SELECT 1 FROM runner_head_harness_switch s
-        WHERE s.agent_id=p.agent_id AND s.phase='open')
-      AND NOT EXISTS ({arriving} AND i.agent_id=p.agent_id)
-    ORDER BY p.next_attempt_at_ms, p.requested_at_ms, p.store, p.locator, p.incarnation LIMIT ?2";
-
 impl AlfonsoCoreStore {
     /// Parts to ask for now. A part stays out while a session that may still
     /// use it isn't released. One that answered `sealed_part_in_use` was left
@@ -437,7 +426,18 @@ impl AlfonsoCoreStore {
     ) -> Result<Vec<HistoryPartRelease>, CoreStoreError> {
         self.with_read(|c| {
             let due: Vec<HistoryPartRelease> = c
-                .prepare_cached(&DUE.replace("{arriving}", ARRIVING))?
+                .prepare_cached(&format!(
+                    "SELECT * FROM runner_history_part_release AS p
+                     WHERE p.finished_at_ms IS NULL AND p.next_attempt_at_ms<=?1
+                       AND NOT EXISTS (SELECT 1 FROM runner_session_release r
+                         WHERE r.history_agent_id=p.agent_id AND r.finished_at_ms IS NULL
+                           AND r.reason<>?3 AND r.last_error IS NOT ?4)
+                       AND NOT EXISTS (SELECT 1 FROM runner_head_harness_switch s
+                         WHERE s.agent_id=p.agent_id AND s.phase='open')
+                       AND NOT EXISTS ({ARRIVING} AND i.agent_id=p.agent_id)
+                     ORDER BY p.next_attempt_at_ms, p.requested_at_ms, p.store, p.locator, p.incarnation
+                     LIMIT ?2"
+                ))?
                 .query_map(
                     params![
                         now,
