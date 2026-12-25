@@ -530,7 +530,7 @@ fn a_scheduled_inbox_item_is_not_stranded_until_due() {
 }
 
 #[test]
-fn idle_masons_excludes_only_a_current_prompt_with_a_future_account_retry() {
+fn idle_masons_excludes_a_current_prompt_with_a_future_account_retry_and_a_run_that_just_ended() {
     use prefrontal_core::manager::CanonicalStatus;
     use rusqlite::params;
 
@@ -721,6 +721,19 @@ fn idle_masons_excludes_only_a_current_prompt_with_a_future_account_retry() {
         assert_eq!(is_idle(false), visible, "{suffix}: {payload}");
         conn.execute("DELETE FROM effect_intent WHERE effect_id=?1", [&retry])
             .unwrap();
+    }
+
+    // The worker started long ago. What counts is when its run last showed life.
+    conn.execute("DELETE FROM effect_intent", []).unwrap();
+    for (ended_ago, visible) in [(60_000, false), (15 * 60_000, true)] {
+        conn.execute(
+            "INSERT OR REPLACE INTO manager_task_run_heartbeat
+                 (background_task_id,last_control_event_at,last_active_status_at,time_updated)
+             VALUES('worker',?1,?1-5000,?1)",
+            [now - ended_ago],
+        )
+        .unwrap();
+        assert_eq!(is_idle(false), visible, "run ended {ended_ago} ms ago");
     }
 }
 

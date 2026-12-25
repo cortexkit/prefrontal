@@ -703,8 +703,7 @@ fn idle_masons(
         else {
             continue;
         };
-        let rim = now.saturating_sub(row.started_at_ms);
-        if rim < IDLE_MASON_MS {
+        if now.saturating_sub(row.started_at_ms) < IDLE_MASON_MS {
             continue;
         }
         let task = crate::task_lifecycle::diagnostics_task_record(&row);
@@ -724,14 +723,28 @@ fn idle_masons(
         {
             continue;
         }
+        // A worker whose run has just ended may still wait for its own
+        // commands, so the time counts from its last sign of life.
+        let Ok(beat) = store.task_run_heartbeat(&row.task_id) else {
+            continue;
+        };
+        let since = beat
+            .into_iter()
+            .flat_map(|beat| [beat.last_control_event_at, beat.last_active_status_at])
+            .flatten()
+            .fold(row.started_at_ms, i64::max);
+        let idle_for = now.saturating_sub(since);
+        if idle_for < IDLE_MASON_MS {
+            continue;
+        }
         idle.push((
-            row.started_at_ms,
+            since,
             json!({
                 "task_id": row.task_id,
                 "session_id": session,
                 "agent": row.agent,
-                "idle_since_ms": row.started_at_ms,
-                "idle_for_ms": rim,
+                "idle_since_ms": since,
+                "idle_for_ms": idle_for,
             }),
         ));
     }
@@ -746,7 +759,7 @@ fn idle_masons(
                 .cmp(right.1["task_id"].as_str().unwrap_or_default())
         })
     });
-    let (first_seen_ms, last_seen_ms) = bounds(idle.iter().map(|(started, _)| *started));
+    let (first_seen_ms, last_seen_ms) = bounds(idle.iter().map(|(since, _)| *since));
     Some(Check {
         name: "idle_masons",
         subject: "masons".to_string(),
