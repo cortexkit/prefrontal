@@ -22,6 +22,7 @@ assets/, licenses/           example settings; licences of copied code
 script/                      deploy, signing and operator scripts
 scripts/                     repository gates, CI, release
 rigs/broca/                  test of the Broca runner
+rigs/word-guard/             a small module to try a plugin's checks with
 test-fixtures/               samples for scripts/census-drift.py
 tests/{bus,docker,grants}/   bus tests, CI tool versions, bus grants
 ```
