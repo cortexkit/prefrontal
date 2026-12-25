@@ -31,7 +31,7 @@ The code is in five crates, each depending only on those below it. `prefrontal-g
 Everything for an agent goes through the inbox (`crates/prefrontal-runners/src/inbox`, state in `crates/prefrontal-core-store/src/inbox`).
 - Producers write items.
 - The scheduler decides when a target takes a delivery, renders it and sends it to the target's residence.
-- For a head on another computer, core hands peer and wake items over the NATS bus (`bus/handoff.rs`), and admits handoffs for heads held here.
+- For a head on another computer, core hands peer and wake items over the NATS bus (`bus_handoff.rs`), and admits handoffs for heads held here.
 - Claims, attempts and receipts are durable, so each item is delivered once across restarts.
 - Do-not-disturb holds notices except the person's messages, answers and news about delegated work. A hold stops everything while a head moves, sleeps or its host restarts.
 
